@@ -1,0 +1,43 @@
+# FlopShot glossary
+
+This document gives the technical names that the FlopShot documents use.
+The documents obey the writing rules of ASD-STE100, Simplified Technical English.
+These names are the technical names that those rules permit.
+
+## System
+
+| Name | Meaning |
+| --- | --- |
+| Launch monitor | A device that measures the movement of a golf ball immediately after the impact |
+| Impact | The moment when the club hits the ball |
+| Launch angle | The direction of the ball after the impact. There is a vertical angle and a horizontal angle. |
+| Simulator software | The program that shows the flight of the ball. FlopShot uses OpenGolfSim. |
+| Shot | One impact and the data that the system records for it |
+
+## Hardware
+
+| Name | Meaning |
+| --- | --- |
+| Board | The timing and strobe board |
+| ARM | The signal that lets the strobe flash |
+| Bank | The two 1000 microfarad capacitors that supply the flash current |
+| Emitter | An infrared light-emitting diode of the strobe |
+| Flash | One pulse of light from the strobe |
+| FSIN | The trigger input of the camera |
+| Optical gate | An external sensor that gives a signal when the club or the ball goes through a light beam |
+| Shunt | A removable jumper for a pin header |
+| Side radar | The K-LC2 radar module on the board |
+| String | Two emitters and one resistor in series |
+| Strobe | The eight emitters and the circuit that operates them |
+| SuperMini | The ESP32-C3 SuperMini controller module |
+| Test point (TP) | A bare pad for a measurement |
+| Trigger sensor | A sensor that tells the controller that an impact occurred |
+
+## Software
+
+| Name | Meaning |
+| --- | --- |
+| Controller firmware | The program in the ESP32-C3 SuperMini |
+| Computer software | The programs in the computer that get the images and calculate the shot data |
+| Vision software | The part of the computer software that finds the ball in the images |
+| Shot data | The speed, the launch angles and the spin of the ball for one shot |

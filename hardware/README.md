@@ -1,0 +1,31 @@
+# FlopShot hardware
+
+This folder is for the hardware portion of FlopShot.
+
+![Front of the timing and strobe board, revision G](timing-strobe-board/docs/preview-front.png)
+
+## Status
+
+The timing and strobe board is at revision G.
+No board of revision G exists at this time. No person measured the design.
+Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order a board.
+
+## Contents
+
+| Folder or file | Contents |
+| --- | --- |
+| [docs/specifications.md](docs/specifications.md) | Specifications of the board |
+| [docs/hardware-design.md](docs/hardware-design.md) | How the board operates, test points, manufacture, procedures |
+| [docs/bom.md](docs/bom.md) | Bill of materials |
+| [timing-strobe-board/](timing-strobe-board/) | KiCad project: schematic, board with 4 layers, symbol library, footprint library |
+| [timing-strobe-board/fab/rev-G/](timing-strobe-board/fab/rev-G/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design review of revision F |
+| [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
+| [timing-strobe-board/archive/rev-F/](timing-strobe-board/archive/rev-F/) | Revision F (2 layers), for reference only |
+| [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
+
+The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
+
+Other hardware of the system is not in this folder at this time: the enclosure and the camera mount.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU APPLY POWER TO THE BOARD.**

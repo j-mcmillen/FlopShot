@@ -8,9 +8,10 @@ This document tells you how the timing and strobe board operates.
 It also gives the procedures to assemble the board and to apply power for the first time.
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
-[specifications.md](specifications.md) gives the values and the technical names.
+[specifications.md](specifications.md) gives the values.
+[The glossary](../../docs/glossary.md) gives the technical names.
 
-The folder [hardware/timing-strobe-board](../hardware/timing-strobe-board) contains the KiCad project.
+The folder [timing-strobe-board](../timing-strobe-board) contains the KiCad project.
 The file `README.md` in that folder is the engineering record.
 It contains more data than this document, but it does not obey the STE rules.
 
@@ -86,7 +87,7 @@ U3 and U4 let the pulse go to the gate driver only when ARM is high.
 R102 (1 kilohm) connects GPIO10 to ARM.
 A shunt on J10 pins 1-2 connects ARM to ground.
 
-The controller firmware must obey this rule:
+The controller firmware must obey this rule (see also [the hardware interface document](../../software/docs/hardware-interface.md)):
 Set ARM to high only when the flash command is low.
 If ARM goes high while the flash command is high, U2 makes one flash.
 

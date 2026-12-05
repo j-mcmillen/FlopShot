@@ -6,44 +6,40 @@ A computer calculates the speed and the direction of the ball and sends them to 
 
 ![Front of the timing and strobe board, revision G](hardware/timing-strobe-board/docs/preview-front.png)
 
-## Status
+## Structure of the repository
 
-- The hardware design of the timing and strobe board is at revision G.
-- No board of revision G exists at this time. No person measured the design.
-- The controller firmware and the computer software are not in this repository at this time.
+FlopShot has a hardware portion and a software portion.
+Each portion has its own folder and its own documents.
 
-Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order a board.
+| Folder | Contents | Status |
+| --- | --- | --- |
+| [docs/](docs/) | Documents for the full system | Written |
+| [hardware/](hardware/) | Timing and strobe board (KiCad project, files for manufacture) and the hardware documents | Design at revision G. No board exists at this time. |
+| [software/](software/) | Controller firmware, computer software and the software documents | No code exists at this time. |
 
 ## Documents
 
-| Document | Contents |
-| --- | --- |
-| [docs/specifications.md](docs/specifications.md) | Purpose of the system, parts of the system, specifications of the board |
-| [docs/hardware-design.md](docs/hardware-design.md) | How the board operates, test points, manufacture, procedures |
-| [docs/bom.md](docs/bom.md) | Bill of materials |
-| [hardware/timing-strobe-board/README.md](hardware/timing-strobe-board/README.md) | Engineering record of the board (not in Simplified Technical English) |
+| Subject | Document | Contents |
+| --- | --- | --- |
+| Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
+| Full system | [docs/safety.md](docs/safety.md) | Hazards |
+| Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
+| Hardware | [hardware/docs/specifications.md](hardware/docs/specifications.md) | Specifications of the board |
+| Hardware | [hardware/docs/hardware-design.md](hardware/docs/hardware-design.md) | How the board operates, manufacture, procedures, open items |
+| Hardware | [hardware/docs/bom.md](hardware/docs/bom.md) | Bill of materials |
+| Software | [software/docs/software-overview.md](software/docs/software-overview.md) | Parts of the software, necessary functions, open decisions |
+| Software | [software/docs/hardware-interface.md](software/docs/hardware-interface.md) | Controller pins and rules for the firmware |
 
-The three documents in `docs/` obey the writing rules of ASD-STE100, Simplified Technical English.
+The documents obey the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine them.
-
-## Hardware files
-
-| Folder | Contents |
-| --- | --- |
-| `hardware/timing-strobe-board/` | KiCad project: schematic, board, symbol library and footprint library |
-| `hardware/timing-strobe-board/fab/rev-G/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
-| `hardware/timing-strobe-board/docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision F |
-| `hardware/timing-strobe-board/generator/` | Python scripts that make the schematic and the board |
-| `hardware/timing-strobe-board/archive/rev-F/` | Revision F (2 layers), for reference only |
-
-The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
+The engineering record in `hardware/timing-strobe-board/README.md` is not in Simplified Technical English.
 
 ## Safety
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER.**
 
 No person did an eye safety calculation for this design.
-Do an exposure calculation to IEC 62471 before you operate the strobe.
+Read [docs/safety.md](docs/safety.md) before you assemble or operate the system.
 
 ## License
 
