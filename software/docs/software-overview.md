@@ -35,7 +35,7 @@ The controller firmware must do these functions:
 - Send the trigger command to the cameras.
 - Command the strobe to flash at accurate times after the trigger.
 - Record the times of the club detection, the impact and each flash for the computer software.
-- Read the data of the side radar.
+- Read the data of the side radar and send it to the computer for each shot.
 - Measure the bank voltage if the shunt on J11 selects this function.
 - Send the data of each shot to the computer through USB.
 - Get the settings from the computer through USB.
@@ -57,6 +57,8 @@ The computer software must do these functions:
 - Calculate the position of the ball in three dimensions from the two cameras.
 - Calculate the speed and the two launch angles of the ball.
 - Find the club in the images and calculate the speed of the club before the impact.
+- Calculate the speed of the club and the speed of the ball from the radar data.
+- Compare the values from the images with the values from the side radar.
 - Calculate the spin of the ball in a later version.
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.

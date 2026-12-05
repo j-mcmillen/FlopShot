@@ -1,17 +1,19 @@
 # FlopShot critical path
 
-Status of this document: draft for review.
+Status of this document: agreed on 5 December 2026. The values are first targets.
 
 ## 1. About this document
 
 This document gives the shortest sequence of work from the present condition to a shot in the simulator software.
 Each stage has a result that you can show.
-A stage starts only when the stage before it is complete.
+A stage is complete only when the stage before it is complete.
+Work that does not need hardware can start early. Section 11 gives this work.
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 [The glossary](glossary.md) gives the technical names.
 
-Values that show "(proposal)" are not agreed. Change them in the review.
+Values that show "(first target)" are the first targets.
+Change them when the first board gives measured data.
 
 ## 2. The critical path
 
@@ -112,7 +114,8 @@ Get controller firmware that operates the strobe and the cameras for one shot.
 9. If no club detection occurred, start the cameras and the strobe from the microphone trigger. This is the second trigger.
 10. Tell the computer through USB which trigger started the shot.
 11. Send the times of the club detection, the microphone trigger and each flash to the computer.
-12. Get the settings (number of flashes, time between flashes, delays) from the computer through USB.
+12. Send the radar data of each shot to the computer.
+13. Get the settings (number of flashes, time between flashes, delays) from the computer through USB.
 
 ### Safety gate
 
@@ -126,12 +129,12 @@ Do the exposure calculation to IEC 62471 before you operate the strobe at full c
 - With the SAFE shunt installed, the signals on TP7 and TP11 obey all the rules for the strobe.
 - With the SAFE shunt in the normal position, a manual trigger gives the set number of flashes.
 - The flash current at TP4 and the flash time agree with the specifications.
-- The measured time of each flash agrees with the time that the firmware sends, in 10 microseconds (proposal).
+- The measured time of each flash agrees with the time that the firmware sends, in 10 microseconds (first target).
 - Each camera gives one image for each trigger. The image shows the light of the strobe.
-- The firmware operates for 1000 manual triggers (proposal) with no incorrect flash.
+- The firmware operates for 1000 manual triggers (first target) with no incorrect flash.
 - A club that moves through the position of the ball gives a club detection from the side radar. No ball is necessary for this test.
 - The club detection occurs before the club is at the position of the ball.
-- A movement of the player that is not a swing gives no club detection in 20 of 20 tests (proposal).
+- A movement of the player that is not a swing gives no club detection in 20 of 20 tests (first target).
 - With the club detection set to off, an impact sound starts the cameras and the strobe from the microphone trigger.
 - One shot gives only one start of the cameras and the strobe.
 
@@ -149,20 +152,20 @@ This stage decides if the cameras, the strobe and the trigger are sufficient.
 3. Adjust the club detection until each swing gives one detection before the impact.
 4. Adjust the delays, the number of flashes and the time between flashes. The images must show the club before the impact and the ball after the impact.
 5. Adjust the exposure and the gain of the cameras until the ball and the club are sharp and bright against the background.
-6. Write a recorder program on the computer. It saves the images of the two cameras and the times from the firmware for each shot.
+6. Write a recorder program on the computer. It saves the images, the times from the firmware and the radar data for each shot.
 7. Record shots with different clubs and different speeds.
 8. For each shot, compare the time of the club detection with the time of the impact from the microphone.
 
 ### Complete when
 
-- 100 of 100 consecutive shots (proposal) give images of the ball from the two cameras, from the first trigger or from the second trigger.
-- 95 of these 100 shots (proposal) start from the first trigger and give a complete set: images from the two cameras and the times of the club detection, the impact and the flashes.
+- 100 of 100 consecutive shots (first target) give images of the ball from the two cameras. The first trigger or the second trigger can start the shot.
+- 95 of these 100 shots (first target) start from the first trigger and give a complete set. A complete set has the images from the two cameras, the radar data and the times of the club detection, the impact and the flashes.
 - In each complete set, the club detection occurs before the impact.
-- Each complete set shows the club a minimum of 2 times (proposal) before the impact in each camera.
-- Each complete set shows the ball a minimum of 2 times (proposal) after the impact in each camera.
-- The images of the ball are sharp. The blur of the ball is less than 2 pixels (proposal).
-- No trigger occurs without a shot in 30 minutes (proposal) of normal sounds in the room.
-- A set of recorded shots is saved for stage 4: a minimum of 200 shots (proposal).
+- Each complete set shows the club a minimum of 2 times (first target) before the impact in each camera.
+- Each complete set shows the ball a minimum of 2 times (first target) after the impact in each camera.
+- The images of the ball are sharp. The blur of the ball is less than 2 pixels (first target).
+- No trigger occurs without a shot in 30 minutes (first target) of normal sounds in the room.
+- A set of recorded shots is saved for stage 4: a minimum of 200 shots (first target).
 
 ### If the stage fails
 
@@ -188,17 +191,30 @@ The work does not need the hardware for each test, thus each change is fast to e
 4. Calculate the position of the ball in three dimensions for each flash.
 5. Calculate the speed and the two launch angles of the ball.
 6. Find the club in the images before the impact.
-7. Calculate the speed of the club immediately before the impact.
-8. Compare the time of the impact from the images with the time from the microphone and with the club detection.
-9. Compare the results with a reference. The method for the reference is an open decision.
-10. Operate the software on live shots, not only on recorded shots.
+7. Calculate the speed of the club immediately before the impact from the images.
+8. Calculate the speed of the club and the speed of the ball from the radar data. Correct the values for the direction of the radar.
+9. Compare the time of the impact from the images with the time from the microphone and with the club detection.
+10. Compare the speeds from the images with the speeds from the side radar for each shot.
+11. Examine the scale of the images with an object of a known dimension.
+12. Adjust the software until the two sources agree as well as possible.
+13. Operate the software on live shots, not only on recorded shots.
+
+### Reference
+
+The system has no independent reference, for example a second launch monitor.
+The side radar is the only second source.
+The side radar looks across the ball, thus its speed values need a correction for the direction.
+The accuracy of the shot data is thus an estimate, not a proven value.
+Write the difference between the two sources in the results.
 
 ### Complete when
 
-- The software gives the shot data of the ball and the speed of the club for 95 of 100 recorded shots (proposal).
+- The software gives the shot data of the ball and the speed of the club for 95 of 100 recorded shots (first target).
 - The times of the club detection, the impact and the images agree for each of these shots.
-- The results agree with the reference in the agreed tolerance. The tolerance is an open decision.
-- The software gives the shot data for a live shot in less than 2 seconds (proposal).
+- The speed of the club from the images and from the side radar agree in 10 percent (first target).
+- The speed of the ball from the images and from the side radar agree in 10 percent (first target).
+- The launch angles have no second source. Examine them with the scale check and with the flight that the simulator software shows.
+- The software gives the shot data for a live shot in less than 2 seconds (first target).
 
 ## 9. Stage 5: OpenGolfSim integration
 
@@ -217,7 +233,7 @@ Show a real shot in the simulator software.
 ### Complete when
 
 - A real shot shows in OpenGolfSim with no manual step.
-- 50 consecutive shots (proposal) show in OpenGolfSim with no failure of the software.
+- 50 consecutive shots (first target) show in OpenGolfSim with no failure of the software.
 
 ## 10. Work that is not on the critical path
 
@@ -225,16 +241,36 @@ Do this work only when it does not delay a stage.
 
 | Work | Why it is not on the critical path |
 | --- | --- |
-| Measurement of the ball with the side radar | The cameras measure the ball. The radar is a second source for a later comparison. |
 | Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. |
 | Measured spin | The first version uses an estimated spin. |
 | Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |
 | SYNC connector and a second radar unit | Not necessary for a shot in the simulator software. |
 
-## 11. Decisions for the review
+## 11. Work that can start early
 
-- The values that show "(proposal)".
-- The reference for the accuracy in stage 4 and its tolerance.
-- The source of the speed of the club: the images, the side radar or the two sources. The side radar looks across the ball, thus it does not measure the full speed of the club at the impact.
-- The rule that a stage starts only when the stage before it is complete. Some work can start early, for example the calibration software in stage 4.
+This work does not need the board. It can start before stage 1 is complete.
+
+| Work | Stage |
+| --- | --- |
+| Select the development framework and write the structure of the firmware | 2 |
+| Write the recorder program with the two cameras | 3 |
+| Write the calibration of the two cameras | 4 |
+| Find the method that OpenGolfSim uses to get shot data | 5 |
+
+## 12. Decisions
+
+| Subject | Decision |
+| --- | --- |
+| Club | The club detection and the speed of the club are on the critical path. |
+| Sensor for the club detection | The side radar. The optical gate is not on the critical path. |
+| Second trigger | The microphone, if the side radar does not find the club. |
+| Source of the speed of the club | The images and the side radar. The system compares the two values. |
+| Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. |
+| Values in this document | First targets. Change them when measured data is available. |
+| Sequence | A stage is complete only after the stage before it. Work without hardware can start early. |
+
+Decisions that are open:
+
+- The tolerance between the images and the side radar after the first recorded shots.
+- The method to send the shot data to OpenGolfSim.
