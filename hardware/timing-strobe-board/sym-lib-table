@@ -1,0 +1,3 @@
+(sym_lib_table
+  (lib (name "GolfSim")(type "KiCad")(uri "${KIPRJMOD}/GolfSim.kicad_sym")(options "")(descr "FlopShot project symbols"))
+)

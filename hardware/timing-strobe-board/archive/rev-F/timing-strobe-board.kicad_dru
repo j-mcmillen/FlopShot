@@ -1,0 +1,9 @@
+(version 1)
+(rule "copper clearance"
+  (constraint clearance (min 0.2mm)))
+(rule "thermal spokes"
+  (constraint min_resolved_spokes 1))
+(rule "USB-C locating pegs"
+  # GCT's land pattern for the USB4110 puts the two peg holes 0.19 mm from the receptacle's own ground pads
+  (condition "A.Type == 'Pad' && B.Type == 'Pad' && A.intersectsCourtyard('J1') && B.intersectsCourtyard('J1')")
+  (constraint hole_clearance (min 0.15mm)))

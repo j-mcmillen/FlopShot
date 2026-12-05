@@ -1,0 +1,15 @@
+# KiCad working files
+*-backups/
+*.kicad_prl
+*.lck
+~*.lck
+fp-info-cache
+_autosave-*
+*-bak
+*.bak
+# Python
+__pycache__/
+*.pyc
+# OS
+.DS_Store
+Thumbs.db
