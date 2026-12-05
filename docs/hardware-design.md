@@ -1,0 +1,260 @@
+# FlopShot hardware design
+
+Applies to: timing and strobe board, revision G (4 December 2026).
+
+## 1. About this document
+
+This document tells you how the timing and strobe board operates.
+It also gives the procedures to assemble the board and to apply power for the first time.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+[specifications.md](specifications.md) gives the values and the technical names.
+
+The folder [hardware/timing-strobe-board](../hardware/timing-strobe-board) contains the KiCad project.
+The file `README.md` in that folder is the engineering record.
+It contains more data than this document, but it does not obey the STE rules.
+
+## 2. Status
+
+Revision G is a design. No board of this revision exists at this time.
+The design passed the KiCad design rule check with no errors.
+A script compared each pad on the board with the schematic. It found no differences.
+No person made a simulation of the circuits.
+
+## 3. Design files
+
+| File or folder | Contents |
+| --- | --- |
+| `timing-strobe-board.kicad_pro` | KiCad project. Open this file. |
+| `timing-strobe-board.kicad_sch` | Schematic, one sheet, 13 blocks (A to M) |
+| `timing-strobe-board.kicad_pcb` | Board, 4 layers |
+| `GolfSim.kicad_sym`, `GolfSim.pretty/` | Project symbol library and footprint library |
+| `docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision F |
+| `fab/rev-G/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| `generator/` | Python scripts that make the schematic and the board |
+| `archive/rev-F/` | Revision F, a board with 2 layers. For reference only. |
+
+The files are in the KiCad 7 format.
+KiCad 7 and later versions can open them.
+
+## 4. Schematic blocks
+
+### Block A: power input
+
+J1 is a USB-C receptacle.
+U10 (CH224A) asks the power supply for 15 V.
+R7 (56 kilohm) sets this voltage.
+The current goes through the fuse F1 and the diode D1 to the +15V supply.
+D1 prevents current from the bank back into the receptacle.
+D2 absorbs voltage peaks.
+D3 comes on through an 11 V Zener diode when the supply is more than approximately 13 V.
+
+**CAUTION: DO NOT REMOVE R7. WITHOUT R7 THE POWER SUPPLY CAN GIVE 20 V.**
+
+### Block B: capacitor bank
+
+C3 and C4 (1000 microfarad each) hold the energy for the flashes.
+R2 and R3 (68 ohm each, in parallel) charge the bank from the +15V supply.
+R4 (4.7 kilohm) discharges the bank when the power is off.
+The discharge to less than 1 V takes approximately 30 seconds (calculated).
+
+### Block C: emitter strings
+
+There are four strings.
+Each string has two emitters, one 2.4 ohm resistor and one 0 ohm link.
+The strings connect between the bank and the switch.
+The centre pad of each emitter connects to its anode.
+The copper below an emitter is not ground.
+
+### Block D: strobe switch
+
+Q1 (AOD4184A) connects the strings to ground during a flash.
+U1 (UCC27511A) drives the gate of Q1.
+R101 and D7 hold the supply of U1 at 12 V.
+C103 (22 nanofarad) connects the logic output to the input of U1.
+R34 (10 kilohm) holds the input of U1 low.
+Thus a logic output that stays high cannot keep the strobe on.
+R23 (10 milliohm) measures the flash current.
+D4 absorbs the voltage peak when Q1 opens.
+
+### Block E: flash limiter
+
+The controller gives the flash command on GPIO4.
+U2 makes a pulse of a maximum of 47 microseconds from each command.
+U5 prevents a new pulse for approximately 300 microseconds.
+U3 and U4 let the pulse go to the gate driver only when ARM is high.
+R102 (1 kilohm) connects GPIO10 to ARM.
+A shunt on J10 pins 1-2 connects ARM to ground.
+
+The controller firmware must obey this rule:
+Set ARM to high only when the flash command is low.
+If ARM goes high while the flash command is high, U2 makes one flash.
+
+### Block F: controller
+
+The ESP32-C3 SuperMini installs in the sockets J2 and J3.
+The USB socket of the SuperMini points to the bottom edge of the board.
+The SuperMini supplies 5 V and 3.3 V to the logic on the board.
+
+### Block G: camera interface
+
+U6 and U7 send the trigger command to the cameras at 5 V logic.
+R51 and R52 (1 kilohm) are in series with the trigger outputs.
+U8 (LM393) compares each camera strobe signal with a reference of approximately 0.9 V.
+The outputs of U8 go to GPIO6 and GPIO7.
+
+### Block H: microphone trigger
+
+U9 (LM393) is a window comparator.
+Its output goes low when the microphone signal moves away from its centre voltage by more than the threshold.
+RV1 adjusts the threshold.
+
+### Block I: expansion
+
+J7 is the input for an optical gate.
+J8 is the header for an external radar converter.
+The board has four mounting holes and three tooling holes.
+
+### Block J: microphone
+
+MK1 (ZTS6117) is on the front of the board.
+The sound port is in the top of the part.
+Make an opening in the enclosure above the port.
+U11 (LMV321) amplifies the signal.
+A shunt on J9 sets the gain.
+JP5 connects the amplifier to block H.
+
+### Block K and block L: side radar
+
+A1 (K-LC2) sends a 24 GHz signal and receives the reflection.
+The outputs I and Q show the movement of the club and the ball.
+U12 (MCP6022) amplifies the two outputs.
+U13 (PCM1808) changes them to digital data on the I2S pins.
+U14 (78M05) makes 5 V for the radar section from the +15V supply.
+Remove R98 to switch off the radar section.
+Remove JP6 before you use an external converter on J8.
+
+### Block M: safety, access and synchronization
+
+This block is new in revision G.
+It contains the SAFE header (J10), the GPIO0 selector (J11), the debug header (J12) and the SYNC connector (J13).
+U15 sends the flash signal to J13 at 5 V logic.
+A second radar unit can use this signal.
+R103 and R104 divide the bank voltage for GPIO0.
+
+## 5. Headers and links
+
+| Reference | Name on the board | Positions |
+| --- | --- | --- |
+| J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
+| J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
+| J11 | IO0 SEL | Pins 1-2: GPIO0 is the optical gate input. Pins 2-3: GPIO0 measures the bank voltage. |
+| JP1 to JP4 | - | 0 ohm links. Each link connects one string. |
+| JP5 | - | 0 ohm link. Connects the microphone amplifier to the trigger. |
+| JP6 | - | 0 ohm link. Connects the radar converter to GPIO20. |
+| JP7 | - | Not installed. Connects the two data pins of U10. |
+| JP8 | - | Not installed. Supplies 5 V to J13 pin 4. |
+
+## 6. Test points
+
+| Test point | Signal | Test point | Signal |
+| --- | --- | --- | --- |
+| TP1 | Bank voltage (VBANK) | TP14 | Strobe signal B after the comparator |
+| TP2 | Gate of Q1 | TP15 | Microphone signal at the comparator |
+| TP3 | Switch node (SW) | TP16 | Microphone trigger output |
+| TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply |
+| TP5, TP6 | Ground | TP18 | 5 V supply of the radar section |
+| TP7 | Flash command | TP19 | Radar amplifier output I |
+| TP8 | Output of U2 | TP20 | Radar amplifier output Q |
+| TP9 | Hold-off signal (HOLD) | TP21 | Master clock at the controller |
+| TP10 | Flash pulse to the gate driver circuit | TP22 | Trigger output to camera B |
+| TP11 | ARM | TP23 to TP26 | Ground posts with a 1 mm hole |
+| TP12 | Trigger output to camera A | | |
+| TP13 | Strobe signal A after the comparator | | |
+
+## 7. Board layout
+
+- The board has four copper layers.
+- The two inner layers are ground planes. Only via holes go through them.
+- The front has all the parts and the copper for the flash current.
+- The back has signal tracks and a ground fill.
+- The emitters are at the top centre. The SuperMini is below them.
+- The power input is on the left edge. The camera connectors are on the left edge and the right edge.
+- The radar module is at the bottom right.
+- Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
+- Vias are 0.6 mm in diameter with a 0.3 mm hole. The solder mask covers them.
+- A script made the tracks. No person examined each track.
+
+## 8. Manufacture
+
+The folder `fab/rev-G/` contains the files for JLCPCB.
+
+| File | Use |
+| --- | --- |
+| `timing-strobe-board-revG-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
+| `jlcpcb-cpl.csv` | Position and rotation of each part |
+| `fit-by-hand.csv` | Parts that you install by hand |
+| `assembly-notes.txt` | Text for the order remarks |
+
+Order a board with 4 layers, 1.6 mm thickness and covered vias.
+
+**CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER. NO PERSON COMPARED THE ROTATIONS IN THE PLACEMENT FILE WITH THE PREVIEW.**
+
+## 9. Procedure: install the parts by hand
+
+**CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
+
+1. Install the sockets J2 and J3.
+2. Install the headers J6 to J12.
+3. Install the connector J13.
+4. Put the radar module A1 on the front of the board with its cover against the board.
+5. Make sure that the pin row of the module is at the top.
+6. Solder the five pins of the module.
+
+If you install the emitters by hand, obey these steps:
+
+1. Find the two marks on the top of the emitter. The two marks are along one edge.
+2. Find the two short white lines on the left side of the footprint on the board.
+3. Put the emitter on the footprint with the two marks on the side of the two white lines.
+4. Do this for all eight emitters. All eight point in the same direction.
+
+**CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION CAN CAUSE DAMAGE TO THE EMITTER. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE LOWER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE TOP.**
+
+## 10. Procedure: apply power for the first time
+
+**WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER.**
+
+1. Install a shunt on J10 pins 1-2 (SAFE).
+2. Do not install the SuperMini.
+3. Connect the USB-C power supply to J1.
+4. Make sure that D3 ("15V OK") comes on.
+5. Measure the voltage at TP17. The voltage must be between 14 V and 15 V.
+6. If the voltage is more than 16 V, disconnect the power supply immediately. Then examine R7.
+7. Measure the voltage at TP1. The voltage must be between 14 V and 15 V.
+8. Measure the voltage at TP18. The voltage must be between 4.8 V and 5.2 V.
+9. Disconnect the power supply.
+10. Wait 30 seconds.
+11. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
+12. Install the SuperMini with its USB socket at the bottom edge of the board.
+13. Connect the SuperMini to the computer.
+14. Connect the USB-C power supply to J1.
+15. Keep the shunt on J10 pins 1-2 until the firmware is correct.
+
+## 11. Items that are open
+
+Do these items before you order the board:
+
+- Use a diode tester on one emitter. Make sure that the marks agree with the board.
+- Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
+- Make sure that pin 1 of the camera cable connects to FSIN.
+- Measure the trigger input and the strobe output of the camera with an oscilloscope.
+- Open the board in your version of KiCad. Do the design rule check.
+- Examine the placement preview of the assembler.
+
+These items stay open until a board exists:
+
+- The CH224A with a 56 kilohm resistor was not tested.
+- WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
+- No independent person examined revision G. The design review in `docs/` is for revision F.
+- No person did an eye safety calculation.
