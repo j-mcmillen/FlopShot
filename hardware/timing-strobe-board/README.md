@@ -83,7 +83,7 @@ Rev K changes the controller to an ESP32-S3 development board and places the boa
 **Controller**
 
 - **Part:** an ESP32-S3 development board with the DevKitC-1 pin order: two rows of 22 pins, rows 25.4 mm apart (measured on the board in hand), ESP32-S3-WROOM-1 N16R8 module (16 MB flash, 8 MB PSRAM), two USB-C sockets. It plugs into two 1x22 socket strips (J2, J3).
-- **Why:** two processor cores and a floating point unit for the radar signal, which is the first trigger; about 35 usable pins against 13; four pulse-train outputs and four inputs, and capture timers that stamp an edge to 12.5 ns.
+- **Why:** two processor cores and a floating point unit for the radar signal, which is the first trigger; 33 pins on its headers against 13, of which 23 have no boot, USB, UART, LED or PSRAM job; four pulse-train outputs and four inputs, and capture timers that stamp an edge to 12.5 ns.
 - **Position:** along the top edge, antenna end to the left, both USB sockets at the right edge. Socket pin 22 (the USB end) is 2.54 mm from the right edge, so the sockets stand a little proud of the board.
 - **Pins:** every signal is on the inner row (J2), the row that faces into the board. Each signal leaves the row beside the block that uses it. The outer row (J3) is ground only.
 
