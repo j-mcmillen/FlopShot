@@ -58,8 +58,9 @@ A shot from the second trigger has no speed of the club.
 
 ## 4. Present condition
 
-- The design of the timing and strobe board is at revision J. No board exists.
-- Revision J has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
+- The design of the timing and strobe board is at revision K. No board exists.
+- Revision K has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
+- The controller of revision K is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
@@ -104,7 +105,7 @@ Get controller firmware that operates the strobe and the cameras for one shot.
 
 ### Work
 
-1. Select the development framework for the ESP32-C3.
+1. Select the development framework for the ESP32-S3.
 2. Write the strobe control. Obey the rules in [the hardware interface document](../software/docs/hardware-interface.md).
 3. Write the camera trigger.
 4. Write a manual trigger for tests on the bench.
