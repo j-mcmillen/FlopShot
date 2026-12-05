@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision G.
+Applies to: timing and strobe board, revision H. Revision H has the same interface as revision G.
 
 ## 1. About this document
 

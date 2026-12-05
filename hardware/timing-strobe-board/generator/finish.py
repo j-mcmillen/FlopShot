@@ -21,7 +21,7 @@ BACK_PINS = {'J10': {'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'J12': {'1': '3V3', '
              'J13': {'1': 'OUT', '2': 'GND', '3': 'GATE', '4': '5V'}}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
 GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV G'
+REV = 'REV H'
 # SuperMini pins, socket pin 1 at the USB end
 PINS = {'J3': ['5V', 'GND', '3V3', 'IO4', 'IO3', 'IO2', 'IO1', 'IO0'],
         'J2': ['IO5', 'IO6', 'IO7', 'IO8', 'IO9', 'IO10', 'IO20', 'IO21']}
@@ -171,8 +171,10 @@ def main(src, dst):
     for i, s in enumerate(('INVISIBLE IR', '850 nm', 'DO NOT STARE')):
         add_text(s, 'F', 86.9, 29.3 + 1.75 * i, font=TITLE, anchor='l')
     r = measure('IR STROBE', *NAME)
-    if free('F', (50 - r[0] / 2, 2.6 - r[1] / 2, 50 + r[0] / 2, 2.6 + r[1] / 2), '', False):
-        add_text('IR STROBE', 'F', 50.0, 2.6, font=NAME)
+    for ty in (2.6, 2.3, 2.0, 1.8, 1.6):
+        if free('F', (50 - r[0] / 2, ty - r[1] / 2, 50 + r[0] / 2, ty + r[1] / 2), '', False):
+            add_text('IR STROBE', 'F', 50.0, ty, font=NAME)
+            break
     else:
         notes.append('no room for the IR STROBE title')
 

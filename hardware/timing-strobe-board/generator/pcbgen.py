@@ -40,10 +40,12 @@ def read_netlist(path):
 
 # ---------------------------------------------------------------- placement
 # Everything is on the front. Emitters top centre, controller centred below them.
-COLS = [39.5, 46.5, 53.5, 60.5]           # one emitter string per column
+COLS = [38.0, 44.0, 50.0, 56.0, 62.0]     # one emitter string per column (rev H: five strings, 6 mm apart)
+LINKS = ['JP1', 'JP2', 'JP3', 'JP4', 'JP9']   # the link of each string
+LED_K = 1.3                               # cathode pad centre to the emitter centre (JNJ 3838 land pattern)
 Y_BUS, Y_DA, Y_DB, Y_R, Y_LINK, Y_SW = 7.0, 12.5, 19.5, 27.0, 34.0, 38.5
 X_BUS0, X_BUS1 = 28.2, 71.8               # VBANK bus runs between the two bank capacitors
-X_CLAMP = 65.5                            # VBANK branch down to the clamp diode
+X_CLAMP = 66.6                            # VBANK branch down to the clamp diode
 SM_CX, SM_CY, SM_ROW = 50.0, 58.2, 15.24  # SuperMini centre and row spacing (datasheet: 15.24 mm)
 Y_USB, X_PD = 30.0, 15.0                  # USB-C receptacle centre line; PD controller centre
 X_CAM, Y_CAM = 8.85, 45.0                 # camera connector contact row (from each side edge) and centre line
@@ -53,7 +55,7 @@ X_MIC, Y_MIC = 8.52, 60.805               # onboard microphone centre; its sound
 PLACE = {
     # --- USB-C PD input (left edge): parts here are placed by pad, see PADS ---
     # --- capacitor bank ---
-    'R4': (34.3, 10.6, 0), 'TP1': (33.6, 21.5, 0),
+    'R4': (33.9, 10.6, 0), 'TP1': (33.6, 21.5, 0),
     # --- switch (right of the emitters) ---
     'Q1': (70.0, 38.5, 180), 'U1': (82.0, 41.3, 0), 'C21': (82.0, 38.5, 0), 'C20': (85.8, 38.6, 0),
     'R22': (78.1, 44.4, 0), 'R24': (62.5, 42.3, 90), 'C22': (62.5, 45.7, 90),
@@ -251,14 +253,14 @@ two('C100', 5.0, 72.8, 'GND', '/RAD_VIN', 'c')
 two('C101', 9.5, 84.2, '/RAD_5V', 'GND', 'c0805')
 two('C102', 13.4, 84.1, '/RAD_5V', 'GND', 'c')
 
-for i, x in enumerate((36.0, 43.0, 57.0, 64.0)):
+for i, x in enumerate((41.0, 47.0, 53.0, 59.0)):
     PADS['C%d' % (5 + i)] = [('@/VBANK', (x, Y_BUS)), ('@GND', (x, Y_BUS - 2.96))]
 for k, x in enumerate(COLS):
     n = k + 1
-    PADS['D%d' % (10 + 2 * k)] = [('1', (x, Y_DA + 1.125)), ('@/VBANK', (x, Y_DA))]
-    PADS['D%d' % (11 + 2 * k)] = [('1', (x, Y_DB + 1.125)), ('@/STR%d_M' % n, (x, Y_DB))]
+    PADS['D%d' % (10 + 2 * k)] = [('1', (x, Y_DA + LED_K)), ('@/VBANK', (x, Y_DA))]
+    PADS['D%d' % (11 + 2 * k)] = [('1', (x, Y_DB + LED_K)), ('@/STR%d_M' % n, (x, Y_DB))]
     PADS['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/STR%d_R' % n, (x, Y_R + 2.9625))]
-    PADS['JP%d' % n] = [('@/STR%d_R' % n, (x, Y_LINK - 1.4625)), ('@/SW', (x, Y_LINK + 1.4625))]
+    PADS[LINKS[k]] = [('@/STR%d_R' % n, (x, Y_LINK - 1.4625)), ('@/SW', (x, Y_LINK + 1.4625))]
 
 
 class Builder:
@@ -393,7 +395,7 @@ class Builder:
         self.track('/VBANK', [(33.6, 21.5), (31.5, 21.5), (31.5, Y_BUS)], 1.0)
         for k, x in enumerate(COLS):
             n = k + 1
-            da, db, r, jp = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k), 'JP%d' % n
+            da, db, r, jp = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k), LINKS[k]
             ka, ca, oa = self.led_copper(da, '/VBANK')
             self.track('/VBANK', [(x, Y_BUS), oa], 2.0)
             kb, cb, ob = self.led_copper(db, '/STR%d_M' % n)

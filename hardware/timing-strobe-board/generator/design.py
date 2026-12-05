@@ -3,7 +3,7 @@ import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'G', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'H', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -176,17 +176,18 @@ s.text('R4 bleeds the bank to near zero about 30 s after power-off.', ox, oy + 1
 
 # ------------------------------------------------------------------ C: emitter strings
 ox, oy = X2, Y1
-title('C. Emitter strings', ox, oy, W2, H, '4 strings of 2 x SFH 4715AS. Fit a jumper to enable a string. 2.4R gives about 3.3 A per string from 15 V.')
-for k in range(4):
-    y = oy + 22.86 + k * 22.86
+title('C. Emitter strings', ox, oy, W2, H, '5 strings of 2 x JNJ 3838 emitter. Remove a link to switch a string off. 3R gives about 2.4 A per string.')
+STRING_LINKS = ('JP1', 'JP2', 'JP3', 'JP4', 'JP9')          # JP5 to JP8 are used elsewhere
+for k in range(5):
+    y = oy + 20.32 + k * 17.78
     x0 = ox + 33.02
-    led = dict(footprint='GolfSim:LED_SFH_4715AS_A01', fields={'MPN': 'SFH 4715AS A01', 'Notes': 'A01 only, no substitute: the plain SFH 4715AS is rated 3 A surge, this board needs the 5 A part. Bake before assembly (MSL 2). Pad 1 cathode, pad 2 anode. Centre thermal pad is ANODE, not ground.'},
+    led = dict(footprint='GolfSim:LED_JNJ_3838_3P', fields={'MPN': 'JNJ-3838JID0113B90/42mil/845-860nm', 'Notes': 'Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly.'},
                ref_at=(0, -3.6), val_at=(0, 4.4))
-    da = s.place('Device:LED', 'D%d' % (10 + 2 * k), 'SFH4715AS', x0, y, rot=180, **led)
-    db = s.place('Device:LED', 'D%d' % (11 + 2 * k), 'SFH4715AS', x0 + 22.86, y, rot=180, **led)
-    rs = s.place('Device:R', 'R%d' % (10 + k), '2.4R 2W', x0 + 48.26, y, rot=90, footprint=FP['r2512'],
-                 fields={'Notes': 'Pulse-rated thick film, not wirewound'}, ref_at=(0, -3.0), val_at=(0, 3.6))
-    jp = s.place('Jumper:Jumper_2_Bridged', 'JP%d' % (1 + k), '0R', x0 + 76.2, y, footprint=FP['link'],
+    da = s.place('Device:LED', 'D%d' % (10 + 2 * k), 'JNJ3838 850nm', x0, y, rot=180, **led)
+    db = s.place('Device:LED', 'D%d' % (11 + 2 * k), 'JNJ3838 850nm', x0 + 22.86, y, rot=180, **led)
+    rs = s.place('Device:R', 'R%d' % (10 + k), '3R 2W', x0 + 48.26, y, rot=90, footprint=FP['r2512'],
+                 fields={'MPN': 'MFCR2512F3R00Q9R', 'Notes': 'Sets the flash current: about 2.4 A. Metal alloy, not wirewound.'}, ref_at=(0, -3.0), val_at=(0, 3.6))
+    jp = s.place('Jumper:Jumper_2_Bridged', STRING_LINKS[k], '0R', x0 + 76.2, y, footprint=FP['link'],
                  fields={'Notes': 'String %d link: 0 ohm 1206. Remove to switch the string off.' % (1 + k)})
     conn(da.pin(2), 'VBANK', 5.08)
     link(da.pin(1), db.pin(2), 'STR%d_M' % (k + 1))
@@ -539,16 +540,16 @@ JLC_BY_REF = {
     'C3': ('C401766', 'EEEFT1E102UP'), 'C4': ('C401766', 'EEEFT1E102UP'),
     'C30': ('C2894187', '0603N103J500CT'), 'C34': ('C2894187', '0603N103J500CT'), 'C76': ('C2894187', '0603N103J500CT'),
     'R2': ('C7468384', 'FRP2512F68R0TS'), 'R3': ('C7468384', 'FRP2512F68R0TS'), 'R98': ('C7468384', 'FRP2512F68R0TS'),
-    'R10': ('C49196886', 'FRP2512F2R40TS'), 'R11': ('C49196886', 'FRP2512F2R40TS'), 'R12': ('C49196886', 'FRP2512F2R40TS'),
-    'R13': ('C49196886', 'FRP2512F2R40TS'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
+    'R10': ('C42415570', 'MFCR2512F3R00Q9R'), 'R11': ('C42415570', 'MFCR2512F3R00Q9R'), 'R12': ('C42415570', 'MFCR2512F3R00Q9R'),
+    'R13': ('C42415570', 'MFCR2512F3R00Q9R'), 'R14': ('C42415570', 'MFCR2512F3R00Q9R'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
     'J2': ('C27438', None), 'J3': ('C27438', None), 'J6': ('C49257', None), 'J7': ('C49257', None), 'J9': ('C49257', None),
     'J10': ('C49257', None), 'J11': ('C49257', None), 'J8': ('C492405', None), 'J12': ('C492405', None),
     'J4': ('C265102', None), 'J5': ('C265102', None), 'J13': ('C131334', None), 'Q1': ('C99124', None), 'RV1': ('C720648', None),
     'U1': ('C2676982', None), 'U2': ('C352969', None), 'U5': ('C352969', None), 'U3': ('C403721', None), 'U4': ('C16360', None),
     'U6': ('C7484', None), 'U7': ('C7484', None), 'U15': ('C7484', None), 'U12': ('C57639', None), 'U13': ('C55513', None),
 }
-for _k in range(10, 18):
-    JLC_BY_REF['D%d' % _k] = ('C2900408', None)
+for _k in range(10, 20):
+    JLC_BY_REF['D%d' % _k] = ('C19185848', None)
 
 
 def _jlc_pass():

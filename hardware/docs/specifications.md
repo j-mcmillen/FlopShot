@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision G (4 December 2026).
+Applies to: timing and strobe board, revision H (5 December 2026).
 
 ## 1. About this document
 
@@ -12,7 +12,8 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision G is a design. No board of this revision exists at this time.
+- Revision H is a design. No board of this revision exists at this time.
+- Revision H changes the emitters. Revision G had 8 emitters of a different type.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
 
@@ -50,11 +51,12 @@ In that condition D3 stays off.
 
 | Parameter | Value |
 | --- | --- |
-| Emitter | ams-OSRAM SFH 4715AS A01, 850 nm |
-| Quantity of emitters | 8, in 4 strings of 2 |
-| Resistor in each string | 2.4 ohm |
-| Current in each string during a flash | Approximately 3 A (calculated, range 2.3 A to 3.9 A) |
-| Maximum current of the emitter | 5 A for pulses (datasheet) |
+| Emitter | JNJ Optoelectronics JNJ-3838JID0113B90/42mil, 850 nm (peak at 855 nm) |
+| Quantity of emitters | 10, in 5 strings of 2 |
+| Resistor in each string | 3.0 ohm |
+| Current in each string during a flash | Approximately 2.4 A (calculated, range 2.1 A to 2.9 A) |
+| Maximum current of the emitter | 3 A for pulses of 100 microseconds at a duty cycle of 10 % (datasheet). 1 A continuous. |
+| Radiant intensity of all emitters during a flash | Approximately 17 W/sr on the axis (calculated) |
 | Maximum time of one flash | Approximately 47 microseconds (hardware limit, calculated) |
 | Minimum time between two flashes | Approximately 300 microseconds (hardware limit, calculated) |
 | Capacitor bank | 2 x 1000 microfarad |
@@ -160,11 +162,13 @@ The bank voltage at J11 pin 3 is 0.130 times the voltage of the bank.
 ## 5. Safety limits
 
 These functions protect the emitters.
-They are not an eye safety analysis.
+They also set the maximum radiation that a person can receive.
+[The safety document](../../docs/safety.md) gives the result of the exposure calculation.
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. USE A CAMERA TO SEE IF THE STROBE OPERATES.**
 
-Do an exposure calculation to IEC 62471 before you operate the strobe at full current.
+The exposure calculation is a calculation from datasheet values. No person measured the radiation.
+Keep a distance of 100 mm or more between the emitters and the eyes of persons and animals.
 
 ## 6. Items that are not specifications at this time
 

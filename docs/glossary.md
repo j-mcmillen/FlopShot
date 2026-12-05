@@ -28,7 +28,7 @@ These names are the technical names that those rules permit.
 | Shunt | A removable jumper for a pin header |
 | Side radar | The K-LC2 radar module on the board |
 | String | Two emitters and one resistor in series |
-| Strobe | The eight emitters and the circuit that operates them |
+| Strobe | The ten emitters and the circuit that operates them |
 | SuperMini | The ESP32-C3 SuperMini controller module |
 | Test point (TP) | A bare pad for a measurement |
 | Trigger sensor | A sensor that tells the controller that an impact occurred |

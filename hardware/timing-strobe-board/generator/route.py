@@ -29,7 +29,7 @@ LAST = ['+15V', '+5V', '+3V3']
 LOOP = (16.0, 1.0, 85.0, 42.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
 # and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(37.3, 8.6, 62.7, 37.0), (31.0, 0.5, 69.0, 8.6), (17.0, 0.5, 31.0, 12.7), (69.0, 0.5, 83.0, 12.7)]
+STROBE_ONLY = [(35.9, 8.6, 64.1, 37.0), (31.0, 0.5, 69.0, 8.6), (17.0, 0.5, 31.0, 12.7), (69.0, 0.5, 83.0, 12.7)]
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
 VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer

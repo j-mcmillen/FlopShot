@@ -7,19 +7,39 @@ Read it before you assemble or operate the system.
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 
-No person did a safety analysis of this design.
-This document is not a safety analysis.
+No person did a full safety analysis of this design.
+Section 2 gives an exposure calculation for the infrared radiation. This calculation is not a measurement and not a certified classification.
 
 ## 2. Infrared radiation
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. THE RADIATION CAN CAUSE INJURY TO YOUR EYES.**
 
-- The strobe has eight emitters. Each flash is short, but the current is high.
+- The strobe has ten emitters. Each flash is short, but the current is high.
 - Your eyes do not close because you cannot see the radiation.
 - Use a camera to see if the strobe operates.
-- Do an exposure calculation to IEC 62471 before you operate the strobe at full current.
+- Keep a distance of 100 mm or more between the emitters and the eyes of persons and animals. The enclosure must make sure of this distance.
 - Install a shunt on J10 pins 1-2 (SAFE) when you do work on the board. In this condition the strobe cannot flash.
-- The hardware keeps each flash to a maximum time. This function protects the emitters. It is not an eye safety function.
+- The hardware keeps each flash to a maximum time. The resistors R2 and R3 keep the continuous current low. Do not change these parts.
+
+### 2.1 Exposure calculation for revision H
+
+The calculation uses the procedure of the ams-OSRAM application note AN090 and the limits of IEC 62471:2006.
+The inputs are the datasheet of the emitter and the hardware limits of the board.
+The file `hardware/timing-strobe-board/generator/eye_safety_revH.py` gives the calculation.
+
+| Condition | Distance from the emitters | Result |
+| --- | --- | --- |
+| One flash at the maximum current | 200 mm | 1.1 % of the limit for the retina |
+| One flash at the maximum current | 100 mm | 2.2 % of the limit for the retina |
+| Flashes at the maximum rate | 100 mm | 1.3 % of the limit for the retina |
+| Failure: the switch stays on | 200 mm | 15 % of the limit for the cornea |
+| Failure: the switch stays on | 100 mm | 60 % of the limit for the cornea |
+| Failure: the switch stays on | 77 mm | 100 % of the limit for the cornea |
+
+- The failure condition gives the largest exposure. R2 and R3 set this value.
+- The calculation assumes that the brightest emitter gives 30 % more radiation than the typical value. The datasheet does not give a maximum.
+- The datasheet gives the radiation only to a current of 1 A. The calculation assumes that the radiation increases in proportion to the current.
+- No person measured the radiation.
 
 ## 3. Electrical energy
 
