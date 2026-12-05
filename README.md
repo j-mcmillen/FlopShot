@@ -1,1 +1,64 @@
 # FlopShot
+
+FlopShot is a launch monitor for an indoor golf simulator that you can make yourself.
+A launch monitor measures the movement of the golf ball immediately after the club hits it.
+The simulator software uses these measurements to show the flight of the ball.
+
+## How it operates
+
+Two cameras and an infrared strobe record the ball immediately after the impact.
+A controller gets a signal from a trigger sensor and commands the cameras and the strobe.
+A computer finds the ball in the images and calculates the speed and the direction of the ball.
+The computer sends this data to the simulator software (OpenGolfSim).
+
+```mermaid
+flowchart LR
+    T[Trigger sensors] --> C[Controller firmware]
+    C -->|flash command| S[Strobe]
+    C -->|trigger command| K[Two cameras]
+    K -->|images| H[Computer software]
+    C -->|flash times| H
+    H -->|shot data| O[OpenGolfSim]
+```
+
+[The system overview](docs/system-overview.md) gives the full sequence and the parts of the system.
+
+## Structure of the repository
+
+FlopShot has a hardware portion and a software portion.
+Each portion has its own folder, its own README file and its own documents.
+
+| Folder | Contents |
+| --- | --- |
+| [docs/](docs/) | Documents for the full system |
+| [hardware/](hardware/) | The electronics of the launch monitor and the hardware documents |
+| [software/](software/) | The controller firmware, the computer software and the software documents |
+
+## Status
+
+| Portion | Status |
+| --- | --- |
+| Full system | The plan and the requirements are written. No system exists at this time. |
+| Hardware | The design of the electronics is complete but not made. See [hardware/](hardware/). |
+| Software | No code exists at this time. The necessary functions are written. See [software/](software/). |
+
+## Documents
+
+| Subject | Document | Contents |
+| --- | --- | --- |
+| Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
+| Full system | [docs/safety.md](docs/safety.md) | Hazards |
+| Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
+| Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |
+| Software | [software/README.md](software/README.md) | Contents and status of the software portion |
+
+The documents obey the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine them.
+
+## Safety
+
+**WARNING: THE SYSTEM USES AN INFRARED STROBE THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](docs/safety.md) BEFORE YOU ASSEMBLE OR OPERATE THE SYSTEM.**
+
+## License
+
+The file [LICENSE](LICENSE) gives the license of this repository (GNU General Public License, version 3).
