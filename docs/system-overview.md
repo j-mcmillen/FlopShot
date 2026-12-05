@@ -30,7 +30,7 @@ FlopShot has a hardware portion and a software portion.
 
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
-| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision J. No board exists at this time. |
+| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision K. No board exists at this time. |
 | Software | The controller firmware and the computer software | [software/](../software/) | No code exists at this time. The requirements from the hardware are written. |
 
 ## 4. Parts of the system
@@ -41,7 +41,7 @@ FlopShot has a hardware portion and a software portion.
 | Lens, M12 mount, 4 mm focal length | 2 | One for each camera. |
 | Band-pass filter, 850 nm | 2 | Lets only the strobe light go into the camera. |
 | Timing and strobe board | 1 | Controls the cameras and the strobe. Holds the trigger sensors. |
-| ESP32-C3 SuperMini | 1 | Controller. Installs in two sockets on the board. Operates the controller firmware. |
+| ESP32-S3 development board (ESP32-S3-DevKitC-1 pin sequence, WROOM-1 N16R8 module) | 1 | Controller. Installs in two sockets on the board. Operates the controller firmware. |
 | RFbeam K-LC2 radar module | 1 | Side radar. Installs on the board by hand. |
 | USB-C power supply with USB Power Delivery and a 15 V output | 1 | Supplies the strobe and the radar. |
 | Computer | 1 | Operates the computer software and the simulator software. |
@@ -52,7 +52,7 @@ Cables:
 | Cable | Quantity | From | To |
 | --- | --- | --- | --- |
 | USB | 2 | Each camera | Computer |
-| USB | 1 | ESP32-C3 SuperMini | Computer |
+| USB | 1 | Controller board | Computer |
 | 4 wires, JST PH | 2 | Each camera | Timing and strobe board |
 | USB-C | 1 | Power supply | Timing and strobe board |
 

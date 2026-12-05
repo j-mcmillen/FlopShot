@@ -22,5 +22,5 @@ for t in b.GetTracks():
         ax.plot([mm(s.x), mm(e.x)], [mm(s.y), mm(e.y)], color=c, lw=1.6, ls='-' if t.GetLayer() == pcbnew.F_Cu else ':')
 for i, n in enumerate(nets):
     ax.text(1, 2 + 2.2 * i, n, color=col[i % len(col)], fontsize=9)
-ax.set_xlim(0, 100); ax.set_ylim(100, 0); ax.set_aspect('equal'); ax.grid(alpha=0.2)
+ax.set_xlim(0, 100); ax.set_ylim(110, 0); ax.set_aspect('equal'); ax.grid(alpha=0.2)
 fig.savefig(sys.argv[2], dpi=110, bbox_inches='tight')

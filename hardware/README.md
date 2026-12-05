@@ -4,14 +4,15 @@ This folder is for the hardware portion of FlopShot.
 The hardware portion is the timing and strobe board.
 The board controls the cameras and the strobe and holds the trigger sensors and the side radar.
 
-![Front of the timing and strobe board, revision J](timing-strobe-board/docs/preview-front.png)
+![Front of the timing and strobe board, revision K](timing-strobe-board/docs/preview-front.png)
 
 ## Status
 
-The timing and strobe board is at revision J.
-Revision J has twelve JNJ 3838 emitters and a new board layout.
-The two camera connectors are opposite each other. The two USB sockets are on the bottom edge.
-No board of revision J exists at this time. No person measured the design.
+The timing and strobe board is at revision K.
+Revision K has an ESP32-S3 controller board, twelve JNJ 3838 emitters and a new board layout. The board is 100 mm x 110 mm.
+The controller board is along the top edge. The radar module is in the top left corner. The emitters are at the bottom centre.
+The two camera connectors are opposite each other. The three USB sockets are on the right edge.
+No board of revision K exists at this time. No person measured the design.
 Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order a board.
 
 ## Contents
@@ -22,7 +23,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [docs/hardware-design.md](docs/hardware-design.md) | How the board operates, test points, manufacture, procedures |
 | [docs/bom.md](docs/bom.md) | Bill of materials |
 | [timing-strobe-board/](timing-strobe-board/) | KiCad project: schematic, board with 4 layers, symbol library, footprint library |
-| [timing-strobe-board/fab/rev-J/](timing-strobe-board/fab/rev-J/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| [timing-strobe-board/fab/rev-K/](timing-strobe-board/fab/rev-K/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
 | [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design review of revision F |
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
 | [timing-strobe-board/archive/rev-F/](timing-strobe-board/archive/rev-F/) | Revision F (2 layers), for reference only |

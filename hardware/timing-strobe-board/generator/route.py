@@ -12,7 +12,7 @@ import sys, math, heapq, time
 import numpy as np
 import pcbnew
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 100.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 110.0
 RES = 0.1
 NX, NY = int(round(W / RES)) + 1, int(round(H / RES)) + 1
 CLR = 0.2                      # copper to copper
@@ -26,11 +26,12 @@ EDGE = 0.4                     # copper to board edge
 PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB',
             'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/RAD_5V', '/RAD_VIN'}
 LAST = ['+15V', '+5V', '+3V3']
-FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK']   # rev J: these get the direct paths, before the board fills up
-LOOP = (12.0, 1.0, 88.0, 52.0)           # keep the back-side ground plane whole under the strobe loop
+FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/STROBE_A', '/STROBE_B', '/FSIN_CMD']   # these get the direct paths, before the board fills up
+NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
+LOOP = (12.0, 58.0, 88.0, 109.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
 # and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(31.4, 8.6, 68.2, 37.0), (27.0, 0.5, 73.0, 8.6), (13.4, 0.5, 27.0, 12.7), (73.0, 0.5, 86.6, 12.7)]   # rev J floorplan
+STROBE_ONLY = [(31.8, 73.0, 68.6, 101.4), (27.0, 101.4, 73.0, 109.5), (73.0, 97.3, 86.6, 109.5), (13.4, 97.3, 27.0, 109.5)]   # rev K floorplan (rev J block turned 180 degrees)
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
 VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer
@@ -38,27 +39,30 @@ VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four la
 PAD_VIA_GAP, PAD_VIA_GAP_FINE = 0.45, 0.55   # via centre to the edge of a surface-mount pad: the ring stays 0.15 mm (0.25) clear, the hole 0.3 mm
 FINE_PAD = 0.62                              # a pad narrower than this counts as fine pitch
 FINE_REFS = ('MK1',)                         # parts whose pads always get the larger gap
-NO_BACK = [(5.0, 52.0, 24.0, 66.0), (60.9, 48.4, 82.9, 63.4), (39.4, 68.1, 59.4, 78.1)]   # the analog blocks: little back-side traffic under them
+NO_BACK = [(5.0, 50.1, 24.0, 64.2), (17.1, 29.7, 39.1, 44.7), (49.1, 33.2, 69.1, 43.3)]   # the analog blocks: little back-side traffic under them
 NO_BACK_COST = 8.0
-J1_BODY = (8.4, 93.8, 21.6, 99.4)             # under the USB-C receptacle's shell: ground only on the front
+J1_BODY = (93.8, 54.4, 99.4, 67.7)             # under the USB-C receptacle's shell: ground only on the front
 HEADER_BACK_GAP = 0.7                        # other nets stay this much further from hand-soldered header pads on the back
 HEADER_SKIP = ('J2', 'J3')                   # the controller sockets keep the normal clearance
 AVOID_COST = 400.0
-_MIC = (5.0, 46.0, 28.0, 65.4)               # microphone amplifier and trigger comparator
-_RADAR = (61.0, 49.0, 99.0, 68.5)            # radar amplifier and its inputs
-_SWITCH = (28.0, 30.0, 71.5, 51.5)           # switch node bus, MOSFET and gate driver
+_MIC = (5.0, 44.1, 28.0, 63.6)               # microphone amplifier and trigger comparator
+_RADAR = (1.0, 24.6, 39.0, 44.1)            # radar amplifier and its inputs
+_SWITCH = (28.5, 58.5, 72.0, 80.0)           # switch node bus, MOSFET and gate driver
 NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
 # rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
-_DRIVER = (29.5, 36.8, 46.6, 51.5)             # gate driver and gate track
+_DRIVER = (53.4, 58.5, 70.5, 73.2)             # gate driver and gate track
 for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
     NET_AVOID[_n] = [_DRIVER]
 # rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
 # on the front there (it may pass on the back, with the two ground planes between it and the block).
-FRONT_ZONES = [((61.0, 49.5, 99.0, 68.6), ('/RAD_', '/ADC_', 'GND', '+15V')),                       # radar amplifier, regulator, module pins
-               ((3.0, 47.0, 38.3, 64.6), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
-               ((39.4, 68.1, 59.4, 78.1), ('/ADC_', '/RAD_5V', '/I2S_', '/MCLK_', '+3V3', 'GND')),   # converter
-               ((45.2, 36.8, 71.0, 51.3), ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR', 'GND')),   # MOSFET, switched bus, sense resistor
-               ((72.8, 65.9, 98.6, 91.6), ('/RAD_', 'GND'))]                                         # under the radar module: its cover sits on the board
+_CONV = ('/ADC_', '/RAD_5V', '/I2S_', '/MCLK_', '+3V3', 'GND')
+_SWN = ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR1_', '/STR2_', '/STR3_', '/STR4_', '/STR5_', '/STR6_', 'GND')   # the string nets by name: '/STR' alone also matched the camera STROBE nets
+FRONT_ZONES = [((0.5, 27.4, 39.0, 45.1), ('/RAD_', '/ADC_', 'GND', '+15V')),                         # radar amplifier, regulator, module pins
+               ((0.5, 45.1, 38.3, 62.8), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
+               ((49.1, 34.8, 61.0, 43.3), _CONV), ((61.0, 36.6, 69.1, 43.3), _CONV),                 # converter (the strip above its capacitors stays open)
+               ((42.5, 28.9, 61.3, 34.8), _CONV + ('+5V',)),                                         # the I2S pins: controller socket, external converter header, clock resistor
+               ((36.0, 58.7, 54.8, 73.2), _SWN), ((29.0, 63.0, 36.0, 73.2), _SWN),                   # MOSFET, switched bus, sense resistor
+               ((1.4, 1.5, 27.2, 27.4), ('/RAD_', 'GND'))]                                           # under the radar module: its cover sits on the board
 EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much: no runs along the edge
 FRONT_ONLY = ('/ADC_L', '/ADC_R', '/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
 TURN, TIGHT = 3.0, 0.8                   # cost of a bend, and of each step taken close to other copper
@@ -810,7 +814,7 @@ def ripup_loop(board, r, fails, t0):
         if not fails:
             break
         name = sorted(fails, key=lambda n: (n in LAST, len(r.pads[n])))[it % len(fails)]
-        rip = r.blockers(name)
+        rip = [n for n in r.blockers(name) if n not in NO_RIP]
         if not rip:
             # nothing in the way any more (an earlier rip-up may have opened a path): try it as it stands
             r.route_net(name)

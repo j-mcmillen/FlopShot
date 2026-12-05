@@ -1,0 +1,91 @@
+References,Qty,Value,Footprint,MPN,LCSC,Fit,Notes
+A1,1,K-LC2,RFbeam_K-LC2_THT,K-LC2-RFB-00D,,no,"RFbeam 24 GHz radar module. Not fitted by the assembler: solder by hand, cover against the board. Mouser 62-K-LC2."
+C1,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,"X5R, 50 V part. Kept small on purpose: USB PD limits the capacitance a sink may put on VBUS."
+C2 C21 C100,3,100nF 50V,C_0603_1608Metric,CC0603KRX7R9BB104,C14663,yes,
+C3 C4,2,1000uF 25V,CP_Elec_10x10.5,EEEFT1E102UP,C401766,yes,"Surface-mount can, 10 mm diameter, 10.5 mm tall, low ESR"
+C5 C6 C7 C8,4,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,"X5R, 50 V part. Place at the emitter strings and Q1."
+C9 C10 C74 C77 C79 C81 C84 C85 C88 C89,10,1uF 50V,C_0603_1608Metric,CL10A105KB8NNNC,C15849,yes,
+C20,1,1uF 50V,C_0805_2012Metric,CL21B105KBFNNNE,C28323,yes,
+C22,1,1nF 50V,C_0603_1608Metric,,,no,
+C30 C34,2,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,
+C31 C32 C33 C35 C41 C50 C51 C52 C53 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105,22,100nF,C_0603_1608Metric,CC0603KRX7R9BB104,C14663,yes,
+C40 C42 C83 C87 C91 C94 C96 C98 C101,9,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,
+C70 C80 C82 C86,4,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,
+C76,1,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,C0G/NP0 only: the microphone maker asks for no class 2 ceramic in the signal path.
+C99,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,
+C103,1,22nF,C_0603_1608Metric,CL10B223KB8NNNC,C21122,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
+D1,1,SS34,D_SMA,SS34,C8678,yes,Stops the capacitor bank feeding back into the USB port
+D2,1,SMAJ16A,D_SMA,SMAJ16A,C41376405,yes,
+D3,1,Yellow,LED_0603_1608Metric,NCD0603Y2,C89811,yes,"15 V present. Yellow, about 2 V forward drop: a 3 V green or white part would raise the turn-on point."
+D4,1,SS34,D_SMA,SS34,C8678,yes,
+D5,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,
+D6,1,BZT52C11,D_SOD-123,BZT52C11,C19077409,yes,11 V zener: D3 lights only when the rail is near 15 V
+D7,1,BZT52C12,D_SOD-123,BZT52C12,C19077410,yes,12 V clamp on the gate driver supply.
+D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21,12,JNJ3838 850nm,LED_JNJ_3838_3P,JNJ-3838JID0113B90/42mil/845-860nm,C19185848,yes,"Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly."
+F1,1,0.5A hold,Fuse_1812_4532Metric,BSMD1812-050-30V,C883141,yes,"Resettable fuse, 0.5 A hold, rated 24 V or more, 1812"
+J1,1,USB-C PD in,USB_C_Receptacle_GCT_USB4110,USB4110-GF-A,C5143397,yes,"GCT, 16 pin, all surface mount, two locating pegs. Power only: D+, D- and SBU are not used."
+J2,1,SuperMini left,PinSocket_1x08_P2.54mm_Vertical,,C27438,yes,
+J3,1,SuperMini right,PinSocket_1x08_P2.54mm_Vertical,,C27438,yes,
+J4,1,Camera A,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
+J5,1,Camera B,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
+J6,1,Mic module,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
+J7,1,Optical gate,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
+J8,1,Radar ADC,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
+J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,"Gain select, one 2.54 mm shunt: none = about 5, pins 1-2 = about 23, pins 2-3 = about 105."
+J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
+J11,1,GPIO0 select,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
+J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
+J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,yes,"JST PH, top entry, through-hole. Same cable family as the camera connectors."
+JP1,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 1 link: 0 ohm 1206. Remove to switch the string off.
+JP2,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 2 link: 0 ohm 1206. Remove to switch the string off.
+JP3,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 3 link: 0 ohm 1206. Remove to switch the string off.
+JP4,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 4 link: 0 ohm 1206. Remove to switch the string off.
+JP5,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Onboard microphone link: 0 ohm 0603. Remove to use a microphone module on J6.
+JP6,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Radar ADC data link: 0 ohm 0603. Remove to use the DIN pin of J8 for an external converter.
+JP7,1,0R,R_0603_1608Metric,,,no,Not fitted. Joins DP to DM at U10. Fit only if U10 is a CH224K (WCH datasheet 5.5).
+JP8,1,0R,R_0603_1608Metric,,,no,Not fitted. Puts 5 V on pin 4 of the sync connector.
+JP9,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 5 link: 0 ohm 1206. Remove to switch the string off.
+JP10,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 6 link: 0 ohm 1206. Remove to switch the string off.
+MK1,1,ZTS6117,ZillTek_ZTS6117_2.75x1.85mm,ZTS6117,C481300,yes,"ZillTek analog MEMS microphone, top port, -42 dBV/Pa, overload point 130 dB SPL. Supply 1.5 to 3.6 V. JLCPCB C481300."
+Q1,1,AOD4184A,TO-252-2,AOD4184A,C99124,yes,
+R1 R36 R51 R52 R75 R77 R80 R86 R90 R94,10,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,
+R2 R3 R98,3,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,
+R4 R33 R59 R60 R76,5,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,
+R5,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,"Link for the CH224A, whose supply pin takes VBUS directly. Fit 1k for a CH224K."
+R6,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Link for the CH224A. Fit 10k for a CH224K.
+R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V"
+R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
+R20,1,4.7R,R_0603_1608Metric,0603WAF470KT5E,C23164,yes,
+R21,1,2.2R,R_0603_1608Metric,0603WAF220KT5E,C22939,yes,
+R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92 R99,15,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,
+R23,1,10mR 1%,R_2512_6332Metric,HoJLR2512-3W-10mR-1%,C2903468,yes,"Current sense, low inductance"
+R24,1,10R,R_0805_2012Metric,,,no,
+R30 R91 R95 R100,4,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,
+R35,1,30k,R_0603_1608Metric,0603WAF3002T5E,C22984,yes,
+R53 R55 R71 R72 R79 R82 R83 R89 R93 R96 R97 R103,12,100k,R_0603_1608Metric,0603WAF1003T5E,C25803,yes,
+R57,1,27k,R_0603_1608Metric,0603WAF2702T5E,C22967,yes,
+R84,1,24k,R_0603_1608Metric,0603WAF2402T5E,C23352,yes,
+R85,1,5.6k,R_0603_1608Metric,0603WAF5601T5E,C23189,yes,
+R87,1,47k,R_0603_1608Metric,0603WAF4702T5E,C25819,yes,
+R101,1,1k,R_1206_3216Metric,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
+R102,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Lets the SAFE shunt hold ARM low against the controller pin.
+R104,1,15k,R_0603_1608Metric,0603WAF1502T5E,C22809,yes,
+R105,1,4.7k,R_0603_1608Metric,,,no,Not fitted. Pull-up position for GPIO8 (the module has its own).
+R106,1,4.7k,R_0603_1608Metric,,,no,Not fitted. Pull-up position for GPIO9 (the module has its own).
+R107,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,
+R108,1,1k,R_0603_1608Metric,,,no,Not fitted. Fit to divide SYNC_OUT down: 1k gives 3.4 V.
+R109,1,2k,R_0603_1608Metric,,,no,"Not fitted. With R51 (1k) sets the camera A trigger level: 2k gives 3.3 V, 560R gives 1.8 V."
+R110,1,2k,R_0603_1608Metric,,,no,"Not fitted. With R52 (1k) sets the camera B trigger level: 2k gives 3.3 V, 560R gives 1.8 V."
+R111 R112,2,10k,R_0603_1608Metric,,,no,Not fitted. Pull-up for an open-drain camera STROBE output.
+RV1,1,20k,Potentiometer_Bourns_TC33X_Vertical,TC33X-2-203E,C720648,yes,
+U1,1,UCC27511A,SOT-23-6,UCC27511ADBVR,C2676982,yes,
+U2 U5,2,74LVC1G123,VSSOP-8_2.3x2mm_P0.5mm,SN74LVC1G123DCUR,C352969,yes,
+U3,1,74LVC1G10,SOT-23-6,SN74LVC1G10DBVR,C403721,yes,
+U4,1,74LVC1G02,SOT-23-5,SN74LVC1G02DBVR,C16360,yes,
+U6 U7 U15,3,74AHCT1G125,SOT-23-5,SN74AHCT1G125DBVR,C7484,yes,
+U8 U9,2,LM393,SOIC-8_3.9x4.9mm_P1.27mm,LM393DR2G,C7955,yes,
+U10,1,CH224A,ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm,CH224A,C42459160,yes,"USB PD sink controller. Pad 11 is the exposed pad and the only ground. CH224A replaces the CH224K (same footprint): R5 and R6 are 0 ohm links for it. For a CH224K fit R5 = 1k, R6 = 10k and JP7."
+U11,1,LMV321,SOT-23-5,LMV321IDBVR,C7972,yes,
+U12,1,MCP6022,SOIC-8_3.9x4.9mm_P1.27mm,MCP6022T-I/SN,C57639,yes,
+U13,1,PCM1808,TSSOP-14_4.4x5mm_P0.65mm,PCM1808PWR,C55513,yes,
+U14,1,78M05,TO-252-2,L78M05ABDT-TR,C58069,yes,

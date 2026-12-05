@@ -24,8 +24,8 @@ D7,1,BZT52C12,D_SOD-123,BZT52C12,C19077410,yes,12 V clamp on the gate driver sup
 D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21,12,JNJ3838 850nm,LED_JNJ_3838_3P,JNJ-3838JID0113B90/42mil/845-860nm,C19185848,yes,"Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly."
 F1,1,0.5A hold,Fuse_1812_4532Metric,BSMD1812-050-30V,C883141,yes,"Resettable fuse, 0.5 A hold, rated 24 V or more, 1812"
 J1,1,USB-C PD in,USB_C_Receptacle_GCT_USB4110,USB4110-GF-A,C5143397,yes,"GCT, 16 pin, all surface mount, two locating pegs. Power only: D+, D- and SBU are not used."
-J2,1,SuperMini left,PinSocket_1x08_P2.54mm_Vertical,,C27438,yes,
-J3,1,SuperMini right,PinSocket_1x08_P2.54mm_Vertical,,C27438,yes,
+J2,1,"S3 board, inner row",PinSocket_1x22_P2.54mm_Vertical,,,yes,
+J3,1,"S3 board, outer row",PinSocket_1x22_P2.54mm_Vertical,,,yes,
 J4,1,Camera A,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
 J5,1,Camera B,JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal,S4B-PH-SM4-TB(LF)(SN),C265102,yes,
 J6,1,Mic module,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
@@ -33,7 +33,6 @@ J7,1,Optical gate,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
 J8,1,Radar ADC,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
 J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,"Gain select, one 2.54 mm shunt: none = about 5, pins 1-2 = about 23, pins 2-3 = about 105."
 J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
-J11,1,GPIO0 select,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
 J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
 J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,yes,"JST PH, top entry, through-hole. Same cable family as the camera connectors."
 JP1,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 1 link: 0 ohm 1206. Remove to switch the string off.
@@ -57,7 +56,7 @@ R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k 
 R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
 R20,1,4.7R,R_0603_1608Metric,0603WAF470KT5E,C23164,yes,
 R21,1,2.2R,R_0603_1608Metric,0603WAF220KT5E,C22939,yes,
-R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92 R99,15,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,
+R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92,14,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,
 R23,1,10mR 1%,R_2512_6332Metric,HoJLR2512-3W-10mR-1%,C2903468,yes,"Current sense, low inductance"
 R24,1,10R,R_0805_2012Metric,,,no,
 R30 R91 R95 R100,4,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,
@@ -70,8 +69,6 @@ R87,1,47k,R_0603_1608Metric,0603WAF4702T5E,C25819,yes,
 R101,1,1k,R_1206_3216Metric,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
 R102,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Lets the SAFE shunt hold ARM low against the controller pin.
 R104,1,15k,R_0603_1608Metric,0603WAF1502T5E,C22809,yes,
-R105,1,4.7k,R_0603_1608Metric,,,no,Not fitted. Pull-up position for GPIO8 (the module has its own).
-R106,1,4.7k,R_0603_1608Metric,,,no,Not fitted. Pull-up position for GPIO9 (the module has its own).
 R107,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,
 R108,1,1k,R_0603_1608Metric,,,no,Not fitted. Fit to divide SYNC_OUT down: 1k gives 3.4 V.
 R109,1,2k,R_0603_1608Metric,,,no,"Not fitted. With R51 (1k) sets the camera A trigger level: 2k gives 3.3 V, 560R gives 1.8 V."

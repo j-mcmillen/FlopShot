@@ -17,7 +17,7 @@ It does not give a design. The design decisions are open.
 
 | Part | Operates on | Folder | Function |
 | --- | --- | --- | --- |
-| Controller firmware | ESP32-C3 SuperMini on the board | [software/firmware/](../firmware/) | Gets the trigger. Controls the cameras and the strobe. Reads the radar. |
+| Controller firmware | ESP32-S3 controller board on the timing and strobe board | [software/firmware/](../firmware/) | Gets the trigger. Controls the cameras and the strobe. Reads the radar. |
 | Computer software | Computer with the two cameras | [software/host/](../host/) | Gets the images. Calculates the shot data. Sends the shot data to the simulator software. |
 
 The simulator software is OpenGolfSim.
@@ -34,13 +34,13 @@ The controller firmware must do these functions:
 - Command the strobe to flash at accurate times after the trigger.
 - Record the time of each flash for the computer software.
 - Read the data of the side radar.
-- Measure the bank voltage if the shunt on J11 selects this function.
+- Measure the bank voltage.
 - Send the data of each shot to the computer through USB.
 - Get the settings from the computer through USB.
 
 Decisions that are open:
 
-- The development framework for the ESP32-C3.
+- The development framework for the ESP32-S3.
 - The number of flashes for each shot and the time between them.
 - The format of the messages on the USB link.
 - The use of the radar data.

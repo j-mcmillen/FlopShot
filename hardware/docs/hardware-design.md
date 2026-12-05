@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision J (5 December 2026).
+Applies to: timing and strobe board, revision K (5 December 2026).
 
 ## 1. About this document
 
@@ -17,10 +17,11 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision J is a design. No board of this revision exists at this time.
-Revision J has six emitter strings. Revision H had five.
-In revision J the radar channel Q uses the first amplifier and channel I uses the second amplifier.
-The board layout of revision J is new. Section 7 gives the layout.
+Revision K is a design. No board of this revision exists at this time.
+Revision K has a different controller and a different board layout from revision J. The other circuits are the same.
+The board has six emitter strings.
+The radar channel Q uses the first amplifier and channel I uses the second amplifier.
+The board layout of revision K is new. Section 7 gives the layout.
 The design passed the KiCad design rule check with no errors.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
@@ -87,11 +88,11 @@ D4 absorbs the voltage peak when Q1 opens.
 
 ### Block E: flash limiter
 
-The controller gives the flash command on GPIO4.
+The controller gives the flash command on GPIO8.
 U2 makes a pulse of a maximum of 47 microseconds from each command.
 U5 prevents a new pulse for approximately 300 microseconds.
 U3 and U4 let the pulse go to the gate driver only when ARM is high.
-R102 (1 kilohm) connects GPIO10 to ARM.
+R102 (1 kilohm) connects GPIO9 to ARM.
 A shunt on J10 pins 1-2 connects ARM to ground.
 
 The controller firmware must obey this rule (see also [the hardware interface document](../../software/docs/hardware-interface.md)):
@@ -100,16 +101,19 @@ If ARM goes high while the flash command is high, U2 makes one flash.
 
 ### Block F: controller
 
-The ESP32-C3 SuperMini installs in the sockets J2 and J3.
-The USB socket of the SuperMini is at the bottom edge of the board. The plug stays outside the board.
-The SuperMini supplies 5 V and 3.3 V to the logic on the board.
+The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
+It installs in the sockets J2 and J3. Each socket has 22 pins. The two sockets are 25.4 mm apart.
+The antenna end of the controller board points to the left. Its two USB sockets are at the right edge of the board. The plugs stay outside the board.
+All signals are on J2, the row that points into the board. J3 connects only to ground.
+The controller board supplies 5 V and 3.3 V to the logic on the board.
+The board does not use the strapping pins, the USB pins and the PSRAM pins of the ESP32-S3.
 
 ### Block G: camera interface
 
 U6 and U7 send the trigger command to the cameras at 5 V logic.
 R51 and R52 (1 kilohm) are in series with the trigger outputs.
 U8 (LM393) compares each camera strobe signal with a reference of approximately 0.9 V.
-The outputs of U8 go to GPIO6 and GPIO7.
+The outputs of U8 go to GPIO15 and GPIO16.
 
 ### Block H: microphone trigger
 
@@ -147,10 +151,11 @@ Remove JP6 before you use an external converter on J8.
 ### Block M: safety, access and synchronization
 
 This block is new in revision G.
-It contains the SAFE header (J10), the GPIO0 selector (J11), the debug header (J12) and the SYNC connector (J13).
+It contains the SAFE header (J10), the debug header (J12) and the SYNC connector (J13).
 U15 sends the flash signal to J13 at 5 V logic.
 A second radar unit can use this signal.
-R103 and R104 divide the bank voltage for GPIO0.
+R103 and R104 divide the bank voltage for GPIO10.
+The optical gate input goes to GPIO11.
 
 ## 5. Headers and links
 
@@ -158,10 +163,9 @@ R103 and R104 divide the bank voltage for GPIO0.
 | --- | --- | --- |
 | J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
 | J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
-| J11 | IO0 SEL | Pins 1-2: GPIO0 is the optical gate input. Pins 2-3: GPIO0 measures the bank voltage. |
 | JP1 to JP4, JP9, JP10 | - | 0 ohm links. Each link connects one string. |
 | JP5 | - | 0 ohm link. Connects the microphone amplifier to the trigger. |
-| JP6 | - | 0 ohm link. Connects the radar converter to GPIO20. |
+| JP6 | - | 0 ohm link. Connects the radar converter to GPIO4. |
 | JP7 | - | Not installed. Connects the two data pins of U10. |
 | JP8 | - | Not installed. Supplies 5 V to J13 pin 4. |
 
@@ -176,9 +180,9 @@ R103 and R104 divide the bank voltage for GPIO0.
 | TP5, TP6 | Ground | TP18 | 5 V supply of the radar section |
 | TP7 | Flash command | TP19 | Radar amplifier output I (second amplifier) |
 | TP8 | Output of U2 | TP20 | Radar amplifier output Q (first amplifier) |
-| TP9 | Hold-off signal (HOLD) | TP21 | Master clock at the controller |
-| TP10 | Flash pulse to the gate driver circuit | TP22 | Trigger output to camera B |
-| TP11 | ARM | TP23 to TP26 | Ground posts with a 1 mm hole |
+| TP9 | Hold-off signal (HOLD) | TP22 | Trigger output to camera B |
+| TP10 | Flash pulse to the gate driver circuit | TP23 to TP26 | Ground posts with a 1 mm hole |
+| TP11 | ARM | | |
 | TP12 | Trigger output to camera A | | |
 | TP13 | Strobe signal A after the comparator | | |
 
@@ -188,14 +192,17 @@ R103 and R104 divide the bank voltage for GPIO0.
 - The two inner layers are ground planes. Only via holes go through them.
 - The front has all the parts and the copper for the flash current.
 - The back has signal tracks and a ground fill.
-- The emitters are at the top centre. The two bank capacitors are in the top corners.
-- The MOSFET is in the centre, directly below the emitter strings. The gate driver is on its left. The current sensor is on its right.
-- The flash limiter is below the MOSFET. The radar converter is below the flash limiter. The SuperMini is at the bottom centre.
-- The camera connectors are on the left edge and the right edge. They are opposite each other, 36 mm from the top edge.
-- The power input and the USB socket of the SuperMini are on the bottom edge.
-- The radar module is on the right edge. Its amplifier is above its pins. Its regulator is adjacent to its supply pin.
-- The microphone circuit is at the left centre.
-- The headers GATE, IO0 SEL, RADAR and SYNC are on the left of the SuperMini. The headers SAFE and DEBUG are on its right.
+- The board is 100 mm wide and 110 mm high.
+- The controller board is along the top edge. Its USB sockets are at the right edge.
+- The radar module is in the top left corner. Its amplifier and its regulator are below its pins. The radar converter is adjacent to the amplifier, below the I2S pins of the controller.
+- The emitters are at the bottom centre. The two bank capacitors are in the bottom corners.
+- The MOSFET is in the centre, directly above the emitter strings. The gate driver is on its right. The current sensor is on its left.
+- The flash limiter is below the flash pin and the ARM pin of the controller. Its output goes down the centre of the board to the gate driver.
+- The camera connectors are on the left edge and the right edge. They are opposite each other, 79.5 mm from the top edge.
+- The power input is on the right edge, below the controller board.
+- The microphone circuit is on the left, below the radar circuits.
+- The headers RADAR and DEBUG are directly below the controller pins that they use. The connectors GATE and SYNC are in the centre. The header SAFE is at the end of the row of test points.
+- The strobe circuit has the same layout as in revision J, turned 180 degrees.
 - On the front, the area of each analog circuit contains only the tracks of that circuit. Other tracks go across on the back.
 - Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
 - Vias are 0.6 mm in diameter with a 0.3 mm hole. The solder mask covers them.
@@ -229,26 +236,26 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 2. Install the headers J6 to J12.
 3. Install the connector J13.
 4. Put the radar module A1 on the front of the board with its cover against the board.
-5. Make sure that the pin row of the module is at the top.
+5. Make sure that the pin row of the module is at the bottom of the module, adjacent to the amplifier.
 6. Solder the five pins of the module.
 
 If you install the emitters by hand, obey these steps:
 
 1. Use a diode tester to find the cathode of the emitter. The emitter has no mark for the cathode on its top.
 2. Look at the bottom of the emitter. The cathode pad is the outer pad that is 0.5 mm wide. The other outer pad is 0.4 mm wide.
-3. Find the short white line below the footprint on the board. This line is on the side of the cathode.
+3. Find the short white line above the footprint on the board. This line is on the side of the cathode.
 4. Put the emitter on the footprint with the cathode pad on the side of the white line.
 5. Do this for all twelve emitters. All twelve point in the same direction.
 6. Do not touch the lens with the soldering iron. Do not push on the lens.
 
-**CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION CAN CAUSE DAMAGE TO THE EMITTER. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE LOWER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE TOP.**
+**CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION CAN CAUSE DAMAGE TO THE EMITTER. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE UPPER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE BOTTOM.**
 
 ## 10. Procedure: apply power for the first time
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER.**
 
 1. Install a shunt on J10 pins 1-2 (SAFE).
-2. Do not install the SuperMini.
+2. Do not install the controller board.
 3. Connect the USB-C power supply to J1.
 4. Make sure that D3 ("15V OK") comes on.
 5. Measure the voltage at TP17. The voltage must be between 14 V and 15 V.
@@ -258,8 +265,8 @@ If you install the emitters by hand, obey these steps:
 9. Disconnect the power supply.
 10. Wait 30 seconds.
 11. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
-12. Install the SuperMini with its USB socket at the bottom edge of the board.
-13. Connect the SuperMini to the computer.
+12. Install the controller board with its USB sockets at the right edge of the board. The text "ANTENNA END" and "USB END" on the board shows the direction.
+13. Connect the controller board to the computer.
 14. Connect the USB-C power supply to J1.
 15. Keep the shunt on J10 pins 1-2 until the firmware is correct.
 
@@ -269,6 +276,8 @@ Do these items before you order the board:
 
 - Use a diode tester on one emitter. Find which side of the emitter is the cathode. The datasheet does not show this clearly.
 - Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
+- Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
+- Read the pin labels on the controller board. Compare them with the pin names on the board layout.
 - Make sure that pin 1 of the camera cable connects to FSIN.
 - Measure the trigger input and the strobe output of the camera with an oscilloscope.
 - Open the board in your version of KiCad. Do the design rule check.
@@ -278,7 +287,7 @@ These items stay open until a board exists:
 
 - The CH224A with a 56 kilohm resistor was not tested.
 - WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
-- No independent person examined revision G, revision H or revision J. The design review in `docs/` is for revision F.
+- No independent person examined revision G, revision H, revision J or revision K. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
-- A script made the board layout of revision J. Make sure that two USB-C plugs go into the two sockets on the bottom edge at the same time.
+- A script made the board layout of revision K. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.

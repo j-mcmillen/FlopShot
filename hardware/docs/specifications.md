@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision J (5 December 2026).
+Applies to: timing and strobe board, revision K (5 December 2026).
 
 ## 1. About this document
 
@@ -12,8 +12,10 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision J is a design. No board of this revision exists at this time.
-- Revision J has 12 emitters and a new board layout. Revision H had 10 emitters. Revision G had 8 emitters of a different type.
+- Revision K is a design. No board of this revision exists at this time.
+- Revision K has an ESP32-S3 controller board and a new board layout. Revision J had an ESP32-C3 SuperMini.
+- Revision K has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
+- The outline of the controller board comes from a photograph. Only the distance between its two pin rows was measured.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
 
@@ -23,16 +25,19 @@ An STE checker tool did not examine the text.
 
 | Parameter | Value |
 | --- | --- |
-| Dimensions | 100 mm x 100 mm |
+| Dimensions | 100 mm x 110 mm (width x height) |
 | Thickness | 1.6 mm |
 | Copper layers | 4 (front, ground plane, ground plane, back) |
-| Mounting holes | 4, for M3 screws, 4 mm from each edge at each corner |
+| Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.9 mm from the left edge and 5 mm from the top edge. One is 3.8 mm from the right edge and 41.9 mm from the top edge. |
 | Side for parts | Front only |
-| Maximum height of parts | Approximately 14 mm (the SuperMini in its sockets) |
+| Maximum height of parts | Approximately 14 mm (the controller board in its sockets) |
 | Height of the bank capacitors | 10.5 mm |
-| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 36 mm from the top edge. |
-| USB sockets | Bottom edge. The 15 V power input is 15 mm from the left edge. The SuperMini is at the centre. |
-| Space below the bottom edge | Necessary for two USB-C plugs and their cables |
+| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 79.5 mm from the top edge. |
+| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 61 mm from the top edge. |
+| Space at the right edge | Necessary for three USB-C plugs and their cables |
+| Emitters | Bottom centre |
+| Radar module | Top left corner |
+| Controller board | Along the top edge. Its antenna end points to the left. |
 
 ### 3.2 Power
 
@@ -43,7 +48,7 @@ An STE checker tool did not examine the text.
 | Voltage at TP17 (+15V) | Approximately 14.5 V (calculated) |
 | Current from the 15 V supply | Less than 1 A (calculated) |
 | Parts on the 15 V supply | Strobe, gate driver, radar section |
-| Supply for the logic | 5 V and 3.3 V from the SuperMini. The SuperMini gets power from its own USB socket. |
+| Supply for the logic | 5 V and 3.3 V from the controller board. The controller board gets power from its own USB sockets. |
 | Indicator | D3 ("15V OK") comes on when the supply is more than approximately 13 V. |
 
 A power supply that gives only 5 V does not let the strobe flash.
@@ -88,7 +93,7 @@ Remove a link to switch off that string.
 | Strobe input | Comparator. The threshold is approximately 0.9 V. The output to the controller is high when the camera signal is above the threshold. |
 | Strobe input, pull-up option | Install R111 and R112 (10 kilohm to 3.3 V) |
 
-One controller pin (GPIO5) gives the trigger command for the two cameras.
+One controller pin (GPIO17) gives the trigger command for the two cameras.
 
 ### 3.5 Impact trigger
 
@@ -101,7 +106,7 @@ One controller pin (GPIO5) gives the trigger command for the two cameras.
 | Trigger range, no shunt | Approximately 98 to 119 dB SPL (calculated, for a constant tone) |
 | Trigger range, gain 23 | Approximately 85 to 106 dB SPL (calculated, for a constant tone) |
 | Trigger range, gain 105 | Approximately 72 to 93 dB SPL (calculated, for a constant tone) |
-| Output to the controller | MIC_TRIG_N on GPIO3. The signal is low when the sound is above the threshold. |
+| Output to the controller | MIC_TRIG_N on GPIO18. The signal is low when the sound is above the threshold. |
 | External microphone | Header J6 (3.3 V, ground, signal). Remove JP5 before you use J6. |
 | Optical gate | Header J7 (3.3 V, ground, signal) |
 
@@ -115,8 +120,8 @@ One controller pin (GPIO5) gives the trigger command for the two cameras.
 | Frequency range of the amplifier | Approximately 16 Hz to 16 kHz (calculated) |
 | Converter | PCM1808, stereo, I2S output |
 | Sample rate | 48 kHz with a master clock of 12.288 MHz |
-| Master clock | The controller supplies it on GPIO2. |
-| Channels | Q is the left channel. I is the right channel. (Revision H and before: I left, Q right.) |
+| Master clock | The controller supplies it on GPIO7. |
+| Channels | Q is the left channel. I is the right channel. |
 | Supply | 5 V from a regulator on the 15 V supply |
 
 The radar section operates only when the USB-C power supply is connected.
@@ -125,33 +130,40 @@ The radar section operates only when the USB-C power supply is connected.
 
 [The hardware interface document](../../software/docs/hardware-interface.md) gives the rules for the firmware.
 
-| SuperMini pin | Signal on the board | Function |
+The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
+It has two rows of 22 pins. The rows are 25.4 mm apart. The module is an ESP32-S3-WROOM-1 (N16R8).
+All signals are on the row that points into the board (J2). The other row (J3) connects only to ground.
+
+| Controller pin | Signal on the board | Function |
 | --- | --- | --- |
-| GPIO0 | GPIO0 | Optical gate input or bank voltage. J11 selects the function. |
-| GPIO1 | I2S_WS | Word clock to the radar converter |
-| GPIO2 | MCLK_MCU | Master clock to the radar converter |
-| GPIO3 | MIC_TRIG_N | Impact trigger input |
-| GPIO4 | FLASH_MCU | Flash command output |
-| GPIO5 | FSIN_CMD | Camera trigger command output |
-| GPIO6 | STB_A | Strobe signal from camera A |
-| GPIO7 | STB_B | Strobe signal from camera B |
-| GPIO8 | IO8 | Debug header J12 |
-| GPIO9 | IO9 | Debug header J12 |
-| GPIO10 | ARM_MCU | ARM output |
-| GPIO20 | I2S_DIN | Data from the radar converter |
-| GPIO21 | I2S_BCLK | Bit clock to the radar converter |
+| GPIO4 | I2S_DIN | Data from the radar converter |
+| GPIO5 | I2S_BCLK | Bit clock to the radar converter |
+| GPIO6 | I2S_WS | Word clock to the radar converter |
+| GPIO7 | MCLK_MCU | Master clock to the radar converter |
+| GPIO8 | FLASH_MCU | Flash command output |
+| GPIO9 | ARM_MCU | ARM output |
+| GPIO10 | VBANK_SNS | Bank voltage (analog input) |
+| GPIO11 | GATE_IN | Optical gate input |
+| GPIO12 | IO12 | Debug header J12 |
+| GPIO13 | IO13 | Debug header J12 |
+| GPIO14 | IO14 | Debug header J12 |
+| GPIO15 | STB_A | Strobe signal from camera A |
+| GPIO16 | STB_B | Strobe signal from camera B |
+| GPIO17 | FSIN_CMD | Camera trigger command output |
+| GPIO18 | MIC_TRIG_N | Impact trigger input |
+
+The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO48) and the UART pins.
 
 ### 3.8 Other connectors
 
 | Connector | Pins |
 | --- | --- |
-| J8 (RADAR) | 5 V, 3.3 V, ground, bit clock, word clock, data. For an external converter. |
+| J8 (RADAR) | 1 5 V, 2 3.3 V, 3 ground, 4 data, 5 bit clock, 6 word clock. For an external converter. |
 | J10 (SAFE) | 1 ARM, 2 ground, 3 not connected |
-| J11 (IO0 SEL) | 1 optical gate, 2 GPIO0, 3 bank voltage |
-| J12 (DEBUG) | 1 3.3 V, 2 ground, 3 GPIO8, 4 GPIO9, 5 ground, 6 not connected |
+| J12 (DEBUG) | 1 3.3 V, 2 GPIO12, 3 GPIO13, 4 GPIO14, 5 ground, 6 ground |
 | J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 optical gate signal, 4 5 V (only with JP8 installed) |
 
-The bank voltage at J11 pin 3 is 0.130 times the voltage of the bank.
+The voltage at GPIO10 is 0.130 times the voltage of the bank.
 
 ## 4. Safety functions in the hardware
 
