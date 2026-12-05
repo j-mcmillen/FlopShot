@@ -1,21 +1,46 @@
 # FlopShot
 
 FlopShot is a launch monitor for an indoor golf simulator that you can make yourself.
-Two cameras and an infrared strobe record the ball immediately after the club hits it.
-A computer calculates the speed and the direction of the ball and sends them to the simulator software.
+A launch monitor measures the movement of the golf ball immediately after the club hits it.
+The simulator software uses these measurements to show the flight of the ball.
 
-![Front of the timing and strobe board, revision G](hardware/timing-strobe-board/docs/preview-front.png)
+## How it operates
+
+Two cameras and an infrared strobe record the ball immediately after the impact.
+A controller gets a signal from a trigger sensor and commands the cameras and the strobe.
+A computer finds the ball in the images and calculates the speed and the direction of the ball.
+The computer sends this data to the simulator software (OpenGolfSim).
+
+```mermaid
+flowchart LR
+    T[Trigger sensors] --> C[Controller firmware]
+    C -->|flash command| S[Strobe]
+    C -->|trigger command| K[Two cameras]
+    K -->|images| H[Computer software]
+    C -->|flash times| H
+    H -->|shot data| O[OpenGolfSim]
+```
+
+[The system overview](docs/system-overview.md) gives the full sequence and the parts of the system.
 
 ## Structure of the repository
 
 FlopShot has a hardware portion and a software portion.
-Each portion has its own folder and its own documents.
+Each portion has its own folder, its own README file and its own documents.
 
-| Folder | Contents | Status |
-| --- | --- | --- |
-| [docs/](docs/) | Documents for the full system | Written |
-| [hardware/](hardware/) | Timing and strobe board (KiCad project, files for manufacture) and the hardware documents | Design at revision G. No board exists at this time. |
-| [software/](software/) | Controller firmware, computer software and the software documents | No code exists at this time. |
+| Folder | Contents |
+| --- | --- |
+| [docs/](docs/) | Documents for the full system |
+| [hardware/](hardware/) | The electronics of the launch monitor and the hardware documents |
+| [software/](software/) | The controller firmware, the computer software and the software documents |
+
+## Status
+
+| Portion | Status |
+| --- | --- |
+| Full system | The plan and the requirements are written. No system exists at this time. |
+| Hardware | The design of the electronics is complete but not made. See [hardware/](hardware/). |
+| Software | No code exists at this time. The necessary functions are written. See [software/](software/). |
 
 ## Documents
 
@@ -24,26 +49,16 @@ Each portion has its own folder and its own documents.
 | Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
 | Full system | [docs/safety.md](docs/safety.md) | Hazards |
 | Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
-| Hardware | [hardware/docs/specifications.md](hardware/docs/specifications.md) | Specifications of the board |
-| Hardware | [hardware/docs/hardware-design.md](hardware/docs/hardware-design.md) | How the board operates, manufacture, procedures, open items |
-| Hardware | [hardware/docs/bom.md](hardware/docs/bom.md) | Bill of materials |
-| Software | [software/docs/software-overview.md](software/docs/software-overview.md) | Parts of the software, necessary functions, open decisions |
-| Software | [software/docs/hardware-interface.md](software/docs/hardware-interface.md) | Controller pins and rules for the firmware |
+| Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |
+| Software | [software/README.md](software/README.md) | Contents and status of the software portion |
 
 The documents obey the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine them.
-The engineering record in `hardware/timing-strobe-board/README.md` is not in Simplified Technical English.
 
 ## Safety
 
-**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER.**
-
-No person did an eye safety calculation for this design.
-Read [docs/safety.md](docs/safety.md) before you assemble or operate the system.
+**WARNING: THE SYSTEM USES AN INFRARED STROBE THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](docs/safety.md) BEFORE YOU ASSEMBLE OR OPERATE THE SYSTEM.**
 
 ## License
 
 The file [LICENSE](LICENSE) gives the license of this repository (GNU General Public License, version 3).
-
-The schematic and the board contain symbols and footprints from the KiCad libraries.
-The letters of the FlopShot name on the board come from the Montserrat font (SIL Open Font License).
