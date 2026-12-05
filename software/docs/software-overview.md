@@ -1,0 +1,75 @@
+# FlopShot software overview
+
+## 1. About this document
+
+This document gives the plan for the software portion of FlopShot.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+[The system overview](../../docs/system-overview.md) shows how the software and the hardware operate together.
+
+## 2. Status
+
+No code exists at this time.
+This document gives the functions that the software must have.
+It does not give a design. The design decisions are open.
+
+## 3. Parts of the software
+
+| Part | Operates on | Folder | Function |
+| --- | --- | --- | --- |
+| Controller firmware | ESP32-C3 SuperMini on the board | [software/firmware/](../firmware/) | Gets the trigger. Controls the cameras and the strobe. Reads the radar. |
+| Computer software | Computer with the two cameras | [software/host/](../host/) | Gets the images. Calculates the shot data. Sends the shot data to the simulator software. |
+
+The simulator software is OpenGolfSim.
+OpenGolfSim is not a part of this repository.
+
+## 4. Controller firmware
+
+The controller firmware must do these functions:
+
+- Obey the rules in [the hardware interface document](hardware-interface.md).
+- Keep the strobe safe. Set ARM to high only while the system waits for a shot.
+- Find the impact from a trigger sensor: the microphone, the optical gate or the side radar.
+- Send the trigger command to the cameras.
+- Command the strobe to flash at accurate times after the trigger.
+- Record the time of each flash for the computer software.
+- Read the data of the side radar.
+- Measure the bank voltage if the shunt on J11 selects this function.
+- Send the data of each shot to the computer through USB.
+- Get the settings from the computer through USB.
+
+Decisions that are open:
+
+- The development framework for the ESP32-C3.
+- The number of flashes for each shot and the time between them.
+- The format of the messages on the USB link.
+- The use of the radar data.
+
+## 5. Computer software
+
+The computer software must do these functions:
+
+- Get the images from the two cameras through USB.
+- Get the times of the flashes from the controller firmware.
+- Find the ball in each image.
+- Calculate the position of the ball in three dimensions from the two cameras.
+- Calculate the speed and the two launch angles of the ball.
+- Calculate the spin of the ball in a later version.
+- Send the shot data to OpenGolfSim.
+- Do the calibration of the two cameras.
+
+Decisions that are open:
+
+- The programming language and the vision library.
+- The operating system of the computer.
+- The method to send the shot data to OpenGolfSim.
+- The method of calibration.
+- The method to measure the spin.
+
+## 6. Sequence of the work
+
+1. Make a first board and do the measurements in [section 11 of the hardware design](../../hardware/docs/hardware-design.md#11-items-that-are-open).
+2. Write controller firmware that can flash the strobe and trigger the cameras safely.
+3. Write computer software that can record the images of a ball.
+4. Add the calculation of the shot data.
+5. Add the link to OpenGolfSim.

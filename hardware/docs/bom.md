@@ -1,4 +1,4 @@
-# FlopShot bill of materials
+# FlopShot hardware bill of materials
 
 Applies to: timing and strobe board, revision G (4 December 2026).
 
@@ -13,12 +13,14 @@ An STE checker tool did not examine the text.
 A script makes the parts list from the schematic.
 Do not change the lists by hand. Change the schematic and make the lists again.
 
+The paths start at the folder `hardware/`.
+
 | File | Contents |
 | --- | --- |
-| `hardware/timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
-| `hardware/timing-strobe-board/fab/rev-G/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
-| `hardware/timing-strobe-board/fab/rev-G/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
-| `hardware/timing-strobe-board/fab/rev-G/fit-by-hand.csv` | Parts that you install by hand |
+| `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
+| `timing-strobe-board/fab/rev-G/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
+| `timing-strobe-board/fab/rev-G/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
+| `timing-strobe-board/fab/rev-G/fit-by-hand.csv` | Parts that you install by hand |
 
 ## 3. Summary
 
@@ -46,16 +48,7 @@ These parts set the output and the safety limits of the strobe.
 
 ## 5. Parts of the system that are not on the board
 
-| Item | Quantity |
-| --- | --- |
-| Camera, Innomaker U20CAM-9281M | 2 |
-| Lens, M12 mount, 4 mm | 2 |
-| Band-pass filter, 850 nm | 2 |
-| ESP32-C3 SuperMini | 1 |
-| USB-C power supply with USB Power Delivery and a 15 V output | 1 |
-| Cable, JST PH, 4 wires, for the camera | 2 |
-| USB cables | 3 |
-| Screws, M3 | 4 |
+[The system overview](../../docs/system-overview.md) gives these parts.
 
 ## 6. Parts list of the board
 

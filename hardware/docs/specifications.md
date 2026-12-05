@@ -1,53 +1,24 @@
-# FlopShot specifications
+# FlopShot hardware specifications
 
 Applies to: timing and strobe board, revision G (4 December 2026).
 
 ## 1. About this document
 
-This document gives the specifications of the FlopShot hardware.
+This document gives the specifications of the timing and strobe board.
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
-Section 9 gives the technical names that the documents use.
+[The glossary](../../docs/glossary.md) gives the technical names that the documents use.
+[The system overview](../../docs/system-overview.md) gives the purpose and the parts of the system.
 
 ## 2. Status
 
 - Revision G is a design. No board of this revision exists at this time.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
-- The computer software and the controller firmware are not in this repository at this time.
 
-## 3. Purpose of the system
+## 3. Specifications of the board
 
-FlopShot is a launch monitor for an indoor golf simulator.
-Two cameras record the ball immediately after the club hits it.
-An infrared strobe gives short flashes of light.
-Each flash makes one sharp image of the ball.
-A computer uses the images to calculate the speed and the direction of the ball.
-The computer sends the result to the simulator software (OpenGolfSim).
-
-## 4. Parts of the system
-
-| Item | Quantity | Function |
-| --- | --- | --- |
-| Camera, Innomaker U20CAM-9281M (OV9281 sensor, global shutter, monochrome, USB) | 2 | Records the images of the ball. Has a trigger input and a strobe output. |
-| Lens, M12 mount, 4 mm focal length | 2 | One for each camera. |
-| Band-pass filter, 850 nm | 2 | Lets only the strobe light go into the camera. |
-| Timing and strobe board (this repository) | 1 | Controls the cameras and the strobe. Holds the trigger sensors. |
-| ESP32-C3 SuperMini | 1 | Controller. Installs in two sockets on the board. |
-| RFbeam K-LC2 radar module | 1 | Side radar. Installs on the board by hand. |
-| USB-C power supply with USB Power Delivery and a 15 V output | 1 | Supplies the strobe and the radar. |
-| Computer | 1 | Operates the vision software and the simulator software. |
-
-Cables:
-
-- Two USB cables, one from each camera to the computer.
-- One USB cable from the ESP32-C3 SuperMini to the computer.
-- Two 4-wire cables, one from each camera to the board.
-- One USB-C cable from the power supply to the board.
-
-## 5. Specifications of the board
-
-### 5.1 Mechanical
+### 3.1 Mechanical
 
 | Parameter | Value |
 | --- | --- |
@@ -59,7 +30,7 @@ Cables:
 | Maximum height of parts | Approximately 14 mm (the SuperMini in its sockets) |
 | Height of the bank capacitors | 10.5 mm |
 
-### 5.2 Power
+### 3.2 Power
 
 | Parameter | Value |
 | --- | --- |
@@ -75,7 +46,7 @@ A power supply that gives only 5 V does not let the strobe flash.
 A power supply that gives 9 V or 12 V lets the strobe flash at a lower current.
 In that condition D3 stays off.
 
-### 5.3 Strobe
+### 3.3 Strobe
 
 | Parameter | Value |
 | --- | --- |
@@ -96,7 +67,7 @@ In that condition D3 stays off.
 Each string has a 0 ohm link (JP1 to JP4).
 Remove a link to switch off that string.
 
-### 5.4 Camera interface
+### 3.4 Camera interface
 
 | Parameter | Value |
 | --- | --- |
@@ -107,12 +78,12 @@ Remove a link to switch off that string.
 | Pin 4 | Ground |
 | Trigger output level | 5 V logic through a 1 kilohm resistor |
 | Trigger output, 3.3 V option | Install R109 and R110 (2 kilohm) |
-| Strobe input | Comparator. The threshold is approximately 0.9 V. |
+| Strobe input | Comparator. The threshold is approximately 0.9 V. The output to the controller is high when the camera signal is above the threshold. |
 | Strobe input, pull-up option | Install R111 and R112 (10 kilohm to 3.3 V) |
 
 One controller pin (GPIO5) gives the trigger command for the two cameras.
 
-### 5.5 Impact trigger
+### 3.5 Impact trigger
 
 | Parameter | Value |
 | --- | --- |
@@ -127,7 +98,7 @@ One controller pin (GPIO5) gives the trigger command for the two cameras.
 | External microphone | Header J6 (3.3 V, ground, signal). Remove JP5 before you use J6. |
 | Optical gate | Header J7 (3.3 V, ground, signal) |
 
-### 5.6 Side radar
+### 3.6 Side radar
 
 | Parameter | Value |
 | --- | --- |
@@ -143,7 +114,9 @@ One controller pin (GPIO5) gives the trigger command for the two cameras.
 
 The radar section operates only when the USB-C power supply is connected.
 
-### 5.7 Controller pins
+### 3.7 Controller pins
+
+[The hardware interface document](../../software/docs/hardware-interface.md) gives the rules for the firmware.
 
 | SuperMini pin | Signal on the board | Function |
 | --- | --- | --- |
@@ -161,7 +134,7 @@ The radar section operates only when the USB-C power supply is connected.
 | GPIO20 | I2S_DIN | Data from the radar converter |
 | GPIO21 | I2S_BCLK | Bit clock to the radar converter |
 
-### 5.8 Other connectors
+### 3.8 Other connectors
 
 | Connector | Pins |
 | --- | --- |
@@ -173,7 +146,7 @@ The radar section operates only when the USB-C power supply is connected.
 
 The bank voltage at J11 pin 3 is 0.130 times the voltage of the bank.
 
-## 6. Safety functions in the hardware
+## 4. Safety functions in the hardware
 
 - A flash is possible only when the ARM signal is high. A resistor holds ARM low during reset.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The controller cannot make a flash in this condition.
@@ -184,7 +157,7 @@ The bank voltage at J11 pin 3 is 0.130 times the voltage of the bank.
 - The supply of the gate driver stays at 12 V if the power supply gives 20 V.
 - D5 ("ARMED") comes on when ARM is high.
 
-## 7. Safety limits
+## 5. Safety limits
 
 These functions protect the emitters.
 They are not an eye safety analysis.
@@ -193,7 +166,7 @@ They are not an eye safety analysis.
 
 Do an exposure calculation to IEC 62471 before you operate the strobe at full current.
 
-## 8. Items that are not specifications at this time
+## 6. Items that are not specifications at this time
 
 - The delay between the camera trigger and the start of the exposure.
 - The voltage of the camera strobe output.
@@ -201,18 +174,3 @@ Do an exposure calculation to IEC 62471 before you operate the strobe at full cu
 - The sound level of an impact at the microphone.
 
 Measure these items on the first board.
-
-## 9. Technical names
-
-| Name | Meaning |
-| --- | --- |
-| ARM | The signal that lets the strobe flash |
-| Bank | The two 1000 microfarad capacitors that supply the flash current |
-| Emitter | An infrared light-emitting diode of the strobe |
-| Flash | One pulse of light from the strobe |
-| FSIN | The trigger input of the camera |
-| Shunt | A removable jumper for a pin header |
-| String | Two emitters and one resistor in series |
-| Strobe | The eight emitters and the circuit that operates them |
-| SuperMini | The ESP32-C3 SuperMini controller module |
-| Test point (TP) | A bare pad for a measurement |
