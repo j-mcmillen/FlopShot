@@ -26,10 +26,11 @@ EDGE = 0.4                     # copper to board edge
 PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB',
             'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/RAD_5V', '/RAD_VIN'}
 LAST = ['+15V', '+5V', '+3V3']
-LOOP = (16.0, 1.0, 85.0, 42.0)           # keep the back-side ground plane whole under the strobe loop
+FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK']   # rev J: these get the direct paths, before the board fills up
+LOOP = (12.0, 1.0, 88.0, 52.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
 # and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(35.9, 8.6, 64.1, 37.0), (31.0, 0.5, 69.0, 8.6), (17.0, 0.5, 31.0, 12.7), (69.0, 0.5, 83.0, 12.7)]
+STROBE_ONLY = [(31.4, 8.6, 68.2, 37.0), (27.0, 0.5, 73.0, 8.6), (13.4, 0.5, 27.0, 12.7), (73.0, 0.5, 86.6, 12.7)]   # rev J floorplan
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
 VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer
@@ -37,19 +38,29 @@ VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four la
 PAD_VIA_GAP, PAD_VIA_GAP_FINE = 0.45, 0.55   # via centre to the edge of a surface-mount pad: the ring stays 0.15 mm (0.25) clear, the hole 0.3 mm
 FINE_PAD = 0.62                              # a pad narrower than this counts as fine pitch
 FINE_REFS = ('MK1',)                         # parts whose pads always get the larger gap
-NO_BACK = [(5.0, 52.0, 24.0, 66.0), (41.0, 76.0, 63.0, 91.0), (21.0, 79.0, 41.0, 89.0)]   # the analog blocks: little back-side traffic under them
+NO_BACK = [(5.0, 52.0, 24.0, 66.0), (60.9, 48.4, 82.9, 63.4), (39.4, 68.1, 59.4, 78.1)]   # the analog blocks: little back-side traffic under them
 NO_BACK_COST = 8.0
-J1_BODY = (0.6, 23.4, 6.2, 36.6)             # under the USB-C receptacle's shell: ground only on the front
+J1_BODY = (8.4, 93.8, 21.6, 99.4)             # under the USB-C receptacle's shell: ground only on the front
 HEADER_BACK_GAP = 0.7                        # other nets stay this much further from hand-soldered header pads on the back
 HEADER_SKIP = ('J2', 'J3')                   # the controller sockets keep the normal clearance
 AVOID_COST = 400.0
 _MIC = (5.0, 46.0, 28.0, 65.4)               # microphone amplifier and trigger comparator
-_RADAR = (41.5, 72.0, 64.0, 92.0)            # radar amplifier and its inputs
-_SWITCH = (30.0, 30.0, 88.0, 47.5)           # switch node bus, MOSFET and gate driver
+_RADAR = (61.0, 49.0, 99.0, 68.5)            # radar amplifier and its inputs
+_SWITCH = (28.0, 30.0, 71.5, 51.5)           # switch node bus, MOSFET and gate driver
 NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
-NET_AVOID['/FSIN_CMD'] = [_SWITCH]
-NET_AVOID['/ARM'] = [_SWITCH]; NET_AVOID['/ARM_MCU'] = [_SWITCH]; NET_AVOID['/FLASH_CMD'] = [_SWITCH]; NET_AVOID['/FLASH_MCU'] = [_SWITCH]
-FRONT_ONLY = ('/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
+# rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
+_DRIVER = (29.5, 36.8, 46.6, 51.5)             # gate driver and gate track
+for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
+    NET_AVOID[_n] = [_DRIVER]
+# rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
+# on the front there (it may pass on the back, with the two ground planes between it and the block).
+FRONT_ZONES = [((61.0, 49.5, 99.0, 68.6), ('/RAD_', '/ADC_', 'GND', '+15V')),                       # radar amplifier, regulator, module pins
+               ((3.0, 47.0, 38.3, 64.6), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
+               ((39.4, 68.1, 59.4, 78.1), ('/ADC_', '/RAD_5V', '/I2S_', '/MCLK_', '+3V3', 'GND')),   # converter
+               ((45.2, 36.8, 71.0, 51.3), ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR', 'GND')),   # MOSFET, switched bus, sense resistor
+               ((72.8, 65.9, 98.6, 91.6), ('/RAD_', 'GND'))]                                         # under the radar module: its cover sits on the board
+EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much: no runs along the edge
+FRONT_ONLY = ('/ADC_L', '/ADC_R', '/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
 TURN, TIGHT = 3.0, 0.8                   # cost of a bend, and of each step taken close to other copper
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 F, B = 0, 1
@@ -85,6 +96,10 @@ class Router:
         self.cost[B, y1:y2, x1:x2] = B_LOOP_COST
         for (x1, y1, x2, y2) in NO_BACK:
             self.cost[B, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1] = NO_BACK_COST
+        k = int(EDGE_BAND / RES)
+        for sl in ((slice(None), slice(0, k), slice(None)), (slice(None), slice(NY - k, NY), slice(None)),
+                   (slice(None), slice(None), slice(0, k)), (slice(None), slice(None), slice(NX - k, NX))):
+            self.cost[sl] += EDGE_COST
         self.costf = memoryview(self.cost.reshape(-1))
         self.novia = np.zeros((NY, NX), np.uint8)
         self.noviaf = memoryview(self.novia.reshape(-1))
@@ -529,6 +544,11 @@ class Router:
             sl = (slice(None), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
             saved.append((sl, self.cost[sl].copy()))
             self.cost[sl] += AVOID_COST
+        for (x1, y1, x2, y2), allowed in FRONT_ZONES:
+            if not any(name == a or name.startswith(a) for a in allowed):
+                sl = (slice(F, F + 1), slice(int(y1 / RES), int(y2 / RES) + 1), slice(int(x1 / RES), int(x2 / RES) + 1))
+                saved.append((sl, self.cost[sl].copy()))
+                self.cost[sl] += AVOID_COST
         if name in FRONT_ONLY:
             sl = (slice(B, B + 1), slice(None), slice(None))
             saved.append((sl, self.cost[sl].copy()))
@@ -632,7 +652,7 @@ class Router:
         def key(n):
             ps = self.pads[n]
             xs = [p['c'][0] for p in ps]; ys = [p['c'][1] for p in ps]
-            return (LAST.index(n) + 1 if n in LAST else 0, len(ps), max(xs) - min(xs) + max(ys) - min(ys))
+            return (LAST.index(n) + 1 if n in LAST else 0, FIRST.index(n) if n in FIRST else len(FIRST), len(ps), max(xs) - min(xs) + max(ys) - min(ys))
         return ['GND'] + sorted(names, key=key)
 
     def route_all(self):

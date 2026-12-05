@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision H. Revision H has the same interface as revision G.
+Applies to: timing and strobe board, revision J. Revision J has the same pins as revision G and revision H. The radar channels changed: see the radar section.
 
 ## 1. About this document
 
@@ -99,7 +99,7 @@ These values come from the design review of revision F.
 - The first data is correct approximately 187 milliseconds after the clocks start.
 - The converter adds a filter delay of approximately 363 microseconds. Subtract it from the time of the radar data.
 - Start the clocks again after the radar supply changes. The radar supply comes from the USB-C power input.
-- Channel I is the left channel. Channel Q is the right channel.
+- Channel Q is the left channel. Channel I is the right channel. This is different from revision H and before.
 
 ## 7. Items that are open
 

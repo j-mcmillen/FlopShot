@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision H (5 December 2026).
+Applies to: timing and strobe board, revision J (5 December 2026).
 
 ## 1. About this document
 
@@ -17,8 +17,10 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision H is a design. No board of this revision exists at this time.
-Revision H changes the emitters and the string resistors. The other circuits are the same as in revision G.
+Revision J is a design. No board of this revision exists at this time.
+Revision J has six emitter strings. Revision H had five.
+In revision J the radar channel Q uses the first amplifier and channel I uses the second amplifier.
+The board layout of revision J is new. Section 7 gives the layout.
 The design passed the KiCad design rule check with no errors.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
@@ -32,7 +34,7 @@ No person made a simulation of the circuits.
 | `timing-strobe-board.kicad_pcb` | Board, 4 layers |
 | `GolfSim.kicad_sym`, `GolfSim.pretty/` | Project symbol library and footprint library |
 | `docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision F |
-| `fab/rev-H/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| `fab/rev-J/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
 | `generator/` | Python scripts that make the schematic and the board |
 | `archive/rev-F/` | Revision F, a board with 2 layers. For reference only. |
 
@@ -62,9 +64,9 @@ The discharge to less than 1 V takes approximately 30 seconds (calculated).
 
 ### Block C: emitter strings
 
-There are five strings.
+There are six strings.
 Each string has two emitters, one 3.0 ohm resistor and one 0 ohm link.
-The links are JP1, JP2, JP3, JP4 and JP9. Remove a link to stop the operation of its string.
+The links are JP1, JP2, JP3, JP4, JP9 and JP10. Remove a link to stop the operation of its string.
 The emitter is the JNJ-3838JID0113B90/42mil. Its maximum pulse current is 3 A.
 The resistor sets the current to approximately 2.4 A (calculated). This is approximately 80 % of the maximum.
 The datasheet gives the voltage and the radiation of the emitter only to 1 A. The values at 2.4 A are estimates.
@@ -99,7 +101,7 @@ If ARM goes high while the flash command is high, U2 makes one flash.
 ### Block F: controller
 
 The ESP32-C3 SuperMini installs in the sockets J2 and J3.
-The USB socket of the SuperMini points to the bottom edge of the board.
+The USB socket of the SuperMini is at the bottom edge of the board. The plug stays outside the board.
 The SuperMini supplies 5 V and 3.3 V to the logic on the board.
 
 ### Block G: camera interface
@@ -170,8 +172,8 @@ R103 and R104 divide the bank voltage for GPIO0.
 | TP3 | Switch node (SW) | TP16 | Microphone trigger output |
 | TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply |
 | TP5, TP6 | Ground | TP18 | 5 V supply of the radar section |
-| TP7 | Flash command | TP19 | Radar amplifier output I |
-| TP8 | Output of U2 | TP20 | Radar amplifier output Q |
+| TP7 | Flash command | TP19 | Radar amplifier output I (second amplifier) |
+| TP8 | Output of U2 | TP20 | Radar amplifier output Q (first amplifier) |
 | TP9 | Hold-off signal (HOLD) | TP21 | Master clock at the controller |
 | TP10 | Flash pulse to the gate driver circuit | TP22 | Trigger output to camera B |
 | TP11 | ARM | TP23 to TP26 | Ground posts with a 1 mm hole |
@@ -184,21 +186,28 @@ R103 and R104 divide the bank voltage for GPIO0.
 - The two inner layers are ground planes. Only via holes go through them.
 - The front has all the parts and the copper for the flash current.
 - The back has signal tracks and a ground fill.
-- The emitters are at the top centre. The SuperMini is below them.
-- The power input is on the left edge. The camera connectors are on the left edge and the right edge.
-- The radar module is at the bottom right.
+- The emitters are at the top centre. The two bank capacitors are in the top corners.
+- The MOSFET is in the centre, directly below the emitter strings. The gate driver is on its left. The current sensor is on its right.
+- The flash limiter is below the MOSFET. The radar converter is below the flash limiter. The SuperMini is at the bottom centre.
+- The camera connectors are on the left edge and the right edge. They are opposite each other, 36 mm from the top edge.
+- The power input and the USB socket of the SuperMini are on the bottom edge.
+- The radar module is on the right edge. Its amplifier is above its pins. Its regulator is adjacent to its supply pin.
+- The microphone circuit is at the left centre.
+- The headers GATE, IO0 SEL, RADAR and SYNC are on the left of the SuperMini. The headers SAFE and DEBUG are on its right.
+- On the front, the area of each analog circuit contains only the tracks of that circuit. Other tracks go across on the back.
 - Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
 - Vias are 0.6 mm in diameter with a 0.3 mm hole. The solder mask covers them.
 - A script made the tracks. No person examined each track.
 
 ## 8. Manufacture
 
-The folder `fab/rev-H/` contains the files for JLCPCB.
+The folder `fab/rev-J/` contains the files for JLCPCB.
+The folder `fab/rev-H/` contains the files of revision H. Do not use them for a new order.
 The folder `fab/rev-G/` contains the files of revision G. Do not use them for a new order.
 
 | File | Use |
 | --- | --- |
-| `timing-strobe-board-revH-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `timing-strobe-board-revJ-gerbers.zip` | Gerber files and drill files. Upload this file. |
 | `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
@@ -227,7 +236,7 @@ If you install the emitters by hand, obey these steps:
 2. Look at the bottom of the emitter. The cathode pad is the outer pad that is 0.5 mm wide. The other outer pad is 0.4 mm wide.
 3. Find the short white line below the footprint on the board. This line is on the side of the cathode.
 4. Put the emitter on the footprint with the cathode pad on the side of the white line.
-5. Do this for all ten emitters. All ten point in the same direction.
+5. Do this for all twelve emitters. All twelve point in the same direction.
 6. Do not touch the lens with the soldering iron. Do not push on the lens.
 
 **CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION CAN CAUSE DAMAGE TO THE EMITTER. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE LOWER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE TOP.**
@@ -267,6 +276,6 @@ These items stay open until a board exists:
 
 - The CH224A with a 56 kilohm resistor was not tested.
 - WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
-- No independent person examined revision G or revision H. The design review in `docs/` is for revision F.
+- No independent person examined revision G, revision H or revision J. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.

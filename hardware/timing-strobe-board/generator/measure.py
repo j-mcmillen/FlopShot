@@ -31,13 +31,14 @@ for t in b.GetTracks():
     worst = min(worst, best - hr)
 print('vias with the hole edge under 0.16 mm from a pad of their own net: %d; ring overlapping a pad: %d; closest hole edge %.2f mm' % (close, ring, worst))
 # tracks of any net but ground under the USB-C shell
+import route as _r
 n = 0
 for t in b.GetTracks():
     if t.Type() == pcbnew.PCB_VIA_T or t.GetLayer() != pcbnew.F_Cu or t.GetNetname() == 'GND': continue
     s, e = t.GetStart(), t.GetEnd()
     for k in range(11):
         x = mm(s.x + (e.x - s.x) * k / 10) - OX; y = mm(s.y + (e.y - s.y) * k / 10) - OX
-        if 0.6 < x < 6.2 and 23.4 < y < 36.6: n += 1; print('  under J1:', t.GetNetname(), round(x, 1), round(y, 1)); break
+        if _r.J1_BODY[0] < x < _r.J1_BODY[2] and _r.J1_BODY[1] < y < _r.J1_BODY[3]: n += 1; print('  under J1:', t.GetNetname(), round(x, 1), round(y, 1)); break
 print('non-ground front tracks under the USB-C shell: %d' % n)
 # nets that were told to keep out of a block: length of track inside it, by layer
 import route as _r
@@ -56,3 +57,20 @@ print('keep-away check done')
 for name in _r.FRONT_ONLY:
     L = sum(mm(t.GetLength()) for t in b.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetNetname() == name and t.GetLayer() == pcbnew.B_Cu)
     if L: print('  %s on the back: %.1f mm' % (name, L))
+# length of the tracks that matter most for timing and noise
+for name in ('/RAD_I', '/RAD_Q', '/I2S_MCLK', '/MCLK_MCU', '/GATE_LOGIC', '/GATE_DRV', '/GATE_Q', '/FSIN_CMD', '/STROBE_A', '/STROBE_B', '/ADC_L', '/ADC_R', '/RAD_5V', '/MIC_TRIG_N'):
+    L = sum(mm(t.GetLength()) for t in b.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetNetname() == name)
+    nv = sum(1 for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == name)
+    print('  %-12s %6.1f mm, %d vias' % (name, L, nv))
+# nets that do not belong to an analog block but run on the front inside its area
+for (x1, y1, x2, y2), allowed in _r.FRONT_ZONES:
+    tot = {}
+    for t in b.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T or t.GetLayer() != pcbnew.F_Cu: continue
+        name = t.GetNetname()
+        if any(name == a or name.startswith(a) for a in allowed): continue
+        s, e = t.GetStart(), t.GetEnd(); L = mm(t.GetLength())
+        for k in range(21):
+            x = mm(s.x + (e.x - s.x) * k / 20) - OX; y = mm(s.y + (e.y - s.y) * k / 20) - OX
+            if x1 < x < x2 and y1 < y < y2: tot[name] = tot.get(name, 0) + L / 21
+    print('  foreign front track in zone %s: %s' % ((x1, y1, x2, y2), {k: round(v, 1) for k, v in sorted(tot.items())} or 'none'))

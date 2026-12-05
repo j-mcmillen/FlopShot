@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision H (5 December 2026).
+Applies to: timing and strobe board, revision J (5 December 2026).
 
 ## 1. About this document
 
@@ -18,26 +18,26 @@ The paths start at the folder `hardware/`.
 | File | Contents |
 | --- | --- |
 | `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
-| `timing-strobe-board/fab/rev-H/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
-| `timing-strobe-board/fab/rev-H/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
-| `timing-strobe-board/fab/rev-H/fit-by-hand.csv` | Parts that you install by hand |
+| `timing-strobe-board/fab/rev-J/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
+| `timing-strobe-board/fab/rev-J/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
+| `timing-strobe-board/fab/rev-J/fit-by-hand.csv` | Parts that you install by hand |
 
 ## 3. Summary
 
 | Group | Lines | Parts |
 | --- | --- | --- |
-| Parts that the assembler installs (surface-mount, front side) | 68 | 176 |
+| Parts that the assembler installs (surface-mount, front side) | 69 | 180 |
 | Parts that you install by hand (through-hole connectors and the radar module) | 11 | 11 |
 | Positions that stay empty (options) | 10 | 11 |
-| Total | 89 | 198 |
+| Total | 90 | 202 |
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
 
 ## 4. Parts that you must buy with care
 
-- **Emitters (D10 to D19).** Use the JNJ-3838JID0113B90/42mil (JLCPCB C19185848). On 5 December 2026, JLCPCB had 1,030 in stock. One board needs 10. Other parts in the 3838 package can have one junction and less radiation. Do not use them.
-- **String resistors (R10 to R14).** Use 3.0 ohm in the 2512 size (JLCPCB C42415570). A resistor with a smaller value increases the flash current to more than the maximum of the emitter.
+- **Emitters (D10 to D21).** Use the JNJ-3838JID0113B90/42mil (JLCPCB C19185848). On 5 December 2026, JLCPCB had 1,030 in stock. One board needs 12. Other parts in the 3838 package can have one junction and less radiation. Do not use them.
+- **String resistors (R10 to R15).** Use 3.0 ohm in the 2512 size (JLCPCB C42415570). A resistor with a smaller value increases the flash current to more than the maximum of the emitter.
 - **Radar module (A1).** The RFbeam K-LC2 is not in the JLCPCB parts library. Buy it from a distributor and install it by hand.
 - **PD controller (U10).** Use the CH224A (JLCPCB C42459160). The CH224K has the same pins but needs different resistors.
 - **Capacitor C76.** This capacitor must be the C0G type. Other ceramic types change vibration into a signal at the microphone.
@@ -77,7 +77,7 @@ These parts set the output and the safety limits of the strobe.
 | D5 | 1 | Red | LED_0603_1608Metric | KT-0603R | C2286 | Assembler |
 | D6 | 1 | BZT52C11 | D_SOD-123 | BZT52C11 | C19077409 | Assembler |
 | D7 | 1 | BZT52C12 | D_SOD-123 | BZT52C12 | C19077410 | Assembler |
-| D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 | 10 | JNJ3838 850nm | LED_JNJ_3838_3P | JNJ-3838JID0113B90/42mil/845-860nm | C19185848 | Assembler |
+| D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 | 12 | JNJ3838 850nm | LED_JNJ_3838_3P | JNJ-3838JID0113B90/42mil/845-860nm | C19185848 | Assembler |
 | F1 | 1 | 0.5A hold | Fuse_1812_4532Metric | BSMD1812-050-30V | C883141 | Assembler |
 | J1 | 1 | USB-C PD in | USB_C_Receptacle_GCT_USB4110 | USB4110-GF-A | C5143397 | Assembler |
 | J2 | 1 | SuperMini left | PinSocket_1x08_P2.54mm_Vertical | - | C27438 | By hand |
@@ -101,6 +101,7 @@ These parts set the output and the safety limits of the strobe.
 | JP7 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
 | JP8 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
 | JP9 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
+| JP10 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | MK1 | 1 | ZTS6117 | ZillTek_ZTS6117_2.75x1.85mm | ZTS6117 | C481300 | Assembler |
 | Q1 | 1 | AOD4184A | TO-252-2 | AOD4184A | C99124 | Assembler |
 | R1 R36 R51 R52 R75 R77 R80 R86 R90 R94 | 10 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
@@ -109,7 +110,7 @@ These parts set the output and the safety limits of the strobe.
 | R5 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | R6 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | R7 | 1 | 56k 1% | R_0603_1608Metric | 0603WAF5602T5E | C23206 | Assembler |
-| R10 R11 R12 R13 R14 | 5 | 3R 2W | R_2512_6332Metric | MFCR2512F3R00Q9R | C42415570 | Assembler |
+| R10 R11 R12 R13 R14 R15 | 6 | 3R 2W | R_2512_6332Metric | MFCR2512F3R00Q9R | C42415570 | Assembler |
 | R20 | 1 | 4.7R | R_0603_1608Metric | 0603WAF470KT5E | C23164 | Assembler |
 | R21 | 1 | 2.2R | R_0603_1608Metric | 0603WAF220KT5E | C22939 | Assembler |
 | R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92 R99 | 15 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |

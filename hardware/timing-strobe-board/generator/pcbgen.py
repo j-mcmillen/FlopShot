@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the timing-strobe-board PCB: footprints from the netlist, placement,
+"""Build the timing-strobe-board PCB (rev J): footprints from the netlist, placement,
 outline, and the hand-drawn copper for the strobe current loop.
 Usage: python3 pcbgen.py <netlist> <project_dir> <out.kicad_pcb>
 The project directory is where GolfSim.pretty lives. empty.kicad_pcb beside this script is the blank board it starts from.
@@ -38,134 +38,215 @@ def read_netlist(path):
     return comps, pins
 
 
-# ---------------------------------------------------------------- placement
-# Everything is on the front. Emitters top centre, controller centred below them.
-COLS = [38.0, 44.0, 50.0, 56.0, 62.0]     # one emitter string per column (rev H: five strings, 6 mm apart)
-LINKS = ['JP1', 'JP2', 'JP3', 'JP4', 'JP9']   # the link of each string
+# ================================================================= floorplan (rev J, placed again from the start)
+# Rules the floorplan follows:
+#   1. Cables: both camera connectors on the side edges at one height; both USB sockets (controller and 15 V input)
+#      on the bottom edge. Nothing with a cable sits beside the emitters.
+#   2. Strobe: the pulse current stays in the top 51 mm. Bank capacitors in the top corners, bus across the top,
+#      six strings hanging from it, switched bus under the links, MOSFET in the centre directly under that bus.
+#   3. Control runs straight up the centre: controller (bottom) -> converter -> flash limiter -> gate driver -> MOSFET.
+#   4. Radar chain on the right, all in one place: module, amplifier above its pins, regulator beside its supply pin.
+#      It is the corner furthest from the MOSFET that still has room for the 25 mm module.
+#   5. Microphone on the left, 15 V input bottom left, headers a person uses at the bottom, beside the controller.
+#   6. The controller on its sockets and the bank capacitors stay 10 mm or more from the radar module. Two pin headers
+#      are nearer (SAFE 8 mm, DEBUG 4 mm); they stand about 3 mm above the antenna face, far outside its beam.
+#   7. On the front, the area of each analog block and of the MOSFET carries only that block's own nets (route.py).
+COLS = [35.0, 41.0, 47.0, 53.0, 59.0, 65.0]   # one emitter string per column, 6 mm apart, centred on the board
+LINKS = ['JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10']   # the link of each string
 LED_K = 1.3                               # cathode pad centre to the emitter centre (JNJ 3838 land pattern)
 Y_BUS, Y_DA, Y_DB, Y_R, Y_LINK, Y_SW = 7.0, 12.5, 19.5, 27.0, 34.0, 38.5
-X_BUS0, X_BUS1 = 28.2, 71.8               # VBANK bus runs between the two bank capacitors
-X_CLAMP = 66.6                            # VBANK branch down to the clamp diode
-SM_CX, SM_CY, SM_ROW = 50.0, 58.2, 15.24  # SuperMini centre and row spacing (datasheet: 15.24 mm)
-Y_USB, X_PD = 30.0, 15.0                  # USB-C receptacle centre line; PD controller centre
-X_CAM, Y_CAM = 8.85, 45.0                 # camera connector contact row (from each side edge) and centre line
-X_MIC, Y_MIC = 8.52, 60.805               # onboard microphone centre; its sound port is 0.495 mm to the right of that
+X_BUS0, X_BUS1 = 24.4, 75.6               # VBANK bus runs between the two bank capacitors
+X_CLAMP = 69.6                            # VBANK branch down to the clamp diode, beside the last string
+X_COLL = 30.5                             # VBANK collector from the two charging resistors up to the bus
+X_Q, Y_QPIN = 50.0, 49.64                 # MOSFET: centre line, and the line of its gate and source pins
+SM_CX, SM_ROW = 50.0, 15.24               # SuperMini centre line and row spacing (datasheet: 15.24 mm)
+SM_CY = H - 11.26                         # the module's USB end is level with the bottom edge, so its socket stands proud of the board
+Y_CAM, X_CAM = 36.0, 8.85                 # camera connectors: centre line (both), contact row distance from each side edge
+X_RAD, Y_RAD = 73.2, 66.2                 # top-left corner of the radar module; its pin row is 1.27 mm below this edge
+X_PD = 15.0                               # centre line of the USB-C power receptacle on the bottom edge
 
 # ref: (x, y, rotation)
 PLACE = {
-    # --- USB-C PD input (left edge): parts here are placed by pad, see PADS ---
-    # --- capacitor bank ---
-    'R4': (33.9, 10.6, 0), 'TP1': (33.6, 21.5, 0),
-    # --- switch (right of the emitters) ---
-    'Q1': (70.0, 38.5, 180), 'U1': (82.0, 41.3, 0), 'C21': (82.0, 38.5, 0), 'C20': (85.8, 38.6, 0),
-    'R22': (78.1, 44.4, 0), 'R24': (62.5, 42.3, 90), 'C22': (62.5, 45.7, 90),
-    'TP2': (74.0, 44.2, 0), 'TP3': (58.0, 42.5, 0), 'TP4': (84.5, 35.6, 0), 'TP5': (85.2, 70.6, 0), 'TP6': (20.0, 49.0, 0),
-    # --- flash limiter logic (right of the controller) ---
-    'U2': (66.05, 55.05, 0), 'C31': (66.05, 52.3, 0),
-    'U3': (74.2, 58.5, 0), 'C32': (74.2, 61.3, 0), 'U4': (78.6, 60.4, 0), 'C33': (78.6, 57.3, 0),
-    'U5': (67.05, 62.05, 0), 'C35': (63.0, 64.6, 0),
-    'R32': (61.9, 57.2, 0), 'R36': (63.5, 66.6, 0), 'D5': (67.2, 66.6, 0),
-    'TP7': (62.0, 49.2, 0), 'TP8': (65.0, 49.2, 0), 'TP9': (68.0, 49.2, 0), 'TP10': (71.0, 49.2, 0), 'TP11': (74.0, 49.2, 0),
-    # --- controller decoupling, in a column just left of the 5V/3V3 socket pins (nothing sits under the module) ---
-    'C42': (39.4, 67.1, 90), 'C41': (39.4, 63.75, 90), 'C40': (39.4, 60.4, 90), 'R50': (61.0, 68.6, 0),
-    # --- camera strobe comparator (bottom right) ---
-    'U8': (87.0, 63.4, 0), 'R59': (84.8, 67.6, 0), 'R60': (88.0, 67.6, 0), 'C53': (91.0, 67.6, 0),
-    'R57': (82.0, 61.7, 90), 'R58': (82.0, 64.75, 90), 'C52': (82.0, 67.8, 90),
-    'R54': (84.1, 59.4, 0), 'R56': (87.3, 59.4, 0),
-    # --- camera A (left edge) and camera B (right edge) ---
-    'U6': (16.0, 43.0, 180), 'C50': (16.0, 40.0, 0), 'R51': (13.8, 46.6, 0), 'R53': (16.0, 49.0, 0),
-    'TP12': (20.0, 44.5, 0),
-    'U7': (85.5, 50.0, 0), 'C51': (85.5, 47.2, 0), 'R52': (85.0, 53.0, 0), 'R55': (85.0, 55.4, 0),
-    'TP13': (74.5, 68.3, 0), 'TP14': (77.5, 68.3, 0),
-    # --- microphone trigger (left of the controller) ---
-    'U9': (30.5, 56.0, 0), 'RV1': (30.5, 49.0, 0), 'C73': (30.5, 52.3, 0),
-    'R71': (24.2, 50.2, 0), 'R70': (24.2, 52.6, 0), 'R72': (24.2, 55.0, 0), 'C70': (24.2, 57.4, 0),
-    'R73': (36.6, 50.2, 0), 'R75': (36.6, 52.6, 0), 'R74': (36.6, 55.0, 0), 'C71': (36.6, 57.4, 0), 'C72': (36.6, 59.8, 0),
-    'R76': (30.5, 60.4, 0), 'TP16': (32.9, 63.1, 0), 'TP15': (26.5, 61.6, 0),
-    # --- expansion ---
-    'R80': (36.0, 63.3, 0), 'R81': (36.0, 65.3, 0),
-    # --- rev G: sync buffer, new test points, ground posts (through-hole pads), tooling holes ---
-    'U15': (92.8, 70.4, 0),
-    'TP17': (76.0, 52.1, 0), 'TP18': (60.8, 72.0, 0), 'TP19': (40.3, 78.5, 0), 'TP20': (60.5, 78.0, 0),
-    'TP21': (38.4, 47.8, 0), 'TP22': (81.8, 51.0, 0),
-    'TP23': (70.9, 46.0, 0), 'TP24': (54.0, 42.6, 0), 'TP25': (61.0, 75.0, 0), 'TP26': (36.5, 70.8, 0),
-    'TH1': (10.5, 10.5, 0), 'TH2': (89.5, 13.0, 0), 'TH3': (12.5, 94.5, 0),
-    # --- mounting holes ---
+    # --- strobe ---
+    'TP1': (X_COLL, 10.8, 0),                                         # VBANK, on the collector
+    'TP2': (44.6, 40.8, 0), 'TP3': (56.0, 44.3, 0), 'TP4': (59.6, 44.3, 0),      # GATE_Q, SW, ISENSE
+    'TP24': (63.6, 43.4, 0),                                          # ground post beside the switch
+    # --- flash limiter test points, in a row above the radar amplifier ---
+    'TP7': (67.2, 46.8, 0), 'TP8': (70.2, 46.8, 0), 'TP9': (73.2, 46.8, 0), 'TP10': (76.2, 46.8, 0),
+    'TP11': (68.5, 73.2, 0),                                          # ARM, beside the SAFE header
+    'TP20': (64.0, 64.6, 0), 'TP19': (67.0, 64.6, 0),                # radar amplifier outputs: Q (left half), I (right half)
+    'TP18': (70.0, 64.6, 0),                                          # RAD_5V
+    'TP13': (66.0, 93.6, 0), 'TP14': (69.2, 93.6, 0),                # STB_A, STB_B
+    'TP17': (27.0, 78.6, 0),                                          # +15V
+    'TP21': (36.6, 82.4, 0),                                          # MCLK_MCU
+    'TP5': (26.0, 71.0, 0), 'TP6': (10.0, 45.5, 0),                  # ground
+    'TP23': (88.0, 45.2, 0), 'TP25': (68.0, 77.5, 0), 'TP26': (36.5, 96.8, 0),   # ground posts
+    'TH1': (10.5, 10.5, 0), 'TH2': (90.5, 9.6, 0), 'TH3': (31.5, 96.9, 0),
     'H1': (4.0, 4.0, 0), 'H2': (96.0, 4.0, 0), 'H3': (4.0, 96.0, 0), 'H4': (96.0, 96.0, 0),
 }
 
 # Parts placed by where named pads must land: ref: [(pad selector, (x, y)), ...]
-# A selector is a pad number, or '@NET' for the pad on that net.
+# A selector is a pad number, or '@NET' for the pad on that net. ('at', (x, y)) places a one-pad part.
+# The tables below marked "moved" keep the arrangement each group had in rev H; the group as a whole has a new place.
 PADS = {
-    'J3': [('1', (SM_CX - SM_ROW / 2, SM_CY + 8.89)), ('8', (SM_CX - SM_ROW / 2, SM_CY - 8.89))],   # 5V row, left
-    'J2': [('1', (SM_CX + SM_ROW / 2, SM_CY + 8.89)), ('8', (SM_CX + SM_ROW / 2, SM_CY - 8.89))],   # GPIO5 row, right
-    'C3': [('@/VBANK', (X_BUS0, Y_BUS)), ('@GND', (X_BUS0 - 8.4, Y_BUS))],
-    'C4': [('@/VBANK', (X_BUS1, Y_BUS)), ('@GND', (X_BUS1 + 8.4, Y_BUS))],
-    # USB-C receptacle on the left edge, opening outward. Its front face sits on the board edge (GCT drawing),
-    # which puts the contact row 7.355 mm in. CC1 is above the centre line, CC2 below.
-    'J1': [('A5', (7.355, Y_USB - 1.25)), ('B5', (7.355, Y_USB + 1.75))],
-    # PD controller behind it, CC pins facing the connector: pin 6 level with J1 CC1, pin 7 just below
-    'U10': [('6', (X_PD - 2.6625, Y_USB - 1.25)), ('10', (X_PD - 2.6625, Y_USB + 2.75))],
-    'C10': [('@/VBUS', (11.4, 26.2)), ('@GND', (9.8, 26.2))],
-    'R6': [('@/PD_VSENSE', (9.6, 34.4)), ('@/VBUS', (9.6, 36.0))],
-    'R7': [('@/PD_CFG', (11.5, 34.7)), ('@GND', (11.5, 36.3))],
-    'C9': [('@/PD_VDD', (15.2, 34.7)), ('@GND', (15.2, 36.3))],
-    'R5': [('@/PD_VDD', (17.7, 35.0)), ('@/VBUS', (17.7, 37.925))],
-    'F1': [('@/VBUS', (21.1, 27.73)), ('@/VIN_F', (21.1, 32.27))],
-    'C1': [('@+15V', (18.5, 20.5)), ('@GND', (15.575, 20.5))],
-    'C2': [('@+15V', (17.8, 23.3)), ('@GND', (16.2, 23.3))],
-    'R1': [('@+15V', (20.8, 35.7)), ('@/LED_Z', (22.4, 35.7))],
-    'D6': [('@/LED_Z', (24.45, 35.7)), ('@/LED_A', (27.75, 35.7))],
-    'D3': [('@/LED_A', (29.7, 35.7)), ('@GND', (31.3, 35.7))],
-    # the two camera connectors mirror each other about the board's centre line: same height, same distance in
-    'J4': [('1', (X_CAM, Y_CAM - 3.0)), ('4', (X_CAM, Y_CAM + 3.0))],
-    'J5': [('1', (W - X_CAM, Y_CAM + 3.0)), ('4', (W - X_CAM, Y_CAM - 3.0))],
-    'J6': [('1', (5.0, 55.0)), ('3', (5.0, 60.08))],
-    'J8': [('1', (9.5, 66.6)), ('6', (22.2, 66.6))],
-    'J7': [('1', (26.5, 66.6)), ('3', (31.58, 66.6))],
-    'D1': [('@+15V', (25.3, 25.0)), ('@/VIN_F', (25.3, 29.0))],
-    'D2': [('@+15V', (29.7, 25.0)), ('@GND', (29.7, 29.0))],
-    'R2': [('@/VBANK', (26.9625, 15.5)), ('@+15V', (21.0375, 15.5))],
-    'R3': [('@/VBANK', (26.9625, 20.5)), ('@+15V', (21.0375, 20.5))],
-    'D4': [('@/VBANK', (X_CLAMP, 28.0)), ('@/SW', (X_CLAMP, 32.0))],
-    # Onboard microphone stage, between the EXT MIC header and the trigger comparator.
-    # Gain header on top with its two switched resistors under it; the amplifier below, turned so its inputs
-    # face down and left towards the microphone and its output faces the feedback parts on the right.
-    'J9': [('1', (15.8, 54.9)), ('3', (20.88, 54.9))],
-    'JP5': [('@/MIC_SIG', (14.275, 57.5)), ('@/MIC_AMP', (15.925, 57.5))],
-    'R85': [('@/MIC_GM', (17.305, 57.5)), ('@/MIC_AG', (18.955, 57.5))],
-    'R86': [('@/MIC_GH', (20.335, 57.5)), ('@/MIC_AG', (21.985, 57.5))],
-    'U11': [('5', (14.01, 59.2225)), ('1', (14.01, 61.4975))],
-    'R83': [('@/MIC_AMP', (17.46, 59.535)), ('@/MIC_AN', (17.46, 61.185))],
-    'C80': [('@/MIC_AMP', (18.99, 59.585)), ('@/MIC_AN', (18.99, 61.135))],
-    'C77': [('@/MIC_AG', (20.52, 59.585)), ('@/MIC_AN', (20.52, 61.135))],
-    'R84': [('@/MIC_AG', (22.05, 59.535)), ('@GND', (22.05, 61.185))],
-    'C78': [('@GND', (10.925, 58.75)), ('@+3V3', (12.475, 58.75))],
-    # microphone (top port, hears from the front): output and supply pads face right
-    'MK1': [('1', (X_MIC + 0.965, Y_MIC - 0.525)), ('4', (X_MIC + 0.965, Y_MIC + 0.525))],
-    'C76': [('@/MIC_OUT', (10.925, Y_MIC - 0.525)), ('@/MIC_AP', (12.475, Y_MIC - 0.525))],
-    'C74': [('@/MIC_VDD', (10.925, 61.81)), ('@GND', (12.475, 61.81))],
-    'R77': [('@/MIC_VDD', (10.975, 63.34)), ('@+3V3', (12.625, 63.34))],
-    'C75': [('@GND', (7.825, 63.2)), ('@/MIC_VDD', (9.375, 63.2))],
-    # mid-rail bias: filtered by C79, fed to the amplifier input through R87
-    'R87': [('@/MIC_AP', (14.135, 63.22)), ('@/MIC_VB', (15.785, 63.22))],
-    'C79': [('@/MIC_VB', (17.215, 63.22)), ('@GND', (18.765, 63.22))],
-    'R82': [('@GND', (20.195, 63.22)), ('@/MIC_VB', (21.845, 63.22))],
-    'R79': [('@+3V3', (23.58, 60.175)), ('@/MIC_VB', (23.58, 61.825))],
-    'R23': [('@/ISENSE', (80.0, 35.9625)), ('@GND', (80.0, 30.0375))],
-    'R20': [('@/GATE_Q', (77.3, 40.3)), ('@Net-(U1-OUTH)', (78.95, 40.3))],
-    'R21': [('@/GATE_Q', (77.3, 42.3)), ('@Net-(U1-OUTL)', (78.95, 42.3))],
-    'R30': [('@/FLASH_MCU', (61.075, 54.9)), ('@/FLASH_CMD', (62.725, 54.9))],
-    'R31': [('@/FLASH_CMD', (62.3, 52.6)), ('@GND', (60.66, 52.6))],
-    'R33': [('@/RC1', (70.2, 54.8)), ('@+3V3', (70.2, 53.16))],
-    'C30': [('@/RC1', (72.2, 54.8)), ('@GND', (73.76, 54.8))],
-    'R35': [('@/RC2', (71.2, 61.8)), ('@+3V3', (71.2, 60.16))],
-    'C34': [('@/RC2', (71.2, 63.7)), ('@GND', (71.2, 65.26))],
+    # --- onboard microphone, its amplifier and the trigger comparator ---
+    'MK1':  [('1', (9.485, 60.28)), ('3', (7.555, 61.33))],
+    'U11':  [('1', (14.01, 61.498)), ('4', (15.91, 59.222))],
+    'JP5':  [('1', (15.925, 57.5)), ('2', (14.275, 57.5))],
+    'J9':   [('1', (15.8, 54.9)), ('3', (20.88, 54.9))],
+    'J6':   [('1', (5, 55)), ('3', (5, 60.08))],
+    'U9':   [('1', (28.025, 54.095)), ('5', (32.975, 57.905))],
+    'RV1':  [('1', (28.7, 48)), ('2', (31.95, 49))],
+    'C73':  [('1', (29.725, 52.3)), ('2', (31.275, 52.3))],
+    'TP15': ('at', (26.5, 61.6)),
+    'TP16': ('at', (32.9, 63.1)),
+    'C74':  [('1', (10.925, 61.81)), ('2', (12.475, 61.81))],
+    'C75':  [('1', (9.375, 63.2)), ('2', (7.825, 63.2))],
+    'C76':  [('1', (10.925, 60.28)), ('2', (12.475, 60.28))],
+    'C77':  [('1', (20.52, 61.135)), ('2', (20.52, 59.585))],
+    'C78':  [('1', (12.475, 58.75)), ('2', (10.925, 58.75))],
+    'C79':  [('1', (17.215, 63.22)), ('2', (18.765, 63.22))],
+    'C80':  [('1', (18.99, 59.585)), ('2', (18.99, 61.135))],
+    'R77':  [('1', (12.625, 63.34)), ('2', (10.975, 63.34))],
+    'R79':  [('1', (23.58, 60.175)), ('2', (23.58, 61.825))],
+    'R82':  [('1', (21.845, 63.22)), ('2', (20.195, 63.22))],
+    'R83':  [('1', (17.46, 59.535)), ('2', (17.46, 61.185))],
+    'R84':  [('1', (22.05, 59.535)), ('2', (22.05, 61.185))],
+    'R85':  [('1', (18.955, 57.5)), ('2', (17.305, 57.5))],
+    'R86':  [('1', (21.985, 57.5)), ('2', (20.335, 57.5))],
+    'R87':  [('1', (15.785, 63.22)), ('2', (14.135, 63.22))],
+    'R70':  [('1', (23.375, 52.6)), ('2', (25.025, 52.6))],
+    'R71':  [('1', (23.375, 50.2)), ('2', (25.025, 50.2))],
+    'R72':  [('1', (23.375, 55)), ('2', (25.025, 55))],
+    'R73':  [('1', (35.775, 50.2)), ('2', (37.425, 50.2))],
+    'R74':  [('1', (35.775, 55)), ('2', (37.425, 55))],
+    'R75':  [('1', (35.775, 52.6)), ('2', (37.425, 52.6))],
+    'R76':  [('1', (29.675, 60.4)), ('2', (31.325, 60.4))],
+    'C70':  [('1', (23.425, 57.4)), ('2', (24.975, 57.4))],
+    'C71':  [('1', (35.825, 57.4)), ('2', (37.375, 57.4))],
+    'C72':  [('1', (35.825, 59.8)), ('2', (37.375, 59.8))],
+    # --- flash limiter logic ---
+    'U2':   [('1', (43.5, 54.8)), ('5', (46.6, 56.3))],
+    'C31':  [('1', (44.275, 52.8)), ('2', (45.825, 52.8))],
+    'U3':   [('1', (52.062, 58.05)), ('4', (54.338, 59.95))],
+    'C32':  [('1', (52.425, 61.8)), ('2', (53.975, 61.8))],
+    'U4':   [('1', (56.463, 59.95)), ('4', (58.738, 61.85))],
+    'C33':  [('1', (56.825, 57.8)), ('2', (58.375, 57.8))],
+    'U5':   [('1', (44.5, 61.8)), ('5', (47.6, 63.3))],
+    'C35':  [('1', (41.225, 65.1)), ('2', (42.775, 65.1))],
+    'R32':  [('1', (40.075, 57.7)), ('2', (41.725, 57.7))],
+    'R36':  [('1', (41.675, 67.1)), ('2', (43.325, 67.1))],
+    'D5':   [('1', (45.412, 67.1)), ('2', (46.988, 67.1))],
+    'R30':  [('1', (40.075, 55.4)), ('2', (41.725, 55.4))],
+    'R31':  [('1', (41.3, 53.1)), ('2', (39.65, 53.1))],
+    'R33':  [('1', (49.2, 53.65)), ('2', (49.2, 55.3))],
+    'C30':  [('1', (51.2, 55.3)), ('2', (52.75, 55.3))],
+    'R35':  [('1', (50.2, 60.65)), ('2', (50.2, 62.3))],
+    'C34':  [('1', (50.2, 64.2)), ('2', (50.2, 65.75))],
+    # --- controller sockets and the parts at its pins ---
+    'J2':   [('1', (57.62, 97.63)), ('8', (57.62, 79.85))],
+    'J3':   [('1', (42.38, 97.63)), ('8', (42.38, 79.85))],
+    'C40':  [('1', (39.4, 91.89)), ('2', (39.4, 89.99))],
+    'C41':  [('1', (39.4, 95.065)), ('2', (39.4, 93.515))],
+    'C42':  [('1', (39.4, 98.59)), ('2', (39.4, 96.69))],
+    'R99':  [('1', (39.2, 80.715)), ('2', (39.2, 82.365))],
+    'R100': [('1', (39.2, 84.115)), ('2', (39.2, 85.765))],
+    # --- radar amplifier ---
+    'U12':  [('1', (69.425, 53.495)), ('5', (74.375, 57.305))],
+    'C90':  [('1', (74.075, 51.8)), ('2', (72.525, 51.8))],
+    'R89':  [('1', (67.3, 53.325)), ('2', (67.3, 54.975))],
+    'C82':  [('1', (65.7, 53.375)), ('2', (65.7, 54.925))],
+    'R90':  [('1', (64.1, 54.975)), ('2', (64.1, 56.625))],
+    'C83':  [('1', (64.1, 58.6)), ('2', (62.2, 58.6))],
+    'C81':  [('1', (67.3, 58.575)), ('2', (67.3, 57.025))],
+    'R88':  [('1', (65.7, 58.625)), ('2', (65.7, 56.975))],
+    'R91':  [('1', (67.325, 51.6)), ('2', (65.675, 51.6))],
+    'C84':  [('1', (64.075, 51.6)), ('2', (62.525, 51.6))],
+    'R93':  [('1', (76.5, 54.575)), ('2', (76.5, 56.225))],
+    'C86':  [('1', (78.1, 54.625)), ('2', (78.1, 56.175))],
+    'R94':  [('1', (79.7, 56.225)), ('2', (79.7, 57.875))],
+    'C87':  [('1', (79.7, 59.8)), ('2', (81.6, 59.8))],
+    'C85':  [('1', (76.5, 59.775)), ('2', (76.5, 58.225))],
+    'R92':  [('1', (78.1, 59.825)), ('2', (78.1, 58.175))],
+    'R95':  [('1', (76.475, 52.8)), ('2', (78.125, 52.8))],
+    'C88':  [('1', (78.075, 51.2)), ('2', (76.525, 51.2))],
+    'R96':  [('1', (71.225, 60)), ('2', (69.575, 60))],
+    'R97':  [('1', (68.125, 61.7)), ('2', (66.475, 61.7))],
+    'C89':  [('1', (69.575, 61.7)), ('2', (71.125, 61.7))],
+    # --- radar converter ---
+    'U13':  [('1', (48.537, 71.15)), ('8', (54.262, 75.05))],
+    'JP6':  [('1', (56.875, 75.8)), ('2', (58.525, 75.8))],
+    'C93':  [('1', (46.175, 69.6)), ('2', (44.625, 69.6))],
+    'C94':  [('1', (42.65, 69.35)), ('2', (40.75, 69.35))],
+    'C95':  [('1', (46.175, 71.6)), ('2', (44.625, 71.6))],
+    'C96':  [('1', (42.65, 71.6)), ('2', (40.75, 71.6))],
+    'C97':  [('1', (46.175, 73.2)), ('2', (44.625, 73.2))],
+    'C98':  [('1', (42.65, 73.65)), ('2', (40.75, 73.65))],
+    # --- 5 V regulator for the radar ---
+    'U14':  [('1', (88.56, 54.12)), ('3', (88.56, 58.68))],
+    'R98':  [('1', (95.062, 50.6)), ('2', (89.137, 50.6))],
+    'C99':  [('1', (84.7, 52.925)), ('2', (84.7, 55.875))],
+    'C100': [('1', (85.875, 50.2)), ('2', (84.325, 50.2))],
+    'C101': [('1', (88.65, 61.6)), ('2', (90.55, 61.6))],
+    'C102': [('1', (92.725, 61.5)), ('2', (94.275, 61.5))],
+    # --- USB-C power input, turned to face the bottom edge ---
+    'J1':   [('A1', (11.8, 92.645)), ('A12', (18.2, 92.645))],
+    'U10':  [('1', (17.75, 82.338)), ('6', (13.75, 87.662))],
+    'C10':  [('1', (11.2, 88.625)), ('2', (11.2, 90.175))],
+    'R6':   [('1', (21.025, 90.4)), ('2', (19.375, 90.4))],
+    'R7':   [('1', (19.675, 88.5)), ('2', (21.325, 88.5))],
+    'C9':   [('1', (19.725, 84.8)), ('2', (21.275, 84.8))],
+    'R5':   [('1', (22.925, 82.3)), ('2', (20, 82.3))],
+    'F1':   [('1', (12.862, 78.9)), ('2', (17.137, 78.9))],
+    'C1':   [('1', (5.5, 81.487)), ('2', (5.5, 84.438))],
+    'C2':   [('1', (8.3, 82.225)), ('2', (8.3, 83.775))],
+    'R1':   [('1', (20.7, 79.225)), ('2', (20.7, 77.575))],
+    'D6':   [('1', (20.7, 75.55)), ('2', (20.7, 72.25))],
+    'D3':   [('1', (20.7, 68.713)), ('2', (20.7, 70.288))],
+    'D1':   [('1', (10, 74.7)), ('2', (14, 74.7))],
+    'D2':   [('1', (10, 70.3)), ('2', (14, 70.3))],
+    'JP7':  [('1', (10.8, 80.925)), ('2', (10.8, 79.275))],
+    # --- camera A buffer ---
+    'U6':   [('1', (17.138, 34.95)), ('4', (14.862, 33.05))],
+    'C50':  [('1', (15.225, 31)), ('2', (16.775, 31))],
+    'R51':  [('1', (12.975, 37.6)), ('2', (14.625, 37.6))],
+    'R53':  [('1', (15.175, 40)), ('2', (16.825, 40))],
+    'R109': [('1', (23.175, 34)), ('2', (24.825, 34))],
+    'R111': [('1', (23.175, 36)), ('2', (24.825, 36))],
+    'TP12': ('at', (20, 35.5)),
+    # --- camera B buffer ---
+    'U7':   [('1', (82.563, 32.85)), ('4', (84.837, 34.75))],
+    'C51':  [('1', (82.925, 31)), ('2', (84.475, 31))],
+    'R52':  [('1', (82.375, 36.8)), ('2', (84.025, 36.8))],
+    'R55':  [('1', (82.375, 39.2)), ('2', (84.025, 39.2))],
+    'R110': [('1', (85.975, 37)), ('2', (87.625, 37))],
+    'R112': [('1', (87.625, 39.2)), ('2', (85.975, 39.2))],
+    'TP22': ('at', (80, 34.8)),
 }
-# ---------------------------------------------------------------- side radar section (bottom strip, y 71 to 99)
-# The strip below the controller: radar module on the right, its two amplifiers in the middle (under the path of
-# the controller's USB cable, so only low parts go there), converter and 5 V regulator on the left.
-PITCH = {'r': 1.65, 'c': 1.55, 'c0805': 1.9, 'c1206': 2.95, 'r2512': 5.925, 'r1206': 2.925, 'sod123': 3.3}
+HAND_TRACKS = [
+    ('GND', (12.475, 61.81), (13.38, 61.81), 0.25),   # MIC
+    ('GND', (14.58, 64.98), (14.58, 66.6), 0.25),   # MIC
+    ('GND', (14.96, 64.6), (14.58, 64.98), 0.25),   # MIC
+    ('GND', (13.38, 64.6), (14.96, 64.6), 0.25),   # MIC
+    ('GND', (14.96, 61.498), (14.96, 64.6), 0.25),   # MIC
+    ('GND', (13.38, 61.81), (13.38, 64.6), 0.25),   # MIC
+    ('/RAD_5V', (46.175, 70.6), (46.175, 71.6), 0.4),   # ADC
+    ('/RAD_5V', (42.65, 71.6), (42.65, 70.6), 0.4),   # ADC
+    ('/RAD_5V', (42.65, 70.6), (46.175, 70.6), 0.4),   # ADC
+    ('/CC1', (13.75, 92.645), (13.75, 87.662), 0.25),   # PD
+    ('/CC2', (16.75, 91.3), (14.75, 89.3), 0.25),   # PD
+    ('/CC2', (16.75, 92.645), (16.75, 91.3), 0.25),   # PD
+    ('/CC2', (14.75, 89.3), (14.75, 87.662), 0.25),   # PD
+]
+HAND_VIAS = [
+    ('GND', 14.85, 85, 0.6, 0.3),   # PD
+    ('GND', 16.65, 85, 0.6, 0.3),   # PD
+]
+
+# the microphone amplifier's ground track used to end on a header pin; it now ends in a via
+HAND_VIAS.append(('GND', 14.58, 66.3, 0.6, 0.3))
+
+PITCH = {'r': 1.65, 'c': 1.55, 'c0805': 1.9, 'c1206': 2.95, 'r2512': 5.925, 'r1206': 2.925, 'sod123': 3.3, 'r0805': 1.825}
 
 
 def two(ref, cx, cy, first, second, kind='r', vertical=False):
@@ -175,85 +256,15 @@ def two(ref, cx, cy, first, second, kind='r', vertical=False):
     PADS[ref] = [('@' + first, a), ('@' + second, b)]
 
 
-X_RAD, Y_RAD = 64.0, 74.0                 # top-left corner of the radar module; its pin row is 1.27 mm below this edge
-PADS['A1'] = [('1', (X_RAD + 7.42, Y_RAD + 1.27)), ('5', (X_RAD + 17.58, Y_RAD + 1.27))]
-two('C91', 68.6, 71.5, 'GND', '/RAD_5V', 'c0805')
-two('C92', 71.9, 71.5, '/RAD_5V', 'GND', 'c')
-# amplifier: channel I on the left half of U12, channel Q on the right half, feedback parts beside their pins
-PADS['U12'] = [('1', (49.525, 81.095)), ('4', (49.525, 84.905))]
-two('C90', 53.4, 79.4, 'GND', '/RAD_5V', 'c')
-two('R89', 47.4, 81.75, '/RAD_IA', '/RAD_IN', 'r', True)
-two('C82', 45.8, 81.75, '/RAD_IA', '/RAD_IN', 'c', True)
-two('R90', 44.2, 83.4, '/RAD_IN', '/RAD_IG', 'r', True)
-two('C83', 43.25, 86.2, 'GND', '/RAD_IG', 'c0805')
-two('C81', 47.4, 85.4, '/RAD_IP', '/RAD_I', 'c', True)
-two('R88', 45.8, 85.4, '/RAD_IP', '/RAD_VB', 'r', True)
-two('R91', 46.6, 79.2, '/RAD_IS', '/RAD_IA', 'r')
-two('C84', 43.4, 79.2, '/ADC_L', '/RAD_IS', 'c')
-two('R93', 56.6, 83.0, '/RAD_QA', '/RAD_QN', 'r', True)
-two('C86', 58.2, 83.0, '/RAD_QA', '/RAD_QN', 'c', True)
-two('R94', 59.8, 84.65, '/RAD_QN', '/RAD_QG', 'r', True)
-two('C87', 60.75, 87.4, '/RAD_QG', 'GND', 'c0805')
-two('C85', 56.6, 86.6, '/RAD_QP', '/RAD_Q', 'c', True)
-two('R92', 58.2, 86.6, '/RAD_QP', '/RAD_VB', 'r', True)
-two('R95', 57.4, 80.4, '/RAD_QA', '/RAD_QS', 'r')
-two('C88', 57.4, 78.8, '/ADC_R', '/RAD_QS', 'c')
-two('R96', 50.5, 87.6, '/RAD_VB', '/RAD_5V', 'r')
-two('R97', 47.4, 89.3, 'GND', '/RAD_VB', 'r')
-two('C89', 50.45, 89.3, '/RAD_VB', 'GND', 'c')
-# converter, with its supply and reference capacitors on the side its supply pins are on
-PADS['U13'] = [('1', (30.1375, 82.05)), ('7', (30.1375, 85.95))]
-two('C93', 27.0, 80.5, 'GND', '/ADC_VREF', 'c')       # raised in rev G: leaves a channel under it for the 5 V link
-two('C95', 27.0, 82.5, 'GND', '/RAD_5V', 'c')
-two('C97', 27.0, 84.1, 'GND', '+3V3', 'c')
-two('C94', 23.3, 80.25, 'GND', '/ADC_VREF', 'c0805')
-two('C96', 23.3, 82.5, 'GND', '/RAD_5V', 'c0805')
-two('C98', 23.3, 84.55, 'GND', '+3V3', 'c0805')
-# the clock's series resistor and pull-up sit at the source, beside the controller pin (rev G)
-two('R100', 39.2, 54.4, '/MCLK_MCU', '/I2S_MCLK', 'r', vertical=True)
-two('R99', 39.2, 51.0, '+3V3', '/MCLK_MCU', 'r', vertical=True)
-
-# ---- rev G additions (positions found with place_new.py, then checked with pcbcheck.py)
-# gate driver: AC coupling capacitor and pull-down at its input, 12 V clamp on its supply
-two('C103', 85.2, 41.5, '/GATE_DRV', '/GATE_LOGIC', 'c', vertical=True)
-two('R34', 82.3, 44.4, 'GND', '/GATE_DRV', 'r')
-two('D7', 87.4, 43.4, '/DRV_VDD', 'GND', 'sod123', vertical=True)
-two('R101', 79.0, 46.9, '+15V', '/DRV_VDD', 'r1206')
-# ARM: series resistor at the controller pin, SAFE header on the right
-two('R102', 61.6, 59.6, '/ARM_MCU', '/ARM', 'r')
-PADS['J10'] = [('1', (97.0, 65.65)), ('3', (97.0, 70.73))]
-# PD controller: DP to DM link position
-two('JP7', 19.9, 25.8, '/PD_DP', '/PD_DM', 'r')
-# bank voltage sense and the GPIO0 selector
-two('R103', 34.5, 25.6, '/VBANK', '/VBANK_SNS', 'r', vertical=True)
-two('R104', 33.3, 41.1, 'GND', '/VBANK_SNS', 'r')
-two('C104', 36.7, 41.1, '/VBANK_SNS', 'GND', 'c')
-PADS['J11'] = [('1', (32.96, 44.0)), ('3', (38.04, 44.0))]
-# debug header beside the right edge, with pull-up positions
-PADS['J12'] = [('1', (97.0, 76.85)), ('6', (97.0, 89.55))]
-two('R105', 93.3, 75.2, '+3V3', '/IO8', 'r')
-two('R106', 93.3, 77.0, '+3V3', '/IO9', 'r')
-# sync output: buffer, series resistor, level option, connector, 5 V link
-PADS['J13'] = [('1', (94.3, 55.0)), ('4', (94.3, 61.0))]
-two('R107', 93.6, 66.9, '/SYNC_OUT', '/SYNC_DRV', 'r', vertical=True)
-two('R108', 88.1, 69.4, '/SYNC_OUT', 'GND', 'r')
-two('C105', 92.8, 73.4, '+5V', 'GND', 'c')
-two('JP8', 98.4, 61.4, '/SYNC_5V', '+5V', 'r', vertical=True)
-# camera level and pull-up options
-two('R109', 24.0, 43.0, '/FSIN_A', 'GND', 'r')
-two('R111', 24.0, 45.0, '+3V3', '/STROBE_A', 'r')
-two('R110', 88.6, 53.2, '/FSIN_B', 'GND', 'r')
-two('R112', 88.6, 55.4, '/STROBE_B', '+3V3', 'r')
-two('JP6', 39.3, 86.7, '/ADC_DOUT', '/I2S_DIN', 'r')
-# 5 V regulator for the radar, fed from 15 V through R98
-PADS['U14'] = [('1', (8.46, 76.72)), ('3', (8.46, 81.28))]
-two('R98', 12.0, 73.2, '/RAD_VIN', '+15V', 'r2512')
-two('C99', 4.6, 77.0, '/RAD_VIN', 'GND', 'c1206', True)
-two('C100', 5.0, 72.8, 'GND', '/RAD_VIN', 'c')
-two('C101', 9.5, 84.2, '/RAD_5V', 'GND', 'c0805')
-two('C102', 13.4, 84.1, '/RAD_5V', 'GND', 'c')
-
-for i, x in enumerate((41.0, 47.0, 53.0, 59.0)):
+# ---------------------------------------------------------------- strobe: bank, strings, clamp
+PADS['C3'] = [('@/VBANK', (X_BUS0, Y_BUS)), ('@GND', (X_BUS0 - 8.4, Y_BUS))]
+PADS['C4'] = [('@/VBANK', (X_BUS1, Y_BUS)), ('@GND', (X_BUS1 + 8.4, Y_BUS))]
+PADS['R2'] = [('@/VBANK', (26.9625, 15.5)), ('@+15V', (21.0375, 15.5))]
+PADS['R3'] = [('@/VBANK', (26.9625, 20.5)), ('@+15V', (21.0375, 20.5))]
+two('R4', 26.1375, 24.3, 'GND', '/VBANK')                          # bleed resistor, under R3's VBANK pad
+two('R103', X_COLL, 23.6, '/VBANK', '/VBANK_SNS', 'r', vertical=True)   # top of the bank voltage divider
+PADS['D4'] = [('@/VBANK', (X_CLAMP, 28.0)), ('@/SW', (X_CLAMP, 32.0))]
+for i, x in enumerate((COLS[0], COLS[1], COLS[4], COLS[5])):          # bus capacitors, above the outer strings
     PADS['C%d' % (5 + i)] = [('@/VBANK', (x, Y_BUS)), ('@GND', (x, Y_BUS - 2.96))]
 for k, x in enumerate(COLS):
     n = k + 1
@@ -261,6 +272,67 @@ for k, x in enumerate(COLS):
     PADS['D%d' % (11 + 2 * k)] = [('1', (x, Y_DB + LED_K)), ('@/STR%d_M' % n, (x, Y_DB))]
     PADS['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/STR%d_R' % n, (x, Y_R + 2.9625))]
     PADS[LINKS[k]] = [('@/STR%d_R' % n, (x, Y_LINK - 1.4625)), ('@/SW', (x, Y_LINK + 1.4625))]
+
+# ---------------------------------------------------------------- switch and gate driver (centre, under the switched bus)
+# MOSFET with its tab up against the bus and its pins down: gate on the left, source on the right.
+PADS['Q1'] = [('@/GATE_Q', (X_Q - 2.28, Y_QPIN)), ('@/ISENSE', (X_Q + 2.28, Y_QPIN))]
+PADS['R23'] = [('@/ISENSE', (55.54, 48.0)), ('@GND', (61.465, 48.0))]            # sense resistor, right of the source pin
+two('R24', 56.6, 41.9, '/SW', '/SNUB', 'r0805')                     # snubber, right of the tab
+two('C22', 60.0, 41.9, '/SNUB', 'GND', 'c')
+# driver left of the MOSFET, outputs facing it; decoupling at its supply pin; input parts on its far side
+PADS['U1'] = [('1', (42.24, 44.95)), ('4', (39.96, 43.05))]
+two('R21', 44.95, 42.9, 'Net-(U1-OUTL)', '/GATE_Q')
+two('R20', 44.95, 44.6, 'Net-(U1-OUTH)', '/GATE_Q')
+two('R22', 44.0, 48.4, 'GND', '/GATE_Q')
+two('C21', 41.1, 46.7, 'GND', '/DRV_VDD', 'c')
+two('C20', 37.2, 46.7, 'GND', '/DRV_VDD', 'c0805')
+two('C103', 37.4, 44.9, '/GATE_LOGIC', '/GATE_DRV', 'c')
+two('R34', 37.4, 43.2, 'GND', '/GATE_DRV')
+two('D7', 32.6, 42.2, 'GND', '/DRV_VDD', 'sod123')
+two('R101', 32.6, 44.6, '+15V', '/DRV_VDD', 'r1206')
+
+# ---------------------------------------------------------------- cameras: mirrored about the centre line, same height
+PADS['J4'] = [('1', (X_CAM, Y_CAM - 3.0)), ('4', (X_CAM, Y_CAM + 3.0))]
+PADS['J5'] = [('1', (W - X_CAM, Y_CAM + 3.0)), ('4', (W - X_CAM, Y_CAM - 3.0))]
+
+# ---------------------------------------------------------------- side radar module (right edge) and its supply capacitors
+PADS['A1'] = [('1', (X_RAD + 7.42, Y_RAD + 1.27)), ('5', (X_RAD + 17.58, Y_RAD + 1.27))]
+two('C92', 84.6, 63.85, '/RAD_5V', 'GND', 'c')                      # above the supply pin, between the regulator and the module
+two('C91', 88.0, 63.85, '/RAD_5V', 'GND', 'c0805')
+
+# ---------------------------------------------------------------- headers a person uses, beside the controller
+two('R102', 60.4, 82.0, '/ARM', '/ARM_MCU', 'r', vertical=True)     # ARM series resistor, by the controller pin
+# camera strobe comparator, beside the controller pins it drives. Its parts stack above and below it, so a channel
+# stays open on each side for the tracks that pass between the controller and the top of the board.
+PADS['U8'] = [('1', (63.825, 83.295)), ('5', (68.775, 87.105))]
+two('R57', 64.5, 79.9, '+3V3', '/STB_REF')                          # threshold divider
+two('R58', 67.8, 79.9, '/STB_REF', 'GND')
+two('C52', 63.9, 81.6, 'GND', '/STB_REF', 'c')
+two('C53', 68.4, 81.6, 'GND', '+5V', 'c')                           # supply decoupling, at pin 8
+two('R54', 64.3, 88.8, '/STROBE_A', '/STB_A_IN')                    # input series resistors
+two('R56', 68.3, 88.8, '/STB_B_IN', '/STROBE_B')
+two('R59', 64.3, 90.6, '/STB_A', '+3V3')                            # output pull-ups
+two('R60', 68.3, 90.6, '/STB_B', '+3V3')
+two('R50', 61.0, 98.3, '/FSIN_CMD', 'GND')                          # FSIN_CMD pull-down, by the controller pin
+PADS['J10'] = [('1', (63.5, 67.9)), ('3', (63.5, 72.98))]           # SAFE
+PADS['J12'] = [('1', (66.5, 96.9)), ('6', (79.2, 96.9))]            # DEBUG, along the bottom edge
+two('R105', 78.0, 93.6, '+3V3', '/IO8')
+two('R106', 81.2, 93.6, '+3V3', '/IO9')
+PADS['J11'] = [('1', (35.5, 70.0)), ('3', (35.5, 75.08))]           # IO0 SEL, above the controller's GPIO0 pin
+two('C104', 38.6, 71.2, 'GND', '/VBANK_SNS', 'c', vertical=True)    # bottom of the bank voltage divider, at the header
+two('R104', 38.6, 74.3, '/VBANK_SNS', 'GND', 'r', vertical=True)
+PADS['J7'] = [('1', (30.0, 70.0)), ('3', (30.0, 75.08))]            # GATE
+two('R80', 32.75, 70.6, '/GATE_RAW', '/GATE_IN', 'r', vertical=True)
+two('R81', 32.75, 73.9, '/GATE_IN', '+3V3', 'r', vertical=True)
+PADS['J8'] = [('1', (26.5, 82.0)), ('6', (26.5, 94.7))]             # RADAR (external converter)
+# sync output: the buffer and its series resistor sit at the source, beside the flash limiter; only the buffered
+# signal travels to the connector
+PADS['U15'] = [('1', (37.74, 67.25)), ('4', (35.46, 65.35))]
+two('C105', 32.9, 66.3, 'GND', '+5V', 'c')
+two('R107', 29.7, 66.3, '/SYNC_OUT', '/SYNC_DRV')
+PADS['J13'] = [('1', (32.0, 84.2)), ('4', (32.0, 90.2))]
+two('R108', 36.0, 79.6, 'GND', '/SYNC_OUT')
+two('JP8', 36.6, 88.6, '/SYNC_5V', '+5V', 'r', vertical=True)
 
 
 class Builder:
@@ -389,10 +461,12 @@ class Builder:
         # VBANK: one bus across the top between the bank capacitors, a drop to each string
         self.track('/VBANK', [(X_BUS0, Y_BUS), (X_BUS1, Y_BUS)], 2.5)
         self.track('/VBANK', [(X_CLAMP, Y_BUS), self.padpos('D4', '@/VBANK')[0]], 1.5)
+        # charging resistors: one collector up to the bus; the divider hangs on its end, the bleed resistor under R3
         for ref in ('R2', 'R3'):
             x, y = self.padpos(ref, '@/VBANK')[0]
-            self.track('/VBANK', [(x, y), (31.5, y)], 1.0)
-        self.track('/VBANK', [(33.6, 21.5), (31.5, 21.5), (31.5, Y_BUS)], 1.0)
+            self.track('/VBANK', [(x, y), (X_COLL, y)], 1.0)
+        self.track('/VBANK', [(X_COLL, Y_BUS), self.padpos('R103', '@/VBANK')[0]], 1.0)
+        self.track('/VBANK', [self.padpos('R3', '@/VBANK')[0], self.padpos('R4', '@/VBANK')[0]], 0.5)
         for k, x in enumerate(COLS):
             n = k + 1
             da, db, r, jp = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k), LINKS[k]
@@ -403,25 +477,20 @@ class Builder:
             self.fan('/STR%d_K' % n, kb, self.padpos(r, '@/STR%d_K' % n)[0])
             self.track('/STR%d_R' % n, [self.padpos(r, '@/STR%d_R' % n)[0], self.padpos(jp, '@/STR%d_R' % n)[0]], 1.5)
             self.track('/SW', [self.padpos(jp, '@/SW')[0], (x, Y_SW)], 1.5)
-        # SW: one bus under the links, across to the MOSFET tab; clamp diode anode drops onto it
-        self.track('/SW', [(COLS[0], Y_SW), (68.74, Y_SW)], 2.5)
+        # SW: one bus under the links; the clamp diode drops onto its right end; the MOSFET tab hangs under its middle
+        self.track('/SW', [(COLS[0], Y_SW), (X_CLAMP, Y_SW)], 2.5)
         self.track('/SW', [self.padpos('D4', '@/SW')[0], (X_CLAMP, Y_SW)], 1.5)
-        # ISENSE: MOSFET source to the sense resistor
+        tab = self.padpos('Q1', '@/SW')
+        ty = sum(q[1] for q in tab) / len(tab)
+        for dx in (-1.6, 1.6):
+            self.track('/SW', [(X_Q + dx, Y_SW), (X_Q + dx, ty)], 2.5)
+        # ISENSE: MOSFET source straight across to the sense resistor
         sx, sy = self.padpos('Q1', '@/ISENSE')[0]
         rx, ry = self.padpos('R23', '@/ISENSE')[0]
-        self.track('/ISENSE', [(sx, sy), (rx, sy), (rx, ry)], 1.2)
-        # rev G: the converter's 5 V bulk capacitor joins its 100 nF through the channel between two ground pads
-        ax, ay = self.padpos('C96', '@/RAD_5V')[0]
-        bx, by = self.padpos('C95', '@/RAD_5V')[0]
-        self.track('/RAD_5V', [(ax, ay), (ax, 81.5), (bx, 81.5), (bx, by)], 0.4)
-        # rev G: the sync buffer's enable pin and R108 share one ground via, clear of both pads
-        ux, uy = self.padpos('U15', '1')[0]
-        rx, ry = self.padpos('R108', '@GND')[0]
-        self.gnd_vias(None, [((ux, uy), (90.15, uy))], 0.4)
-        self.track('GND', [(rx, ry), (90.15, uy)], 0.4)
-        # ground returns straight into the back-side plane
+        self.track('/ISENSE', [(sx, 49.1), (rx, 49.1)], 1.0)
+        # ground returns straight into the planes: sense resistor, bank capacitors, bus capacitors
         gx, gy = self.padpos('R23', '@GND')[0]
-        self.gnd_vias(None, [((gx + dx, gy), (gx + dx, gy - 1.75)) for dx in (-1.2, 0.0, 1.2)])
+        self.gnd_vias(None, [((gx, gy + dy), (gx + 1.85, gy + dy)) for dy in (-1.1, 0.0, 1.1)])
         gx, gy = self.padpos('C3', '@GND')[0]
         self.gnd_vias(None, [((gx, gy - 1.0), (gx - 3.3, gy - 1.0)), ((gx, gy + 1.0), (gx - 3.3, gy + 1.0)),
                              ((gx - 1.2, gy), (gx - 1.2, gy + 3.0)), ((gx + 1.0, gy), (gx + 1.0, gy + 3.0))])
@@ -431,24 +500,28 @@ class Builder:
         for ref in ('C5', 'C6', 'C7', 'C8'):
             gx, gy = self.padpos(ref, '@GND')[0]
             self.gnd_vias(None, [((gx, gy), (gx + 1.75, gy))])
-        # USB-C configuration channel: the contacts are 0.3 mm wide on a 0.5 mm pitch, too fine for the router's grid,
-        # so both tracks are drawn here. CC1 runs straight to pin 6; CC2 steps up to pin 7.
-        a5, p6 = self.padpos('J1', 'A5')[0], self.padpos('U10', '6')[0]
-        self.track('/CC1', [a5, p6], 0.25)
-        b5, p7 = self.padpos('J1', 'B5')[0], self.padpos('U10', '7')[0]
-        self.track('/CC2', [b5, (8.7, b5[1]), (8.7 + (b5[1] - p7[1]), p7[1]), p7], 0.25)
-        # microphone amplifier: its ground pin is boxed in by its own input pins and the bias resistor, so it gets
-        # a track of its own, down between that resistor's pads to the ground pin of the RADAR header
-        g, j = self.padpos('U11', '2')[0], self.padpos('J8', '3')[0]
-        self.track('GND', [g, (g[0], 64.6), (j[0], 64.6 + abs(g[0] - j[0])), j], 0.25)
-        # the microphone supply capacitor's ground pad is fenced in the same way: out to the right, then down the
-        # gap between the supply resistor and the bias resistor to join that track
-        c = self.padpos('C74', '@GND')[0]
-        self.track('GND', [c, (13.38, c[1]), (13.38, 64.6), (g[0], 64.6)], 0.25)
-        # PD controller: its exposed pad is its only ground, so it gets two vias of its own
-        gx, gy = self.padpos('U10', '11')[0]
-        for dy in (-0.9, 0.9):
-            self.via('GND', gx, gy + dy, 0.6, 0.3)
+        # gate drive: from the two gate resistors straight down the left side of the MOSFET to its gate pin, no vias
+        g = self.padpos('Q1', '@/GATE_Q')[0]
+        r21, r20, r22 = (self.padpos(r, '@/GATE_Q')[0] for r in ('R21', 'R20', 'R22'))
+        self.track('/GATE_Q', [r21, r20, (r20[0], g[1]), g], 0.5)
+        self.track('/GATE_Q', [r22, (r20[0], r22[1])], 0.5)
+        tp = self.padpos('TP2', '1')[0]
+        self.track('/GATE_Q', [tp, (r21[0], tp[1] + (r21[0] - tp[0])), r21], 0.4)
+        # radar module supply: from the capacitor beside the regulator to the module's supply pin on the back,
+        # under the two input tracks that run across the front here
+        c = self.padpos('C92', '@/RAD_5V')[0]
+        pin = self.padpos('A1', '@/RAD_5V')[0]
+        vx = c[0] - 1.25
+        self.track('/RAD_5V', [c, (vx, c[1])], 0.4)
+        self.via('/RAD_5V', vx, c[1], 0.6, 0.3)
+        self.track('/RAD_5V', [(vx, c[1]), (pin[0], c[1] + abs(pin[0] - vx)), pin], 0.5, layer=pcbnew.B_Cu)
+        # Copper that travels with a moved group (see HAND_TRACKS): the USB-C configuration channel tracks (contacts too
+        # fine for the router's grid), the converter's 5 V link, the microphone amplifier's fenced-in ground pin,
+        # and the two ground vias under the PD controller's exposed pad.
+        for net, a, b, w in HAND_TRACKS:
+            self.track(net, [a, b], w)
+        for net, x, y, dia, drill in HAND_VIAS:
+            self.via(net, x, y, dia, drill)
 
     def outline(self):
         pts = [(0, 0), (W, 0), (W, H), (0, H), (0, 0)]
@@ -470,7 +543,10 @@ class Builder:
         for ref, (x, y, rot) in PLACE.items():
             self.place_xy(ref, x, y, rot, 'F')
         for ref, anchors in PADS.items():
-            self.place_pads(ref, 'F', anchors)
+            if anchors[0] == 'at':
+                self.place_xy(ref, anchors[1][0], anchors[1][1], 0, 'F')
+            else:
+                self.place_pads(ref, 'F', anchors)
         # the camera connectors must open toward the board edge: their mounting pads sit at the opening
         for ref, outward in (('J4', -1), ('J5', 1)):
             mp = self.padpos(ref, 'MP')[0][0]
@@ -496,3 +572,4 @@ if __name__ == '__main__':
     board = b.build()
     pcbnew.SaveBoard(out, board)
     print('footprints', len(b.fps), 'nets', len(b.nets), 'tracks', len(board.GetTracks()))
+

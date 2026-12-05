@@ -200,7 +200,7 @@ class Schematic:
         root = [S('kicad_sch'), [S('version'), 20230121], [S('generator'), S('eeschema')], [S('uuid'), S(self.root_uuid)],
                 [S('paper'), self.paper],
                 [S('title_block'), [S('title'), self.title], [S('date'), '2026-12-04'], [S('rev'), self.rev],
-                 [S('comment'), 1, 'Rev H: ten JNJ 3838 emitters in five strings at about 2.4 A in place of eight SFH 4715AS at 3 A. Not yet built.']],
+                 [S('comment'), 1, 'Rev J: twelve JNJ 3838 emitters in six strings at about 2.4 A. Board placed again from the start. Not yet built.']],
                 [S('lib_symbols')] + [self.libsyms[k] for k in sorted(self.libsyms)]]
         order = {'junction': 0, 'no_connect': 1, 'wire': 2, 'rectangle': 3, 'text': 4, 'label': 5, 'symbol': 6}
         root += sorted(self.items, key=lambda it: order[str(it[0])])

@@ -3,7 +3,7 @@ import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'H', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'J', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -176,10 +176,10 @@ s.text('R4 bleeds the bank to near zero about 30 s after power-off.', ox, oy + 1
 
 # ------------------------------------------------------------------ C: emitter strings
 ox, oy = X2, Y1
-title('C. Emitter strings', ox, oy, W2, H, '5 strings of 2 x JNJ 3838 emitter. Remove a link to switch a string off. 3R gives about 2.4 A per string.')
-STRING_LINKS = ('JP1', 'JP2', 'JP3', 'JP4', 'JP9')          # JP5 to JP8 are used elsewhere
-for k in range(5):
-    y = oy + 20.32 + k * 17.78
+title('C. Emitter strings', ox, oy, W2, H, '6 strings of 2 x JNJ 3838 emitter. Remove a link to switch a string off. 3R gives about 2.4 A per string.')
+STRING_LINKS = ('JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10')  # JP5 to JP8 are used elsewhere
+for k in range(6):
+    y = oy + 17.78 + k * 15.24
     x0 = ox + 33.02
     led = dict(footprint='GolfSim:LED_JNJ_3838_3P', fields={'MPN': 'JNJ-3838JID0113B90/42mil/845-860nm', 'Notes': 'Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly.'},
                ref_at=(0, -3.6), val_at=(0, 4.4))
@@ -403,7 +403,9 @@ vchain(ox + 45.72, oy + 25.4, [('R', 'R96', '100k', FP['r0603'], {}), ('R', 'R97
 C('C89', '1uF 50V', ox + 45.72, oy + 83.82, 'RAD_VB', 'GND')
 C('C91', '10uF 25V', ox + 12.7, oy + 91.44, 'RAD_5V', 'GND', FP['c0805'])
 C('C92', '100nF', ox + 27.94, oy + 91.44, 'RAD_5V', 'GND')
-for k, (ch, y, c0, r0) in enumerate((('I', 35.56, 81, 88), ('Q', 81.28, 85, 92))):
+# rev J: channel Q uses the first amplifier and the converter's left input, channel I the second and the right input.
+# The module's Q pin is the left one and I the right one, so the two input tracks reach the amplifier without crossing.
+for k, (ch, y, c0, r0) in enumerate((('Q', 35.56, 81, 88), ('I', 81.28, 85, 92))):
     n = 'RAD_' + ch
     C('C%d' % c0, '1uF 50V', ox + 66.04, oy + y, n, n + 'P')
     R('R%d' % r0, '10k', ox + 78.74, oy + y, 'RAD_VB', n + 'P')
@@ -541,14 +543,14 @@ JLC_BY_REF = {
     'C30': ('C2894187', '0603N103J500CT'), 'C34': ('C2894187', '0603N103J500CT'), 'C76': ('C2894187', '0603N103J500CT'),
     'R2': ('C7468384', 'FRP2512F68R0TS'), 'R3': ('C7468384', 'FRP2512F68R0TS'), 'R98': ('C7468384', 'FRP2512F68R0TS'),
     'R10': ('C42415570', 'MFCR2512F3R00Q9R'), 'R11': ('C42415570', 'MFCR2512F3R00Q9R'), 'R12': ('C42415570', 'MFCR2512F3R00Q9R'),
-    'R13': ('C42415570', 'MFCR2512F3R00Q9R'), 'R14': ('C42415570', 'MFCR2512F3R00Q9R'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
+    'R13': ('C42415570', 'MFCR2512F3R00Q9R'), 'R14': ('C42415570', 'MFCR2512F3R00Q9R'), 'R15': ('C42415570', 'MFCR2512F3R00Q9R'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
     'J2': ('C27438', None), 'J3': ('C27438', None), 'J6': ('C49257', None), 'J7': ('C49257', None), 'J9': ('C49257', None),
     'J10': ('C49257', None), 'J11': ('C49257', None), 'J8': ('C492405', None), 'J12': ('C492405', None),
     'J4': ('C265102', None), 'J5': ('C265102', None), 'J13': ('C131334', None), 'Q1': ('C99124', None), 'RV1': ('C720648', None),
     'U1': ('C2676982', None), 'U2': ('C352969', None), 'U5': ('C352969', None), 'U3': ('C403721', None), 'U4': ('C16360', None),
     'U6': ('C7484', None), 'U7': ('C7484', None), 'U15': ('C7484', None), 'U12': ('C57639', None), 'U13': ('C55513', None),
 }
-for _k in range(10, 20):
+for _k in range(10, 22):
     JLC_BY_REF['D%d' % _k] = ('C19185848', None)
 
 

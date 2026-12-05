@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision H (5 December 2026).
+Applies to: timing and strobe board, revision J (5 December 2026).
 
 ## 1. About this document
 
@@ -12,8 +12,8 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision H is a design. No board of this revision exists at this time.
-- Revision H changes the emitters. Revision G had 8 emitters of a different type.
+- Revision J is a design. No board of this revision exists at this time.
+- Revision J has 12 emitters and a new board layout. Revision H had 10 emitters. Revision G had 8 emitters of a different type.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
 
@@ -52,11 +52,12 @@ In that condition D3 stays off.
 | Parameter | Value |
 | --- | --- |
 | Emitter | JNJ Optoelectronics JNJ-3838JID0113B90/42mil, 850 nm (peak at 855 nm) |
-| Quantity of emitters | 10, in 5 strings of 2 |
+| Quantity of emitters | 12, in 6 strings of 2 |
 | Resistor in each string | 3.0 ohm |
 | Current in each string during a flash | Approximately 2.4 A (calculated, range 2.1 A to 2.9 A) |
 | Maximum current of the emitter | 3 A for pulses of 100 microseconds at a duty cycle of 10 % (datasheet). 1 A continuous. |
-| Radiant intensity of all emitters during a flash | Approximately 17 W/sr on the axis (calculated) |
+| Radiant intensity of all emitters during a flash | Approximately 21 W/sr on the axis (calculated) |
+| Total current during a flash | Approximately 15 A (calculated, range 13 A to 17 A) |
 | Maximum time of one flash | Approximately 47 microseconds (hardware limit, calculated) |
 | Minimum time between two flashes | Approximately 300 microseconds (hardware limit, calculated) |
 | Capacitor bank | 2 x 1000 microfarad |
@@ -111,7 +112,7 @@ One controller pin (GPIO5) gives the trigger command for the two cameras.
 | Converter | PCM1808, stereo, I2S output |
 | Sample rate | 48 kHz with a master clock of 12.288 MHz |
 | Master clock | The controller supplies it on GPIO2. |
-| Channels | I is the left channel. Q is the right channel. |
+| Channels | Q is the left channel. I is the right channel. (Revision H and before: I left, Q right.) |
 | Supply | 5 V from a regulator on the 15 V supply |
 
 The radar section operates only when the USB-C power supply is connected.

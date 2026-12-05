@@ -14,18 +14,18 @@ Section 2 gives an exposure calculation for the infrared radiation. This calcula
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. THE RADIATION CAN CAUSE INJURY TO YOUR EYES.**
 
-- The strobe has ten emitters. Each flash is short, but the current is high.
+- The strobe has twelve emitters. Each flash is short, but the current is high.
 - Your eyes do not close because you cannot see the radiation.
 - Use a camera to see if the strobe operates.
 - Keep a distance of 100 mm or more between the emitters and the eyes of persons and animals. The enclosure must make sure of this distance.
 - Install a shunt on J10 pins 1-2 (SAFE) when you do work on the board. In this condition the strobe cannot flash.
 - The hardware keeps each flash to a maximum time. The resistors R2 and R3 keep the continuous current low. Do not change these parts.
 
-### 2.1 Exposure calculation for revision H
+### 2.1 Exposure calculation for revision J
 
 The calculation uses the procedure of the ams-OSRAM application note AN090 and the limits of IEC 62471:2006.
 The inputs are the datasheet of the emitter and the hardware limits of the board.
-The file `hardware/timing-strobe-board/generator/eye_safety_revH.py` gives the calculation.
+The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation.
 
 | Condition | Distance from the emitters | Result |
 | --- | --- | --- |
@@ -36,7 +36,8 @@ The file `hardware/timing-strobe-board/generator/eye_safety_revH.py` gives the c
 | Failure: the switch stays on | 100 mm | 60 % of the limit for the cornea |
 | Failure: the switch stays on | 77 mm | 100 % of the limit for the cornea |
 
-- The failure condition gives the largest exposure. R2 and R3 set this value.
+- The failure condition gives the largest exposure. R2 and R3 set this value. The quantity of emitters does not change it.
+- The result for one flash is the result for one emitter. The quantity of emitters does not change it.
 - The calculation assumes that the brightest emitter gives 30 % more radiation than the typical value. The datasheet does not give a maximum.
 - The datasheet gives the radiation only to a current of 1 A. The calculation assumes that the radiation increases in proportion to the current.
 - No person measured the radiation.
