@@ -30,6 +30,9 @@ An STE checker tool did not examine the text.
 | Side for parts | Front only |
 | Maximum height of parts | Approximately 14 mm (the SuperMini in its sockets) |
 | Height of the bank capacitors | 10.5 mm |
+| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 36 mm from the top edge. |
+| USB sockets | Bottom edge. The 15 V power input is 15 mm from the left edge. The SuperMini is at the centre. |
+| Space below the bottom edge | Necessary for two USB-C plugs and their cables |
 
 ### 3.2 Power
 
@@ -60,6 +63,7 @@ In that condition D3 stays off.
 | Total current during a flash | Approximately 15 A (calculated, range 13 A to 17 A) |
 | Maximum time of one flash | Approximately 47 microseconds (hardware limit, calculated) |
 | Minimum time between two flashes | Approximately 300 microseconds (hardware limit, calculated) |
+| Current of flash 10 in a sequence at the minimum time between flashes | Approximately 91 % of flash 1 for flashes of 12 microseconds. Approximately 70 % for flashes of 47 microseconds (calculated). |
 | Capacitor bank | 2 x 1000 microfarad |
 | Resistance between the supply and the bank | 34 ohm (2 x 68 ohm in parallel) |
 | Current if the switch stays on because of a failure | Approximately 0.3 A in total (calculated) |
@@ -67,7 +71,7 @@ In that condition D3 stays off.
 | Gate driver | UCC27511A, supply held at 12 V |
 | Current sensor | 10 milliohm resistor. TP4 shows 10 mV for each ampere. |
 
-Each string has a 0 ohm link (JP1 to JP4).
+Each string has a 0 ohm link (JP1 to JP4, JP9 and JP10).
 Remove a link to switch off that string.
 
 ### 3.4 Camera interface

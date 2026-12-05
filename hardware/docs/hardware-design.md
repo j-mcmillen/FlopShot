@@ -82,7 +82,7 @@ R101 and D7 hold the supply of U1 at 12 V.
 C103 (22 nanofarad) connects the logic output to the input of U1.
 R34 (10 kilohm) holds the input of U1 low.
 Thus a logic output that stays high cannot keep the strobe on.
-R23 (10 milliohm) measures the flash current.
+R23 (10 milliohm) measures the flash current. The total flash current is approximately 15 A (calculated). TP4 then shows approximately 150 mV.
 D4 absorbs the voltage peak when Q1 opens.
 
 ### Block E: flash limiter
@@ -137,7 +137,9 @@ JP5 connects the amplifier to block H.
 A1 (K-LC2) sends a 24 GHz signal and receives the reflection.
 The outputs I and Q show the movement of the club and the ball.
 U12 (MCP6022) amplifies the two outputs.
-U13 (PCM1808) changes them to digital data on the I2S pins.
+The first amplifier of U12 (pins 1 to 3) amplifies Q. The second amplifier (pins 5 to 7) amplifies I.
+Thus the tracks from the module to the amplifier do not go across each other.
+U13 (PCM1808) changes them to digital data on the I2S pins. Q is the left channel. I is the right channel.
 U14 (78M05) makes 5 V for the radar section from the +15V supply.
 Remove R98 to switch off the radar section.
 Remove JP6 before you use an external converter on J8.
@@ -157,7 +159,7 @@ R103 and R104 divide the bank voltage for GPIO0.
 | J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
 | J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
 | J11 | IO0 SEL | Pins 1-2: GPIO0 is the optical gate input. Pins 2-3: GPIO0 measures the bank voltage. |
-| JP1 to JP4 | - | 0 ohm links. Each link connects one string. |
+| JP1 to JP4, JP9, JP10 | - | 0 ohm links. Each link connects one string. |
 | JP5 | - | 0 ohm link. Connects the microphone amplifier to the trigger. |
 | JP6 | - | 0 ohm link. Connects the radar converter to GPIO20. |
 | JP7 | - | Not installed. Connects the two data pins of U10. |
@@ -279,3 +281,4 @@ These items stay open until a board exists:
 - No independent person examined revision G, revision H or revision J. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
+- A script made the board layout of revision J. Make sure that two USB-C plugs go into the two sockets on the bottom edge at the same time.
