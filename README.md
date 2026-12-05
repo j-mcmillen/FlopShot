@@ -47,6 +47,7 @@ Each portion has its own folder, its own README file and its own documents.
 | Subject | Document | Contents |
 | --- | --- | --- |
 | Full system | [docs/system-overview.md](docs/system-overview.md) | Purpose, portions, parts, sequence of operation, interfaces |
+| Full system | [docs/critical-path.md](docs/critical-path.md) | Sequence of the work from the present condition to a shot in the simulator software |
 | Full system | [docs/safety.md](docs/safety.md) | Hazards |
 | Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
 | Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |

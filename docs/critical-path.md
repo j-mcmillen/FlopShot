@@ -26,19 +26,34 @@ flowchart LR
 | Stage | Result | Portion |
 | --- | --- | --- |
 | 1. Capture hardware | The board, the cameras and the strobe operate on the bench. | Hardware |
-| 2. Capture firmware | The controller triggers the cameras and the strobe safely and at accurate times. | Software (controller firmware) |
-| 3. Reliable images of the ball and the club | Each real shot gives a set of images that the software can use. | Hardware and software |
-| 4. Software iteration with images | The computer software calculates the shot data from the recorded images. | Software (computer software) |
+| 2. Capture firmware | The controller finds the club before the impact. It triggers the cameras and the strobe safely and at accurate times. | Software (controller firmware) |
+| 3. Reliable images of the ball and the club | Each real shot gives images of the club before the impact and of the ball after the impact. | Hardware and software |
+| 4. Software iteration with images | The computer software calculates the speed of the club and the shot data of the ball from the recorded images. | Software (computer software) |
 | 5. OpenGolfSim integration | A real shot shows in OpenGolfSim. | Software (computer software) |
 
-## 3. Present condition
+## 3. Why the club is on the critical path
+
+The microphone gets the sound of the impact approximately 1.5 milliseconds after the impact.
+A trigger from the microphone is thus always late.
+If the controller finds the club before the impact, it can start the cameras and the strobe at the correct time.
+The images then show the club before the impact and the ball after the impact.
+
+The system must do these two functions to make sure that the trigger is correct:
+
+- **Club detection.** A sensor tells the controller that the club comes to the ball.
+- **Club speed.** The system measures the speed of the club immediately before the impact.
+
+The microphone stays in the system. It gives the time of the impact.
+The time between the club detection and the impact shows if the club detection is correct.
+
+## 4. Present condition
 
 - The design of the timing and strobe board is at revision G. No board exists.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
 
-## 4. Stage 1: capture hardware
+## 5. Stage 1: capture hardware
 
 ### Purpose
 
@@ -60,13 +75,17 @@ Get hardware that can light the ball and record it with two cameras.
 - The two cameras send images to the computer through USB.
 - A test signal on the trigger input of each camera starts an exposure.
 - The mount holds the cameras and the board. The cameras do not move when you touch the mount.
+- The two outputs of the side radar (TP19 and TP20) show a signal when a hand moves adjacent to the board.
 
 ### Not necessary for this stage
 
-The side radar, the SYNC connector, the optical gate input and the external microphone header.
+The SYNC connector and the external microphone header.
 These functions are on the board, but the critical path does not use them.
 
-## 5. Stage 2: capture firmware
+The side radar and the optical gate input are the two sensors that can find the club.
+Stage 2 uses a minimum of one of them. Thus the radar section must operate at the end of this stage.
+
+## 6. Stage 2: capture firmware
 
 ### Purpose
 
@@ -78,9 +97,12 @@ Get controller firmware that operates the strobe and the cameras for one shot.
 2. Write the strobe control. Obey the rules in [the hardware interface document](../software/docs/hardware-interface.md).
 3. Write the camera trigger.
 4. Write a manual trigger for tests on the bench.
-5. Write the trigger from the microphone.
-6. Send the time of the trigger and the time of each flash to the computer through USB.
-7. Get the settings (number of flashes, time between flashes, delays) from the computer through USB.
+5. Write the trigger from the microphone. This trigger gives the time of the impact.
+6. Read the sensor for the club detection: the side radar, the optical gate or the two sensors. The selection is an open decision.
+7. Write the club detection. It gives a signal when the club comes to the ball, before the impact.
+8. Start the cameras and the strobe from the club detection.
+9. Send these times to the computer through USB: the club detection, the microphone trigger and each flash.
+10. Get the settings (number of flashes, time between flashes, delays) from the computer through USB.
 
 ### Safety gate
 
@@ -97,8 +119,11 @@ Do the exposure calculation to IEC 62471 before you operate the strobe at full c
 - The measured time of each flash agrees with the time that the firmware sends, in 10 microseconds (proposal).
 - Each camera gives one image for each trigger. The image shows the light of the strobe.
 - The firmware operates for 1000 manual triggers (proposal) with no incorrect flash.
+- A club that moves through the position of the ball gives a club detection. No ball is necessary for this test.
+- The club detection occurs before the club is at the position of the ball.
+- A movement of the player that is not a swing gives no club detection in 20 of 20 tests (proposal).
 
-## 6. Stage 3: reliable images of the ball and the club
+## 7. Stage 3: reliable images of the ball and the club
 
 ### Purpose
 
@@ -109,30 +134,33 @@ This stage decides if the cameras, the strobe and the trigger are sufficient.
 
 1. Put the system in its position adjacent to the ball. Record the position.
 2. Adjust the microphone gain (J9) and the threshold (RV1) until each impact gives one trigger.
-3. Adjust the delays, the number of flashes and the time between flashes until the ball is in the view of the two cameras.
-4. Adjust the exposure and the gain of the cameras until the ball is sharp and bright against the background.
-5. Find out if the images also show the club before and during the impact.
+3. Adjust the club detection until each swing gives one detection before the impact.
+4. Adjust the delays, the number of flashes and the time between flashes. The images must show the club before the impact and the ball after the impact.
+5. Adjust the exposure and the gain of the cameras until the ball and the club are sharp and bright against the background.
 6. Write a recorder program on the computer. It saves the images of the two cameras and the times from the firmware for each shot.
 7. Record shots with different clubs and different speeds.
+8. For each shot, compare the time of the club detection with the time of the impact from the microphone.
 
 ### Complete when
 
-- 95 of 100 consecutive shots (proposal) give a complete set: images from the two cameras and the times of the flashes.
-- Each complete set shows the ball a minimum of 2 times (proposal) in each camera.
+- 95 of 100 consecutive shots (proposal) give a complete set: images from the two cameras and the times of the club detection, the impact and the flashes.
+- In each complete set, the club detection occurs before the impact.
+- Each complete set shows the club a minimum of 2 times (proposal) before the impact in each camera.
+- Each complete set shows the ball a minimum of 2 times (proposal) after the impact in each camera.
 - The images of the ball are sharp. The blur of the ball is less than 2 pixels (proposal).
 - No trigger occurs without a shot in 30 minutes (proposal) of normal sounds in the room.
 - A set of recorded shots is saved for stage 4: a minimum of 200 shots (proposal).
-- The decision about the club is written: the images of the club are sufficient or not sufficient for a measurement.
 
 ### If the stage fails
 
 These changes are possible. Each change is a return to stage 1 or stage 2.
 
-- A different trigger sensor: an external microphone at the tee, the optical gate or the side radar.
+- A different sensor for the club detection: the optical gate in the place of the side radar, or the two sensors together.
+- A different sensor for the time of the impact: an external microphone at the tee.
 - More light: a lens with a larger aperture or a higher flash current.
 - A different position of the system.
 
-## 7. Stage 4: software iteration with images
+## 8. Stage 4: software iteration with images
 
 ### Purpose
 
@@ -146,16 +174,20 @@ The work does not need the hardware for each test, thus each change is fast to e
 3. Find the ball in each image.
 4. Calculate the position of the ball in three dimensions for each flash.
 5. Calculate the speed and the two launch angles of the ball.
-6. Compare the results with a reference. The method for the reference is an open decision.
-7. Operate the software on live shots, not only on recorded shots.
+6. Find the club in the images before the impact.
+7. Calculate the speed of the club immediately before the impact.
+8. Compare the time of the impact from the images with the time from the microphone and with the club detection.
+9. Compare the results with a reference. The method for the reference is an open decision.
+10. Operate the software on live shots, not only on recorded shots.
 
 ### Complete when
 
-- The software gives shot data for 95 of 100 recorded shots (proposal).
+- The software gives the shot data of the ball and the speed of the club for 95 of 100 recorded shots (proposal).
+- The times of the club detection, the impact and the images agree for each of these shots.
 - The results agree with the reference in the agreed tolerance. The tolerance is an open decision.
 - The software gives the shot data for a live shot in less than 2 seconds (proposal).
 
-## 8. Stage 5: OpenGolfSim integration
+## 9. Stage 5: OpenGolfSim integration
 
 ### Purpose
 
@@ -165,29 +197,31 @@ Show a real shot in the simulator software.
 
 1. Find the method that OpenGolfSim uses to get shot data from a launch monitor. This method is not known at this time.
 2. Write the link from the computer software to OpenGolfSim.
-3. Send the speed and the two launch angles for each shot. Send an estimated spin until the system measures the spin.
-4. Do a session of shots from the start to the end.
+3. Send the speed and the two launch angles of the ball for each shot. Send an estimated spin until the system measures the spin.
+4. Send the speed of the club if OpenGolfSim can use it.
+5. Do a session of shots from the start to the end.
 
 ### Complete when
 
 - A real shot shows in OpenGolfSim with no manual step.
 - 50 consecutive shots (proposal) show in OpenGolfSim with no failure of the software.
 
-## 9. Work that is not on the critical path
+## 10. Work that is not on the critical path
 
 Do this work only when it does not delay a stage.
 
 | Work | Why it is not on the critical path |
 | --- | --- |
-| Side radar and its firmware | The cameras measure the ball. The radar is a second source for a later comparison. |
+| Measurement of the ball with the side radar | The cameras measure the ball. The radar is a second source for a later comparison. |
 | Measured spin | The first version uses an estimated spin. |
-| Measurement of the club | Stage 3 decides if the images of the club are sufficient. |
+| Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |
 | SYNC connector and a second radar unit | Not necessary for a shot in the simulator software. |
 
-## 10. Decisions for the review
+## 11. Decisions for the review
 
 - The values that show "(proposal)".
 - The reference for the accuracy in stage 4 and its tolerance.
-- The scope for the club. [The system overview](system-overview.md) says that version 1 does not measure the club. This document includes images of the club in stage 3.
+- The sensor for the club detection: the side radar, the optical gate or the two sensors.
+- The source of the speed of the club: the images, the side radar or the two sources. The side radar looks across the ball, thus it does not measure the full speed of the club at the impact.
 - The rule that a stage starts only when the stage before it is complete. Some work can start early, for example the calibration software in stage 4.
