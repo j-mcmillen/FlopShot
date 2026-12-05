@@ -58,7 +58,8 @@ A shot from the second trigger has no speed of the club.
 
 ## 4. Present condition
 
-- The design of the timing and strobe board is at revision G. No board exists.
+- The design of the timing and strobe board is at revision J. No board exists.
+- Revision J has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
