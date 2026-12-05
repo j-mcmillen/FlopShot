@@ -29,8 +29,9 @@ The controller firmware must do these functions:
 
 - Obey the rules in [the hardware interface document](hardware-interface.md).
 - Keep the strobe safe. Set ARM to high only while the system waits for a shot.
-- Find the club before the impact with the side radar or the optical gate.
+- Find the club before the impact with the side radar. This is the first trigger.
 - Get the time of the impact from the microphone.
+- Use the microphone as the second trigger if the side radar does not find the club.
 - Send the trigger command to the cameras.
 - Command the strobe to flash at accurate times after the trigger.
 - Record the times of the club detection, the impact and each flash for the computer software.
@@ -44,7 +45,7 @@ Decisions that are open:
 - The development framework for the ESP32-C3.
 - The number of flashes for each shot and the time between them.
 - The format of the messages on the USB link.
-- The sensor for the club detection: the side radar, the optical gate or the two sensors.
+- The method to find the club in the radar data.
 
 ## 5. Computer software
 

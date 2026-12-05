@@ -13,7 +13,9 @@ These names are the technical names that those rules permit.
 | Launch angle | The direction of the ball after the impact. There is a vertical angle and a horizontal angle. |
 | Simulator software | The program that shows the flight of the ball. FlopShot uses OpenGolfSim. |
 | Shot | One impact and the data that the system records for it |
-| Club detection | The signal that tells the controller that the club comes to the ball, before the impact |
+| Club detection | The signal from the side radar that tells the controller that the club comes to the ball, before the impact |
+| First trigger | The start of the cameras and the strobe from the club detection |
+| Second trigger | The start of the cameras and the strobe from the microphone, if no club detection occurred |
 
 ## Hardware
 

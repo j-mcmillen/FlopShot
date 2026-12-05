@@ -62,7 +62,7 @@ Cables:
 This sequence is the plan. No person made a test of it.
 
 1. The player starts the swing.
-2. A sensor on the board finds the club before the impact. This sensor is the side radar or the optical gate.
+2. The side radar on the board finds the club before the impact.
 3. The controller sends a trigger command to the two cameras.
 4. The controller commands the strobe to flash two or more times.
 5. Each flash makes one sharp image in each camera. The images show the club before the impact and the ball after the impact.
@@ -72,9 +72,10 @@ This sequence is the plan. No person made a test of it.
 9. The computer software calculates the speed of the club, the speed of the ball and the launch angles of the ball.
 10. The computer software sends the result to the simulator software.
 
+If the side radar does not find the club, the microphone starts the cameras and the strobe.
 The microphone gets the sound of the impact after a delay.
 Sound moves 50 cm in approximately 1.5 milliseconds.
-Thus a trigger from the microphone only is always late.
+Thus a trigger from the microphone is always late, and the images show only the ball.
 The software must include this delay when it calculates the time of the impact.
 
 [The critical path](critical-path.md) gives the sequence of the work.
