@@ -12,7 +12,8 @@ import sys, math, heapq, time
 import numpy as np
 import pcbnew
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 103.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 99.0
+XL, XR = 0.55, 99.55             # rev M: the board edges (99 mm wide inside the 100 mm drawing)
 RES = 0.1
 NX, NY = int(round(W / RES)) + 1, int(round(H / RES)) + 1
 CLR = 0.2                      # copper to copper
@@ -28,10 +29,10 @@ PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE
 LAST = ['+15V', '+5V', '+3V3']
 FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
 NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
-LOOP = (12.0, 58.0, 88.0, 102.0)           # keep the back-side ground plane whole under the strobe loop
+LOOP = (12.0, 54.0, 88.0, 98.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
 # and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(31.8, 73.0, 68.6, 94.4), (27.0, 94.4, 73.0, 102.5), (73.0, 90.3, 86.6, 102.5), (13.4, 90.3, 27.0, 102.5)]   # rev K floorplan (rev J block turned 180 degrees)
+STROBE_ONLY = [(31.8, 69.0, 68.6, 90.4), (27.0, 90.4, 73.0, 98.5), (73.0, 86.3, 86.6, 98.5), (13.4, 86.3, 27.0, 98.5)]   # rev K floorplan (rev J block turned 180 degrees)
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
 VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer
@@ -39,18 +40,18 @@ VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four la
 PAD_VIA_GAP, PAD_VIA_GAP_FINE = 0.45, 0.55   # via centre to the edge of a surface-mount pad: the ring stays 0.15 mm (0.25) clear, the hole 0.3 mm
 FINE_PAD = 0.62                              # a pad narrower than this counts as fine pitch
 FINE_REFS = ('MK1',)                         # parts whose pads always get the larger gap
-NO_BACK = [(5.0, 50.1, 24.0, 64.2), (17.1, 29.7, 39.1, 44.7), (49.1, 33.2, 69.1, 43.3)]   # the analog blocks: little back-side traffic under them
+NO_BACK = [(2.8, 50.1, 21.8, 64.2), (17.1, 29.7, 39.1, 44.7), (49.1, 33.2, 69.1, 43.3)]   # the analog blocks: little back-side traffic under them
 NO_BACK_COST = 8.0
-J1_BODY = (93.8, 54.4, 99.4, 67.7)             # under the USB-C receptacle's shell: ground only on the front
+J1_BODY = (93.8, 50.4, 99.4, 63.7)             # under the USB-C receptacle's shell: ground only on the front
 HEADER_BACK_GAP = 0.7                        # other nets stay this much further from hand-soldered header pads on the back
 HEADER_SKIP = ('J2', 'J3')                   # the controller sockets keep the normal clearance
 AVOID_COST = 400.0
-_MIC = (5.0, 44.1, 28.0, 63.6)               # microphone amplifier and trigger comparator
+_MIC = (2.8, 44.1, 25.8, 63.6)               # microphone amplifier and trigger comparator
 _RADAR = (1.0, 24.6, 39.0, 44.1)            # radar amplifier and its inputs
-_SWITCH = (28.5, 58.5, 72.0, 80.0)           # switch node bus, MOSFET and gate driver
+_SWITCH = (28.5, 54.5, 72.0, 76.0)           # switch node bus, MOSFET and gate driver
 NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
 # rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
-_DRIVER = (53.4, 58.5, 70.5, 73.2)             # gate driver and gate track
+_DRIVER = (53.4, 54.5, 70.5, 69.2)             # gate driver and gate track
 for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
     NET_AVOID[_n] = [_DRIVER]
 # rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
@@ -58,10 +59,10 @@ for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B
 _CONV = ('/ADC_', '/RAD_5V', '/I2S_', '/MCLK_', '+3V3', 'GND')
 _SWN = ('/SW', '/ISENSE', '/SNUB', '/GATE_Q', '/VBANK', '/STR1_', '/STR2_', '/STR3_', '/STR4_', '/STR5_', '/STR6_', 'GND')   # the string nets by name: '/STR' alone also matched the camera STROBE nets
 FRONT_ZONES = [((0.5, 27.4, 39.0, 45.1), ('/RAD_', '/ADC_', 'GND', '+15V')),                         # radar amplifier, regulator, module pins
-               ((0.5, 45.1, 38.3, 62.8), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
+               ((0.5, 45.1, 36.1, 62.8), ('/MIC_', 'GND', '+3V3', '+5V')),                           # microphone stage and trigger comparator
                ((49.1, 34.8, 61.0, 43.3), _CONV), ((61.0, 36.6, 69.1, 43.3), _CONV),                 # converter (the strip above its capacitors stays open)
                ((42.5, 28.9, 61.3, 34.8), _CONV + ('+5V',)),                                         # the I2S pins: controller socket, external converter header, clock resistor
-               ((36.0, 58.7, 54.8, 73.2), _SWN), ((29.0, 63.0, 36.0, 73.2), _SWN),                   # MOSFET, switched bus, sense resistor
+               ((36.1, 54.7, 54.8, 69.2), _SWN), ((29.0, 62.8, 36.1, 69.2), _SWN),                   # MOSFET, switched bus, sense resistor
                ((1.4, 1.5, 27.2, 27.4), ('/RAD_', 'GND'))]                                           # under the radar module: its cover sits on the board
 EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much: no runs along the edge
 FRONT_ONLY = ('/ADC_L', '/ADC_R', '/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
@@ -101,8 +102,9 @@ class Router:
         for (x1, y1, x2, y2) in NO_BACK:
             self.cost[B, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1] = NO_BACK_COST
         k = int(EDGE_BAND / RES)
+        kl, kr = int((XL + EDGE_BAND) / RES), int((W - XR + EDGE_BAND) / RES)
         for sl in ((slice(None), slice(0, k), slice(None)), (slice(None), slice(NY - k, NY), slice(None)),
-                   (slice(None), slice(None), slice(0, k)), (slice(None), slice(None), slice(NX - k, NX))):
+                   (slice(None), slice(None), slice(0, kl)), (slice(None), slice(None), slice(NX - kr, NX))):
             self.cost[sl] += EDGE_COST
         self.costf = memoryview(self.cost.reshape(-1))
         self.novia = np.zeros((NY, NX), np.uint8)
@@ -224,7 +226,8 @@ class Router:
         for c, h in HALF.items():
             k = int(math.ceil((EDGE + h) / RES))
             o = self.own[c]
-            o[:, :k, :] = -1; o[:, -k:, :] = -1; o[:, :, :k] = -1; o[:, :, -k:] = -1
+            kl, kr = int(math.ceil((XL + EDGE + h) / RES)), int(math.ceil((W - XR + EDGE + h) / RES))
+            o[:, :k, :] = -1; o[:, -k:, :] = -1; o[:, :, :kl] = -1; o[:, :, -kr:] = -1
             for (x1, y1, x2, y2) in (STROBE_ONLY if RESERVE[0] else []):
                 r = o[F, int(y1 / RES):int(y2 / RES) + 1, int(x1 / RES):int(x2 / RES) + 1]
                 r[r == 0] = -1
@@ -707,7 +710,7 @@ class Router:
             z = pcbnew.ZONE(b)
             z.SetLayer(layer); z.SetNet(b.FindNet('GND')); z.SetZoneName(name)
             o = z.Outline(); o.NewOutline()
-            for x, y in ((0.5, 0.5), (W - 0.5, 0.5), (W - 0.5, H - 0.5), (0.5, H - 0.5)):
+            for x, y in ((XL + 0.5, 0.5), (XR - 0.5, 0.5), (XR - 0.5, H - 0.5), (XL + 0.5, H - 0.5)):
                 o.Append(MM(OX + x), MM(OY + y))
             z.SetLocalClearance(MM(0.2)); z.SetMinThickness(MM(0.2))
             z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
@@ -727,7 +730,7 @@ class Router:
         z = pcbnew.ZONE(b)
         z.SetLayer(pcbnew.F_Cu); z.SetNet(gnd); z.SetZoneName('Front ground fill')
         o = z.Outline(); o.NewOutline()
-        for x, y in ((0.5, 0.5), (W - 0.5, 0.5), (W - 0.5, H - 0.5), (0.5, H - 0.5)):
+        for x, y in ((XL + 0.5, 0.5), (XR - 0.5, 0.5), (XR - 0.5, H - 0.5), (XL + 0.5, H - 0.5)):
             o.Append(MM(OX + x), MM(OY + y))
         z.SetLocalClearance(MM(0.3)); z.SetMinThickness(MM(0.3))
         z.SetPadConnection(pcbnew.ZONE_CONNECTION_THERMAL)
@@ -783,8 +786,8 @@ class Router:
             step = 0.5
             y = 1.5
             while y <= H - 1.5:
-                x = 1.5
-                while x <= W - 1.5:
+                x = XL + 1.5
+                while x <= XR - 1.5:
                     inside = 36.5 < x < 68.0 and 8.5 < y < 37.5
                     need = 4.0 if inside else 7.0
                     ix, iy = int(round(x / RES)), int(round(y / RES))

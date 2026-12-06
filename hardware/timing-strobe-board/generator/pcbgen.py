@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the timing-strobe-board PCB (rev L): footprints from the netlist, placement,
+"""Build the timing-strobe-board PCB (rev M): footprints from the netlist, placement,
 outline, and the hand-drawn copper for the strobe current loop.
 Usage: python3 pcbgen.py <netlist> <project_dir> <out.kicad_pcb>
 The project directory is where GolfSim.pretty lives. empty.kicad_pcb beside this script is the blank board it starts from.
@@ -10,7 +10,9 @@ import pcbnew
 from sexp import parse
 
 OX, OY = 100.0, 100.0          # board origin on the KiCad page
-W, H = 100.0, 103.0            # board size (rev L: 7 mm shorter, the row of string links is gone)
+W, H = 100.0, 99.0             # width of the drawing, and the board height (rev M: 4 mm shorter than rev L)
+XL, XR = 0.55, 99.55             # rev M: the board is 99 mm wide: 0.55 mm is cut from the left and 0.45 mm from the right of the 100 mm drawing
+DH = 4.0                       # rev M: every block below the controller, except the radar chain and the microphone, sits this much higher than in rev L
 MM = pcbnew.FromMM
 STD = '/usr/share/kicad/footprints'
 
@@ -60,13 +62,13 @@ def read_netlist(path):
 def S(x, y):                                   # strobe block: the rev J drawing turned 180 degrees
     return (W - x, H - y)
 
-Y_CAM, X_CAM = 79.5, 8.85                      # camera connectors: centre line (both), contact row distance from each side edge
+Y_CAM, X_CAM = 79.5 - DH, 8.85                      # camera connectors: centre line (both), contact row distance from each side edge
 def T_cam(x, y):  return (x, y + (Y_CAM - 36.0))
 def T_rad(x, y):  return (100.0 - x, 93.1 - y)           # radar module, amplifier, regulator: turned 180 degrees into the top-left corner
 def T_adc(x, y):  return (108.5 - x, 111.3 - y)        # converter: turned 180 degrees, its I2S end up under the controller pins
-def T_lim(x, y):  return (x + 32.7, y - 19.1)           # flash limiter: its inputs under the controller's flash pin
-def T_mic(x, y):  return (x, y - 1.9)
-Y_PD = 61.0                                   # centre line of the USB-C power receptacle on the right edge
+def T_lim(x, y):  return (x + 30.1, y - 44.1)           # flash limiter (rev M): under the controller board, between its socket rows, beside the flash and arm pins
+def T_mic(x, y):  return (x - 2.2, y - 1.9)             # rev M: 2.2 mm to the left, clear of the sense resistor, which came up 4 mm
+Y_PD = 61.0 - DH                                   # centre line of the USB-C power receptacle on the right edge
 def T_pd(x, y):   return (y, Y_PD - (x - 15.0))          # quarter turn: the rev J bottom edge becomes the right edge
 def T_cmp(x, y):  return (x - 2.0, y - 34.0)
 
@@ -149,8 +151,6 @@ T_LIM = {
     'U5':   [('1', (44.5, 61.8)), ('5', (47.6, 63.3))],
     'C35':  [('1', (41.225, 65.1)), ('2', (42.775, 65.1))],
     'R32':  [('1', (40.075, 57.7)), ('2', (41.725, 57.7))],
-    'R36':  [('1', (46.85, 67.1)), ('2', (45.2, 67.1))],          # rev K: the ARMED lamp is at the corner of the group, its name beside it
-    'D5':   [('1', (43.288, 67.1)), ('2', (41.712, 67.1))],
     'R30':  [('1', (40.075, 55.4)), ('2', (41.725, 55.4))],
     'R31':  [('1', (41.3, 53.1)), ('2', (39.65, 53.1))],
     'R33':  [('1', (49.2, 53.65)), ('2', (49.2, 55.3))],
@@ -264,7 +264,7 @@ two('D7', 30.5, 38.2 - DY, 'GND', '/DRV_VDD', 'sod123', into=J)             # su
 two('R101', 30.5, 40.7 - DY, '+15V', '/DRV_VDD', 'r1206', into=J)
 take(J, S)
 for ref, (x, y) in {'TP1': (X_COLL, 10.8), 'TP2': (44.6, 40.8 - DY), 'TP3': (56.0, 44.3 - DY), 'TP4': (59.6, 44.3 - DY), 'TP24': (63.6, 43.4 - DY),
-                    'TH1': (10.5, 3.0), 'TH2': (90.5, 3.0), 'H3': (96.0, 4.0), 'H4': (4.0, 4.0), 'TP23': (88.0, 45.2 - DY)}.items():
+                    'TH1': (10.5, 3.0), 'TH2': (90.5, 3.0), 'H3': (95.45, 4.0), 'H4': (4.45, 4.0), 'TP23': (90.2, 45.2 - DY - DH)}.items():
     PLACE[ref] = S(x, y) + (0,)        # VBANK, GATE_Q, SW, ISENSE, ground posts, tooling holes, bottom mounting holes
 
 # ---------------------------------------------------------------- cameras: mirrored about the centre line, same height
@@ -296,21 +296,23 @@ two('C104', pinx(G[10]) + 1.7, 21.0, 'GND', '/VBANK_SNS', 'c', vertical=True)
 two('R100', pinx(G[7]) + 0.1, 32.0, '/MCLK_MCU', '/I2S_MCLK', 'r', vertical=True)    # converter clock series resistor, under the clock pin
 two('R102', pinx(G[9]) + 0.825, 31.2, '/ARM_MCU', '/ARM')            # ARM series resistor, at the controller pin
 PADS['J12'] = [('1', (pinx(17), 32.5)), ('6', (pinx(22), 32.5))]     # DEBUG: pins 2 to 4 under GPIO12 to 14
-PADS['J10'] = [('1', (91.9, 50.3)), ('3', (96.98, 50.3))]            # SAFE, at the end of the test point row
+PADS['J10'] = [('1', (91.9, 50.3 - DH)), ('3', (96.98, 50.3 - DH))]  # SAFE, at the end of the test point row
+PADS['D5'] = [('1', (71.6, 50.4 - DH)), ('2', (70.024, 50.4 - DH))]  # rev M: the ARMED lamp and its resistor start the test point row (the limiter is under the controller board)
+PADS['R36'] = [('1', (68.25, 50.4 - DH)), ('2', (66.6, 50.4 - DH))]
 # flash limiter test points in a row under the limiter, then ARM and +15V
-PLACE.update({'TP7': (74.0, 50.4, 0), 'TP8': (76.9, 50.4, 0), 'TP9': (79.8, 50.4, 0), 'TP10': (82.7, 50.4, 0),
-              'TP11': (85.6, 50.4, 0), 'TP17': (88.5, 50.4, 0)})
+PLACE.update({'TP7': (74.0, 50.4 - DH, 0), 'TP8': (76.9, 50.4 - DH, 0), 'TP9': (79.8, 50.4 - DH, 0), 'TP10': (82.7, 50.4 - DH, 0),
+              'TP11': (85.6, 50.4 - DH, 0), 'TP17': (88.5, 50.4 - DH, 0)})
 
 # ---------------------------------------------------------------- centre: strobe test points and the sync connector (rev L: no comparator, no gate)
 # sync output: the buffer and its series resistor sit on the path of the gate signal from the limiter to the driver
-PADS['J13'] = [('1', (48.0, 54.5)), ('4', (42.0, 54.5))]
-PADS['U15'] = [('1', (57.14, 53.95)), ('4', (54.86, 52.05))]
-two('R107', 52.1, 52.05, '/SYNC_OUT', '/SYNC_DRV')
-two('C105', 54.3, 55.9, '+5V', 'GND', 'c')
+PADS['J13'] = [('1', (48.0, 54.5 - DH)), ('4', (42.0, 54.5 - DH))]
+PADS['U15'] = [('1', (57.14, 53.95 - DH)), ('4', (54.86, 52.05 - DH))]
+two('R107', 52.1, 52.05 - DH, '/SYNC_OUT', '/SYNC_DRV')
+two('C105', 54.3, 55.9 - DH, '+5V', 'GND', 'c')
 
 # ---------------------------------------------------------------- ground posts, tooling hole, top mounting holes
-PLACE.update({'TP5': (39.9, 32.6, 0), 'TP6': (76.0, 70.5, 0), 'TP25': (47.0, 44.8, 0), 'TP26': (58.0, 57.4, 0),
-              'TH3': (31.85, 12.5, 0), 'H1': (31.85, 5.0, 0), 'H2': (96.2, 41.9, 0)})
+PLACE.update({'TP5': (39.9, 32.6, 0), 'TP6': (76.0, 70.5 - DH, 0), 'TP25': (47.0, 44.8, 0), 'TP26': (58.0, 57.4 - DH, 0),
+              'TH3': (31.85, 12.5, 0), 'H1': (31.85, 5.0, 0), 'H2': (95.7, 39.9, 0)})
 
 HAND_TRACKS = []
 HAND_VIAS = []
@@ -534,7 +536,7 @@ class Builder:
             self.via(net, x, y, dia, drill)
 
     def outline(self):
-        pts = [(0, 0), (W, 0), (W, H), (0, H), (0, 0)]
+        pts = [(XL, 0), (XR, 0), (XR, H), (XL, H), (XL, 0)]
         for a, b in zip(pts, pts[1:]):
             s = pcbnew.PCB_SHAPE(self.board)
             s.SetShape(pcbnew.SHAPE_T_SEGMENT); s.SetStart(P(*a)); s.SetEnd(P(*b))

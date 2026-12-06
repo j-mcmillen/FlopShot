@@ -1,0 +1,24 @@
+FlopShot timing and strobe board, rev M: notes for the assembler
+(paste into the order remark, and check each point in the placement preview)
+
+1. D10 to D21, JNJ-3838JID0113B90/42mil (JLCPCB C19185848). Polarised. Twelve parts, all the same way round.
+   The cathode is JNJ pad 3: the outer pad that is 0.5 mm wide (the other outer pad is 0.4 mm wide).
+   On the board the cathode pad is the upper of the three pads as the board is read with
+   "IR STROBE" at the bottom. A short silkscreen bar sits above each footprint, on the cathode side.
+   The data sheet shows no polarity mark on top of the part. Please confirm the polarity of the
+   parts on the reel before placement. A reversed part will be damaged at first power-on.
+   Reflow these parts one time only (data sheet). Use them within 24 hours of opening the bag.
+
+2. U10, CH224A, ESSOP-10 with a centre pad. The centre pad is the chip's only ground: it must solder.
+
+3. Top side only. Through-hole connectors and the radar module (A1) are not in the
+   assembly files; see fit-by-hand.csv.
+
+4. Rev M leaves no surface-mount position empty: fit every part in jlcpcb-bom.csv. The only part marked "no"
+   in docs/bom.csv is the radar module A1, which is fitted by hand.
+
+5. Rev M: the emitter block is turned 180 degrees from rev J (as in rev K and rev L). Do not use rev J placement notes.
+   Rev M has the same parts as rev L in new places: the board is 99 x 99 mm. Do not use the placement file of an earlier revision.
+
+6. Rev M: U2, U3, U4, U5 and the small parts around them are between the two rows of holes for
+   J2 and J3 (the socket strips, fitted later by hand). This is intended. Fit them as placed.

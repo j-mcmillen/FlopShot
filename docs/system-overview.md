@@ -31,7 +31,7 @@ FlopShot has a hardware portion and a software portion.
 
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
-| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision L. No board exists at this time. |
+| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision M. No board exists at this time. |
 | Software | The controller firmware and the computer software | [software/](../software/) | No code exists at this time. The requirements from the hardware are written. |
 
 ## 4. Parts of the system

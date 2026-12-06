@@ -9,7 +9,8 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 import brand
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 103.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 99.0
+XL, XR = 0.55, 99.55
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm smallest; stroke at least 0.15 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
@@ -18,20 +19,21 @@ CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'MIC SRC
               'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
 # headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
 BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
-             'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below'),
-             'J13': ({'1': 'OUT', '2': 'GND', '3': 'NC', '4': 'NC'}, 'above')}
+             'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below-side'),
+             'J13': ({'1': 'OUT', '2': 'GND', '3': 'NC', '4': 'NC'}, 'below')}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
 GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV L'
+REV = 'REV M'
 # controller board pins, socket pin 1 at the antenna end. J2 is the inner row, J3 the row at the top edge.
 PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 'IO17', 'IO18', 'IO8', 'IO3', 'IO46', 'IO9', 'IO10',
                'IO11', 'IO12', 'IO13', 'IO14', '5V', 'GND'],
         'J3': ['GND', 'TX', 'RX', 'IO1', 'IO2', 'IO42', 'IO41', 'IO40', 'IO39', 'IO38', 'IO37', 'IO36', 'IO35', 'IO0', 'IO45', 'IO48',
                'IO47', 'IO21', 'IO20', 'IO19', 'GND', 'GND']}
-NAME_SPOTS = {'J1': [(93.3, 53.25, 0), (93.3, 53.1, 0)], 'J12': [(96.0, 35.6, 0), (88.6, 35.5, 0)], 'D5': [(71.3, 48.0, 0), (71.0, 48.0, 0)]}
+NAME_FIRST = {'J12': (79.4, 33.6)}            # the DEBUG name: left of pin 1, above the logo
+NAME_SPOTS = {'J1': [(92.8, 49.25, 0), (92.8, 49.1, 0)], 'J12': [(88.6, 35.5, 0), (86.0, 35.5, 0)], 'D5': [(69.0, 44.5, 0), (69.0, 48.3, 0)]}
 MODULE = (42.7, 1.2, 99.1, 29.2)             # outline of the controller board on its sockets; its antenna end reaches 5.8 mm further left
-LOGO_F = (14.8, 70.6, 19.0)                  # front artwork: left, bottom, width (rev L: between the microphone and camera A; the old place went with the 7 mm)
-LOGO_B = (19.0, 97.0, 62.0)                  # back artwork, board coordinates
+LOGO_F = (72.4, 41.5, 16.0)                  # front artwork: left, bottom, width (rev L: between the microphone and camera A; the old place went with the 7 mm)
+LOGO_B = (20.0, 93.0, 54.0)                  # back artwork, board coordinates
 # rows of like parts: label them all the same way, even if a letter then lands on a via
 MIRRORED = ('J4', 'J5')                      # camera connectors: left one first
 TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11', 'TP17'], ['TP4', 'TP3'])
@@ -91,7 +93,7 @@ def main(src, dst):
     hidden, notes, legend = [], [], []
 
     def free(side, r, own, dodge_vias):
-        if r[0] < 0.7 or r[1] < 0.7 or r[2] > W - 0.7 or r[3] > H - 0.7:
+        if r[0] < XL + 0.7 or r[1] < 0.7 or r[2] > XR - 0.7 or r[3] > H - 0.7:
             return False
         for ref, o in obst[side]:
             if ref == own:                 # a label may sit inside its own courtyard, never on a pad
@@ -173,9 +175,9 @@ def main(src, dst):
     if LOGO_F:
         add_art(brand.lockup(LOGO_F[2], 0.2), 'F', LOGO_F[0], LOGO_F[1])
         add_text('TIMING+STROBE  ' + REV, 'F', LOGO_F[0] + LOGO_F[2] / 2, LOGO_F[1] + 1.4, font=TITLE)     # short: the first string resistor is 33.4 mm from the left edge
-    add_art(brand.warning(2.9), 'F', 13.4, 89.3)         # caution beside the emitters, on their left
+    add_art(brand.warning(2.9), 'F', 13.4, 85.3)         # caution beside the emitters, on their left
     for i, s in enumerate(('INVISIBLE IR', '850 nm', 'DO NOT STARE')):
-        add_text(s, 'F', 17.2, 85.0 + 1.75 * i, font=TITLE, anchor='l')
+        add_text(s, 'F', 17.2, 81.0 + 1.75 * i, font=TITLE, anchor='l')
     r = measure('IR STROBE', *NAME)
     for ty in (H - 2.6, H - 2.3, H - 2.0, H - 1.8, H - 1.6):
         if free('F', (50 - r[0] / 2, ty - r[1] / 2, 50 + r[0] / 2, ty + r[1] / 2), '', False):
@@ -195,7 +197,10 @@ def main(src, dst):
                 r = add_text(name, side, x, (y1 - 1.0) if inner else (y2 + 1.0), rot=90, anchor='b' if inner else 't')
                 if side == 'B' and inner and netname(pad) not in ('NC', 'GND', '+3V3', '+5V'):
                     add_text(netname(pad), side, x, r[1] - 0.7, rot=90, font=(0.9, 0.15), anchor='b')
-        add_text('ESP32-S3 BOARD  (DEVKITC-1 PIN ORDER, 25.4 mm ROWS)', side, 69.0, 12.2, font=TITLE)
+        if side == 'B':
+            add_text('ESP32-S3 BOARD  (DEVKITC-1 PIN ORDER, 25.4 mm ROWS)', side, 69.0, 12.2, font=TITLE)
+        else:                                  # rev M: the flash limiter is under the controller board on the front
+            add_text('ESP32-S3 BOARD', side, 58.5, 12.2, font=TITLE)
         add_text('ANTENNA END', side, 46.0, 9.2, font=TITLE, anchor='l')
         add_text('USB END', side, 97.0, 9.2, font=TITLE, anchor='r')
 
@@ -210,7 +215,7 @@ def main(src, dst):
 
     # ---- microphone source header (rev L): a shunt on pins 2-3 selects the onboard microphone ------
     sp = {p.GetNumber(): box(p.GetBoundingBox()) for p in fps['J6'].Pads()}
-    add_text('INT', 'F', min(r[0] for r in sp.values()) - 0.95, (sp['2'][1] + sp['2'][3] + sp['3'][1] + sp['3'][3]) / 4, font=(0.9, 0.15), anchor='r')
+    add_text('INT', 'F', max(r[2] for r in sp.values()) + 1.5, (sp['2'][1] + sp['2'][3] + sp['3'][1] + sp['3'][3]) / 4, rot=90, font=(0.9, 0.15))   # rev M: on the inner side, the header is 2 mm from the board edge
 
     # ---- test point names, then references --------------------------------------------------------
     order = sorted(fps.values(), key=lambda f: (0 if any(f.GetReference() in r for r in TP_ROWS) else 1 if f.GetReference().startswith('TP')
@@ -288,6 +293,13 @@ def main(src, dst):
     # ---- connector names ------------------------------------------------------------------------
     for ref, name in CONNECTORS.items():
         side, c = court[ref]
+        s = None
+        if ref in NAME_FIRST:        # rev M: a name with one good place: try that place before the search
+            cx, cy = NAME_FIRST[ref]
+            w, h = measure(name, *TITLE)
+            if free('F', (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2), ref, False):
+                add_text(name, 'F', cx, cy, 0, font=TITLE)
+                continue
         for font in (NAME, TITLE):
             w, h = measure(name, *font)
             first = None
@@ -318,11 +330,11 @@ def main(src, dst):
 
     # ---- back: artwork, title lines, connector pin legends -----------------------------------------
     add_art(brand.lockup(LOGO_B[2], 0.35), 'B', LOGO_B[0], LOGO_B[1], mirror=True)
-    add_text('LAUNCH MONITOR   TIMING + STROBE BOARD   ' + REV, 'B', 50.0, 71.0, font=(1.5, 0.22))
-    add_text('850 nm IR STROBE  -  STEREO CAMERA SYNC  -  ESP32-S3', 'B', 50.0, 73.8, font=(1.2, 0.18))
-    for pad in fps['J6'].Pads():          # short names, on the edge side of the pins
+    add_text('LAUNCH MONITOR   TIMING + STROBE BOARD   ' + REV, 'B', 50.0, 67.0, font=(1.5, 0.22))
+    add_text('850 nm IR STROBE  -  STEREO CAMERA SYNC  -  ESP32-S3', 'B', 50.0, 69.8, font=(1.2, 0.18))
+    for pad in fps['J6'].Pads():          # short names, on the inner side of the pins (rev M: no room on the edge side)
         x1, y1, x2, y2 = box(pad.GetBoundingBox())
-        add_text({'1': '3V3', '2': 'SIG', '3': 'INT', '4': 'GND'}[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
+        add_text({'1': '3V3', '2': 'SIG', '3': 'INT', '4': 'GND'}[pad.GetNumber()], 'B', x2 + 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='l')
     add_text('MIC SRC', 'B', 1.0, 47.4, font=NAME, anchor='l')
     for ref, (names, where) in BACK_PINS.items():          # headers: pin names beside the pins, then the header's name
         xs, ys, far = [], [], None
@@ -339,6 +351,8 @@ def main(src, dst):
                 far = r[3] if far is None else max(far, r[3])
         if where == 'left':                     # a column of pins: the header's name above the top pin
             add_text(CONNECTORS[ref], 'B', (min(xs) + max(xs)) / 2, min(ys) - 0.5, font=TITLE, anchor='b')
+        elif where == 'below-side':             # rev M: a mounting hole is below the names: the header's name goes beside them, at the pin 1 end
+            add_text(CONNECTORS[ref], 'B', min(xs) - 0.8, (max(ys) + far) / 2, font=TITLE, anchor='r')
         elif where == 'above':                  # a row of pins with the names above it: the header's name above the names
             add_text(CONNECTORS[ref], 'B', (min(xs) + max(xs)) / 2, far - 0.5, font=TITLE, anchor='b')
         else:
@@ -357,11 +371,11 @@ def main(src, dst):
     add_text('USB-C PD', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 - 1.2, font=NAME)          # beside the receptacle, behind its parts
     add_text('15 V IN', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 + 1.2, font=NAME)
     if legend:
-        add_text('TEST POINTS', 'B', 91.5, 85.6, font=NAME)          # one column behind the charging resistors, where no pin comes through
+        add_text('TEST POINTS', 'B', 91.5, 80.3, font=NAME)          # one column behind the charging resistors, where no pin comes through
         rows = sorted(legend, key=lambda v: int(v.split()[0][2:]))
         half = (len(rows) + 1) // 2
         for i, s in enumerate(rows):
-            add_text(s, 'B', 98.5, 87.6 + 1.8 * i, anchor='r')
+            add_text(s, 'B', 98.5, 82.5 + 1.7 * i, anchor='r')     # rev M: the list stops above the mounting hole
     for ref in ('J4', 'J5'):          # the camera sockets are surface mount: name them on the back too, behind the part
         side, c = court[ref]
         add_text(CONNECTORS[ref], 'B', (c[0] + c[2]) / 2, (c[1] + c[3]) / 2, rot=90, font=NAME)
@@ -400,7 +414,7 @@ def main(src, dst):
             for k in range(16):
                 import math
                 q = Point(x + rad * math.cos(k * math.pi / 8), y + rad * math.sin(k * math.pi / 8))
-                if not (1.2 < q.x < W - 1.2 and 1.2 < q.y < H - 1.2) or front.distance(q) < 0.55:
+                if not (XL + 1.2 < q.x < XR - 1.2 and 1.2 < q.y < H - 1.2) or front.distance(q) < 0.55:
                     continue
                 if any(copper[j].distance(q) < 0.6 for j in tree.query(q.buffer(0.7))):
                     continue
@@ -418,12 +432,12 @@ def main(src, dst):
     # ---- audit: nothing printed on a pad ----------------------------------------------------------
     bad = 0
     for side in ('F', 'B'):
-        pads = [sbox(*o) for ref, o in obst[side] if ref.endswith(':pad')]
+        pads = [sbox(*o) for ref, o in obst[side] if ref.endswith(':pad')]; padrefs = [(ref, o) for ref, o in obst[side] if ref.endswith(':pad')]
         pt = STRtree(pads)
         for g in ink[side]:
             if any(pads[j].intersects(g) for j in pt.query(g)):
                 bad += 1
-                print('PRINT ON PAD', side, [round(v, 1) for v in g.bounds])
+                print('PRINT ON PAD', side, [round(v, 1) for v in g.bounds], [padrefs[j] for j in pt.query(g) if pads[j].intersects(g)][:2])
 
     for side in ('F', 'B'):
         r = placed[side]

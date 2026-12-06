@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision L (6 December 2026).
+Applies to: timing and strobe board, revision M (6 December 2026). Revision M has the same parts as revision L.
 
 ## 1. About this document
 
@@ -18,9 +18,9 @@ The paths start at the folder `hardware/`.
 | File | Contents |
 | --- | --- |
 | `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
-| `timing-strobe-board/fab/rev-L/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
-| `timing-strobe-board/fab/rev-L/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
-| `timing-strobe-board/fab/rev-L/fit-by-hand.csv` | Parts that you install by hand |
+| `timing-strobe-board/fab/rev-M/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
+| `timing-strobe-board/fab/rev-M/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
+| `timing-strobe-board/fab/rev-M/fit-by-hand.csv` | Parts that you install by hand |
 
 ## 3. Summary
 

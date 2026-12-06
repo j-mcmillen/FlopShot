@@ -1,26 +1,27 @@
 # FlopShot timing and strobe board
 
-KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev L, four layers, 100 x 103 mm) is placed and routed and passes KiCad's design rule check. Nothing has been built. The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V, and carries twelve JNJ 3838 emitters, a top-port microphone with a gain header and a side-looking 24 GHz radar section.
+KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev M, four layers, 99 x 99 mm) is placed and routed and passes KiCad's design rule check. Nothing has been built. The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V, and carries twelve JNJ 3838 emitters, a top-port microphone with a gain header and a side-looking 24 GHz radar section.
 
 ## What is here
 
 | File | What it is |
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
-| `timing-strobe-board.kicad_sch` | Schematic, rev L, one sheet, thirteen labelled blocks. |
-| `timing-strobe-board.kicad_pcb` | The board, rev L: 100 x 103 mm, four layers, all parts on the front. |
+| `timing-strobe-board.kicad_sch` | Schematic, rev M (the rev L circuit; only the revision letter changed), one sheet, thirteen labelled blocks. |
+| `timing-strobe-board.kicad_pcb` | The board, rev M: 99 x 99 mm, four layers, all parts on the front. |
 | `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance, and an allowance for the USB-C receptacle's own peg holes). KiCad loads this file with the board. |
 | `docs/preview-front.png`, `docs/preview-back.png` | Each side as it should look when made: green mask, white print. The back is shown as you see it from the back. |
 | `docs/board-front.png`, `docs/board-back.png` | Copper and print of each side. |
 | `docs/board-rev-A-front.png` | The first layout, kept for comparison. |
 | `docs/timing-strobe-board-schematic.pdf` | The schematic as a PDF. |
-| `fab/rev-L/` | What JLCPCB needs for rev L: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering" below. |
+| `fab/rev-M/` | What JLCPCB needs for rev M: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering" below. |
 | `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/`, `fab/rev-G/` | The same sets for rev K (5 V camera trigger buffers and an optical gate input), rev J (ESP32-C3 SuperMini controller, 100 x 100 mm), rev H (ten JNJ emitters) and rev G (eight OSRAM emitters), kept for reference. Do not order from them. |
 | `docs/design-review-rev-F.md` | The review that rev G answers. |
 | `archive/rev-F/` | The two-layer rev F project as it stood before rev G, with its README and parts list. It opens in KiCad if its library files are copied beside it. |
 | `archive/rev-G/` | The rev G project (eight SFH 4715AS A01 emitters at about 3 A) as it stood before rev H, with its README and parts list. It uses the library files in this folder. |
 | `archive/rev-H/` | The rev H project (ten JNJ emitters, the placement that grew from rev A to rev H) as it stood before rev J, with its README and parts list. |
 | `archive/rev-J/` | The rev J project (ESP32-C3 SuperMini at the bottom centre, emitters at the top, 100 x 100 mm) as it stood before rev K, with its README and parts list. |
+| `archive/rev-L/` | The rev L project (the same circuit on a 100 x 103 mm board, flash limiter beside the debug header) as it stood before rev M, with its README and parts list. |
 | `archive/rev-K/` | The rev K project (camera triggers through two 5 V buffers from one controller pin, optical gate input on GPIO11) as it stood before rev L, with its README and parts list. |
 | `docs/bom.csv` | Bill of materials grouped by value and footprint, with the JLCPCB part number (LCSC column) where one has been chosen. |
 | `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`; the OSRAM footprint that rev G used is kept for the archived board), the PD controller's package, the microphone, the radar module and the tooling hole. |
@@ -63,7 +64,7 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 
 ## What was checked
 
-- Every pin of every part (498 pins on 199 parts in rev L) was compared with the intended design using KiCad's own netlist export. All match.
+- Every pin of every part (498 pins on 199 parts in rev M, the same as rev L) was compared with the intended design using KiCad's own netlist export. All match.
 - Pin-type checks found no outputs tied together, no power pins on signal nets and no undriven inputs.
 - All footprint names exist in the KiCad standard libraries, apart from four in the project library `GolfSim.pretty`: the emitter (`LED_JNJ_3838_3P`), the PD controller's package (`ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm`), the microphone (`ZillTek_ZTS6117_2.75x1.85mm`) and the radar module (`RFbeam_K-LC2_THT`).
 - The emitter footprint's pads were made from the recommended land drawing in the JNJ-3838JID0113B90/42mil data sheet: three lands 2.8 mm long, 0.6, 1.0 and 0.6 mm wide, 0.5 mm apart. JNJ also draws a short tab at each end of the centre land; the footprint leaves these out, because the average heat is a few milliwatts.
@@ -78,10 +79,79 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
   - **Electrical rules (schematic):** one error and 24 warnings.
   - **The error:** the supply pin of the gate driver (U1 pin 1, DRV_VDD) was reported as not driven. The net is fed through R101 and clamped by D7, which the checker does not count as a supply. A power flag on DRV_VDD was added to the schematic the same day. It changes no connection: the netlist is identical and the board is unchanged. The check has not been run again with the flag in place.
   - **The warnings:** 23 say that a symbol in the schematic differs from the copy in KiCad 10's own library (the emitters and the two lamps, the two LM393 comparators, the USB-C receptacle, the trimmer and one logic gate), and one says that the MOSFET symbol `Q_NMOS_GDS` no longer exists under that name. The schematic carries its own copies of these symbols, taken from KiCad 7's libraries. They do not change the netlist. Do not use "Update Symbols from Library" to clear them without checking pin numbers afterwards, above all for the MOSFET.
-- **Rev L has not been opened in KiCad 10.** Run both checkers again on it. Rev L changes copper, so the rev K result does not carry over. The KiCad 7 checks by script pass on rev L: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
-- The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev L: 199 parts, no single-pin nets, no errors.
+- **Rev M has not been opened in KiCad 10.** Neither was rev L. Run both checkers on rev M. Every track is new, so no earlier result carries over. The KiCad 7 checks by script pass on rev M: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
+- The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev M: 199 parts, no single-pin nets, no errors.
 
-## The board (rev L)
+## The board (rev M)
+
+### What changed from rev L (rev M)
+
+Rev M is the rev L circuit on a smaller board: 99 x 99 mm (rev L: 100 x 103 mm). The netlist is the same, pin for pin. The parts list and the assembly files list the same 199 parts. Only places, tracks and print changed.
+
+**Where the 4 mm of height came from**
+
+- The flash limiter (U2, U3, U4, U5 and the resistors and capacitors around them) moved from beside the debug header to the space under the controller board, between its two socket strips. It sits beside the flash and arm pins (GPIO8, GPIO9), which it reads. The tallest part there is 1.45 mm (SOT-23); a controller board on socket strips stands about 8.5 mm above the board.
+- The limiter's test points did not move with it: TP7, TP8 and TP9 are still in the test point row, so the limiter can be probed with the controller fitted. The parts themselves cannot be reached with the controller fitted.
+- The ARMED lamp (D5, R36) left the limiter group. It is now at the left end of the test point row, in the open.
+- The space the limiter left is what was taken out. Everything below the controller moved up 4 mm, except the radar chain and the microphone: the test point row, the SAFE header, the sync header, the USB-C and power delivery block, the MOSFET and its driver, the whole strobe loop, the camera connectors, the bank capacitors and the bottom holes.
+- The radar converter (U13) did not move. It did not block anything.
+- The microphone block moved 2.2 mm to the left, to clear the sense resistor R23, which came up beside it. J6 is now 2 mm from the left edge, so its legends are on its inner side (front: INT; back: 3V3, SIG, INT, GND).
+
+**Where the 1 mm of width came from**
+
+- 0.55 mm was cut from the left edge and 0.45 mm from the right. No part moved for this.
+- The nearest pads to the new edges are the camera connectors' mounting pads: 0.85 mm on the left (J4), 0.95 mm on the right (J5).
+- The USB-C receptacle now stands about 1.0 mm past the right edge (rev L: about 0.5 mm).
+
+**Mounting holes: a rev L enclosure does not fit**
+
+Positions are in mm from the top left corner of the board, front view.
+
+| Hole | Rev L | Rev M |
+|---|---|---|
+| H1, between the radar module and the controller | 31.85, 5.0 | 31.3, 5.0 |
+| H2, right edge | 96.2, 41.9 | 95.15, 39.9 |
+| H3, bottom left | 4.0, 99.0 | 4.0, 95.0 |
+| H4, bottom right | 96.0, 99.0 | 95.0, 95.0 |
+
+The two bottom holes are 91 mm apart (rev L: 92 mm).
+
+**Print**
+
+- Front: the logo and the title (TIMING+STROBE REV M) are above the test point row, where the limiter was. The controller outline carries a short title (ESP32-S3 BOARD); the full text is on the back. The infrared caution is still on the left of the emitters, under CAM A.
+- Back: DEBUG is printed beside the debug header's pin names (the mounting hole H2 is under them). SYNC is under its pin names. The test point list stops above the mounting hole H4.
+
+**Measured on the routed board**
+
+| | Rev L | Rev M |
+|---|---|---|
+| Board | 100 x 103 mm | 99 x 99 mm |
+| Track segments, vias | 1,490, 322 | 1,592, 326 |
+| Track on the back | 397 mm on 22 nets | 576 mm on 23 nets |
+| Camera A trigger (GPIO17 to R51) | 106.9 mm, 2 vias | 95.1 mm, 2 vias |
+| Camera B trigger (GPIO11 to R52) | 57.5 mm, 2 vias | 56.0 mm, no vias |
+| Camera A strobe (R54 to GPIO15) | 100.0 mm, 2 vias | 98.7 mm, 3 vias |
+| Camera B strobe (R56 to GPIO16) | 79.7 mm, 2 vias | 75.7 mm, 2 vias |
+| Limiter output to the gate driver (GATE_LOGIC) | 66.0 mm, no vias | 86.3 mm, no vias |
+| Microphone trigger to the controller | 75.4 mm, no vias | 78.7 mm, 4 vias |
+| Radar I and Q into the amplifier | 15.6 and 20.9 mm, no vias | the same |
+| Radar 5 V feed | 101.5 mm, 5 vias | 106.2 mm, 4 vias |
+
+Checks on rev M (KiCad 7, by script): design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences; no part outside the outline or over another; no print on a pad.
+
+**What rev M costs**
+
+- More track on the back: 576 mm (rev L: 397 mm). Most of the increase is the 3.3 V and 5 V feeds (116 mm and 107 mm) and the limiter's lines to its test points.
+- The limiter's output to the gate driver is 20 mm longer. It is a logic level into an AC-coupled driver input; no change in behaviour is expected, and none was measured.
+- The limiter now sits under the controller board. Pickup from the controller onto the limiter's timing parts was not measured. Check the 47 us limit at TP8 at first power, with the controller's radio on.
+- The edges are closer to the camera connectors and the USB-C receptacle overhangs more. Neither was checked against a real part.
+- An enclosure or bracket made for rev L does not fit (see the hole table).
+
+**What rev M does not know yet**
+
+- Rev M has not been checked in KiCad 10. Nor was rev L.
+- The price: 99 x 99 mm is inside JLCPCB's 100 x 100 mm prototype size, but I did not get a quote.
+- Everything in "What rev L does not know yet" below still applies.
 
 ### What changed from rev K (rev L)
 
@@ -372,15 +442,15 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 - **Emitter print (rev G):** two short bars beside each emitter showed where the OSRAM package's two marks go. Rev H replaces them with one bar on the cathode side.
 - **3.3 V tracks** are now 0.25 mm wide, down from 0.5 mm. The rail carries tens of milliamps.
 
-### Ordering (files in `fab/rev-L/`)
+### Ordering (files in `fab/rev-M/`)
 
-- `timing-strobe-board-revL-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
-- Board options: 4 layers, 100 x 103 mm, 1.6 mm, 1 oz outer copper, the default stack-up, vias covered ("tented"; the Gerbers leave no mask opening on them).
+- `timing-strobe-board-revM-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
+- Board options: 4 layers, 99 x 99 mm, 1.6 mm, 1 oz outer copper, the default stack-up, vias covered ("tented"; the Gerbers leave no mask opening on them).
 - `jlcpcb-bom.csv` and `jlcpcb-cpl.csv`: the surface-mount parts JLCPCB fits, 65 lines and 159 parts, top side only.
 - `fit-by-hand.csv`: the seven through-hole connectors and the radar module, 8 parts. The pin headers have JLCPCB numbers if you prefer to add them to the order. The two 1x22 socket strips (J2, J3) and the 1x4 header J6 have no number chosen.
 - **Check every polarised part and every IC in JLCPCB's placement preview before paying.** The placement file applies the usual quarter and half turn corrections for SOT-23, SOIC, TSSOP, VSSOP and ESSOP packages and the electrolytic cans; the other packages are passed through as KiCad has them. None of it has been checked against JLCPCB's preview.
-- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev L is 100 x 103 mm (rev K: 100 x 110 mm), so expect a higher board price than rev J. I did not get a live quote.
-- `assembly-notes.txt`: five points for the order remark, chiefly which way round the emitters go and that JNJ allows one reflow only.
+- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev M is 99 x 99 mm (rev L: 100 x 103 mm), so it is inside that size. I did not get a live quote.
+- `assembly-notes.txt`: six points for the order remark, chiefly which way round the emitters go, that JNJ allows one reflow only, and that the parts between the socket strip holes are meant to be there.
 - Emitters: JNJ-3838JID0113B90/42mil, C19185848. JLCPCB showed 1,030 in stock at $1.33 each on 5 December 2026; each board needs 12. String resistors: C42415570, 8,193 in stock on the same day. Both are ordinary extended parts.
 
 ### Description
@@ -388,8 +458,8 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 
 Rev B put every part on the front. Rev C replaced the 12 V jack with a USB-C PD input and added the onboard microphone. Rev E changes that microphone to a top-port part and adds the gain header; only the microphone corner was placed again. There is no rev D. Rev F grows the board from 70 to 100 mm tall and puts a side-looking radar section in the new strip along the bottom; nothing above the strip moved except the two lower mounting holes, and the board was routed again from scratch. Rev J placed the whole board again. Rev K changes the controller and places the board again around it; see "What changed from rev J" above. The list below describes rev K.
 
-- **Size and stack:** 100 x 103 mm in rev L (100 x 110 mm in rev K), four copper layers (front, ground, ground, back), 1.6 mm, four M3 mounting holes: one in each bottom corner, one between the radar module and the controller, one on the right edge under the debug header.
-- **Everything on the front.** The back carries no parts. It carries tracks (about 630 mm of them on 26 nets) inside a ground fill.
+- **Size and stack:** 99 x 99 mm in rev M (100 x 103 mm in rev L, 100 x 110 mm in rev K), four copper layers (front, ground, ground, back), 1.6 mm, four M3 mounting holes: one in each bottom corner, one between the radar module and the controller, one on the right edge under the debug header. Positions: see "What changed from rev L (rev M)".
+- **Everything on the front.** The back carries no parts. It carries tracks (576 mm of them on 23 nets in rev M) inside a ground fill.
 - **Emitters:** bottom centre, six columns of two, 6 mm apart. Each column is one string, running from the bottom up: two emitters, then the 3.0 ohm resistor, which ends on the switched bus. (Up to rev K a 0 ohm link, JP1 to JP4, JP9 and JP10, sat between the resistor and the bus; rev L has none. Set the brightness with the flash length.)
 - **Strobe loop:** drawn by hand in wide copper. The VBANK bus runs across the bottom between the two bank capacitors and rises into each string. The switched bus (SW) runs along the upper ends of the string resistors. The MOSFET sits above the middle of that bus, tab down, pins up; its source goes straight across to the sense resistor on its left, and the gate track comes up its right side from the two gate resistors. The clamp diode sits on a VBANK branch beside the last string.
 - **Bank capacitors:** two surface-mount cans in the bottom corners, one at each end of the VBANK bus. They are 10.5 mm tall and sit about 10 mm from the centre of the nearest emitter, so they do not shade the beam inside about 48 degrees off axis.
@@ -524,6 +594,6 @@ python3 projset.py final.kicad_pro ../timing-strobe-board.kicad_pro
 python3 drc.py final.kicad_pcb                          # KiCad design rule check
 ```
 
-The router does not give the same tracks on every run. The board in this folder is the run of 6 December 2026 for rev L (1,490 track segments, 322 vias). `run_all.sh` runs every step from the netlist to the checks, and `fab.sh L` writes the fabrication files. `measure.py` prints the figures the rev F review measured, `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `jlcfab.py` writes the JLCPCB files. `route_2layer_attempt.py` is the last two-layer router, kept for reference. `netplot.py` draws where named nets run. `revJ/migrate.py` and `revJ/clusters.py` are the one-off helper that moved each functional group of rev H to its place in rev J (rev K keeps those groups and moves each with a transform at the top of `pcbgen.py`) and printed the tables now in `pcbgen.py`; they are not needed to rebuild the board.
+The router does not give the same tracks on every run. The board in this folder is the run of 6 December 2026 for rev M (1,592 track segments, 326 vias). `run_all.sh` runs every step from the netlist to the checks, and `fab.sh M` writes the fabrication files. `measure.py` prints the figures the rev F review measured, `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `jlcfab.py` writes the JLCPCB files. `route_2layer_attempt.py` is the last two-layer router, kept for reference. `netplot.py` draws where named nets run. `revJ/migrate.py` and `revJ/clusters.py` are the one-off helper that moved each functional group of rev H to its place in rev J (rev K keeps those groups and moves each with a transform at the top of `pcbgen.py`) and printed the tables now in `pcbgen.py`; they are not needed to rebuild the board.
 
 Placement lives in the tables at the top of `pcbgen.py`, in millimetres from the board's top-left corner. `route.py` works on a 0.1 mm grid, sends each ground pad to the back plane through a via, and rips up and re-routes nets that block each other. The same netlist file gives the same board. A change to `design.py` gives every part a new identifier, so the board must then be built again from the start, and the router can give slightly different tracks.

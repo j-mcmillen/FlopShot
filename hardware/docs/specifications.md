@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision L (6 December 2026).
+Applies to: timing and strobe board, revision M (6 December 2026).
 
 ## 1. About this document
 
@@ -12,7 +12,9 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision L is a design. No board of this revision exists at this time.
+- Revision M is a design. No board of this revision exists at this time.
+- Revision M has the same circuit and the same parts as revision L. The board is smaller, and the positions of the parts are different.
+- Revision M is 1 mm narrower and 4 mm shorter than revision L. The mounting holes moved. A bracket for revision L is not applicable to revision M.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
 - Revision L has a different strobe input circuit from revision K: a pull-up resistor for each camera and no comparator.
 - Revision L has no optical gate input and no header for an external radar converter.
@@ -31,15 +33,15 @@ An STE checker tool did not examine the text.
 
 | Parameter | Value |
 | --- | --- |
-| Dimensions | 100 mm x 103 mm (width x height). Revision K was 100 mm x 110 mm. |
+| Dimensions | 99 mm x 99 mm (width x height). Revision L was 100 mm x 103 mm. Revision K was 100 mm x 110 mm. |
 | Thickness | 1.6 mm |
 | Copper layers | 4 (front, ground plane, ground plane, back) |
-| Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.9 mm from the left edge and 5 mm from the top edge. One is 3.8 mm from the right edge and 41.9 mm from the top edge. |
+| Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
 | Side for parts | Front only |
 | Maximum height of parts | Approximately 14 mm (the controller board in its sockets) |
 | Height of the bank capacitors | 10.5 mm |
-| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 79.5 mm from the top edge. |
-| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 61 mm from the top edge. |
+| Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 75.5 mm from the top edge. |
+| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 57 mm from the top edge. Its socket extends approximately 1 mm from the board edge. |
 | Space at the right edge | Necessary for three USB-C plugs and their cables |
 | Emitters | Bottom centre |
 | Radar module | Top left corner |

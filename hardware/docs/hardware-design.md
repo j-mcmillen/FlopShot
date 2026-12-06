@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision L (6 December 2026).
+Applies to: timing and strobe board, revision M (6 December 2026).
 
 ## 1. About this document
 
@@ -17,13 +17,14 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision L is a design. No board of this revision exists at this time.
+Revision M is a design. No board of this revision exists at this time.
+Revision M has the same circuit and the same parts as revision L. The board is smaller: 99 mm x 99 mm. The positions of the parts and the tracks are new.
 Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
 No person can change a surface-mount part on this board after the assembly. Thus revision L has no option that needs a change of a surface-mount part. Headers with shunts make the selections.
 Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
-Section 7 gives the board layout. Revision L has the layout of revision K, with small changes at the two camera connectors. The tracks of revision L are new.
+Section 7 gives the board layout. Revision L had the layout of revision K, with small changes at the two camera connectors. In revision M, the flash limiter is below the controller board, and the circuits below the controller are 4 mm nearer to the top edge.
 The design passed the KiCad design rule check with no errors.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
@@ -136,6 +137,7 @@ RV1 adjusts the threshold.
 ### Block I: mounting
 
 The board has four mounting holes and three tooling holes.
+The mounting holes of revision M are not in the same positions as in revision L. [specifications.md](specifications.md) gives the positions.
 Revision L has no header for an external radar converter.
 
 ### Block J: microphone
@@ -199,13 +201,16 @@ R103 and R104 divide the bank voltage for GPIO10.
 - The two inner layers are ground planes. Only via holes go through them.
 - The front has all the parts and the copper for the flash current.
 - The back has signal tracks and a ground fill.
-- The board is 100 mm wide and 103 mm high.
+- The board is 99 mm wide and 99 mm high. Revision L was 100 mm wide and 103 mm high.
 - The controller board is along the top edge. Its USB sockets are at the right edge.
 - The radar module is in the top left corner. Its amplifier and its regulator are below its pins. The radar converter is adjacent to the amplifier, below the I2S pins of the controller.
 - The emitters are at the bottom centre. The two bank capacitors are in the bottom corners.
 - The MOSFET is in the centre, directly above the emitter strings. The gate driver is on its right. The current sensor is on its left.
-- The flash limiter is below the flash pin and the ARM pin of the controller. Its output goes down the centre of the board to the gate driver.
-- The camera connectors are on the left edge and the right edge. They are opposite each other, 79.5 mm from the top edge.
+- The flash limiter is below the controller board, between the two socket strips. It is adjacent to the flash pin and the ARM pin of the controller. Its output goes down the board to the gate driver.
+- The parts of the flash limiter are not higher than 1.5 mm. The controller board in its sockets is approximately 8.5 mm above the board.
+- You cannot touch the parts of the flash limiter while the controller board is in its sockets. The test points TP7, TP8 and TP9 of the flash limiter are in the row of test points.
+- The ARMED lamp (D5) is at the left end of the row of test points.
+- The camera connectors are on the left edge and the right edge. They are opposite each other, 75.5 mm from the top edge.
 - The power input is on the right edge, below the controller board.
 - The microphone circuit is on the left, below the radar circuits.
 - The header DEBUG is directly below the controller pins that it uses. The connector SYNC is in the centre. The header SAFE is at the end of the row of test points.
@@ -217,12 +222,12 @@ R103 and R104 divide the bank voltage for GPIO10.
 
 ## 8. Manufacture
 
-The folder `fab/rev-L/` contains the files for JLCPCB.
-The folders `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
+The folder `fab/rev-M/` contains the files for JLCPCB.
+The folders `fab/rev-L/`, `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
 
 | File | Use |
 | --- | --- |
-| `timing-strobe-board-revL-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `timing-strobe-board-revM-gerbers.zip` | Gerber files and drill files. Upload this file. |
 | `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
@@ -293,7 +298,9 @@ These items stay open until a board exists:
 
 - The CH224A with a 56 kilohm resistor was not tested.
 - WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
-- No independent person examined revision G, revision H, revision J, revision K or revision L. The design review in `docs/` is for revision F.
+- No independent person examined revision G, revision H, revision J, revision K, revision L or revision M. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
-- A script made the board layout of revision K and revision L. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
+- The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP8 while the radio of the controller operates.
+- No person examined revision M in KiCad 10. Do the design rule check and the electrical rule check in KiCad 10 before you order a board.
+- A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
