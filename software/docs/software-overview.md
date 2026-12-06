@@ -29,11 +29,13 @@ The controller firmware must do these functions:
 
 - Obey the rules in [the hardware interface document](hardware-interface.md).
 - Keep the strobe safe. Set ARM to high only while the system waits for a shot.
-- Find the impact from a trigger sensor: the microphone, the optical gate or the side radar.
+- Find the club before the impact with the side radar. This is the first trigger.
+- Get the time of the impact from the microphone.
+- Use the microphone as the second trigger if the side radar does not find the club.
 - Send the trigger command to the cameras.
 - Command the strobe to flash at accurate times after the trigger.
-- Record the time of each flash for the computer software.
-- Read the data of the side radar.
+- Record the times of the club detection, the impact and each flash for the computer software.
+- Read the data of the side radar and send it to the computer for each shot.
 - Measure the bank voltage.
 - Send the data of each shot to the computer through USB.
 - Get the settings from the computer through USB.
@@ -43,7 +45,7 @@ Decisions that are open:
 - The development framework for the ESP32-S3.
 - The number of flashes for each shot and the time between them.
 - The format of the messages on the USB link.
-- The use of the radar data.
+- The method to find the club in the radar data.
 
 ## 5. Computer software
 
@@ -54,6 +56,9 @@ The computer software must do these functions:
 - Find the ball in each image.
 - Calculate the position of the ball in three dimensions from the two cameras.
 - Calculate the speed and the two launch angles of the ball.
+- Find the club in the images and calculate the speed of the club before the impact.
+- Calculate the speed of the club and the speed of the ball from the radar data.
+- Compare the values from the images with the values from the side radar.
 - Calculate the spin of the ball in a later version.
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.

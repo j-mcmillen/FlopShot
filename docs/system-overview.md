@@ -19,9 +19,10 @@ FlopShot has these aims:
 - You can make it yourself from parts that you can buy.
 - It operates with the OpenGolfSim simulator software.
 - It measures the speed of the ball and the two launch angles.
+- It finds the club before the impact and measures the speed of the club.
 - It measures the spin of the ball in a later version.
 
-Version 1 does not measure the club.
+Version 1 does not measure other club data, for example the path or the face angle.
 Version 1 is not for putts and is not for use outdoors.
 
 ## 3. Portions of the system
@@ -60,20 +61,24 @@ Cables:
 
 This sequence is the plan. No person made a test of it.
 
-1. The player hits the ball.
-2. A trigger sensor on the board gives a signal to the controller. The trigger sensor is the microphone, the optical gate or the side radar.
+1. The player starts the swing.
+2. The side radar on the board finds the club before the impact.
 3. The controller sends a trigger command to the two cameras.
 4. The controller commands the strobe to flash two or more times.
-5. Each flash makes one sharp image of the ball in each camera.
-6. The cameras send their images to the computer through USB.
-7. The computer software finds the ball in the images of the two cameras.
-8. The computer software calculates the speed and the launch angles of the ball.
-9. The computer software sends the result to the simulator software.
+5. Each flash makes one sharp image in each camera. The images show the club before the impact and the ball after the impact.
+6. The microphone gives the time of the impact to the controller.
+7. The cameras send their images to the computer through USB.
+8. The computer software finds the club and the ball in the images of the two cameras.
+9. The computer software calculates the speed of the club, the speed of the ball and the launch angles of the ball.
+10. The computer software sends the result to the simulator software.
 
+If the side radar does not find the club, the microphone starts the cameras and the strobe.
 The microphone gets the sound of the impact after a delay.
 Sound moves 50 cm in approximately 1.5 milliseconds.
-Thus the first flash occurs approximately 1.5 to 1.75 milliseconds after the impact (calculated).
-The software must include this delay in its calculations.
+Thus a trigger from the microphone is always late, and the images show only the ball.
+The software must include this delay when it calculates the time of the impact.
+
+[The critical path](critical-path.md) gives the sequence of the work.
 
 ## 6. Interfaces between the portions
 
@@ -88,6 +93,6 @@ The software must include this delay in its calculations.
 
 | Subject | Document |
 | --- | --- |
-| Full system | This document, [safety.md](safety.md), [glossary.md](glossary.md) |
+| Full system | This document, [critical-path.md](critical-path.md), [safety.md](safety.md), [glossary.md](glossary.md) |
 | Hardware | [hardware/docs/specifications.md](../hardware/docs/specifications.md), [hardware/docs/hardware-design.md](../hardware/docs/hardware-design.md), [hardware/docs/bom.md](../hardware/docs/bom.md) |
 | Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md) |
