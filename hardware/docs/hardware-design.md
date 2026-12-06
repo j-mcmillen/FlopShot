@@ -288,17 +288,21 @@ If you install the emitters by hand, obey these steps:
 Do these items before you order the board:
 
 - Use a diode tester on one emitter. Find which side of the emitter is the cathode. The datasheet does not show this clearly.
-- Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
-- Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
-- Open the board in your version of KiCad. Do the design rule check.
 - Examine the placement preview of the assembler.
+
+These items are complete (6 December 2026):
+
+- The footprint of the K-LC2 module agrees with the RFbeam datasheet, revision 2.3: dimensions, pin sequence and direction. The datasheet does not give the distance from the edge of the module to its pin row. This distance changes only the position of the printed outline.
+- The owner measured the controller board. It is 56.5 mm long. The footprint agrees.
+- The owner did the design rule check and the electrical rule check in KiCad 10.0.8. Section 2 gives the results.
 
 These items stay open until a board exists:
 
+- Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
-- WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
+- The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
 - No independent person examined revision G, revision H, revision J, revision K, revision L or revision M. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
