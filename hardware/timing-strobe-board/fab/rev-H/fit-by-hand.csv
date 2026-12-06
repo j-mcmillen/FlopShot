@@ -1,0 +1,12 @@
+References,Qty,Value,Footprint,MPN,LCSC,Why
+A1,1,K-LC2,RFbeam_K-LC2_THT,K-LC2-RFB-00D,,"radar module, not stocked by JLCPCB"
+J2,1,SuperMini left,PinSocket_1x08_P2.54mm_Vertical,,C27438,through-hole
+J3,1,SuperMini right,PinSocket_1x08_P2.54mm_Vertical,,C27438,through-hole
+J6,1,Mic module,PinHeader_1x03_P2.54mm_Vertical,,C49257,through-hole
+J7,1,Optical gate,PinHeader_1x03_P2.54mm_Vertical,,C49257,through-hole
+J8,1,Radar ADC,PinHeader_1x06_P2.54mm_Vertical,,C492405,through-hole
+J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,,C49257,through-hole
+J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,,C49257,through-hole
+J11,1,GPIO0 select,PinHeader_1x03_P2.54mm_Vertical,,C49257,through-hole
+J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,,C492405,through-hole
+J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,through-hole

@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision G.
+Applies to: timing and strobe board, revision K. Revision K has a different controller and different pins from revision J. Do not use the pins of revision J.
 
 ## 1. About this document
 
@@ -23,23 +23,37 @@ The reviewers took these values from datasheets. Examine them again before you u
 
 ## 3. Controller pins
 
-The controller is an ESP32-C3 SuperMini.
+The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
+The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 MB of PSRAM.
 
 | Pin | Signal | Direction | Function |
 | --- | --- | --- | --- |
-| GPIO0 | GPIO0 | Input | Optical gate (digital) or bank voltage (analog). The shunt on J11 selects the function. |
-| GPIO1 | I2S_WS | Output | Word clock to the radar converter |
-| GPIO2 | MCLK_MCU | Output | Master clock to the radar converter, 12.288 MHz |
-| GPIO3 | MIC_TRIG_N | Input | Impact trigger from the microphone. Low when the sound is above the threshold. |
-| GPIO4 | FLASH_MCU | Output | Flash command. High commands a flash. |
-| GPIO5 | FSIN_CMD | Output | Trigger command to the two cameras |
-| GPIO6 | STB_A | Input | Strobe signal from camera A. High when the camera signal is above 0.9 V. |
-| GPIO7 | STB_B | Input | Strobe signal from camera B. High when the camera signal is above 0.9 V. |
-| GPIO8 | IO8 | Free | Debug header J12 pin 3 |
-| GPIO9 | IO9 | Free | Debug header J12 pin 4 |
-| GPIO10 | ARM_MCU | Output | ARM. High lets the strobe flash. |
-| GPIO20 | I2S_DIN | Input | Data from the radar converter |
-| GPIO21 | I2S_BCLK | Output | Bit clock to the radar converter |
+| GPIO4 | I2S_DIN | Input | Data from the radar converter |
+| GPIO5 | I2S_BCLK | Output | Bit clock to the radar converter |
+| GPIO6 | I2S_WS | Output | Word clock to the radar converter |
+| GPIO7 | MCLK_MCU | Output | Master clock to the radar converter, 12.288 MHz |
+| GPIO8 | FLASH_MCU | Output | Flash command. High commands a flash. |
+| GPIO9 | ARM_MCU | Output | ARM. High lets the strobe flash. |
+| GPIO10 | VBANK_SNS | Analog input | Bank voltage. ADC1 channel 9. |
+| GPIO11 | GATE_IN | Input | Optical gate |
+| GPIO12 | IO12 | Free | Debug header J12 pin 2 |
+| GPIO13 | IO13 | Free | Debug header J12 pin 3 |
+| GPIO14 | IO14 | Free | Debug header J12 pin 4 |
+| GPIO15 | STB_A | Input | Strobe signal from camera A. High when the camera signal is above 0.9 V. |
+| GPIO16 | STB_B | Input | Strobe signal from camera B. High when the camera signal is above 0.9 V. |
+| GPIO17 | FSIN_CMD | Output | Trigger command to the two cameras |
+| GPIO18 | MIC_TRIG_N | Input | Impact trigger from the microphone. Low when the sound is above the threshold. |
+
+The board does not use these pins. Do not configure them as outputs.
+
+| Pins | Why the board does not use them |
+| --- | --- |
+| GPIO0, GPIO3, GPIO45, GPIO46 | Strapping pins. They select the boot mode at reset. |
+| GPIO19, GPIO20 | USB data lines of the controller |
+| GPIO35, GPIO36, GPIO37 | Connected to the PSRAM in the module |
+| GPIO38, GPIO47, GPIO48 | One of them operates the RGB LED on the controller board. The pin is different between board versions. The pin sheet of the seller shows the LED adjacent to GPIO47 and GPIO48. |
+| GPIO43 (TX), GPIO44 (RX) | UART console through the second USB socket |
+| GPIO1, GPIO2, GPIO21, GPIO39 to GPIO42 | Free. They are on the outer row of the socket. The board has no connection to them. |
 
 ## 4. Rules for the strobe
 
@@ -53,39 +67,40 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Keep a minimum of 400 microseconds between the end of one flash and the start of the subsequent flash.
 - Set ARM to low when the system does not wait for a shot.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The firmware cannot change this.
-- A resistor holds ARM low during reset. Do not use a pull-up on GPIO10.
+- A resistor holds ARM low during reset. Do not use a pull-up on GPIO9.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 UNTIL THE FIRMWARE IS CORRECT.**
 
 ## 5. Rules for the other signals
 
-### 5.1 Microphone trigger (GPIO3)
+### 5.1 Microphone trigger (GPIO18)
 
 - The comparator has no hysteresis. The signal can change many times for one impact.
 - Use the first change to low. Then ignore the pin until the shot is complete.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - Subtract this delay when you calculate the time of the impact.
 
-### 5.2 Cameras (GPIO5, GPIO6, GPIO7)
+### 5.2 Cameras (GPIO17, GPIO15, GPIO16)
 
-- GPIO5 gives the trigger command to the two cameras at the same time.
-- The trigger output to the camera has the same level as GPIO5, at 5 V logic.
+- GPIO17 gives the trigger command to the two cameras at the same time.
+- The trigger output to the camera has the same level as GPIO17, at 5 V logic.
 - The delay between the trigger and the exposure of the camera is not known at this time.
 - The polarity of the camera strobe output is not known at this time.
 - Measure these two items on the first board before you write the camera timing.
 
-### 5.3 GPIO0
+### 5.3 Bank voltage (GPIO10) and optical gate (GPIO11)
 
-- With the shunt on J11 pins 1-2, GPIO0 is the optical gate input. A 10 kilohm resistor pulls the signal up to 3.3 V.
-- With the shunt on J11 pins 2-3, GPIO0 measures the bank voltage. The voltage at the pin is 0.130 times the bank voltage.
+- GPIO10 measures the bank voltage. The voltage at the pin is 0.130 times the bank voltage.
 - A bank voltage of 15 V gives 1.95 V at the pin.
+- GPIO11 is the optical gate input. A 10 kilohm resistor pulls the signal up to 3.3 V.
+- The two functions have their own pins. Revision J used one pin and a selector header for them.
 
-### 5.4 Pins with a function at reset
+### 5.4 Pins at power-on
 
-- GPIO2 must be high at reset. A resistor on the board pulls it up.
-- GPIO8 and GPIO9 are strapping pins of the ESP32-C3. Be careful when you connect a device to J12.
-- GPIO20 and GPIO21 are the default UART pins of the ESP32-C3. The board uses them for the radar converter.
-- Use the USB port of the SuperMini for the console. Do not use the UART.
+- The data from Espressif shows a short low level on GPIO1 to GPIO17 at power-on. This does not start a flash.
+- The same data shows a short high level on GPIO18 at power-on. For this reason, GPIO18 is an input on this board.
+- The flash command, ARM and the camera trigger command are on pins that can only go low at power-on.
+- Use the USB sockets of the controller board to load the firmware and for the console.
 
 ## 6. Rules for the radar converter
 
@@ -93,16 +108,19 @@ These values come from the design review of revision F.
 
 - The controller is the I2S master. It receives data only.
 - The converter needs a master clock of 256 times the sample rate. For 48 kHz, the master clock is 12.288 MHz.
-- The ESP32-C3 can make 12.288 MHz from its 160 MHz clock. The divider is 13 + 1/48.
+- The ESP32-S3 can make 12.288 MHz from its 160 MHz clock. The divider is 13 + 1/48.
 - Use 32-bit slots. The bit clock is then the master clock divided by 4.
 - Start the bit clock and the word clock immediately after the master clock.
 - The first data is correct approximately 187 milliseconds after the clocks start.
 - The converter adds a filter delay of approximately 363 microseconds. Subtract it from the time of the radar data.
 - Start the clocks again after the radar supply changes. The radar supply comes from the USB-C power input.
-- Channel I is the left channel. Channel Q is the right channel.
+- Channel Q is the left channel. Channel I is the right channel. This is the same as revision J.
 
 ## 7. Items that are open
 
-- Make sure that you can load firmware through USB when JP6 is installed. The converter is connected to the UART receive pin.
+- The controller board has two versions with the same pin sequence. Read the label adjacent to each USB socket.
+  - Version with a CH343P bridge: the USB port of the ESP32-S3 is the socket on the side of GPIO14. This is the lower of the two sockets on the right edge of the board. The other socket is the UART port.
+  - Version with a CP2102 bridge: the two sockets are in the opposite positions.
+- The pin sequence in section 3 agrees with the pin sheet of the seller. Before you order the board, read the labels on one controller board again.
 - Measure the camera trigger delay and the camera strobe signal.
 - Define the messages between the controller firmware and the computer software.

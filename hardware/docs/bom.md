@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision G (4 December 2026).
+Applies to: timing and strobe board, revision K (5 December 2026).
 
 ## 1. About this document
 
@@ -18,30 +18,32 @@ The paths start at the folder `hardware/`.
 | File | Contents |
 | --- | --- |
 | `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
-| `timing-strobe-board/fab/rev-G/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
-| `timing-strobe-board/fab/rev-G/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
-| `timing-strobe-board/fab/rev-G/fit-by-hand.csv` | Parts that you install by hand |
+| `timing-strobe-board/fab/rev-K/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
+| `timing-strobe-board/fab/rev-K/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
+| `timing-strobe-board/fab/rev-K/fit-by-hand.csv` | Parts that you install by hand |
 
 ## 3. Summary
 
 | Group | Lines | Parts |
 | --- | --- | --- |
-| Parts that the assembler installs (surface-mount, front side) | 67 | 172 |
-| Parts that you install by hand (through-hole connectors and the radar module) | 11 | 11 |
-| Positions that stay empty (options) | 10 | 11 |
-| Total | 88 | 194 |
+| Parts that the assembler installs (surface-mount, front side) | 69 | 179 |
+| Parts that you install by hand (through-hole connectors and the radar module) | 10 | 10 |
+| Positions that stay empty (options) | 8 | 9 |
+| Total | 87 | 198 |
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
 
 ## 4. Parts that you must buy with care
 
-- **Emitters (D10 to D17).** Use only the SFH 4715AS A01 (JLCPCB C2900408). The SFH 4715AS without "A01" is a different part. Do not use it. On 4 December 2026, JLCPCB had 4 in stock. One board needs 8.
+- **Emitters (D10 to D21).** Use the JNJ-3838JID0113B90/42mil (JLCPCB C19185848). On 5 December 2026, JLCPCB had 1,030 in stock. One board needs 12. Other parts in the 3838 package can have one junction and less radiation. Do not use them.
+- **String resistors (R10 to R15).** Use 3.0 ohm in the 2512 size (JLCPCB C42415570). A resistor with a smaller value increases the flash current to more than the maximum of the emitter.
 - **Radar module (A1).** The RFbeam K-LC2 is not in the JLCPCB parts library. Buy it from a distributor and install it by hand.
 - **PD controller (U10).** Use the CH224A (JLCPCB C42459160). The CH224K has the same pins but needs different resistors.
 - **Capacitor C76.** This capacitor must be the C0G type. Other ceramic types change vibration into a signal at the microphone.
-- **ESP32-C3 SuperMini.** The module is not in the parts list. It installs in the sockets J2 and J3.
-- **Shunts.** The shunts for J9, J10 and J11 are not in the parts list. Use standard 2.54 mm shunts.
+- **Controller board.** The ESP32-S3 development board is not in the parts list. It installs in the sockets J2 and J3.
+- **Sockets J2 and J3.** Each socket is a strip of 22 positions with a 2.54 mm pitch. No JLCPCB part number is selected for them.
+- **Shunts.** The shunts for J9 and J10 are not in the parts list. Use standard 2.54 mm shunts.
 
 Buy the emitters, the MOSFET and the gate driver from an authorized distributor or from the assembler.
 These parts set the output and the safety limits of the strobe.
@@ -76,11 +78,11 @@ These parts set the output and the safety limits of the strobe.
 | D5 | 1 | Red | LED_0603_1608Metric | KT-0603R | C2286 | Assembler |
 | D6 | 1 | BZT52C11 | D_SOD-123 | BZT52C11 | C19077409 | Assembler |
 | D7 | 1 | BZT52C12 | D_SOD-123 | BZT52C12 | C19077410 | Assembler |
-| D10 D11 D12 D13 D14 D15 D16 D17 | 8 | SFH4715AS | LED_SFH_4715AS_A01 | SFH 4715AS A01 | C2900408 | Assembler |
+| D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 | 12 | JNJ3838 850nm | LED_JNJ_3838_3P | JNJ-3838JID0113B90/42mil/845-860nm | C19185848 | Assembler |
 | F1 | 1 | 0.5A hold | Fuse_1812_4532Metric | BSMD1812-050-30V | C883141 | Assembler |
 | J1 | 1 | USB-C PD in | USB_C_Receptacle_GCT_USB4110 | USB4110-GF-A | C5143397 | Assembler |
-| J2 | 1 | SuperMini left | PinSocket_1x08_P2.54mm_Vertical | - | C27438 | By hand |
-| J3 | 1 | SuperMini right | PinSocket_1x08_P2.54mm_Vertical | - | C27438 | By hand |
+| J2 | 1 | S3 board, inner row | PinSocket_1x22_P2.54mm_Vertical | - | - | By hand |
+| J3 | 1 | S3 board, outer row | PinSocket_1x22_P2.54mm_Vertical | - | - | By hand |
 | J4 | 1 | Camera A | JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal | S4B-PH-SM4-TB(LF)(SN) | C265102 | Assembler |
 | J5 | 1 | Camera B | JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal | S4B-PH-SM4-TB(LF)(SN) | C265102 | Assembler |
 | J6 | 1 | Mic module | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
@@ -88,7 +90,6 @@ These parts set the output and the safety limits of the strobe.
 | J8 | 1 | Radar ADC | PinHeader_1x06_P2.54mm_Vertical | - | C492405 | By hand |
 | J9 | 1 | Mic gain | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
 | J10 | 1 | SAFE | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
-| J11 | 1 | GPIO0 select | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
 | J12 | 1 | Debug | PinHeader_1x06_P2.54mm_Vertical | - | C492405 | By hand |
 | J13 | 1 | Sync | JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical | B4B-PH-K-S(LF)(SN) | C131334 | By hand |
 | JP1 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
@@ -99,6 +100,8 @@ These parts set the output and the safety limits of the strobe.
 | JP6 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | JP7 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
 | JP8 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
+| JP9 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
+| JP10 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | MK1 | 1 | ZTS6117 | ZillTek_ZTS6117_2.75x1.85mm | ZTS6117 | C481300 | Assembler |
 | Q1 | 1 | AOD4184A | TO-252-2 | AOD4184A | C99124 | Assembler |
 | R1 R36 R51 R52 R75 R77 R80 R86 R90 R94 | 10 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
@@ -107,10 +110,10 @@ These parts set the output and the safety limits of the strobe.
 | R5 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | R6 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | R7 | 1 | 56k 1% | R_0603_1608Metric | 0603WAF5602T5E | C23206 | Assembler |
-| R10 R11 R12 R13 | 4 | 2.4R 2W | R_2512_6332Metric | FRP2512F2R40TS | C49196886 | Assembler |
+| R10 R11 R12 R13 R14 R15 | 6 | 3R 2W | R_2512_6332Metric | MFCR2512F3R00Q9R | C42415570 | Assembler |
 | R20 | 1 | 4.7R | R_0603_1608Metric | 0603WAF470KT5E | C23164 | Assembler |
 | R21 | 1 | 2.2R | R_0603_1608Metric | 0603WAF220KT5E | C22939 | Assembler |
-| R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92 R99 | 15 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
+| R22 R31 R32 R34 R50 R54 R56 R58 R70 R73 R74 R81 R88 R92 | 14 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
 | R23 | 1 | 10mR 1% | R_2512_6332Metric | HoJLR2512-3W-10mR-1% | C2903468 | Assembler |
 | R24 | 1 | 10R | R_0805_2012Metric | - | - | Not installed |
 | R30 R91 R95 R100 | 4 | 100R | R_0603_1608Metric | 0603WAF1000T5E | C22775 | Assembler |
@@ -123,8 +126,6 @@ These parts set the output and the safety limits of the strobe.
 | R101 | 1 | 1k | R_1206_3216Metric | 1206W4F1001T5E | C4410 | Assembler |
 | R102 | 1 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
 | R104 | 1 | 15k | R_0603_1608Metric | 0603WAF1502T5E | C22809 | Assembler |
-| R105 | 1 | 4.7k | R_0603_1608Metric | - | - | Not installed |
-| R106 | 1 | 4.7k | R_0603_1608Metric | - | - | Not installed |
 | R107 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
 | R108 | 1 | 1k | R_0603_1608Metric | - | - | Not installed |
 | R109 | 1 | 2k | R_0603_1608Metric | - | - | Not installed |

@@ -31,8 +31,8 @@ These names are the technical names that those rules permit.
 | Shunt | A removable jumper for a pin header |
 | Side radar | The K-LC2 radar module on the board |
 | String | Two emitters and one resistor in series |
-| Strobe | The eight emitters and the circuit that operates them |
-| SuperMini | The ESP32-C3 SuperMini controller module |
+| Strobe | The twelve emitters and the circuit that operates them |
+| Controller board | The ESP32-S3 development board that installs in the sockets J2 and J3 |
 | Test point (TP) | A bare pad for a measurement |
 | Trigger sensor | A sensor that tells the controller that an impact occurred |
 
@@ -40,7 +40,7 @@ These names are the technical names that those rules permit.
 
 | Name | Meaning |
 | --- | --- |
-| Controller firmware | The program in the ESP32-C3 SuperMini |
+| Controller firmware | The program in the ESP32-S3 on the controller board |
 | Computer software | The programs in the computer that get the images and calculate the shot data |
 | Vision software | The part of the computer software that finds the ball in the images |
 | Shot data | The speed, the launch angles and the spin of the ball for one shot |

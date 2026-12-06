@@ -1,9 +1,9 @@
-"""FlopShot timing and strobe board, rev G. Run: python3 design.py <outdir>"""
+"""FlopShot timing and strobe board, rev K. Run: python3 design.py <outdir>"""
 import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'G', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'K', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -14,7 +14,7 @@ FP = dict(
     soic8='Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', dpak='Package_TO_SOT_SMD:TO-252-2', sma='Diode_SMD:D_SMA',
     f1812='Fuse:Fuse_1812_4532Metric', r1206='Resistor_SMD:R_1206_3216Metric', sod123='Diode_SMD:D_SOD-123',
     usbc='Connector_USB:USB_C_Receptacle_GCT_USB4110', mic='GolfSim:ZillTek_ZTS6117_2.75x1.85mm', klc2='GolfSim:RFbeam_K-LC2_THT', tssop14='Package_SO:TSSOP-14_4.4x5mm_P0.65mm', essop10='GolfSim:ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm', led0603='LED_SMD:LED_0603_1608Metric',
-    ph4='Connector_JST:JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal', ph4v='Connector_JST:JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical', sock8='Connector_PinSocket_2.54mm:PinSocket_1x08_P2.54mm_Vertical',
+    ph4='Connector_JST:JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal', ph4v='Connector_JST:JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical', sock22='Connector_PinSocket_2.54mm:PinSocket_1x22_P2.54mm_Vertical',
     link='Resistor_SMD:R_1206_3216Metric', h3='Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical',
     h6='Connector_PinHeader_2.54mm:PinHeader_1x06_P2.54mm_Vertical', jack='Connector_BarrelJack:BarrelJack_Horizontal',
     trim='Potentiometer_SMD:Potentiometer_Bourns_TC33X_Vertical', tp='TestPoint:TestPoint_Pad_D1.5mm',
@@ -176,17 +176,18 @@ s.text('R4 bleeds the bank to near zero about 30 s after power-off.', ox, oy + 1
 
 # ------------------------------------------------------------------ C: emitter strings
 ox, oy = X2, Y1
-title('C. Emitter strings', ox, oy, W2, H, '4 strings of 2 x SFH 4715AS. Fit a jumper to enable a string. 2.4R gives about 3.3 A per string from 15 V.')
-for k in range(4):
-    y = oy + 22.86 + k * 22.86
+title('C. Emitter strings', ox, oy, W2, H, '6 strings of 2 x JNJ 3838 emitter. Remove a link to switch a string off. 3R gives about 2.4 A per string.')
+STRING_LINKS = ('JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10')  # JP5 to JP8 are used elsewhere
+for k in range(6):
+    y = oy + 17.78 + k * 15.24
     x0 = ox + 33.02
-    led = dict(footprint='GolfSim:LED_SFH_4715AS_A01', fields={'MPN': 'SFH 4715AS A01', 'Notes': 'A01 only, no substitute: the plain SFH 4715AS is rated 3 A surge, this board needs the 5 A part. Bake before assembly (MSL 2). Pad 1 cathode, pad 2 anode. Centre thermal pad is ANODE, not ground.'},
+    led = dict(footprint='GolfSim:LED_JNJ_3838_3P', fields={'MPN': 'JNJ-3838JID0113B90/42mil/845-860nm', 'Notes': 'Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly.'},
                ref_at=(0, -3.6), val_at=(0, 4.4))
-    da = s.place('Device:LED', 'D%d' % (10 + 2 * k), 'SFH4715AS', x0, y, rot=180, **led)
-    db = s.place('Device:LED', 'D%d' % (11 + 2 * k), 'SFH4715AS', x0 + 22.86, y, rot=180, **led)
-    rs = s.place('Device:R', 'R%d' % (10 + k), '2.4R 2W', x0 + 48.26, y, rot=90, footprint=FP['r2512'],
-                 fields={'Notes': 'Pulse-rated thick film, not wirewound'}, ref_at=(0, -3.0), val_at=(0, 3.6))
-    jp = s.place('Jumper:Jumper_2_Bridged', 'JP%d' % (1 + k), '0R', x0 + 76.2, y, footprint=FP['link'],
+    da = s.place('Device:LED', 'D%d' % (10 + 2 * k), 'JNJ3838 850nm', x0, y, rot=180, **led)
+    db = s.place('Device:LED', 'D%d' % (11 + 2 * k), 'JNJ3838 850nm', x0 + 22.86, y, rot=180, **led)
+    rs = s.place('Device:R', 'R%d' % (10 + k), '3R 2W', x0 + 48.26, y, rot=90, footprint=FP['r2512'],
+                 fields={'MPN': 'MFCR2512F3R00Q9R', 'Notes': 'Sets the flash current: about 2.4 A. Metal alloy, not wirewound.'}, ref_at=(0, -3.0), val_at=(0, 3.6))
+    jp = s.place('Jumper:Jumper_2_Bridged', STRING_LINKS[k], '0R', x0 + 76.2, y, footprint=FP['link'],
                  fields={'Notes': 'String %d link: 0 ohm 1206. Remove to switch the string off.' % (1 + k)})
     conn(da.pin(2), 'VBANK', 5.08)
     link(da.pin(1), db.pin(2), 'STR%d_M' % (k + 1))
@@ -256,22 +257,35 @@ s.text('GATE_LOGIC = FLASH_CMD and OS1_Q and ARM and not HOLD. C31, C35, C32 and
 
 # ------------------------------------------------------------------ F: controller
 ox, oy = X1, Y3
-title('F. Controller: ESP32-C3 SuperMini on two 1x8 sockets', ox, oy, W1, H,
-      'Pin 1 of each socket is at the USB end. J2 is the left row seen from the chip side with USB up.')
-j2 = s.place('Connector:Conn_01x08_Socket', 'J2', 'SuperMini left', ox + 40.64, oy + 33.02, footprint=FP['sock8'])
-for i, net in enumerate(('FSIN_CMD', 'STB_A', 'STB_B', 'IO8', 'IO9', 'ARM_MCU', 'I2S_DIN', 'I2S_BCLK')):
-    conn(j2.pin(i + 1), net)
-j3 = s.place('Connector:Conn_01x08_Socket', 'J3', 'SuperMini right', ox + 104.14, oy + 33.02, footprint=FP['sock8'])
-for i, net in enumerate(('+5V', 'GND', '+3V3', 'FLASH_MCU', 'MIC_TRIG_N', 'MCLK_MCU', 'I2S_WS', 'GPIO0')):
-    conn(j3.pin(i + 1), net, {0: 5.08, 1: 12.7, 2: 20.32}.get(i, 2.54))
-for i, t in enumerate(('GPIO5', 'GPIO6', 'GPIO7', 'GPIO8 (LED, unused)', 'GPIO9 (BOOT, unused)', 'GPIO10', 'GPIO20', 'GPIO21')):
-    s.text(t, ox + 44.45, oy + 25.9 + i * 2.54, 1.0)
-for i, t in enumerate(('5V', 'G', '3V3', 'GPIO4', 'GPIO3', 'GPIO2 (radar ADC clock)', 'GPIO1', 'GPIO0')):
-    s.text(t, ox + 107.95, oy + 25.9 + i * 2.54, 1.0)
-C('C40', '10uF 25V', ox + 12.7, oy + 76.2, '+3V3', 'GND', FP['c0805'])
-C('C41', '100nF', ox + 33.02, oy + 76.2, '+3V3', 'GND')
-C('C42', '10uF 25V', ox + 50.8, oy + 76.2, '+5V', 'GND', FP['c0805'])
-s.text('Logic runs from the SuperMini 3V3 pin. 5 V comes from its USB port.', ox, oy + 101.6, 1.27)
+title('F. Controller: ESP32-S3 board on two 1x22 sockets', ox, oy, W1, H,
+      'DevKitC-1 pin order, WROOM-1 N16R8 module, rows 25.4 mm apart. Pin 1 of each socket is at the antenna end.')
+s.text('J2 is the row that faces into the board. J3 is the row at the top edge; none of its GPIO is used.', ox, oy + 16.51, 1.27)
+# rev K: every signal is on the inner row. Not used: the boot pins (GPIO0, 3, 45, 46), the USB pins (GPIO19, 20),
+# the PSRAM pins (GPIO35 to 37), the LED pins (GPIO38, 48) and the UART0 pins (TX, RX).
+# FLASH, ARM and the camera trigger are on pins that can only glitch low at power-up; GPIO18, which can glitch high, is an input.
+# The pin order follows the board: each signal leaves the socket beside the block that uses it.
+J2_PINS = (('3V3', '+3V3'), ('3V3', '+3V3'), ('RST', None), ('GPIO4  I2S data in', 'I2S_DIN'), ('GPIO5  I2S bit clock', 'I2S_BCLK'),
+           ('GPIO6  I2S word clock', 'I2S_WS'), ('GPIO7  converter clock', 'MCLK_MCU'), ('GPIO15 camera A strobe', 'STB_A'),
+           ('GPIO16 camera B strobe', 'STB_B'), ('GPIO17 camera trigger', 'FSIN_CMD'), ('GPIO18 microphone trigger', 'MIC_TRIG_N'),
+           ('GPIO8  flash', 'FLASH_MCU'), ('GPIO3  boot pin, unused', None), ('GPIO46 boot pin, unused', None), ('GPIO9  arm', 'ARM_MCU'),
+           ('GPIO10 bank voltage (ADC1)', 'VBANK_SNS'), ('GPIO11 optical gate', 'GATE_IN'), ('GPIO12 debug', 'IO12'), ('GPIO13 debug', 'IO13'),
+           ('GPIO14 debug', 'IO14'), ('5V', '+5V'), ('G', 'GND'))
+J3_PINS = ('G', 'TX', 'RX', 'GPIO1', 'GPIO2', 'GPIO42', 'GPIO41', 'GPIO40', 'GPIO39', 'GPIO38 (LED on some boards)', 'GPIO37 (PSRAM)',
+           'GPIO36 (PSRAM)', 'GPIO35 (PSRAM)', 'GPIO0 (boot)', 'GPIO45 (boot)', 'GPIO48 (LED on some boards)', 'GPIO47', 'GPIO21',
+           'GPIO20 (USB)', 'GPIO19 (USB)', 'G', 'G')
+j2 = s.place('Connector:Conn_01x22_Socket', 'J2', 'S3 board, inner row', ox + 40.64, oy + 50.8, footprint=FP['sock22'])
+for i, (name, net) in enumerate(J2_PINS):
+    conn(j2.pin(i + 1), net, {0: 5.08, 1: 12.7, 20: 5.08, 21: 12.7}.get(i, 2.54))
+    s.text(name, ox + 44.45, oy + 25.9 + i * 2.54, 1.0)
+j3 = s.place('Connector:Conn_01x22_Socket', 'J3', 'S3 board, outer row', ox + 104.14, oy + 50.8, footprint=FP['sock22'])
+for i, name in enumerate(J3_PINS):
+    conn(j3.pin(i + 1), 'GND' if name == 'G' else None, {0: 5.08, 20: 5.08, 21: 12.7}.get(i, 2.54))
+    s.text(name, ox + 107.95, oy + 25.9 + i * 2.54, 1.0)
+C('C40', '10uF 25V', ox + 12.7, oy + 96.52, '+3V3', 'GND', FP['c0805'])
+C('C41', '100nF', ox + 33.02, oy + 96.52, '+3V3', 'GND')
+C('C42', '10uF 25V', ox + 50.8, oy + 96.52, '+5V', 'GND', FP['c0805'])
+s.text('Logic runs from the 3V3 pin of the S3 board.', ox + 60.96, oy + 93.98, 1.27)
+s.text('5 V comes from its USB ports.', ox + 60.96, oy + 97.79, 1.27)
 
 # ------------------------------------------------------------------ G: camera interface
 ox, oy = X3, Y2
@@ -342,12 +356,12 @@ conn(j7.pin(1), '+3V3', 5.08); conn(j7.pin(2), 'GND', 15.24); conn(j7.pin(3), 'G
 R('R80', '1k', ox + 43.18, oy + 43.18, 'GATE_RAW', 'GATE_IN')
 R('R81', '10k', ox + 58.42, oy + 43.18, '+3V3', 'GATE_IN')
 j8 = s.place('Connector:Conn_01x06_Pin', 'J8', 'Radar ADC', ox + 71.12, oy + 33.02, footprint=FP['h6'])
-for i, net in enumerate(('+5V', '+3V3', 'GND', 'I2S_BCLK', 'I2S_WS', 'I2S_DIN')):
+for i, net in enumerate(('+5V', '+3V3', 'GND', 'I2S_DIN', 'I2S_BCLK', 'I2S_WS')):
     conn(j8.pin(i + 1), net, {0: 5.08, 1: 12.7, 2: 20.32}.get(i, 2.54))
 for i in range(4):
     s.place('Mechanical:MountingHole', 'H%d' % (i + 1), 'M3', ox + 10.16 + i * 15.24, oy + 62.23, footprint=FP['hole'], in_bom=False)
-s.text('J8: 1 = 5V, 2 = 3V3, 3 = GND, 4 = BCLK (GPIO21), 5 = WS (GPIO1), 6 = DIN (GPIO20).', ox, oy + 71.12, 1.27)
-s.text('J7: 1 = 3V3, 2 = GND, 3 = gate signal, pulled up to 3V3 (GPIO0).', ox, oy + 76.2, 1.27)
+s.text('J8: 1 = 5V, 2 = 3V3, 3 = GND, 4 = DIN (GPIO4), 5 = BCLK (GPIO5), 6 = WS (GPIO6). Each pin is under its controller pin.', ox, oy + 71.12, 1.27)
+s.text('J7: 1 = 3V3, 2 = GND, 3 = gate signal, pulled up to 3V3 (GPIO11).', ox, oy + 76.2, 1.27)
 
 # ------------------------------------------------------------------ J: onboard microphone
 ox, oy = X3 + 116.84, Y3
@@ -402,7 +416,9 @@ vchain(ox + 45.72, oy + 25.4, [('R', 'R96', '100k', FP['r0603'], {}), ('R', 'R97
 C('C89', '1uF 50V', ox + 45.72, oy + 83.82, 'RAD_VB', 'GND')
 C('C91', '10uF 25V', ox + 12.7, oy + 91.44, 'RAD_5V', 'GND', FP['c0805'])
 C('C92', '100nF', ox + 27.94, oy + 91.44, 'RAD_5V', 'GND')
-for k, (ch, y, c0, r0) in enumerate((('I', 35.56, 81, 88), ('Q', 81.28, 85, 92))):
+# rev J: channel Q uses the first amplifier and the converter's left input, channel I the second and the right input.
+# The module's Q pin is the left one and I the right one, so the two input tracks reach the amplifier without crossing.
+for k, (ch, y, c0, r0) in enumerate((('Q', 35.56, 81, 88), ('I', 81.28, 85, 92))):
     n = 'RAD_' + ch
     C('C%d' % c0, '1uF 50V', ox + 66.04, oy + y, n, n + 'P')
     R('R%d' % r0, '10k', ox + 78.74, oy + y, 'RAD_VB', n + 'P')
@@ -425,7 +441,7 @@ ox, oy = X4, Y2
 title('L. Side radar: converter and supply', ox, oy, W3, H,
       'Stereo ADC on the I2S pins, and a 5 V supply for the radar taken from the 15 V rail.')
 s.text('R98 takes about 4 V and its heat off the regulator. Remove R98 to switch the whole radar section off.', ox, oy + 8.89, 1.27)
-s.text('U13 is an I2S slave: clock 256 x sample rate from GPIO2 (12.288 MHz at 48 kHz). Remove JP6 to free the DIN pin for J8.', ox, oy + 11.43, 1.27)
+s.text('U13 is an I2S slave: clock 256 x sample rate from GPIO7 (12.288 MHz at 48 kHz). Remove JP6 to free the DIN pin for J8.', ox, oy + 11.43, 1.27)
 r98 = R('R98', '68R 2W', ox + 12.7, oy + 35.56, '+15V', 'RAD_VIN', FP['r2512'])
 p = r98.pin(2)
 s.power_symbol('PWR_FLAG', p.x - 5.08, p.y + 2.54)
@@ -452,7 +468,6 @@ jp6 = s.place('Jumper:Jumper_2_Bridged', 'JP6', '0R', ox + 177.8, oy + 45.72, fo
               fields={'Notes': 'Radar ADC data link: 0 ohm 0603. Remove to use the DIN pin of J8 for an external converter.'})
 conn(jp6.pin(1), 'ADC_DOUT'); conn(jp6.pin(2), 'I2S_DIN')
 R('R100', '100R', ox + 190.5, oy + 78.74, 'MCLK_MCU', 'I2S_MCLK')
-R('R99', '10k', ox + 208.28, oy + 78.74, '+3V3', 'MCLK_MCU')
 
 # ------------------------------------------------------------------ M: safety, development and sync (rev G)
 ox, oy = X4, Y3
@@ -460,8 +475,8 @@ title('M. Safety, development access and sync (new in rev G)', ox, oy, W3, H,
       'Parts added after the rev F design review. Each joins the rest of the sheet by net name.')
 s.text('C103 AC-couples the gate driver input: a stuck logic level turns the gate off after about 0.25 ms. A 0 ohm link in its place restores DC drive.', ox, oy + 8.89, 1.27)
 s.text('R101 and D7 hold the gate driver supply at 12 V even if the charger delivers 20 V.   J10: shunt on 1-2 = SAFE (strobe disarmed), park it on 2-3 to run.', ox, oy + 11.43, 1.27)
-s.text('J11: shunt 1-2 = GPIO0 is the optical gate input, 2-3 = GPIO0 reads the bank voltage (x 0.130).   J12: 1 = 3V3, 2 = GND, 3 = GPIO8, 4 = GPIO9, 5 = GND, 6 = not connected.  HOLD is on TP9; NX is probed at U3 pin 4.', ox, oy + 13.97, 1.27)
-s.text('J13: 1 = SYNC_OUT (the real flash, 5 V through 470R), 2 = GND, 3 = trigger in (to GPIO0 via J11), 4 = 5 V if JP8 is fitted.', ox, oy + 16.51, 1.27)
+s.text('GPIO10 reads the bank voltage (x 0.130).   J12: 1 = 3V3, 2 = GPIO12, 3 = GPIO13, 4 = GPIO14, 5 = GND, 6 = GND.  HOLD is on TP9; NX is probed at U3 pin 4.', ox, oy + 13.97, 1.27)
+s.text('J13: 1 = SYNC_OUT (the real flash, 5 V through 470R), 2 = GND, 3 = trigger in (to GPIO11 through R80), 4 = 5 V if JP8 is fitted.', ox, oy + 16.51, 1.27)
 NF = 'Not fitted. '
 y1 = oy + 33.02
 C('C103', '22nF', ox + 7.62, y1, 'GATE_LOGIC', 'GATE_DRV', fields={'Notes': 'X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.'})
@@ -475,8 +490,6 @@ conn(jp7.pin(1), 'PD_DP'); conn(jp7.pin(2), 'PD_DM')
 R('R103', '100k', ox + 106.68, y1, 'VBANK', 'VBANK_SNS')
 R('R104', '15k', ox + 124.46, y1, 'VBANK_SNS', 'GND')
 C('C104', '100nF', ox + 142.24, y1, 'VBANK_SNS', 'GND')
-R('R105', '4.7k', ox + 160.02, y1, '+3V3', 'IO8', dnp=True, fields={'Notes': NF + 'Pull-up position for GPIO8 (the module has its own).'})
-R('R106', '4.7k', ox + 175.26, y1, '+3V3', 'IO9', dnp=True, fields={'Notes': NF + 'Pull-up position for GPIO9 (the module has its own).'})
 R('R107', '470R', ox + 190.5, y1, 'SYNC_DRV', 'SYNC_OUT')
 R('R108', '1k', ox + 208.28, y1, 'SYNC_OUT', 'GND', dnp=True, fields={'Notes': NF + 'Fit to divide SYNC_OUT down: 1k gives 3.4 V.'})
 y2 = oy + 71.12
@@ -493,15 +506,12 @@ u15 = s.place('74xGxx:74AHCT1G125', 'U15', '74AHCT1G125', ox + 147.32, y2, footp
 conn(u15.pin(2), 'GATE_LOGIC'); conn(u15.pin(1), 'GND', 5.08); conn(u15.pin(5), '+5V'); conn(u15.pin(3), 'GND'); conn(u15.pin(4), 'SYNC_DRV')
 j10 = s.place('Connector:Conn_01x03_Pin', 'J10', 'SAFE', ox + 172.72, y2 - 2.54, footprint=FP['h3'])
 conn(j10.pin(1), 'ARM'); conn(j10.pin(2), 'GND', 10.16); s.nc(j10.pin(3))
-j11 = s.place('Connector:Conn_01x03_Pin', 'J11', 'GPIO0 select', ox + 187.96, y2 - 2.54, footprint=FP['h3'])
-conn(j11.pin(1), 'GATE_IN'); conn(j11.pin(2), 'GPIO0', 15.24); conn(j11.pin(3), 'VBANK_SNS')
 j12 = s.place('Connector:Conn_01x06_Pin', 'J12', 'Debug', ox + 208.28, y2 - 7.62, footprint=FP['h6'])
-for i, net in enumerate(('+3V3', 'GND', 'IO8', 'IO9', 'GND')):
-    conn(j12.pin(i + 1), net, {0: 5.08, 1: 12.7, 4: 12.7}.get(i, 2.54))
-s.nc(j12.pin(6))
+for i, net in enumerate(('+3V3', 'IO12', 'IO13', 'IO14', 'GND', 'GND')):
+    conn(j12.pin(i + 1), net, {0: 5.08, 4: 5.08, 5: 12.7}.get(i, 2.54))
 j13 = s.place('Connector:Conn_01x04_Pin', 'J13', 'Sync', ox + 7.62, oy + 99.06, footprint=FP['ph4v'], fields={'MPN': 'B4B-PH-K-S(LF)(SN)', 'Notes': 'JST PH, top entry, through-hole. Same cable family as the camera connectors.'})
 conn(j13.pin(1), 'SYNC_OUT'); conn(j13.pin(2), 'GND', 15.24); conn(j13.pin(3), 'GATE_RAW'); conn(j13.pin(4), 'SYNC_5V', 10.16)
-for i, (ref, net) in enumerate((('TP17', '+15V'), ('TP18', 'RAD_5V'), ('TP19', 'RAD_IA'), ('TP20', 'RAD_QA'), ('TP21', 'MCLK_MCU'), ('TP22', 'FSIN_B'))):
+for i, (ref, net) in enumerate((('TP17', '+15V'), ('TP18', 'RAD_5V'), ('TP19', 'RAD_IA'), ('TP20', 'RAD_QA'), ('TP22', 'FSIN_B'))):
     TP(ref, net, ox + 53.34 + (i % 3) * 27.94, oy + 96.52 + (i // 3) * 7.62)
 for i in range(4):
     g = s.place('Connector:TestPoint', 'TP%d' % (23 + i), 'GND', ox + 127.0 + i * 22.86, oy + 104.14, rot=90, footprint=FP['tpg'], in_bom=False,
@@ -539,16 +549,16 @@ JLC_BY_REF = {
     'C3': ('C401766', 'EEEFT1E102UP'), 'C4': ('C401766', 'EEEFT1E102UP'),
     'C30': ('C2894187', '0603N103J500CT'), 'C34': ('C2894187', '0603N103J500CT'), 'C76': ('C2894187', '0603N103J500CT'),
     'R2': ('C7468384', 'FRP2512F68R0TS'), 'R3': ('C7468384', 'FRP2512F68R0TS'), 'R98': ('C7468384', 'FRP2512F68R0TS'),
-    'R10': ('C49196886', 'FRP2512F2R40TS'), 'R11': ('C49196886', 'FRP2512F2R40TS'), 'R12': ('C49196886', 'FRP2512F2R40TS'),
-    'R13': ('C49196886', 'FRP2512F2R40TS'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
-    'J2': ('C27438', None), 'J3': ('C27438', None), 'J6': ('C49257', None), 'J7': ('C49257', None), 'J9': ('C49257', None),
-    'J10': ('C49257', None), 'J11': ('C49257', None), 'J8': ('C492405', None), 'J12': ('C492405', None),
+    'R10': ('C42415570', 'MFCR2512F3R00Q9R'), 'R11': ('C42415570', 'MFCR2512F3R00Q9R'), 'R12': ('C42415570', 'MFCR2512F3R00Q9R'),
+    'R13': ('C42415570', 'MFCR2512F3R00Q9R'), 'R14': ('C42415570', 'MFCR2512F3R00Q9R'), 'R15': ('C42415570', 'MFCR2512F3R00Q9R'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
+    'J6': ('C49257', None), 'J7': ('C49257', None), 'J9': ('C49257', None),
+    'J10': ('C49257', None), 'J8': ('C492405', None), 'J12': ('C492405', None),
     'J4': ('C265102', None), 'J5': ('C265102', None), 'J13': ('C131334', None), 'Q1': ('C99124', None), 'RV1': ('C720648', None),
     'U1': ('C2676982', None), 'U2': ('C352969', None), 'U5': ('C352969', None), 'U3': ('C403721', None), 'U4': ('C16360', None),
     'U6': ('C7484', None), 'U7': ('C7484', None), 'U15': ('C7484', None), 'U12': ('C57639', None), 'U13': ('C55513', None),
 }
-for _k in range(10, 18):
-    JLC_BY_REF['D%d' % _k] = ('C2900408', None)
+for _k in range(10, 22):
+    JLC_BY_REF['D%d' % _k] = ('C19185848', None)
 
 
 def _jlc_pass():

@@ -9,28 +9,35 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 import brand
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 100.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 110.0
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm smallest; stroke at least 0.15 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
 PAD_GAP = 0.2                                # silkscreen to solder mask opening
-CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J6': 'EXT MIC', 'MK1': 'MIC', 'J7': 'GATE', 'J8': 'RADAR', 'D3': '15V OK',
-              'A1': 'K-LC2', 'J10': 'SAFE', 'J11': 'IO0 SEL', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
-# rev G headers: what each pin is, printed on the back beside the pins (inboard side)
-BACK_PINS = {'J10': {'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'J12': {'1': '3V3', '2': 'GND', '3': 'IO8', '4': 'IO9', '5': 'GND', '6': 'NC'},
-             'J13': {'1': 'OUT', '2': 'GND', '3': 'GATE', '4': '5V'}}
+CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'EXT MIC', 'MK1': 'MIC', 'J7': 'GATE', 'J8': 'RADAR', 'D3': '15V OK',
+              'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
+# headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
+BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
+             'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below'),
+             'J13': ({'1': 'OUT', '2': 'GND', '3': 'GATE', '4': '5V'}, 'above'),
+             'J8': ({'1': '5V', '2': '3V3', '3': 'GND', '4': 'DIN', '5': 'BCLK', '6': 'WS'}, 'below'),
+             'J7': ({'1': '3V3', '2': 'GND', '3': 'GATE'}, 'left')}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
 GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV G'
-# SuperMini pins, socket pin 1 at the USB end
-PINS = {'J3': ['5V', 'GND', '3V3', 'IO4', 'IO3', 'IO2', 'IO1', 'IO0'],
-        'J2': ['IO5', 'IO6', 'IO7', 'IO8', 'IO9', 'IO10', 'IO20', 'IO21']}
-LOGO_F = (69.0, 24.3, 28.6)                  # front artwork: left, bottom, width
-LOGO_B = (19.0, 33.5, 62.0)                  # back artwork, board coordinates
+REV = 'REV K'
+# controller board pins, socket pin 1 at the antenna end. J2 is the inner row, J3 the row at the top edge.
+PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 'IO17', 'IO18', 'IO8', 'IO3', 'IO46', 'IO9', 'IO10',
+               'IO11', 'IO12', 'IO13', 'IO14', '5V', 'GND'],
+        'J3': ['GND', 'TX', 'RX', 'IO1', 'IO2', 'IO42', 'IO41', 'IO40', 'IO39', 'IO38', 'IO37', 'IO36', 'IO35', 'IO0', 'IO45', 'IO48',
+               'IO47', 'IO21', 'IO20', 'IO19', 'GND', 'GND']}
+NAME_SPOTS = {'J1': [(93.3, 53.25, 0), (93.3, 53.1, 0)], 'J12': [(96.0, 35.6, 0), (88.6, 35.5, 0)], 'D5': [(71.3, 48.0, 0), (71.0, 48.0, 0)]}
+MODULE = (42.7, 1.2, 99.1, 29.2)             # outline of the controller board on its sockets; its antenna end reaches 5.8 mm further left
+LOGO_F = (1.4, 94.2, 26.4)                   # front artwork: left, bottom, width
+LOGO_B = (19.0, 97.0, 62.0)                  # back artwork, board coordinates
 # rows of like parts: label them all the same way, even if a letter then lands on a via
 MIRRORED = ('J4', 'J5')                      # camera connectors: left one first
-TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11'], ['TP13', 'TP14'])
-ROWS = ['D%d' % i for i in range(10, 18)] + ['R10', 'R11', 'R12', 'R13', 'JP1', 'JP2', 'JP3', 'JP4', 'C5', 'C6', 'C7', 'C8']
+TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11', 'TP17'], ['TP4', 'TP3'])
+ROWS = ['D%d' % i for i in range(10, 22)] + ['R1%d' % i for i in range(6)] + ['JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10', 'C5', 'C6', 'C7', 'C8']
 
 
 def box(bb):
@@ -166,31 +173,32 @@ def main(src, dst):
 
     # ---- front artwork and fixed notes -------------------------------------------------------
     add_art(brand.lockup(LOGO_F[2], 0.2), 'F', LOGO_F[0], LOGO_F[1])
-    add_text('TIMING + STROBE BOARD   ' + REV, 'F', LOGO_F[0] + LOGO_F[2] / 2, 26.3, font=TITLE)
-    add_art(brand.warning(2.9), 'F', 83.0, 32.6)
+    add_text('TIMING + STROBE BOARD   ' + REV, 'F', LOGO_F[0] + LOGO_F[2] / 2, LOGO_F[1] + 2.0, font=TITLE)
+    add_art(brand.warning(2.9), 'F', 82.3, 93.3)         # caution beside the emitters, bottom right
     for i, s in enumerate(('INVISIBLE IR', '850 nm', 'DO NOT STARE')):
-        add_text(s, 'F', 86.9, 29.3 + 1.75 * i, font=TITLE, anchor='l')
+        add_text(s, 'F', 86.2, 90.0 + 1.75 * i, font=TITLE, anchor='l')
     r = measure('IR STROBE', *NAME)
-    if free('F', (50 - r[0] / 2, 2.6 - r[1] / 2, 50 + r[0] / 2, 2.6 + r[1] / 2), '', False):
-        add_text('IR STROBE', 'F', 50.0, 2.6, font=NAME)
+    for ty in (H - 2.6, H - 2.3, H - 2.0, H - 1.8, H - 1.6):
+        if free('F', (50 - r[0] / 2, ty - r[1] / 2, 50 + r[0] / 2, ty + r[1] / 2), '', False):
+            add_text('IR STROBE', 'F', 50.0, ty, font=NAME)
+            break
     else:
         notes.append('no room for the IR STROBE title')
 
-    # ---- controller module: pin names between the socket rows, both sides ----------------------
+    # ---- controller board: pin names between the socket rows, both sides; what each pin does, on the back --------
     for side in ('F', 'B'):
         for ref, names in PINS.items():
             for pad in fps[ref].Pads():
                 x1, y1, x2, y2 = box(pad.GetBoundingBox())
-                y = (y1 + y2) / 2
+                x = (x1 + x2) / 2
                 name = names[int(pad.GetNumber()) - 1]
-                inward = 1 if (x1 + x2) / 2 < 50 else -1
-                add_text(name, side, (x2 + 1.0) if inward > 0 else (x1 - 1.0), y, anchor='l' if inward > 0 else 'r')
-                if side == 'B':          # what each pin does, outside the rows on the back
-                    add_text(netname(pad), side, (x1 - 0.6) if inward > 0 else (x2 + 0.6), y, font=(0.9, 0.15),
-                             anchor='r' if inward > 0 else 'l')
-        add_text('ESP32-C3 SUPERMINI', side, 50.0, 57.2, rot=90, font=TITLE)
-        add_text('USB', side, 50.0, 67.4, font=TITLE)
-        add_art(brand.arrow(1.5, 0.9), side, 49.25, 69.2)
+                inner = (y1 + y2) / 2 > 15           # the inner row: its names go above the pads, the outer row's below
+                r = add_text(name, side, x, (y1 - 1.0) if inner else (y2 + 1.0), rot=90, anchor='b' if inner else 't')
+                if side == 'B' and inner and netname(pad) not in ('NC', 'GND', '+3V3', '+5V'):
+                    add_text(netname(pad), side, x, r[1] - 0.7, rot=90, font=(0.9, 0.15), anchor='b')
+        add_text('ESP32-S3 BOARD  (DEVKITC-1 PIN ORDER, 25.4 mm ROWS)', side, 69.0, 12.2, font=TITLE)
+        add_text('ANTENNA END', side, 46.0, 9.2, font=TITLE, anchor='l')
+        add_text('USB END', side, 97.0, 9.2, font=TITLE, anchor='r')
 
     # ---- microphone gain header: what each shunt position gives, on both sides ---------------------
     gp = {p.GetNumber(): box(p.GetBoundingBox()) for p in fps['J9'].Pads()}
@@ -263,6 +271,7 @@ def main(src, dst):
             bb = t.GetBoundingBox()
             if (bb.GetWidth() >= bb.GetHeight()) == (s[2] == 0):
                 break
+        t.SetKeepUpright(True)
         t.SetLocalCoord()
         reserve(side, ink_box(t))
 
@@ -287,57 +296,50 @@ def main(src, dst):
             s = spot('F', c, w, h, ref, first=first, dodges=(False,) if first else (True, False))
             if s:
                 break
-        if s is None and ref == 'J8':
-            # the radar header is hemmed in above: its name goes under the pins, between its outline and the board edge
-            font = (0.9, 0.15)
+        if s is None and ref in NAME_SPOTS:
+            # hemmed in by its own parts: the name goes in a place picked by hand
+            font = TITLE
             w, h = measure(name, *font)
-            r = ((c[0] + c[2] - w) / 2, H - 0.7 - h, (c[0] + c[2] + w) / 2, H - 0.7)
-            if r[1] >= c[3] - 0.25 and free('F', r, ref, False):
-                s = ((c[0] + c[2]) / 2, H - 0.7 - h / 2, 0)
+            for cx, cy, rot in NAME_SPOTS[ref]:
+                r = (cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2) if rot == 0 else (cx - h / 2, cy - w / 2, cx + h / 2, cy + w / 2)
+                if free('F', r, ref, False):
+                    s = (cx, cy, rot)
+                    break
         if s is None:
             notes.append('no room for the %s name' % name)
             continue
         add_text(name, 'F', s[0], s[1], s[2], font=font)
-    # the power input name goes above the receptacle, starting at the board edge
-    jc = court['J1'][1]
-    for font in (NAME, TITLE):
-        w, h = measure(POWER_IN, *font)
-        r = (1.0, jc[1] - 0.5 - h, 1.0 + w, jc[1] - 0.5)
-        if free('F', r, 'J1', False):
-            add_text(POWER_IN, 'F', 1.0, jc[1] - 0.5 - h / 2, font=font, anchor='l')
-            break
-    else:
-        notes.append('no room for the power input name')
     for fp in order:
         if not fp.GetReference().startswith('TP') and fp.GetReference() not in MIRRORED:
             label(fp)
 
     # ---- back: artwork, title lines, connector pin legends -----------------------------------------
     add_art(brand.lockup(LOGO_B[2], 0.35), 'B', LOGO_B[0], LOGO_B[1], mirror=True)
-    add_text('LAUNCH MONITOR   TIMING + STROBE BOARD   ' + REV, 'B', 50.0, 37.6, font=(1.5, 0.22))
-    add_text('850 nm IR STROBE  -  STEREO CAMERA SYNC  -  ESP32-C3', 'B', 50.0, 40.4, font=(1.2, 0.18))
-    for ref in ('J8', 'J7'):          # pin rows along the bottom edge: nets written upwards from each pad
-        top = H
-        for pad in fps[ref].Pads():
-            x1, y1, x2, y2 = box(pad.GetBoundingBox())
-            r = add_text(netname(pad), 'B', (x1 + x2) / 2, y1 - 0.4, rot=90, anchor='b')
-            top = min(top, r[1])
-        side, c = court[ref]
-        add_text(CONNECTORS[ref], 'B', (c[0] + c[2]) / 2, top - 0.6, font=NAME, anchor='b')
+    add_text('LAUNCH MONITOR   TIMING + STROBE BOARD   ' + REV, 'B', 50.0, 71.0, font=(1.5, 0.22))
+    add_text('850 nm IR STROBE  -  STEREO CAMERA SYNC  -  ESP32-S3', 'B', 50.0, 73.8, font=(1.2, 0.18))
     for pad in fps['J6'].Pads():          # short names, on the edge side of the pins
         x1, y1, x2, y2 = box(pad.GetBoundingBox())
         add_text({'1': '3V3', '2': 'GND', '3': 'SIG'}[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
-    add_text('EXT MIC', 'B', 1.0, 51.8, font=NAME, anchor='l')
-    for ref, names in BACK_PINS.items():          # rev G headers on the right: names inboard of the pins
-        ys = []
+    add_text('EXT MIC', 'B', 1.0, 49.9, font=NAME, anchor='l')
+    for ref, (names, where) in BACK_PINS.items():          # headers: pin names beside the pins, then the header's name
+        xs, ys, far = [], [], None
         for pad in fps[ref].Pads():
             x1, y1, x2, y2 = box(pad.GetBoundingBox())
-            add_text(names[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
-            ys += [y1, y2]; right = x2
-        add_text(CONNECTORS[ref], 'B', right + 0.9, (min(ys) + max(ys)) / 2, rot=90, font=TITLE)      # its name, on the edge side
-    for pad in fps['J11'].Pads():                 # GPIO0 selector: shunt towards GATE or towards VBANK
-        x1, y1, x2, y2 = box(pad.GetBoundingBox())
-        add_text({'1': 'GATE', '2': 'IO0', '3': 'VB'}[pad.GetNumber()], 'B', (x1 + x2) / 2, y2 + 0.4, rot=90, font=(0.9, 0.15), anchor='t')
+            xs += [x1, x2]; ys += [y1, y2]
+            if where == 'left':
+                add_text(names[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
+            elif where == 'above':
+                r = add_text(names[pad.GetNumber()], 'B', (x1 + x2) / 2, y1 - 0.4, rot=90, font=(0.9, 0.15), anchor='b')
+                far = r[1] if far is None else min(far, r[1])
+            else:
+                r = add_text(names[pad.GetNumber()], 'B', (x1 + x2) / 2, y2 + 0.4, rot=90, font=(0.9, 0.15), anchor='t')
+                far = r[3] if far is None else max(far, r[3])
+        if where == 'left':                     # a column of pins: the header's name above the top pin
+            add_text(CONNECTORS[ref], 'B', (min(xs) + max(xs)) / 2, min(ys) - 0.5, font=TITLE, anchor='b')
+        elif where == 'above':                  # a row of pins with the names above it: the header's name above the names
+            add_text(CONNECTORS[ref], 'B', (min(xs) + max(xs)) / 2, far - 0.5, font=TITLE, anchor='b')
+        else:
+            add_text(CONNECTORS[ref], 'B', (min(xs) + max(xs)) / 2, far + 0.5, font=TITLE, anchor='t')
     top = H          # radar module: its five pins named on the back, and the module itself
     for pad in fps['A1'].Pads():
         if pad.GetAttribute() != pcbnew.PAD_ATTRIB_PTH:
@@ -345,14 +347,18 @@ def main(src, dst):
         x1, y1, x2, y2 = box(pad.GetBoundingBox())
         r = add_text({'1': 'Q', '2': '5V', '3': 'I', '4': 'GND', '5': 'VCO'}[pad.GetNumber()], 'B', (x1 + x2) / 2, y1 - 0.4, rot=90, anchor='b')
         top = min(top, r[1]); bot = y2
-    add_text('SIDE RADAR', 'B', 76.5, bot + 2.2, font=NAME)
-    add_text('K-LC2 ON FRONT', 'B', 76.5, bot + 4.4)
-    add_text('USB-C PD', 'B', 9.0, 21.0, font=NAME)
-    add_text('15 V IN', 'B', 9.0, 23.0, font=NAME)
+    rx = sum(TO(p.GetPosition().x) - OX for p in fps['A1'].Pads() if p.GetAttribute() == pcbnew.PAD_ATTRIB_PTH) / 5
+    add_text('SIDE RADAR', 'B', rx, bot + 2.2, font=NAME)
+    add_text('K-LC2 ON FRONT', 'B', rx, bot + 4.4)
+    jc = court['J1'][1]
+    add_text('USB-C PD', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 - 1.2, font=NAME)          # beside the receptacle, behind its parts
+    add_text('15 V IN', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 + 1.2, font=NAME)
     if legend:
-        add_text('TEST POINTS', 'B', 89.0, 50.4, font=NAME, anchor='r')
-        for i, s in enumerate(sorted(legend, key=lambda v: int(v.split()[0][2:]))):
-            add_text(s, 'B', 89.0, 52.8 + 1.8 * i, anchor='r')
+        add_text('TEST POINTS', 'B', 91.5, 88.6, font=NAME)          # one column behind the charging resistors, where no pin comes through
+        rows = sorted(legend, key=lambda v: int(v.split()[0][2:]))
+        half = (len(rows) + 1) // 2
+        for i, s in enumerate(rows):
+            add_text(s, 'B', 98.5, 90.8 + 1.8 * i, anchor='r')
     for ref in ('J4', 'J5'):          # the camera sockets are surface mount: name them on the back too, behind the part
         side, c = court[ref]
         add_text(CONNECTORS[ref], 'B', (c[0] + c[2]) / 2, (c[1] + c[3]) / 2, rot=90, font=NAME)
@@ -424,9 +430,10 @@ def main(src, dst):
                     bad += 1
                     print('PRINT OVERLAPS', side, [round(v, 1) for v in r[i]], [round(v, 1) for v in r[j]])
 
-    # outline of the controller module on the fabrication layer, as an assembly aid
-    for (x1, y1), (x2, y2) in (((41.0, 46.94), (59.0, 46.94)), ((59.0, 46.94), (59.0, 69.46)),
-                               ((59.0, 69.46), (41.0, 69.46)), ((41.0, 69.46), (41.0, 46.94))):
+    # outline of the controller board and its antenna end on the fabrication layer, as an assembly aid
+    mx0, my0, mx1, my1 = MODULE
+    pts = [(mx0, my0), (mx1, my0), (mx1, my1), (mx0, my1), (mx0, my1 - 5.0), (mx0 - 5.8, my1 - 5.0), (mx0 - 5.8, my0 + 5.0), (mx0, my0 + 5.0), (mx0, my0)]
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
         s = pcbnew.PCB_SHAPE(b)
         s.SetShape(pcbnew.SHAPE_T_SEGMENT)
         s.SetStart(pcbnew.VECTOR2I(MM(OX + x1), MM(OY + y1))); s.SetEnd(pcbnew.VECTOR2I(MM(OX + x2), MM(OY + y2)))
@@ -434,7 +441,7 @@ def main(src, dst):
         b.Add(s)
     pcbnew.ZONE_FILLER(b).Fill(b.Zones())
     tb = b.GetTitleBlock()
-    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-04')
+    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-05')
     tb.SetCompany('FlopShot'); tb.SetComment(0, 'Four layers: front, ground, ground, back. Not yet built.')
     pcbnew.SaveBoard(dst, b)
     print('references hidden for lack of room (%d):' % len(hidden), ' '.join(hidden) or 'none')

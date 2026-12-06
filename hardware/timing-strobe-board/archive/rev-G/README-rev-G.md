@@ -1,0 +1,249 @@
+# FlopShot timing and strobe board
+
+KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev G, four layers) is placed and routed and passes KiCad's design rule check. It takes its power from a USB-C port with USB Power Delivery at 15 V, and carries a top-port microphone with a gain header and a side-looking 24 GHz radar section. It has not been built, and the routing has not been reviewed by a person.
+
+## What is here
+
+| File | What it is |
+| --- | --- |
+| `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
+| `timing-strobe-board.kicad_sch` | Schematic, rev G, one sheet, thirteen labelled blocks (block M is new in rev G). |
+| `timing-strobe-board.kicad_pcb` | The board, rev G: 100 x 100 mm, four layers, all parts on the front. |
+| `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance, and an allowance for the USB-C receptacle's own peg holes). KiCad loads this file with the board. |
+| `docs/preview-front.png`, `docs/preview-back.png` | Each side as it should look when made: green mask, white print. The back is shown as you see it from the back. |
+| `docs/board-front.png`, `docs/board-back.png` | Copper and print of each side. |
+| `docs/board-rev-A-front.png` | The first layout, kept for comparison. |
+| `docs/timing-strobe-board-schematic.pdf` | The schematic as a PDF. |
+| `fab/rev-G/` | What JLCPCB needs for rev G: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering". |
+| `docs/design-review-rev-F.md` | The review that rev G answers. |
+| `archive/rev-F/` | The two-layer rev F project as it stood before rev G, with its README and parts list. It opens in KiCad if its library files are copied beside it. |
+| `docs/bom.csv` | Bill of materials grouped by value and footprint, with the JLCPCB part number (LCSC column) where one has been chosen. |
+| `GolfSim.pretty/` | Project footprint library: the emitter, the PD controller's package, the microphone, the radar module and the tooling hole. |
+| `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
+| `fp-lib-table`, `sym-lib-table` | Tell KiCad where the two project libraries are. |
+| `generator/` | The Python scripts that produced the schematic and the board. |
+
+The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all open them. A newer KiCad will offer to convert them on first save; accept that.
+
+## Schematic blocks
+
+| Block | Function |
+| --- | --- |
+| A | USB-C PD input: receptacle, CH224A controller asking for 15 V, resettable fuse, back-feed diode, TVS, 15 V indicator |
+| B | Capacitor bank: 2 x 1000 uF plus ceramics, charged through 2 x 68 ohm |
+| C | Emitter strings: 4 strings of 2 x SFH 4715AS, each with a 2.4 ohm resistor and a 0 ohm enable link |
+| D | Strobe switch: UCC27511A gate driver, AOD4184A MOSFET, 10 milliohm current sense |
+| E | Flash limiter: hardware cap on flash length and repeat rate, plus an ARM gate |
+| F | Controller: ESP32-C3 SuperMini on two 1x8 sockets |
+| G | Camera interface: 5 V trigger drivers and comparators on the STROBE inputs |
+| H | Microphone trigger: window comparator with one trimmer |
+| I | Expansion: optical gate input, radar ADC (I2S) header, mounting holes |
+| J | Onboard microphone: top-port MEMS microphone, amplifier with a three-step gain header, and the link that feeds it to block H |
+| K | Side radar: K-LC2 24 GHz Doppler module and a two-channel amplifier |
+| L | Side radar: stereo converter on the I2S pins, and a 5 V supply taken from the 15 V rail |
+
+## Safety behaviour built into the hardware
+
+- A flash can only happen while `ARM` is high. `ARM` is pulled low, so the strobe is off through reset and boot.
+- U2 limits any flash to about 47 us, whatever the firmware does (R33 4.7 k x C30 10 nF).
+- U5 blocks a new flash for about 300 us after each one ends (30 k x 10 nF).
+- R2 and R3 limit how fast the bank recharges. If the switch stuck on, total emitter current would settle near 0.3 A, with about 1.2 W in each of the two resistors.
+- The strobe needs the bank charged. From a charger that only gives 5 V the bank sits below the emitters' forward voltage and nothing flashes. From a charger that settles on 9 V or 12 V the strobe still flashes, at about 1 A or 2 A per string (calculated), with D3 off: D3 off does not mean the strobe cannot fire.
+- New in rev G: the gate driver is AC coupled (C103, 22 nF, with R34, 10 k, to ground at the driver). A limiter output stuck high, or a probe slipping from TP10 to 3.3 V, now gives one pulse of roughly 0.2 ms (calculated) and then dark, where rev F would have lit the emitters continuously.
+- New in rev G: a shunt on J10 pins 1-2 (SAFE) holds ARM at ground. With it fitted no flash can be commanded; U2 cannot be triggered. Park the shunt on pins 2-3 to run. R102 (1 k) between GPIO10 and ARM lets the shunt win against the controller.
+- New in rev G: the gate driver's supply is clamped to 12 V (R101, 1 k, and D7). If R7 is missing or badly soldered the PD controller asks for 20 V; the driver, which is rated to 20 V absolute, no longer sees it. Measure TP17 (+15V) before fitting the SuperMini.
+- ARM rising while the flash command is high fires U2. Firmware must raise ARM only while the flash line is low.
+- D5 (marked ARMED) lights while ARM is high.
+- These limits protect the emitters. They are not an eye-safety assessment. Do an IEC 62471 exposure calculation before running at full current, and view the emitters only through a camera.
+
+## What was checked
+
+- Every pin of every part (542 pins on 227 parts in rev G) was compared with the intended design using KiCad's own netlist export. All match.
+- Pin-type checks found no outputs tied together, no power pins on signal nets and no undriven inputs.
+- All footprint names exist in the KiCad standard libraries, apart from four in the project library `GolfSim.pretty`: the emitter (`LED_SFH_4715AS_A01`), the PD controller's package (`ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm`), the microphone (`ZillTek_ZTS6117_2.75x1.85mm`) and the radar module (`RFbeam_K-LC2_THT`).
+- The emitter footprint's pads and solder stencil openings were compared with the recommended solder pad drawing in the SFH 4715AS A01 datasheet (version 1.5). They match.
+- The microphone footprint was drawn from the land pattern on page 7 of ZillTek's ZTS6117 datasheet (DS-1.1): four 0.6 x 0.54 mm pads, 1.05 mm apart one way and 1.93 mm the other, with the paste openings 0.025 mm smaller per side as the datasheet asks. Pin numbers follow the same drawing.
+
+## What was not checked
+
+- KiCad's Electrical Rules Checker was run in KiCad 10 on rev A, before the emitter footprint was assigned. It gave seven library warnings and no electrical errors. The warnings say that symbols differ from, or are missing in, the KiCad 10 libraries, because the symbols embedded here come from the KiCad 7 library. Do not update U2, U3 or U5 from the library without checking that the pins stay on their wires.
+- Nothing has been simulated or built. Component values are calculated, not measured.
+- The Electrical Rules Checker has not been run on rev F or rev G in KiCad itself. The script check (`verify.py`) passes: 227 parts, no single-pin nets, no errors.
+
+## The board (rev G)
+
+### What changed from rev F
+
+Rev G carries out section A of `docs/design-review-rev-F.md`. The board was placed again where parts were added and routed again from scratch.
+
+- **Four layers.** Front, two inner ground planes, back. On two layers the added parts could not be routed without cutting the back plane further (the best attempt left two connections open and 486 mm of track on the back). The inner planes are now unbroken apart from via holes, and the back is an ordinary track layer with a ground fill. Order it as a four-layer board; see "Ordering" below.
+- **PD controller:** CH224A (JLCPCB C42459160) in place of the CH224K, which JLCPCB no longer stocks. Same footprint and pinout. Following WCH's datasheet for the A part, R5 and R6 are now 0 ohm links. R7 (56 k) still selects 15 V. JP7 is an unfitted link position between the controller's DP and DM pins.
+- **Gate drive:** AC coupled, and the driver supply clamped to 12 V (see "Safety behaviour" above). The MOSFET gate is therefore driven to 12 V, not 15 V.
+- **SAFE header (J10)** and series resistor R102 on ARM. Pull-downs R31, R32 and R50 are 10 k.
+- **GPIO0 selector (J11):** shunt 1-2 and GPIO0 is the optical gate input as before; shunt 2-3 and GPIO0 reads the bank voltage through R103/R104 (x 0.130, so 15 V reads 1.95 V).
+- **Debug header (J12):** 3V3, GND, GPIO8, GPIO9, GND, one spare pin. R105 and R106 are unfitted 4.7 k pull-up positions for I2C. The review asked for NX and HOLD here too; they are not on the header, because their tracks would not fit past the limiter. HOLD is on TP9 and NX can be probed at U3 pin 4.
+- **Sync output (J13, JST PH, 4 pins, top entry):** pin 1 is the flash gate buffered to 5 V logic through U15 and R107 (470 ohm), pin 2 ground, pin 3 the raw optical gate signal, pin 4 is 5 V only if JP8 is fitted. It is there to tell a second radar unit when the strobe fires.
+- **Camera interface:** R51 and R52 are 1 k. Unfitted positions R109/R110 (2 k to ground, making a divider for a 3.3 V trigger) and R111/R112 (10 k pull-ups on the strobe inputs). The connector pin names are printed on the back.
+- **Test access:** new points TP17 (+15V), TP18 (radar 5 V), TP19 and TP20 (radar amplifier outputs), TP21 (master clock at the controller), TP22 (camera B trigger). TP23 to TP26 are ground posts: 2 mm pads with a 1 mm hole for a pin or wire loop, one beside each group of test points. TP5 moved.
+- **Master clock:** R100 and R99 now sit at the controller pin, not at the converter.
+- **Layout faults found by the review, and what the new board measures** (`generator/measure.py`):
+  - Tracks other than ground under the USB-C receptacle's shell: 2 in rev F, 0 now.
+  - Vias whose ring touches a pad of their own net: 125 in rev F, 2 now. The two are the thermal vias in the PD controller's centre pad, which are meant to be there. The router now keeps a via's centre at least 0.45 mm from any surface-mount pad edge (0.55 mm for fine-pitch parts), so the ring is 0.15 mm clear and the hole 0.3 mm clear.
+  - Audio clock and data tracks inside the microphone amplifier or radar amplifier areas: 0 mm.
+  - Camera trigger command inside the switch-node area: 0.5 mm.
+  - Copper fill is pulled back to 3.5 mm from each mounting hole centre on both outer layers.
+- **Tooling holes:** three 1.152 mm unplated holes (TH1 to TH3) for JLCPCB's Economic assembly.
+- **Emitter print:** two short bars beside each emitter show where the package's two marks go. See open item 1.
+- **3.3 V tracks** are now 0.25 mm wide, down from 0.5 mm. The rail carries tens of milliamps.
+
+### Ordering (files in `fab/rev-G/`)
+
+- `timing-strobe-board-revG-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
+- Board options: 4 layers, 100 x 100 mm, 1.6 mm, 1 oz outer copper, the default stack-up, vias covered ("tented"; the Gerbers leave no mask opening on them).
+- `jlcpcb-bom.csv` and `jlcpcb-cpl.csv`: the surface-mount parts JLCPCB fits, 67 part types and 172 parts, top side only.
+- `fit-by-hand.csv`: the ten through-hole connectors and the radar module, 11 parts. The connectors have JLCPCB numbers if you prefer to add them to the order.
+- **Check every polarised part and every IC in JLCPCB's placement preview before paying.** The placement file applies the usual quarter and half turn corrections for SOT-23, SOIC, TSSOP, VSSOP and ESSOP packages and the electrolytic cans; the other packages are passed through as KiCad has them. None of it has been checked against JLCPCB's preview.
+- JLCPCB's site gives four-layer 100 x 100 mm prototypes from $7 against $2 for two layers. I did not get a live quote for this board.
+- `assembly-notes.txt`: four lines for the order remark, chiefly which way round the emitters go.
+- Emitters: order SFH 4715AS **A01** only (C2900408). JLCPCB showed 4 in stock on 4 December 2026 and each board needs 8, so expect to have them sourced or to fit them yourself. The plain SFH 4715AS is a 3 A part; do not accept it as a substitute.
+
+### Description
+
+
+Rev B put every part on the front. Rev C replaced the 12 V jack with a USB-C PD input and added the onboard microphone. Rev E changes that microphone to a top-port part and adds the gain header; only the microphone corner was placed again. There is no rev D. Rev F grows the board from 70 to 100 mm tall and puts a side-looking radar section in the new strip along the bottom; nothing above the strip moved except the two lower mounting holes, and the board was routed again from scratch.
+
+- **Size and stack:** 100 x 100 mm, four copper layers (front, ground, ground, back), 1.6 mm, four M3 mounting holes 4 mm in from each corner.
+- **Everything on the front.** The back carries no parts. It carries tracks (about 890 mm of them on 31 nets) inside a ground fill.
+- **Emitters:** top centre, four columns of two, 7 mm apart. Each column is one string, running top to bottom: two emitters, the 2.4 ohm resistor, then a 0 ohm link (JP1 to JP4). Remove a link to switch that string off.
+- **Strobe loop:** drawn by hand in wide copper. The VBANK bus runs across the top between the two bank capacitors and drops into each string. The switched bus (SW) runs under the links to the MOSFET on the right. The clamp diode sits on a VBANK branch beside the last string.
+- **Bank capacitors:** two surface-mount cans, one at each end of the VBANK bus. They are 10.5 mm tall and sit about 10 mm clear of the nearest emitter, so they do not shade the beam inside about 50 degrees off axis.
+- **Emitter thermal pads:** each emitter's centre pad is its anode. The copper under it is on the anode net, never ground.
+- **Controller:** the SuperMini plugs into the two sockets centred below the emitters, parts facing up, USB socket pointing down the board. Since rev F the board continues 30 mm below it, so the USB plug and cable lie over the radar amplifier; the plug clears the board by about 10 mm and only low parts sit under it. Socket spacing is 15.24 mm, from the module datasheet. No parts sit underneath it. Its decoupling capacitors are in a column just left of its 5V and 3V3 pins.
+- **Around the controller:** flash limiter logic and gate driver on the right, the camera strobe comparator in the bottom right corner, microphone trigger on the left, USB-C power input at the left edge.
+- **Edges:** USB-C power port and camera A connector on the left edge, camera B connector on the right edge. The SuperMini's own USB points at the bottom edge, 30 mm above it. The camera connectors are side-entry and open outward. They mirror each other about the board's centre line: both are centred 45 mm down from the top edge with the contact row 8.85 mm in from the side, and their names are printed in matching spots. The USB-C receptacle's front face is flush with the board edge.
+- **Ground:** the two inner layers are ground planes, unbroken apart from via holes. Each ground pad on the front has a short stub and a via down to them, so there are no ground tracks. The front and the back also have a ground fill over the whole board, including between the emitter strings on the front. The front fill is tied to the planes by stitching vias about every 7 mm, and about every 4 mm between the emitter columns. No patch of fill is left unconnected. Rev F and earlier were two-layer boards with the plane on the back; what this file said about that plane being unbroken was wrong for rev F, which had 375 mm of track cut into it.
+- **Tracks:** signals and the 3.3 V rail are 0.25 mm with 0.2 mm spacing. Other supply, gate drive and snubber tracks are 0.5 mm. Tracks run square to the board with 45 degree corners. Vias are 0.6 mm with a 0.3 mm hole.
+- **Test points:** bare 1.5 mm pads on the front, labelled with their net names. Four have room only for their number (TP2, TP7, TP10, TP16); their names are listed on the back. TP23 to TP26 are ground posts with a 1 mm hole.
+
+### Silkscreen
+
+- **Artwork:** the FlopShot name with a wedge as its underline and a ball lobbed over the top. It is on the front, top right, 28.6 mm wide, and on the back at 62 mm wide. The lettering is Montserrat ExtraBold Italic (SIL Open Font License) converted to plain shapes, so the board does not need the font installed. The artwork is not editable as text in KiCad; change it in `generator/brand.py`.
+- **Front:** connector names (USB-C PD 15V, CAM A, CAM B, MIC at the onboard microphone, EXT MIC at its header, GATE, RADAR, K-LC2 beside the radar module's outline, and 15V OK at the indicator), GAIN x 22 and 100 over the two shunt positions of the gain header, the SuperMini's pin names between its sockets with the USB end marked, test point names, an invisible-infrared caution beside the emitters, and part references.
+- **Back:** the name of each SuperMini pin and the net it carries, the pins of the EXT MIC, GATE and RADAR headers, the five pins of the radar module, the gain header's two shunt positions, the power input name, the camera connector names and the test point list.
+- **Sizes:** all text has 0.15 mm strokes or wider. Names are 1.0 to 1.5 mm tall. References are 1.0 mm, or 0.8 mm where space is tight. JLCPCB gives 0.15 mm stroke and 0.8 mm height as its limits and recommends 1.0 mm height.
+- **Clearances:** no print lies on a pad or closer than 0.2 mm to one. Labels avoid vias where there was room.
+- **Vias moved:** 26 ground stitching vias that sat under the front print were moved up to 3.5 mm to clear it. Another 20 vias that carry tracks stay under print; they are covered by solder mask and print over them may show a small dimple.
+
+### USB-C power input
+
+- **Port:** J1 is a GCT USB4110-GF-A, a 16-pin receptacle that is entirely surface-mount (contacts and shell tabs), with two plastic locating pegs in unplated holes. Only VBUS, ground and the two CC pins are used.
+- **Controller:** U10 is a WCH CH224A. R7 (56 k) makes it ask the charger for 15 V. Other values in WCH's table: 6.8 k for 9 V, 24 k for 12 V, 120 k for 20 V. Never run without R7: the earlier CH224K asked for 20 V with the pin open, and the datasheet does not say what the CH224A does. The gate driver's supply is clamped to 12 V in case.
+- **Which chargers:** 15 V is a standard USB-PD level, normally offered by chargers of about 30 W and up. The board draws well under 1 A.
+- **CC pins crossed:** J1's CC1 goes to U10 pin 6 (named CC2) and CC2 to pin 7 (named CC1). The two pins do the same job, and this keeps the tracks from crossing. Both tracks are drawn by hand because the contacts are too fine for the router's grid.
+- **Path:** VBUS, fuse F1, diode D1, then the 15 V rail. D1 stops the bank feeding back into the port when the cable is pulled. C1 is only 10 uF because USB-PD limits the capacitance a device may put straight on VBUS; the 2000 uF bank sits behind R2 and R3.
+- **Indicator:** D3 (yellow) lights through an 11 V zener, so it shows that 15 V has arrived, not just that a cable is plugged in. The turn-on point assumes an LED that drops about 2 V; a green or white part that drops 3 V would raise it by a volt.
+- **Changed for 15 V:** string resistors R10 to R13 are 2.4 ohm (was 1.5) to keep about 3.3 A per string, R2 and R3 are 68 ohm (was 47), and the TVS is an SMAJ16A.
+- **Not powered from this port:** the SuperMini and the 5 V and 3.3 V logic still take power from the SuperMini's own USB socket.
+- **VBUS:** the two VBUS contacts are joined by a short track on the back, under the receptacle. On the front, nothing but ground runs under the receptacle shell.
+
+### Onboard microphone
+
+- **Parts:** MK1 is a ZillTek ZTS6117 analog MEMS microphone (JLCPCB C481300): top port, 2.75 x 1.85 mm, -42 dBV/Pa, 130 dB SPL overload point. U11 (LMV321) amplifies it and passes sound between about 340 Hz and 16 kHz, which keeps floor thumps and radio pickup out of the trigger.
+- **Where it listens:** from the front. The sound port is in the top of the part, 9.0 mm from the left edge and 60.8 mm from the top edge of the board. There is no hole in the board. Leave an opening in the enclosure above the port.
+- **Gain header (J9):** one 2.54 mm shunt sets the gain. No shunt: about 5. Pins 1-2 (marked 22): about 23. Pins 2-3 (marked 100): about 105. Pin 1 is the square pad; pin 2 is ground. The steps come from R84 (24 k, always in circuit), R85 (5.6 k) and R86 (1 k) against R83 (100 k). Changing a step needs no soldering. The shunt is not on the parts list; any standard jumper cap fits.
+- **Supply:** the microphone runs from 3.3 V through R77 (1 k) with C74 and C75, which filter the SuperMini's supply noise. The amplifier's mid-rail reference is filtered the same way by C79, so supply noise is not amplified with the signal.
+- **Capacitor type:** C76, between the microphone and the amplifier, must be C0G/NP0. ZillTek asks for no class 2 ceramic (X7R, X5R) near the microphone, because those turn vibration into signal.
+- **Choosing the source:** JP5, a 0 ohm link, connects the amplifier to the trigger comparator. It is fitted by default. To use a microphone module on the EXT MIC header (J6) instead, remove JP5 first; with both in place two outputs would fight.
+- **Setting the threshold:** pick the gain step, then trim with RV1. Trigger range at the board, per step: about 98 to 119 dB SPL with no shunt, 85 to 106 at 22, and 72 to 93 at 100. Those figures are calculated from the datasheet sensitivity for a steady tone, not measured; a click peaks about 3 dB above a tone of the same level. Start with no shunt: the 100 step triggers on speech.
+- **Layout:** in rev G every amplifier track is on the front with no vias (measured: the three amplifier nets have no vias and no back-side track). The same sentence in the rev F issue of this file was wrong; rev F had two vias on each.
+
+### Side radar (new in rev F)
+
+- **What it is for:** a 24 GHz Doppler radar looking across the ball, in the same direction as the emitters. It sees the club coming before impact, which the microphone cannot, and it measures motion towards or away from the board. It does not give club speed directly, because at impact the club crosses its beam sideways.
+- **Module:** A1 is an RFbeam K-LC2 (25 x 25 mm, 15 dBm, I and Q outputs, 80 x 34 degree beam). It is not on the assembler's list: solder it in by hand, back cover against the board, pin row at the top. With the pins along the top the 80 degree beam is horizontal. The module is rated to only 250 V of static, so use a grounded iron and a wrist strap.
+- **Where:** bottom right, in the strip added below the controller, as far as the board allows from the strobe loop. A ground patch under solder mask sits beneath the module's cover, and no tracks run under the cover on the front. The two radar output tracks do run inside the module outline, beside the pin row.
+- **Amplifier:** U12 (MCP6022) amplifies I and Q by 101 each, from about 16 Hz to 16 kHz. Inputs are AC coupled because the module's outputs carry up to 200 mV of offset. Outputs sit at 2.5 V.
+- **Converter:** U13 (PCM1808) is a stereo converter on the I2S pins the RADAR header already used: bit clock on GPIO21, word clock on GPIO1, data on GPIO20. It needs a master clock of 256 times the sample rate (12.288 MHz at 48 kHz), which the SuperMini must output on GPIO2. I is the left channel, Q the right.
+- **GPIO2:** it is a boot strapping pin that must be high at reset. R99 pulls it up, and the converter's clock input does not load it. R100 is a series resistor at the controller end of the clock track. TP21 is on the controller side of it.
+- **Supply:** U14 (78M05) makes a separate 5 V for the module, the amplifier and the converter's analog side from the 15 V rail. R98 (68 ohm) ahead of it drops about 4 V and takes that heat off the regulator. The radar section therefore only runs when the USB-C power input is live.
+- **Switching it off:** remove R98 to cut power to the whole section. Remove JP6 to free the data pin so an external converter on the RADAR header (J8) can use it.
+- **Signal levels (calculated, not measured):** a ball at half a metre should give roughly 0.06 mV (by the datasheet sensitivity; the rev F issue of this file said 0.2 mV) at the module's output, which is about 6 mV at the converter, against a full scale of about 1 V. The amplifier and module noise together come to about 0.2 mV at the converter.
+- **Strobe noise:** the flash switches about 13 A a few centimetres away. I estimate the pickup at the amplifier input at around a microvolt, well under the signal, but that is an estimate.
+
+### JLCPCB part numbers
+
+Added on 4 December 2026, after rev F was first issued. Each fitted part with a chosen JLCPCB number carries it in a hidden `LCSC` field in the schematic and in the LCSC column of `docs/bom.csv`.
+
+- **Feeder loading fee:** JLCPCB charges about $3 for each part type that is not on its "Basic & Promotional Extended" list when the order is Economic assembly. Every number in the BOM except the three named below was found on that list on 4 December 2026. The promotional half of the list changes, so the BOM upload at order time is the final word.
+- **On the list:** all the 0603, 0805 and 1206 resistors and capacitors except the 10 nF C0G, both SS34 diodes, the SMAJ16A (C41376405), the BZT52C11 (C19077409), both indicator LEDs, the LM393 (onsemi LM393DR2G, C7955), the LMV321IDBVR (C7972) and the 78M05 (C58069).
+- **Numbered but ordinary extended parts:** the ZTS6117 microphone (C481300), the CH224A (C42459160; the CH224K it replaces showed no stock) and the USB4110-GF-A receptacle (C5143397, listed as hard to assemble).
+- **Three changes made to get there:**
+  - D3 is yellow (NCD0603Y2, C89811). No green 0603 LED is on the list. Yellow keeps the turn-on point where it was.
+  - C30 is 10 nF C0G (was 4.7 nF) and R33 is 4.7k (was 10k). The flash cap stays near 47 us (calculated), and C30 now shares an order line with C34 and C76.
+  - The 10 uF 1206 and 1 uF 0603 capacitors are the Basic X5R parts, rated 50 V. C76, C30 and C34 stay C0G.
+- **Not on the list, and nothing on it can replace them:** the 1000 uF cans, the 10 nF C0G, the SFH 4715AS emitters, the resettable fuse, the USB-C receptacle, the camera connectors, the microphone, AOD4184A, the three 2512 resistor values, the trimmer, UCC27511A, 74LVC1G123, 74LVC1G10, 74LVC1G02, 74AHCT1G125, CH224K, MCP6022 and PCM1808. That is 20 part types, about $61 in feeder loading fees. The list has no single-gate logic, no 2512 or 1812 parts and no MOSFET in a TO-252.
+- **Board:** rev G was routed afresh with these numbers in place. The numbers added in rev G are in `docs/bom.csv`.
+
+### Surface-mount and through-hole
+
+Surface-mount, placed by the assembler: everything except the eleven parts below. That includes the USB-C port, the PD controller, the two bank capacitors, both camera connectors and the four string links.
+
+Through-hole, on the front: the two SuperMini sockets (J2, J3), the microphone, gate and radar pin headers (J6, J7, J8), the microphone gain header (J9), and the four rev G connectors: SAFE (J10), GPIO0 select (J11), debug (J12) and sync (J13). They stay through-hole because they take plugging force. JLCPCB lists parts of these kinds for wave soldering, so they can be fitted as part of the same order instead of by hand. The eleventh is the radar module (A1), which is marked not fitted and goes in by hand. Surface-mount versions exist if a fully surface-mount board is wanted.
+
+The SuperMini itself needs its pin headers soldered on if it came without them.
+
+### How the board was checked
+
+- KiCad 7's design rule check reports 0 violations and 0 unconnected pads. One rule was relaxed to get there: the USB-C receptacle's two peg holes sit 0.19 mm from its own ground pads in GCT's land pattern, against the board's 0.25 mm hole rule. The allowance applies only between J1's own pads.
+- Every pad on the board was compared with the schematic netlist. All pads are on the right nets, and every one of the 227 footprints carries its schematic symbol's identifier.
+- Every ground via was checked to sit on the main body of the first inner ground plane after filling.
+- No part other than the two sockets lies inside the SuperMini's outline.
+- Part outlines were checked for overlaps and against the board edge.
+- Three footprints were compared with their manufacturers' drawings on 4 December 2026: the emitter (exact match), the trimmer RV1 (exact match with Bourns' land pattern, wiper on pin 2) and the PD controller (matches, except that WCH gives no size for the centre pad). Not compared: the radar module's pin row position and the camera cable's pin order, which need the parts.
+
+### What was not checked
+
+- The tracks apart from the strobe loop were placed by a script (`generator/route.py`), not by hand. They meet the rules, but nobody has looked at each one.
+- The rule check ran in KiCad 7. Run Inspect > Design Rules Checker once in your own KiCad. Warnings that a footprint differs from the library are switched off in the project, because the footprints are embedded copies.
+- "Update PCB from Schematic" has not been tried in KiCad 10. If it offers to replace footprints, cancel and choose to re-link by reference.
+- Nothing mechanical has been checked against the cameras or an enclosure. The tallest parts are the SuperMini on its sockets (about 14 mm), and the bank capacitors (10.5 mm). The USB-C receptacle is about 3.3 mm tall.
+- Forty-eight reference labels (U7, U11, J10, JP8, C20, C32, C41, C53, C70, C74, C75, C76, C77, C79, C80, C103, C105, R20, R21, R22, R30, R33, R34, R54, R59, R60, R70, R72, R73, R74, R75, R77, R81, R82, R83, R84, R85, R86, R87, R88, R93, R99, R100, R101, R107, R108, R110, R112) are missing from the silkscreen for lack of room. All are on the fabrication layer. J10 carries its name, SAFE.
+- The silkscreen was checked by script and in rendered pictures only. How fine detail prints (the ball's dimples and the club face grooves on the small front artwork) depends on the board maker.
+
+## Open items before ordering
+
+1. **Emitter orientation at assembly.** Checked against the datasheet (v1.5) on 4 December 2026. The land pattern, mask and paste openings match OSRAM's drawing exactly. One outer pad is the cathode; the centre pad and the other outer pad are the anode. The part has two marks on top, both along one edge. The datasheet's taping drawing shows that with the marks on the right, the cathode pad is the upper one. On this board the cathode pad is the lower one, so every emitter goes with its marks on the **left**, where two short silkscreen bars now sit beside each footprint. The cathode dot that rev G first carried was on the opposite side and has been removed: it invited fitting all eight backwards. This still rests on drawings; confirm it on one real part with a diode tester, and check the placement preview. `fab/rev-G/assembly-notes.txt` says the same for the assembler.
+2. **Camera trigger behaviour.** Not yet measured: the delay from trigger to exposure, the gap between exposures, and the STROBE voltage. Scope these on the bench before ordering, because they decide whether the firmware plan for the two cameras holds.
+3. **PD controller wiring.** Checked against WCH's CH224 datasheet V2.1 on 4 December 2026. For the CH224A it asks for 1 uF from pin 1 to ground (C9, 50 V), pin 8 tied directly to pin 1 (done through the 0 ohm links R5 and R6), and gives 56 k for 15 V (R7). It says the two spare configuration pins may be left open when one resistor sets the voltage. It does not say what the chip requests if R7 is open, or whether the unused data pins should be joined; JP7 is the position for joining them. Neither has been tried on a bench.
+4. **PD controller footprint.** Pin pitch (1.0 mm), body (3.9 x 5.0 mm, drawn 4.9), lead span (6.0 mm) and lead width (0.43 mm) match WCH's ESSOP-10 drawing. WCH draws the centre pad without dimensions, so the 2.1 x 3.3 mm land is still unconfirmed. It sits 0.8 mm clear of the pin lands. The pad is the chip's only ground, so look at that joint on the first board.
+5. **PD behaviour on the bench.** Not tested: what the controller does with a charger that has no 15 V level, and operation with D+ and D- left open (the board is PD only). Plug the first board into the charger you will use and check that D3 lights and TP1 reads about 14.5 V.
+6. **Microphone on the bench.** Not tested: which gain step suits your room, and how the trigger behaves with real impacts. Start with no shunt. The feedback capacitor C77 is a class 2 ceramic (X5R); if the trigger proves sensitive to knocks on the board at the 100 step, that capacitor is the first suspect. The header for an external microphone is still there as a fallback.
+7. **Parts at the assembler.** See "JLCPCB part numbers" above for what has a number and what does not. Still to pick at order time: the SFH 4715AS emitter, AOD4184A, UCC27511A, the four single-gate logic parts, the TC33X-2-203E trimmer, the side-entry camera connector S4B-PH-SM4-TB, a 1000 uF 25 V can in the 10 x 10.5 mm size, the 2512 resistors, the 0.5 A resettable fuse, a 10 nF C0G capacitor in 0603 and the pin headers and sockets. Stock for these was not checked. The SN74LVC1G123DCUR looked scarce when last looked up.
+8. **Radar module position.** RFbeam's drawing gives the pin row's position along the module's edge (pin 1 is 7.42 mm from the corner) but not its distance in from that edge. The footprint uses 1.27 mm, scaled from the drawing. Check it against the real module; it only affects where the outline is drawn and where the ground patch sits, not whether the pins fit.
+9. **Radar on the bench.** Nothing in the radar section has been built or simulated. To check first: 5.0 V on the module's supply pin with R98 running warm but not hot, a clean 2.5 V at the amplifier outputs, and a tone on both channels when a hand moves in front of the module. The firmware to run the converter (master clock on GPIO2, I2S receive) is not written.
+10. **Radar parts at the assembler.** The 78M05 (L78M05ABDT-TR, C58069) is a Basic part. The PCM1808PWR and the MCP6022 are not on the fee-free list, and their stock was not looked up. The MCP6002 (C7377) is fee-free and fits U12's footprint, but has about 2.5 times the noise and limits the amplifier to about 10 kHz, so it is not used.
+11. **USB cable over the board.** The SuperMini's USB cable now crosses the bottom 30 mm of the board. Allow for that in the enclosure, and keep the cable from pressing on the radar module.
+12. **Eye safety.** Do an IEC 62471 exposure calculation for the eight emitters at the flash pattern you use before running at full current.
+
+## Regenerating the schematic and the board
+
+These need KiCad 7 or later with its Python module (`pcbnew`) and `kicad-cli`. The silkscreen step also needs the Python packages `shapely` and `fonttools` and the Montserrat variable font; set its path at the top of `brand.py`. `design.py` reads the CH224K symbol from `GolfSim.kicad_sym` in the project folder. Run them from `generator/`.
+
+```
+python3 design.py out
+kicad-cli sch export netlist --format kicadsexpr -o out/board.net out/timing-strobe-board.kicad_sch
+python3 verify.py out
+python3 bom.py out/board.net ../docs/bom.csv
+
+python3 pcbgen.py out/board.net .. placed.kicad_pcb     # footprints, placement, strobe loop copper
+python3 pcbcheck.py placed.kicad_pcb                    # overlaps and edge distances
+python3 route.py placed.kicad_pcb routed.kicad_pcb      # remaining tracks and the ground plane, about 2 minutes
+python3 finish.py routed.kicad_pcb final.kicad_pcb      # silkscreen: artwork (brand.py), names, labels
+python3 mock.py final.kicad_pcb ../docs/preview         # pictures of the finished board
+python3 projset.py final.kicad_pro ../timing-strobe-board.kicad_pro
+python3 drc.py final.kicad_pcb                          # KiCad design rule check
+```
+
+The router does not give the same tracks on every run. The board in this folder is the run of 4 December 2026 (2,077 track segments, 418 vias). `measure.py` prints the figures the rev F review measured, `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `jlcfab.py` writes the JLCPCB files. `route_2layer_attempt.py` is the last two-layer router, kept for reference.
+
+Placement lives in the tables at the top of `pcbgen.py`, in millimetres from the board's top-left corner. `route.py` works on a 0.1 mm grid, sends each ground pad to the back plane through a via, and rips up and re-routes nets that block each other. The same inputs always give the same board.
