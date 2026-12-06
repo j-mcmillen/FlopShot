@@ -199,23 +199,33 @@ R103 and R104 divide the bank voltage for GPIO10.
 
 ## 6. Test points
 
-| Test point | Signal | Test point | Signal |
-| --- | --- | --- | --- |
-| TP1 | Bank voltage (VBANK) | TP14 | Strobe signal B at the controller side of R56 |
-| TP2 | Gate of Q1 | TP15 | Microphone signal at the comparator |
-| TP3 | Switch node (SW) | TP16 | Microphone trigger output |
-| TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply. Covered by the solder mask in revision N. |
-| TP5, TP6 | Ground | TP18 | 5 V supply of the radar section |
-| TP7 | Flash command | TP19 | Radar amplifier output I (second amplifier) |
-| TP8 | Output of U2 | TP20 | Radar amplifier output Q (first amplifier) |
-| TP9 | Hold-off signal (HOLD) | TP22 | Trigger output to camera B |
-| TP10 | Flash pulse to the gate driver circuit | TP23 to TP26 | Ground posts with a 1 mm hole |
-| TP11 | ARM | | |
-| TP12 | Trigger output to camera A | | |
-| TP13 | Strobe signal A at the controller side of R54 | | |
+The documents use the test point numbers. The board shows the name of the signal at most test points, not the number. Use the column "Printed on the front" to find the test point on the board. The back of the board gives the full list.
 
-- TP4 and TP7 to TP10 show only their number on the front. The back of the board gives their names.
-- In revision N you cannot use TP17. It was 1.4 mm from TP11 (ARM), and a probe that touched the two pads put 15 V on the flash limiter.
+| Test point | Printed on the front | Signal |
+| --- | --- | --- |
+| TP1 | VBANK | Bank voltage |
+| TP2 | GATE_Q | Gate of Q1 |
+| TP3 | SW | Switch node |
+| TP4 | TP4 | Flash current, 10 mV for each ampere |
+| TP5, TP6 | GND | Ground |
+| TP7 | TP7 | Flash command |
+| TP8 | TP8 | Output of U2 |
+| TP9 | TP9 | Hold-off signal (HOLD) |
+| TP10 | TP10 | Flash pulse to the gate driver circuit |
+| TP11 | ARM | ARM |
+| TP12 | FSIN_A | Trigger output to camera A |
+| TP13 | STB_A | Strobe signal A at the controller side of R54 |
+| TP14 | STB_B | Strobe signal B at the controller side of R56 |
+| TP15 | MIC_IN | Microphone signal at the comparator |
+| TP16 | MIC_TRIG_N | Microphone trigger output |
+| TP17 | No text | +15V supply. Covered by the solder mask in revision N. Do not use. |
+| TP18 | RAD_5V | 5 V supply of the radar section |
+| TP19 | RAD_IA | Radar amplifier output I (second amplifier) |
+| TP20 | RAD_QA | Radar amplifier output Q (first amplifier) |
+| TP22 | FSIN_B | Trigger output to camera B |
+| TP23 to TP26 | GND | Ground posts with a 1 mm hole |
+
+- In revision N you cannot use TP17. It was 1.4 mm from TP11 (ARM), and a probe that touched the two pads put 15 V on the flash limiter. A white circle with no pad shows its position.
 - To measure the +15V supply, put the positive probe on the lower pad of D2 or on the left pad of C1. Put the negative probe on TP6, which is adjacent to C1.
 - TP3 (switch node) is 3.6 mm from TP4, and a ground post is in the same row. If a tool connects TP3 to ground, the emitters come on. Put tape on TP3 when you do not use it.
 
