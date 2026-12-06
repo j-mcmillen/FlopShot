@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision K (5 December 2026).
+Applies to: timing and strobe board, revision L (6 December 2026).
 
 ## 1. About this document
 
@@ -12,9 +12,12 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision K is a design. No board of this revision exists at this time.
-- Revision K has an ESP32-S3 controller board and a new board layout. Revision J had an ESP32-C3 SuperMini.
-- Revision K has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
+- Revision L is a design. No board of this revision exists at this time.
+- Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
+- Revision L has no optical gate input.
+- Revision K and revision L have an ESP32-S3 controller board. Revision J had an ESP32-C3 SuperMini.
+- Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
+- The data about the camera comes from the datasheet of the Innomaker U20CAM-9281M, revision 1.0.
 - The outline of the controller board comes from a photograph. Only the distance between its two pin rows was measured.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
@@ -88,12 +91,16 @@ Remove a link to switch off that string.
 | Pin 2 | Ground |
 | Pin 3 | STROBE: input from the camera |
 | Pin 4 | Ground |
-| Trigger output level | 5 V logic through a 1 kilohm resistor |
-| Trigger output, 3.3 V option | Install R109 and R110 (2 kilohm) |
+| Trigger input of the camera | The LED of an optocoupler, with 200 ohm in series on the camera (camera datasheet) |
+| Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. |
+| Trigger current | Approximately 9 mA for each camera (calculated) |
+| Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. Install a resistor to decrease the trigger current. |
 | Strobe input | Comparator. The threshold is approximately 0.9 V. The output to the controller is high when the camera signal is above the threshold. |
 | Strobe input, pull-up option | Install R111 and R112 (10 kilohm to 3.3 V) |
 
-One controller pin (GPIO17) gives the trigger command for the two cameras.
+GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B.
+The camera has two headers with two pins each: one for the trigger and one for the strobe. A plus sign shows the positive pin of each header.
+Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the positive strobe pin.
 
 ### 3.5 Impact trigger
 
@@ -108,7 +115,6 @@ One controller pin (GPIO17) gives the trigger command for the two cameras.
 | Trigger range, gain 105 | Approximately 72 to 93 dB SPL (calculated, for a constant tone) |
 | Output to the controller | MIC_TRIG_N on GPIO18. The signal is low when the sound is above the threshold. |
 | External microphone | Header J6 (3.3 V, ground, signal). Remove JP5 before you use J6. |
-| Optical gate | Header J7 (3.3 V, ground, signal) |
 
 ### 3.6 Side radar
 
@@ -143,13 +149,13 @@ All signals are on the row that points into the board (J2). The other row (J3) c
 | GPIO8 | FLASH_MCU | Flash command output |
 | GPIO9 | ARM_MCU | ARM output |
 | GPIO10 | VBANK_SNS | Bank voltage (analog input) |
-| GPIO11 | GATE_IN | Optical gate input |
+| GPIO11 | FSIN_B_CMD | Trigger output to camera B |
 | GPIO12 | IO12 | Debug header J12 |
 | GPIO13 | IO13 | Debug header J12 |
 | GPIO14 | IO14 | Debug header J12 |
 | GPIO15 | STB_A | Strobe signal from camera A |
 | GPIO16 | STB_B | Strobe signal from camera B |
-| GPIO17 | FSIN_CMD | Camera trigger command output |
+| GPIO17 | FSIN_A_CMD | Trigger output to camera A |
 | GPIO18 | MIC_TRIG_N | Impact trigger input |
 
 The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO47, GPIO48) and the UART pins.
@@ -161,7 +167,7 @@ The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the US
 | J8 (RADAR) | 1 5 V, 2 3.3 V, 3 ground, 4 data, 5 bit clock, 6 word clock. For an external converter. |
 | J10 (SAFE) | 1 ARM, 2 ground, 3 not connected |
 | J12 (DEBUG) | 1 3.3 V, 2 GPIO12, 3 GPIO13, 4 GPIO14, 5 ground, 6 ground |
-| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 optical gate signal, 4 5 V (only with JP8 installed) |
+| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 5 V (only with JP8 installed) |
 
 The voltage at GPIO10 is 0.130 times the voltage of the bank.
 

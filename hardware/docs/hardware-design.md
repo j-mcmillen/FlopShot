@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision K (5 December 2026).
+Applies to: timing and strobe board, revision L (6 December 2026).
 
 ## 1. About this document
 
@@ -17,11 +17,12 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision K is a design. No board of this revision exists at this time.
-Revision K has a different controller and a different board layout from revision J. The other circuits are the same.
+Revision L is a design. No board of this revision exists at this time.
+Revision L has a different camera trigger circuit from revision K, and it has no optical gate input. The other circuits are the same.
+Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
-The board layout of revision K is new. Section 7 gives the layout.
+Section 7 gives the board layout. Revision L has the layout of revision K, with small changes at the two camera connectors. The tracks of revision L are new.
 The design passed the KiCad design rule check with no errors.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
@@ -110,8 +111,12 @@ The board does not use the strapping pins, the USB pins and the PSRAM pins of th
 
 ### Block G: camera interface
 
-U6 and U7 send the trigger command to the cameras at 5 V logic.
-R51 and R52 (1 kilohm) are in series with the trigger outputs.
+The trigger input of the camera is the LED of an optocoupler. The camera has 200 ohm in series with this LED.
+GPIO17 supplies the trigger current for camera A through the link R51.
+GPIO11 supplies the trigger current for camera B through the link R52.
+R51 and R52 are 0 ohm. The trigger current is approximately 9 mA for each camera (calculated).
+The camera makes an image when the trigger goes from low to high.
+Revision K had two 5 V buffers and 1 kilohm resistors in this circuit. They gave approximately 3 mA, which is less than the camera datasheet shows.
 U8 (LM393) compares each camera strobe signal with a reference of approximately 0.9 V.
 The outputs of U8 go to GPIO15 and GPIO16.
 
@@ -123,7 +128,6 @@ RV1 adjusts the threshold.
 
 ### Block I: expansion
 
-J7 is the input for an optical gate.
 J8 is the header for an external radar converter.
 The board has four mounting holes and three tooling holes.
 
@@ -155,7 +159,6 @@ It contains the SAFE header (J10), the debug header (J12) and the SYNC connector
 U15 sends the flash signal to J13 at 5 V logic.
 A second radar unit can use this signal.
 R103 and R104 divide the bank voltage for GPIO10.
-The optical gate input goes to GPIO11.
 
 ## 5. Headers and links
 
@@ -201,7 +204,7 @@ The optical gate input goes to GPIO11.
 - The camera connectors are on the left edge and the right edge. They are opposite each other, 79.5 mm from the top edge.
 - The power input is on the right edge, below the controller board.
 - The microphone circuit is on the left, below the radar circuits.
-- The headers RADAR and DEBUG are directly below the controller pins that they use. The connectors GATE and SYNC are in the centre. The header SAFE is at the end of the row of test points.
+- The headers RADAR and DEBUG are directly below the controller pins that they use. The connector SYNC is in the centre. The header SAFE is at the end of the row of test points.
 - The strobe circuit has the same layout as in revision J, turned 180 degrees.
 - On the front, the area of each analog circuit contains only the tracks of that circuit. Other tracks go across on the back.
 - Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
@@ -210,13 +213,12 @@ The optical gate input goes to GPIO11.
 
 ## 8. Manufacture
 
-The folder `fab/rev-J/` contains the files for JLCPCB.
-The folder `fab/rev-H/` contains the files of revision H. Do not use them for a new order.
-The folder `fab/rev-G/` contains the files of revision G. Do not use them for a new order.
+The folder `fab/rev-L/` contains the files for JLCPCB.
+The folders `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
 
 | File | Use |
 | --- | --- |
-| `timing-strobe-board-revJ-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `timing-strobe-board-revL-gerbers.zip` | Gerber files and drill files. Upload this file. |
 | `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
@@ -233,7 +235,7 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 **CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
 
 1. Install the sockets J2 and J3.
-2. Install the headers J6 to J12.
+2. Install the headers J6, J8, J9, J10 and J12.
 3. Install the connector J13.
 4. Put the radar module A1 on the front of the board with its cover against the board.
 5. Make sure that the pin row of the module is at the bottom of the module, adjacent to the amplifier.
@@ -278,8 +280,8 @@ Do these items before you order the board:
 - Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
 - Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
-- Make sure that pin 1 of the camera cable connects to FSIN.
-- Measure the trigger input and the strobe output of the camera with an oscilloscope.
+- Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
+- The strobe inputs are not correct for the camera at this time. The camera strobe output is a switch to ground, and the pull-up resistors R111 and R112 are not installed.
 - Open the board in your version of KiCad. Do the design rule check.
 - Examine the placement preview of the assembler.
 
@@ -287,7 +289,7 @@ These items stay open until a board exists:
 
 - The CH224A with a 56 kilohm resistor was not tested.
 - WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
-- No independent person examined revision G, revision H, revision J or revision K. The design review in `docs/` is for revision F.
+- No independent person examined revision G, revision H, revision J, revision K or revision L. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
-- A script made the board layout of revision K. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
+- A script made the board layout of revision K and revision L. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.

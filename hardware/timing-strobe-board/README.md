@@ -1,26 +1,27 @@
 # FlopShot timing and strobe board
 
-KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev K, four layers, 100 x 110 mm) is placed and routed and passes KiCad's design rule check. Nothing has been built. The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V, and carries twelve JNJ 3838 emitters, a top-port microphone with a gain header and a side-looking 24 GHz radar section.
+KiCad project for the FlopShot golf launch monitor's timing and strobe board. The schematic is complete and checked. The board (rev L, four layers, 100 x 110 mm) is placed and routed and passes KiCad's design rule check. Nothing has been built. The controller is an ESP32-S3 development board (DevKitC-1 pin order) on two socket strips. The board takes its strobe power from a USB-C port with USB Power Delivery at 15 V, and carries twelve JNJ 3838 emitters, a top-port microphone with a gain header and a side-looking 24 GHz radar section.
 
 ## What is here
 
 | File | What it is |
 | --- | --- |
 | `timing-strobe-board.kicad_pro` | Project file. Open this in KiCad. |
-| `timing-strobe-board.kicad_sch` | Schematic, rev K, one sheet, thirteen labelled blocks. |
-| `timing-strobe-board.kicad_pcb` | The board, rev K: 100 x 110 mm, four layers, all parts on the front. |
+| `timing-strobe-board.kicad_sch` | Schematic, rev L, one sheet, thirteen labelled blocks. |
+| `timing-strobe-board.kicad_pcb` | The board, rev L: 100 x 110 mm, four layers, all parts on the front. |
 | `timing-strobe-board.kicad_dru` | Board rules (0.2 mm copper clearance, and an allowance for the USB-C receptacle's own peg holes). KiCad loads this file with the board. |
 | `docs/preview-front.png`, `docs/preview-back.png` | Each side as it should look when made: green mask, white print. The back is shown as you see it from the back. |
 | `docs/board-front.png`, `docs/board-back.png` | Copper and print of each side. |
 | `docs/board-rev-A-front.png` | The first layout, kept for comparison. |
 | `docs/timing-strobe-board-schematic.pdf` | The schematic as a PDF. |
-| `fab/rev-K/` | What JLCPCB needs for rev K: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering" below. |
-| `fab/rev-J/`, `fab/rev-H/`, `fab/rev-G/` | The same sets for rev J (ESP32-C3 SuperMini controller, 100 x 100 mm), rev H (ten JNJ emitters) and rev G (eight OSRAM emitters), kept for reference. Do not order from them. |
+| `fab/rev-L/` | What JLCPCB needs for rev L: Gerber and drill files, the assembly parts list and placement file, and the list of parts to fit by hand. See "Ordering" below. |
+| `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/`, `fab/rev-G/` | The same sets for rev K (5 V camera trigger buffers and an optical gate input), rev J (ESP32-C3 SuperMini controller, 100 x 100 mm), rev H (ten JNJ emitters) and rev G (eight OSRAM emitters), kept for reference. Do not order from them. |
 | `docs/design-review-rev-F.md` | The review that rev G answers. |
 | `archive/rev-F/` | The two-layer rev F project as it stood before rev G, with its README and parts list. It opens in KiCad if its library files are copied beside it. |
 | `archive/rev-G/` | The rev G project (eight SFH 4715AS A01 emitters at about 3 A) as it stood before rev H, with its README and parts list. It uses the library files in this folder. |
 | `archive/rev-H/` | The rev H project (ten JNJ emitters, the placement that grew from rev A to rev H) as it stood before rev J, with its README and parts list. |
 | `archive/rev-J/` | The rev J project (ESP32-C3 SuperMini at the bottom centre, emitters at the top, 100 x 100 mm) as it stood before rev K, with its README and parts list. |
+| `archive/rev-K/` | The rev K project (camera triggers through two 5 V buffers from one controller pin, optical gate input on GPIO11) as it stood before rev L, with its README and parts list. |
 | `docs/bom.csv` | Bill of materials grouped by value and footprint, with the JLCPCB part number (LCSC column) where one has been chosen. |
 | `GolfSim.pretty/` | Project footprint library: the emitter (`LED_JNJ_3838_3P`; the OSRAM footprint that rev G used is kept for the archived board), the PD controller's package, the microphone, the radar module and the tooling hole. |
 | `GolfSim.kicad_sym` | Project symbol library: the CH224A PD controller (the symbol keeps its old name, CH224K; the two parts share a pinout), the ZTS6117 microphone, the K-LC2 radar module and the PCM1808 converter. |
@@ -39,9 +40,9 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 | D | Strobe switch: UCC27511A gate driver, AOD4184A MOSFET, 10 milliohm current sense |
 | E | Flash limiter: hardware cap on flash length and repeat rate, plus an ARM gate |
 | F | Controller: ESP32-S3 development board (DevKitC-1 pin order, WROOM-1 N16R8 module) on two 1x22 sockets |
-| G | Camera interface: 5 V trigger drivers and comparators on the STROBE inputs |
+| G | Camera interface: one trigger line per camera, direct from the controller, and comparators on the STROBE inputs |
 | H | Microphone trigger: window comparator with one trimmer |
-| I | Expansion: optical gate input, radar ADC (I2S) header, mounting holes |
+| I | Expansion: radar ADC (I2S) header, mounting holes |
 | J | Onboard microphone: top-port MEMS microphone, amplifier with a three-step gain header, and the link that feeds it to block H |
 | K | Side radar: K-LC2 24 GHz Doppler module and a two-channel amplifier |
 | L | Side radar: stereo converter on the I2S pins, and a 5 V supply taken from the 15 V rail |
@@ -62,7 +63,7 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 
 ## What was checked
 
-- Every pin of every part (576 pins on 230 parts in rev K) was compared with the intended design using KiCad's own netlist export. All match.
+- Every pin of every part (549 pins on 220 parts in rev L) was compared with the intended design using KiCad's own netlist export. All match.
 - Pin-type checks found no outputs tied together, no power pins on signal nets and no undriven inputs.
 - All footprint names exist in the KiCad standard libraries, apart from four in the project library `GolfSim.pretty`: the emitter (`LED_JNJ_3838_3P`), the PD controller's package (`ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm`), the microphone (`ZillTek_ZTS6117_2.75x1.85mm`) and the radar module (`RFbeam_K-LC2_THT`).
 - The emitter footprint's pads were made from the recommended land drawing in the JNJ-3838JID0113B90/42mil data sheet: three lands 2.8 mm long, 0.6, 1.0 and 0.6 mm wide, 0.5 mm apart. JNJ also draws a short tab at each end of the centre land; the footprint leaves these out, because the average heat is a few milliwatts.
@@ -77,9 +78,86 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
   - **Electrical rules (schematic):** one error and 24 warnings.
   - **The error:** the supply pin of the gate driver (U1 pin 1, DRV_VDD) was reported as not driven. The net is fed through R101 and clamped by D7, which the checker does not count as a supply. A power flag on DRV_VDD was added to the schematic the same day. It changes no connection: the netlist is identical and the board is unchanged. The check has not been run again with the flag in place.
   - **The warnings:** 23 say that a symbol in the schematic differs from the copy in KiCad 10's own library (the emitters and the two lamps, the two LM393 comparators, the USB-C receptacle, the trimmer and one logic gate), and one says that the MOSFET symbol `Q_NMOS_GDS` no longer exists under that name. The schematic carries its own copies of these symbols, taken from KiCad 7's libraries. They do not change the netlist. Do not use "Update Symbols from Library" to clear them without checking pin numbers afterwards, above all for the MOSFET.
-- The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev K: 230 parts, no single-pin nets, no errors.
+- **Rev L has not been opened in KiCad 10.** Run both checkers again on it. Rev L changes copper, so the rev K result does not carry over. The KiCad 7 checks by script pass on rev L: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
+- The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev L: 220 parts, no single-pin nets, no errors.
 
-## The board (rev K)
+## The board (rev L)
+
+### What changed from rev K (rev L)
+
+Rev L changes how the board triggers the cameras, and removes the optical gate input. It follows the camera's datasheet (Innomaker U20CAM-9281M, revision 1.0), which was not to hand when the camera interface was designed. Everything else is electrically the same as rev K: a pin-by-pin comparison of the two netlists shows ten parts removed and five pins moved, and no other change. The strobe inputs are not changed in rev L; see "Not changed" below.
+
+**What the camera's datasheet says about the trigger**
+
+- The trigger input (FSIN+ and FSIN-) is the LED of an optocoupler, with 200 ohm in series on the camera. It is not a logic input.
+- The datasheet gives 3.3 V to 5 V for it. With 1.25 V across the LED (the datasheet's figure), that is about 10 mA at 3.3 V and about 19 mA at 5 V.
+- The camera takes a picture on the rising edge.
+- The datasheet's own example connects a 3.3 V controller pin straight to FSIN+, and ground to FSIN-.
+- The trigger and the strobe are two separate 2-pin headers on the camera, with a plus sign printed beside each. The cable from J4 or J5 is made by hand, and the polarity matters on both pairs.
+- The datasheet does not give the delay from the trigger to the exposure.
+
+**What was wrong in rev K**
+
+Rev K drove both cameras from one controller pin through two 5 V buffers (U6, U7), each with 1 k in series (R51, R52). Into a 200 ohm LED circuit that is about 3 mA: well under the 10 mA to 19 mA that the datasheet's voltage range gives.
+
+**What rev L does**
+
+| Camera | Controller pin | Path |
+| --- | --- | --- |
+| A (J4) | GPIO17 | R51 (0 ohm link) to J4 pin 1 |
+| B (J5) | GPIO11 | R52 (0 ohm link) to J5 pin 1 |
+
+- **Current:** about 10 mA per camera at 3.3 V, less the drop in the controller's output: about 9 mA is expected. Espressif gives 40 mA typical for a pin at the strongest drive setting (ESP32-S3-WROOM-1 datasheet, table 6-3; a typical figure, not a guaranteed one). The firmware must set the two pins to that setting.
+- **One pin per camera:** each pin carries one camera, and the firmware can time each camera on its own. To trigger both at the same instant, the firmware writes both pins in one register write.
+- **Active level:** high. Low or floating is idle: a floating pin cannot supply the current the LED needs.
+- **R51 and R52** are 0 ohm links. A resistor can be fitted in their place to lower the current.
+- **Removed:** the two buffers U6 and U7, their capacitors C50 and C51, the pull-down R50, and the unfitted positions R109 and R110 (they would only take current from the LED).
+- **Removed, optical gate input:** J7, R80 and R81. GPIO11, which read the gate, is now the trigger of camera B. Pin 3 of the sync connector J13, which carried the gate signal, is not connected. The side radar is the trigger now; there was no plan to fit a gate.
+- **What is given up:** the buffers stood between the camera cable and the controller. In rev L a wiring fault on a camera cable reaches a controller pin. The controller board is on sockets and can be replaced.
+
+**Not changed in rev L: the strobe inputs**
+
+The same datasheet shows that the camera's strobe output is an optocoupler transistor (TLP281): a switch between STROBE+ and STROBE-, which is closed while the shutter is open. Two things follow, and neither is done in rev L:
+
+- The pull-ups R111 and R112 are still marked "not fitted". Without them the STROBE lines stay at 0 V and the board reads nothing from the cameras.
+- With pull-ups fitted, STB_A and STB_B are low while the shutter is open. The notes in older sections of this file say high.
+
+**Placement and routing**
+
+- The link and the test point of each camera are in line with that camera's trigger pin: J4 pin 1, TP12, R51 for camera A; J5 pin 1, TP22, R52 for camera B.
+- On camera B the parts of the strobe input (R55, R112) moved up to the rows of the strobe pin, so that the trigger and strobe nets do not cross. No connection changed.
+- The board was routed again. 220 parts, 1,742 track segments, 350 vias, no open connection.
+
+| Net | Rev K | Rev L |
+| --- | --- | --- |
+| Camera trigger, controller to camera A link | 163 mm, 6 vias (both cameras) | 99 mm, 2 vias |
+| Camera trigger, controller to camera B link | (same net) | 63 mm, 2 vias |
+| Trigger, link to camera socket A / B | not measured | 6.5 mm / 7.1 mm, 0 vias |
+| Camera STROBE A / B to the comparator | 83 mm, 4 vias / 57 mm, 2 vias | 82 mm, 4 vias / 47 mm, 2 vias |
+| Radar input I / Q | 15.6 mm / 20.9 mm, 0 vias | 15.4 mm / 20.9 mm, 0 vias |
+| Converter clock (two parts) | 5.7 mm + 3.4 mm, 0 vias | the same |
+| Flash gate, limiter to driver | 70 mm, 0 vias | 69 mm, 0 vias |
+| Microphone trigger to the controller | 78 mm, 2 vias | 77 mm, 2 vias |
+| Track on the back, all nets | 632 mm | 463 mm |
+
+**Counts**
+
+| | Rev K | Rev L |
+| --- | --- | --- |
+| Parts in the schematic | 230 | 220 |
+| Parts list | 87 lines, 198 parts | 85 lines, 188 parts |
+| Fitted by the assembler | 69 lines, 179 parts | 70 lines, 172 parts |
+| Fitted by hand | 10 | 9 |
+| Not fitted | 8 lines, 9 parts | 6 lines, 7 parts |
+
+The assembler's list has one line more because R51 and R52 are now 0 ohm resistors, listed apart from the 0 ohm links that were there before. It is the same JLCPCB part.
+
+**What rev L does not know yet**
+
+- Whether 9 mA triggers the camera. The datasheet's own example is a 3.3 V pin with no resistor, which is the same circuit.
+- The delay from the trigger to the exposure. The board can measure it at first power: the time from the trigger pin to the edge on STB_A or STB_B (after the strobe inputs are settled).
+- Rev L has not been checked in KiCad 10.
+- Everything in "What rev K does not know yet" below still applies.
 
 ### What changed from rev J (rev K)
 
@@ -100,12 +178,12 @@ Rev K changes the controller to an ESP32-S3 development board and places the boa
 | GPIO7 | Converter master clock, 12.288 MHz | Through R100 |
 | GPIO15 | Camera A STROBE in | From the comparator |
 | GPIO16 | Camera B STROBE in | From the comparator |
-| GPIO17 | Camera trigger out | To both camera buffers |
+| GPIO17 | Camera trigger out | Rev K: to both camera buffers. Rev L: camera A trigger, direct |
 | GPIO18 | Microphone trigger in | Input only: this pin can glitch high at power-up |
 | GPIO8 | Flash out | To the flash limiter |
 | GPIO9 | ARM out | Through R102 |
 | GPIO10 | Bank voltage, x 0.130 | ADC1 channel 9 |
-| GPIO11 | Optical gate in | |
+| GPIO11 | Optical gate in | Rev K only. Rev L: camera B trigger, direct |
 | GPIO12, GPIO13, GPIO14 | Debug header J12 | |
 
 - **Pins not used:** the boot pins (GPIO0, 3, 45, 46), the USB pins (GPIO19, 20), the PSRAM pins (GPIO35 to 37), the LED pins (GPIO38, 47, 48: which one drives the RGB LED differs between board versions) and the UART pins (TX, RX).
@@ -252,15 +330,15 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 - **Emitter print (rev G):** two short bars beside each emitter showed where the OSRAM package's two marks go. Rev H replaces them with one bar on the cathode side.
 - **3.3 V tracks** are now 0.25 mm wide, down from 0.5 mm. The rail carries tens of milliamps.
 
-### Ordering (files in `fab/rev-K/`)
+### Ordering (files in `fab/rev-L/`)
 
-- `timing-strobe-board-revK-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
+- `timing-strobe-board-revL-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
 - Board options: 4 layers, 100 x 110 mm, 1.6 mm, 1 oz outer copper, the default stack-up, vias covered ("tented"; the Gerbers leave no mask opening on them).
-- `jlcpcb-bom.csv` and `jlcpcb-cpl.csv`: the surface-mount parts JLCPCB fits, 69 lines and 179 parts, top side only.
-- `fit-by-hand.csv`: the nine through-hole connectors and the radar module, 10 parts. The pin headers have JLCPCB numbers if you prefer to add them to the order. The two 1x22 socket strips (J2, J3) have no number chosen.
+- `jlcpcb-bom.csv` and `jlcpcb-cpl.csv`: the surface-mount parts JLCPCB fits, 70 lines and 172 parts, top side only.
+- `fit-by-hand.csv`: the eight through-hole connectors and the radar module, 9 parts. The pin headers have JLCPCB numbers if you prefer to add them to the order. The two 1x22 socket strips (J2, J3) have no number chosen.
 - **Check every polarised part and every IC in JLCPCB's placement preview before paying.** The placement file applies the usual quarter and half turn corrections for SOT-23, SOIC, TSSOP, VSSOP and ESSOP packages and the electrolytic cans; the other packages are passed through as KiCad has them. None of it has been checked against JLCPCB's preview.
-- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev K is 100 x 110 mm, so expect a higher board price than rev J. I did not get a live quote.
-- `assembly-notes.txt`: four points for the order remark, chiefly which way round the emitters go and that JNJ allows one reflow only.
+- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev K and rev L are 100 x 110 mm, so expect a higher board price than rev J. I did not get a live quote.
+- `assembly-notes.txt`: five points for the order remark, chiefly which way round the emitters go and that JNJ allows one reflow only.
 - Emitters: JNJ-3838JID0113B90/42mil, C19185848. JLCPCB showed 1,030 in stock at $1.33 each on 5 December 2026; each board needs 12. String resistors: C42415570, 8,193 in stock on the same day. Both are ordinary extended parts.
 
 ### Description
@@ -342,9 +420,9 @@ Added on 4 December 2026, after rev F was first issued. Each fitted part with a 
 
 ### Surface-mount and through-hole
 
-Surface-mount, placed by the assembler: everything except the ten parts below. That includes the USB-C port, the PD controller, the two bank capacitors, both camera connectors and the four string links.
+Surface-mount, placed by the assembler: everything except the nine parts below. That includes the USB-C port, the PD controller, the two bank capacitors, both camera connectors and the four string links.
 
-Through-hole, on the front: the two controller socket strips (J2, J3, 1x22 each), the microphone, gate and radar pin headers (J6, J7, J8), the microphone gain header (J9), and three rev G connectors: SAFE (J10), debug (J12) and sync (J13). They stay through-hole because they take plugging force. JLCPCB lists parts of these kinds for wave soldering, so they can be fitted as part of the same order instead of by hand. The tenth is the radar module (A1), which is marked not fitted and goes in by hand. Surface-mount versions exist if a fully surface-mount board is wanted.
+Through-hole, on the front: the two controller socket strips (J2, J3, 1x22 each), the microphone and radar pin headers (J6, J8), the microphone gain header (J9), and three rev G connectors: SAFE (J10), debug (J12) and sync (J13). They stay through-hole because they take plugging force. JLCPCB lists parts of these kinds for wave soldering, so they can be fitted as part of the same order instead of by hand. The ninth is the radar module (A1), which is marked not fitted and goes in by hand. Surface-mount versions exist if a fully surface-mount board is wanted.
 
 The controller board came with its pin headers fitted.
 
@@ -363,13 +441,13 @@ The controller board came with its pin headers fitted.
 - The rule check ran in KiCad 7. Run Inspect > Design Rules Checker once in your own KiCad. Warnings that a footprint differs from the library are switched off in the project, because the footprints are embedded copies.
 - "Update PCB from Schematic" has not been tried in KiCad 10. If it offers to replace footprints, cancel and choose to re-link by reference.
 - Nothing mechanical has been checked against the cameras or an enclosure. The tallest parts are the controller board on its sockets (about 14 mm), and the bank capacitors (10.5 mm). The USB-C receptacle is about 3.3 mm tall.
-- Twenty-seven reference labels (R7, C22, C34, C70, C74, C76, C80, C91, R20, R21, R35, R36, R52, R57, R70, R72, R77, R83, R85, R86, R88, R91, R93, R95, C101, C102, R110) are missing from the silkscreen for lack of room. All are on the fabrication layer.
+- Twenty-nine reference labels (R7, C22, C34, C70, C74, C76, C80, C91, MK1, R20, R21, R33, R36, R56, R57, R58, R70, R72, R76, R77, R83, R85, R86, R88, R93, R95, C101, C102, C105) are missing from the silkscreen for lack of room. All are on the fabrication layer.
 - The silkscreen was checked by script and in rendered pictures only. How fine detail prints (the ball's dimples and the club face grooves on the small front artwork) depends on the board maker.
 
 ## Open items before ordering
 
-1. **Emitter orientation at assembly.** Not confirmed on a real part. JNJ's data sheet names pad 3 as the cathode: the outer pad that is 0.5 mm wide (the other outer pad is 0.4 mm wide). It shows no polarity mark on top of the part. Its top view and its pad view put the pad numbers in the same order, so the drawing does not say with certainty which side of the part, seen from above, is the cathode. On this board, read with IR STROBE at the bottom, the cathode pad is the upper one, with a silkscreen bar above it (the strobe block is turned 180 degrees from rev J). Before the order: put a diode tester on one real part and find which side is the cathode, then check all twelve in JLCPCB's placement preview. A reversed string takes about 14 V in reverse through 3 ohm at first power-on, and JNJ says the part must not be driven in reverse. `fab/rev-J/assembly-notes.txt` asks the assembler to confirm the polarity.
-2. **Camera trigger behaviour.** Not yet measured: the delay from trigger to exposure, the gap between exposures, and the STROBE voltage. Scope these on the bench before ordering, because they decide whether the firmware plan for the two cameras holds.
+1. **Emitter orientation at assembly.** Not confirmed on a real part. JNJ's data sheet names pad 3 as the cathode: the outer pad that is 0.5 mm wide (the other outer pad is 0.4 mm wide). It shows no polarity mark on top of the part. Its top view and its pad view put the pad numbers in the same order, so the drawing does not say with certainty which side of the part, seen from above, is the cathode. On this board, read with IR STROBE at the bottom, the cathode pad is the upper one, with a silkscreen bar above it (the strobe block is turned 180 degrees from rev J). Before the order: put a diode tester on one real part and find which side is the cathode, then check all twelve in JLCPCB's placement preview. A reversed string takes about 14 V in reverse through 3 ohm at first power-on, and JNJ says the part must not be driven in reverse. `fab/rev-L/assembly-notes.txt` asks the assembler to confirm the polarity.
+2. **Camera trigger and strobe.** The camera's datasheet (read on 6 December 2026) settles the trigger: an optocoupler LED, 3.3 V to 5 V, rising edge; rev L drives it directly. Still open: the strobe inputs need their pull-ups (R111, R112 are marked not fitted) and the firmware must read STB_A and STB_B as low while the shutter is open. Not measured: the delay from trigger to exposure and the gap between exposures; the board can measure both at first power.
 3. **PD controller wiring.** Checked against WCH's CH224 datasheet V2.1 on 4 December 2026. For the CH224A it asks for 1 uF from pin 1 to ground (C9, 50 V), pin 8 tied directly to pin 1 (done through the 0 ohm links R5 and R6), and gives 56 k for 15 V (R7). It says the two spare configuration pins may be left open when one resistor sets the voltage. It does not say what the chip requests if R7 is open, or whether the unused data pins should be joined; JP7 is the position for joining them. Neither has been tried on a bench.
 4. **PD controller footprint.** Pin pitch (1.0 mm), body (3.9 x 5.0 mm, drawn 4.9), lead span (6.0 mm) and lead width (0.43 mm) match WCH's ESSOP-10 drawing. WCH draws the centre pad without dimensions, so the 2.1 x 3.3 mm land is still unconfirmed. It sits 0.8 mm clear of the pin lands. The pad is the chip's only ground, so look at that joint on the first board.
 5. **PD behaviour on the bench.** Not tested: what the controller does with a charger that has no 15 V level, and operation with D+ and D- left open (the board is PD only). Plug the first board into the charger you will use and check that D3 lights and TP1 reads about 14.5 V.
@@ -404,6 +482,6 @@ python3 projset.py final.kicad_pro ../timing-strobe-board.kicad_pro
 python3 drc.py final.kicad_pcb                          # KiCad design rule check
 ```
 
-The router does not give the same tracks on every run. The board in this folder is the run of 5 December 2026 for rev K (1,894 track segments, 374 vias). `run_all.sh` runs every step from the netlist to the checks, and `fab.sh K` writes the fabrication files. `measure.py` prints the figures the rev F review measured, `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `jlcfab.py` writes the JLCPCB files. `route_2layer_attempt.py` is the last two-layer router, kept for reference. `netplot.py` draws where named nets run. `revJ/migrate.py` and `revJ/clusters.py` are the one-off helper that moved each functional group of rev H to its place in rev J (rev K keeps those groups and moves each with a transform at the top of `pcbgen.py`) and printed the tables now in `pcbgen.py`; they are not needed to rebuild the board.
+The router does not give the same tracks on every run. The board in this folder is the run of 6 December 2026 for rev L (1,742 track segments, 350 vias). `run_all.sh` runs every step from the netlist to the checks, and `fab.sh L` writes the fabrication files. `measure.py` prints the figures the rev F review measured, `compare.py` checks the board against the netlist, `crop.py` draws a close-up of any area, and `jlcfab.py` writes the JLCPCB files. `route_2layer_attempt.py` is the last two-layer router, kept for reference. `netplot.py` draws where named nets run. `revJ/migrate.py` and `revJ/clusters.py` are the one-off helper that moved each functional group of rev H to its place in rev J (rev K keeps those groups and moves each with a transform at the top of `pcbgen.py`) and printed the tables now in `pcbgen.py`; they are not needed to rebuild the board.
 
 Placement lives in the tables at the top of `pcbgen.py`, in millimetres from the board's top-left corner. `route.py` works on a 0.1 mm grid, sends each ground pad to the back plane through a via, and rips up and re-routes nets that block each other. The same netlist file gives the same board. A change to `design.py` gives every part a new identifier, so the board must then be built again from the start, and the router can give slightly different tracks.

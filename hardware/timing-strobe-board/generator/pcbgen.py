@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the timing-strobe-board PCB (rev K): footprints from the netlist, placement,
+"""Build the timing-strobe-board PCB (rev L): footprints from the netlist, placement,
 outline, and the hand-drawn copper for the strobe current loop.
 Usage: python3 pcbgen.py <netlist> <project_dir> <out.kicad_pcb>
 The project directory is where GolfSim.pretty lives. empty.kicad_pcb beside this script is the blank board it starts from.
@@ -219,22 +219,16 @@ T_PD = {
     'JP7':  [('1', (10.8, 80.925)), ('2', (10.8, 79.275))],
 }
 T_CAMA = {
-    'U6':   [('1', (17.138, 34.95)), ('4', (14.862, 33.05))],
-    'C50':  [('1', (15.225, 31)), ('2', (16.775, 31))],
-    'R51':  [('1', (12.975, 37.6)), ('2', (14.625, 37.6))],
+    'R51':  [('2', (15.0, 33.0)), ('1', (16.65, 33.0))],            # rev L: link in line with the trigger pin of J4; controller side inboard
     'R53':  [('1', (15.175, 40)), ('2', (16.825, 40))],
-    'R109': [('1', (23.175, 34)), ('2', (24.825, 34))],
     'R111': [('1', (23.175, 36)), ('2', (24.825, 36))],
-    'TP12': ('at', (20, 35.5)),
+    'TP12': ('at', (12.9, 33.0)),                                   # rev L: on the trigger line, between the socket and the link
 }
 T_CAMB = {
-    'U7':   [('1', (82.563, 32.85)), ('4', (84.837, 34.75))],
-    'C51':  [('1', (82.925, 31)), ('2', (84.475, 31))],
-    'R52':  [('1', (82.375, 36.8)), ('2', (84.025, 36.8))],
-    'R55':  [('1', (82.375, 39.2)), ('2', (84.025, 39.2))],
-    'R110': [('1', (85.975, 37)), ('2', (87.625, 37))],
-    'R112': [('1', (87.625, 39.2)), ('2', (85.975, 39.2))],
-    'TP22': ('at', (80, 34.8)),
+    'R52':  [('1', (82.75, 39.0)), ('2', (84.4, 39.0))],            # rev L: link in line with the trigger pin of J5 (pin 1 is the lower pin here)
+    'R55':  [('1', (87.625, 33.1)), ('2', (85.975, 33.1))],         # rev L: strobe parts in the rows of the strobe pin, so the two camera nets do not cross
+    'R112': [('1', (85.975, 35.0)), ('2', (87.625, 35.0))],
+    'TP22': ('at', (87.0, 39.0)),
 }
 
 # ---------------------------------------------------------------- strobe block (rev J frame): bank, strings, clamp, switch, driver
@@ -303,7 +297,6 @@ two('R104', pinx(G[10]), 21.0, 'GND', '/VBANK_SNS', 'r', vertical=True)        #
 two('C104', pinx(G[10]) + 1.7, 21.0, 'GND', '/VBANK_SNS', 'c', vertical=True)
 PADS['J8'] = [('1', (pinx(1), 32.5)), ('6', (pinx(6), 32.5))]        # RADAR (external converter): each pin under its controller pin
 two('R100', pinx(G[7]) + 0.1, 32.0, '/MCLK_MCU', '/I2S_MCLK', 'r', vertical=True)    # converter clock series resistor, under the clock pin
-two('R50', pinx(G[17]) - 0.825, 31.2, 'GND', '/FSIN_CMD')            # camera trigger pull-down, at the controller pin
 two('R102', pinx(G[9]) + 0.825, 31.2, '/ARM_MCU', '/ARM')            # ARM series resistor, at the controller pin
 PADS['J12'] = [('1', (pinx(17), 32.5)), ('6', (pinx(22), 32.5))]     # DEBUG: pins 2 to 4 under GPIO12 to 14
 PADS['J10'] = [('1', (91.9, 50.3)), ('3', (96.98, 50.3))]            # SAFE, at the end of the test point row
@@ -323,9 +316,6 @@ two('R59', 64.3, 90.6, '/STB_A', '+3V3', into=CMP)                   # output pu
 two('R60', 68.3, 90.6, '/STB_B', '+3V3', into=CMP)
 take(CMP, T_cmp)
 PLACE.update({'TP13': (59.0, 46.6, 0), 'TP14': (59.0, 49.6, 0)})     # STB_A, STB_B
-PADS['J7'] = [('1', (41.5, 44.2)), ('3', (41.5, 49.28))]             # GATE
-two('R80', 44.6, 48.5, '/GATE_RAW', '/GATE_IN', 'r', vertical=True)
-two('R81', 46.3, 48.5, '+3V3', '/GATE_IN', 'r', vertical=True)
 # sync output: the buffer and its series resistor sit on the path of the gate signal from the limiter to the driver
 PADS['J13'] = [('1', (48.0, 54.5)), ('4', (42.0, 54.5))]
 PADS['U15'] = [('1', (57.14, 53.95)), ('4', (54.86, 52.05))]

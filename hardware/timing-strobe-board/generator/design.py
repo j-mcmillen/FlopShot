@@ -1,9 +1,9 @@
-"""FlopShot timing and strobe board, rev K. Run: python3 design.py <outdir>"""
+"""FlopShot timing and strobe board, rev L. Run: python3 design.py <outdir>"""
 import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'K', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'L', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -262,13 +262,14 @@ title('F. Controller: ESP32-S3 board on two 1x22 sockets', ox, oy, W1, H,
 s.text('J2 is the row that faces into the board. J3 is the row at the top edge; none of its GPIO is used.', ox, oy + 16.51, 1.27)
 # rev K: every signal is on the inner row. Not used: the boot pins (GPIO0, 3, 45, 46), the USB pins (GPIO19, 20),
 # the PSRAM pins (GPIO35 to 37), the LED pins (GPIO38, 48) and the UART0 pins (TX, RX).
-# FLASH, ARM and the camera trigger are on pins that can only glitch low at power-up; GPIO18, which can glitch high, is an input.
+# rev L: each camera trigger has its own pin (GPIO17 = camera A, GPIO11 = camera B) and drives the camera directly.
+# FLASH, ARM and the camera triggers are on pins that can only glitch low at power-up; GPIO18, which can glitch high, is an input.
 # The pin order follows the board: each signal leaves the socket beside the block that uses it.
 J2_PINS = (('3V3', '+3V3'), ('3V3', '+3V3'), ('RST', None), ('GPIO4  I2S data in', 'I2S_DIN'), ('GPIO5  I2S bit clock', 'I2S_BCLK'),
            ('GPIO6  I2S word clock', 'I2S_WS'), ('GPIO7  converter clock', 'MCLK_MCU'), ('GPIO15 camera A strobe', 'STB_A'),
-           ('GPIO16 camera B strobe', 'STB_B'), ('GPIO17 camera trigger', 'FSIN_CMD'), ('GPIO18 microphone trigger', 'MIC_TRIG_N'),
+           ('GPIO16 camera B strobe', 'STB_B'), ('GPIO17 camera A trigger', 'FSIN_A_CMD'), ('GPIO18 microphone trigger', 'MIC_TRIG_N'),
            ('GPIO8  flash', 'FLASH_MCU'), ('GPIO3  boot pin, unused', None), ('GPIO46 boot pin, unused', None), ('GPIO9  arm', 'ARM_MCU'),
-           ('GPIO10 bank voltage (ADC1)', 'VBANK_SNS'), ('GPIO11 optical gate', 'GATE_IN'), ('GPIO12 debug', 'IO12'), ('GPIO13 debug', 'IO13'),
+           ('GPIO10 bank voltage (ADC1)', 'VBANK_SNS'), ('GPIO11 camera B trigger', 'FSIN_B_CMD'), ('GPIO12 debug', 'IO12'), ('GPIO13 debug', 'IO13'),
            ('GPIO14 debug', 'IO14'), ('5V', '+5V'), ('G', 'GND'))
 J3_PINS = ('G', 'TX', 'RX', 'GPIO1', 'GPIO2', 'GPIO42', 'GPIO41', 'GPIO40', 'GPIO39', 'GPIO38 (LED on some boards)', 'GPIO37 (PSRAM)',
            'GPIO36 (PSRAM)', 'GPIO35 (PSRAM)', 'GPIO0 (boot)', 'GPIO45 (boot)', 'GPIO48 (LED on some boards)', 'GPIO47', 'GPIO21',
@@ -290,16 +291,11 @@ s.text('5 V comes from its USB ports.', ox + 60.96, oy + 97.79, 1.27)
 # ------------------------------------------------------------------ G: camera interface
 ox, oy = X3, Y2
 title('G. Camera trigger out and strobe in', ox, oy, W3, H,
-      'FSIN is driven at 5 V (camera accepts 3.3 to 5 V). STROBE level is unknown, so it is squared up at a 0.9 V threshold.')
-R('R50', '10k', ox + 5.08, oy + 30.48, 'FSIN_CMD', 'GND')
-C('C50', '100nF', ox + 5.08, oy + 76.2, '+5V', 'GND')
-C('C51', '100nF', ox + 20.32, oy + 55.88, '+5V', 'GND')
-for k, (uref, rref, jref, name, y) in enumerate((('U6', 'R51', 'J4', 'A', oy + 33.02), ('U7', 'R52', 'J5', 'B', oy + 81.28))):
-    u = s.place('74xGxx:74AHCT1G125', uref, '74AHCT1G125', ox + 48.26, y, footprint=FP['sot235'], fields={'MPN': 'SN74AHCT1G125DBVR'},
-                ref_at=(3.81, -6.35), val_at=(3.81, 7.62))
-    conn(u.pin(2), 'FSIN_CMD'); conn(u.pin(1), 'GND', 5.08); conn(u.pin(5), '+5V'); conn(u.pin(3), 'GND')
-    r = s.place('Device:R', rref, '1k', ox + 71.12, y, rot=90, footprint=FP['r0603'], ref_at=(0, -3.0), val_at=(0, 3.6))
-    link(u.pin(4), r.pin(1), 'FSIN_%s_DRV' % name, lab=False)
+      'Each controller pin drives the trigger LED of one camera (200 ohm on the camera, about 10 mA at 3.3 V). STROBE is squared up at a 0.9 V threshold.')
+for k, (uref, rref, jref, name, y) in enumerate(((None, 'R51', 'J4', 'A', oy + 33.02), (None, 'R52', 'J5', 'B', oy + 81.28))):
+    r = s.place('Device:R', rref, '0R', ox + 71.12, y, rot=90, footprint=FP['r0603'], ref_at=(0, -3.0), val_at=(0, 3.6),
+                fields={'Notes': 'Link from the controller pin to the camera trigger. Fit a resistor here to lower the trigger current.'})
+    conn(r.pin(1), 'FSIN_%s_CMD' % name, 5.08)
     conn(r.pin(2), 'FSIN_%s' % name, 5.08)
     j = s.place('Connector:Conn_01x04_Pin', jref, 'Camera %s' % name, ox + 99.06, y, footprint=FP['ph4'], fields={'MPN': 'S4B-PH-SM4-TB(LF)(SN)'})
     conn(j.pin(1), 'FSIN_%s' % name); conn(j.pin(2), 'GND', 15.24); conn(j.pin(3), 'STROBE_%s' % name); conn(j.pin(4), 'GND', 15.24)
@@ -316,7 +312,8 @@ u8p = s.place('Comparator:LM393', 'U8', 'LM393', ox + 111.76, oy + 58.42, unit=3
 conn(u8p.pin(8), '+5V'); conn(u8p.pin(4), 'GND')
 for i, (ref, net) in enumerate((('TP12', 'FSIN_A'), ('TP13', 'STB_A'), ('TP14', 'STB_B'))):
     TP(ref, net, ox + 162.56, oy + 50.8 + i * 7.62)
-s.text('J4, J5: 1 = FSIN+, 2 = FSIN- (GND), 3 = STROBE+, 4 = STROBE- (GND). STB_x is high while that camera shutter is open.', ox, oy + 106.68, 1.27)
+s.text('J4, J5: 1 = FSIN+, 2 = FSIN- (GND), 3 = STROBE+, 4 = STROBE- (GND). The camera has two 2-pin headers; a plus sign is printed beside each.', ox, oy + 106.68, 1.27)
+s.text('Trigger: GPIO17 = camera A, GPIO11 = camera B, active high, 3.3 V. The camera input is an optocoupler LED.', ox, oy + 110.49, 1.27)
 
 # ------------------------------------------------------------------ H: microphone trigger
 ox, oy = X2, Y3
@@ -350,18 +347,13 @@ s.text('J6: 1 = 3V3, 2 = GND, 3 = audio out of a MAX4466-type module powered fro
 
 # ------------------------------------------------------------------ I: expansion and mechanical
 ox, oy = X3, Y3
-title('I. Expansion and mounting', ox, oy, 106.68, 86.36, 'Optical gate input, radar ADC port (I2S), mounting holes.')
-j7 = s.place('Connector:Conn_01x03_Pin', 'J7', 'Optical gate', ox + 5.08, oy + 30.48, footprint=FP['h3'])
-conn(j7.pin(1), '+3V3', 5.08); conn(j7.pin(2), 'GND', 15.24); conn(j7.pin(3), 'GATE_RAW')
-R('R80', '1k', ox + 43.18, oy + 43.18, 'GATE_RAW', 'GATE_IN')
-R('R81', '10k', ox + 58.42, oy + 43.18, '+3V3', 'GATE_IN')
+title('I. Expansion and mounting', ox, oy, 106.68, 86.36, 'Radar ADC port (I2S), mounting holes.')
 j8 = s.place('Connector:Conn_01x06_Pin', 'J8', 'Radar ADC', ox + 71.12, oy + 33.02, footprint=FP['h6'])
 for i, net in enumerate(('+5V', '+3V3', 'GND', 'I2S_DIN', 'I2S_BCLK', 'I2S_WS')):
     conn(j8.pin(i + 1), net, {0: 5.08, 1: 12.7, 2: 20.32}.get(i, 2.54))
 for i in range(4):
     s.place('Mechanical:MountingHole', 'H%d' % (i + 1), 'M3', ox + 10.16 + i * 15.24, oy + 62.23, footprint=FP['hole'], in_bom=False)
 s.text('J8: 1 = 5V, 2 = 3V3, 3 = GND, 4 = DIN (GPIO4), 5 = BCLK (GPIO5), 6 = WS (GPIO6). Each pin is under its controller pin.', ox, oy + 71.12, 1.27)
-s.text('J7: 1 = 3V3, 2 = GND, 3 = gate signal, pulled up to 3V3 (GPIO11).', ox, oy + 76.2, 1.27)
 
 # ------------------------------------------------------------------ J: onboard microphone
 ox, oy = X3 + 116.84, Y3
@@ -476,7 +468,7 @@ title('M. Safety, development access and sync (new in rev G)', ox, oy, W3, H,
 s.text('C103 AC-couples the gate driver input: a stuck logic level turns the gate off after about 0.25 ms. A 0 ohm link in its place restores DC drive.', ox, oy + 8.89, 1.27)
 s.text('R101 and D7 hold the gate driver supply at 12 V even if the charger delivers 20 V.   J10: shunt on 1-2 = SAFE (strobe disarmed), park it on 2-3 to run.', ox, oy + 11.43, 1.27)
 s.text('GPIO10 reads the bank voltage (x 0.130).   J12: 1 = 3V3, 2 = GPIO12, 3 = GPIO13, 4 = GPIO14, 5 = GND, 6 = GND.  HOLD is on TP9; NX is probed at U3 pin 4.', ox, oy + 13.97, 1.27)
-s.text('J13: 1 = SYNC_OUT (the real flash, 5 V through 470R), 2 = GND, 3 = trigger in (to GPIO11 through R80), 4 = 5 V if JP8 is fitted.', ox, oy + 16.51, 1.27)
+s.text('J13: 1 = SYNC_OUT (the real flash, 5 V through 470R), 2 = GND, 3 = not connected, 4 = 5 V if JP8 is fitted.', ox, oy + 16.51, 1.27)
 NF = 'Not fitted. '
 y1 = oy + 33.02
 C('C103', '22nF', ox + 7.62, y1, 'GATE_LOGIC', 'GATE_DRV', fields={'Notes': 'X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.'})
@@ -493,8 +485,6 @@ C('C104', '100nF', ox + 142.24, y1, 'VBANK_SNS', 'GND')
 R('R107', '470R', ox + 190.5, y1, 'SYNC_DRV', 'SYNC_OUT')
 R('R108', '1k', ox + 208.28, y1, 'SYNC_OUT', 'GND', dnp=True, fields={'Notes': NF + 'Fit to divide SYNC_OUT down: 1k gives 3.4 V.'})
 y2 = oy + 71.12
-R('R109', '2k', ox + 7.62, y2, 'FSIN_A', 'GND', dnp=True, fields={'Notes': NF + 'With R51 (1k) sets the camera A trigger level: 2k gives 3.3 V, 560R gives 1.8 V.'})
-R('R110', '2k', ox + 25.4, y2, 'FSIN_B', 'GND', dnp=True, fields={'Notes': NF + 'With R52 (1k) sets the camera B trigger level: 2k gives 3.3 V, 560R gives 1.8 V.'})
 R('R111', '10k', ox + 43.18, y2, '+3V3', 'STROBE_A', dnp=True, fields={'Notes': NF + 'Pull-up for an open-drain camera STROBE output.'})
 R('R112', '10k', ox + 60.96, y2, '+3V3', 'STROBE_B', dnp=True, fields={'Notes': NF + 'Pull-up for an open-drain camera STROBE output.'})
 jp8 = s.place('Jumper:Jumper_2_Bridged', 'JP8', '0R', ox + 86.36, y2, footprint=FP['r0603'], dnp=True,
@@ -510,7 +500,7 @@ j12 = s.place('Connector:Conn_01x06_Pin', 'J12', 'Debug', ox + 208.28, y2 - 7.62
 for i, net in enumerate(('+3V3', 'IO12', 'IO13', 'IO14', 'GND', 'GND')):
     conn(j12.pin(i + 1), net, {0: 5.08, 4: 5.08, 5: 12.7}.get(i, 2.54))
 j13 = s.place('Connector:Conn_01x04_Pin', 'J13', 'Sync', ox + 7.62, oy + 99.06, footprint=FP['ph4v'], fields={'MPN': 'B4B-PH-K-S(LF)(SN)', 'Notes': 'JST PH, top entry, through-hole. Same cable family as the camera connectors.'})
-conn(j13.pin(1), 'SYNC_OUT'); conn(j13.pin(2), 'GND', 15.24); conn(j13.pin(3), 'GATE_RAW'); conn(j13.pin(4), 'SYNC_5V', 10.16)
+conn(j13.pin(1), 'SYNC_OUT'); conn(j13.pin(2), 'GND', 15.24); s.nc(j13.pin(3)); conn(j13.pin(4), 'SYNC_5V', 10.16)
 for i, (ref, net) in enumerate((('TP17', '+15V'), ('TP18', 'RAD_5V'), ('TP19', 'RAD_IA'), ('TP20', 'RAD_QA'), ('TP22', 'FSIN_B'))):
     TP(ref, net, ox + 53.34 + (i % 3) * 27.94, oy + 96.52 + (i // 3) * 7.62)
 for i in range(4):
@@ -551,11 +541,11 @@ JLC_BY_REF = {
     'R2': ('C7468384', 'FRP2512F68R0TS'), 'R3': ('C7468384', 'FRP2512F68R0TS'), 'R98': ('C7468384', 'FRP2512F68R0TS'),
     'R10': ('C42415570', 'MFCR2512F3R00Q9R'), 'R11': ('C42415570', 'MFCR2512F3R00Q9R'), 'R12': ('C42415570', 'MFCR2512F3R00Q9R'),
     'R13': ('C42415570', 'MFCR2512F3R00Q9R'), 'R14': ('C42415570', 'MFCR2512F3R00Q9R'), 'R15': ('C42415570', 'MFCR2512F3R00Q9R'), 'R23': ('C2903468', 'HoJLR2512-3W-10mR-1%'), 'F1': ('C883141', 'BSMD1812-050-30V'),
-    'J6': ('C49257', None), 'J7': ('C49257', None), 'J9': ('C49257', None),
+    'J6': ('C49257', None), 'J9': ('C49257', None),
     'J10': ('C49257', None), 'J8': ('C492405', None), 'J12': ('C492405', None),
     'J4': ('C265102', None), 'J5': ('C265102', None), 'J13': ('C131334', None), 'Q1': ('C99124', None), 'RV1': ('C720648', None),
     'U1': ('C2676982', None), 'U2': ('C352969', None), 'U5': ('C352969', None), 'U3': ('C403721', None), 'U4': ('C16360', None),
-    'U6': ('C7484', None), 'U7': ('C7484', None), 'U15': ('C7484', None), 'U12': ('C57639', None), 'U13': ('C55513', None),
+    'U15': ('C7484', None), 'U12': ('C57639', None), 'U13': ('C55513', None),
 }
 for _k in range(10, 22):
     JLC_BY_REF['D%d' % _k] = ('C19185848', None)

@@ -14,17 +14,16 @@ MM, TO = pcbnew.FromMM, pcbnew.ToMM
 REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm smallest; stroke at least 0.15 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
 PAD_GAP = 0.2                                # silkscreen to solder mask opening
-CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'EXT MIC', 'MK1': 'MIC', 'J7': 'GATE', 'J8': 'RADAR', 'D3': '15V OK',
+CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'EXT MIC', 'MK1': 'MIC', 'J8': 'RADAR', 'D3': '15V OK',
               'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
 # headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
 BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
              'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below'),
-             'J13': ({'1': 'OUT', '2': 'GND', '3': 'GATE', '4': '5V'}, 'above'),
-             'J8': ({'1': '5V', '2': '3V3', '3': 'GND', '4': 'DIN', '5': 'BCLK', '6': 'WS'}, 'below'),
-             'J7': ({'1': '3V3', '2': 'GND', '3': 'GATE'}, 'left')}
+             'J13': ({'1': 'OUT', '2': 'GND', '3': 'NC', '4': '5V'}, 'above'),
+             'J8': ({'1': '5V', '2': '3V3', '3': 'GND', '4': 'DIN', '5': 'BCLK', '6': 'WS'}, 'below')}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
 GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV K'
+REV = 'REV L'
 # controller board pins, socket pin 1 at the antenna end. J2 is the inner row, J3 the row at the top edge.
 PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 'IO17', 'IO18', 'IO8', 'IO3', 'IO46', 'IO9', 'IO10',
                'IO11', 'IO12', 'IO13', 'IO14', '5V', 'GND'],
@@ -441,7 +440,7 @@ def main(src, dst):
         b.Add(s)
     pcbnew.ZONE_FILLER(b).Fill(b.Zones())
     tb = b.GetTitleBlock()
-    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-05')
+    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-06')
     tb.SetCompany('FlopShot'); tb.SetComment(0, 'Four layers: front, ground, ground, back. Not yet built.')
     pcbnew.SaveBoard(dst, b)
     print('references hidden for lack of room (%d):' % len(hidden), ' '.join(hidden) or 'none')

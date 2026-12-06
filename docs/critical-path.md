@@ -58,9 +58,9 @@ A shot from the second trigger has no speed of the club.
 
 ## 4. Present condition
 
-- The design of the timing and strobe board is at revision K. No board exists.
-- Revision K has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
-- The controller of revision K is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
+- The design of the timing and strobe board is at revision L. No board exists.
+- Revision L has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
+- The controller of revision L is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
@@ -91,7 +91,7 @@ Get hardware that can light the ball and record it with two cameras.
 
 ### Not necessary for this stage
 
-The SYNC connector, the optical gate input and the external microphone header.
+The SYNC connector and the external microphone header.
 These functions are on the board, but the critical path does not use them.
 
 The side radar is the sensor that finds the club.
@@ -243,7 +243,7 @@ Do this work only when it does not delay a stage.
 
 | Work | Why it is not on the critical path |
 | --- | --- |
-| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. |
+| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision L has no optical gate input. |
 | Measured spin | The first version uses an estimated spin. |
 | Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |
@@ -265,7 +265,7 @@ This work does not need the board. It can start before stage 1 is complete.
 | Subject | Decision |
 | --- | --- |
 | Club | The club detection and the speed of the club are on the critical path. |
-| Sensor for the club detection | The side radar. The optical gate is not on the critical path. |
+| Sensor for the club detection | The side radar. The board has no optical gate input. |
 | Second trigger | The microphone, if the side radar does not find the club. |
 | Source of the speed of the club | The images and the side radar. The system compares the two values. |
 | Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. |
