@@ -583,6 +583,13 @@ def _jlc_pass():
     return n
 
 
+# Power flag for the gate driver supply. DRV_VDD is fed through R101 and clamped by D7, so no power output pin drives it and
+# KiCad's Electrical Rules Checker reported U1 pin 1 as not driven (KiCad 10.0.8, 6 December 2026). The flag is placed last,
+# so that no other item of the schematic gets a new identifier and the board stays in step with the schematic.
+_p = d7.pin(1)
+s.wire((_p.x, _p.y - 2.54), (_p.x - 5.08, _p.y - 2.54))
+s.power_symbol('PWR_FLAG', _p.x - 5.08, _p.y - 2.54)
+
 print('JLCPCB part numbers on', _jlc_pass(), 'symbols')
 
 if __name__ == '__main__':
