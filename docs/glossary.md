@@ -27,7 +27,7 @@ These names are the technical names that those rules permit.
 | Emitter | An infrared light-emitting diode of the strobe |
 | Flash | One pulse of light from the strobe |
 | FSIN | The trigger input of the camera |
-| Optical gate | An external sensor that gives a signal when the club or the ball goes through a light beam |
+| Optical gate | An external sensor that gives a signal when the club or the ball goes through a light beam. The board had an input for it up to revision K. |
 | Shunt | A removable jumper for a pin header |
 | Side radar | The K-LC2 radar module on the board |
 | String | Two emitters and one resistor in series |

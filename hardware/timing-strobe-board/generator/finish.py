@@ -14,17 +14,15 @@ MM, TO = pcbnew.FromMM, pcbnew.ToMM
 REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm smallest; stroke at least 0.15 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
 PAD_GAP = 0.2                                # silkscreen to solder mask opening
-CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'EXT MIC', 'MK1': 'MIC', 'J7': 'GATE', 'J8': 'RADAR', 'D3': '15V OK',
+CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'MIC SRC', 'MK1': 'MIC', 'D3': '15V OK',
               'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
 # headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
 BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
              'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below'),
-             'J13': ({'1': 'OUT', '2': 'GND', '3': 'GATE', '4': '5V'}, 'above'),
-             'J8': ({'1': '5V', '2': '3V3', '3': 'GND', '4': 'DIN', '5': 'BCLK', '6': 'WS'}, 'below'),
-             'J7': ({'1': '3V3', '2': 'GND', '3': 'GATE'}, 'left')}
+             'J13': ({'1': 'OUT', '2': 'GND', '3': 'NC', '4': 'NC'}, 'above')}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
 GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV K'
+REV = 'REV L'
 # controller board pins, socket pin 1 at the antenna end. J2 is the inner row, J3 the row at the top edge.
 PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 'IO17', 'IO18', 'IO8', 'IO3', 'IO46', 'IO9', 'IO10',
                'IO11', 'IO12', 'IO13', 'IO14', '5V', 'GND'],
@@ -209,6 +207,10 @@ def main(src, dst):
         add_text(GAIN[1], side, (gx['2'] + gx['3']) / 2, gy - 1.65, font=(0.9, 0.15))
         add_text('GAIN x', side, gx['2'], gy - 3.1, font=TITLE)
 
+    # ---- microphone source header (rev L): a shunt on pins 2-3 selects the onboard microphone ------
+    sp = {p.GetNumber(): box(p.GetBoundingBox()) for p in fps['J6'].Pads()}
+    add_text('INT', 'F', min(r[0] for r in sp.values()) - 0.95, (sp['2'][1] + sp['2'][3] + sp['3'][1] + sp['3'][3]) / 4, font=(0.9, 0.15), anchor='r')
+
     # ---- test point names, then references --------------------------------------------------------
     order = sorted(fps.values(), key=lambda f: (0 if any(f.GetReference() in r for r in TP_ROWS) else 1 if f.GetReference().startswith('TP')
                                                 else 2 if f.GetReference()[0] in 'UJQD' else 3,
@@ -319,8 +321,8 @@ def main(src, dst):
     add_text('850 nm IR STROBE  -  STEREO CAMERA SYNC  -  ESP32-S3', 'B', 50.0, 73.8, font=(1.2, 0.18))
     for pad in fps['J6'].Pads():          # short names, on the edge side of the pins
         x1, y1, x2, y2 = box(pad.GetBoundingBox())
-        add_text({'1': '3V3', '2': 'GND', '3': 'SIG'}[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
-    add_text('EXT MIC', 'B', 1.0, 49.9, font=NAME, anchor='l')
+        add_text({'1': '3V3', '2': 'SIG', '3': 'INT', '4': 'GND'}[pad.GetNumber()], 'B', x1 - 0.5, (y1 + y2) / 2, font=(0.9, 0.15), anchor='r')
+    add_text('MIC SRC', 'B', 1.0, 47.4, font=NAME, anchor='l')
     for ref, (names, where) in BACK_PINS.items():          # headers: pin names beside the pins, then the header's name
         xs, ys, far = [], [], None
         for pad in fps[ref].Pads():
@@ -441,7 +443,7 @@ def main(src, dst):
         b.Add(s)
     pcbnew.ZONE_FILLER(b).Fill(b.Zones())
     tb = b.GetTitleBlock()
-    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-05')
+    tb.SetTitle('FlopShot timing and strobe board'); tb.SetRevision(REV.split()[-1]); tb.SetDate('2026-12-06')
     tb.SetCompany('FlopShot'); tb.SetComment(0, 'Four layers: front, ground, ground, back. Not yet built.')
     pcbnew.SaveBoard(dst, b)
     print('references hidden for lack of room (%d):' % len(hidden), ' '.join(hidden) or 'none')

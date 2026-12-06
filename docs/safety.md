@@ -21,9 +21,9 @@ Section 2 gives an exposure calculation for the infrared radiation. This calcula
 - Install a shunt on J10 pins 1-2 (SAFE) when you do work on the board. In this condition the strobe cannot flash.
 - The hardware keeps each flash to a maximum time. The resistors R2 and R3 keep the continuous current low. Do not change these parts.
 
-### 2.1 Exposure calculation for revision J and revision K
+### 2.1 Exposure calculation for revision J, revision K and revision L
 
-Revision K has the same emitters, the same currents and the same hardware limits as revision J. Thus the result is the same.
+Revision K and revision L have the same emitters, the same currents and the same hardware limits as revision J. Thus the result is the same.
 The calculation uses the procedure of the ams-OSRAM application note AN090 and the limits of IEC 62471:2006.
 The inputs are the datasheet of the emitter and the hardware limits of the board.
 The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation.

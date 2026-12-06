@@ -26,7 +26,7 @@ EDGE = 0.4                     # copper to board edge
 PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB',
             'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/RAD_5V', '/RAD_VIN'}
 LAST = ['+15V', '+5V', '+3V3']
-FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/STROBE_A', '/STROBE_B', '/FSIN_CMD']   # these get the direct paths, before the board fills up
+FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
 NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
 LOOP = (12.0, 58.0, 88.0, 109.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
@@ -51,7 +51,7 @@ _SWITCH = (28.5, 58.5, 72.0, 80.0)           # switch node bus, MOSFET and gate 
 NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
 # rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
 _DRIVER = (53.4, 58.5, 70.5, 73.2)             # gate driver and gate track
-for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
+for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
     NET_AVOID[_n] = [_DRIVER]
 # rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
 # on the front there (it may pass on the back, with the two ground planes between it and the block).

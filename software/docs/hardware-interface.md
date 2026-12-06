@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision K. Revision K has a different controller and different pins from revision J. Do not use the pins of revision J.
+Applies to: timing and strobe board, revision L. Revision L has two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
 
 ## 1. About this document
 
@@ -35,13 +35,13 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 | GPIO8 | FLASH_MCU | Output | Flash command. High commands a flash. |
 | GPIO9 | ARM_MCU | Output | ARM. High lets the strobe flash. |
 | GPIO10 | VBANK_SNS | Analog input | Bank voltage. ADC1 channel 9. |
-| GPIO11 | GATE_IN | Input | Optical gate |
+| GPIO11 | FSIN_B_CMD | Output | Trigger to camera B. High starts an image. |
 | GPIO12 | IO12 | Free | Debug header J12 pin 2 |
 | GPIO13 | IO13 | Free | Debug header J12 pin 3 |
 | GPIO14 | IO14 | Free | Debug header J12 pin 4 |
-| GPIO15 | STB_A | Input | Strobe signal from camera A. High when the camera signal is above 0.9 V. |
-| GPIO16 | STB_B | Input | Strobe signal from camera B. High when the camera signal is above 0.9 V. |
-| GPIO17 | FSIN_CMD | Output | Trigger command to the two cameras |
+| GPIO15 | STB_A | Input | Strobe signal from camera A. Low while the shutter is open. |
+| GPIO16 | STB_B | Input | Strobe signal from camera B. Low while the shutter is open. |
+| GPIO17 | FSIN_A_CMD | Output | Trigger to camera A. High starts an image. |
 | GPIO18 | MIC_TRIG_N | Input | Impact trigger from the microphone. Low when the sound is above the threshold. |
 
 The board does not use these pins. Do not configure them as outputs.
@@ -80,26 +80,34 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - Subtract this delay when you calculate the time of the impact.
 
-### 5.2 Cameras (GPIO17, GPIO15, GPIO16)
+### 5.2 Cameras (GPIO17, GPIO11, GPIO15, GPIO16)
 
-- GPIO17 gives the trigger command to the two cameras at the same time.
-- The trigger output to the camera has the same level as GPIO17, at 5 V logic.
-- The delay between the trigger and the exposure of the camera is not known at this time.
-- The polarity of the camera strobe output is not known at this time.
-- Measure these two items on the first board before you write the camera timing.
+- GPIO17 is the trigger of camera A. GPIO11 is the trigger of camera B.
+- Each pin supplies the current for the LED of an optocoupler in the camera. The current is approximately 9 mA.
+- Set the drive strength of GPIO17 and GPIO11 to the maximum.
+- The camera makes an image when its trigger pin goes from low to high.
+- To trigger the two cameras at the same time, set the two pins with one write to the output register.
+- Keep the two pins low when the cameras are idle.
+- The camera uses the external trigger only in its trigger mode. The software on the computer sets this mode with the UVC control "Focus" (camera datasheet, section 3.1).
+- Set the exposure of the camera manually.
+- The delay between the trigger and the exposure of the camera is not known at this time. Measure it on the first board before you write the camera timing.
+- GPIO15 and GPIO16 are the strobe signals of camera A and camera B. Each signal is low while the shutter of that camera is open.
+- The signal is high when the shutter is closed and when no camera is connected. The board has the pull-up resistors. Do not use the internal pull-up or pull-down of the pins.
+- Use the change from high to low as the time when the shutter opens. This change is fast (a few microseconds).
+- The change from low to high comes late when the shutter closes (some tens of microseconds). Do not use it for accurate timing.
+- The strobe signal does not start a flash. The firmware gives the flash command while the two signals are low.
+- After each shot, make sure that all flashes were between the high-to-low change and the low-to-high change of the two cameras.
 
-### 5.3 Bank voltage (GPIO10) and optical gate (GPIO11)
+### 5.3 Bank voltage (GPIO10)
 
 - GPIO10 measures the bank voltage. The voltage at the pin is 0.130 times the bank voltage.
 - A bank voltage of 15 V gives 1.95 V at the pin.
-- GPIO11 is the optical gate input. A 10 kilohm resistor pulls the signal up to 3.3 V.
-- The two functions have their own pins. Revision J used one pin and a selector header for them.
 
 ### 5.4 Pins at power-on
 
 - The data from Espressif shows a short low level on GPIO1 to GPIO17 at power-on. This does not start a flash.
 - The same data shows a short high level on GPIO18 at power-on. For this reason, GPIO18 is an input on this board.
-- The flash command, ARM and the camera trigger command are on pins that can only go low at power-on.
+- The flash command, ARM and the two camera triggers are on pins that can only go low at power-on.
 - Use the USB sockets of the controller board to load the firmware and for the console.
 
 ## 6. Rules for the radar converter
@@ -122,5 +130,5 @@ These values come from the design review of revision F.
   - Version with a CH343P bridge: the USB port of the ESP32-S3 is the socket on the side of GPIO14. This is the lower of the two sockets on the right edge of the board. The other socket is the UART port.
   - Version with a CP2102 bridge: the two sockets are in the opposite positions.
 - The pin sequence in section 3 agrees with the pin sheet of the seller. Before you order the board, read the labels on one controller board again.
-- Measure the camera trigger delay and the camera strobe signal.
+- Measure the camera trigger delay on the first board.
 - Define the messages between the controller firmware and the computer software.
