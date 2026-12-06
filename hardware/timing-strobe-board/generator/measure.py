@@ -58,7 +58,7 @@ for name in _r.FRONT_ONLY:
     L = sum(mm(t.GetLength()) for t in b.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetNetname() == name and t.GetLayer() == pcbnew.B_Cu)
     if L: print('  %s on the back: %.1f mm' % (name, L))
 # length of the tracks that matter most for timing and noise
-for name in ('/RAD_I', '/RAD_Q', '/I2S_MCLK', '/MCLK_MCU', '/GATE_LOGIC', '/GATE_DRV', '/GATE_Q', '/FSIN_CMD', '/STROBE_A', '/STROBE_B', '/ADC_L', '/ADC_R', '/RAD_5V', '/MIC_TRIG_N'):
+for name in ('/RAD_I', '/RAD_Q', '/I2S_MCLK', '/MCLK_MCU', '/GATE_LOGIC', '/GATE_DRV', '/GATE_Q', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B', '/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/ADC_L', '/ADC_R', '/RAD_5V', '/MIC_TRIG_N'):
     L = sum(mm(t.GetLength()) for t in b.GetTracks() if t.Type() != pcbnew.PCB_VIA_T and t.GetNetname() == name)
     nv = sum(1 for t in b.GetTracks() if t.Type() == pcbnew.PCB_VIA_T and t.GetNetname() == name)
     print('  %-12s %6.1f mm, %d vias' % (name, L, nv))
