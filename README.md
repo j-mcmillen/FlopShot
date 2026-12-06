@@ -64,7 +64,7 @@ An STE checker tool did not examine them.
 
 - This failure is not probable. But you must include it when you select the position of the system.
 - Put the system where the eyes of persons and animals cannot come nearer than 77 mm to the emitters. Think of children and pets.
-- You cannot see the radiation, and no lamp shows that the emitters are on.
+- You cannot see the radiation. A red lamp on the board ("IR ON") gives a continuous light in this condition. Disconnect the USB-C power supply if you see it.
 - [The safety document](docs/safety.md) gives the causes of this failure and the exposure values.
 
 ## License

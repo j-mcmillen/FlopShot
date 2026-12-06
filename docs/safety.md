@@ -30,7 +30,9 @@ This failure is not probable. But you must include it when you select the positi
 - In normal operation, the flashes are short and the exposure is small at all distances (see section 2.2).
 - In a failure, the emitters can stay on continuously. The resistors R2 and R3 then keep the total current to approximately 0.3 A.
 - These failures can cause this condition: a short circuit in the switch Q1, a gate driver that stays on, a tool that connects the switch node (TP3) to ground, or firmware that gives flashes without a stop at the maximum rate.
-- You cannot see this condition. No lamp on the board shows that the emitters are on. The lamp ARMED shows only the ARM signal.
+- You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
+- If the lamp IR ON gives a continuous light, disconnect the USB-C power supply immediately. Keep your eyes away from the emitters.
+- The lamp IR ON is an aid. Do not use a dark lamp as proof that the emitters are off.
 - The shunt on J10 pins 1-2 (SAFE) does not prevent this condition if the cause is in the switch or the gate driver.
 - At 100 mm, the exposure of the cornea and the lens is 60 % of the limit for a long exposure. At 77 mm it is 100 % of the limit.
 - At 50 mm, the exposure is more than the limit after 6 to 11 minutes. At 20 mm, it is more than the limit after 1 to 2 minutes.

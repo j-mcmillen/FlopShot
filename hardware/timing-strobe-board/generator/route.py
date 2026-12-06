@@ -44,7 +44,8 @@ NO_BACK = [(2.8, 50.1, 21.8, 64.2), (17.1, 29.7, 39.1, 44.7), (49.1, 33.2, 69.1,
 NO_BACK_COST = 8.0
 J1_BODY = (93.8, 50.4, 99.4, 63.7)             # under the USB-C receptacle's shell: ground only on the front
 HEADER_BACK_GAP = 0.7                        # other nets stay this much further from hand-soldered header pads on the back
-HEADER_SKIP = ('J2', 'J3')                   # the controller sockets keep the normal clearance
+HEADER_SKIP = ()                             # rev N: the controller sockets get the gap too (design review of rev M): nothing runs between their pins on the back
+SOCKET_WALL = 'J2'                           # rev N: on the front, nothing crosses this row between two pins except the hand-drawn crossings from pcbgen.py
 AVOID_COST = 400.0
 _MIC = (2.8, 44.1, 25.8, 63.6)               # microphone amplifier and trigger comparator
 _RADAR = (1.0, 24.6, 39.0, 44.1)            # radar amplifier and its inputs
@@ -52,6 +53,7 @@ _SWITCH = (28.5, 54.5, 72.0, 76.0)           # switch node bus, MOSFET and gate 
 NET_AVOID = {n: [_MIC, _RADAR] for n in ('/I2S_BCLK', '/I2S_WS', '/I2S_DIN', '/MCLK_MCU', '/I2S_MCLK', '/ADC_DOUT')}
 # rev J: the control nets no longer avoid the switch area on both layers; FRONT_ZONES keeps them off the front around the MOSFET
 _DRIVER = (53.4, 54.5, 70.5, 69.2)             # gate driver and gate track
+NET_AVOID['+5V'] = [(69.0, 3.5, 93.5, 26.4)]     # rev N: the 5 V rail leaves its pin on the outside of the row; it does not run between the rows, across the limiter's five crossings
 for _n in ('/STROBE_A', '/STROBE_B', '/STB_A', '/STB_B', '/FSIN_A_CMD', '/FSIN_B_CMD', '/FSIN_A', '/FSIN_B'):          # camera timing nets stay away from the gate drive, on both layers
     NET_AVOID[_n] = [_DRIVER]
 # rev J: front-side areas kept for one analog block. A net that does not belong to the block pays heavily to run
@@ -63,7 +65,8 @@ FRONT_ZONES = [((0.5, 27.4, 39.0, 45.1), ('/RAD_', '/ADC_', 'GND', '+15V')),    
                ((49.1, 34.8, 61.0, 43.3), _CONV), ((61.0, 36.6, 69.1, 43.3), _CONV),                 # converter (the strip above its capacitors stays open)
                ((42.5, 28.9, 61.3, 34.8), _CONV + ('+5V',)),                                         # the I2S pins: controller socket, external converter header, clock resistor
                ((36.1, 54.7, 54.8, 69.2), _SWN), ((29.0, 62.8, 36.1, 69.2), _SWN),                   # MOSFET, switched bus, sense resistor
-               ((1.4, 1.5, 27.2, 27.4), ('/RAD_', 'GND'))]                                           # under the radar module: its cover sits on the board
+               ((1.4, 1.5, 27.2, 27.4), ('/RAD_', 'GND')),                                           # under the radar module: its cover sits on the board
+               ((81.1, 53.1, 88.9, 59.2), ('/PD_', '/CC', '/VBUS', '/VIN_F', 'GND'))]                # rev N: under the PD controller: only its own nets (camera B's trigger ran beside its centre pad)                                           # under the radar module: its cover sits on the board
 EDGE_BAND, EDGE_COST = 2.0, 3.0                 # a track within 2 mm of the board edge costs four times as much: no runs along the edge
 FRONT_ONLY = ('/ADC_L', '/ADC_R', '/RAD_I', '/RAD_Q', '/RAD_IP', '/RAD_QP', '/RAD_IN', '/RAD_QN', '/MIC_AN', '/MIC_AMP', '/MIC_AG', '/MIC_OUT', '/MIC_AP')
 TURN, TIGHT = 3.0, 0.8                   # cost of a bend, and of each step taken close to other copper
@@ -174,7 +177,7 @@ class Router:
                 self.mark_rect(layers, x1, y1, x2, y2, net)
                 if att == pcbnew.PAD_ATTRIB_PTH:
                     self.mark_novia(x1, y1, x2, y2, 0.32)
-                    if fp.GetReference()[0] == 'J' and fp.GetReference() not in HEADER_SKIP and net > 0:
+                    if fp.GetReference()[0] in 'JA' and fp.GetReference() not in HEADER_SKIP and net > 0:      # 'A': the radar module, also soldered by hand
                         g = HEADER_BACK_GAP
                         self.mark_rect([B], x1 - g, y1 - g, x2 + g, y2 + g, net)
                 else:           # no via in or against a pad: the ring stays clear of it, so the hole cannot draw solder
@@ -185,6 +188,16 @@ class Router:
                                                                box=(x1, y1, x2, y2), c=(cx, cy)))
         x1, y1, x2, y2 = J1_BODY
         self.mark_rect([F], x1, y1, x2, y2, self.nid('GND'))
+        # rev N: wall off every gap of the inner socket row on the front, except the gaps that carry a hand-drawn crossing
+        row = sorted((TO(p.GetPosition().x) - OX, TO(p.GetPosition().y) - OY) for p in b.FindFootprintByReference(SOCKET_WALL).Pads())
+        crossed = [TO(t.GetStart().x) - OX for t in b.GetTracks() if t.IsLocked() and t.Type() != pcbnew.PCB_VIA_T
+                   and abs(t.GetStart().x - t.GetEnd().x) < 1000
+                   and min(t.GetStart().y, t.GetEnd().y) < MM(OY + row[0][1]) < max(t.GetStart().y, t.GetEnd().y)]
+        for (xa, ya), (xb, yb) in zip(row, row[1:]):
+            xc = (xa + xb) / 2
+            if not any(abs(xc - x) < 0.3 for x in crossed):
+                self.mark_rect([F], xc - 0.05, ya - 0.5, xc + 0.05, ya + 0.5, -1)
+        self.mark_rect([F, B], row[-1][0] + 0.8, row[-1][1] - 0.5, W, row[-1][1] + 0.5, -1)      # and nothing passes between the last pin and the board edge
         self.manual = {}                     # net -> list of cell sets, one per track or via on the board
         self.viacells = set()
         self.rcell = {}                      # cell -> net id, for copper this router added

@@ -21,10 +21,11 @@ FlopShot timing and strobe board, rev N: notes for assembly
 4. U10 (C42459160, CH224A, ESSOP-10). The centre pad is the only ground connection of the
    part. It must solder.
 
-5. Top side only. No surface-mount position is empty: fit all 159 parts in the parts file.
+5. Top side only. No surface-mount position is empty: fit all 169 parts in the parts file.
 
-6. Twenty parts are between the two rows of holes for J2 and J3: U2, U3, U4, U5, R30, R31,
-   R32, R33, R35, R104, C30, C31, C32, C33, C34, C35, C40, C41, C42, C104. This is intended.
+6. Twenty-two parts are between the two rows of holes for J2 and J3: U2, U3, U4, U5, R30, R31,
+   R32, R33, R35, R37, R38, R104, C30, C31, C32, C33, C34, C35, C40, C41, C42, C104. This is
+   intended.
 
 7. Not fitted by JLCPCB (through-hole, fitted later by the customer): A1, J2, J3, J6, J9,
    J10, J12, J13.

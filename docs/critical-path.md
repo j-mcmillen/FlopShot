@@ -59,7 +59,7 @@ A shot from the second trigger has no speed of the club.
 ## 4. Present condition
 
 - The design of the timing and strobe board is at revision N. No board exists.
-- Ten independent reviewers examined revision M. Revision N includes the corrections that do not need new tracks.
+- Ten independent reviewers examined revision M. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
 - Revision N has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
 - The controller of revision N is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
@@ -130,7 +130,8 @@ If a failure keeps the emitters on, the radiation can be dangerous to the eyes a
 
 ### Complete when
 
-- With the USB-C power supply disconnected, the bank voltage less than 1 V and the SAFE shunt in the normal position, the signals on TP7, TP8 and TP11 obey all the rules for the strobe. In this condition the strobe cannot flash. With the SAFE shunt installed, TP11 stays at 0 V and you cannot measure ARM.
+- With the USB-C power supply disconnected, the bank voltage less than 1 V and the SAFE shunt in the normal position, the signals on TP7, TP10 and TP11 obey all the rules for the strobe. In this condition the strobe cannot flash.
+- With the SAFE shunt installed, the signals on TP7 and TP27 obey the same rules. TP27 shows ARM at the controller pin. TP11 stays at 0 V in this condition.
 - The firmware does not set ARM to high when the bank voltage is not in its limits.
 - The firmware reports a bank voltage that stays low while ARM is high.
 - With the SAFE shunt in the normal position, a manual trigger gives the set number of flashes.

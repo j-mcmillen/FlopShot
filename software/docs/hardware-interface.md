@@ -73,6 +73,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Set the flash command to low before each change of ARM to high. This is the same rule as the first rule. Two reviewers found that an incorrect sequence gives one flash (design review of revision M).
 - Measure the bank voltage before you set ARM to high. Set ARM to high only if the bank voltage is between 13.0 V and 15.8 V (design review of revision M). Above 15.8 V the flash current can be more than the maximum of the emitters.
 - Do not give flashes continuously. Give only the flashes that one shot needs. Flashes without a stop at the maximum rate give almost the same radiation as a switch that stays on.
+- Revision N has a red lamp ("IR ON") that comes on while the emitters have current. The firmware cannot read this lamp. Use the bank voltage.
 - Monitor the bank voltage while ARM is high and no flash is in progress. If the bank voltage is less than 12 V for more than 1 second, a failure possibly keeps the emitters on. Set ARM to low. Tell the user to disconnect the USB-C power supply and to keep away from the emitters (design review of revision M).
 - The firmware cannot stop the emitters if the switch has a short circuit. Only the removal of the USB-C power supply stops them.
 
@@ -87,7 +88,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - The comparator has no hysteresis. The signal can change many times for one impact.
 - Use the first change to low. Then ignore the pin until the shot is complete.
 - Ignore the pin during each flash and for a short time after it. Ignore it for some seconds after power-on. A flash can cause a false trigger: the microphone can sense the light, and the flash current moves the ground voltage (design review of revision M). Measure this on the first board.
-- GPIO18 must always be an input. Do not configure it as an output.
+- GPIO18 must always be an input. Do not configure it as an output. Revision N has a 470 ohm resistor (R41) between the comparator and this pin as a protection.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - Subtract this delay when you calculate the time of the impact.
 
@@ -139,7 +140,7 @@ These values come from the design review of revision F.
 
 These rules come from the design review of revision M:
 
-- GPIO4 must always be an input. The data output of the converter connects directly to this pin.
+- GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N).
 - Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board.
 - Ignore the radar data for some seconds after power-on.
 - Keep the radio of the controller off (Wi-Fi and Bluetooth) while the radar operates. The antenna of the controller is approximately 10 mm from the radar module. Use the USB connection for the data.

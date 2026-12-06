@@ -13,9 +13,12 @@ An STE checker tool did not examine the text.
 ## 2. Status
 
 - Revision N is a design. No board of this revision exists at this time.
-- Revision N has the same board dimensions, the same part positions and the same tracks as revision M.
-- Revision N has two different part values: R102 is 470 ohm and D2 is an SMAJ20A. Its placement file is corrected. The front shows the safe position of the SAFE header. The solder mask covers TP17.
-- Ten independent reviewers examined revision M on 6 December 2026. Revision N includes the corrections that do not need new tracks.
+- Revision N has the same board dimensions, mounting holes, connector positions and emitter positions as revision M. The other parts were placed again and the tracks are new.
+- Revision N has two different part values: R102 is 470 ohm and D2 is an SMAJ20A. Its placement file is corrected. The front shows the safe position of the SAFE header.
+- Revision N has ten more parts: a lamp that shows that the emitters are on (D8, R39), resistors that isolate two test points (R37, R38), series resistors at two controller pins (R40, R41), capacitors at the radar module (C106, C107, C108) and one ground link for the radar amplifier (R42).
+- Revision N has no test point TP17. It has a new test point TP27.
+- Ten independent reviewers examined revision M on 6 December 2026. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
+- No person examined the new tracks of revision N in KiCad 10 at this time.
 - Revision M has the same circuit and the same parts as revision L. The board is smaller, and the positions of the parts are different.
 - Revision M is 1 mm narrower and 4 mm shorter than revision L. The mounting holes moved. A bracket for revision L is not applicable to revision M.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
@@ -59,7 +62,7 @@ An STE checker tool did not examine the text.
 | --- | --- |
 | Power input | USB-C receptacle (J1), USB Power Delivery |
 | Voltage that the board requests | 15 V (set by R7, 56 kilohm) |
-| Voltage of the +15V supply | Approximately 14.5 V (calculated). Possible range: 13.8 V to 15.4 V. Measure at the lower pad of D2. TP17 is below the solder mask. |
+| Voltage of the +15V supply | Approximately 14.5 V (calculated). Possible range: 13.8 V to 15.4 V. Measure at the lower pad of D2. Revision N has no test point for this supply. |
 | Protection diode D2 | SMAJ20A. It does not conduct at 20 V. |
 | Current from the 15 V supply | Less than 1 A (calculated) |
 | Parts on the 15 V supply | Strobe, gate driver, radar section |
@@ -194,7 +197,9 @@ The voltage at GPIO10 is 0.130 times the voltage of the bank.
 - A capacitor connects the logic to the gate driver. If the logic output stays high, the strobe goes off after approximately 0.2 milliseconds (calculated).
 - The resistors R2 and R3 (68 ohm each) keep the continuous current to approximately 0.3 A if the switch stays on. This current is not safe for the eyes at a distance of less than 77 mm.
 - The supply of the gate driver stays at 12 V if the power supply gives 20 V.
-- D5 ("ARMED") comes on when ARM is high. No lamp shows that the emitters are on.
+- D5 ("ARMED") comes on when ARM is high.
+- D8 ("IR ON") comes on while the switch node is low. A continuous light shows that the emitters are on continuously. One flash is too short to see.
+- The test points TP8 and TP9 connect to the flash limiter through 10 kilohm. A probe at these test points cannot change the flash limiter.
 
 ## 5. Safety limits
 

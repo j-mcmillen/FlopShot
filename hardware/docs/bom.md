@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision N (6 December 2026). Revision N has two parts that are different from revision M: R102 and D2.
+Applies to: timing and strobe board, revision N (6 December 2026). Revision N has two parts with a different value from revision M (R102 and D2) and ten more parts: D8, R37 to R42 and C106 to C108. All the new parts use part numbers that revision M also uses.
 
 ## 1. About this document
 
@@ -26,12 +26,12 @@ The paths start at the folder `hardware/`.
 
 | Group | Lines | Parts |
 | --- | --- | --- |
-| Parts that the assembler installs (surface-mount, front side) | 65 | 159 |
+| Parts that the assembler installs (surface-mount, front side) | 75 | 169 |
 | Parts that you install by hand (through-hole connectors and the radar module) | 8 | 8 |
 | Positions that stay empty (options) | 0 | 0 |
-| Total | 73 | 167 |
+| Total | 83 | 177 |
 
-The file `jlcpcb-bom.csv` has one line for each JLCPCB part number: 55 lines for the 159 parts. Some lines of this document use the same part number.
+The file `jlcpcb-bom.csv` has one line for each JLCPCB part number: 55 lines for the 169 parts. Some lines of this document use the same part number.
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
@@ -72,11 +72,14 @@ These parts set the output and the safety limits of the strobe.
 | C22 | 1 | 1nF 50V | C_0603_1608Metric | CL10B102KB8NNNC | C1588 | Assembler |
 | C30 C34 | 2 | 10nF C0G | C_0603_1608Metric | 0603N103J500CT | C2894187 | Assembler |
 | C31 C32 C33 C35 C41 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105 | 18 | 100nF | C_0603_1608Metric | CC0603KRX7R9BB104 | C14663 | Assembler |
-| C40 C42 C83 C87 C91 C94 C96 C98 C101 | 9 | 10uF 25V | C_0805_2012Metric | CL21A106KAYNNNE | C15850 | Assembler |
+| C40 C42 C91 C94 C96 C98 C101 | 7 | 10uF 25V | C_0805_2012Metric | CL21A106KAYNNNE | C15850 | Assembler |
 | C70 C80 C82 C86 | 4 | 100pF | C_0603_1608Metric | CL10C101JB8NNNC | C14858 | Assembler |
 | C76 | 1 | 10nF C0G | C_0603_1608Metric | 0603N103J500CT | C2894187 | Assembler |
+| C83 C87 | 2 | 10uF 25V | C_0805_2012Metric | CL21A106KAYNNNE | C15850 | Assembler |
 | C99 | 1 | 10uF 50V | C_1206_3216Metric | CL31A106KBHNNNE | C13585 | Assembler |
 | C103 | 1 | 22nF | C_0603_1608Metric | CL10B223KB8NNNC | C21122 | Assembler |
+| C106 C107 | 2 | 100pF | C_0603_1608Metric | CL10C101JB8NNNC | C14858 | Assembler |
+| C108 | 1 | 100pF | C_0603_1608Metric | CL10C101JB8NNNC | C14858 | Assembler |
 | D1 | 1 | SS34 | D_SMA | SS34 | C8678 | Assembler |
 | D2 | 1 | SMAJ20A | D_SMA | SMAJ20A | C115250 | Assembler |
 | D3 | 1 | Yellow | LED_0603_1608Metric | NCD0603Y2 | C89811 | Assembler |
@@ -84,6 +87,7 @@ These parts set the output and the safety limits of the strobe.
 | D5 | 1 | Red | LED_0603_1608Metric | KT-0603R | C2286 | Assembler |
 | D6 | 1 | BZT52C11 | D_SOD-123 | BZT52C11 | C19077409 | Assembler |
 | D7 | 1 | BZT52C12 | D_SOD-123 | BZT52C12 | C19077410 | Assembler |
+| D8 | 1 | Red | LED_0603_1608Metric | KT-0603R | C2286 | Assembler |
 | D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21 | 12 | JNJ3838 850nm | LED_JNJ_3838_3P | JNJ-3838JID0113B90/42mil/845-860nm | C19185848 | Assembler |
 | F1 | 1 | 0.5A hold | Fuse_1812_4532Metric | BSMD1812-050-30V | C883141 | Assembler |
 | J1 | 1 | USB-C PD in | USB_C_Receptacle_GCT_USB4110 | USB4110-GF-A | C5143397 | Assembler |
@@ -112,6 +116,12 @@ These parts set the output and the safety limits of the strobe.
 | R24 | 1 | 10R | R_0805_2012Metric | 0805W8F100JT5E | C17415 | Assembler |
 | R30 R91 R95 R100 | 4 | 100R | R_0603_1608Metric | 0603WAF1000T5E | C22775 | Assembler |
 | R35 | 1 | 30k | R_0603_1608Metric | 0603WAF3002T5E | C22984 | Assembler |
+| R37 | 1 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
+| R38 | 1 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
+| R39 | 1 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
+| R40 | 1 | 100R | R_0603_1608Metric | 0603WAF1000T5E | C22775 | Assembler |
+| R41 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
+| R42 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | R51 R52 | 2 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | R54 R56 | 2 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
 | R71 R72 R79 R82 R83 R89 R93 R96 R97 R103 | 10 | 100k | R_0603_1608Metric | 0603WAF1003T5E | C25803 | Assembler |

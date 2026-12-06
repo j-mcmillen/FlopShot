@@ -16,7 +16,7 @@ REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
 PAD_GAP = 0.2                                # silkscreen to solder mask opening
 CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'MIC SRC', 'MK1': 'MIC', 'D3': '15V OK',
-              'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
+              'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED', 'D8': 'IR ON'}
 # headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
 BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
              'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below-side'),
@@ -30,14 +30,14 @@ PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 
         'J3': ['GND', 'TX', 'RX', 'IO1', 'IO2', 'IO42', 'IO41', 'IO40', 'IO39', 'IO38', 'IO37', 'IO36', 'IO35', 'IO0', 'IO45', 'IO48',
                'IO47', 'IO21', 'IO20', 'IO19', 'GND', 'GND']}
 NAME_FIRST = {'J12': (79.4, 33.6)}            # the DEBUG name: left of pin 1, above the logo
-NAME_SPOTS = {'J1': [(92.8, 49.25, 0), (92.8, 49.1, 0)], 'J12': [(88.6, 35.5, 0), (86.0, 35.5, 0)], 'D5': [(69.0, 44.5, 0), (69.0, 48.3, 0)]}
+NAME_SPOTS = {'J1': [(92.8, 49.25, 0), (92.8, 49.1, 0)], 'J12': [(88.6, 35.5, 0), (86.0, 35.5, 0)], 'D5': [(91.1, 39.1, 90), (91.0, 39.1, 90), (91.2, 39.1, 90)]}
 MODULE = (42.7, 1.2, 99.1, 29.2)             # outline of the controller board on its sockets; its antenna end reaches 5.8 mm further left
 LOGO_F = (72.4, 41.5, 16.0)                  # front artwork: left, bottom, width (rev L: between the microphone and camera A; the old place went with the 7 mm)
 LOGO_B = (20.0, 93.0, 54.0)                  # back artwork, board coordinates
 # rows of like parts: label them all the same way, even if a letter then lands on a via
 MIRRORED = ('J4', 'J5')                      # camera connectors: left one first
-TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11'], ['TP4', 'TP3'])
-COVERED = ('TP17',)                          # rev N: the +15 V pad beside ARM is under solder mask and has no label (measure 15 V at D2 or C1)
+TP_ROWS = (['TP7', 'TP10', 'TP8', 'TP9', 'TP11', 'TP27'],)     # rev N: in the order of their crossings of the socket row
+COVERED = ()                                # rev N: TP17 (+15 V beside ARM) is removed from the design; measure 15 V at D2 or C1
 TOOLING_MASK = 0.148                         # rev N: JLCPCB asks for this solder mask expansion round a 1.152 mm tooling hole.
                                              # KiCad ignores a mask margin on a pad that is on no copper layer, so the pad itself is made larger.
 ROWS = ['D%d' % i for i in range(10, 22)] + ['R1%d' % i for i in range(6)] + ['C5', 'C6', 'C7', 'C8']
@@ -205,6 +205,13 @@ def main(src, dst):
                 x = (x1 + x2) / 2
                 name = names[int(pad.GetNumber()) - 1]
                 inner = (y1 + y2) / 2 > 15           # the inner row: its names go above the pads, the outer row's below
+                if side == 'F' and inner:          # rev N: two resistors stand between the pin names here: a name moves a little sideways if it would print on a pad
+                    w, h = measure(name, *TITLE)
+                    for dx in (0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45):
+                        q = (x + dx - h / 2 - 0.12, y1 - 1.0 - w - 0.1, x + dx + h / 2 + 0.12, y1 - 1.0)
+                        if not any(o[0] < q[2] and q[0] < o[2] and o[1] < q[3] and q[1] < o[3] for oref, o in obst['F'] if oref.endswith(':pad')):
+                            x += dx
+                            break
                 r = add_text(name, side, x, (y1 - 1.0) if inner else (y2 + 1.0), rot=90, anchor='b' if inner else 't')
                 if side == 'B' and inner and netname(pad) not in ('NC', 'GND', '+3V3', '+5V'):
                     add_text(netname(pad), side, x, r[1] - 0.7, rot=90, font=(0.9, 0.15), anchor='b')

@@ -18,7 +18,7 @@ t = parse(open(sys.argv[1]).read())
 groups = {}
 for c in find(find(t, 'components')[0], 'comp'):
     ref = str(find(c, 'ref')[0][1])
-    if ref.startswith(('TP', 'TH', 'H')):
+    if ref.startswith(('TP', 'TH', 'H', 'NT')):
         continue
     props = {str(find(p, 'name')[0][1]): (str(find(p, 'value')[0][1]) if find(p, 'value') else '') for p in find(c, 'property')}
     fp = str(find(c, 'footprint')[0][1]).split(':')[-1]
