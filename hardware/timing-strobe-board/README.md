@@ -72,7 +72,12 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 
 - KiCad's Electrical Rules Checker was run in KiCad 10 on rev A, before the emitter footprint was assigned. It gave seven library warnings and no electrical errors. The warnings say that symbols differ from, or are missing in, the KiCad 10 libraries, because the symbols embedded here come from the KiCad 7 library. Do not update U2, U3 or U5 from the library without checking that the pins stay on their wires.
 - Nothing has been simulated or built. Component values are calculated, not measured.
-- The Electrical Rules Checker has not been run on rev F, rev G, rev H, rev J or rev K in KiCad itself. The script check (`verify.py`) passes: 230 parts, no single-pin nets, no errors.
+- The Electrical Rules Checker and the Design Rules Checker were run on rev K in KiCad 10.0.8 on 6 December 2026, on the owner's computer.
+  - **Design rules (board):** no issues.
+  - **Electrical rules (schematic):** one error and 24 warnings.
+  - **The error:** the supply pin of the gate driver (U1 pin 1, DRV_VDD) was reported as not driven. The net is fed through R101 and clamped by D7, which the checker does not count as a supply. A power flag on DRV_VDD was added to the schematic the same day. It changes no connection: the netlist is identical and the board is unchanged. The check has not been run again with the flag in place.
+  - **The warnings:** 23 say that a symbol in the schematic differs from the copy in KiCad 10's own library (the emitters and the two lamps, the two LM393 comparators, the USB-C receptacle, the trimmer and one logic gate), and one says that the MOSFET symbol `Q_NMOS_GDS` no longer exists under that name. The schematic carries its own copies of these symbols, taken from KiCad 7's libraries. They do not change the netlist. Do not use "Update Symbols from Library" to clear them without checking pin numbers afterwards, above all for the MOSFET.
+- The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev K: 230 parts, no single-pin nets, no errors.
 
 ## The board (rev K)
 

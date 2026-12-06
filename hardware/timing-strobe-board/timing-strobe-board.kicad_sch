@@ -13664,6 +13664,17 @@
     )
     (uuid b64eb606-8f9e-5522-a93a-667000ec8456)
   )
+  (wire
+    (pts
+      (xy 627.38 311.15)
+      (xy 622.3 311.15)
+    )
+    (stroke
+      (width 0)
+      (type default)
+    )
+    (uuid be047521-31db-5580-ac59-5c8ee9158d67)
+  )
   (rectangle
     (start 20.32 22.86)
     (end 154.94 142.24)
@@ -47000,6 +47011,61 @@
       (project "timing-strobe-board"
         (path "/217c306c-a95c-5497-a552-77440e81a818"
           (reference "TH3")
+          (unit 1)
+        )
+      )
+    )
+  )
+  (symbol
+    (lib_id "power:PWR_FLAG")
+    (at 622.3 311.15 0)
+    (unit 1)
+    (in_bom no)
+    (on_board yes)
+    (dnp no)
+    (uuid d03bb68a-1dc7-5090-b710-2e0e6a339d63)
+    (property "Reference" "#FLG200"
+      (at 622.3 309.245 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Value" "PWR_FLAG"
+      (at 622.3 304.8 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+      )
+    )
+    (property "Footprint" ""
+      (at 622.3 311.15 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "Datasheet" "~"
+      (at 622.3 311.15 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (pin "1"
+      (uuid 29f42275-8948-50dd-a4bb-c4a7aabe9d92)
+    )
+    (instances
+      (project "timing-strobe-board"
+        (path "/217c306c-a95c-5497-a552-77440e81a818"
+          (reference "#FLG200")
           (unit 1)
         )
       )
