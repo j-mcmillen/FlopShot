@@ -9,7 +9,7 @@ from shapely.ops import unary_union
 from shapely.strtree import STRtree
 import brand
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 110.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 103.0
 MM, TO = pcbnew.FromMM, pcbnew.ToMM
 REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm smallest; stroke at least 0.15 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
@@ -30,12 +30,12 @@ PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 
                'IO47', 'IO21', 'IO20', 'IO19', 'GND', 'GND']}
 NAME_SPOTS = {'J1': [(93.3, 53.25, 0), (93.3, 53.1, 0)], 'J12': [(96.0, 35.6, 0), (88.6, 35.5, 0)], 'D5': [(71.3, 48.0, 0), (71.0, 48.0, 0)]}
 MODULE = (42.7, 1.2, 99.1, 29.2)             # outline of the controller board on its sockets; its antenna end reaches 5.8 mm further left
-LOGO_F = (1.4, 94.2, 26.4)                   # front artwork: left, bottom, width
+LOGO_F = (14.8, 70.6, 19.0)                  # front artwork: left, bottom, width (rev L: between the microphone and camera A; the old place went with the 7 mm)
 LOGO_B = (19.0, 97.0, 62.0)                  # back artwork, board coordinates
 # rows of like parts: label them all the same way, even if a letter then lands on a via
 MIRRORED = ('J4', 'J5')                      # camera connectors: left one first
 TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11', 'TP17'], ['TP4', 'TP3'])
-ROWS = ['D%d' % i for i in range(10, 22)] + ['R1%d' % i for i in range(6)] + ['JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10', 'C5', 'C6', 'C7', 'C8']
+ROWS = ['D%d' % i for i in range(10, 22)] + ['R1%d' % i for i in range(6)] + ['C5', 'C6', 'C7', 'C8']
 
 
 def box(bb):
@@ -170,11 +170,12 @@ def main(src, dst):
         return None
 
     # ---- front artwork and fixed notes -------------------------------------------------------
-    add_art(brand.lockup(LOGO_F[2], 0.2), 'F', LOGO_F[0], LOGO_F[1])
-    add_text('TIMING + STROBE BOARD   ' + REV, 'F', LOGO_F[0] + LOGO_F[2] / 2, LOGO_F[1] + 2.0, font=TITLE)
-    add_art(brand.warning(2.9), 'F', 82.3, 93.3)         # caution beside the emitters, bottom right
+    if LOGO_F:
+        add_art(brand.lockup(LOGO_F[2], 0.2), 'F', LOGO_F[0], LOGO_F[1])
+        add_text('TIMING+STROBE  ' + REV, 'F', LOGO_F[0] + LOGO_F[2] / 2, LOGO_F[1] + 1.4, font=TITLE)     # short: the first string resistor is 33.4 mm from the left edge
+    add_art(brand.warning(2.9), 'F', 13.4, 89.3)         # caution beside the emitters, on their left
     for i, s in enumerate(('INVISIBLE IR', '850 nm', 'DO NOT STARE')):
-        add_text(s, 'F', 86.2, 90.0 + 1.75 * i, font=TITLE, anchor='l')
+        add_text(s, 'F', 17.2, 85.0 + 1.75 * i, font=TITLE, anchor='l')
     r = measure('IR STROBE', *NAME)
     for ty in (H - 2.6, H - 2.3, H - 2.0, H - 1.8, H - 1.6):
         if free('F', (50 - r[0] / 2, ty - r[1] / 2, 50 + r[0] / 2, ty + r[1] / 2), '', False):
@@ -356,11 +357,11 @@ def main(src, dst):
     add_text('USB-C PD', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 - 1.2, font=NAME)          # beside the receptacle, behind its parts
     add_text('15 V IN', 'B', jc[0] - 6.5, (jc[1] + jc[3]) / 2 + 1.2, font=NAME)
     if legend:
-        add_text('TEST POINTS', 'B', 91.5, 88.6, font=NAME)          # one column behind the charging resistors, where no pin comes through
+        add_text('TEST POINTS', 'B', 91.5, 85.6, font=NAME)          # one column behind the charging resistors, where no pin comes through
         rows = sorted(legend, key=lambda v: int(v.split()[0][2:]))
         half = (len(rows) + 1) // 2
         for i, s in enumerate(rows):
-            add_text(s, 'B', 98.5, 90.8 + 1.8 * i, anchor='r')
+            add_text(s, 'B', 98.5, 87.6 + 1.8 * i, anchor='r')
     for ref in ('J4', 'J5'):          # the camera sockets are surface mount: name them on the back too, behind the part
         side, c = court[ref]
         add_text(CONNECTORS[ref], 'B', (c[0] + c[2]) / 2, (c[1] + c[3]) / 2, rot=90, font=NAME)

@@ -12,7 +12,7 @@ import sys, math, heapq, time
 import numpy as np
 import pcbnew
 
-OX, OY, W, H = 100.0, 100.0, 100.0, 110.0
+OX, OY, W, H = 100.0, 100.0, 100.0, 103.0
 RES = 0.1
 NX, NY = int(round(W / RES)) + 1, int(round(H / RES)) + 1
 CLR = 0.2                      # copper to copper
@@ -28,10 +28,10 @@ PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE
 LAST = ['+15V', '+5V', '+3V3']
 FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
 NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
-LOOP = (12.0, 58.0, 88.0, 109.0)           # keep the back-side ground plane whole under the strobe loop
+LOOP = (12.0, 58.0, 88.0, 102.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus
 # and the two bank capacitors. No routed track may enter them.
-STROBE_ONLY = [(31.8, 73.0, 68.6, 101.4), (27.0, 101.4, 73.0, 109.5), (73.0, 97.3, 86.6, 109.5), (13.4, 97.3, 27.0, 109.5)]   # rev K floorplan (rev J block turned 180 degrees)
+STROBE_ONLY = [(31.8, 73.0, 68.6, 94.4), (27.0, 94.4, 73.0, 102.5), (73.0, 90.3, 86.6, 102.5), (13.4, 90.3, 27.0, 102.5)]   # rev K floorplan (rev J block turned 180 degrees)
 HOLE_KEEPOUT = 3.3                       # radius around M3 holes (screw head)
 VIA_SPACING = 0.62                       # minimum centre distance between two vias
 VIA_COST, GND_VIA_COST, B_COST, B_LOOP_COST = 30.0, 4.0, 1.6, 4.0      # four layers in rev G: the planes are inside, the back is a routing layer

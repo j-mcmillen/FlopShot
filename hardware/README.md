@@ -9,7 +9,7 @@ The board controls the cameras and the strobe and holds the trigger sensors and 
 ## Status
 
 The timing and strobe board is at revision L.
-Revision L has an ESP32-S3 controller board and twelve JNJ 3838 emitters. The board is 100 mm x 110 mm.
+Revision L has an ESP32-S3 controller board and twelve JNJ 3838 emitters. The board is 100 mm x 103 mm.
 In revision L, each camera has its own trigger pin on the controller. Revision L has no optical gate input.
 The controller board is along the top edge. The radar module is in the top left corner. The emitters are at the bottom centre.
 The two camera connectors are opposite each other. The three USB sockets are on the right edge.

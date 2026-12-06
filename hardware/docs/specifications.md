@@ -17,6 +17,7 @@ An STE checker tool did not examine the text.
 - Revision L has a different strobe input circuit from revision K: a pull-up resistor for each camera and no comparator.
 - Revision L has no optical gate input and no header for an external radar converter.
 - Revision L has no option that needs a change of a surface-mount part. No position for a surface-mount part stays empty.
+- Revision L is 7 mm shorter than revision K. The two mounting holes at the bottom moved with the bottom edge.
 - Revision K and revision L have an ESP32-S3 controller board. Revision J had an ESP32-C3 SuperMini.
 - Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
 - The data about the camera comes from the datasheet of the Innomaker U20CAM-9281M, revision 1.0.
@@ -30,7 +31,7 @@ An STE checker tool did not examine the text.
 
 | Parameter | Value |
 | --- | --- |
-| Dimensions | 100 mm x 110 mm (width x height) |
+| Dimensions | 100 mm x 103 mm (width x height). Revision K was 100 mm x 110 mm. |
 | Thickness | 1.6 mm |
 | Copper layers | 4 (front, ground plane, ground plane, back) |
 | Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.9 mm from the left edge and 5 mm from the top edge. One is 3.8 mm from the right edge and 41.9 mm from the top edge. |
@@ -81,7 +82,7 @@ In that condition D3 stays off.
 | Gate driver | UCC27511A, supply held at 12 V |
 | Current sensor | 10 milliohm resistor. TP4 shows 10 mV for each ampere. |
 
-Each string has a 0 ohm link (JP1 to JP4, JP9 and JP10). The links are permanent parts.
+Revision L has no links in the strings. Each string resistor connects directly to the switch.
 Use the flash time to set the brightness.
 
 ### 3.4 Camera interface

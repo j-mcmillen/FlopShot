@@ -26,10 +26,10 @@ The paths start at the folder `hardware/`.
 
 | Group | Lines | Parts |
 | --- | --- | --- |
-| Parts that the assembler installs (surface-mount, front side) | 71 | 165 |
+| Parts that the assembler installs (surface-mount, front side) | 65 | 159 |
 | Parts that you install by hand (through-hole connectors and the radar module) | 8 | 8 |
 | Positions that stay empty (options) | 0 | 0 |
-| Total | 79 | 173 |
+| Total | 73 | 167 |
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
@@ -91,12 +91,6 @@ These parts set the output and the safety limits of the strobe.
 | J10 | 1 | SAFE | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
 | J12 | 1 | Debug | PinHeader_1x06_P2.54mm_Vertical | - | C492405 | By hand |
 | J13 | 1 | Sync | JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical | B4B-PH-K-S(LF)(SN) | C131334 | By hand |
-| JP1 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP2 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP3 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP4 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP9 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP10 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | MK1 | 1 | ZTS6117 | ZillTek_ZTS6117_2.75x1.85mm | ZTS6117 | C481300 | Assembler |
 | Q1 | 1 | AOD4184A | TO-252-2 | AOD4184A | C99124 | Assembler |
 | R1 R36 R75 R77 R86 R90 R94 | 7 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |

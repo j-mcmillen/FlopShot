@@ -68,8 +68,9 @@ The discharge to less than 1 V takes approximately 30 seconds (calculated).
 ### Block C: emitter strings
 
 There are six strings.
-Each string has two emitters, one 3.0 ohm resistor and one 0 ohm link.
-The links are JP1, JP2, JP3, JP4, JP9 and JP10. The links are permanent parts. Use the flash time in the firmware to set the brightness.
+Each string has two emitters and one 3.0 ohm resistor.
+The resistor connects directly to the switched bus. Revision K had a 0 ohm link in each string; revision L has none.
+Use the flash time in the firmware to set the brightness.
 The emitter is the JNJ-3838JID0113B90/42mil. Its maximum pulse current is 3 A.
 The resistor sets the current to approximately 2.4 A (calculated). This is approximately 80 % of the maximum.
 The datasheet gives the voltage and the radiation of the emitter only to 1 A. The values at 2.4 A are estimates.
@@ -173,7 +174,6 @@ R103 and R104 divide the bank voltage for GPIO10.
 | J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
 | J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
 | J6 | MIC SRC | Pins 2-3 (marked INT): the microphone on the board. No shunt: an external module on pins 1, 2 and 4. |
-| JP1 to JP4, JP9, JP10 | - | 0 ohm links. Each link connects one string. Permanent parts. |
 | R51, R52 | - | 0 ohm links in the camera trigger outputs. Permanent parts. To decrease the trigger current, install a resistor in the trigger wire of the camera cable. |
 
 ## 6. Test points
@@ -199,7 +199,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 - The two inner layers are ground planes. Only via holes go through them.
 - The front has all the parts and the copper for the flash current.
 - The back has signal tracks and a ground fill.
-- The board is 100 mm wide and 110 mm high.
+- The board is 100 mm wide and 103 mm high.
 - The controller board is along the top edge. Its USB sockets are at the right edge.
 - The radar module is in the top left corner. Its amplifier and its regulator are below its pins. The radar converter is adjacent to the amplifier, below the I2S pins of the controller.
 - The emitters are at the bottom centre. The two bank capacitors are in the bottom corners.
@@ -208,8 +208,8 @@ R103 and R104 divide the bank voltage for GPIO10.
 - The camera connectors are on the left edge and the right edge. They are opposite each other, 79.5 mm from the top edge.
 - The power input is on the right edge, below the controller board.
 - The microphone circuit is on the left, below the radar circuits.
-- The headers RADAR and DEBUG are directly below the controller pins that they use. The connector SYNC is in the centre. The header SAFE is at the end of the row of test points.
-- The strobe circuit has the same layout as in revision J, turned 180 degrees.
+- The header DEBUG is directly below the controller pins that it uses. The connector SYNC is in the centre. The header SAFE is at the end of the row of test points.
+- The strobe circuit has the same layout as in revision J, turned 180 degrees, without the row of links.
 - On the front, the area of each analog circuit contains only the tracks of that circuit. Other tracks go across on the back.
 - Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
 - Vias are 0.6 mm in diameter with a 0.3 mm hole. The solder mask covers them.

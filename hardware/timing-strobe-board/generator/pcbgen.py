@@ -10,7 +10,7 @@ import pcbnew
 from sexp import parse
 
 OX, OY = 100.0, 100.0          # board origin on the KiCad page
-W, H = 100.0, 110.0            # board size
+W, H = 100.0, 103.0            # board size (rev L: 7 mm shorter, the row of string links is gone)
 MM = pcbnew.FromMM
 STD = '/usr/share/kicad/footprints'
 
@@ -76,13 +76,13 @@ def pinx(n):                                   # x of socket pin n (1 = antenna 
 G = {4: 4, 5: 5, 6: 6, 7: 7, 15: 8, 16: 9, 17: 10, 18: 11, 8: 12, 9: 15, 10: 16, 11: 17, 12: 18, 13: 19, 14: 20}   # GPIO -> inner row pin
 
 COLS = [35.0, 41.0, 47.0, 53.0, 59.0, 65.0]   # (rev J frame) one emitter string per column, 6 mm apart, centred on the board
-LINKS = ['JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10']   # the link of each string
 LED_K = 1.3                               # cathode pad centre to the emitter centre (JNJ 3838 land pattern)
-Y_BUS, Y_DA, Y_DB, Y_R, Y_LINK, Y_SW = 7.0, 12.5, 19.5, 27.0, 34.0, 38.5      # (rev J frame)
+DY = 7.0                                  # rev L: the row of string links (7 mm) is cut out of the rev J drawing; every part above it is written 'value - DY'
+Y_BUS, Y_DA, Y_DB, Y_R, Y_SW = 7.0, 12.5, 19.5, 27.0, 38.5 - DY      # (rev J frame)
 X_BUS0, X_BUS1 = 24.4, 75.6               # VBANK bus runs between the two bank capacitors
 X_CLAMP = 69.6                            # VBANK branch to the clamp diode, beside the last string
 X_COLL = 30.5                             # VBANK collector from the two charging resistors to the bus
-X_Q, Y_QPIN = 50.0, 49.64                 # MOSFET: centre line, and the line of its gate and source pins
+X_Q, Y_QPIN = 50.0, 49.64 - DY            # MOSFET: centre line, and the line of its gate and source pins
 X_RAD, Y_RAD = 73.2, 66.2                 # (rev J frame) corner of the radar module; its pin row is 1.27 mm inside this edge
 
 PITCH = {'r': 1.65, 'c': 1.55, 'c0805': 1.9, 'c1206': 2.95, 'r2512': 5.925, 'r1206': 2.925, 'sod123': 3.3, 'r0805': 1.825}
@@ -238,34 +238,33 @@ J['R2'] = [('@/VBANK', (26.9625, 15.5)), ('@+15V', (21.0375, 15.5))]
 J['R3'] = [('@/VBANK', (26.9625, 20.5)), ('@+15V', (21.0375, 20.5))]
 two('R4', 26.1375, 24.3, 'GND', '/VBANK', into=J)                     # bleed resistor, beside R3's VBANK pad
 two('R103', X_COLL, 23.6, '/VBANK', '/VBANK_SNS', 'r', vertical=True, into=J)   # top of the bank voltage divider
-J['D4'] = [('@/VBANK', (X_CLAMP, 28.0)), ('@/SW', (X_CLAMP, 32.0))]
+J['D4'] = [('@/VBANK', (X_CLAMP, 23.0)), ('@/SW', (X_CLAMP, 27.0))]        # rev L: beside the string resistors, under the switched bus
 for i, x in enumerate((COLS[0], COLS[1], COLS[4], COLS[5])):          # bus capacitors, at the outer strings
     J['C%d' % (5 + i)] = [('@/VBANK', (x, Y_BUS)), ('@GND', (x, Y_BUS - 2.96))]
 for k, x in enumerate(COLS):
     n = k + 1
     J['D%d' % (10 + 2 * k)] = [('1', (x, Y_DA + LED_K)), ('@/VBANK', (x, Y_DA))]
     J['D%d' % (11 + 2 * k)] = [('1', (x, Y_DB + LED_K)), ('@/STR%d_M' % n, (x, Y_DB))]
-    J['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/STR%d_R' % n, (x, Y_R + 2.9625))]
-    J[LINKS[k]] = [('@/STR%d_R' % n, (x, Y_LINK - 1.4625)), ('@/SW', (x, Y_LINK + 1.4625))]
+    J['R%d' % (10 + k)] = [('@/STR%d_K' % n, (x, Y_R - 2.9625)), ('@/SW', (x, Y_R + 2.9625))]      # rev L: no link, the resistor ends on the switched bus
 # MOSFET with its tab against the switched bus: gate and source pins on the far side
 J['Q1'] = [('@/GATE_Q', (X_Q - 2.28, Y_QPIN)), ('@/ISENSE', (X_Q + 2.28, Y_QPIN))]
-J['R23'] = [('@/ISENSE', (55.54, 48.0)), ('@GND', (61.465, 48.0))]            # sense resistor, beside the source pin
-two('R24', 56.6, 41.9, '/SW', '/SNUB', 'r0805', into=J)               # snubber, beside the tab
-two('C22', 60.0, 41.9, '/SNUB', 'GND', 'c', into=J)
+J['R23'] = [('@/ISENSE', (55.54, 48.0 - DY)), ('@GND', (61.465, 48.0 - DY))]            # sense resistor, beside the source pin
+two('R24', 56.6, 41.9 - DY, '/SW', '/SNUB', 'r0805', into=J)               # snubber, beside the tab
+two('C22', 60.0, 41.9 - DY, '/SNUB', 'GND', 'c', into=J)
 # driver beside the MOSFET, outputs facing it; decoupling at its supply pin; input parts on its far side
-J['U1'] = [('1', (42.24, 44.95)), ('4', (39.96, 43.05))]
-two('R21', 44.95, 42.9, 'Net-(U1-OUTL)', '/GATE_Q', into=J)
-two('R20', 44.95, 44.6, 'Net-(U1-OUTH)', '/GATE_Q', into=J)
-two('R22', 44.0, 48.4, 'GND', '/GATE_Q', into=J)
-two('C21', 41.1, 46.7, 'GND', '/DRV_VDD', 'c', into=J)
-two('C20', 37.2, 46.7, 'GND', '/DRV_VDD', 'c0805', into=J)
-two('C103', 37.4, 44.9, '/GATE_LOGIC', '/GATE_DRV', 'c', into=J)
-two('R34', 37.4, 43.2, 'GND', '/GATE_DRV', into=J)
-two('D7', 30.5, 38.2, 'GND', '/DRV_VDD', 'sod123', into=J)             # supply clamp and its dropper, clear of the 15 V input
-two('R101', 30.5, 40.7, '+15V', '/DRV_VDD', 'r1206', into=J)
+J['U1'] = [('1', (42.24, 44.95 - DY)), ('4', (39.96, 43.05 - DY))]
+two('R21', 44.95, 42.9 - DY, 'Net-(U1-OUTL)', '/GATE_Q', into=J)
+two('R20', 44.95, 44.6 - DY, 'Net-(U1-OUTH)', '/GATE_Q', into=J)
+two('R22', 44.0, 48.4 - DY, 'GND', '/GATE_Q', into=J)
+two('C21', 41.1, 46.7 - DY, 'GND', '/DRV_VDD', 'c', into=J)
+two('C20', 37.2, 46.7 - DY, 'GND', '/DRV_VDD', 'c0805', into=J)
+two('C103', 37.4, 44.9 - DY, '/GATE_LOGIC', '/GATE_DRV', 'c', into=J)
+two('R34', 37.4, 43.2 - DY, 'GND', '/GATE_DRV', into=J)
+two('D7', 30.5, 38.2 - DY, 'GND', '/DRV_VDD', 'sod123', into=J)             # supply clamp and its dropper, clear of the 15 V input
+two('R101', 30.5, 40.7 - DY, '+15V', '/DRV_VDD', 'r1206', into=J)
 take(J, S)
-for ref, (x, y) in {'TP1': (X_COLL, 10.8), 'TP2': (44.6, 40.8), 'TP3': (56.0, 44.3), 'TP4': (59.6, 44.3), 'TP24': (63.6, 43.4),
-                    'TH1': (10.5, 10.5), 'TH2': (90.5, 9.6), 'H3': (96.0, 4.0), 'H4': (4.0, 4.0), 'TP23': (88.0, 45.2)}.items():
+for ref, (x, y) in {'TP1': (X_COLL, 10.8), 'TP2': (44.6, 40.8 - DY), 'TP3': (56.0, 44.3 - DY), 'TP4': (59.6, 44.3 - DY), 'TP24': (63.6, 43.4 - DY),
+                    'TH1': (10.5, 3.0), 'TH2': (90.5, 3.0), 'H3': (96.0, 4.0), 'H4': (4.0, 4.0), 'TP23': (88.0, 45.2 - DY)}.items():
     PLACE[ref] = S(x, y) + (0,)        # VBANK, GATE_Q, SW, ISENSE, ground posts, tooling holes, bottom mounting holes
 
 # ---------------------------------------------------------------- cameras: mirrored about the centre line, same height
@@ -473,15 +472,14 @@ class Builder:
         self.jtrack('/VBANK', [self.jpad('R3', '@/VBANK')[0], self.jpad('R4', '@/VBANK')[0]], 0.5)
         for k, x in enumerate(COLS):
             n = k + 1
-            da, db, r, jp = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k), LINKS[k]
+            da, db, r = 'D%d' % (10 + 2 * k), 'D%d' % (11 + 2 * k), 'R%d' % (10 + k)
             ka, ca, oa = self.led_copper(da, '/VBANK')
             self.jtrack('/VBANK', [(x, Y_BUS), oa], 2.0)
             kb, cb, ob = self.led_copper(db, '/STR%d_M' % n)
             self.fan('/STR%d_M' % n, ka, ob)
             self.fan('/STR%d_K' % n, kb, self.jpad(r, '@/STR%d_K' % n)[0])
-            self.jtrack('/STR%d_R' % n, [self.jpad(r, '@/STR%d_R' % n)[0], self.jpad(jp, '@/STR%d_R' % n)[0]], 1.5)
-            self.jtrack('/SW', [self.jpad(jp, '@/SW')[0], (x, Y_SW)], 1.5)
-        # SW: one bus under the links; the clamp diode drops onto its right end; the MOSFET tab hangs under its middle
+            self.jtrack('/SW', [self.jpad(r, '@/SW')[0], (x, Y_SW)], 1.5)
+        # SW: one bus at the ends of the string resistors; the clamp diode drops onto its right end; the MOSFET tab hangs under its middle
         self.jtrack('/SW', [(COLS[0], Y_SW), (X_CLAMP, Y_SW)], 2.5)
         self.jtrack('/SW', [self.jpad('D4', '@/SW')[0], (X_CLAMP, Y_SW)], 1.5)
         tab = self.jpad('Q1', '@/SW')
@@ -491,7 +489,7 @@ class Builder:
         # ISENSE: MOSFET source straight across to the sense resistor
         sx, sy = self.jpad('Q1', '@/ISENSE')[0]
         rx, ry = self.jpad('R23', '@/ISENSE')[0]
-        self.jtrack('/ISENSE', [(sx, 49.1), (rx, 49.1)], 1.0)
+        self.jtrack('/ISENSE', [(sx, 49.1 - DY), (rx, 49.1 - DY)], 1.0)
         # ground returns straight into the planes: sense resistor, bank capacitors, bus capacitors
         gx, gy = self.jpad('R23', '@GND')[0]
         self.gnd_vias(None, [((gx, gy + dy), (gx + 1.85, gy + dy)) for dy in (-1.1, 0.0, 1.1)])

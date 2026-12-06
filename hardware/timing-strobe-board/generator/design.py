@@ -177,8 +177,7 @@ s.text('R4 bleeds the bank to near zero about 30 s after power-off.', ox, oy + 1
 
 # ------------------------------------------------------------------ C: emitter strings
 ox, oy = X2, Y1
-title('C. Emitter strings', ox, oy, W2, H, '6 strings of 2 x JNJ 3838 emitter. Remove a link to switch a string off. 3R gives about 2.4 A per string.')
-STRING_LINKS = ('JP1', 'JP2', 'JP3', 'JP4', 'JP9', 'JP10')  # JP5 to JP8 are used elsewhere
+title('C. Emitter strings', ox, oy, W2, H, '6 strings of 2 x JNJ 3838 emitter. 3R gives about 2.4 A per string. Set the brightness with the flash length.')
 for k in range(6):
     y = oy + 17.78 + k * 15.24
     x0 = ox + 33.02
@@ -188,13 +187,10 @@ for k in range(6):
     db = s.place('Device:LED', 'D%d' % (11 + 2 * k), 'JNJ3838 850nm', x0 + 22.86, y, rot=180, **led)
     rs = s.place('Device:R', 'R%d' % (10 + k), '3R 2W', x0 + 48.26, y, rot=90, footprint=FP['r2512'],
                  fields={'MPN': 'MFCR2512F3R00Q9R', 'Notes': 'Sets the flash current: about 2.4 A. Metal alloy, not wirewound.'}, ref_at=(0, -3.0), val_at=(0, 3.6))
-    jp = s.place('Jumper:Jumper_2_Bridged', STRING_LINKS[k], '0R', x0 + 76.2, y, footprint=FP['link'],
-                 fields={'Notes': 'String %d link: 0 ohm 1206. Fixed. Set the brightness with the flash length.' % (1 + k)})
     conn(da.pin(2), 'VBANK', 5.08)
     link(da.pin(1), db.pin(2), 'STR%d_M' % (k + 1))
     link(db.pin(1), rs.pin(1), 'STR%d_K' % (k + 1))
-    link(rs.pin(2), jp.pin(1), 'STR%d_R' % (k + 1))
-    conn(jp.pin(2), 'SW', 5.08)
+    conn(rs.pin(2), 'SW', 5.08)
 
 # ------------------------------------------------------------------ D: switch and gate driver
 ox, oy = X2, Y2

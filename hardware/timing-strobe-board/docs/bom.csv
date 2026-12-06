@@ -33,12 +33,6 @@ J9,1,Mic gain,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,"Gain select, one 2.54
 J10,1,SAFE,PinHeader_1x03_P2.54mm_Vertical,,C49257,yes,
 J12,1,Debug,PinHeader_1x06_P2.54mm_Vertical,,C492405,yes,
 J13,1,Sync,JST_PH_B4B-PH-K_1x04_P2.00mm_Vertical,B4B-PH-K-S(LF)(SN),C131334,yes,"JST PH, top entry, through-hole. Same cable family as the camera connectors."
-JP1,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 1 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
-JP2,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 2 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
-JP3,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 3 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
-JP4,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 4 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
-JP9,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 5 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
-JP10,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,String 6 link: 0 ohm 1206. Fixed. Set the brightness with the flash length.
 MK1,1,ZTS6117,ZillTek_ZTS6117_2.75x1.85mm,ZTS6117,C481300,yes,"ZillTek analog MEMS microphone, top port, -42 dBV/Pa, overload point 130 dB SPL. Supply 1.5 to 3.6 V. JLCPCB C481300."
 Q1,1,AOD4184A,TO-252-2,AOD4184A,C99124,yes,
 R1 R36 R75 R77 R86 R90 R94,7,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,
