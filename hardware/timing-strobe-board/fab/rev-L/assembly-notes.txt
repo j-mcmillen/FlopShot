@@ -14,7 +14,8 @@ FlopShot timing and strobe board, rev L: notes for the assembler
 3. Top side only. Through-hole connectors and the radar module (A1) are not in the
    assembly files; see fit-by-hand.csv.
 
-4. Do not fit: the parts marked "no" in docs/bom.csv (they are left out of jlcpcb-bom.csv).
+4. Rev L leaves no surface-mount position empty: fit every part in jlcpcb-bom.csv. The only part marked "no"
+   in docs/bom.csv is the radar module A1, which is fitted by hand.
 
 5. Rev L: the emitter block is turned 180 degrees from rev J (as in rev K). Do not use rev J placement notes.
    Rev L has fewer parts than rev K. Do not use the rev K parts list or placement file.

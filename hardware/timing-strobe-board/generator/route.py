@@ -26,7 +26,7 @@ EDGE = 0.4                     # copper to board edge
 PWR_NETS = {'+15V', '+5V', '/VBUS', '/VIN_F', '/VBANK', '/SW', '/ISENSE', '/GATE_Q', '/SNUB',
             'Net-(U1-OUTH)', 'Net-(U1-OUTL)', '/RAD_5V', '/RAD_VIN'}
 LAST = ['+15V', '+5V', '+3V3']
-FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/STB_A', '/FSIN_A_CMD', '/STB_B', '/FSIN_B_CMD']   # these get the direct paths, before the board fills up
+FIRST = ['/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC', '/ARM', '/FLASH_CMD', '/I2S_MCLK', '/MIC_TRIG_N', '/FSIN_A_CMD', '/STB_A', '/FSIN_B_CMD', '/STB_B']   # these get the direct paths, before the board fills up
 NO_RIP = ('/RAD_I', '/RAD_Q', '/ADC_L', '/ADC_R', '/GATE_LOGIC')      # rev K: the radar input tracks and the gate signal are never taken up to let another net through
 LOOP = (12.0, 58.0, 88.0, 109.0)           # keep the back-side ground plane whole under the strobe loop
 # Front-side areas reserved for the hand-drawn strobe copper: the emitter strings, the VBANK bus

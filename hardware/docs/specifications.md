@@ -15,7 +15,8 @@ An STE checker tool did not examine the text.
 - Revision L is a design. No board of this revision exists at this time.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
 - Revision L has a different strobe input circuit from revision K: a pull-up resistor for each camera and no comparator.
-- Revision L has no optical gate input.
+- Revision L has no optical gate input and no header for an external radar converter.
+- Revision L has no option that needs a change of a surface-mount part. No position for a surface-mount part stays empty.
 - Revision K and revision L have an ESP32-S3 controller board. Revision J had an ESP32-C3 SuperMini.
 - Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
 - The data about the camera comes from the datasheet of the Innomaker U20CAM-9281M, revision 1.0.
@@ -80,8 +81,8 @@ In that condition D3 stays off.
 | Gate driver | UCC27511A, supply held at 12 V |
 | Current sensor | 10 milliohm resistor. TP4 shows 10 mV for each ampere. |
 
-Each string has a 0 ohm link (JP1 to JP4, JP9 and JP10).
-Remove a link to switch off that string.
+Each string has a 0 ohm link (JP1 to JP4, JP9 and JP10). The links are permanent parts.
+Use the flash time to set the brightness.
 
 ### 3.4 Camera interface
 
@@ -117,7 +118,7 @@ Pin 1 of J4 and J5 connects to the positive trigger pin. Pin 3 connects to the p
 | Trigger range, gain 23 | Approximately 85 to 106 dB SPL (calculated, for a constant tone) |
 | Trigger range, gain 105 | Approximately 72 to 93 dB SPL (calculated, for a constant tone) |
 | Output to the controller | MIC_TRIG_N on GPIO18. The signal is low when the sound is above the threshold. |
-| External microphone | Header J6 (3.3 V, ground, signal). Remove JP5 before you use J6. |
+| Microphone source | Header J6: pin 1 3.3 V, pin 2 signal, pin 3 microphone on the board, pin 4 ground. A shunt on pins 2-3 selects the microphone on the board. For an external module, remove the shunt and use pins 1, 2 and 4. |
 
 ### 3.6 Side radar
 
@@ -167,10 +168,9 @@ The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the US
 
 | Connector | Pins |
 | --- | --- |
-| J8 (RADAR) | 1 5 V, 2 3.3 V, 3 ground, 4 data, 5 bit clock, 6 word clock. For an external converter. |
 | J10 (SAFE) | 1 ARM, 2 ground, 3 not connected |
 | J12 (DEBUG) | 1 3.3 V, 2 GPIO12, 3 GPIO13, 4 GPIO14, 5 ground, 6 ground |
-| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 5 V (only with JP8 installed) |
+| J13 (SYNC) | 1 flash signal at 5 V logic, 2 ground, 3 not connected, 4 not connected |
 
 The voltage at GPIO10 is 0.130 times the voltage of the bank.
 

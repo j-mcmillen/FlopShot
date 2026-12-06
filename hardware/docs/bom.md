@@ -27,9 +27,9 @@ The paths start at the folder `hardware/`.
 | Group | Lines | Parts |
 | --- | --- | --- |
 | Parts that the assembler installs (surface-mount, front side) | 71 | 165 |
-| Parts that you install by hand (through-hole connectors and the radar module) | 9 | 9 |
-| Positions that stay empty (options) | 5 | 5 |
-| Total | 85 | 179 |
+| Parts that you install by hand (through-hole connectors and the radar module) | 8 | 8 |
+| Positions that stay empty (options) | 0 | 0 |
+| Total | 79 | 173 |
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
@@ -43,7 +43,8 @@ The column "Installed by" shows who installs the part.
 - **Capacitor C76.** This capacitor must be the C0G type. Other ceramic types change vibration into a signal at the microphone.
 - **Controller board.** The ESP32-S3 development board is not in the parts list. It installs in the sockets J2 and J3.
 - **Sockets J2 and J3.** Each socket is a strip of 22 positions with a 2.54 mm pitch. No JLCPCB part number is selected for them.
-- **Shunts.** The shunts for J9 and J10 are not in the parts list. Use standard 2.54 mm shunts.
+- **Header J6.** A pin header with 4 positions and a 2.54 mm pitch. No JLCPCB part number is selected for it.
+- **Shunts.** The shunts for J6, J9 and J10 are not in the parts list. Use standard 2.54 mm shunts.
 
 Buy the emitters, the MOSFET and the gate driver from an authorized distributor or from the assembler.
 These parts set the output and the safety limits of the strobe.
@@ -63,7 +64,7 @@ These parts set the output and the safety limits of the strobe.
 | C5 C6 C7 C8 | 4 | 10uF 50V | C_1206_3216Metric | CL31A106KBHNNNE | C13585 | Assembler |
 | C9 C10 C74 C77 C79 C81 C84 C85 C88 C89 | 10 | 1uF 50V | C_0603_1608Metric | CL10A105KB8NNNC | C15849 | Assembler |
 | C20 | 1 | 1uF 50V | C_0805_2012Metric | CL21B105KBFNNNE | C28323 | Assembler |
-| C22 | 1 | 1nF 50V | C_0603_1608Metric | - | - | Not installed |
+| C22 | 1 | 1nF 50V | C_0603_1608Metric | CL10B102KB8NNNC | C1588 | Assembler |
 | C30 C34 | 2 | 10nF C0G | C_0603_1608Metric | 0603N103J500CT | C2894187 | Assembler |
 | C31 C32 C33 C35 C41 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105 | 18 | 100nF | C_0603_1608Metric | CC0603KRX7R9BB104 | C14663 | Assembler |
 | C40 C42 C83 C87 C91 C94 C96 C98 C101 | 9 | 10uF 25V | C_0805_2012Metric | CL21A106KAYNNNE | C15850 | Assembler |
@@ -85,8 +86,7 @@ These parts set the output and the safety limits of the strobe.
 | J3 | 1 | S3 board, outer row | PinSocket_1x22_P2.54mm_Vertical | - | - | By hand |
 | J4 | 1 | Camera A | JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal | S4B-PH-SM4-TB(LF)(SN) | C265102 | Assembler |
 | J5 | 1 | Camera B | JST_PH_S4B-PH-SM4-TB_1x04-1MP_P2.00mm_Horizontal | S4B-PH-SM4-TB(LF)(SN) | C265102 | Assembler |
-| J6 | 1 | Mic module | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
-| J8 | 1 | Radar ADC | PinHeader_1x06_P2.54mm_Vertical | - | C492405 | By hand |
+| J6 | 1 | Mic source | PinHeader_1x04_P2.54mm_Vertical | - | - | By hand |
 | J9 | 1 | Mic gain | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
 | J10 | 1 | SAFE | PinHeader_1x03_P2.54mm_Vertical | - | C49257 | By hand |
 | J12 | 1 | Debug | PinHeader_1x06_P2.54mm_Vertical | - | C492405 | By hand |
@@ -95,10 +95,6 @@ These parts set the output and the safety limits of the strobe.
 | JP2 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | JP3 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | JP4 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
-| JP5 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
-| JP6 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
-| JP7 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
-| JP8 | 1 | 0R | R_0603_1608Metric | - | - | Not installed |
 | JP9 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | JP10 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | MK1 | 1 | ZTS6117 | ZillTek_ZTS6117_2.75x1.85mm | ZTS6117 | C481300 | Assembler |
@@ -114,7 +110,7 @@ These parts set the output and the safety limits of the strobe.
 | R21 | 1 | 2.2R | R_0603_1608Metric | 0603WAF220KT5E | C22939 | Assembler |
 | R22 R31 R32 R34 R70 R73 R74 R88 R92 | 9 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
 | R23 | 1 | 10mR 1% | R_2512_6332Metric | HoJLR2512-3W-10mR-1% | C2903468 | Assembler |
-| R24 | 1 | 10R | R_0805_2012Metric | - | - | Not installed |
+| R24 | 1 | 10R | R_0805_2012Metric | 0805W8F100JT5E | C17415 | Assembler |
 | R30 R91 R95 R100 | 4 | 100R | R_0603_1608Metric | 0603WAF1000T5E | C22775 | Assembler |
 | R35 | 1 | 30k | R_0603_1608Metric | 0603WAF3002T5E | C22984 | Assembler |
 | R51 R52 | 2 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
@@ -127,7 +123,6 @@ These parts set the output and the safety limits of the strobe.
 | R102 | 1 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
 | R104 | 1 | 15k | R_0603_1608Metric | 0603WAF1502T5E | C22809 | Assembler |
 | R107 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
-| R108 | 1 | 1k | R_0603_1608Metric | - | - | Not installed |
 | R111 R112 | 2 | 4.7k | R_0603_1608Metric | 0603WAF4701T5E | C23162 | Assembler |
 | RV1 | 1 | 20k | Potentiometer_Bourns_TC33X_Vertical | TC33X-2-203E | C720648 | Assembler |
 | U1 | 1 | UCC27511A | SOT-23-6 | UCC27511ADBVR | C2676982 | Assembler |

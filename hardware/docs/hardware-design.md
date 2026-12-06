@@ -19,6 +19,7 @@ It contains more data than this document, but it does not obey the STE rules.
 
 Revision L is a design. No board of this revision exists at this time.
 Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
+No person can change a surface-mount part on this board after the assembly. Thus revision L has no option that needs a change of a surface-mount part. Headers with shunts make the selections.
 Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
@@ -68,7 +69,7 @@ The discharge to less than 1 V takes approximately 30 seconds (calculated).
 
 There are six strings.
 Each string has two emitters, one 3.0 ohm resistor and one 0 ohm link.
-The links are JP1, JP2, JP3, JP4, JP9 and JP10. Remove a link to stop the operation of its string.
+The links are JP1, JP2, JP3, JP4, JP9 and JP10. The links are permanent parts. Use the flash time in the firmware to set the brightness.
 The emitter is the JNJ-3838JID0113B90/42mil. Its maximum pulse current is 3 A.
 The resistor sets the current to approximately 2.4 A (calculated). This is approximately 80 % of the maximum.
 The datasheet gives the voltage and the radiation of the emitter only to 1 A. The values at 2.4 A are estimates.
@@ -86,6 +87,7 @@ R34 (10 kilohm) holds the input of U1 low.
 Thus a logic output that stays high cannot keep the strobe on.
 R23 (10 milliohm) measures the flash current. The total flash current is approximately 15 A (calculated). TP4 then shows approximately 150 mV.
 D4 absorbs the voltage peak when Q1 opens.
+R24 (10 ohm) and C22 (1 nanofarad) are a snubber on the switch node. The assembler installs them. No person measured their values.
 
 ### Block E: flash limiter
 
@@ -130,10 +132,10 @@ U9 (LM393) is a window comparator.
 Its output goes low when the microphone signal moves away from its centre voltage by more than the threshold.
 RV1 adjusts the threshold.
 
-### Block I: expansion
+### Block I: mounting
 
-J8 is the header for an external radar converter.
 The board has four mounting holes and three tooling holes.
+Revision L has no header for an external radar converter.
 
 ### Block J: microphone
 
@@ -142,7 +144,8 @@ The sound port is in the top of the part.
 Make an opening in the enclosure above the port.
 U11 (LMV321) amplifies the signal.
 A shunt on J9 sets the gain.
-JP5 connects the amplifier to block H.
+A shunt on J6 pins 2-3 connects the amplifier to block H.
+To use an external microphone module, remove the shunt and connect the module to J6 pin 1 (3.3 V), pin 2 (signal) and pin 4 (ground).
 
 ### Block K and block L: side radar
 
@@ -153,8 +156,7 @@ The first amplifier of U12 (pins 1 to 3) amplifies Q. The second amplifier (pins
 Thus the tracks from the module to the amplifier do not go across each other.
 U13 (PCM1808) changes them to digital data on the I2S pins. Q is the left channel. I is the right channel.
 U14 (78M05) makes 5 V for the radar section from the +15V supply.
-Remove R98 to switch off the radar section.
-Remove JP6 before you use an external converter on J8.
+The data output of U13 connects directly to GPIO4.
 
 ### Block M: safety, access and synchronization
 
@@ -170,11 +172,9 @@ R103 and R104 divide the bank voltage for GPIO10.
 | --- | --- | --- |
 | J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
 | J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
-| JP1 to JP4, JP9, JP10 | - | 0 ohm links. Each link connects one string. |
-| JP5 | - | 0 ohm link. Connects the microphone amplifier to the trigger. |
-| JP6 | - | 0 ohm link. Connects the radar converter to GPIO4. |
-| JP7 | - | Not installed. Connects the two data pins of U10. |
-| JP8 | - | Not installed. Supplies 5 V to J13 pin 4. |
+| J6 | MIC SRC | Pins 2-3 (marked INT): the microphone on the board. No shunt: an external module on pins 1, 2 and 4. |
+| JP1 to JP4, JP9, JP10 | - | 0 ohm links. Each link connects one string. Permanent parts. |
+| R51, R52 | - | 0 ohm links in the camera trigger outputs. Permanent parts. To decrease the trigger current, install a resistor in the trigger wire of the camera cable. |
 
 ## 6. Test points
 
@@ -239,11 +239,12 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 **CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
 
 1. Install the sockets J2 and J3.
-2. Install the headers J6, J8, J9, J10 and J12.
+2. Install the headers J6, J9, J10 and J12.
 3. Install the connector J13.
 4. Put the radar module A1 on the front of the board with its cover against the board.
 5. Make sure that the pin row of the module is at the bottom of the module, adjacent to the amplifier.
 6. Solder the five pins of the module.
+7. Install a shunt on J6 pins 2-3 (marked INT). This connects the microphone on the board.
 
 If you install the emitters by hand, obey these steps:
 
