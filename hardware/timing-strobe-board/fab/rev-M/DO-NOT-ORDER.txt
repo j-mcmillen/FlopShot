@@ -1,0 +1,11 @@
+DO NOT ORDER FROM THIS FOLDER.
+
+The placement file here (jlcpcb-cpl.csv) is wrong for ten parts:
+- C3 and C4 (1000 uF bank capacitors) are reversed.
+- J4 and J5 (camera sockets) are turned half a turn.
+- U1, U3 and RV1 are turned a quarter turn.
+- Q1, U14 and J1 are off centre by 1.4 to 1.9 mm.
+
+The design review of rev M found this on 6 December 2026 (docs/design-review-rev-M.md, item A1).
+Use fab/rev-N/. Its copper is the same as rev M; the placement file is corrected.
+The Gerber files in this folder are sound, but the rev N Gerbers also correct the SAFE print and cover TP17.

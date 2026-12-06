@@ -1,9 +1,9 @@
-"""FlopShot timing and strobe board, rev M. Run: python3 design.py <outdir>"""
+"""FlopShot timing and strobe board, rev N. Run: python3 design.py <outdir>"""
 import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'M', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'N', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -133,12 +133,12 @@ s.nc(u10.pin(4)); s.nc(u10.pin(5))        # data pins: open (the request goes ov
 R('R5', '0R', ox + 99.06, oy + 27.94, 'VBUS', 'PD_VDD', FP['r1206'], fields={'Notes': 'Fixed link: the supply pin of the CH224A takes VBUS directly.'})
 C('C9', '1uF 50V', ox + 114.3, oy + 27.94, 'PD_VDD', 'GND')
 R('R6', '0R', ox + 99.06, oy + 58.42, 'VBUS', 'PD_VSENSE', fields={'Notes': 'Fixed link for the CH224A.'})
-R('R7', '56k 1%', ox + 114.3, oy + 58.42, 'PD_CFG', 'GND', fields={'Notes': 'Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V'})
+R('R7', '56k 1%', ox + 114.3, oy + 58.42, 'PD_CFG', 'GND', fields={'Notes': 'Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out.'})
 s.text('J1 CC1 goes to U10 pin 6 and CC2 to pin 7, crossed on', ox + 31.75, oy + 69.85, 1.27)
 s.text('purpose: the two CC pins do the same job, and this', ox + 31.75, oy + 72.39, 1.27)
 s.text('keeps the tracks from crossing on the board.', ox + 31.75, oy + 74.93, 1.27)
 s.text('Never run without R7: U10 would then ask for 20 V.', ox + 31.75, oy + 78.74, 1.27)
-d2 = s.place('Diode:SMAJ16A', 'D2', 'SMAJ16A', ox + 30.48, oy + 93.98, rot=270, footprint=FP['sma'], fields={'MPN': 'SMAJ16A'}, **VTXT)
+d2 = s.place('Diode:SMAJ20A', 'D2', 'SMAJ20A', ox + 30.48, oy + 93.98, rot=270, footprint=FP['sma'], fields={'MPN': 'SMAJ20A', 'Notes': 'Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A.'}, **VTXT)
 conn(d2.pin(1), '+15V'); conn(d2.pin(2), 'GND')
 C('C1', '10uF 50V', ox + 45.72, oy + 93.98, '+15V', 'GND', FP['c1206'], fields={'Notes': 'X5R, 50 V part. Kept small on purpose: USB PD limits the capacitance a sink may put on VBUS.'})
 C('C2', '100nF 50V', ox + 63.5, oy + 93.98, '+15V', 'GND')
@@ -194,7 +194,7 @@ for k in range(6):
 
 # ------------------------------------------------------------------ D: switch and gate driver
 ox, oy = X2, Y2
-title('D. Strobe switch', ox, oy, W2, H, 'Q1 switches all enabled strings. R23 reads total current: 10 mV per amp at TP4.')
+title('D. Strobe switch', ox, oy, W2, H, 'Q1 switches all six strings. R23 reads total current: 10 mV per amp at TP4.')
 C('C20', '1uF 50V', ox + 7.62, oy + 38.1, 'DRV_VDD', 'GND', FP['c0805'])
 C('C21', '100nF 50V', ox + 25.4, oy + 38.1, 'DRV_VDD', 'GND')
 u1 = s.place('Driver_FET:UCC27511ADBV', 'U1', 'UCC27511A', ox + 63.5, oy + 40.64, footprint=FP['sot236'], fields={'MPN': 'UCC27511ADBVR'})
@@ -384,7 +384,7 @@ X4 = X3 + W3 + 12.7
 ox, oy = X4, Y1
 title('K. Side radar: module and amplifiers', ox, oy, W3, H,
       'K-LC2 24 GHz Doppler module looking across the ball. Sees the swing coming, and motion towards or away from the board.')
-s.text('A1 is soldered in by hand, antenna facing out, pin row at the top. It is static sensitive (250 V). VCO pin stays open.', ox, oy + 8.89, 1.27)
+s.text('A1 is soldered in by hand, antenna facing out. On the board its pin row is at the bottom of its outline. Static sensitive (250 V). VCO pin stays open.', ox, oy + 8.89, 1.27)
 s.text('U12: gain 101 per channel, about 16 Hz to 16 kHz, outputs centred on RAD_VB (2.5 V).', ox, oy + 11.43, 1.27)
 a1 = s.place('GolfSim:K-LC2', 'A1', 'K-LC2', ox + 20.32, oy + 55.88, footprint=FP['klc2'], dnp=True,
              fields={'MPN': 'K-LC2-RFB-00D', 'Notes': 'RFbeam 24 GHz radar module. Not fitted by the assembler: solder by hand, cover against the board. Mouser 62-K-LC2.'})
@@ -457,7 +457,7 @@ C('C103', '22nF', ox + 7.62, y1, 'GATE_LOGIC', 'GATE_DRV', fields={'Notes': 'X7R
 R('R101', '1k', ox + 25.4, y1, '+15V', 'DRV_VDD', FP['r1206'], fields={'Notes': 'Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.'})
 d7 = s.place('Diode:BZT52Bxx', 'D7', 'BZT52C12', ox + 43.18, y1, rot=270, footprint=FP['sod123'], fields={'MPN': 'BZT52C12', 'Notes': '12 V clamp on the gate driver supply.'})
 conn(d7.pin(1), 'DRV_VDD'); conn(d7.pin(2), 'GND')
-R('R102', '1k', ox + 60.96, y1, 'ARM_MCU', 'ARM', fields={'Notes': 'Lets the SAFE shunt hold ARM low against the controller pin.'})
+R('R102', '470R', ox + 60.96, y1, 'ARM_MCU', 'ARM', fields={'Notes': 'Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node.'})
 R('R103', '100k', ox + 106.68, y1, 'VBANK', 'VBANK_SNS')
 R('R104', '15k', ox + 124.46, y1, 'VBANK_SNS', 'GND')
 C('C104', '100nF', ox + 142.24, y1, 'VBANK_SNS', 'GND')
@@ -505,7 +505,7 @@ JLC_BY_VALUE = {
     ('0R', FP['r1206']): ('C17888', '1206W4F0000T5E'), ('1k', FP['r1206']): ('C4410', '1206W4F1001T5E'),
 }
 JLC_BY_REF = {
-    'D1': ('C8678', None), 'D4': ('C8678', None), 'D2': ('C41376405', None), 'D6': ('C19077409', None), 'D7': ('C19077410', None),
+    'D1': ('C8678', None), 'D4': ('C8678', None), 'D2': ('C115250', None), 'D6': ('C19077409', None), 'D7': ('C19077410', None),
     'D3': ('C89811', None), 'D5': ('C2286', 'KT-0603R'), 'U9': ('C7955', None),
     'U11': ('C7972', None), 'U14': ('C58069', None), 'MK1': ('C481300', None), 'U10': ('C42459160', None),
     'J1': ('C5143397', None),

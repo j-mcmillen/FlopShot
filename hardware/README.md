@@ -4,18 +4,20 @@ This folder is for the hardware portion of FlopShot.
 The hardware portion is the timing and strobe board.
 The board controls the cameras and the strobe and holds the trigger sensors and the side radar.
 
-![Front of the timing and strobe board, revision M](timing-strobe-board/docs/preview-front.png)
+![Front of the timing and strobe board, revision N](timing-strobe-board/docs/preview-front.png)
 
 ## Status
 
-The timing and strobe board is at revision M.
-Revision M has the same circuit as revision L on a smaller board. The board is 99 mm x 99 mm.
-Revision M has an ESP32-S3 controller board and twelve JNJ 3838 emitters.
-In revision M, each camera has its own trigger pin on the controller. Revision M has no optical gate input.
+The timing and strobe board is at revision N.
+Revision N has the same tracks as revision M. The board is 99 mm x 99 mm.
+Ten independent reviewers examined revision M on 6 December 2026. [The design review](timing-strobe-board/docs/design-review-rev-M.md) gives the result.
+Revision N corrects the placement file, two part values, the text at the SAFE header and one test point. The design review also found items that need new tracks. Revision N does not include them.
+Revision N has an ESP32-S3 controller board and twelve JNJ 3838 emitters.
+Each camera has its own trigger pin on the controller. There is no optical gate input.
 The flash limiter is below the controller board, between the two socket strips.
 The controller board is along the top edge. The radar module is in the top left corner. The emitters are at the bottom centre.
 The two camera connectors are opposite each other. The three USB sockets are on the right edge.
-No board of revision M exists at this time. No person measured the design.
+No board of revision N exists at this time. No person measured the design.
 Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order a board.
 
 ## Contents
@@ -26,8 +28,8 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [docs/hardware-design.md](docs/hardware-design.md) | How the board operates, test points, manufacture, procedures |
 | [docs/bom.md](docs/bom.md) | Bill of materials |
 | [timing-strobe-board/](timing-strobe-board/) | KiCad project: schematic, board with 4 layers, symbol library, footprint library |
-| [timing-strobe-board/fab/rev-M/](timing-strobe-board/fab/rev-M/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
-| [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design review of revision F |
+| [timing-strobe-board/fab/rev-N/](timing-strobe-board/fab/rev-N/) | Files for manufacture: Gerber files, drill files, assembly parts list, placement file. Do not use the folder `fab/rev-M/`: its placement file is incorrect. |
+| [timing-strobe-board/docs/](timing-strobe-board/docs/) | Schematic as a PDF file, images of the board, parts list, design review of revision M with the reports of the reviewers, design review of revision F |
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
 | [timing-strobe-board/archive/rev-F/](timing-strobe-board/archive/rev-F/) | Revision F (2 layers), for reference only |
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
@@ -39,6 +41,10 @@ The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open t
 Other hardware of the system is not in this folder at this time: the enclosure and the camera mount.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU APPLY POWER TO THE BOARD.**
+
+**WARNING: IF A FAILURE KEEPS THE EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM FROM THE EMITTERS.**
+
+This failure is not probable. But you must include it when you select the position of the board: put it where the eyes of persons and animals cannot come nearer than 77 mm to the emitters.
 
 ## Material from other sources
 

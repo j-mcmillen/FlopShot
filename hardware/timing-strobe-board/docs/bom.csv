@@ -15,7 +15,7 @@ C76,1,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,C0G/NP0 only: the m
 C99,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,
 C103,1,22nF,C_0603_1608Metric,CL10B223KB8NNNC,C21122,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
 D1,1,SS34,D_SMA,SS34,C8678,yes,Stops the capacitor bank feeding back into the USB port
-D2,1,SMAJ16A,D_SMA,SMAJ16A,C41376405,yes,
+D2,1,SMAJ20A,D_SMA,SMAJ20A,C115250,yes,"Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A."
 D3,1,Yellow,LED_0603_1608Metric,NCD0603Y2,C89811,yes,"15 V present. Yellow, about 2 V forward drop: a 3 V green or white part would raise the turn-on point."
 D4,1,SS34,D_SMA,SS34,C8678,yes,
 D5,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,
@@ -40,7 +40,7 @@ R2 R3 R98,3,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,
 R4 R33 R76,3,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,
 R5,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,Fixed link: the supply pin of the CH224A takes VBUS directly.
 R6,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Fixed link for the CH224A.
-R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V"
+R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
 R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
 R20,1,4.7R,R_0603_1608Metric,0603WAF470KT5E,C23164,yes,
 R21,1,2.2R,R_0603_1608Metric,0603WAF220KT5E,C22939,yes,
@@ -56,7 +56,7 @@ R84,1,24k,R_0603_1608Metric,0603WAF2402T5E,C23352,yes,
 R85,1,5.6k,R_0603_1608Metric,0603WAF5601T5E,C23189,yes,
 R87,1,47k,R_0603_1608Metric,0603WAF4702T5E,C25819,yes,
 R101,1,1k,R_1206_3216Metric,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
-R102,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Lets the SAFE shunt hold ARM low against the controller pin.
+R102,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,"Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node."
 R104,1,15k,R_0603_1608Metric,0603WAF1502T5E,C22809,yes,
 R107,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,
 R111 R112,2,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,"Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA)."

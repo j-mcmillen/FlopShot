@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision M (6 December 2026).
+Applies to: timing and strobe board, revision N (6 December 2026).
 
 ## 1. About this document
 
@@ -17,7 +17,18 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision M is a design. No board of this revision exists at this time.
+Revision N is a design. No board of this revision exists at this time.
+Revision N has the same copper as revision M: each track, each via and each copper area is the same.
+Ten independent reviewers examined revision M on 6 December 2026. The file `docs/design-review-rev-M.md` in the KiCad project folder gives the result.
+Revision N corrects the items that do not need new tracks:
+
+- The placement file of revision M had incorrect rotations for seven parts and incorrect positions for three parts. Do not use the files of revision M for an order.
+- R102 is 470 ohm (revision M: 1 kilohm). ARM now gets to approximately 2.7 V.
+- D2 is an SMAJ20A (revision M: SMAJ16A).
+- The front of the board shows the safe position of the SAFE header.
+- The solder mask covers the test point TP17.
+
+Some items of the design review need new tracks. Revision N does not include them. Section 11 gives a list.
 Revision M has the same circuit and the same parts as revision L. The board is smaller: 99 mm x 99 mm. The positions of the parts and the tracks are new.
 Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
 No person can change a surface-mount part on this board after the assembly. Thus revision L has no option that needs a change of a surface-mount part. Headers with shunts make the selections.
@@ -25,7 +36,8 @@ Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
 Section 7 gives the board layout. Revision L had the layout of revision K, with small changes at the two camera connectors. In revision M, the flash limiter is below the controller board, and the circuits below the controller are 4 mm nearer to the top edge.
-The design passed the KiCad design rule check with no errors.
+Revision N passed the design rule check of KiCad 7 with no errors.
+No person opened revision N in KiCad 10. The results that follow are for revision M, which has the same copper.
 The owner examined revision M in KiCad 10.0.8 on 6 December 2026. The design rule check found no errors. The electrical rule check found no errors and 21 warnings. All the warnings are about symbols that are different from the symbols in the KiCad 10 libraries. They do not change the connections. Do not update the symbols from the library.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
@@ -38,8 +50,8 @@ No person made a simulation of the circuits.
 | `timing-strobe-board.kicad_sch` | Schematic, one sheet, 13 blocks (A to M) |
 | `timing-strobe-board.kicad_pcb` | Board, 4 layers |
 | `GolfSim.kicad_sym`, `GolfSim.pretty/` | Project symbol library and footprint library |
-| `docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision F |
-| `fab/rev-J/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
+| `docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision M, design review of revision F |
+| `fab/rev-N/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
 | `generator/` | Python scripts that make the schematic and the board |
 | `archive/rev-F/` | Revision F, a board with 2 layers. For reference only. |
 
@@ -58,12 +70,16 @@ D1 prevents current from the bank back into the receptacle.
 D2 absorbs voltage peaks.
 D3 comes on through an 11 V Zener diode when the supply is more than approximately 13 V.
 
-**CAUTION: DO NOT REMOVE R7. WITHOUT R7 THE POWER SUPPLY CAN GIVE 20 V.**
+D2 is an SMAJ20A. It does not conduct at 20 V.
+
+**CAUTION: DO NOT REMOVE R7. WITH AN INCORRECT VALUE OF R7 THE POWER SUPPLY CAN GIVE 20 V OR MORE. THE DATASHEET DOES NOT GIVE THE VOLTAGE WITHOUT R7.**
 
 ### Block B: capacitor bank
 
 C3 and C4 (1000 microfarad each) hold the energy for the flashes.
 R2 and R3 (68 ohm each, in parallel) charge the bank from the +15V supply.
+R2 and R3 also set the continuous current if the strobe stays on because of a failure. This current is approximately 0.3 A. [The safety document](../../docs/safety.md) gives the hazard.
+If the bank has a short circuit, each resistor gets approximately 3.1 W. This is more than its rating of 2 W. No part protects the resistors in this condition.
 R4 (4.7 kilohm) discharges the bank when the power is off.
 The discharge to less than 1 V takes approximately 30 seconds (calculated).
 
@@ -98,8 +114,10 @@ The controller gives the flash command on GPIO8.
 U2 makes a pulse of a maximum of 47 microseconds from each command.
 U5 prevents a new pulse for approximately 300 microseconds.
 U3 and U4 let the pulse go to the gate driver only when ARM is high.
-R102 (1 kilohm) connects GPIO9 to ARM.
+R102 (470 ohm) connects GPIO9 to ARM.
 A shunt on J10 pins 1-2 connects ARM to ground.
+The shunt prevents only the flashes that the controller commands. It does not prevent light from the emitters if Q1 has a short circuit, if U1 stays on, or if a tool connects the switch node to ground.
+D5 (ARMED) shows the level of ARM. No lamp shows that the emitters are on.
 
 The controller firmware must obey this rule (see also [the hardware interface document](../../software/docs/hardware-interface.md)):
 Set ARM to high only when the flash command is low.
@@ -175,7 +193,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 | Reference | Name on the board | Positions |
 | --- | --- | --- |
 | J9 | GAIN | No shunt: gain 5. Pins 1-2: gain 23. Pins 2-3: gain 105. |
-| J10 | SAFE | Pins 1-2: the strobe cannot flash. Pins 2-3: normal operation. |
+| J10 | SAFE, PARK | Pins 1-2 (marked SAFE, with a line below the two pins): the controller cannot command a flash. Pins 2-3 (pin 3 is marked PARK): normal operation. |
 | J6 | MIC SRC | Pins 2-3 (marked INT): the microphone on the board. No shunt: an external module on pins 1, 2 and 4. |
 | R51, R52 | - | 0 ohm links in the camera trigger outputs. Permanent parts. To decrease the trigger current, install a resistor in the trigger wire of the camera cable. |
 
@@ -186,7 +204,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 | TP1 | Bank voltage (VBANK) | TP14 | Strobe signal B at the controller side of R56 |
 | TP2 | Gate of Q1 | TP15 | Microphone signal at the comparator |
 | TP3 | Switch node (SW) | TP16 | Microphone trigger output |
-| TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply |
+| TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply. Covered by the solder mask in revision N. |
 | TP5, TP6 | Ground | TP18 | 5 V supply of the radar section |
 | TP7 | Flash command | TP19 | Radar amplifier output I (second amplifier) |
 | TP8 | Output of U2 | TP20 | Radar amplifier output Q (first amplifier) |
@@ -195,6 +213,11 @@ R103 and R104 divide the bank voltage for GPIO10.
 | TP11 | ARM | | |
 | TP12 | Trigger output to camera A | | |
 | TP13 | Strobe signal A at the controller side of R54 | | |
+
+- TP4 and TP7 to TP10 show only their number on the front. The back of the board gives their names.
+- In revision N you cannot use TP17. It was 1.4 mm from TP11 (ARM), and a probe that touched the two pads put 15 V on the flash limiter.
+- To measure the +15V supply, put the positive probe on the lower pad of D2 or on the left pad of C1. Put the negative probe on TP6, which is adjacent to C1.
+- TP3 (switch node) is 3.6 mm from TP4, and a ground post is in the same row. If a tool connects TP3 to ground, the emitters come on. Put tape on TP3 when you do not use it.
 
 ## 7. Board layout
 
@@ -208,7 +231,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 - The emitters are at the bottom centre. The two bank capacitors are in the bottom corners.
 - The MOSFET is in the centre, directly above the emitter strings. The gate driver is on its right. The current sensor is on its left.
 - The flash limiter is below the controller board, between the two socket strips. It is adjacent to the flash pin and the ARM pin of the controller. Its output goes down the board to the gate driver.
-- The parts of the flash limiter are not higher than 1.5 mm. The controller board in its sockets is approximately 8.5 mm above the board.
+- The parts of the flash limiter are not higher than 1.5 mm. With socket strips that are 8.5 mm high, the bottom of the controller board is approximately 11 mm above the board.
 - You cannot touch the parts of the flash limiter while the controller board is in its sockets. The test points TP7, TP8 and TP9 of the flash limiter are in the row of test points.
 - The ARMED lamp (D5) is at the left end of the row of test points.
 - The camera connectors are on the left edge and the right edge. They are opposite each other, 75.5 mm from the top edge.
@@ -223,110 +246,218 @@ R103 and R104 divide the bank voltage for GPIO10.
 
 ## 8. Manufacture
 
-The folder `fab/rev-M/` contains the files for JLCPCB.
-The folders `fab/rev-L/`, `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
+The folder `fab/rev-N/` contains the files for JLCPCB.
+
+**CAUTION: DO NOT USE THE FOLDER `fab/rev-M/` FOR AN ORDER. ITS PLACEMENT FILE INSTALLS THE TWO BANK CAPACITORS IN THE INCORRECT DIRECTION.**
+
+The folders of older revisions contain files for reference only. Do not use them for a new order.
 
 | File | Use |
 | --- | --- |
-| `timing-strobe-board-revM-gerbers.zip` | Gerber files and drill files. Upload this file. |
-| `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
+| `timing-strobe-board-revN-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side): 55 part numbers, 159 parts |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
 | `assembly-notes.txt` | Text for the order remarks |
 
 Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
-**CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER. NO PERSON COMPARED THE ROTATIONS IN THE PLACEMENT FILE WITH THE PREVIEW.**
+### 8.1 Type of assembly
 
-For the emitters D10 to D21, the placement file gives a rotation of 90. The footprint of the assembler for this part has three pads and a mark "+" adjacent to pad 1. In the preview, pad 3 must be at the top of each emitter, adjacent to the short white line. The mark "+" must point to the bottom edge of the board. If the mark "+" is at the top, change the rotation to 270.
+Select the Standard assembly service.
+The Economic service uses a reflow temperature of 255 °C. The datasheet of the emitter permits 245 °C for 10 seconds.
+The Standard service uses 240 °C. It needs rails on the board edges and fiducial marks. The assembler can add them.
+
+### 8.2 Stock
+
+Read the stock quantity of each part when you upload the parts list.
+On 6 December 2026, one source showed no stock for the USB-C receptacle J1 (C5143397) and for the camera connectors J4 and J5 (C265102).
+If a part has no stock, order the part first and wait.
+
+**CAUTION: DO NOT ACCEPT AN ORDER WITHOUT A PART. NO PERSON CAN INSTALL A SURFACE-MOUNT PART ON THIS BOARD AFTER THE ASSEMBLY.**
+
+### 8.3 Placement preview
+
+The rotations and the positions in the placement file come from the footprint data of JLCPCB for each part number.
+No person saw the result in the placement preview of the assembler.
+
+**CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION AND POSITION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER BEFORE YOU PAY.**
+
+Examine these parts first:
+
+| Part | Correct result in the preview |
+| --- | --- |
+| C3, C4 (bank capacitors) | The mark "+" of each capacitor points to the centre of the board. |
+| D10 to D21 (emitters) | Pad 3 is at the top of each emitter, adjacent to the short white line. The mark "+" points to the bottom edge of the board. |
+| J4, J5 (camera connectors) | The opening of each connector points away from the board. |
+| J1 (USB-C receptacle) | The opening points away from the board. The body is on its pads. |
+| Q1, U14 | The body is on its pads. The large tab is on the large pad. |
+| U1, U3, RV1 | Each pin is on a pad. Pin 1 is at the pin 1 mark. |
+| D2, D1, D4, D7 | The cathode line is on the side of the cathode mark on the board. |
+
+If a part is incorrect in the preview, do not pay. Tell the assembler, or change the rotation in the preview.
 
 **CAUTION: THE EMITTERS CAN GO THROUGH THE REFLOW OVEN ONE TIME ONLY. USE THE EMITTERS IN LESS THAN 24 HOURS AFTER YOU OPEN THE BAG.**
 
 ## 9. Procedure: install the parts by hand
 
-Do the polarity check of the emitters before you install parts and before you connect the USB-C power supply.
-No person did this check on a real board.
+Do the checks in section 9.1 and section 9.2 before you install parts and before you connect a power supply.
+No person did these checks on a real board.
+
+### 9.1 Resistance checks
+
+1. Measure the resistance of R7. It must be approximately 56 kilohm.
+2. Measure the resistance between TP1 (VBANK) and TP3 (SW). Then change the positions of the two probes and measure again. A value of approximately 3 ohm in the two directions shows that the two emitters of one string are in the incorrect direction.
+3. Measure the resistance between TP1 (VBANK) and TP6 (ground). The value changes while the bank charges from the meter. A stable value of less than 100 ohm shows a fault.
+
+### 9.2 Polarity check of the emitters
+
+An emitter in the incorrect direction is a short circuit across its footprint. It is not a diode with reverse voltage. It stays dark, and its string then gets too much current during each flash.
 
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS DURING THIS CHECK. USE THE CAMERA OF A TELEPHONE.**
 
 1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
-2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW).
-3. Make sure that the power supply shows 5.0 V. Other circuits on the board also use some of the current.
-4. Decrease the light in the room. Look at the emitters through the camera of a telephone.
-5. If all twelve emitters give light, the polarity is correct. Disconnect the laboratory power supply. The check is complete.
-6. If you see no light, increase the voltage slowly. Do not go above 6.0 V.
-7. If the emitters give light, the polarity is correct. If a pair of emitters gives no light at 6.0 V, or if no emitter gives light, do not connect the USB-C power supply. The polarity of these emitters is possibly incorrect.
-8. Disconnect the laboratory power supply.
+2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW). Do not use the ground post or TP4 that are in the same row as TP3.
+3. Decrease the light in the room. Look at the emitters through the camera of a telephone.
+4. Compare the result with this table.
 
-The maximum reverse voltage of an emitter is 5 V. At 5.0 V, an emitter with the incorrect polarity stays in this limit. Above 5.0 V, one emitter with the incorrect polarity can get more than 5 V. The current limit keeps the power low.
+| Result | Cause |
+| --- | --- |
+| All twelve emitters give a dim light. The power supply shows 5.0 V or a small quantity less. | The polarity is correct. |
+| The power supply shows approximately 0 V at the current limit. No emitter gives light. | The two emitters of one string, or all the emitters, are in the incorrect direction. |
+| The power supply shows approximately 2.6 V. One emitter gives a bright light and eleven are dark. | One emitter is in the incorrect direction. The bright emitter is in the same string. |
+| The two emitters of one string are dark and the others give a dim light. | The dark string possibly has a bad solder joint. Do step 5. |
+
+5. Measure the voltage across each of the resistors R10 to R15. Each resistor must show a voltage of some millivolts. A resistor that shows 0 mV is in a string with no current. Use this step also if you have no camera.
+6. Disconnect the laboratory power supply.
+7. If the result is not correct, do not connect the USB-C power supply.
 
 Then install the parts:
 
 **CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
 
-1. Install the sockets J2 and J3.
-2. Install the headers J6, J9, J10 and J12.
-3. Install the connector J13.
-4. Put the radar module A1 on the front of the board with its cover against the board.
-5. Make sure that the pin row of the module is at the bottom of the module, adjacent to the amplifier.
-6. Solder the five pins of the module.
-7. Install a shunt on J6 pins 2-3 (marked INT). This connects the microphone on the board.
+1. Install the sockets J2 and J3. The 20 small parts between the two rows are correct in this position. Do not touch them with the soldering iron.
+2. Make sure that there is no connection between the socket pins and the test points adjacent to them: measure from J2 pins 11 to 17 to TP7, TP8, TP9 and TP10.
+3. Install the headers J6, J9, J10 and J12.
+4. Install the connector J13.
+5. Install a shunt on J10 pins 1-2 (SAFE).
+6. Install a shunt on J6 pins 2-3 (marked INT). This connects the microphone on the board.
+7. Do not install the radar module A1 at this time. Section 10 tells you when to install it.
+
+To install the radar module A1 (after step 9 of section 10.1):
+
+1. Put the radar module on the front of the board with its cover against the board. The antenna points away from the board.
+2. Make sure that the pin row of the module is at the bottom of the module, adjacent to the amplifier.
+3. Solder the five pins of the module.
 
 If you install the emitters by hand, obey these steps:
 
 1. Look at the top of the emitter. You can see a narrow strip through the lens. The strip is not at the centre of the lens. The strip is on the side of the cathode. Use a diode tester to make sure.
-2. Look at the bottom of the emitter. The cathode pad is the outer pad that is 0.5 mm wide. The other outer pad is 0.4 mm wide.
+2. Do not use the bottom of the emitter to find the cathode. The two outer pads have the same width.
 3. Find the short white line above the footprint on the board. This line is on the side of the cathode.
 4. Put the emitter on the footprint with the cathode pad on the side of the white line.
 5. Do this for all twelve emitters. All twelve point in the same direction.
 6. Do not touch the lens with the soldering iron. Do not push on the lens.
 
-**CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION CAN CAUSE DAMAGE TO THE EMITTER. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE UPPER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE BOTTOM.**
+**CAUTION: AN EMITTER IN THE OPPOSITE DIRECTION IS A SHORT CIRCUIT. IT CAN CAUSE DAMAGE TO THE OTHER EMITTER AND THE RESISTOR OF ITS STRING. USE A DIODE TESTER ON ONE EMITTER BEFORE YOU INSTALL THE EMITTERS. THE CATHODE IS THE UPPER PAD OF THE FOOTPRINT WHEN THE TEXT "IR STROBE" IS AT THE BOTTOM.**
 
 ## 10. Procedure: apply power for the first time
 
-**WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER.**
+**WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. PUT A COVER ON THE EMITTERS DURING THESE PROCEDURES.**
 
-1. Install a shunt on J10 pins 1-2 (SAFE).
-2. Do not install the controller board.
-3. Connect the USB-C power supply to J1.
-4. Make sure that D3 ("15V OK") comes on.
-5. Measure the voltage at TP17. The voltage must be between 14 V and 15 V.
-6. If the voltage is more than 16 V, disconnect the power supply immediately. Then examine R7.
-7. Measure the voltage at TP1. The voltage must be between 14 V and 15 V.
-8. Measure the voltage at TP18. The voltage must be between 4.8 V and 5.2 V.
-9. Disconnect the power supply.
-10. Wait 30 seconds.
+No person did these procedures on a real board.
+
+### 10.1 First power from a laboratory power supply
+
+Use a laboratory power supply for the first power. If a capacitor or a diode is in the incorrect direction, the current limit prevents damage.
+
+1. Make sure that the shunt is on J10 pins 1-2 (SAFE).
+2. Do not install the controller board. Do not install the radar module.
+3. Put tape on TP3 (SW).
+4. Set the laboratory power supply to 0 V. Set its current limit to 100 mA.
+5. Connect the positive output to the +15V supply: solder a short wire to the right pad of R2. Connect the negative output to a ground post.
+6. Increase the voltage slowly to 15 V. The current must stay below the limit after the bank is charged. If the power supply stays at the current limit, stop and find the fault.
+7. Measure the voltage at TP1. It must be almost equal to the supply voltage.
+8. Make sure that D3 ("15V OK") comes on above approximately 13 V.
+9. Measure the voltage at TP18. The voltage must be between 4.8 V and 5.2 V. If it is correct, you can install the radar module later (section 9).
+10. Set the power supply to 0 V and disconnect it. Wait 30 seconds.
 11. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
-12. Install the controller board with its USB sockets at the right edge of the board. The text "ANTENNA END" and "USB END" on the board shows the direction.
-13. Connect the controller board to the computer.
-14. Connect the USB-C power supply to J1.
-15. Keep the shunt on J10 pins 1-2 until the firmware is correct.
+
+### 10.2 First connection of the USB-C power supply
+
+1. If you have a USB-C meter, connect it between the USB-C power supply and J1.
+2. Connect the USB-C power supply to J1.
+3. Read the meter or measure the +15V supply at the lower pad of D2. The voltage must be between 13.5 V and 15.5 V.
+4. If the voltage is more than 16 V, disconnect the power supply immediately. Then examine R7.
+5. Measure the voltage at TP1. The voltage must be between 13.5 V and 15.5 V. A value of approximately 6 V shows that the emitters are on: disconnect the power supply immediately.
+6. Disconnect the power supply. Wait 30 seconds. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
+
+### 10.3 Controller board and flash limiter
+
+1. Before you install the controller board, connect it to the computer and measure its 5V pin. Do this from each of its USB sockets. The voltage must be between 4.5 V and 5.0 V. Some controller boards give less until you connect a solder link on them.
+2. Install the radar module (section 9).
+3. Install the controller board with its USB sockets at the right edge of the board. The text "ANTENNA END" and "USB END" on the board shows the direction.
+4. Connect the controller board to the computer. Do not connect the USB-C power supply.
+5. Make sure that the voltage at TP1 is less than 1 V. In this condition the gate driver has no supply and the strobe cannot flash.
+6. Remove the shunt from J10 pins 1-2 and install it on pins 2-3.
+7. Let the firmware set ARM to high. Measure TP11. The voltage must be 2.3 V or more. The calculated value is 2.7 V.
+8. Let the firmware give flash commands. Measure the pulse at TP8 with an oscilloscope. The pulse must be between 44 and 55 microseconds. The time before a new pulse is possible must be between 282 and 350 microseconds.
+9. Do step 8 again with the radio of the controller on.
+10. Install the shunt on J10 pins 1-2 (SAFE) again.
+
+### 10.4 First flashes
+
+1. Keep the cover on the emitters. Keep the tape on TP3.
+2. Connect the laboratory power supply as in section 10.1. Set it to 6 V with a current limit of 500 mA.
+3. Install the shunt on J10 pins 2-3.
+4. Let the firmware give one flash. Measure TP4 with an oscilloscope.
+5. Increase the voltage in steps to 15 V. Give one flash at each step. At 15 V, TP4 must show between 125 mV and 170 mV.
+6. Disconnect the laboratory power supply. Then do the same check with the USB-C power supply.
+7. Install the shunt on J10 pins 1-2 (SAFE) when you do not make flashes. Keep it there until the firmware is correct.
 
 ## 11. Items that are open
 
 Do these items before you order the board:
 
-- Examine the twelve emitters in the placement preview of the assembler. Section 8 gives the correct result.
+- Examine the placement preview of the assembler. Section 8.3 gives the correct result for each part.
+- Read the stock of each part (section 8.2).
+- Select the Standard assembly service (section 8.1).
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
+- Measure the 5V pin of the controller board from each USB socket (section 10.3, step 1).
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
-- Examine the placement preview of the assembler.
+- Open revision N in your KiCad and do the design rule check and the electrical rule check again. This is optional: the copper is the same as revision M.
 
 These items are complete (6 December 2026):
 
 - The JNJ datasheet shows the cathode side of the emitter in three drawings: the top view, the pad view and the tape. The footprint of JLCPCB for this part agrees. The cathode land on the board agrees.
 - The footprint of the K-LC2 module agrees with the RFbeam datasheet, revision 2.3: dimensions, pin sequence and direction. The datasheet does not give the distance from the edge of the module to its pin row. This distance changes only the position of the printed outline.
 - The owner measured the controller board. It is 56.5 mm long. The footprint agrees.
-- The owner did the design rule check and the electrical rule check in KiCad 10.0.8. Section 2 gives the results.
+- The owner did the design rule check and the electrical rule check on revision M in KiCad 10.0.8. Section 2 gives the results.
+- Ten independent reviewers examined revision M. Revision N includes the corrections that do not need new tracks.
 
 These items stay open until a board exists:
 
-- No person tested the polarity of a real emitter. Do the polarity check in section 9 before you apply power.
+- No person tested the polarity of a real emitter. Do the polarity check in section 9.2 before you apply power.
 - Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
-- No independent person examined revision G, revision H, revision J, revision K, revision L or revision M. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
 - The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP8 while the radio of the controller operates.
 - A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
+- Measure the radar outputs (TP19, TP20) and the microphone trigger (TP15, TP16) during flashes, with a cover on the emitters and no movement. A flash can cause a false signal. The firmware must ignore these sensors during this time.
+- Find which level of the camera strobe signal shows an open shutter.
+
+The design review found these items. They need new tracks, and revision N does not include them:
+
+- The trigger track of camera B goes below U10.
+- Some tracks of the flash limiter go near the socket pins that you solder by hand.
+- TP3 (switch node) and TP2 (gate) are near other test points.
+- Three decoupling capacitors have long connections.
+- R2, R3 and R98 have small copper areas for their heat.
+- The inputs of the radar amplifier have no filter for radio signals, and the radar section has more than one ground connection.
+- There is no test point on the controller side of R102, and no lamp shows that the emitters are on.
+- The value of R2 and R3 stays at 68 ohm. A larger value decreases the hazard distance in the safety document, but the bank then charges more slowly.
+
+Section B of `docs/design-review-rev-M.md` gives the details.
+

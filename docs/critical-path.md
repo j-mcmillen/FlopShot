@@ -58,9 +58,10 @@ A shot from the second trigger has no speed of the club.
 
 ## 4. Present condition
 
-- The design of the timing and strobe board is at revision M. No board exists.
-- Revision M has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
-- The controller of revision M is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
+- The design of the timing and strobe board is at revision N. No board exists.
+- Ten independent reviewers examined revision M. Revision N includes the corrections that do not need new tracks.
+- Revision N has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
+- The controller of revision N is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
@@ -76,9 +77,9 @@ Get hardware that can light the ball and record it with two cameras.
 1. Close the hardware issues that prevent manufacture: [#2](https://github.com/j-mcmillen/FlopShot/issues/2), [#3](https://github.com/j-mcmillen/FlopShot/issues/3), [#4](https://github.com/j-mcmillen/FlopShot/issues/4), [#5](https://github.com/j-mcmillen/FlopShot/issues/5) and [#6](https://github.com/j-mcmillen/FlopShot/issues/6).
 2. Order the boards and the parts.
 3. Install the parts that the assembler does not install.
-4. Do the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md).
+4. Do the checks before power and the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md), sections 9 and 10.
 5. Install the band-pass filters and the lenses on the cameras.
-6. Make a rigid mount that holds the two cameras and the board in a fixed position.
+6. Make a rigid mount that holds the two cameras and the board in a fixed position. The mount, a cover or a barrier must keep the eyes of persons and animals 77 mm or more away from the emitters. [The safety document](safety.md) gives the reason.
 7. Connect the cameras to the computer and to the board.
 
 ### Complete when
@@ -87,6 +88,7 @@ Get hardware that can light the ball and record it with two cameras.
 - The two cameras send images to the computer through USB.
 - A test signal on the trigger input of each camera starts an exposure.
 - The mount holds the cameras and the board. The cameras do not move when you touch the mount.
+- No person and no animal can put their eyes nearer than 77 mm to the emitters.
 - The two outputs of the side radar (TP19 and TP20) show a signal when a hand moves adjacent to the board.
 
 ### Not necessary for this stage
@@ -123,12 +125,14 @@ Get controller firmware that operates the strobe and the cameras for one shot.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 (SAFE) UNTIL THE STROBE CONTROL IS CORRECT ON AN OSCILLOSCOPE.**
 
-Do the exposure calculation to IEC 62471 before you operate the strobe at full current.
-[The safety document](safety.md) gives the hazards.
+[The safety document](safety.md) gives the exposure calculation to IEC 62471 and the hazards.
+If a failure keeps the emitters on, the radiation can be dangerous to the eyes at a distance of less than 77 mm. The firmware must find this condition from the bank voltage and tell the user.
 
 ### Complete when
 
-- With the SAFE shunt installed, the signals on TP7 and TP11 obey all the rules for the strobe.
+- With the USB-C power supply disconnected, the bank voltage less than 1 V and the SAFE shunt in the normal position, the signals on TP7, TP8 and TP11 obey all the rules for the strobe. In this condition the strobe cannot flash. With the SAFE shunt installed, TP11 stays at 0 V and you cannot measure ARM.
+- The firmware does not set ARM to high when the bank voltage is not in its limits.
+- The firmware reports a bank voltage that stays low while ARM is high.
 - With the SAFE shunt in the normal position, a manual trigger gives the set number of flashes.
 - The flash current at TP4 and the flash time agree with the specifications.
 - The measured time of each flash agrees with the time that the firmware sends, in 10 microseconds (first target).
@@ -243,7 +247,7 @@ Do this work only when it does not delay a stage.
 
 | Work | Why it is not on the critical path |
 | --- | --- |
-| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision M has no optical gate input. |
+| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision N has no optical gate input. |
 | Measured spin | The first version uses an estimated spin. |
 | Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |

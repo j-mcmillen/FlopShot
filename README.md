@@ -60,6 +60,13 @@ An STE checker tool did not examine them.
 
 **WARNING: THE SYSTEM USES AN INFRARED STROBE THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](docs/safety.md) BEFORE YOU ASSEMBLE OR OPERATE THE SYSTEM.**
 
+**WARNING: IF A FAILURE KEEPS THE INFRARED EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM FROM THE EMITTERS.**
+
+- This failure is not probable. But you must include it when you select the position of the system.
+- Put the system where the eyes of persons and animals cannot come nearer than 77 mm to the emitters. Think of children and pets.
+- You cannot see the radiation, and no lamp shows that the emitters are on.
+- [The safety document](docs/safety.md) gives the causes of this failure and the exposure values.
+
 ## License
 
 The file [LICENSE](LICENSE) gives the license of this repository (GNU General Public License, version 3).

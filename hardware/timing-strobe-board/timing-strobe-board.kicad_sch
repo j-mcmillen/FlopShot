@@ -6,8 +6,8 @@
   (title_block
     (title "FlopShot launch monitor: timing and strobe board")
     (date "2026-12-04")
-    (rev "M")
-    (comment 1 "Rev J: twelve JNJ 3838 emitters in six strings at about 2.4 A. Board placed again from the start. Not yet built.")
+    (rev "N")
+    (comment 1 "Twelve JNJ 3838 emitters in six strings at about 2.4 A. Not yet built.")
   )
   (lib_symbols
     (symbol "74xGxx:74AHCT1G125"
@@ -5583,7 +5583,7 @@
         )
       )
     )
-    (symbol "Diode:SMAJ16A"
+    (symbol "Diode:SMAJ20A"
       (pin_numbers hide)
       (pin_names
         (offset 1.016)
@@ -5599,7 +5599,7 @@
           )
         )
       )
-      (property "Value" "SMAJ16A"
+      (property "Value" "SMAJ20A"
         (at 0 -2.54 0)
         (effects
           (font
@@ -5634,7 +5634,7 @@
           hide
         )
       )
-      (property "ki_description" "400W unidirectional Transient Voltage Suppressor, 16.0Vr, SMA(DO-214AC)"
+      (property "ki_description" "400W unidirectional Transient Voltage Suppressor, 20.0Vr, SMA(DO-214AC)"
         (at 0 0 0)
         (effects
           (font
@@ -5652,7 +5652,7 @@
           hide
         )
       )
-      (symbol "SMAJ16A_0_1"
+      (symbol "SMAJ20A_0_1"
         (polyline
           (pts
             (xy -0.762 1.27)
@@ -5683,7 +5683,7 @@
           )
         )
       )
-      (symbol "SMAJ16A_1_1"
+      (symbol "SMAJ20A_1_1"
         (pin passive line
           (at -3.81 0 0)
           (length 2.54)
@@ -13037,7 +13037,7 @@
     )
     (uuid 1591ec8a-66f8-5190-bdef-dc891d1e4426)
   )
-  (text "Q1 switches all enabled strings. R23 reads total current: 10 mV per amp at TP4."
+  (text "Q1 switches all six strings. R23 reads total current: 10 mV per amp at TP4."
     (at 165.1 162.56 0)
     (effects
       (font
@@ -13751,7 +13751,7 @@
     )
     (uuid c7bc796c-636f-5f88-9410-b946dcfb6b3f)
   )
-  (text "A1 is soldered in by hand, antenna facing out, pin row at the top. It is static sensitive (250 V). VCO pin stays open."
+  (text "A1 is soldered in by hand, antenna facing out. On the board its pin row is at the bottom of its outline. Static sensitive (250 V). VCO pin stays open."
     (at 584.2 39.37 0)
     (effects
       (font
@@ -17573,7 +17573,7 @@
         hide
       )
     )
-    (property "Notes" "Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V"
+    (property "Notes" "Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
       (at 139.7 88.9 0)
       (effects
         (font
@@ -17671,7 +17671,7 @@
     )
   )
   (symbol
-    (lib_id "Diode:SMAJ16A")
+    (lib_id "Diode:SMAJ20A")
     (at 55.88 124.46 270)
     (unit 1)
     (in_bom yes)
@@ -17686,7 +17686,7 @@
         )
       )
     )
-    (property "Value" "SMAJ16A"
+    (property "Value" "SMAJ20A"
       (at 62.23 125.98 90)
       (effects
         (font
@@ -17712,7 +17712,7 @@
         hide
       )
     )
-    (property "MPN" "SMAJ16A"
+    (property "MPN" "SMAJ20A"
       (at 55.88 124.46 0)
       (effects
         (font
@@ -17721,7 +17721,16 @@
         hide
       )
     )
-    (property "LCSC" "C41376405"
+    (property "Notes" "Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A."
+      (at 55.88 124.46 0)
+      (effects
+        (font
+          (size 1.27 1.27)
+        )
+        hide
+      )
+    )
+    (property "LCSC" "C115250"
       (at 55.88 124.46 0)
       (effects
         (font
@@ -39126,7 +39135,7 @@
         (justify left)
       )
     )
-    (property "Value" "1k"
+    (property "Value" "470R"
       (at 647.7 318.77 0)
       (effects
         (font
@@ -39153,7 +39162,7 @@
         hide
       )
     )
-    (property "Notes" "Lets the SAFE shunt hold ARM low against the controller pin."
+    (property "Notes" "Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node."
       (at 645.16 317.5 0)
       (effects
         (font
@@ -39162,7 +39171,7 @@
         hide
       )
     )
-    (property "LCSC" "C21190"
+    (property "LCSC" "C23179"
       (at 645.16 317.5 0)
       (effects
         (font
@@ -39171,7 +39180,7 @@
         hide
       )
     )
-    (property "MPN" "0603WAF1001T5E"
+    (property "MPN" "0603WAF4700T5E"
       (at 645.16 317.5 0)
       (effects
         (font

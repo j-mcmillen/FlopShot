@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision M (6 December 2026). Revision M has the same parts as revision L.
+Applies to: timing and strobe board, revision N (6 December 2026). Revision N has two parts that are different from revision M: R102 and D2.
 
 ## 1. About this document
 
@@ -18,9 +18,9 @@ The paths start at the folder `hardware/`.
 | File | Contents |
 | --- | --- |
 | `timing-strobe-board/docs/bom.csv` | All parts, with notes for each part |
-| `timing-strobe-board/fab/rev-M/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
-| `timing-strobe-board/fab/rev-M/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
-| `timing-strobe-board/fab/rev-M/fit-by-hand.csv` | Parts that you install by hand |
+| `timing-strobe-board/fab/rev-N/jlcpcb-bom.csv` | Parts that the assembler installs, in the JLCPCB format |
+| `timing-strobe-board/fab/rev-N/jlcpcb-cpl.csv` | Position and rotation of the parts that the assembler installs |
+| `timing-strobe-board/fab/rev-N/fit-by-hand.csv` | Parts that you install by hand |
 
 ## 3. Summary
 
@@ -30,6 +30,8 @@ The paths start at the folder `hardware/`.
 | Parts that you install by hand (through-hole connectors and the radar module) | 8 | 8 |
 | Positions that stay empty (options) | 0 | 0 |
 | Total | 73 | 167 |
+
+The file `jlcpcb-bom.csv` has one line for each JLCPCB part number: 55 lines for the 159 parts. Some lines of this document use the same part number.
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
@@ -42,9 +44,12 @@ The column "Installed by" shows who installs the part.
 - **PD controller (U10).** Use the CH224A (JLCPCB C42459160). The CH224K has the same pins but needs different resistors.
 - **Capacitor C76.** This capacitor must be the C0G type. Other ceramic types change vibration into a signal at the microphone.
 - **Controller board.** The ESP32-S3 development board is not in the parts list. It installs in the sockets J2 and J3.
-- **Sockets J2 and J3.** Each socket is a strip of 22 positions with a 2.54 mm pitch. No JLCPCB part number is selected for them.
+- **Sockets J2 and J3.** Each socket is a strip of 22 positions with a 2.54 mm pitch. No JLCPCB part number is selected for them. Strips of 22 positions are not common. You can cut strips of 40 positions.
 - **Header J6.** A pin header with 4 positions and a 2.54 mm pitch. No JLCPCB part number is selected for it.
 - **Shunts.** The shunts for J6, J9 and J10 are not in the parts list. Use standard 2.54 mm shunts.
+- **Stock.** Read the stock of each part when you make the order. On 6 December 2026, one source showed no stock for the USB-C receptacle J1 (C5143397) and for the camera connectors J4 and J5 (C265102). Do not accept an order without a part.
+- **Resistor R7.** This resistor sets the voltage of the power supply to 15 V. Do not use a different value. The datasheet of the CH224A does not give the voltage without this resistor.
+- **Resistors R2 and R3.** These resistors set the continuous current of the emitters in a failure. Do not use a smaller value. [The safety document](../../docs/safety.md) gives the hazard.
 
 Buy the emitters, the MOSFET and the gate driver from an authorized distributor or from the assembler.
 These parts set the output and the safety limits of the strobe.
@@ -73,7 +78,7 @@ These parts set the output and the safety limits of the strobe.
 | C99 | 1 | 10uF 50V | C_1206_3216Metric | CL31A106KBHNNNE | C13585 | Assembler |
 | C103 | 1 | 22nF | C_0603_1608Metric | CL10B223KB8NNNC | C21122 | Assembler |
 | D1 | 1 | SS34 | D_SMA | SS34 | C8678 | Assembler |
-| D2 | 1 | SMAJ16A | D_SMA | SMAJ16A | C41376405 | Assembler |
+| D2 | 1 | SMAJ20A | D_SMA | SMAJ20A | C115250 | Assembler |
 | D3 | 1 | Yellow | LED_0603_1608Metric | NCD0603Y2 | C89811 | Assembler |
 | D4 | 1 | SS34 | D_SMA | SS34 | C8678 | Assembler |
 | D5 | 1 | Red | LED_0603_1608Metric | KT-0603R | C2286 | Assembler |
@@ -114,7 +119,7 @@ These parts set the output and the safety limits of the strobe.
 | R85 | 1 | 5.6k | R_0603_1608Metric | 0603WAF5601T5E | C23189 | Assembler |
 | R87 | 1 | 47k | R_0603_1608Metric | 0603WAF4702T5E | C25819 | Assembler |
 | R101 | 1 | 1k | R_1206_3216Metric | 1206W4F1001T5E | C4410 | Assembler |
-| R102 | 1 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
+| R102 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
 | R104 | 1 | 15k | R_0603_1608Metric | 0603WAF1502T5E | C22809 | Assembler |
 | R107 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
 | R111 R112 | 2 | 4.7k | R_0603_1608Metric | 0603WAF4701T5E | C23162 | Assembler |

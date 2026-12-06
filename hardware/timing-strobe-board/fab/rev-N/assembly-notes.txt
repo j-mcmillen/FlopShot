@@ -1,0 +1,33 @@
+FlopShot timing and strobe board, rev N: notes for assembly
+
+1. D10 to D21 (C19185848, JNJ 3838 infrared LED). Polarised. Twelve parts, all the same way round.
+   Pin 3 is the cathode. On the board the cathode land is the upper of the three lands when the
+   text "IR STROBE" is at the bottom. A short silkscreen bar is above each footprint, on the
+   cathode side.
+   In the placement preview: pin 3 at the top, beside the bar; the "+" mark of the footprint
+   toward the bottom edge of the board.
+   On the part: a narrow strip is visible through the lens, off-centre. The strip is on the
+   cathode side. In the tape, the cathode side faces away from the sprocket holes.
+   Maximum reflow temperature 245 C for 10 s (data sheet). Reflow one time only. Use the parts
+   within 24 hours of opening the bag.
+
+2. C3 and C4 (C401766, 1000 uF 25 V). Polarised. A "+" is printed on the board at each part.
+   Both positive ends face the middle of the board: C3 positive on its left, C4 positive on
+   its right.
+
+3. J4 and J5 (C265102, JST side-entry sockets). The opening faces outward, off the board edge.
+   The four contact pads are on the inner side.
+
+4. U10 (C42459160, CH224A, ESSOP-10). The centre pad is the only ground connection of the
+   part. It must solder.
+
+5. Top side only. No surface-mount position is empty: fit all 159 parts in the parts file.
+
+6. Twenty parts are between the two rows of holes for J2 and J3: U2, U3, U4, U5, R30, R31,
+   R32, R33, R35, R104, C30, C31, C32, C33, C34, C35, C40, C41, C42, C104. This is intended.
+
+7. Not fitted by JLCPCB (through-hole, fitted later by the customer): A1, J2, J3, J6, J9,
+   J10, J12, J13.
+
+8. Please do not continue the order if a part is out of stock. The customer cannot fit
+   surface-mount parts afterwards.
