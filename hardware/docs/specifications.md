@@ -152,7 +152,7 @@ All signals are on the row that points into the board (J2). The other row (J3) c
 | GPIO17 | FSIN_CMD | Camera trigger command output |
 | GPIO18 | MIC_TRIG_N | Impact trigger input |
 
-The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO48) and the UART pins.
+The board does not use the strapping pins (GPIO0, GPIO3, GPIO45, GPIO46), the USB pins (GPIO19, GPIO20), the PSRAM pins (GPIO35 to GPIO37), the LED pins (GPIO38, GPIO47, GPIO48) and the UART pins.
 
 ### 3.8 Other connectors
 

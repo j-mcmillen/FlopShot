@@ -277,7 +277,7 @@ Do these items before you order the board:
 - Use a diode tester on one emitter. Find which side of the emitter is the cathode. The datasheet does not show this clearly.
 - Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
 - Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
-- Read the pin labels on the controller board. Compare them with the pin names on the board layout.
+- The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Make sure that pin 1 of the camera cable connects to FSIN.
 - Measure the trigger input and the strobe output of the camera with an oscilloscope.
 - Open the board in your version of KiCad. Do the design rule check.

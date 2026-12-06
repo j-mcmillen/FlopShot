@@ -83,7 +83,7 @@ Rev K changes the controller to an ESP32-S3 development board and places the boa
 **Controller**
 
 - **Part:** an ESP32-S3 development board with the DevKitC-1 pin order: two rows of 22 pins, rows 25.4 mm apart (measured on the board in hand), ESP32-S3-WROOM-1 N16R8 module (16 MB flash, 8 MB PSRAM), two USB-C sockets. It plugs into two 1x22 socket strips (J2, J3).
-- **Why:** two processor cores and a floating point unit for the radar signal, which is the first trigger; 33 pins on its headers against 13, of which 23 have no boot, USB, UART, LED or PSRAM job; four pulse-train outputs and four inputs, and capture timers that stamp an edge to 12.5 ns.
+- **Why:** two processor cores and a floating point unit for the radar signal, which is the first trigger; 33 pins on its headers against 13, of which 22 have no boot, USB, UART, LED or PSRAM job; four pulse-train outputs and four inputs, and capture timers that stamp an edge to 12.5 ns.
 - **Position:** along the top edge, antenna end to the left, both USB sockets at the right edge. Socket pin 22 (the USB end) is 2.54 mm from the right edge, so the sockets stand a little proud of the board.
 - **Pins:** every signal is on the inner row (J2), the row that faces into the board. Each signal leaves the row beside the block that uses it. The outer row (J3) is ground only.
 
@@ -103,7 +103,7 @@ Rev K changes the controller to an ESP32-S3 development board and places the boa
 | GPIO11 | Optical gate in | |
 | GPIO12, GPIO13, GPIO14 | Debug header J12 | |
 
-- **Pins not used:** the boot pins (GPIO0, 3, 45, 46), the USB pins (GPIO19, 20), the PSRAM pins (GPIO35 to 37), the LED pins (GPIO38, 48) and the UART pins (TX, RX).
+- **Pins not used:** the boot pins (GPIO0, 3, 45, 46), the USB pins (GPIO19, 20), the PSRAM pins (GPIO35 to 37), the LED pins (GPIO38, 47, 48: which one drives the RGB LED differs between board versions) and the UART pins (TX, RX).
 - **Power-up:** the flash, ARM and camera trigger outputs are on pins that Espressif lists with a low-level glitch only at power-up. ARM is also pulled low on the board.
 - **Removed:** the IO0 SEL header J11 (the optical gate and the bank voltage each have a pin now), the boot-pin pull-up R99, the two pull-up positions R105 and R106, and test point TP21.
 - **Headers:** RADAR (J8) is now 5V, 3V3, GND, DIN, BCLK, WS; pins 2, 4, 5 and 6 sit directly under the controller pins they connect to. DEBUG (J12) is now 3V3, GPIO12, GPIO13, GPIO14, GND, GND; pins 2 to 4 sit under their controller pins.
@@ -146,7 +146,8 @@ One figure is worse: the microphone trigger is longer, because the microphone st
 **What rev K does not know yet**
 
 - The controller board's outline was taken from a photograph: about 57 x 28 mm, the last pin about 1.5 mm from the USB end. Only the row spacing was measured. Measure the length and the distance from the last pin to the USB end before the order.
-- The pin order was read from the photograph for the outer row and from Espressif's DevKitC-1 documents for the inner row. Read the inner row's silkscreen on the real board against the table above.
+- The pin order agrees, pin for pin, with the seller's pinout sheet for the N16R8 board (checked on 6 December 2026) and, for the outer row, with a photograph of a real board. It has not been read off the inner row of a real board.
+- The seller's sheets show two variants with the same pin order. With a CH343P bridge (the variant in the photograph), the ESP32-S3's own USB socket is on the GPIO14 side: the lower of the two sockets on the right edge. With a CP2102 bridge the two sockets are swapped. The board takes either.
 - The antenna end of the controller board reaches about 6 mm past its last pins, 8.5 mm above this board. No part stands under it.
 
 ### What changed from rev H (rev J)
@@ -376,7 +377,7 @@ The controller board came with its pin headers fitted.
 12. **Eye safety.** The calculation is in "Eye safety" above. Still open: a measurement of the real output at 2.4 A, and an enclosure that keeps faces 100 mm or more from the emitters.
 13. **Emitter data above 1 A.** JNJ gives forward voltage and output up to 1 A only. The 2.4 A string current and the light figure are extrapolated. On the first board, read the flash current at TP4, marked ISENSE (10 mV per amp, the sum of six strings: about 150 mV) and compare the picture brightness with the estimate.
 14. **One reflow only.** JNJ allows one reflow for this part. The board has parts on one side only, so one pass is enough; tell the assembler not to rework the emitters with a second pass.
-15. **Controller board fit (new in rev K).** Measured: the row spacing, 25.4 mm. Not measured: the board's length and the distance from the last pin to the USB end; the footprint assumes the last pin is about 1.5 mm from that end. Not confirmed on the real board: the pin order of the inner row. See "What rev K does not know yet" above.
+15. **Controller board fit (new in rev K).** Measured: the row spacing, 25.4 mm. Not measured: the board's length and the distance from the last pin to the USB end; the footprint assumes the last pin is about 1.5 mm from that end. The pin order agrees with the seller's pinout sheet; the inner row has not been read off a real board. The plugs pass above this board, so a distance of about 1 mm to 4 mm works. See "What rev K does not know yet" above.
 16. **Controller board supply pins (new in rev K).** The board's 5 V and 3.3 V logic runs from the controller board's 5V and 3V3 pins. How much current its regulator can give, and whether its 5V pin is fed from both USB sockets, were not looked up for this clone.
 
 ## Regenerating the schematic and the board

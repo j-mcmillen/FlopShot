@@ -51,9 +51,9 @@ The board does not use these pins. Do not configure them as outputs.
 | GPIO0, GPIO3, GPIO45, GPIO46 | Strapping pins. They select the boot mode at reset. |
 | GPIO19, GPIO20 | USB data lines of the controller |
 | GPIO35, GPIO36, GPIO37 | Connected to the PSRAM in the module |
-| GPIO38, GPIO48 | One of them operates the LED on the controller board. The pin is different between board versions. |
+| GPIO38, GPIO47, GPIO48 | One of them operates the RGB LED on the controller board. The pin is different between board versions. The pin sheet of the seller shows the LED adjacent to GPIO47 and GPIO48. |
 | GPIO43 (TX), GPIO44 (RX) | UART console through the second USB socket |
-| GPIO1, GPIO2, GPIO21, GPIO39 to GPIO42, GPIO47 | Free. They are on the outer row of the socket. The board has no connection to them. |
+| GPIO1, GPIO2, GPIO21, GPIO39 to GPIO42 | Free. They are on the outer row of the socket. The board has no connection to them. |
 
 ## 4. Rules for the strobe
 
@@ -118,7 +118,9 @@ These values come from the design review of revision F.
 
 ## 7. Items that are open
 
-- Find which of the two USB sockets on the controller board is the USB port of the ESP32-S3 and which is the UART port.
-- Make sure that the pin sequence on the controller board agrees with the table in section 3. Read the labels on the board.
+- The controller board has two versions with the same pin sequence. Read the label adjacent to each USB socket.
+  - Version with a CH343P bridge: the USB port of the ESP32-S3 is the socket on the side of GPIO14. This is the lower of the two sockets on the right edge of the board. The other socket is the UART port.
+  - Version with a CP2102 bridge: the two sockets are in the opposite positions.
+- The pin sequence in section 3 agrees with the pin sheet of the seller. Before you order the board, read the labels on one controller board again.
 - Measure the camera trigger delay and the camera strobe signal.
 - Define the messages between the controller firmware and the computer software.
