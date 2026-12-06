@@ -220,15 +220,17 @@ T_PD = {
 }
 T_CAMA = {
     'R51':  [('2', (15.0, 33.0)), ('1', (16.65, 33.0))],            # rev L: link in line with the trigger pin of J4; controller side inboard
-    'R53':  [('1', (15.175, 40)), ('2', (16.825, 40))],
-    'R111': [('1', (23.175, 36)), ('2', (24.825, 36))],
+    'R54':  [('1', (13.0, 37.0)), ('2', (14.65, 37.0))],            # rev L: series resistor in line with the strobe pin of J4
+    'R111': [('2', (13.0, 38.9)), ('1', (14.65, 38.9))],            # rev L: pull-up, its strobe pad directly below the series resistor's
+    'TP13': ('at', (17.2, 37.0)),                                   # rev L: strobe signal of camera A, after the series resistor
     'TP12': ('at', (12.9, 33.0)),                                   # rev L: on the trigger line, between the socket and the link
 }
 T_CAMB = {
     'R52':  [('1', (82.75, 39.0)), ('2', (84.4, 39.0))],            # rev L: link in line with the trigger pin of J5 (pin 1 is the lower pin here)
-    'R55':  [('1', (87.625, 33.1)), ('2', (85.975, 33.1))],         # rev L: strobe parts in the rows of the strobe pin, so the two camera nets do not cross
-    'R112': [('1', (85.975, 35.0)), ('2', (87.625, 35.0))],
+    'R56':  [('1', (87.0, 35.0)), ('2', (85.35, 35.0))],            # rev L: series resistor in line with the strobe pin of J5
+    'R112': [('2', (87.0, 33.1)), ('1', (85.35, 33.1))],            # rev L: pull-up, its strobe pad directly above the series resistor's
     'TP22': ('at', (87.0, 39.0)),
+    'TP14': ('at', (82.8, 35.0)),                                   # rev L: strobe signal of camera B, after the series resistor
 }
 
 # ---------------------------------------------------------------- strobe block (rev J frame): bank, strings, clamp, switch, driver
@@ -304,18 +306,7 @@ PADS['J10'] = [('1', (91.9, 50.3)), ('3', (96.98, 50.3))]            # SAFE, at 
 PLACE.update({'TP7': (74.0, 50.4, 0), 'TP8': (76.9, 50.4, 0), 'TP9': (79.8, 50.4, 0), 'TP10': (82.7, 50.4, 0),
               'TP11': (85.6, 50.4, 0), 'TP17': (88.5, 50.4, 0)})
 
-# ---------------------------------------------------------------- centre: camera strobe comparator, gate and sync connectors
-CMP = {'U8': [('1', (63.825, 83.295)), ('5', (68.775, 87.105))]}
-two('R57', 64.5, 79.9, '+3V3', '/STB_REF', into=CMP)                 # threshold divider
-two('R58', 67.8, 79.9, '/STB_REF', 'GND', into=CMP)
-two('C52', 63.9, 81.6, 'GND', '/STB_REF', 'c', into=CMP)
-two('C53', 68.4, 81.6, 'GND', '+5V', 'c', into=CMP)                  # supply decoupling, at pin 8
-two('R54', 64.3, 88.8, '/STROBE_A', '/STB_A_IN', into=CMP)           # input series resistors
-two('R56', 68.3, 88.8, '/STB_B_IN', '/STROBE_B', into=CMP)
-two('R59', 64.3, 90.6, '/STB_A', '+3V3', into=CMP)                   # output pull-ups
-two('R60', 68.3, 90.6, '/STB_B', '+3V3', into=CMP)
-take(CMP, T_cmp)
-PLACE.update({'TP13': (59.0, 46.6, 0), 'TP14': (59.0, 49.6, 0)})     # STB_A, STB_B
+# ---------------------------------------------------------------- centre: strobe test points and the sync connector (rev L: no comparator, no gate)
 # sync output: the buffer and its series resistor sit on the path of the gate signal from the limiter to the driver
 PADS['J13'] = [('1', (48.0, 54.5)), ('4', (42.0, 54.5))]
 PADS['U15'] = [('1', (57.14, 53.95)), ('4', (54.86, 52.05))]

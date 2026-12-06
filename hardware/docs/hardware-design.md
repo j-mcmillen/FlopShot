@@ -18,7 +18,7 @@ It contains more data than this document, but it does not obey the STE rules.
 ## 2. Status
 
 Revision L is a design. No board of this revision exists at this time.
-Revision L has a different camera trigger circuit from revision K, and it has no optical gate input. The other circuits are the same.
+Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
 Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
@@ -117,8 +117,12 @@ GPIO11 supplies the trigger current for camera B through the link R52.
 R51 and R52 are 0 ohm. The trigger current is approximately 9 mA for each camera (calculated).
 The camera makes an image when the trigger goes from low to high.
 Revision K had two 5 V buffers and 1 kilohm resistors in this circuit. They gave approximately 3 mA, which is less than the camera datasheet shows.
-U8 (LM393) compares each camera strobe signal with a reference of approximately 0.9 V.
-The outputs of U8 go to GPIO15 and GPIO16.
+The strobe output of the camera is the transistor of an optocoupler. It is a switch to ground that is closed while the shutter is open.
+R111 and R112 (4.7 kilohm) pull the two strobe lines up to 3.3 V.
+R54 and R56 (1 kilohm) connect the strobe lines to GPIO15 and GPIO16.
+Thus the signal at the controller is low while the shutter is open.
+The strobe signal does not start a flash. It tells the firmware when the shutter is open. The firmware gives the flash command.
+Revision K had a comparator (U8) in this circuit, because the level of the camera signal was not known.
 
 ### Block H: microphone trigger
 
@@ -176,7 +180,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 
 | Test point | Signal | Test point | Signal |
 | --- | --- | --- | --- |
-| TP1 | Bank voltage (VBANK) | TP14 | Strobe signal B after the comparator |
+| TP1 | Bank voltage (VBANK) | TP14 | Strobe signal B at the controller side of R56 |
 | TP2 | Gate of Q1 | TP15 | Microphone signal at the comparator |
 | TP3 | Switch node (SW) | TP16 | Microphone trigger output |
 | TP4 | Flash current, 10 mV for each ampere | TP17 | +15V supply |
@@ -187,7 +191,7 @@ R103 and R104 divide the bank voltage for GPIO10.
 | TP10 | Flash pulse to the gate driver circuit | TP23 to TP26 | Ground posts with a 1 mm hole |
 | TP11 | ARM | | |
 | TP12 | Trigger output to camera A | | |
-| TP13 | Strobe signal A after the comparator | | |
+| TP13 | Strobe signal A at the controller side of R54 | | |
 
 ## 7. Board layout
 
@@ -281,7 +285,6 @@ Do these items before you order the board:
 - Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
-- The strobe inputs are not correct for the camera at this time. The camera strobe output is a switch to ground, and the pull-up resistors R111 and R112 are not installed.
 - Open the board in your version of KiCad. Do the design rule check.
 - Examine the placement preview of the assembler.
 

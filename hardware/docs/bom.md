@@ -26,10 +26,10 @@ The paths start at the folder `hardware/`.
 
 | Group | Lines | Parts |
 | --- | --- | --- |
-| Parts that the assembler installs (surface-mount, front side) | 70 | 172 |
+| Parts that the assembler installs (surface-mount, front side) | 71 | 165 |
 | Parts that you install by hand (through-hole connectors and the radar module) | 9 | 9 |
-| Positions that stay empty (options) | 6 | 7 |
-| Total | 85 | 188 |
+| Positions that stay empty (options) | 5 | 5 |
+| Total | 85 | 179 |
 
 The column "JLCPCB part" gives the part number in the JLCPCB parts library.
 The column "Installed by" shows who installs the part.
@@ -65,7 +65,7 @@ These parts set the output and the safety limits of the strobe.
 | C20 | 1 | 1uF 50V | C_0805_2012Metric | CL21B105KBFNNNE | C28323 | Assembler |
 | C22 | 1 | 1nF 50V | C_0603_1608Metric | - | - | Not installed |
 | C30 C34 | 2 | 10nF C0G | C_0603_1608Metric | 0603N103J500CT | C2894187 | Assembler |
-| C31 C32 C33 C35 C41 C52 C53 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105 | 20 | 100nF | C_0603_1608Metric | CC0603KRX7R9BB104 | C14663 | Assembler |
+| C31 C32 C33 C35 C41 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105 | 18 | 100nF | C_0603_1608Metric | CC0603KRX7R9BB104 | C14663 | Assembler |
 | C40 C42 C83 C87 C91 C94 C96 C98 C101 | 9 | 10uF 25V | C_0805_2012Metric | CL21A106KAYNNNE | C15850 | Assembler |
 | C70 C80 C82 C86 | 4 | 100pF | C_0603_1608Metric | CL10C101JB8NNNC | C14858 | Assembler |
 | C76 | 1 | 10nF C0G | C_0603_1608Metric | 0603N103J500CT | C2894187 | Assembler |
@@ -105,21 +105,21 @@ These parts set the output and the safety limits of the strobe.
 | Q1 | 1 | AOD4184A | TO-252-2 | AOD4184A | C99124 | Assembler |
 | R1 R36 R75 R77 R86 R90 R94 | 7 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
 | R2 R3 R98 | 3 | 68R 2W | R_2512_6332Metric | FRP2512F68R0TS | C7468384 | Assembler |
-| R4 R33 R59 R60 R76 | 5 | 4.7k | R_0603_1608Metric | 0603WAF4701T5E | C23162 | Assembler |
+| R4 R33 R76 | 3 | 4.7k | R_0603_1608Metric | 0603WAF4701T5E | C23162 | Assembler |
 | R5 | 1 | 0R | R_1206_3216Metric | 1206W4F0000T5E | C17888 | Assembler |
 | R6 | 1 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
 | R7 | 1 | 56k 1% | R_0603_1608Metric | 0603WAF5602T5E | C23206 | Assembler |
 | R10 R11 R12 R13 R14 R15 | 6 | 3R 2W | R_2512_6332Metric | MFCR2512F3R00Q9R | C42415570 | Assembler |
 | R20 | 1 | 4.7R | R_0603_1608Metric | 0603WAF470KT5E | C23164 | Assembler |
 | R21 | 1 | 2.2R | R_0603_1608Metric | 0603WAF220KT5E | C22939 | Assembler |
-| R22 R31 R32 R34 R54 R56 R58 R70 R73 R74 R88 R92 | 12 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
+| R22 R31 R32 R34 R70 R73 R74 R88 R92 | 9 | 10k | R_0603_1608Metric | 0603WAF1002T5E | C25804 | Assembler |
 | R23 | 1 | 10mR 1% | R_2512_6332Metric | HoJLR2512-3W-10mR-1% | C2903468 | Assembler |
 | R24 | 1 | 10R | R_0805_2012Metric | - | - | Not installed |
 | R30 R91 R95 R100 | 4 | 100R | R_0603_1608Metric | 0603WAF1000T5E | C22775 | Assembler |
 | R35 | 1 | 30k | R_0603_1608Metric | 0603WAF3002T5E | C22984 | Assembler |
 | R51 R52 | 2 | 0R | R_0603_1608Metric | 0603WAF0000T5E | C21189 | Assembler |
-| R53 R55 R71 R72 R79 R82 R83 R89 R93 R96 R97 R103 | 12 | 100k | R_0603_1608Metric | 0603WAF1003T5E | C25803 | Assembler |
-| R57 | 1 | 27k | R_0603_1608Metric | 0603WAF2702T5E | C22967 | Assembler |
+| R54 R56 | 2 | 1k | R_0603_1608Metric | 0603WAF1001T5E | C21190 | Assembler |
+| R71 R72 R79 R82 R83 R89 R93 R96 R97 R103 | 10 | 100k | R_0603_1608Metric | 0603WAF1003T5E | C25803 | Assembler |
 | R84 | 1 | 24k | R_0603_1608Metric | 0603WAF2402T5E | C23352 | Assembler |
 | R85 | 1 | 5.6k | R_0603_1608Metric | 0603WAF5601T5E | C23189 | Assembler |
 | R87 | 1 | 47k | R_0603_1608Metric | 0603WAF4702T5E | C25819 | Assembler |
@@ -128,13 +128,13 @@ These parts set the output and the safety limits of the strobe.
 | R104 | 1 | 15k | R_0603_1608Metric | 0603WAF1502T5E | C22809 | Assembler |
 | R107 | 1 | 470R | R_0603_1608Metric | 0603WAF4700T5E | C23179 | Assembler |
 | R108 | 1 | 1k | R_0603_1608Metric | - | - | Not installed |
-| R111 R112 | 2 | 10k | R_0603_1608Metric | - | - | Not installed |
+| R111 R112 | 2 | 4.7k | R_0603_1608Metric | 0603WAF4701T5E | C23162 | Assembler |
 | RV1 | 1 | 20k | Potentiometer_Bourns_TC33X_Vertical | TC33X-2-203E | C720648 | Assembler |
 | U1 | 1 | UCC27511A | SOT-23-6 | UCC27511ADBVR | C2676982 | Assembler |
 | U2 U5 | 2 | 74LVC1G123 | VSSOP-8_2.3x2mm_P0.5mm | SN74LVC1G123DCUR | C352969 | Assembler |
 | U3 | 1 | 74LVC1G10 | SOT-23-6 | SN74LVC1G10DBVR | C403721 | Assembler |
 | U4 | 1 | 74LVC1G02 | SOT-23-5 | SN74LVC1G02DBVR | C16360 | Assembler |
-| U8 U9 | 2 | LM393 | SOIC-8_3.9x4.9mm_P1.27mm | LM393DR2G | C7955 | Assembler |
+| U9 | 1 | LM393 | SOIC-8_3.9x4.9mm_P1.27mm | LM393DR2G | C7955 | Assembler |
 | U10 | 1 | CH224A | ESSOP-10-1EP_3.9x4.9mm_P1mm_EP2.1x3.3mm | CH224A | C42459160 | Assembler |
 | U11 | 1 | LMV321 | SOT-23-5 | LMV321IDBVR | C7972 | Assembler |
 | U12 | 1 | MCP6022 | SOIC-8_3.9x4.9mm_P1.27mm | MCP6022T-I/SN | C57639 | Assembler |

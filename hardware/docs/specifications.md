@@ -14,6 +14,7 @@ An STE checker tool did not examine the text.
 
 - Revision L is a design. No board of this revision exists at this time.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
+- Revision L has a different strobe input circuit from revision K: a pull-up resistor for each camera and no comparator.
 - Revision L has no optical gate input.
 - Revision K and revision L have an ESP32-S3 controller board. Revision J had an ESP32-C3 SuperMini.
 - Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
@@ -95,8 +96,10 @@ Remove a link to switch off that string.
 | Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. |
 | Trigger current | Approximately 9 mA for each camera (calculated) |
 | Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. Install a resistor to decrease the trigger current. |
-| Strobe input | Comparator. The threshold is approximately 0.9 V. The output to the controller is high when the camera signal is above the threshold. |
-| Strobe input, pull-up option | Install R111 and R112 (10 kilohm to 3.3 V) |
+| Strobe output of the camera | The transistor of an optocoupler: a switch between the two strobe pins. The switch is closed while the shutter is open (camera datasheet). |
+| Strobe input | A 4.7 kilohm resistor to 3.3 V (R111, R112) and a 1 kilohm resistor in series to the controller pin (R54, R56) |
+| Strobe signal at the controller | Low while the shutter is open. High when the shutter is closed or when no camera is connected. |
+| Current in the camera switch | 0.7 mA (calculated) |
 
 GPIO17 gives the trigger for camera A. GPIO11 gives the trigger for camera B.
 The camera has two headers with two pins each: one for the trigger and one for the strobe. A plus sign shows the positive pin of each header.
@@ -153,8 +156,8 @@ All signals are on the row that points into the board (J2). The other row (J3) c
 | GPIO12 | IO12 | Debug header J12 |
 | GPIO13 | IO13 | Debug header J12 |
 | GPIO14 | IO14 | Debug header J12 |
-| GPIO15 | STB_A | Strobe signal from camera A |
-| GPIO16 | STB_B | Strobe signal from camera B |
+| GPIO15 | STB_A | Strobe signal from camera A. Low while the shutter is open. |
+| GPIO16 | STB_B | Strobe signal from camera B. Low while the shutter is open. |
 | GPIO17 | FSIN_A_CMD | Trigger output to camera A |
 | GPIO18 | MIC_TRIG_N | Impact trigger input |
 
@@ -196,7 +199,8 @@ Keep a distance of 100 mm or more between the emitters and the eyes of persons a
 ## 6. Items that are not specifications at this time
 
 - The delay between the camera trigger and the start of the exposure.
-- The voltage of the camera strobe output.
+- The delay of the strobe signal when the shutter closes. The optocoupler of the camera opens slowly.
+- The trigger current that the camera needs.
 - The accuracy of the measured ball speed and direction.
 - The sound level of an impact at the microphone.
 

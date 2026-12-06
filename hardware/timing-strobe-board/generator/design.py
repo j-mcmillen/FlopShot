@@ -291,7 +291,7 @@ s.text('5 V comes from its USB ports.', ox + 60.96, oy + 97.79, 1.27)
 # ------------------------------------------------------------------ G: camera interface
 ox, oy = X3, Y2
 title('G. Camera trigger out and strobe in', ox, oy, W3, H,
-      'Each controller pin drives the trigger LED of one camera (200 ohm on the camera, about 10 mA at 3.3 V). STROBE is squared up at a 0.9 V threshold.')
+      'Each controller pin drives the trigger LED of one camera (200 ohm on the camera, about 10 mA at 3.3 V). The camera strobe output is a switch to ground: a pull-up makes it a logic signal.')
 for k, (uref, rref, jref, name, y) in enumerate(((None, 'R51', 'J4', 'A', oy + 33.02), (None, 'R52', 'J5', 'B', oy + 81.28))):
     r = s.place('Device:R', rref, '0R', ox + 71.12, y, rot=90, footprint=FP['r0603'], ref_at=(0, -3.0), val_at=(0, 3.6),
                 fields={'Notes': 'Link from the controller pin to the camera trigger. Fit a resistor here to lower the trigger current.'})
@@ -299,21 +299,15 @@ for k, (uref, rref, jref, name, y) in enumerate(((None, 'R51', 'J4', 'A', oy + 3
     conn(r.pin(2), 'FSIN_%s' % name, 5.08)
     j = s.place('Connector:Conn_01x04_Pin', jref, 'Camera %s' % name, ox + 99.06, y, footprint=FP['ph4'], fields={'MPN': 'S4B-PH-SM4-TB(LF)(SN)'})
     conn(j.pin(1), 'FSIN_%s' % name); conn(j.pin(2), 'GND', 15.24); conn(j.pin(3), 'STROBE_%s' % name); conn(j.pin(4), 'GND', 15.24)
-    R('R%d' % (53 + 2 * k), '100k', ox + 134.62, y, 'STROBE_%s' % name, 'GND')
-    R('R%d' % (54 + 2 * k), '10k', ox + 147.32, y, 'STROBE_%s' % name, 'STB_%s_IN' % name)
-    cu = s.place('Comparator:LM393', 'U8', 'LM393', ox + 177.8, y, unit=k + 1, footprint=FP['soic8'], fields={'MPN': 'LM393DR2G'})
-    plus, minus, out = (3, 2, 1) if k == 0 else (5, 6, 7)
-    conn(cu.pin(plus), 'STB_%s_IN' % name); conn(cu.pin(minus), 'STB_REF'); conn(cu.pin(out), 'STB_%s' % name)
-    R('R%d' % (59 + k), '4.7k', ox + 200.66, y - 2.54, '+3V3', 'STB_%s' % name)
-vchain(ox + 218.44, oy + 22.86, [('R', 'R57', '27k', FP['r0603'], {}), ('R', 'R58', '10k', FP['r0603'], {})], ['+3V3', 'STB_REF', 'GND'])
-C('C52', '100nF', ox + 218.44, oy + 71.12, 'STB_REF', 'GND')
-C('C53', '100nF', ox + 127.0, oy + 58.42, '+5V', 'GND')
-u8p = s.place('Comparator:LM393', 'U8', 'LM393', ox + 111.76, oy + 58.42, unit=3, footprint=FP['soic8'], fields={'MPN': 'LM393DR2G'})
-conn(u8p.pin(8), '+5V'); conn(u8p.pin(4), 'GND')
+    R('R%d' % (111 + k), '4.7k', ox + 134.62, y, '+3V3', 'STROBE_%s' % name,
+      fields={'Notes': 'Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA).'})
+    R('R%d' % (54 + 2 * k), '1k', ox + 147.32, y, 'STROBE_%s' % name, 'STB_%s' % name,
+      fields={'Notes': 'Series resistor between the camera cable and the controller pin.'})
 for i, (ref, net) in enumerate((('TP12', 'FSIN_A'), ('TP13', 'STB_A'), ('TP14', 'STB_B'))):
     TP(ref, net, ox + 162.56, oy + 50.8 + i * 7.62)
 s.text('J4, J5: 1 = FSIN+, 2 = FSIN- (GND), 3 = STROBE+, 4 = STROBE- (GND). The camera has two 2-pin headers; a plus sign is printed beside each.', ox, oy + 106.68, 1.27)
 s.text('Trigger: GPIO17 = camera A, GPIO11 = camera B, active high, 3.3 V. The camera input is an optocoupler LED.', ox, oy + 110.49, 1.27)
+s.text('Strobe: STB_A (GPIO15) and STB_B (GPIO16) are low while that camera shutter is open, high when it is closed or no camera is connected.', ox, oy + 114.3, 1.27)
 
 # ------------------------------------------------------------------ H: microphone trigger
 ox, oy = X2, Y3
@@ -485,8 +479,6 @@ C('C104', '100nF', ox + 142.24, y1, 'VBANK_SNS', 'GND')
 R('R107', '470R', ox + 190.5, y1, 'SYNC_DRV', 'SYNC_OUT')
 R('R108', '1k', ox + 208.28, y1, 'SYNC_OUT', 'GND', dnp=True, fields={'Notes': NF + 'Fit to divide SYNC_OUT down: 1k gives 3.4 V.'})
 y2 = oy + 71.12
-R('R111', '10k', ox + 43.18, y2, '+3V3', 'STROBE_A', dnp=True, fields={'Notes': NF + 'Pull-up for an open-drain camera STROBE output.'})
-R('R112', '10k', ox + 60.96, y2, '+3V3', 'STROBE_B', dnp=True, fields={'Notes': NF + 'Pull-up for an open-drain camera STROBE output.'})
 jp8 = s.place('Jumper:Jumper_2_Bridged', 'JP8', '0R', ox + 86.36, y2, footprint=FP['r0603'], dnp=True,
               fields={'Notes': NF + 'Puts 5 V on pin 4 of the sync connector.'})
 conn(jp8.pin(1), '+5V'); conn(jp8.pin(2), 'SYNC_5V')
@@ -532,7 +524,7 @@ JLC_BY_VALUE = {
 }
 JLC_BY_REF = {
     'D1': ('C8678', None), 'D4': ('C8678', None), 'D2': ('C41376405', None), 'D6': ('C19077409', None), 'D7': ('C19077410', None),
-    'D3': ('C89811', None), 'D5': ('C2286', 'KT-0603R'), 'U8': ('C7955', None), 'U9': ('C7955', None),
+    'D3': ('C89811', None), 'D5': ('C2286', 'KT-0603R'), 'U9': ('C7955', None),
     'U11': ('C7972', None), 'U14': ('C58069', None), 'MK1': ('C481300', None), 'U10': ('C42459160', None),
     'J1': ('C5143397', None),
     # ordinary extended parts, numbers proposed in the rev F design review

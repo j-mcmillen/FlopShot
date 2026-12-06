@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision L. Revision L has two camera trigger pins and no optical gate input. Do not use the pins of revision J or revision K.
+Applies to: timing and strobe board, revision L. Revision L has two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
 
 ## 1. About this document
 
@@ -39,8 +39,8 @@ The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 
 | GPIO12 | IO12 | Free | Debug header J12 pin 2 |
 | GPIO13 | IO13 | Free | Debug header J12 pin 3 |
 | GPIO14 | IO14 | Free | Debug header J12 pin 4 |
-| GPIO15 | STB_A | Input | Strobe signal from camera A. High when the camera signal is above 0.9 V. |
-| GPIO16 | STB_B | Input | Strobe signal from camera B. High when the camera signal is above 0.9 V. |
+| GPIO15 | STB_A | Input | Strobe signal from camera A. Low while the shutter is open. |
+| GPIO16 | STB_B | Input | Strobe signal from camera B. Low while the shutter is open. |
 | GPIO17 | FSIN_A_CMD | Output | Trigger to camera A. High starts an image. |
 | GPIO18 | MIC_TRIG_N | Input | Impact trigger from the microphone. Low when the sound is above the threshold. |
 
@@ -91,7 +91,12 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - The camera uses the external trigger only in its trigger mode. The software on the computer sets this mode with the UVC control "Focus" (camera datasheet, section 3.1).
 - Set the exposure of the camera manually.
 - The delay between the trigger and the exposure of the camera is not known at this time. Measure it on the first board before you write the camera timing.
-- The strobe inputs (GPIO15, GPIO16) are not correct for the camera at this time. The strobe output of the camera is a switch to ground that is closed while the shutter is open. The pull-up resistors R111 and R112 are not installed in revision L.
+- GPIO15 and GPIO16 are the strobe signals of camera A and camera B. Each signal is low while the shutter of that camera is open.
+- The signal is high when the shutter is closed and when no camera is connected. The board has the pull-up resistors. Do not use the internal pull-up or pull-down of the pins.
+- Use the change from high to low as the time when the shutter opens. This change is fast (a few microseconds).
+- The change from low to high comes late when the shutter closes (some tens of microseconds). Do not use it for accurate timing.
+- The strobe signal does not start a flash. The firmware gives the flash command while the two signals are low.
+- After each shot, make sure that all flashes were between the high-to-low change and the low-to-high change of the two cameras.
 
 ### 5.3 Bank voltage (GPIO10)
 
