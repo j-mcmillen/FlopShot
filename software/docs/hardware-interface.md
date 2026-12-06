@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision L. Revision L has two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
+Applies to: timing and strobe board, revision L and revision M. The two revisions have the same circuit and the same pins. They have two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
 
 ## 1. About this document
 

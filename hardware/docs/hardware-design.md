@@ -1,6 +1,6 @@
 # FlopShot hardware design
 
-Applies to: timing and strobe board, revision L (6 December 2026).
+Applies to: timing and strobe board, revision M (6 December 2026).
 
 ## 1. About this document
 
@@ -17,14 +17,16 @@ It contains more data than this document, but it does not obey the STE rules.
 
 ## 2. Status
 
-Revision L is a design. No board of this revision exists at this time.
+Revision M is a design. No board of this revision exists at this time.
+Revision M has the same circuit and the same parts as revision L. The board is smaller: 99 mm x 99 mm. The positions of the parts and the tracks are new.
 Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
 No person can change a surface-mount part on this board after the assembly. Thus revision L has no option that needs a change of a surface-mount part. Headers with shunts make the selections.
 Revision K changed the controller and the board layout of revision J.
 The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
-Section 7 gives the board layout. Revision L has the layout of revision K, with small changes at the two camera connectors. The tracks of revision L are new.
+Section 7 gives the board layout. Revision L had the layout of revision K, with small changes at the two camera connectors. In revision M, the flash limiter is below the controller board, and the circuits below the controller are 4 mm nearer to the top edge.
 The design passed the KiCad design rule check with no errors.
+The owner examined revision M in KiCad 10.0.8 on 6 December 2026. The design rule check found no errors. The electrical rule check found no errors and 21 warnings. All the warnings are about symbols that are different from the symbols in the KiCad 10 libraries. They do not change the connections. Do not update the symbols from the library.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
 
@@ -136,6 +138,7 @@ RV1 adjusts the threshold.
 ### Block I: mounting
 
 The board has four mounting holes and three tooling holes.
+The mounting holes of revision M are not in the same positions as in revision L. [specifications.md](specifications.md) gives the positions.
 Revision L has no header for an external radar converter.
 
 ### Block J: microphone
@@ -199,13 +202,16 @@ R103 and R104 divide the bank voltage for GPIO10.
 - The two inner layers are ground planes. Only via holes go through them.
 - The front has all the parts and the copper for the flash current.
 - The back has signal tracks and a ground fill.
-- The board is 100 mm wide and 103 mm high.
+- The board is 99 mm wide and 99 mm high. Revision L was 100 mm wide and 103 mm high.
 - The controller board is along the top edge. Its USB sockets are at the right edge.
 - The radar module is in the top left corner. Its amplifier and its regulator are below its pins. The radar converter is adjacent to the amplifier, below the I2S pins of the controller.
 - The emitters are at the bottom centre. The two bank capacitors are in the bottom corners.
 - The MOSFET is in the centre, directly above the emitter strings. The gate driver is on its right. The current sensor is on its left.
-- The flash limiter is below the flash pin and the ARM pin of the controller. Its output goes down the centre of the board to the gate driver.
-- The camera connectors are on the left edge and the right edge. They are opposite each other, 79.5 mm from the top edge.
+- The flash limiter is below the controller board, between the two socket strips. It is adjacent to the flash pin and the ARM pin of the controller. Its output goes down the board to the gate driver.
+- The parts of the flash limiter are not higher than 1.5 mm. The controller board in its sockets is approximately 8.5 mm above the board.
+- You cannot touch the parts of the flash limiter while the controller board is in its sockets. The test points TP7, TP8 and TP9 of the flash limiter are in the row of test points.
+- The ARMED lamp (D5) is at the left end of the row of test points.
+- The camera connectors are on the left edge and the right edge. They are opposite each other, 75.5 mm from the top edge.
 - The power input is on the right edge, below the controller board.
 - The microphone circuit is on the left, below the radar circuits.
 - The header DEBUG is directly below the controller pins that it uses. The connector SYNC is in the centre. The header SAFE is at the end of the row of test points.
@@ -217,12 +223,12 @@ R103 and R104 divide the bank voltage for GPIO10.
 
 ## 8. Manufacture
 
-The folder `fab/rev-L/` contains the files for JLCPCB.
-The folders `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
+The folder `fab/rev-M/` contains the files for JLCPCB.
+The folders `fab/rev-L/`, `fab/rev-K/`, `fab/rev-J/`, `fab/rev-H/` and `fab/rev-G/` contain the files of older revisions. Do not use them for a new order.
 
 | File | Use |
 | --- | --- |
-| `timing-strobe-board-revL-gerbers.zip` | Gerber files and drill files. Upload this file. |
+| `timing-strobe-board-revM-gerbers.zip` | Gerber files and drill files. Upload this file. |
 | `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side) |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
@@ -232,9 +238,29 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 **CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER. NO PERSON COMPARED THE ROTATIONS IN THE PLACEMENT FILE WITH THE PREVIEW.**
 
+For the emitters D10 to D21, the placement file gives a rotation of 90. The footprint of the assembler for this part has three pads and a mark "+" adjacent to pad 1. In the preview, pad 3 must be at the top of each emitter, adjacent to the short white line. The mark "+" must point to the bottom edge of the board. If the mark "+" is at the top, change the rotation to 270.
+
 **CAUTION: THE EMITTERS CAN GO THROUGH THE REFLOW OVEN ONE TIME ONLY. USE THE EMITTERS IN LESS THAN 24 HOURS AFTER YOU OPEN THE BAG.**
 
 ## 9. Procedure: install the parts by hand
+
+Do the polarity check of the emitters before you install parts and before you connect the USB-C power supply.
+No person did this check on a real board.
+
+**WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS DURING THIS CHECK. USE THE CAMERA OF A TELEPHONE.**
+
+1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
+2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW).
+3. Make sure that the power supply shows 5.0 V. Other circuits on the board also use some of the current.
+4. Decrease the light in the room. Look at the emitters through the camera of a telephone.
+5. If all twelve emitters give light, the polarity is correct. Disconnect the laboratory power supply. The check is complete.
+6. If you see no light, increase the voltage slowly. Do not go above 6.0 V.
+7. If the emitters give light, the polarity is correct. If a pair of emitters gives no light at 6.0 V, or if no emitter gives light, do not connect the USB-C power supply. The polarity of these emitters is possibly incorrect.
+8. Disconnect the laboratory power supply.
+
+The maximum reverse voltage of an emitter is 5 V. At 5.0 V, an emitter with the incorrect polarity stays in this limit. Above 5.0 V, one emitter with the incorrect polarity can get more than 5 V. The current limit keeps the power low.
+
+Then install the parts:
 
 **CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
 
@@ -248,7 +274,7 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 If you install the emitters by hand, obey these steps:
 
-1. Use a diode tester to find the cathode of the emitter. The emitter has no mark for the cathode on its top.
+1. Look at the top of the emitter. You can see a narrow strip through the lens. The strip is not at the centre of the lens. The strip is on the side of the cathode. Use a diode tester to make sure.
 2. Look at the bottom of the emitter. The cathode pad is the outer pad that is 0.5 mm wide. The other outer pad is 0.4 mm wide.
 3. Find the short white line above the footprint on the board. This line is on the side of the cathode.
 4. Put the emitter on the footprint with the cathode pad on the side of the white line.
@@ -281,19 +307,26 @@ If you install the emitters by hand, obey these steps:
 
 Do these items before you order the board:
 
-- Use a diode tester on one emitter. Find which side of the emitter is the cathode. The datasheet does not show this clearly.
-- Measure the position of the pin row on the K-LC2 module. Compare it with the footprint.
-- Measure the length of the controller board and the distance from its last pin to its USB end. The footprint uses 1.5 mm for this distance.
+- Examine the twelve emitters in the placement preview of the assembler. Section 8 gives the correct result.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
-- Open the board in your version of KiCad. Do the design rule check.
 - Examine the placement preview of the assembler.
+
+These items are complete (6 December 2026):
+
+- The JNJ datasheet shows the cathode side of the emitter in three drawings: the top view, the pad view and the tape. The footprint of JLCPCB for this part agrees. The cathode land on the board agrees.
+- The footprint of the K-LC2 module agrees with the RFbeam datasheet, revision 2.3: dimensions, pin sequence and direction. The datasheet does not give the distance from the edge of the module to its pin row. This distance changes only the position of the printed outline.
+- The owner measured the controller board. It is 56.5 mm long. The footprint agrees.
+- The owner did the design rule check and the electrical rule check in KiCad 10.0.8. Section 2 gives the results.
 
 These items stay open until a board exists:
 
+- No person tested the polarity of a real emitter. Do the polarity check in section 9 before you apply power.
+- Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
-- WCH does not give the dimensions of the centre pad of the CH224A. The footprint uses 2.1 mm x 3.3 mm.
-- No independent person examined revision G, revision H, revision J, revision K or revision L. The design review in `docs/` is for revision F.
+- The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
+- No independent person examined revision G, revision H, revision J, revision K, revision L or revision M. The design review in `docs/` is for revision F.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
-- A script made the board layout of revision K and revision L. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
+- The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP8 while the radio of the controller operates.
+- A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.

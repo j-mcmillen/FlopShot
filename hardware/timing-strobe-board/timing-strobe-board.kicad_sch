@@ -6,7 +6,7 @@
   (title_block
     (title "FlopShot launch monitor: timing and strobe board")
     (date "2026-12-04")
-    (rev "L")
+    (rev "M")
     (comment 1 "Rev J: twelve JNJ 3838 emitters in six strings at about 2.4 A. Board placed again from the start. Not yet built.")
   )
   (lib_symbols

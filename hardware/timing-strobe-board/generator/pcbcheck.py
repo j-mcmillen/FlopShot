@@ -1,7 +1,8 @@
 import sys, pcbnew
 b=pcbnew.LoadBoard(sys.argv[1]); mm=pcbnew.ToMM
 OX,OY=100.0,100.0
-BH=110.0
+BH=99.0
+XL,XR=0.55,99.55
 boxes=[]
 for fp in b.GetFootprints():
     side='B' if fp.IsFlipped() else 'F'
@@ -15,7 +16,7 @@ for fp in b.GetFootprints():
     boxes.append((fp.GetReference(),side,mm(min(xs))-OX,mm(max(xs))-OX,mm(min(ys))-OY,mm(max(ys))-OY))
 n=0
 for i,a in enumerate(boxes):
-    if a[2]<0.3 or a[3]>99.7 or a[4]<0.3 or a[5]>BH-0.3:
+    if a[2]<XL+0.3 or a[3]>XR-0.3 or a[4]<0.3 or a[5]>BH-0.3:
         if not a[0].startswith('J1'): print('EDGE',a[0],[round(v,2) for v in a[2:]]); n+=1
     for c in boxes[i+1:]:
         if a[1]==c[1] and a[2]<c[3]-0.01 and c[2]<a[3]-0.01 and a[4]<c[5]-0.01 and c[4]<a[5]-0.01:

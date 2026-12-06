@@ -1,9 +1,9 @@
-"""FlopShot timing and strobe board, rev L. Run: python3 design.py <outdir>"""
+"""FlopShot timing and strobe board, rev M. Run: python3 design.py <outdir>"""
 import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'L', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'M', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(

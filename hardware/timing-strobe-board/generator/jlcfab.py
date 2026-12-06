@@ -4,7 +4,12 @@ Rotations: KiCad and JLCPCB draw some packages a quarter or half turn apart. ROT
 placement preview on JLCPCB's order page is the check that counts."""
 import sys, csv, re, pcbnew
 bomf, brdf, posf, out = sys.argv[1:5]
-ROT = [(r'^SOT-23', 180), (r'^SOIC-', 270), (r'^TSSOP-', 270), (r'^VSSOP-', 270), (r'^ESSOP-', 270), (r'^CP_Elec_', 180)]
+# The JNJ 3838 emitter: JLCPCB's footprint for C19185848 has its three pads side by side, pad 1 (anode, beside the "+" mark)
+# on the left and pad 3 (cathode) on the right. The footprint here has the pads one above the other with the cathode on top.
+# A quarter turn counter-clockwise puts JLCPCB's pad 3 on the cathode land. Checked against JLCPCB's part page on
+# 6 December 2026; not yet checked in the placement preview.
+ROT = [(r'^SOT-23', 180), (r'^SOIC-', 270), (r'^TSSOP-', 270), (r'^VSSOP-', 270), (r'^ESSOP-', 270), (r'^CP_Elec_', 180),
+       (r'^LED_JNJ_3838', 90)]
 b = pcbnew.LoadBoard(brdf)
 smd = {fp.GetReference() for fp in b.GetFootprints() if fp.GetAttributes() & pcbnew.FP_SMD}
 rows = list(csv.DictReader(open(bomf)))

@@ -58,9 +58,9 @@ A shot from the second trigger has no speed of the club.
 
 ## 4. Present condition
 
-- The design of the timing and strobe board is at revision L. No board exists.
-- Revision L has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
-- The controller of revision L is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
+- The design of the timing and strobe board is at revision M. No board exists.
+- Revision M has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
+- The controller of revision M is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
 - No firmware and no computer software exist.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
@@ -243,7 +243,7 @@ Do this work only when it does not delay a stage.
 
 | Work | Why it is not on the critical path |
 | --- | --- |
-| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision L has no optical gate input. |
+| Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision M has no optical gate input. |
 | Measured spin | The first version uses an estimated spin. |
 | Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |
