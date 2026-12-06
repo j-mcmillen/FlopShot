@@ -23,7 +23,7 @@ An STE checker tool did not examine the text.
 - Revision K and revision L have an ESP32-S3 controller board. Revision J had an ESP32-C3 SuperMini.
 - Revision L has the same strobe, flash limiter, microphone and radar circuits as revision J: 12 emitters in 6 strings.
 - The data about the camera comes from the datasheet of the Innomaker U20CAM-9281M, revision 1.0.
-- The outline of the controller board comes from a photograph. Only the distance between its two pin rows was measured.
+- The owner measured the controller board on 6 December 2026. The board is 56.5 mm long. The distance between its two pin rows is 25.4 mm. The antenna extends approximately 5.4 mm from the antenna end. The USB sockets extend approximately 1.2 mm from the USB end. The width of the board comes from a photograph.
 - No person measured the values in this document.
 - The values that show "(calculated)" come from datasheets and from arithmetic.
 

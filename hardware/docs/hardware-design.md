@@ -26,6 +26,7 @@ The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
 Section 7 gives the board layout. Revision L had the layout of revision K, with small changes at the two camera connectors. In revision M, the flash limiter is below the controller board, and the circuits below the controller are 4 mm nearer to the top edge.
 The design passed the KiCad design rule check with no errors.
+The owner examined revision M in KiCad 10.0.8 on 6 December 2026. The design rule check found no errors. The electrical rule check found no errors and 21 warnings. All the warnings are about symbols that are different from the symbols in the KiCad 10 libraries. They do not change the connections. Do not update the symbols from the library.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
 
@@ -302,5 +303,4 @@ These items stay open until a board exists:
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
 - The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP8 while the radio of the controller operates.
-- No person examined revision M in KiCad 10. Do the design rule check and the electrical rule check in KiCad 10 before you order a board.
 - A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.

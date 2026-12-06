@@ -79,7 +79,7 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
   - **Electrical rules (schematic):** one error and 24 warnings.
   - **The error:** the supply pin of the gate driver (U1 pin 1, DRV_VDD) was reported as not driven. The net is fed through R101 and clamped by D7, which the checker does not count as a supply. A power flag on DRV_VDD was added to the schematic the same day. It changes no connection: the netlist is identical and the board is unchanged. The check has not been run again with the flag in place.
   - **The warnings:** 23 say that a symbol in the schematic differs from the copy in KiCad 10's own library (the emitters and the two lamps, the two LM393 comparators, the USB-C receptacle, the trimmer and one logic gate), and one says that the MOSFET symbol `Q_NMOS_GDS` no longer exists under that name. The schematic carries its own copies of these symbols, taken from KiCad 7's libraries. They do not change the netlist. Do not use "Update Symbols from Library" to clear them without checking pin numbers afterwards, above all for the MOSFET.
-- **Rev M has not been opened in KiCad 10.** Neither was rev L. Run both checkers on rev M. Every track is new, so no earlier result carries over. The KiCad 7 checks by script pass on rev M: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
+- **Rev M was checked in KiCad 10.** The owner ran both checkers on rev M in KiCad 10.0.8 on 6 December 2026. Design Rules Checker: passed (reported by the owner; no report file). Electrical Rules Checker: 0 errors, 21 warnings. Twenty warnings say that a symbol in the schematic differs from the copy in KiCad 10's own library (J1, the twelve emitters, the lamps D3 and D5, RV1, U4 and the three units of U9), and one says that the MOSFET symbol `Q_NMOS_GDS` is not in the KiCad 10 library (Q1). They do not change the netlist. The undriven power pin that rev K reported on U1 is gone: the power flag works. Do not use "Update Symbols from Library": it can change pin numbers. Rev L was never checked in KiCad 10. The KiCad 7 checks by script also pass on rev M: design rules 0 violations, 0 unconnected pads, 0 footprint errors; board against netlist 0 differences.
 - The Electrical Rules Checker was not run on rev F, rev G, rev H or rev J. The script check (`verify.py`) passes on rev M: 199 parts, no single-pin nets, no errors.
 
 ## The board (rev M)
@@ -149,7 +149,7 @@ Checks on rev M (KiCad 7, by script): design rules 0 violations, 0 unconnected p
 
 **What rev M does not know yet**
 
-- Rev M has not been checked in KiCad 10. Nor was rev L.
+- (Answered on 6 December 2026: rev M passed both checkers in KiCad 10.0.8, with 21 library warnings and no errors. The results are above, before "The board (rev M)".)
 - The price: 99 x 99 mm is inside JLCPCB's 100 x 100 mm prototype size, but I did not get a quote.
 - Everything in "What rev L does not know yet" below still applies.
 
@@ -340,7 +340,7 @@ One figure is worse: the microphone trigger is longer, because the microphone st
 
 **What rev K does not know yet**
 
-- The controller board's outline was taken from a photograph: about 57 x 28 mm, the last pin about 1.5 mm from the USB end. Only the row spacing was measured. Measure the length and the distance from the last pin to the USB end before the order.
+- The controller board's outline was taken from a photograph: about 57 x 28 mm, the last pin about 1.5 mm from the USB end. Only the row spacing was measured. Measure the length and the distance from the last pin to the USB end before the order. (Measured on 6 December 2026: see open item 15.)
 - The pin order agrees, pin for pin, with the seller's pinout sheet for the N16R8 board (checked on 6 December 2026) and, for the outer row, with a photograph of a real board. It has not been read off the inner row of a real board.
 - The seller's sheets show two variants with the same pin order. With a CH343P bridge (the variant in the photograph), the ESP32-S3's own USB socket is on the GPIO14 side: the lower of the two sockets on the right edge. With a CP2102 bridge the two sockets are swapped. The board takes either.
 - The antenna end of the controller board reaches about 6 mm past its last pins, 8.5 mm above this board. No part stands under it.
@@ -572,7 +572,7 @@ The controller board came with its pin headers fitted.
 12. **Eye safety.** The calculation is in "Eye safety" above. Still open: a measurement of the real output at 2.4 A, and an enclosure that keeps faces 100 mm or more from the emitters.
 13. **Emitter data above 1 A.** JNJ gives forward voltage and output up to 1 A only. The 2.4 A string current and the light figure are extrapolated. On the first board, read the flash current at TP4, marked ISENSE (10 mV per amp, the sum of six strings: about 150 mV) and compare the picture brightness with the estimate.
 14. **One reflow only.** JNJ allows one reflow for this part. The board has parts on one side only, so one pass is enough; tell the assembler not to rework the emitters with a second pass.
-15. **Controller board fit (new in rev K).** Measured: the row spacing, 25.4 mm. Not measured: the board's length and the distance from the last pin to the USB end; the footprint assumes the last pin is about 1.5 mm from that end. The pin order agrees with the seller's pinout sheet; the inner row has not been read off a real board. The plugs pass above this board, so a distance of about 1 mm to 4 mm works. See "What rev K does not know yet" above.
+15. **Controller board fit (new in rev K).** Measured by the owner on 6 December 2026: the board is 56.5 mm long (the printed outline is 56.4 mm); the pin row is 54 mm over the outside of its end pins, which is 22 pins at 2.54 mm; the antenna stands about 5.4 mm past the antenna end and the USB sockets about 1.2 mm past the USB end; about 64 mm over all. The row spacing is 25.4 mm. That leaves 3.2 mm beyond the end pins, about 1.6 mm at each end if the pins are centred; the footprint assumes 1.5 mm. With that, the controller board ends about 0.5 mm inside the right edge of the rev M board, its USB sockets reach about 0.7 mm past the edge, and the antenna tip is about 9.8 mm from the radar module. Not measured: how the 3.2 mm is split between the two ends; any split fits. The pin order agrees with the seller's pinout sheet; the inner row has not been read off a real board. The plugs pass above this board, so a distance of about 1 mm to 4 mm works. See "What rev K does not know yet" above.
 16. **Controller board supply pins (new in rev K).** The board's 5 V and 3.3 V logic runs from the controller board's 5V and 3V3 pins. How much current its regulator can give, and whether its 5V pin is fed from both USB sockets, were not looked up for this clone.
 
 ## Regenerating the schematic and the board
