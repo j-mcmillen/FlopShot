@@ -238,9 +238,29 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 **CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER. NO PERSON COMPARED THE ROTATIONS IN THE PLACEMENT FILE WITH THE PREVIEW.**
 
+For the emitters D10 to D21, the placement file gives a rotation of 90. The footprint of the assembler for this part has three pads and a mark "+" adjacent to pad 1. In the preview, pad 3 must be at the top of each emitter, adjacent to the short white line. The mark "+" must point to the bottom edge of the board. If the mark "+" is at the top, change the rotation to 270.
+
 **CAUTION: THE EMITTERS CAN GO THROUGH THE REFLOW OVEN ONE TIME ONLY. USE THE EMITTERS IN LESS THAN 24 HOURS AFTER YOU OPEN THE BAG.**
 
 ## 9. Procedure: install the parts by hand
+
+Do the polarity check of the emitters before you install parts and before you connect the USB-C power supply.
+No person did this check on a real board.
+
+**WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS DURING THIS CHECK. USE THE CAMERA OF A TELEPHONE.**
+
+1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
+2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW).
+3. Make sure that the power supply shows 5.0 V. Other circuits on the board also use some of the current.
+4. Decrease the light in the room. Look at the emitters through the camera of a telephone.
+5. If all twelve emitters give light, the polarity is correct. Disconnect the laboratory power supply. The check is complete.
+6. If you see no light, increase the voltage slowly. Do not go above 6.0 V.
+7. If the emitters give light, the polarity is correct. If a pair of emitters gives no light at 6.0 V, or if no emitter gives light, do not connect the USB-C power supply. The polarity of these emitters is possibly incorrect.
+8. Disconnect the laboratory power supply.
+
+The maximum reverse voltage of an emitter is 5 V. At 5.0 V, an emitter with the incorrect polarity stays in this limit. Above 5.0 V, one emitter with the incorrect polarity can get more than 5 V. The current limit keeps the power low.
+
+Then install the parts:
 
 **CAUTION: THE RADAR MODULE IS SENSITIVE TO STATIC ELECTRICITY. USE A GROUNDED SOLDERING IRON AND A WRIST STRAP.**
 
@@ -254,7 +274,7 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 If you install the emitters by hand, obey these steps:
 
-1. Use a diode tester to find the cathode of the emitter. The emitter has no mark for the cathode on its top.
+1. Look at the top of the emitter. You can see a narrow strip through the lens. The strip is not at the centre of the lens. The strip is on the side of the cathode. Use a diode tester to make sure.
 2. Look at the bottom of the emitter. The cathode pad is the outer pad that is 0.5 mm wide. The other outer pad is 0.4 mm wide.
 3. Find the short white line above the footprint on the board. This line is on the side of the cathode.
 4. Put the emitter on the footprint with the cathode pad on the side of the white line.
@@ -287,19 +307,21 @@ If you install the emitters by hand, obey these steps:
 
 Do these items before you order the board:
 
-- Use a diode tester on one emitter. Find which side of the emitter is the cathode. The datasheet does not show this clearly.
+- Examine the twelve emitters in the placement preview of the assembler. Section 8 gives the correct result.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
 - Examine the placement preview of the assembler.
 
 These items are complete (6 December 2026):
 
+- The JNJ datasheet shows the cathode side of the emitter in three drawings: the top view, the pad view and the tape. The footprint of JLCPCB for this part agrees. The cathode land on the board agrees.
 - The footprint of the K-LC2 module agrees with the RFbeam datasheet, revision 2.3: dimensions, pin sequence and direction. The datasheet does not give the distance from the edge of the module to its pin row. This distance changes only the position of the printed outline.
 - The owner measured the controller board. It is 56.5 mm long. The footprint agrees.
 - The owner did the design rule check and the electrical rule check in KiCad 10.0.8. Section 2 gives the results.
 
 These items stay open until a board exists:
 
+- No person tested the polarity of a real emitter. Do the polarity check in section 9 before you apply power.
 - Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.

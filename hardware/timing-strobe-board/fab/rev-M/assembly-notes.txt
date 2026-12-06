@@ -2,11 +2,17 @@ FlopShot timing and strobe board, rev M: notes for the assembler
 (paste into the order remark, and check each point in the placement preview)
 
 1. D10 to D21, JNJ-3838JID0113B90/42mil (JLCPCB C19185848). Polarised. Twelve parts, all the same way round.
-   The cathode is JNJ pad 3: the outer pad that is 0.5 mm wide (the other outer pad is 0.4 mm wide).
-   On the board the cathode pad is the upper of the three pads as the board is read with
+   The cathode is JNJ pad 3 (pin 3 of JLCPCB's footprint). The anode is pads 1 and 2; JLCPCB's footprint
+   has a "+" mark beside pad 1.
+   On the board the cathode land is the upper of the three lands as the board is read with
    "IR STROBE" at the bottom. A short silkscreen bar sits above each footprint, on the cathode side.
-   The data sheet shows no polarity mark on top of the part. Please confirm the polarity of the
-   parts on the reel before placement. A reversed part will be damaged at first power-on.
+   In the placement preview: pad 3 at the top, beside the bar; the "+" mark toward the bottom edge
+   of the board. The placement file gives these twelve parts a rotation of 90 for this.
+   How to see the cathode on the part (data sheet, pages 3 and 6): a narrow strip is visible through
+   the lens, off-centre. The strip is on the cathode side. In the tape, the cathode side faces away
+   from the sprocket holes.
+   Please confirm the polarity before placement. A reversed part will be damaged at first power-on,
+   and this board cannot be reworked afterwards.
    Reflow these parts one time only (data sheet). Use them within 24 hours of opening the bag.
 
 2. U10, CH224A, ESSOP-10 with a centre pad. The centre pad is the chip's only ground: it must solder.
