@@ -14,7 +14,7 @@ from typing import Any
 
 _SCRIPT = r"""
 $ErrorActionPreference = 'SilentlyContinue'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
 function Prop($id, $key) {
     if (-not $id) { return $null }
     $p = Get-PnpDeviceProperty -InstanceId $id -KeyName $key
@@ -46,8 +46,11 @@ def encoded_script() -> str:
 
 
 def parse_output(text: str) -> list[dict[str, Any]]:
-    """Parse the JSON of the PowerShell script. Accepts one object or a list."""
-    text = text.strip()
+    """Parse the JSON of the PowerShell script. Accepts one object or a list.
+
+    A UTF-8 byte order mark (U+FEFF) at the start is ignored: json.loads refuses it.
+    """
+    text = text.strip().lstrip("\ufeff").strip()
     if not text:
         return []
     data = json.loads(text)

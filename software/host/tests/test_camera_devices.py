@@ -129,6 +129,9 @@ def test_pnp_parse_output_shapes() -> None:
     rows = pnp.parse_output(many)
     assert len(rows) == 1 and rows[0]["parent_location_paths"] == ["P"]
     assert pnp.parse_output("  ") == []
+    # PowerShell can write a UTF-8 byte order mark first.
+    assert pnp.parse_output("\ufeff" + many) == rows
+    assert pnp.parse_output("\ufeff\r\n") == []
 
 
 def test_pnp_script_is_encoded_utf16() -> None:
@@ -136,6 +139,7 @@ def test_pnp_script_is_encoded_utf16() -> None:
 
     text = base64.b64decode(pnp.encoded_script()).decode("utf-16-le")
     assert "Get-PnpDevice" in text and "ConvertTo-Json" in text
+    assert "UTF8Encoding $false" in text  # UTF-8 without a byte order mark
 
 
 def test_guid_round_trip_and_subtypes() -> None:
