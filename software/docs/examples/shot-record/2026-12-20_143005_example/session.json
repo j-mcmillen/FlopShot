@@ -1,0 +1,49 @@
+{
+ "format": "flopshot-session",
+ "format_version": 1,
+ "session_id": "05eb487d-beff-4607-a4be-a47777c7da46",
+ "name": "example",
+ "start_utc": "2026-12-20T19:30:05.123456Z",
+ "end_utc": "2026-12-20T19:32:05.123456Z",
+ "computer": "CAPTURE-PC",
+ "app": {
+  "version": "0.1.0",
+  "commit": null
+ },
+ "controller": {
+  "t": "hello",
+  "fw": "0.4.0",
+  "proto": 2,
+  "now_us": 41150000,
+  "ring_s": 12
+ },
+ "cameras": {
+  "a": {
+   "name": "U20CAM-9281M",
+   "path": "USB#VID_0000&PID_0000#example-a",
+   "serial": null
+  },
+  "b": {
+   "name": "U20CAM-9281M",
+   "path": "USB#VID_0000&PID_0000#example-b",
+   "serial": null
+  }
+ },
+ "players": [
+  "Justin"
+ ],
+ "notes": {
+  "location": "Garage bay",
+  "light": "LED ceiling lights",
+  "setup": "Unit 0.6 m from the ball",
+  "text": "SYNTHETIC EXAMPLE"
+ },
+ "counts": {
+  "shots": 1,
+  "missed": 0,
+  "pass": 1,
+  "fail": 0,
+  "false_trigger": 0,
+  "bad_capture": 0
+ }
+}
