@@ -102,6 +102,8 @@ static int64_t s_seq_start_us;
 static int64_t s_seq_end_us;
 static char s_fault_msg[320];               /* 0.4.0: the last message that the monitor reported as a fault */
 static volatile uint32_t s_fault_count;     /* 0.4.0: written with s_lock held; read without it */
+static const char *s_log_what;              /* review F2: an error to log after s_lock is released, or NULL */
+static esp_err_t s_log_err;
 
 /* Pulse output. s_rmt_on_pin is also written by the shutdown handler (without the lock). */
 static rmt_channel_handle_t s_tx;
@@ -213,6 +215,32 @@ static void go_safe_locked(const char *fault, bool latch)
     }
 }
 
+/*
+ * Review F2: no log output while s_lock is held. A log line needs the stdout stream, and a link line can hold
+ * it for up to 500 ms (link.c). With s_lock held, that wait would delay the safe state of an error path and every
+ * strobe_disarm(). The error paths make the pins safe first and keep the text here; unlock() writes it after the
+ * lock is released. Only the first error until then is kept. Preconditions: s_lock held.
+ */
+static void log_later_locked(const char *what, esp_err_t err)
+{
+    if (s_log_what == NULL) {
+        s_log_what = what;
+        s_log_err = err;
+    }
+}
+
+/* Releases s_lock, then writes the error that log_later_locked() kept, if any. Preconditions: s_lock held. */
+static void unlock(void)
+{
+    const char *what = s_log_what;
+    esp_err_t err = s_log_err;
+    s_log_what = NULL;
+    xSemaphoreGive(s_lock);
+    if (what != NULL) {
+        ESP_LOGE(TAG, "%s: %s", what, esp_err_to_name(err));
+    }
+}
+
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Pulse output (RMT TX on GPIO8)                                                                             */
 
@@ -229,7 +257,7 @@ static esp_err_t pulse_output_init(void)
 {
     arm_pin_set(false);   /* ARM low during all of the initialisation */
     if (gpio_get_level(PIN_FLASH) != 0) {
-        ESP_LOGE(TAG, "GPIO8 does not read low before the RMT takes it");
+        log_later_locked("GPIO8 does not read low before the RMT takes it", ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
     rmt_tx_channel_config_t cfg = {
@@ -247,7 +275,7 @@ static esp_err_t pulse_output_init(void)
     s_rmt_on_pin = true;
     gpio_input_enable(PIN_FLASH);   /* only the input enable bit: keeps the read-back path for R1 */
     if (gpio_get_level(PIN_FLASH) != 0) {
-        ESP_LOGE(TAG, "GPIO8 does not read low after the RMT took it");
+        log_later_locked("GPIO8 does not read low after the RMT took it", ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
     rmt_copy_encoder_config_t enc_cfg = {};   /* the copy encoder has no settings */
@@ -265,7 +293,7 @@ static esp_err_t pulse_output_init(void)
         return err;
     }
     if (gpio_get_level(PIN_FLASH) != 0) {
-        ESP_LOGE(TAG, "GPIO8 does not read low after rmt_enable");
+        log_later_locked("GPIO8 does not read low after rmt_enable", ESP_ERR_INVALID_STATE);
         return ESP_ERR_INVALID_STATE;
     }
     return ESP_OK;
@@ -310,8 +338,8 @@ static const char *transmit_locked(size_t n, uint32_t duration_us)
         err = ESP_ERR_INVALID_STATE;   /* R10: the pin must be low after the sequence */
     }
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "transmission failed: %s", esp_err_to_name(err));
-        pulse_output_failed_locked("The pulse generator failed.");   /* R9 */
+        pulse_output_failed_locked("The pulse generator failed.");   /* R9: the pins first */
+        log_later_locked("transmission failed", err);                /* review F2: logged by unlock() */
         return "The pulse generator failed. The flash command and ARM are low. Restart the controller.";
     }
     /* R3: the interrupt comes after the end of the tail, so this time is at or after the end of the pulse. */
@@ -429,7 +457,7 @@ static void monitor_task(void *arg)
             s_fault_msg[sizeof(s_fault_msg) - 1] = '\0';
             s_fault_count = s_fault_count + 1;
         }
-        xSemaphoreGive(s_lock);
+        unlock();
         if (report) {
             printf("\n%s\n", msg);   /* printed after the lock is released: a slow console cannot block a disarm */
             if (fault) {
@@ -545,11 +573,13 @@ esp_err_t strobe_init(void)
         s_state = ST_DISARMED;
         s_last_fault = "none";
     } else {
-        ESP_LOGE(TAG, "start-up failed: %s", esp_err_to_name(err));
         flash_pin_to_gpio_low();   /* R9, R10: also if rmt_new_tx_channel() left GPIO8 as an input */
         go_safe_locked("The strobe module did not start.", true);
     }
-    xSemaphoreGive(s_lock);
+    unlock();   /* review F2: the log of pulse_output_init() after the lock */
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "start-up failed: %s", esp_err_to_name(err));
+    }
     return err;
 }
 
@@ -601,7 +631,7 @@ const char *strobe_arm(strobe_mode_t mode, uint32_t seconds, strobe_arm_info_t *
             }
         }
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -614,7 +644,7 @@ void strobe_disarm(void)
     /* Waits at most for a running sequence (at most 500 ms plus the 100 ms time-out margin). Then always succeeds. */
     xSemaphoreTake(s_lock, portMAX_DELAY);
     go_safe_locked(NULL, false);   /* R5, R9 */
-    xSemaphoreGive(s_lock);
+    unlock();
 }
 
 const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec)
@@ -650,7 +680,7 @@ const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, 
             }
         }
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -684,7 +714,7 @@ const char *strobe_hold_test(void)
     if (why == NULL) {
         s_flashes += 1;
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -724,7 +754,7 @@ const char *strobe_flash_test(uint32_t width_us, strobe_flash_test_t *res)
             res->after_window_us = (int32_t)(t1 - t0);
         }
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -785,7 +815,7 @@ const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_u
         }
         res->pass = pass;
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -813,7 +843,7 @@ const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, ui
             *granted_s = (left > 0) ? (uint32_t)(left / 1000000) : 0;
         }
     }
-    xSemaphoreGive(s_lock);
+    unlock();
     return why;
 }
 
@@ -833,7 +863,7 @@ void strobe_fault_text(char *buf, size_t len)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     snprintf(buf, len, "%s", s_fault_msg);
-    xSemaphoreGive(s_lock);
+    unlock();
 }
 
 bool strobe_is_armed(void)
@@ -843,7 +873,7 @@ bool strobe_is_armed(void)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     bool armed = (s_state == ST_ARMED) && esp_timer_get_time() < s_deadline_us;
-    xSemaphoreGive(s_lock);
+    unlock();
     return armed;
 }
 
@@ -856,7 +886,7 @@ bool strobe_last_sequence(int64_t *start_us, int64_t *end_us)
     bool valid = s_seq_valid;
     *start_us = s_seq_start_us;
     *end_us = s_seq_end_us;
-    xSemaphoreGive(s_lock);
+    unlock();
     return valid;
 }
 
@@ -896,5 +926,5 @@ void strobe_get_status(strobe_status_t *st)
     st->flashes = s_flashes;
     st->last_fault = s_last_fault;
     st->fault_latched = (s_state == ST_FAULT);
-    xSemaphoreGive(s_lock);
+    unlock();
 }
