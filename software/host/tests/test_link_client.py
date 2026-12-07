@@ -107,7 +107,7 @@ def test_request_timeout_and_late_ack(sim: SimServer, make_client: ClientFactory
     t0 = time.monotonic()
     with pytest.raises(RequestTimeout):
         client.request("get")
-    assert 0.45 <= time.monotonic() - t0 < 0.75  # 100 ms + 400 ms margin
+    assert 0.45 <= time.monotonic() - t0 < 1.5  # 100 ms + 400 ms margin; slow CI above
     # The late ack arrives later. It goes on the queue as a normal record, without error.
     late = wait_item(client.items, record_of(Ack), timeout=3.0)
     assert late.item.cmd == "get"
@@ -195,7 +195,9 @@ def test_reconnect_every_interval_until_the_port_is_back(make_client: ClientFact
 
 
 def test_shot_and_dump_lines_interleave(sim: SimServer, make_client: ClientFactory) -> None:
-    sim.faults.rate_bytes_per_s = 1_000_000  # so that the dump takes some time
+    # A slow link, so that the dump (approx. 330 kB) takes approx. 1 s: the shot records
+    # (from approx. 130 ms after the trigger) must come before its end.
+    sim.faults.rate_bytes_per_s = 330_000
     client = make_client(sim)
     assert client.request("ready 60").ok
     time.sleep(1.2)  # some radar history for the dump

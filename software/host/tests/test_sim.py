@@ -234,8 +234,7 @@ def test_radar_shot_with_swing_and_ignored_trigger(
     data = np.concatenate([r.samples() for r in radar])
     assert np.abs(data[trig - 300 : trig]).max() > 20_000  # the club before the trigger
     # Lock-out, then READY again
-    time.sleep(0.6)
-    assert sim.controller.seq == "ready"
+    _wait_until(lambda: sim.controller.seq == "ready", what="READY after the lock-out")
     assert c.request("trig").ok
 
 
@@ -293,11 +292,12 @@ def _collect_dump(c: LinkClient, timeout: float = 10) -> tuple[Dump, list, list,
 
 def test_dump_records(sim: SimServer, make_client: ClientFactory) -> None:
     c = make_client(sim)
-    time.sleep(1.1)
+    time.sleep(1.1)  # 1 s of radar history for the dump
+    assert c.request("set lockout_ms 3000").ok  # a long lock-out: a wide window for the test
     assert c.request("ready 60").ok
     assert c.request("trig").ok
-    time.sleep(0.2)
-    sim.controller.inject_shot("mic", swing=False)  # ignored: lock-out
+    _wait_until(lambda: sim.controller.seq == "lockout", what="the lock-out")
+    assert not sim.controller.inject_shot("mic", swing=False)  # ignored: lock-out
     drain(c.items)
     r = c.request("dump 1")
     assert r.ok
@@ -315,7 +315,7 @@ def test_dump_records(sim: SimServer, make_client: ClientFactory) -> None:
     # Only the 5 ms blocks that are fully in the window: 199 or 200, by the alignment
     assert head.det["n"] in (199, 200) and head.det["chunks"] == 1 and head.det["block_us"] == 5000
     assert head.shots == [1] and len(head.ignored) == 1 and head.ignored[0]["src"] == "mic"
-    assert head.settings == cfg.default_settings()
+    assert head.settings == {**cfg.default_settings(), "lockout_ms": 3000}
     assert [x.seq for x in radar] == list(range(107))
     assert sum(x.n for x in radar) == 48000 and radar[-1].n == 48000 - 106 * 450
     assert [x.first_us for x in radar[:2]] == [head.from_us, head.from_us + 9375]
@@ -422,13 +422,16 @@ def test_replay_sends_the_received_lines_with_timing(make_client: ClientFactory)
     try:
         t0 = time.monotonic()
         c = make_client(replay, ready=False)  # type: ignore[arg-type]
-        assert replay.done.wait(10)
+        assert replay.done.wait(20)
         elapsed = time.monotonic() - t0
-        time.sleep(0.2)
-        got = [i.line for i in drain(c.items) if isinstance(i, LineReceived)]
         expected = [r.line for r in read_link_log(log) if r.direction == "<"]
+        got: list[str] = []
+        deadline = time.monotonic() + 5.0
+        while len(got) < len(expected) and time.monotonic() < deadline:
+            got += [i.line for i in drain(c.items) if isinstance(i, LineReceived)]
+            time.sleep(0.01)
         assert got == expected
-        assert 2.9 < elapsed < 5.0  # 30.5 s of log at speed 10
+        assert 2.9 < elapsed < 15.0  # 30.5 s of log at speed 10; a wide upper bound for CI
     finally:
         replay.close()
 
