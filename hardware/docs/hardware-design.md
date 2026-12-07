@@ -45,8 +45,7 @@ The board has six emitter strings.
 The radar channel Q uses the first amplifier and channel I uses the second amplifier.
 Section 7 gives the board layout. Revision L had the layout of revision K, with small changes at the two camera connectors. In revision M, the flash limiter is below the controller board, and the circuits below the controller are 4 mm nearer to the top edge.
 Revision N passed the design rule check of KiCad 7 with no errors.
-No person opened revision N in KiCad 10. Do the design rule check and the electrical rule check in KiCad 10 before you order (section 11). The results that follow are for revision M. Revision M has different tracks.
-The owner examined revision M in KiCad 10.0.8 on 6 December 2026. The design rule check found no errors. The electrical rule check found no errors and 21 warnings. All the warnings are about symbols that are different from the symbols in the KiCad 10 libraries. They do not change the connections. Do not update the symbols from the library.
+The owner examined revision N in KiCad 10.0.8 on 6 December 2026. The design rule check found no errors. The electrical rule check found no errors and 22 warnings. All the warnings are about symbols that are different from the symbols in the KiCad 10 libraries. They do not change the connections. Do not update the symbols from the library.
 A script compared each pad on the board with the schematic. It found no differences.
 No person made a simulation of the circuits.
 
@@ -514,14 +513,14 @@ Do these items before you order the board:
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Measure the 5V pin of the controller board from each USB socket (section 10.3, step 1).
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
-- Open revision N in your KiCad and do the design rule check and the electrical rule check. This is necessary: revision N has new tracks, and no person examined them in KiCad 10.
 
 These items are complete (6 December 2026):
 
 - The JNJ datasheet shows the cathode side of the emitter in three drawings: the top view, the pad view and the tape. The footprint of JLCPCB for this part agrees. The cathode land on the board agrees.
 - The footprint of the K-LC2 module agrees with the RFbeam datasheet, revision 2.3: dimensions, pin sequence and direction. The datasheet does not give the distance from the edge of the module to its pin row. This distance changes only the position of the printed outline.
 - The owner measured the controller board. It is 56.5 mm long. The footprint agrees.
-- The owner did the design rule check and the electrical rule check on revision M in KiCad 10.0.8. Section 2 gives the results.
+- The owner did the design rule check and the electrical rule check on revision N in KiCad 10.0.8. Section 2 gives the results.
+- Three independent reviewers examined revision N. They found no fault that prevents an order. The report recommends a layout change at C20 and C103 and nine smaller changes. The owner decided to order revision N without these changes. The procedures in sections 6, 9 and 10 contain the precautions. The report keeps the list for a subsequent revision.
 - Ten independent reviewers examined revision M. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
 
 These items stay open until a board exists:
@@ -537,7 +536,7 @@ These items stay open until a board exists:
 - Find if a flash causes a false signal in the microphone trigger and in the radar data. Put a cover on the emitters and keep all objects still. For the microphone trigger, connect the logic analyser to TP10 and TP16. For the radar, let the firmware record the data of the converter during flashes. The firmware must ignore these sensors during the time in which a flash causes a signal.
 - Find which level of the camera strobe signal shows an open shutter. Connect the logic analyser to the trigger (TP12 or TP22) and the strobe signal (TP13 or TP14) of one camera.
 
-Revision N includes these items of the design review. No independent person examined them after the change:
+Revision N includes these items of the design review. Three independent reviewers examined them after the change and found them correct:
 
 - The trigger track of camera B does not go below U10.
 - The tracks of the flash limiter go across the socket row at the centre between two pins, on the front only.

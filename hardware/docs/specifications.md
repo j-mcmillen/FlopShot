@@ -18,7 +18,8 @@ An STE checker tool did not examine the text.
 - Revision N has ten more parts: a lamp that shows that the emitters are on (D8, R39), resistors that isolate two test points (R37, R38), series resistors at two controller pins (R40, R41), capacitors at the radar module (C106, C107, C108) and one ground link for the radar amplifier (R42).
 - Revision N has no test point TP17. It has a new test point TP27.
 - Ten independent reviewers examined revision M on 6 December 2026. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
-- No person examined the new tracks of revision N in KiCad 10 at this time.
+- The owner examined revision N in KiCad 10.0.8 on 6 December 2026. The design rule check and the electrical rule check found no errors.
+- Three independent reviewers examined revision N on 6 December 2026. They found no fault that prevents an order. The owner decided to order revision N without more layout changes.
 - Revision M has the same circuit and the same parts as revision L. The board is smaller, and the positions of the parts are different.
 - Revision M is 1 mm narrower and 4 mm shorter than revision L. The mounting holes moved. A bracket for revision L is not applicable to revision M.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.

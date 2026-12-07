@@ -10,6 +10,8 @@
 - Every copper claim made for rev N was measured and is correct, with three small qualifications (section F).
 - JLCPCB has stock of every line today.
 
+**Owner's decision, 6 December 2026:** no further layout pass. Rev N is ordered as it stands. Items A1 and B1 to B9 stay listed here for a later revision. The first-power procedure carries the precautions for A1. After this review the owner ran KiCad 10.0.8 on rev N: design rules 0; electrical rules 0 errors and 22 library warnings.
+
 ## How the review was done
 
 | Reviewer | Slice |

@@ -13,7 +13,7 @@ The board is 99 mm x 99 mm.
 Ten independent reviewers examined revision M on 6 December 2026. [The design review](timing-strobe-board/docs/design-review-rev-M.md) gives the result.
 Revision N includes the corrections of the design review, with one exception: R2 and R3 stay at 68 ohm. The placement file is corrected. The parts were placed again and the tracks are new.
 Revision N has a red lamp ("IR ON") that shows that the emitters are on continuously.
-No person examined the new tracks of revision N in KiCad 10 at this time.
+The owner examined revision N in KiCad 10.0.8 on 6 December 2026. The design rule check and the electrical rule check found no errors.
 Revision N has an ESP32-S3 controller board and twelve JNJ 3838 emitters.
 Each camera has its own trigger pin on the controller. There is no optical gate input.
 The flash limiter is below the controller board, between the two socket strips.
