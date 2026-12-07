@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import threading
 import time
 from pathlib import Path
@@ -10,6 +11,8 @@ import pytest
 from conftest import ClientFactory, drain, record_of, wait_item
 
 from flopshot.link.client import (
+    CLOCK_INTERVAL_S,
+    CLOCK_TRIES,
     FAST_ACK_S,
     RECONNECT_S,
     SLOW_ACK_S,
@@ -21,6 +24,7 @@ from flopshot.link.client import (
     LinkConnected,
     LinkDisconnected,
     LinkNotConnected,
+    LinkProblem,
     LinkReady,
     LinkRefused,
     ProtocolVersionError,
@@ -30,6 +34,7 @@ from flopshot.link.client import (
 from flopshot.link.clock import AppClock
 from flopshot.link.linklog import LinkLog, read_link_log
 from flopshot.link.protocol import (
+    REQUEST_MAX,
     Ack,
     Dump,
     DumpEnd,
@@ -40,7 +45,7 @@ from flopshot.link.protocol import (
     Shot,
     ShotEnd,
 )
-from flopshot.link.transport import TcpTransport
+from flopshot.link.transport import TcpTransport, TransportError
 from flopshot.sim import ReplayServer, SimServer
 from flopshot.sim.controller import BOOT_START_US
 
@@ -311,3 +316,200 @@ def test_hello_tracks_boot_without_restart_on_info(
     time.sleep(0.1)
     assert not any(isinstance(i, ControllerRestart) for i in drain(client.items))
     assert client.restarts == 0
+
+
+def _count_clock_lines(sim: SimServer) -> int:
+    return sum(1 for line in list(sim.controller.lines_received) if line.endswith(" clock"))
+
+
+def test_default_clock_interval_is_10_s() -> None:
+    assert CLOCK_INTERVAL_S == 10.0  # section 7.2 step 5, design section 5.1
+    client = LinkClient(TcpTransport("127.0.0.1", 1))
+    assert client._clock_interval_s == CLOCK_INTERVAL_S
+
+
+def test_request_clock_update_always_measures(sim: SimServer, make_client: ClientFactory) -> None:
+    client = make_client(sim, clock_interval_s=None)
+    previous = client.relation
+    assert previous is not None
+    before = _count_clock_lines(sim)
+    for _ in range(3):
+        drain(client.items)
+        client.request_clock_update()  # the relation is new: the worker measures anyway
+        item = wait_item(client.items, lambda i: isinstance(i, ClockMeasured))
+        assert item.relation.measured_ns > previous.measured_ns
+        assert client.relation == item.relation
+        previous = item.relation
+    assert _count_clock_lines(sim) - before == 3 * CLOCK_TRIES
+
+
+def _accept_and_close_server() -> tuple[socket.socket, list[int]]:
+    """A server that accepts each connection and closes it at once."""
+    srv = socket.create_server(("127.0.0.1", 0))
+    count = [0]
+
+    def run() -> None:
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            count[0] += 1
+            conn.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return srv, count
+
+
+def test_wait_after_a_connection_that_drops_at_once() -> None:
+    srv, count = _accept_and_close_server()
+    client = LinkClient(TcpTransport("127.0.0.1", srv.getsockname()[1]), reconnect_s=0.5)
+    client.start()
+    try:
+        wait_item(client.items, lambda i: isinstance(i, LinkDisconnected))
+        assert not client.wait_ready(0.1)
+        with pytest.raises(LinkNotConnected):
+            client.request("clock")
+        time.sleep(1.6)  # the observation window: approx. 3 more opens at 0.5 s
+    finally:
+        client.stop()
+        srv.close()
+    # Without the wait it was thousands of connections in 2 s.
+    assert 2 <= count[0] <= 8, count[0]
+    items = drain(client.items)
+    assert len(items) < 50
+    assert not any(isinstance(i, LinkReady) for i in items)
+
+
+def test_two_clients_on_one_simulator_do_not_loop(sim: SimServer) -> None:
+    """Each new connection to the simulator closes the old one (as a serial port has one
+    user). Two clients then take the port in turn, each reconnect_s, not in a tight loop."""
+    a = LinkClient(TcpTransport("127.0.0.1", sim.port), reconnect_s=0.5)
+    b = LinkClient(TcpTransport("127.0.0.1", sim.port), reconnect_s=0.5)
+    a.start()
+    try:
+        assert a.wait_ready(5.0)
+        start = sim.connections
+        b.start()
+        time.sleep(2.0)
+    finally:
+        a.stop()
+        b.stop()
+    assert 1 <= sim.connections - start <= 12, sim.connections - start
+    assert a.items.qsize() < 2000 and b.items.qsize() < 2000
+
+
+def test_handshake_retried_after_a_restart_during_its_clock_measurement(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    sim.faults.ack_delay_s["clock"] = 0.08  # a slow measurement: 8 x 80 ms
+    client = make_client(sim, ready=False, reconnect_s=0.3)
+    deadline = time.monotonic() + 5.0
+    while _count_clock_lines(sim) == 0 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    sim.restart(disconnect=False)  # during the clock measurement of the handshake
+    assert client.wait_ready(5.0)
+    assert client.relation is not None and client.relation.boot == sim.controller.boot
+    items = drain(client.items)
+    texts = [i.text for i in items if isinstance(i, LinkProblem)]
+    assert any("restarted during the clock measurement" in t for t in texts)
+    assert sum(isinstance(i, LinkReady) for i in items) == 1
+
+
+def test_handshake_retried_when_no_hello_arrives(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    block = threading.Event()
+    block.set()
+    sim.faults.drop_filter = lambda kind, line: block.is_set() and kind == "hello"
+    client = make_client(sim, ready=False, reconnect_s=0.3, hello_timeout_s=0.1)
+    problem = wait_item(client.items, lambda i: isinstance(i, LinkProblem))
+    assert "no hello" in problem.text and not client.wait_ready(0.0)
+    block.clear()  # the next handshake gets its hello
+    assert client.wait_ready(5.0)
+    assert client.connected and client.hello is not None
+    assert sim.connections == 1  # the same connection: no reconnect was necessary
+
+
+class _FailOnce(TcpTransport):
+    """A transport whose read gives one unexpected exception (as a bug would)."""
+
+    armed = False
+
+    def read_line(self, timeout: float) -> str | None:
+        if self.armed:
+            self.armed = False
+            raise RuntimeError("an unexpected error")
+        return super().read_line(timeout)
+
+
+def test_unexpected_reader_error_is_reported_and_the_link_continues(sim: SimServer) -> None:
+    transport = _FailOnce("127.0.0.1", sim.port)
+    client = LinkClient(transport, reconnect_s=0.2)
+    client.start()
+    try:
+        assert client.wait_ready(5.0)
+        drain(client.items)
+        transport.armed = True
+        problem = wait_item(client.items, lambda i: isinstance(i, LinkProblem))
+        assert "RuntimeError" in problem.text
+        wait_item(client.items, lambda i: isinstance(i, LinkDisconnected))
+        wait_item(client.items, lambda i: isinstance(i, LinkReady))
+        assert client._reader.is_alive() and client.request("clock").ok
+    finally:
+        client.stop()
+
+
+def test_bad_host_name_is_an_open_error() -> None:
+    client = LinkClient(TcpTransport("a" * 70 + ".example", 1), reconnect_s=0.2)
+    client.start()
+    try:
+        deadline = time.monotonic() + 5.0
+        while client.last_open_error is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert client.last_open_error is not None and client._reader.is_alive()
+    finally:
+        client.stop()
+    with pytest.raises(TransportError):
+        TcpTransport("a" * 70 + ".example", 1).open()
+
+
+def test_request_numbers_wrap_after_the_maximum(sim: SimServer, make_client: ClientFactory) -> None:
+    client = make_client(sim)
+    with client._lock:
+        client._last_number = REQUEST_MAX - 1
+    assert client.request("clock").ack.req == REQUEST_MAX
+    assert client.request("clock").ack.req == 1
+    assert client.request("clock").ack.req == 2
+
+
+def test_link_log_write_error_is_reported(sim: SimServer, tmp_path: Path) -> None:
+    clock = AppClock()
+    log = LinkLog(tmp_path / "link.log", clock)
+    real_file = log._file
+
+    class _Broken:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        def flush(self) -> None:
+            pass
+
+        def close(self) -> None:
+            real_file.close()
+
+    log._file = _Broken()  # type: ignore[assignment]
+    client = LinkClient(TcpTransport("127.0.0.1", sim.port), clock=clock, link_log=log)
+    client.start()
+    try:
+        assert client.wait_ready(5.0)
+        problem = wait_item(client.items, lambda i: isinstance(i, LinkProblem))
+        assert "link.log" in problem.text and "No space left" in problem.text
+        assert client.request("get").ok  # the link continues
+        time.sleep(0.2)
+        assert not any(
+            isinstance(i, LinkProblem) and "link.log" in i.text for i in drain(client.items)
+        )  # reported one time only
+    finally:
+        client.stop()
+        log.close()

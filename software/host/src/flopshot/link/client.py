@@ -8,8 +8,9 @@ Threads:
   waits for another thread: it only sets events and puts items on unbounded queues. If the
   port disappears, it opens it again every ``reconnect_s`` (2 s).
 - **Worker** (``link-worker``): the slow jobs that wait for acks: the handshake after each
-  connection (``info``, protocol check, clock relation) and the clock measurements after a
-  restart or at the interval. It cannot be the reader, because the reader must read the acks.
+  connection (``info``, protocol check, clock relation), the retry of a failed handshake,
+  and the clock measurements after a restart, at the interval and on request. It cannot be
+  the reader, because the reader must read the acks.
 
 The owner of the client (the core) reads ``items`` and calls ``request()`` from its own
 thread. ``request()`` blocks until the ack arrives or the time-out ends.
@@ -20,9 +21,9 @@ sections 5, 6, 7.2 and 12.
 
 from __future__ import annotations
 
-import itertools
 import queue
 import threading
+import time
 from dataclasses import dataclass, field
 
 from flopshot.link.clock import AppClock, ClockRelation, ClockSample
@@ -51,6 +52,8 @@ TIMEOUT_MARGIN_S = 0.4
 
 #: Number of ``clock`` requests for one measurement (section 7.2).
 CLOCK_TRIES = 8
+#: Time between two clock measurements (section 7.2 step 5, design section 5.1).
+CLOCK_INTERVAL_S = 10.0
 #: Time between two connection tries (design section 12).
 RECONNECT_S = 2.0
 #: Wait for the ``hello`` record after ``info``.
@@ -122,7 +125,11 @@ class LinkReady:
 
 @dataclass(frozen=True, slots=True)
 class ControllerRestart:
-    """A ``hello`` with a new ``boot`` value (section 7.8). ``restarts`` counts from 0."""
+    """A ``hello`` with a new ``boot`` value (section 7.8).
+
+    ``restarts`` is the number of restarts found since ``start()``, this one included: the
+    first event has ``restarts == 1``.
+    """
 
     t_ns: int
     old_boot: int
@@ -149,7 +156,11 @@ class LinkRefused:
 
 @dataclass(frozen=True, slots=True)
 class LinkProblem:
-    """A problem that does not stop the link, for example no hello after ``info``."""
+    """A problem that does not stop the link by itself, for example no hello after ``info``.
+
+    An unexpected error in the reader also gives a ``LinkProblem``; the client then closes
+    the connection and opens it again after ``reconnect_s``.
+    """
 
     t_ns: int
     text: str
@@ -212,7 +223,7 @@ class LinkClient:
         min_proto: int = 2,
         reconnect_s: float = RECONNECT_S,
         clock_tries: int = CLOCK_TRIES,
-        clock_interval_s: float | None = None,
+        clock_interval_s: float | None = CLOCK_INTERVAL_S,
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
     ) -> None:
@@ -220,10 +231,14 @@ class LinkClient:
         ``min_proto``: the client refuses a controller with a lower protocol version.
         The app uses 2. The link check tool uses 1 so that it can report an old firmware.
 
-        ``clock_interval_s``: if given, the worker measures the clock relation again at this
-        interval. If None, the owner calls ``measure_clock()`` or ``request_clock_update()``
-        when it wants (the design: every 10 s). The client always measures it after each
-        connection and after each restart of the controller.
+        ``clock_interval_s``: the worker measures the clock relation again at this interval
+        (default 10 s, section 7.2 step 5). If None, there is no periodic measurement; the
+        owner calls ``measure_clock()`` or ``request_clock_update()`` when it wants. The
+        client always measures it after each connection and after each restart of the
+        controller.
+
+        ``reconnect_s``: the time between two opens of the port, after a failed open and
+        after a lost connection. Also the time before a failed handshake is tried again.
         """
         self.transport = transport
         self.clock = clock or AppClock()
@@ -245,7 +260,9 @@ class LinkClient:
         self._hello_event = threading.Event()
         self._tasks: queue.Queue[tuple[str, int]] = queue.Queue()
         self._pending: dict[int, _Pending] = {}
-        self._numbers = itertools.cycle(range(1, REQUEST_MAX + 1))
+        self._last_number = 0  # request numbers 1 to REQUEST_MAX, then from 1 again
+        self._handshake_retry: tuple[float, int] | None = None  # (monotonic time, conn_id)
+        self._log_error_reported = False
 
         self._connected = False
         self._conn_id = 0
@@ -332,9 +349,9 @@ class LinkClient:
             timeout = ack_timeout(command, self._margin_s)
         pending = _Pending(command)
         with self._lock:
-            number = next(self._numbers)
+            number = self._next_number()
             while number in self._pending:
-                number = next(self._numbers)
+                number = self._next_number()
             self._pending[number] = pending
         try:
             line = format_request(number, command)
@@ -352,6 +369,11 @@ class LinkClient:
             raise LinkNotConnected(pending.error)
         assert pending.ack is not None
         return Reply(pending.ack, sent_ns, pending.received_ns)
+
+    def _next_number(self) -> int:
+        """The next request number. Call with ``_lock`` held."""
+        self._last_number = self._last_number % REQUEST_MAX + 1
+        return self._last_number
 
     def send_console(self, text: str) -> None:
         """Send a console command without a request number. The firmware sends no ack."""
@@ -400,8 +422,12 @@ class LinkClient:
         return relation
 
     def request_clock_update(self) -> None:
-        """Ask the worker to measure the clock relation. Does not wait."""
-        self._tasks.put(("measure", self._conn_id))
+        """Ask the worker to measure the clock relation now. Does not wait.
+
+        The worker always measures, also if the relation is new. The result comes as a
+        ``ClockMeasured`` item (or a ``LinkProblem``).
+        """
+        self._tasks.put(("measure_force", self._conn_id))
 
     # --- reader thread --------------------------------------------------------------------
 
@@ -410,31 +436,54 @@ class LinkClient:
 
     def _read_loop(self) -> None:
         while not self._stop.is_set():
-            if self._refused:
-                self._wake.wait(0.2)
-                self._wake.clear()
-                continue
-            if not self._connected:
-                if not self._try_open():
-                    self._stop.wait(self._reconnect_s)
-                continue
             try:
-                line = self.transport.read_line(0.1)
-            except TransportError as exc:
-                self._on_lost(str(exc))
-                continue
-            if line is None:
-                continue
-            t_ns = self.clock.now_ns()
-            if self.link_log is not None:
-                self.link_log.write(t_ns, RECEIVED, line)
-            item = parse_line(line)
-            self._emit(LineReceived(t_ns, line, item))
-            if isinstance(item, Ack):
-                self._on_ack(item, t_ns)
-            elif isinstance(item, Hello):
-                self._on_hello(item, t_ns)
+                self._read_step()
+            except Exception as exc:  # a bug or an unexpected error: keep the reader alive
+                text = f"link reader: unexpected error: {type(exc).__name__}: {exc}"
+                self._emit(LinkProblem(self.clock.now_ns(), text))
+                self._on_lost(text)
+                self._stop.wait(self._reconnect_s)
         self._on_lost("the client stopped", emit=self._connected)
+
+    def _read_step(self) -> None:
+        """One step of the reader: open the port, or read one line."""
+        self._check_link_log()
+        if self._refused:
+            self._wake.wait(0.2)
+            self._wake.clear()
+            return
+        if not self._connected:
+            if not self._try_open():
+                self._stop.wait(self._reconnect_s)
+            return
+        try:
+            line = self.transport.read_line(0.1)
+        except TransportError as exc:
+            self._on_lost(str(exc))
+            # Design section 12: try again each reconnect_s, also after a lost connection.
+            # Without this wait, a peer that accepts and closes at once gives a tight loop.
+            self._stop.wait(self._reconnect_s)
+            return
+        if line is None:
+            return
+        t_ns = self.clock.now_ns()
+        if self.link_log is not None:
+            self.link_log.write(t_ns, RECEIVED, line)
+        item = parse_line(line)
+        self._emit(LineReceived(t_ns, line, item))
+        if isinstance(item, Ack):
+            self._on_ack(item, t_ns)
+        elif isinstance(item, Hello):
+            self._on_hello(item, t_ns)
+
+    def _check_link_log(self) -> None:
+        """Report a write error of link.log one time. The link continues without the file."""
+        log = self.link_log
+        if log is None or self._log_error_reported or log.error is None:
+            return
+        self._log_error_reported = True
+        text = f"link.log: cannot write {log.path}: {log.error}. The link continues."
+        self._emit(LinkProblem(self.clock.now_ns(), text))
 
     def _try_open(self) -> bool:
         try:
@@ -510,9 +559,14 @@ class LinkClient:
 
     def _work_loop(self) -> None:
         while not self._stop.is_set():
-            wait = None
+            self._retry_handshake()
+            wait: float | None = None
             if self._clock_interval_s is not None:
                 wait = min(self._clock_interval_s, 1.0)
+            retry = self._handshake_retry
+            if retry is not None:
+                until_retry = max(0.0, retry[0] - time.monotonic())
+                wait = until_retry if wait is None else min(wait, until_retry)
             try:
                 task, conn_id = self._tasks.get(timeout=wait)
             except queue.Empty:
@@ -524,14 +578,35 @@ class LinkClient:
                 continue  # for a connection that is gone
             if task == "handshake":
                 self._handshake(conn_id)
-            elif task == "measure":
+            elif task == "measure":  # after a restart: only if the relation is old
                 rel = self._relation
                 if rel is None or rel.generation != self._generation:
-                    self._measure_quietly()
+                    self._measure_and_maybe_ready(conn_id)
+            elif task == "measure_force":  # request_clock_update(): always
+                self._measure_and_maybe_ready(conn_id)
+
+    def _retry_handshake(self) -> None:
+        retry = self._handshake_retry
+        if retry is None or time.monotonic() < retry[0]:
+            return
+        self._handshake_retry = None
+        conn_id = retry[1]
+        if conn_id == self._conn_id and self._connected and not self._ready.is_set():
+            self._handshake(conn_id)
+
+    def _measure_and_maybe_ready(self, conn_id: int) -> None:
+        """Measure. If the handshake of this connection failed only in its clock measurement,
+        a good measurement now completes it."""
+        relation = self._measure_quietly()
+        if relation is not None:
+            self._set_ready(conn_id, relation)
 
     def _periodic_clock(self) -> None:
         if self._clock_interval_s is None or not self._ready.is_set():
             return
+        hello = self._hello
+        if hello is None or (hello.proto or 0) < 2:
+            return  # protocol 1 has no clock request
         rel = self._relation
         if rel is None or rel.age_s(self.clock.now_ns()) >= self._clock_interval_s:
             self._measure_quietly()
@@ -547,7 +622,10 @@ class LinkClient:
 
     def _handshake(self, conn_id: int) -> None:
         """Get the hello with ``info`` (a console command: it operates also in protocol 1),
-        check the protocol version, measure the clock relation."""
+        check the protocol version, measure the clock relation.
+
+        If the handshake fails while the connection stays open, the worker tries it again
+        after ``reconnect_s``."""
         for _ in range(HELLO_TRIES):
             if self._hello_conn_id == conn_id:
                 break  # a hello arrived on this connection already (a start-up hello)
@@ -562,6 +640,7 @@ class LinkClient:
                 return
         else:
             self._emit(LinkProblem(self.clock.now_ns(), "no hello record after 'info'"))
+            self._schedule_handshake_retry(conn_id)
             return
         hello = self._hello
         if hello is None or self._refused or conn_id != self._conn_id:
@@ -570,6 +649,28 @@ class LinkClient:
         if (hello.proto or 0) >= 2:
             relation = self._measure_quietly()
             if relation is None:
+                self._schedule_handshake_retry(conn_id)
                 return
+        self._set_ready(conn_id, relation)
+
+    def _schedule_handshake_retry(self, conn_id: int) -> None:
+        if not self._stop.is_set() and conn_id == self._conn_id and self._connected:
+            self._handshake_retry = (time.monotonic() + self._reconnect_s, conn_id)
+
+    def _set_ready(self, conn_id: int, relation: ClockRelation | None) -> None:
+        """Complete the handshake of ``conn_id``, once. Worker thread only."""
+        hello = self._hello
+        if (
+            self._ready.is_set()
+            or hello is None
+            or self._refused
+            or self._hello_conn_id != conn_id
+            or conn_id != self._conn_id
+            or not self._connected
+        ):
+            return
+        if (hello.proto or 0) >= 2 and relation is None:
+            return
+        self._handshake_retry = None
         self._ready.set()
         self._emit(LinkReady(self.clock.now_ns(), hello, relation))

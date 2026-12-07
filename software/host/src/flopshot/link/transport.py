@@ -233,7 +233,7 @@ class TcpTransport(Transport):
     def open(self) -> None:
         try:
             sock = socket.create_connection((self._host, self._port), self._connect_timeout)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: UnicodeError of a bad host name
             raise TransportError(f"cannot connect to {self._host}:{self._port}: {exc}") from exc
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(5.0)  # for sendall; reads use select() and never wait in recv()
