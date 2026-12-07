@@ -33,14 +33,17 @@ READ_TIMEOUT_S = 2.5
 FIRST_FRAME_TIMEOUT_S = 6.0
 MAX_CONSECUTIVE_FAILURES = 5
 
-# The output formats of CAP_PROP_FORMAT for CAP_MSMF (CV_CAP_MODE_*): 0 BGR, 1 RGB,
-# 2 GRAY, 3 YUYV. -1 asks for raw data in some backends.
+# The output format experiments: (name, property, value).
+# CAP_MSMF selects its output format with a FOURCC, through CAP_PROP_FORMAT or
+# CAP_PROP_FOURCC (cap_msmf.cpp, CV_CAP_MODE_*): "BGR3" (the default), "RGB3", "GREY",
+# "YUYV". Other values give False. CAP_DSHOW does not use CAP_PROP_FORMAT (False).
+# -1 is a negative control: no backend accepts it, so its set_ok must be False.
 FORMAT_EXPERIMENTS: tuple[tuple[str, int | None, float | None], ...] = (
     ("default", None, None),
     ("convert_rgb_0", PROP_CONVERT_RGB, 0),
-    ("format_minus_1", PROP_FORMAT, -1),
-    ("format_gray_2", PROP_FORMAT, 2),
-    ("format_yuyv_3", PROP_FORMAT, 3),
+    ("format_grey", PROP_FORMAT, fourcc_code("GREY")),
+    ("format_yuyv", PROP_FORMAT, fourcc_code("YUYV")),
+    ("negative_control_-1", PROP_FORMAT, -1),
 )
 
 
@@ -81,9 +84,12 @@ def apply_mode(cap: VideoCaptureLike, backend: str, mode: Mode) -> list[dict[str
 
     CAP_DSHOW: the frame rate first, because a change of the frame rate restarts the
     device with the default format. Then width, height and FOURCC (cap_dshow.cpp).
-    CAP_MSMF: FOURCC (CAP_MSMF does not use it, the probe records the answer), width,
-    height, frame rate. CAP_MSMF selects the native format with the nearest size and
-    then the nearest frame rate (cap_msmf.cpp, VideoIsBetterThan).
+    CAP_MSMF: FOURCC, width, height, frame rate. For CAP_MSMF, CAP_PROP_FOURCC selects the
+    output format (BGR3, RGB3, GREY, YUYV), not the native format: a native FOURCC such as
+    MJPG or YUY2 gives False and changes nothing. The probe sends it and records the
+    answer. CAP_MSMF selects the native format by the nearest size and then the nearest
+    frame rate only; a tie goes to the first media type of the camera (cap_msmf.cpp,
+    findBestVideoFormat, VideoIsBetterThan). See `native_format`.
     """
     code = fourcc_code(mode.fourcc)
     if backend == "DSHOW":
@@ -230,6 +236,41 @@ def summary_of(
 
 Prepare = Callable[[OpenCamera], dict[str, Any]]
 
+MSMF_SELECTION_NOTE = (
+    "CAP_MSMF selects the native format by size and frame rate only, not by FOURCC: "
+    "'native' is the format that the camera sent."
+)
+
+
+def native_format(cam: OpenCamera, size: tuple[int, int]) -> dict[str, Any]:
+    """CAP_MSMF: which native format the camera sends in the current mode.
+
+    Set CAP_PROP_CONVERT_RGB 0 and read one frame: CAP_MSMF then gives the native data as
+    one row of bytes (JPEG data for MJPG, packed bytes for YUY2) and CAP_PROP_FOURCC gives
+    the native subtype. Use this after the measurement: the change restarts the stream.
+    """
+    out: dict[str, Any] = {}
+    if cam.reader is None or cam.reader.pending:
+        out["kind"] = None
+        out["error"] = "a read still waits: not checked"
+        return out
+    try:
+        out["set_ok"] = bool(cam.cap.set(PROP_CONVERT_RGB, 0.0))
+        out["fourcc"] = fourcc_text(float(cam.cap.get(PROP_FOURCC)))
+    except Exception as exc:  # recorded in the report
+        out["kind"] = None
+        out["error"] = f"{type(exc).__name__}: {exc}"
+        return out
+    event = cam.reader.read(FIRST_FRAME_TIMEOUT_S)
+    if event is None or not event.ok or event.frame is None:
+        out["kind"] = None
+        out["error"] = "no frame" if event is None or not event.error else event.error
+        return out
+    info, _ = analyse(event.frame, *size)
+    out["kind"] = info.get("kind")
+    out["bytes"] = info.get("bytes")
+    return out
+
 
 def measure_mode(
     opener: Opener,
@@ -257,6 +298,10 @@ def measure_mode(
         summary, grey = summary_of(col, start, size)
         result.update(summary)
         result["verdict"] = verdict(result, mode)
+        if backend == "MSMF":
+            native = native_format(cam, size)
+            result["native"] = native
+            result["native_kind"] = native.get("kind")
     result["close"] = cam.close_info
     return result, grey
 

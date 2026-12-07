@@ -13,7 +13,7 @@ from fake_camera import FakeControls, FakeDevice, FakeWorld
 from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.opencv_capture import fourcc_code, fourcc_text
 from flopshot.cameras.probe import controls as ctl
-from flopshot.cameras.probe import measure, runner, trigger
+from flopshot.cameras.probe import measure, report, runner, trigger
 from flopshot.cameras.probe.frames import analyse, jpeg_components, mean_level
 from flopshot.cameras.probe.measure import OpenCamera, apply_mode, measure_mode
 from flopshot.cameras.probe.modes import (
@@ -193,6 +193,64 @@ def test_measure_mode_rate_and_verdict(fast: None) -> None:
     assert slow["verdict"] == "slow"
     missing, _ = measure_mode(world.open, 3, "DSHOW", PRIORITY_MODES[0], 0.2)
     assert missing["error"] == "the camera did not open"
+
+
+def test_fake_msmf_selects_the_native_mode_by_size_then_rate() -> None:
+    world = FakeWorld({"MSMF": {0: FakeDevice("a")}})
+    cap = world.open(0, cv2.CAP_MSMF)
+    steps = apply_mode(cap, "MSMF", Mode("YUY2", 1280, 800, 20, "seller"))
+    assert [s["ok"] for s in steps] == [False, True, True, True]  # FOURCC YUY2 refused
+    # Same size: MJPG at 15 fps is nearer to 20 fps than YUY2 at 10 fps.
+    assert (cap.width, cap.height, cap.fps) == (1280, 800, 15.0)
+    assert fourcc_text(cap.get(cv2.CAP_PROP_FOURCC)) == "0x00000014"  # RGB24 output
+    assert cap.set(cv2.CAP_PROP_FOURCC, fourcc_code("GREY")) is True
+
+
+def test_format_experiments_use_the_msmf_output_fourccs(fast: None) -> None:
+    experiments = {name: (prop, value) for name, prop, value in measure.FORMAT_EXPERIMENTS}
+    assert experiments["format_grey"] == (cv2.CAP_PROP_FORMAT, 1497715271)
+    assert experiments["format_yuyv"] == (cv2.CAP_PROP_FORMAT, 1448695129)
+    assert experiments["negative_control_-1"] == (cv2.CAP_PROP_FORMAT, -1)
+    world = FakeWorld({"MSMF": {0: FakeDevice("a")}, "DSHOW": {0: FakeDevice("b")}})
+    mode = Mode("MJPG", 64, 40, 30, "test")
+    msmf = {
+        name: measure.format_experiment(world.open, 0, "MSMF", mode, name, prop, value)
+        for name, prop, value in measure.FORMAT_EXPERIMENTS
+    }
+    assert msmf["default"]["frame"]["kind"] == "bgr-grey"
+    assert msmf["convert_rgb_0"]["frame"]["kind"] == "jpeg"
+    assert msmf["format_grey"]["set_ok"] is True
+    assert msmf["format_grey"]["frame"]["kind"] == "grey"
+    assert msmf["format_yuyv"]["set_ok"] is True
+    assert msmf["format_yuyv"]["frame"]["kind"] == "yuy2"
+    assert msmf["negative_control_-1"]["set_ok"] is False
+    dshow = measure.format_experiment(
+        world.open, 0, "DSHOW", mode, "format_grey", *experiments["format_grey"]
+    )
+    assert dshow["set_ok"] is False
+
+
+@pytest.mark.parametrize(
+    ("native", "kind", "fourcc"),
+    [
+        (None, "jpeg", "MJPG"),  # the datasheet list: MJPG first, so MJPG wins the tie
+        ([("YUY2", 1280, 800, 10.0), ("MJPG", 1280, 800, 10.0)], "yuy2-raw", "YUY2"),
+    ],
+)
+def test_measure_mode_msmf_records_the_native_format(
+    fast: None, native: list | None, kind: str, fourcc: str
+) -> None:
+    device = FakeDevice("a", speedup=10.0, native=native)
+    world = FakeWorld({"MSMF": {0: device}, "DSHOW": {0: device}})
+    mode = Mode("YUY2", 1280, 800, 10, "datasheet")
+    result, _ = measure_mode(world.open, 0, "MSMF", mode, 0.2)
+    assert result["verdict"] == "ok"
+    assert result["native_kind"] == kind
+    assert result["native"]["fourcc"] == fourcc and result["native"]["set_ok"] is True
+    line = report._mode_line(result)
+    assert line.strip().startswith(f"1280x800 YUY2 10 fps -> native {kind} ({fourcc})")
+    dshow, _ = measure_mode(world.open, 0, "DSHOW", mode, 0.2)
+    assert "native_kind" not in dshow and "native" not in report._mode_line(dshow)
 
 
 # ----- controls ----------------------------------------------------------------------------
@@ -419,6 +477,12 @@ def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
     assert saved["format"] == "flopshot-camera-probe" and saved["status"] == "complete"
     summary = (out / SUMMARY_FILE).read_text(encoding="utf-8")
     assert "camera0" in summary and "Trigger mode: confirmed=True" in summary
+    # CAP_MSMF: every mode records the native format; the fake sends MJPG for each size.
+    for cam in results["cameras"]:
+        assert {m["native_kind"] for m in cam["backends"]["MSMF"]["modes"]} == {"jpeg"}
+        assert all("native" not in m for m in cam["backends"]["DSHOW"]["modes"])
+    assert measure.MSMF_SELECTION_NOTE in summary
+    assert "1280x800 YUY2 10 fps -> native jpeg (MJPG)" in summary
     assert "Two cameras at the same time" in summary
     pngs = sorted(out.glob("*.png"))
     assert len(pngs) == 2 * len(PRIORITY_MODES) == len(results["files"])

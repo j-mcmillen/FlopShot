@@ -3,6 +3,9 @@
 One FakeDevice holds the state of one camera. Its captures (FakeCapture) and its device
 controls (FakeControls) share that state, like a real camera with two ways to its controls.
 Trigger mode is the focus flag "manual", as on the U20CAM-9281M: then read() gives no frame.
+
+A capture opened with CAP_MSMF behaves like OpenCV 5.1.0 CAP_MSMF (cap_msmf.cpp), a capture
+opened with another backend like CAP_DSHOW. See FakeCapture.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ import cv2
 import numpy as np
 
 from flopshot.cameras.opencv_capture import BACKENDS, fourcc_code
+from flopshot.cameras.probe.modes import DATASHEET_MODES
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, ControlState
 
 # name: value, flags, minimum, maximum, step, default
@@ -27,6 +31,21 @@ DEFAULT_CONTROLS: dict[str, list[int]] = {
     "low_light_compensation": [1, FLAG_MANUAL, 0, 1, 1, 1],
 }
 
+# The native modes of the camera, in the order of its media type list: (FOURCC, w, h, fps).
+# Default: the datasheet, MJPG first.
+DATASHEET_NATIVE: list[tuple[str, int, int, float]] = [
+    (fmt, w, h, float(fps)) for (fmt, w, h), rates in DATASHEET_MODES.items() for fps in rates
+]
+
+# CAP_MSMF output formats (CV_CAP_MODE_*) and the subtype of the output media type.
+# RGB24 is MFVideoFormat_RGB24 (Data1 = D3DFMT_R8G8B8 = 20), without hardware transforms.
+MSMF_OUTPUTS: dict[int, int] = {
+    fourcc_code("BGR3"): 20,
+    fourcc_code("RGB3"): 20,
+    fourcc_code("GREY"): fourcc_code("YUY2"),
+    fourcc_code("YUYV"): fourcc_code("YUY2"),
+}
+
 PROP_NAMES = {
     cv2.CAP_PROP_BRIGHTNESS: "brightness",
     cv2.CAP_PROP_CONTRAST: "contrast",
@@ -37,10 +56,17 @@ PROP_NAMES = {
 
 
 class FakeDevice:
-    def __init__(self, name: str, speedup: float = 10.0, yuy2_full_fps: float = 10.0) -> None:
+    def __init__(
+        self,
+        name: str,
+        speedup: float = 10.0,
+        yuy2_full_fps: float = 10.0,
+        native: list[tuple[str, int, int, float]] | None = None,
+    ) -> None:
         self.name = name
         self.speedup = speedup
         self.yuy2_full_fps = yuy2_full_fps
+        self.native = list(DATASHEET_NATIVE if native is None else native)
         self.controls = {k: list(v) for k, v in DEFAULT_CONTROLS.items()}
         self.exposure_works = True
         self.lock = threading.Lock()
@@ -88,16 +114,38 @@ class FakeControls:
 
 
 class FakeCapture:
-    """Behaves like CAP_DSHOW for the controls; read() waits up to 1 s in trigger mode."""
+    """An OpenCV-like capture. read() waits up to 1 s in trigger mode, then fails.
 
-    def __init__(self, device: FakeDevice | None) -> None:
+    CAP_DSHOW (msmf=False): get() of a control gives the current value; set(AUTOFOCUS, v)
+    and set(AUTO_EXPOSURE, v) change only the flag; FOURCC, size and frame rate are taken
+    as they are requested.
+
+    CAP_MSMF (msmf=True), like OpenCV 5.1.0 cap_msmf.cpp:
+    - get() of a control or of an auto flag gives the default value of the control
+      (readComplexProperty returns the GetRange default);
+    - set(AUTOFOCUS, v) and set(AUTO_EXPOSURE, v) write the value v, with the auto flag if
+      v is not 0; set() of another control writes the value with the manual flag;
+    - each change of width, height or frame rate selects the native mode with the nearest
+      size, then the nearest frame rate; a tie goes to the first mode of the list;
+    - FOURCC and FORMAT select the output format: BGR3, RGB3, GREY or YUYV. Other values
+      give False (a native FOURCC such as MJPG or YUY2 too). With CONVERT_RGB 0 each value
+      gives True and read() gives the native data as one row of bytes;
+    - get(FOURCC) gives the subtype of the output media type: RGB24 (0x14) for BGR3.
+    """
+
+    def __init__(self, device: FakeDevice | None, msmf: bool = False) -> None:
         self.device = device
+        self.msmf = msmf
         self.opened = device is not None
         self.width, self.height, self.fps = 640, 480, 30.0
         self.fourcc = fourcc_code("MJPG")
+        self.output = fourcc_code("BGR3")
+        self.convert = True
         self.last_ns: int | None = None
         self.start_ns = time.perf_counter_ns()
         self.fail_on: dict[int, BaseException] = {}
+        if msmf and device is not None:
+            self._select(640, 480, 30.0)
 
     def isOpened(self) -> bool:
         return self.opened
@@ -105,10 +153,47 @@ class FakeCapture:
     def release(self) -> None:
         self.opened = False
 
+    # ----- CAP_MSMF format selection ---------------------------------------------------------
+
+    def _select(self, width: int, height: int, fps: float) -> None:
+        """findBestVideoFormat and VideoIsBetterThan of cap_msmf.cpp."""
+        assert self.device is not None
+        best: tuple[str, int, int, float] | None = None
+        for mode in self.device.native:
+            if best is None or self._better(mode, best, width, height, fps):
+                best = mode
+        assert best is not None, "the fake camera has no native mode"
+        fmt, self.width, self.height, self.fps = best
+        self.fourcc = fourcc_code(fmt)
+
+    @staticmethod
+    def _better(
+        this: tuple[str, int, int, float],
+        other: tuple[str, int, int, float],
+        width: int,
+        height: int,
+        fps: float,
+    ) -> bool:
+        this_diff = abs(this[1] - width) + abs(this[2] - height)
+        other_diff = abs(other[1] - width) + abs(other[2] - height)
+        if this_diff != other_diff:
+            return this_diff < other_diff
+        if this[1] != other[1]:
+            return this[1] > other[1]
+        if this[2] != other[2]:
+            return this[2] > other[2]
+        return abs(this[3] - fps) < abs(other[3] - fps)
+
+    # ----- frames -------------------------------------------------------------------------------
+
     def effective_fps(self) -> float:
         assert self.device is not None
         fps = self.fps
-        if self.fourcc == fourcc_code("YUY2") and self.width * self.height > 640 * 480:
+        if (
+            not self.msmf
+            and self.fourcc == fourcc_code("YUY2")
+            and self.width * self.height > 640 * 480
+        ):
             fps = min(fps, self.device.yuy2_full_fps)
         exposure, flags = self.device.controls["exposure"][:2]
         if not flags & FLAG_AUTO:
@@ -129,26 +214,57 @@ class FakeCapture:
         if due > now:
             time.sleep((due - now) / 1e9)
         self.last_ns = max(due, now)
-        level = self.device.level()
-        frame = np.full((self.height, self.width, 3), int(level), dtype=np.uint8)
-        frame[0, 0, :] = (self.last_ns // 1000) % 251  # frames differ
+        level = int(self.device.level())
+        marker = (self.last_ns // 1000) % 251  # frames differ
+        if self.msmf:
+            return True, self._msmf_frame(level, marker)
+        frame = np.full((self.height, self.width, 3), level, dtype=np.uint8)
+        frame[0, 0, :] = marker
         return True, frame
+
+    def _msmf_frame(self, level: int, marker: int) -> np.ndarray:
+        grey = np.full((self.height, self.width), level, dtype=np.uint8)
+        grey[0, 0] = marker
+        if not self.convert:
+            if self.fourcc == fourcc_code("MJPG"):
+                ok, data = cv2.imencode(".jpg", grey)
+                assert ok
+                return data.reshape(1, -1)
+            packed = np.dstack([grey, np.full_like(grey, 128)])  # YUY2 of a grey camera
+            return packed.reshape(1, -1)
+        if self.output == fourcc_code("GREY"):
+            return grey
+        if self.output == fourcc_code("YUYV"):
+            return np.dstack([grey, np.full_like(grey, 128)])
+        return np.dstack([grey] * 3)
+
+    # ----- properties ---------------------------------------------------------------------------
 
     def get(self, prop: int) -> float:
         if self.device is None:
             return -1.0
         c = self.device.controls
+        fourcc = self.fourcc
+        if self.msmf and self.convert:
+            fourcc = MSMF_OUTPUTS.get(self.output, 0)
         stream = {
             cv2.CAP_PROP_FRAME_WIDTH: self.width,
             cv2.CAP_PROP_FRAME_HEIGHT: self.height,
             cv2.CAP_PROP_FPS: self.fps,
-            cv2.CAP_PROP_FOURCC: self.fourcc,
-            cv2.CAP_PROP_CONVERT_RGB: 1,
+            cv2.CAP_PROP_FOURCC: fourcc,
+            cv2.CAP_PROP_CONVERT_RGB: int(self.convert),
         }
         if prop in stream:
             return float(stream[prop])
         if prop == cv2.CAP_PROP_POS_MSEC:
             return -1.0
+        if self.msmf:
+            name = {
+                **PROP_NAMES,
+                cv2.CAP_PROP_AUTOFOCUS: "focus",
+                cv2.CAP_PROP_AUTO_EXPOSURE: "exposure",
+            }.get(prop)
+            return -1.0 if name is None else float(c[name][5])
         if prop in PROP_NAMES:
             return float(c[PROP_NAMES[prop]][0])
         if prop == cv2.CAP_PROP_AUTOFOCUS:
@@ -160,10 +276,42 @@ class FakeCapture:
     def set(self, prop: int, value: float) -> bool:
         if self.device is None:
             return False
-        result = self._set(prop, value)
+        result = self._set_msmf(prop, value) if self.msmf else self._set(prop, value)
         if prop in self.fail_on:
             raise self.fail_on[prop]
         return result
+
+    def _write(self, name: str, value: float, flags: int) -> bool:
+        assert self.device is not None
+        try:
+            self.device.set(name, int(value), flags)
+        except ValueError:
+            return False
+        return True
+
+    def _set_msmf(self, prop: int, value: float) -> bool:
+        if prop == cv2.CAP_PROP_FRAME_WIDTH:
+            self._select(int(value), self.height, self.fps)
+        elif prop == cv2.CAP_PROP_FRAME_HEIGHT:
+            self._select(self.width, int(value), self.fps)
+        elif prop == cv2.CAP_PROP_FPS:
+            self._select(self.width, self.height, float(value))
+        elif prop in (cv2.CAP_PROP_FOURCC, cv2.CAP_PROP_FORMAT):
+            code = int(value) & 0xFFFFFFFF
+            if self.convert and code not in MSMF_OUTPUTS:
+                return False
+            self.output = code
+        elif prop == cv2.CAP_PROP_CONVERT_RGB:
+            self.convert = value != 0
+            return not self.convert or self.output in MSMF_OUTPUTS
+        elif prop in (cv2.CAP_PROP_AUTOFOCUS, cv2.CAP_PROP_AUTO_EXPOSURE):
+            name = "focus" if prop == cv2.CAP_PROP_AUTOFOCUS else "exposure"
+            return self._write(name, value, FLAG_AUTO if value != 0 else FLAG_MANUAL)
+        elif prop in PROP_NAMES:
+            return self._write(PROP_NAMES[prop], value, FLAG_MANUAL)
+        else:
+            return False
+        return True
 
     def _set(self, prop: int, value: float) -> bool:
         assert self.device is not None
@@ -183,10 +331,7 @@ class FakeCapture:
             flags = FLAG_AUTO if value == 1 else FLAG_MANUAL
             self.device.set("exposure", c["exposure"][0], flags)
         elif prop in PROP_NAMES:
-            try:
-                self.device.set(PROP_NAMES[prop], int(value), FLAG_MANUAL)
-            except ValueError:
-                return False
+            return self._write(PROP_NAMES[prop], value, FLAG_MANUAL)
         else:
             return False
         return True
@@ -200,6 +345,6 @@ class FakeWorld:
         self.captures: list[FakeCapture] = []
 
     def open(self, index: int, api: int) -> Any:
-        capture = FakeCapture(self.by_api.get(api, {}).get(index))
+        capture = FakeCapture(self.by_api.get(api, {}).get(index), msmf=api == BACKENDS["MSMF"])
         self.captures.append(capture)
         return capture

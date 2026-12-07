@@ -11,6 +11,8 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.cameras.probe.measure import MSMF_SELECTION_NOTE
+
 RESULTS_FILE = "results.json"
 SUMMARY_FILE = "summary.txt"
 
@@ -73,8 +75,14 @@ def _mode_line(m: dict[str, Any]) -> str:
     stats = m.get("stats") or {}
     frame = m.get("frame") or {}
     shape = "x".join(str(s) for s in frame.get("shape", [])) or "-"
+    requested = mode.get("label", "?")
+    if "native_kind" in m:
+        native = m.get("native") or {}
+        requested += f" -> native {m.get('native_kind') or '-'}"
+        if native.get("fourcc"):
+            requested += f" ({native['fourcc']})"
     text = (
-        f"    {mode.get('label', '?'):<26} {m.get('verdict', m.get('error', '?')):<10}"
+        f"    {requested:<26} {m.get('verdict', m.get('error', '?')):<10}"
         f" fps {_fmt(stats.get('fps'))}"
         f"  jitter {_fmt(stats.get('jitter_ms'), 2, ' ms')}"
         f"  max {_fmt(stats.get('interval_ms_max'), 1, ' ms')}"
@@ -120,6 +128,8 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             f" {mapping.get('reason', '')}".rstrip()
         )
     lines.append("    Modes:")
+    if name == "MSMF":
+        lines.append(f"      note: {MSMF_SELECTION_NOTE}")
     lines.extend("  " + _mode_line(m) for m in b.get("modes", []))
     if b.get("formats"):
         lines.append("    Output formats (what OpenCV gives back):")
@@ -132,7 +142,7 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             if "jpeg_components" in frame:
                 extra = f" JPEG components {frame['jpeg_components']}"
             lines.append(
-                f"      {f.get('mode', ''):<22} {f.get('experiment', ''):<15}"
+                f"      {f.get('mode', ''):<22} {f.get('experiment', ''):<20}"
                 f" set {f.get('set_ok', '-')!s:<5}"
                 f" frames {f.get('frames_received', 0)} -> {frame.get('kind', '-')} {shape}"
                 f" {frame.get('dtype', '')}{extra} {f.get('error', '')}".rstrip()

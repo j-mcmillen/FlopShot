@@ -72,9 +72,10 @@ For each camera and for each OpenCV backend (MSMF and DSHOW), the probe:
 2. Makes sure that each OpenCV index opens the correct camera. It changes the brightness of the camera through OpenCV by one step, reads it through the device, and sets it back.
 3. Reads the list of the modes that the camera reports.
 4. Opens the camera in each mode and measures the frame rate, the interval jitter and the lost frames. The exposure is manual and fixed (2^-8 s = 3.9 ms) during these measurements. Thus the frame rate does not depend on the light.
-5. Records what OpenCV gives back: the size, the data type and the channels of each frame. It tries to get the raw frame (`CAP_PROP_CONVERT_RGB` 0 and `CAP_PROP_FORMAT`).
-6. Reads the camera controls, sets the manual exposure and the gain, and measures the change of the image brightness.
-7. Sets the trigger mode (datasheet section 3.1: the "Auto" box of "Focus" cleared), makes sure that the frames stop, and sets the stream mode again.
+5. Records what OpenCV gives back: the size, the data type and the channels of each frame. It tries to get the raw frame (`CAP_PROP_CONVERT_RGB` 0) and the other output formats (`CAP_PROP_FORMAT` with the FOURCC `GREY` or `YUYV`).
+6. With MSMF, records the format that the camera sends in each mode (MJPG or YUY2). MSMF selects the camera format by the size and the frame rate only. Thus a request for YUY2 can give MJPG. The summary shows the format after `native`.
+7. Reads the camera controls, sets the manual exposure and the gain, and measures the change of the image brightness.
+8. Sets the trigger mode (datasheet section 3.1: the "Auto" box of "Focus" cleared), makes sure that the frames stop, and sets the stream mode again.
 
 Then it opens the two cameras at the same time and measures the frame rate of each.
 
