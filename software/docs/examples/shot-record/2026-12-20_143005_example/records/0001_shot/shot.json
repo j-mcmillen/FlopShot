@@ -115,7 +115,17 @@
    "radar_post_ms": 100,
    "lockout_ms": 500,
    "auto_limit_s": 3600
-  }
+  },
+  "camera_trigger_us": [
+   41203342
+  ],
+  "frame_flash_us": [
+   [
+    41205431,
+    41206931,
+    41208431
+   ]
+  ]
  },
  "settings": {
   "controller": {
@@ -160,32 +170,60 @@
  "cameras": {
   "a": {
    "status": "ok",
-   "file": "cam_a.png",
-   "width": 1280,
-   "height": 800,
-   "encoding": "png-gray8",
-   "frame_utc": "2026-12-20T19:30:35.215198Z",
-   "frame_delay_ms": 38.4,
    "device": {
     "name": "U20CAM-9281M",
     "path": "USB#VID_0000&PID_0000#example-a",
     "serial": null
    },
+   "frames": [
+    {
+     "frame": 0,
+     "status": "ok",
+     "file": "cam_a_0.png",
+     "width": 1280,
+     "height": 800,
+     "encoding": "png-gray8",
+     "trigger_us": 41203342,
+     "trigger_utc": "2026-12-20T19:30:35.176798Z",
+     "flash_us": [
+      41205431,
+      41206931,
+      41208431
+     ],
+     "frame_utc": "2026-12-20T19:30:35.215198Z",
+     "frame_delay_ms": 38.4,
+     "error": null
+    }
+   ],
    "error": null
   },
   "b": {
    "status": "ok",
-   "file": "cam_b.png",
-   "width": 1280,
-   "height": 800,
-   "encoding": "png-gray8",
-   "frame_utc": "2026-12-20T19:30:35.218698Z",
-   "frame_delay_ms": 41.9,
    "device": {
     "name": "U20CAM-9281M",
     "path": "USB#VID_0000&PID_0000#example-b",
     "serial": null
    },
+   "frames": [
+    {
+     "frame": 0,
+     "status": "ok",
+     "file": "cam_b_0.png",
+     "width": 1280,
+     "height": 800,
+     "encoding": "png-gray8",
+     "trigger_us": 41203342,
+     "trigger_utc": "2026-12-20T19:30:35.176798Z",
+     "flash_us": [
+      41205431,
+      41206931,
+      41208431
+     ],
+     "frame_utc": "2026-12-20T19:30:35.218698Z",
+     "frame_delay_ms": 41.9,
+     "error": null
+    }
+   ],
    "error": null
   }
  },

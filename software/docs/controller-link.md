@@ -408,6 +408,20 @@ New fields in the `shot` record:
 | --- | --- | --- |
 | `radar.det_chunks` | - | Number of `shot_det` records that follow |
 | `settings` | - | All settings for this shot, as in section 7.3 |
+| `camera_trigger_us` | us | The time of each camera trigger of the shot (a list). The first value is the same as `camera_us`. |
+| `frame_flash_us` | us | For each camera trigger, the list of the flashes in that exposure |
+
+Settings for more than one frame (plan for a test, shot record format, section 5.7). Issue #27 does not need to make them. Issue #42 makes them if the test is necessary.
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `frames` | 1 | 1 to 4 | - | Camera triggers for each shot. Each camera trigger gets `flash_count` flashes. |
+| `frame_period_us` | 10000 (first value) | 5000 to 100000 | us | From one camera trigger to the next. It must be more than the minimum frame time of the camera. |
+| `flash_offsets_us` | empty | - | us | Optional list, for example `0,1200,3000`: the start of each flash after the first flash, in place of `flash_period_us`. Different intervals show the sequence of the images. |
+
+The strobe rules of version 1 apply to all the flashes of one shot together: a maximum of 16 flashes, a maximum of 500 ms from the first flash to the last flash, and 400 us or more from the end of one flash to the start of the next.
+
+**CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. BEFORE THE FIRST USE OF MORE THAN ONE FRAME, DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR THE NEW FLASH PATTERN.**
 
 New field in the `shot_end` record: `det_chunks`, the number of `shot_det` records that the firmware sent.
 

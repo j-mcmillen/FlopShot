@@ -68,7 +68,12 @@ def test_example_record_files() -> None:
     assert session["format"] == "flopshot-session" and session["format_version"] == 1
     assert shot["session_id"] == session["session_id"]
     for cam in ("a", "b"):
-        assert (RECORD / shot["cameras"][cam]["file"]).is_file()
+        frames = shot["cameras"][cam]["frames"]
+        triggers = shot["controller_record"]["camera_trigger_us"]
+        assert [f["frame"] for f in frames] == list(range(len(triggers)))
+        for frame, trigger in zip(frames, triggers, strict=True):
+            assert frame["trigger_us"] == trigger
+            assert (RECORD / frame["file"]).is_file()
     required = [r for r in shot["checks"]["results"] if r["required"]]
     verdict = "pass" if all(r["pass"] for r in required) else "fail"
     assert shot["checks"]["verdict"] == verdict

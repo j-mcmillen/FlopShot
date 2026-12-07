@@ -57,7 +57,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | --- | --- | --- |
 | `shot.json` | The record: times, settings, the controller record, camera data, checks | No |
 | `labels.json` | Club, ball, player, reports, note, and the history of the changes | Yes |
-| `cam_a.png`, `cam_b.png` | The image of camera A and camera B (section 5.4) | No |
+| `cam_a_0.png`, `cam_b_0.png`, ... | The images of camera A and camera B, one file for each frame (section 5.4) | No |
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
 
@@ -77,7 +77,7 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `controller` | object | `fw` (firmware version), `proto` (protocol version), `boot` (the number of the controller start-up in this session, from 1; it increases at each restart that the app finds), `boot_id` (the `boot` value of the `hello` record), `shot_id` (the shot number of the firmware; it starts at 1 after each start-up, thus `boot` and `shot_id` together identify the shot) |
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
-| `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the camera trigger time, changed to computer time. |
+| `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the first camera trigger of the shot, changed to computer time. |
 | `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). |
 | `settings` | object | `controller`: all controller settings for this shot, from the `settings` field of the `shot` record. `cameras`: the settings of the two cameras (section 5.4). |
 | `cameras` | object | `a` and `b` (section 5.4) |
@@ -121,10 +121,16 @@ The error is approximately `rtt_us / 2`.
 
 ### 5.4 Images
 
+A shot can have more than one frame from each camera. Each camera trigger of the shot gives one frame from each camera. The default is one camera trigger for each shot. Thus most records have one frame from each camera. Section 5.7 tells why a shot can have more frames.
+
+Each frame contains the images of the ball and the club at each flash in its exposure. One frame with 3 flashes shows the ball 3 times.
+
 The camera layer stores the image as the camera sends it, without a change of the pixels:
 
 - If the camera sends an uncompressed image, the app writes a PNG file: 8 bits, one channel (grey), no change of the size.
-- If the camera sends only a JPEG image, the app writes the JPEG data without change, in `cam_a.jpg` or `cam_b.jpg`. It does not compress the image again.
+- If the camera sends only a JPEG image, the app writes the JPEG data without change. It does not compress the image again.
+
+The file name is `cam_<camera>_<frame>.<extension>`, for example `cam_a_0.png` or `cam_b_1.jpg`. `<frame>` is the number of the camera trigger in the shot, from 0.
 
 Issue #26 (camera probe) finds which format the cameras can send in the trigger mode.
 
@@ -132,16 +138,36 @@ Fields of `cameras.a` and `cameras.b`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
+| `status` | text | `"ok"` (all frames are there), `"partial"` (some frames are missing), `"missing"` (no frame) or `"error"` |
+| `device` | object | The identification of the camera: `name`, `path` (USB path), `serial` (or `null`) |
+| `frames` | list | One object for each camera trigger of the shot, in the sequence of the triggers. The fields are in the next table. |
+| `error` | text | The reason, if `status` is not `"ok"` |
+
+Fields of each object in `frames`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `frame` | number | The number of the camera trigger in the shot, from 0 |
 | `status` | text | `"ok"`, `"missing"` (no frame in the time limit) or `"error"` |
 | `file` | text | The name of the image file, or `null` |
 | `width`, `height` | number | Pixels |
 | `encoding` | text | `"png-gray8"` or `"jpeg"` |
+| `trigger_us` | number | The camera trigger of this frame, in controller time |
+| `trigger_utc` | time | The same time, changed to computer time |
+| `flash_us` | list | The flashes that the firmware gave in the exposure of this frame, in controller time |
 | `frame_utc` | time | When the app received the frame |
-| `frame_delay_ms` | number | `frame_utc` minus `pc_times.camera_trigger_utc`, in milliseconds |
-| `device` | object | The identification of the camera: `name`, `path` (USB path), `serial` (or `null`) |
+| `frame_delay_ms` | number | `frame_utc` minus `trigger_utc`, in milliseconds |
 | `error` | text | The reason, if `status` is not `"ok"` |
 
 The camera settings are in `settings.cameras.a` and `settings.cameras.b`: `mode`, `width`, `height`, `format`, `exposure`, `gain`, and the other controls that the camera layer can read. The units are the units of the camera driver. The camera probe (issue #26) gives them.
+
+### 5.7 More than one frame for each shot
+
+One frame is sufficient for the speed of the ball and the club: the flashes in one exposure show each object at known times. More frames from each camera cannot show the ball again: the minimum time between two frames is approximately 8 ms to 10 ms, and a ball at 70 m/s moves approximately 0.6 m in that time.
+
+A second frame can help for the club. The first frame shows the club before the impact, with a trigger from the radar. The second frame shows the ball after the impact. Thus the images of the club and the ball do not overlap. The controller link, section 7.7, gives the settings `frames` and `frame_period_us` for this test. The firmware does not have them at this time.
+
+The format permits more frames now. Thus a test with more frames does not need a new format version.
 
 ### 5.5 Radar data
 

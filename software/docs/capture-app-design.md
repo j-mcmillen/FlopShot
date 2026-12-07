@@ -117,10 +117,10 @@ sequenceDiagram
     S->>A: Record written
 ```
 
-1. The controller triggers the two cameras. Each camera sends one frame to the computer. The camera service gives the frame a computer time when it arrives.
+1. The controller triggers the two cameras. Each camera trigger gives one frame from each camera. The default is one camera trigger for each shot (shot record format, section 5.7). The camera service gives each frame a computer time when it arrives.
 2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
-3. When the `shot_end` record arrives, the core changes `camera_us` to app time with the relation of the clocks.
-4. The core selects, for each camera, the first frame that arrived from 20 ms before to 1000 ms after the camera trigger (first values). The window ends earlier at the camera trigger of the next shot. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+3. When the `shot_end` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
+4. For each camera trigger and each camera, the core selects the first frame that arrived from 20 ms before to 1000 ms after the trigger (first values). The window ends earlier at the next camera trigger. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
 5. The core does the checks (section 13) and sends the verdict to the user interface.
 6. The core gives the record to the storage writer.
 
@@ -289,7 +289,7 @@ The keys operate when the main window has the focus and no text field is active.
 
 | Check | Required for "pass" | Pass when |
 | --- | --- | --- |
-| `frame_a`, `frame_b` | Yes | The camera gave a frame in the time limit |
+| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit |
 | `flash_count` | Yes | The number of values in `flash_us` is `flash.count`, and `flash_error` is `null` |
 | `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true` |
 | `radar_data` | Yes | All `radar` records arrived and `missing` is 0 |
@@ -349,6 +349,7 @@ These later parts do not change the capture, the record format or the link.
 | Time from the camera trigger to the frame on the computer | #26 |
 | How to identify camera A and camera B | #26 |
 | Speed of the controller link for the dump | #27 |
+| A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
 | Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s) | #28, then milestone 5 |

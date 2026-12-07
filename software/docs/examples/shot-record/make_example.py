@@ -136,6 +136,8 @@ def main() -> None:
         "ignored_triggers": 0,
         "radar": {"fs": FS, "first_us": first_us, "n": n, "missing": 0, "chunks": chunks, "det_chunks": 1},
         "settings": settings_ctrl,
+        "camera_trigger_us": [camera_us],
+        "frame_flash_us": [flash_us],
     }
     lines = [dump(shot_rec)]
     for k in range(chunks):
@@ -153,15 +155,17 @@ def main() -> None:
 
     # ---- images ----
     for cam, xs in (("a", [600, 680, 760]), ("b", [640, 715, 790])):
-        Image.fromarray(synthetic_image(cam, xs), mode="L").save(rec_dir / f"cam_{cam}.png", optimize=True)
+        Image.fromarray(synthetic_image(cam, xs), mode="L").save(rec_dir / f"cam_{cam}_0.png", optimize=True)
 
     received_utc = ctrl_to_utc(end_us)
     clock = {"offset_us": OFFSET_US, "rtt_us": 1400, "measured_utc": ctrl_to_utc(trigger_us - 3_200_000)}
 
     def cam_block(cam, delay_ms):
-        return {"status": "ok", "file": f"cam_{cam}.png", "width": W, "height": H, "encoding": "png-gray8",
-                "frame_utc": ctrl_to_utc(camera_us + int(delay_ms * 1000)), "frame_delay_ms": delay_ms,
-                "device": cam_ids[cam], "error": None}
+        frame = {"frame": 0, "status": "ok", "file": f"cam_{cam}_0.png", "width": W, "height": H,
+                 "encoding": "png-gray8", "trigger_us": camera_us, "trigger_utc": ctrl_to_utc(camera_us),
+                 "flash_us": flash_us, "frame_utc": ctrl_to_utc(camera_us + int(delay_ms * 1000)),
+                 "frame_delay_ms": delay_ms, "error": None}
+        return {"status": "ok", "device": cam_ids[cam], "frames": [frame], "error": None}
 
     checks = {"version": 1, "verdict": "pass", "results": [
         {"name": "frame_a", "pass": True, "required": True, "value": None, "text": "Camera A gave a frame."},
