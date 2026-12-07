@@ -180,15 +180,30 @@ class Probe:
     ) -> list[dict[str, Any]]:
         if controls is not None and before is not None:
             return ctl.restore_device(controls, before)
-        # No device access: automatic exposure and stream mode through OpenCV.
-        for backend in self.config.backends:
+        return self.restore_opencv(device)
+
+    def restore_opencv(self, device: CameraDevice) -> list[dict[str, Any]]:
+        """No device access: automatic exposure and stream mode through OpenCV.
+
+        CAP_DSHOW first: it sets the auto flag with the current value. CAP_MSMF writes the
+        value 1 with the auto flag, and that fails if 1 is out of the range of the control
+        (cap_msmf.cpp). If a call gives False, the probe tries the next backend.
+        """
+        actions: list[dict[str, Any]] = []
+        for backend in dict.fromkeys(["DSHOW", *self.config.backends]):
             index = device.index_for(backend)
             if index is None:
                 continue
             with OpenCamera(self.config.opener, index, backend) as cam:
-                if cam.opened:
-                    return [{"backend": backend}, *ctl.restore_opencv_defaults(cam.cap)]
-        return [{"error": "no backend opened the camera for the restore"}]
+                if not cam.opened:
+                    actions.append({"backend": backend, "error": "the camera did not open"})
+                    continue
+                done = ctl.restore_opencv_defaults(cam.cap)
+            actions.extend({"backend": backend, **a} for a in done)
+            if all(a.get("ok") for a in done):
+                return actions
+        actions.append({"error": "no backend restored the camera through OpenCV"})
+        return actions
 
     # ----- one backend ----------------------------------------------------------------------
 

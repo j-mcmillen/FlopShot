@@ -47,7 +47,7 @@ The probe takes approximately 10 to 15 minutes for two cameras. It shows each st
 | `--seconds S` | Measurement time for each mode (default 3 s) |
 | `--out FOLDER` | Output folder (default: `camera-probe_<date>_<time>` in the current folder) |
 | `--backend MSMF` | Probe one OpenCV backend only (`MSMF` or `DSHOW`). Repeat the option for more backends. |
-| `--no-device-access` | Use OpenCV only for the camera controls. Use this option if the probe stops with an error from DirectShow. |
+| `--no-device-access` | Use OpenCV only for the camera controls. Use this option if the probe stops with an error from DirectShow. With this option, the probe cannot set all the camera settings back at the end (see below). |
 | `--msmf-hw-transforms` | Keep the OpenCV setting for the hardware transforms of Media Foundation. The probe sets `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0` because this makes the open faster. |
 
 ### What to send back
@@ -82,6 +82,7 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 ### The camera settings after the probe
 
 - The probe records the settings of each camera before it starts. At the end, it sets them again. It does this also after an error or after Ctrl+C.
+- With `--no-device-access`, the probe cannot read the settings before it starts. Thus it cannot set them again. At the end, it sets only the automatic exposure and the stream mode through OpenCV (DSHOW first, then MSMF). The gain stays at the last value of the gain test. If necessary, set the gain again in AMCap.
 - The probe never leaves a camera in trigger mode. At the end, the "Auto" box of "Focus" is set (stream mode).
 - If a camera does not give an image after the probe, disconnect the camera and connect it again. Or open AMCap, select Options, Video Capture Filter, Camera Control, and set the "Auto" box of "Focus".
 

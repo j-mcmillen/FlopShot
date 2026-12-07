@@ -513,6 +513,53 @@ def test_probe_restores_controls_after_a_failure(
     assert (tmp_path / "out" / SUMMARY_FILE).is_file()
 
 
+def test_opencv_only_restore_uses_dshow_first_then_the_next_backend(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a = FakeDevice("a")
+    world = FakeWorld({"MSMF": {1: a}, "DSHOW": {0: a}})
+    config = _config(tmp_path, world, {"camera0": a})
+    probe = runner.Probe(config)  # no device controls: OpenCV only
+    camera = config.devices[0]
+
+    def trigger_mode_and_manual_exposure() -> None:
+        a.set("exposure", -10, FLAG_MANUAL)
+        a.set("focus", 1, FLAG_MANUAL)
+
+    trigger_mode_and_manual_exposure()
+    actions = probe.restore_opencv(camera)
+    assert {x["backend"] for x in actions} == {"DSHOW"} and all(x["ok"] for x in actions)
+    assert a.state()["exposure"] == (-10, FLAG_AUTO) and a.state()["focus"] == (1, FLAG_AUTO)
+
+    # CAP_DSHOW gives False: the probe goes on to CAP_MSMF. MSMF writes the value 1.
+    from fake_camera import FakeCapture
+
+    real_set = FakeCapture._set
+
+    def dshow_refuses_auto_exposure(self: FakeCapture, prop: int, value: float) -> bool:
+        if prop == cv2.CAP_PROP_AUTO_EXPOSURE:
+            return False
+        return real_set(self, prop, value)
+
+    monkeypatch.setattr(FakeCapture, "_set", dshow_refuses_auto_exposure)
+    a.controls["exposure"][3] = 5  # the value 1 is in the range
+    trigger_mode_and_manual_exposure()
+    actions = probe.restore_opencv(camera)
+    assert [x["backend"] for x in actions] == ["DSHOW", "DSHOW", "MSMF", "MSMF"]
+    assert actions[0]["ok"] is False and actions[2]["ok"] is True
+    assert a.state()["exposure"] == (1, FLAG_AUTO) and a.state()["focus"] == (1, FLAG_AUTO)
+
+    # Without a DSHOW device, MSMF cannot write the exposure value 1 out of the range.
+    a.controls["exposure"][3] = -1
+    world.by_api[cv2.CAP_DSHOW] = {}
+    trigger_mode_and_manual_exposure()
+    actions = probe.restore_opencv(camera)
+    assert actions[0] == {"backend": "DSHOW", "error": "the camera did not open"}
+    assert actions[1]["backend"] == "MSMF" and actions[1]["ok"] is False
+    assert "no backend restored" in actions[-1]["error"]
+    assert not a.trigger_mode
+
+
 # ----- command line --------------------------------------------------------------------------
 
 
