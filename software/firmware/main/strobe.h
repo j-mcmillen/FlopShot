@@ -104,6 +104,20 @@ const char *strobe_flash_test(uint32_t width_us, strobe_flash_test_t *res);
  */
 const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_selftest_t *res);
 
+/*
+ * Added in 0.3.0 for the shot sequencer (the only two additions to the API).
+ *
+ * strobe_is_armed(): true if the module is armed and the arm time has not ended. It does not measure and it does
+ * not change the state (the monitor task disarms at the end of the arm time). Takes the mutex.
+ *
+ * strobe_last_sequence(): the esp_timer times of the start of the first pulse and the end of the last pulse of
+ * the last transmission of any kind (flash, hold test, flash test, self test). Estimates: they come from the
+ * end-of-transmission interrupt, so they are late by the interrupt latency. Returns false if no transmission
+ * occurred since start-up. Takes the mutex, so it waits for a running sequence. Used for the blanking (blank.c).
+ */
+bool strobe_is_armed(void);
+bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
+
 /* Gives the state of the module and a new bank voltage measurement. Preconditions: st must not be NULL. */
 void strobe_get_status(strobe_status_t *st);
 

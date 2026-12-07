@@ -1,8 +1,10 @@
 /*
- * FlopShot controller firmware 0.2.0: strobe control.
+ * FlopShot controller firmware 0.3.0: the capture pipeline.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console,
- * and operates the strobe (strobe.c). It does not operate the cameras or the radar.
+ * operates the strobe (strobe.c), and runs the shot sequence (shot.c): radar and microphone triggers, the
+ * camera triggers and shutter signals, the flashes, and the records to the computer (link.c).
+ * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
 #include <stdio.h>
@@ -23,9 +25,16 @@
 #include "esp_timer.h"
 #include "board.h"
 #include "strobe.h"
+#include "blank.h"
+#include "settings.h"
+#include "link.h"
+#include "camera.h"
+#include "mic.h"
+#include "radar.h"
+#include "shot.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {
@@ -79,6 +88,7 @@ static void print_report(void)
     strobe_status_t st;
     strobe_get_status(&st);
     printf("Strobe         %s. Type 'status' for the details.\n", st.state);
+    printf("Sequencer      %s. Type 'shot' for the details.\n", shot_is_idle() ? "IDLE" : "active");
 }
 
 static int refused(const char *why);
@@ -87,6 +97,7 @@ static int cmd_info(int argc, char **argv)
 {
     if (argc != 1) return refused("The command 'info' has no arguments.");
     print_report();
+    link_hello(FW_VERSION);   /* the computer can ask for the hello record again */
     return 0;
 }
 
@@ -161,6 +172,7 @@ static int cmd_arm(int argc, char **argv)
     if (argc == next + 1 && !parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
         return refused("The arm time must be a whole number of seconds from 1 to 600.");
     }
+    if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     strobe_arm_info_t info;
     const char *why = strobe_arm(mode, seconds, &info);
     if (why != NULL) return refused(why);
@@ -201,8 +213,11 @@ static int cmd_flash(int argc, char **argv)
     if (argc > 3 && !parse_u32(argv[3], 1, STROBE_PERIOD_MAX_US, &period)) {
         return refused("The period must be a whole number of microseconds from 1 to 100000.");
     }
+    if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     static strobe_record_t rec;
+    blank_begin();   /* the triggers ignore each flash (blank.h) */
     const char *why = strobe_flash(count, width, period, &rec);
+    blank_end_after_strobe();
     if (why != NULL) return refused(why);
     printf("Sent %u flash(es) of %u us, period %u us.\n", (unsigned)count, (unsigned)width, (unsigned)period);
     printf("First flash at esp_timer %lld us (estimate).\n", (long long)rec.first_start_us);
@@ -212,7 +227,10 @@ static int cmd_flash(int argc, char **argv)
 static int cmd_hold(int argc, char **argv)
 {
     if (argc != 1) return refused("The command 'hold' has no arguments.");
+    if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
+    blank_begin();
     const char *why = strobe_hold_test();
+    blank_end_after_strobe();
     if (why != NULL) return refused(why);
     printf("The flash command was high for 1 ms, one time.\n");
     printf("Examine the logic analyser. The hardware must end the flash after approximately 47 us.\n");
@@ -226,8 +244,11 @@ static int cmd_flashtest(int argc, char **argv)
     if (argc == 2 && !parse_u32(argv[1], STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, &width)) {
         return refused("The width must be a whole number of microseconds from 1 to 40.");
     }
+    if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     strobe_flash_test_t res;
+    blank_begin();
     const char *why = strobe_flash_test(width, &res);
+    blank_end_after_strobe();
     if (why != NULL) return refused(why);
     int diff = res.before_mv - res.after_mv;
     printf("One flash of %u us.\n", (unsigned)width);
@@ -253,6 +274,7 @@ static int cmd_selftest(int argc, char **argv)
     if (argc > 3 && !parse_u32(argv[3], 1, STROBE_PERIOD_MAX_US, &period)) {
         return refused("The period must be a whole number of microseconds from 1 to 100000.");
     }
+    if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     static strobe_selftest_t res;
     const char *why = strobe_selftest(count, width, period, &res);
     if (why != NULL) return refused(why);
@@ -324,6 +346,8 @@ static void register_commands(void)
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&commands[i]));
     }
+    settings_register_commands();
+    shot_register_commands();
     ESP_ERROR_CHECK(esp_console_register_help_command());
 }
 
@@ -332,7 +356,13 @@ void app_main(void)
     /* Safety first: the flash command and ARM go low before all other work (R9, R10). */
     board_pins_safe();
     esp_err_t adc_err = board_adc_init();
+    esp_err_t link_err = link_init();      /* before strobe_init(): the monitor task can report faults */
     esp_err_t strobe_err = strobe_init();
+    settings_init();
+    esp_err_t cam_err = camera_init();
+    esp_err_t mic_err = mic_init();
+    esp_err_t radar_err = radar_init();
+    esp_err_t shot_err = shot_init();
 
     print_report();
     if (adc_err != ESP_OK) {
@@ -341,6 +371,12 @@ void app_main(void)
     if (strobe_err != ESP_OK) {
         printf("The strobe module did not start (error 0x%x). The flash command and ARM are low.\n", strobe_err);
     }
+    if (link_err != ESP_OK) printf("The link did not start (error 0x%x). No records go to the computer.\n", link_err);
+    if (cam_err != ESP_OK) printf("The camera module did not start (error 0x%x).\n", cam_err);
+    if (mic_err != ESP_OK) printf("The microphone trigger did not start (error 0x%x).\n", mic_err);
+    if (radar_err != ESP_OK) printf("The radar did not start (error 0x%x). Shots have no radar data.\n", radar_err);
+    if (shot_err != ESP_OK) printf("The shot sequencer did not start (error 0x%x).\n", shot_err);
+    link_hello(FW_VERSION);
 
     esp_console_repl_t *repl = NULL;
     esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();

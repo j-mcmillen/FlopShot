@@ -1,0 +1,385 @@
+/*
+ * FlopShot radar: I2S reception, ring buffer, detection v0. See radar.h.
+ * DETECTION v0 IS A PLACEHOLDER (radar_dsp.h).
+ */
+#include "radar.h"
+#include <string.h>
+#include <stdatomic.h>
+#include "freertos/semphr.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "esp_rom_gpio.h"
+#include "driver/gpio.h"
+#include "driver/i2s_std.h"
+#include "soc/i2s_periph.h"
+#include "soc/gpio_sig_map.h"
+#include "board.h"
+#include "blank.h"
+
+static const char *TAG = "radar";
+
+#define DMA_DESC_NUM       8           /* 8 x 5 ms = 40 ms of DMA buffering */
+#define READ_TIMEOUT_MS    100
+#define RESTART_OFF_MS     20          /* clocks off during a restart (first value) */
+#define RING_MARGIN        8           /* blocks the copy keeps away from the writer (40 ms) */
+#define READER_STACK       4096
+#define READER_PRIO        19          /* below esp_timer (22) and the sequencer (20) */
+
+typedef struct {
+    int64_t t_us;                      /* time of the first sample (filter delay subtracted) */
+    uint64_t n_first;                  /* running sample count of the first sample */
+    int32_t q[RADAR_BLOCK_FRAMES];
+    int32_t i[RADAR_BLOCK_FRAMES];
+} radar_block_t;
+
+/* Ring: written only by the reader task. s_head = number of blocks written since start-up. */
+static radar_block_t *s_ring;
+static atomic_uint s_head;
+
+/* Window buffer: written only by radar_copy_window() (sequencer task). */
+static int32_t *s_win_q;
+static int32_t *s_win_i;
+
+/* Reader task state: owned by the reader task. */
+static i2s_chan_handle_t s_rx;
+static uint32_t s_dma[RADAR_BLOCK_FRAMES * 2];   /* one DMA buffer: L, R, L, R ... */
+static uint64_t s_n_total;
+static int64_t s_off_us = INT64_MAX;
+static uint32_t s_ovf_seen;
+static radar_det_t s_det;
+static StaticTask_t s_reader_tcb;
+static StackType_t s_reader_stack[READER_STACK];
+
+/* Written in the I2S interrupt. */
+static volatile uint32_t s_ovf_isr;
+
+/* Restart request: console task sets it, reader task executes it. */
+static volatile bool s_restart_req;
+static SemaphoreHandle_t s_restart_done;
+static StaticSemaphore_t s_restart_done_buf;
+static esp_err_t s_restart_err;
+
+/* Shared: protected by s_mux. */
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+static radar_stats_t s_st;
+static float s_thr = 6.0f;
+static uint32_t s_blocks_needed = 3;
+static bool s_armed;
+static int64_t s_det_us = INT64_MIN;
+static TaskHandle_t s_notify_task;
+static uint32_t s_notify_bit;
+
+static bool IRAM_ATTR ovf_cb(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx)
+{
+    s_ovf_isr = s_ovf_isr + 1;   /* one DMA buffer lost */
+    return false;
+}
+
+/* Floor division of a signed time difference to samples: n = floor(dt_us x 6 / 125). */
+static int64_t us_to_samples_floor(int64_t dt_us)
+{
+    int64_t a = dt_us * 6;
+    return (a >= 0) ? a / 125 : -((-a + 124) / 125);
+}
+
+static void process_block(int64_t t_read)
+{
+    /* Lost DMA buffers come before this block: keep the sample count in step with the time. */
+    uint32_t ovf = s_ovf_isr;
+    uint32_t lost = ovf - s_ovf_seen;
+    s_ovf_seen = ovf;
+    if (lost != 0) {
+        s_n_total += (uint64_t)lost * RADAR_BLOCK_FRAMES;
+        s_off_us = INT64_MAX;   /* the model starts again from the next reads */
+    }
+    unsigned h = atomic_load_explicit(&s_head, memory_order_relaxed);
+    radar_block_t *b = &s_ring[h % RADAR_RING_BLOCKS];
+    for (size_t k = 0; k < RADAR_BLOCK_FRAMES; k++) {
+        b->q[k] = radar_s24_from_slot(s_dma[2 * k]);       /* LEFT = Q */
+        b->i[k] = radar_s24_from_slot(s_dma[2 * k + 1]);   /* RIGHT = I */
+    }
+    uint64_t n_first = s_n_total;
+    s_n_total += RADAR_BLOCK_FRAMES;
+    /* The read cannot return before the last sample of the block exists, so the smallest offset is the best. */
+    int64_t cand = t_read - radar_sample_offset_us(s_n_total);
+    if (cand < s_off_us) {
+        s_off_us = cand;
+    }
+    b->n_first = n_first;
+    b->t_us = s_off_us + radar_sample_offset_us(n_first) - RADAR_FILTER_DELAY_US;
+    atomic_store_explicit(&s_head, h + 1, memory_order_release);
+
+    radar_block_stats_t bs;
+    radar_block_stats(b->q, b->i, RADAR_BLOCK_FRAMES, &bs);
+    int64_t t0 = b->t_us, t1 = b->t_us + RADAR_BLOCK_US;
+
+    portENTER_CRITICAL(&s_mux);
+    float thr = s_thr;
+    uint32_t need = s_blocks_needed;
+    int64_t clocks = s_st.clocks_start_us;
+    portEXIT_CRITICAL(&s_mux);
+
+    /* Blank the detector, not the recording: start-up of the clocks and each flash (+1.5 ms). */
+    bool blanked = (t0 < clocks + RADAR_START_BLANK_US) || blank_overlaps(t0, t1);
+    bool det = radar_det_step(&s_det, bs.power, thr, need, blanked);
+
+    TaskHandle_t notify = NULL;
+    uint32_t bit = 0;
+    portENTER_CRITICAL(&s_mux);
+    s_st.rms_q = bs.rms_q;
+    s_st.rms_i = bs.rms_i;
+    s_st.power = bs.power;
+    s_st.floor = s_det.floor;
+    s_st.blocks++;
+    s_st.dropped += lost;
+    if (det) {
+        s_st.detections++;
+        if (s_armed) {
+            s_armed = false;     /* one detection per arm */
+            s_det_us = t1;
+            notify = s_notify_task;
+            bit = s_notify_bit;
+        }
+    }
+    portEXIT_CRITICAL(&s_mux);
+    if (notify != NULL) {
+        xTaskNotify(notify, bit, eSetBits);
+    }
+}
+
+/* Clocks off (MCLK pin to GPIO low), wait, clocks on: MCLK first, then BCLK and WS. Reader task only. */
+static void do_restart(void)
+{
+    int64_t t0 = esp_timer_get_time();
+    esp_err_t err = i2s_channel_disable(s_rx);   /* stops BCLK, WS and the DMA */
+    gpio_set_level(PIN_I2S_MCLK, 0);
+    esp_rom_gpio_connect_out_signal(PIN_I2S_MCLK, SIG_GPIO_OUT_IDX, false, false);   /* MCLK stops, pin low */
+    vTaskDelay(pdMS_TO_TICKS(RESTART_OFF_MS));
+    esp_rom_gpio_connect_out_signal(PIN_I2S_MCLK, i2s_periph_signal[I2S_NUM_0].mck_out_sig, false, false);
+    if (err == ESP_OK) {
+        err = i2s_channel_enable(s_rx);           /* immediately after MCLK */
+    }
+    int64_t t1 = esp_timer_get_time();
+    s_n_total += (uint64_t)us_to_samples_floor(t1 - t0);   /* keep the count near the time */
+    s_off_us = INT64_MAX;
+    radar_det_reset(&s_det);
+    portENTER_CRITICAL(&s_mux);
+    s_st.clocks_start_us = t1;
+    s_st.running = (err == ESP_OK);
+    portEXIT_CRITICAL(&s_mux);
+    s_restart_err = err;
+}
+
+static void reader_task(void *arg)
+{
+    for (;;) {
+        if (s_restart_req) {
+            do_restart();
+            s_restart_req = false;
+            xSemaphoreGive(s_restart_done);
+            continue;
+        }
+        size_t got = 0;
+        esp_err_t err = i2s_channel_read(s_rx, s_dma, sizeof(s_dma), &got, pdMS_TO_TICKS(READ_TIMEOUT_MS));
+        int64_t t_read = esp_timer_get_time();
+        if (err != ESP_OK || got != sizeof(s_dma)) {
+            portENTER_CRITICAL(&s_mux);
+            s_st.read_errors++;
+            portEXIT_CRITICAL(&s_mux);
+            continue;
+        }
+        process_block(t_read);
+    }
+}
+
+esp_err_t radar_init(void)
+{
+    if (s_ring != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    radar_det_reset(&s_det);
+    s_restart_done = xSemaphoreCreateBinaryStatic(&s_restart_done_buf);
+    /* The only allocations of the radar: one time, in PSRAM. */
+    s_ring = heap_caps_calloc(RADAR_RING_BLOCKS, sizeof(radar_block_t), MALLOC_CAP_SPIRAM);
+    s_win_q = heap_caps_calloc(RADAR_WINDOW_MAX, sizeof(int32_t), MALLOC_CAP_SPIRAM);
+    s_win_i = heap_caps_calloc(RADAR_WINDOW_MAX, sizeof(int32_t), MALLOC_CAP_SPIRAM);
+    if (s_ring == NULL || s_win_q == NULL || s_win_i == NULL) {
+        ESP_LOGE(TAG, "no PSRAM for the ring buffer: the radar is off");
+        return ESP_ERR_NO_MEM;
+    }
+    portENTER_CRITICAL(&s_mux);
+    s_st.psram_ok = true;
+    portEXIT_CRITICAL(&s_mux);
+
+    i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan_cfg.dma_desc_num = DMA_DESC_NUM;
+    chan_cfg.dma_frame_num = RADAR_BLOCK_FRAMES;
+    esp_err_t err = i2s_new_channel(&chan_cfg, NULL, &s_rx);   /* RX only */
+    if (err != ESP_OK) {
+        return err;
+    }
+    i2s_std_config_t std_cfg = {
+        /* Clock source: the 160 MHz PLL. 160 MHz / 12.288 MHz = 13 + 1/48 (hardware-interface.md, section 6). */
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(RADAR_FS_HZ),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = PIN_I2S_MCLK,
+            .bclk = PIN_I2S_BCLK,
+            .ws = PIN_I2S_WS,
+            .dout = I2S_GPIO_UNUSED,
+            .din = PIN_I2S_DIN,          /* input only: the driver connects it to the I2S input signal */
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
+        },
+    };
+    std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;   /* 12.288 MHz; BCLK = MCLK / 4 with 32-bit slots */
+    i2s_event_callbacks_t cbs = { .on_recv_q_ovf = ovf_cb };
+    err = i2s_channel_init_std_mode(s_rx, &std_cfg);
+    if (err == ESP_OK) err = i2s_channel_register_event_callback(s_rx, &cbs, NULL);
+    if (err == ESP_OK) err = i2s_channel_enable(s_rx);   /* BCLK and WS immediately after MCLK */
+    int64_t t_start = esp_timer_get_time();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2S start failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    portENTER_CRITICAL(&s_mux);
+    s_st.clocks_start_us = t_start;
+    s_st.running = true;
+    portEXIT_CRITICAL(&s_mux);
+    TaskHandle_t t = xTaskCreateStaticPinnedToCore(reader_task, "radar", READER_STACK, NULL, READER_PRIO,
+                                                   s_reader_stack, &s_reader_tcb, 0);
+    if (t == NULL) {
+        portENTER_CRITICAL(&s_mux);
+        s_st.running = false;
+        portEXIT_CRITICAL(&s_mux);
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+void radar_set_notify(TaskHandle_t task, uint32_t bit)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_notify_task = task;
+    s_notify_bit = bit;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void radar_detect_arm(float threshold, uint32_t blocks)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_thr = threshold;
+    s_blocks_needed = blocks;
+    s_det_us = INT64_MIN;
+    s_armed = true;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void radar_detect_disarm(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_armed = false;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void radar_detect_params(float threshold, uint32_t blocks)
+{
+    portENTER_CRITICAL(&s_mux);
+    s_thr = threshold;
+    s_blocks_needed = blocks;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+int64_t radar_detection_us(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    int64_t t = s_det_us;
+    portEXIT_CRITICAL(&s_mux);
+    return t;
+}
+
+const char *radar_restart(void)
+{
+    radar_stats_t st;
+    radar_get_stats(&st);
+    if (s_rx == NULL || !st.psram_ok) {
+        return "The radar did not start, so it cannot restart.";
+    }
+    (void)xSemaphoreTake(s_restart_done, 0);
+    s_restart_req = true;
+    if (xSemaphoreTake(s_restart_done, pdMS_TO_TICKS(READ_TIMEOUT_MS + RESTART_OFF_MS + 500)) != pdTRUE) {
+        return "The radar reader did not answer.";
+    }
+    return s_restart_err == ESP_OK ? NULL : "The I2S channel did not start again.";
+}
+
+void radar_get_stats(radar_stats_t *st)
+{
+    portENTER_CRITICAL(&s_mux);
+    *st = s_st;
+    st->detect_armed = s_armed;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+int64_t radar_newest_end_us(void)
+{
+    if (s_ring == NULL) {
+        return INT64_MIN;
+    }
+    unsigned h = atomic_load_explicit(&s_head, memory_order_acquire);
+    if (h == 0) {
+        return INT64_MIN;
+    }
+    return s_ring[(h - 1) % RADAR_RING_BLOCKS].t_us + RADAR_BLOCK_US;
+}
+
+bool radar_copy_window(int64_t from_us, int64_t to_us, const int32_t **q, const int32_t **i,
+                       uint32_t *n, int64_t *first_us, uint32_t *missing)
+{
+    *n = 0;
+    *missing = 0;
+    *q = s_win_q;
+    *i = s_win_i;
+    if (s_ring == NULL || to_us <= from_us) {
+        return false;
+    }
+    unsigned h = atomic_load_explicit(&s_head, memory_order_acquire);
+    if (h == 0) {
+        return false;
+    }
+    /* The newest block gives the relation between the sample count and the time. */
+    const radar_block_t *nb = &s_ring[(h - 1) % RADAR_RING_BLOCKS];
+    int64_t ref_t = nb->t_us;
+    int64_t ref_n = (int64_t)nb->n_first;
+    int64_t n_from = ref_n + us_to_samples_floor(from_us - ref_t);
+    int64_t len = us_to_samples_floor(to_us - from_us);
+    if (len > RADAR_WINDOW_MAX) len = RADAR_WINDOW_MAX;
+    if (n_from < 0 || len <= 0) {
+        return false;
+    }
+    memset(s_win_q, 0, (size_t)len * sizeof(int32_t));
+    memset(s_win_i, 0, (size_t)len * sizeof(int32_t));
+    unsigned lo = (h > RADAR_RING_BLOCKS - RING_MARGIN) ? h - (RADAR_RING_BLOCKS - RING_MARGIN) : 0;
+    int64_t copied = 0;
+    for (unsigned idx = lo; idx < h; idx++) {
+        const radar_block_t *b = &s_ring[idx % RADAR_RING_BLOCKS];
+        int64_t b0 = (int64_t)b->n_first;
+        int64_t a = b0 > n_from ? b0 : n_from;
+        int64_t e = (b0 + RADAR_BLOCK_FRAMES < n_from + len) ? b0 + RADAR_BLOCK_FRAMES : n_from + len;
+        for (int64_t s = a; s < e; s++) {
+            s_win_q[s - n_from] = b->q[s - b0];
+            s_win_i[s - n_from] = b->i[s - b0];
+            copied++;
+        }
+    }
+    unsigned h2 = atomic_load_explicit(&s_head, memory_order_acquire);
+    if (h2 - h > RING_MARGIN) {
+        return false;   /* the writer reached blocks that were copied */
+    }
+    *n = (uint32_t)len;
+    *missing = (uint32_t)(len - copied);
+    *first_us = (n_from <= ref_n) ? ref_t - radar_sample_offset_us((uint64_t)(ref_n - n_from))
+                                  : ref_t + radar_sample_offset_us((uint64_t)(n_from - ref_n));
+    return true;
+}

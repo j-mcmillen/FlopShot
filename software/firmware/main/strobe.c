@@ -50,6 +50,7 @@
 #include "driver/mcpwm_cap.h"
 #include "board.h"
 #include "strobe.h"
+#include "link.h"
 
 static const char *TAG = "strobe";
 
@@ -93,6 +94,9 @@ static bool s_any_pulse;                    /* R3: true after the first pulse */
 static int64_t s_last_end_us;               /* R3: end of the last pulse of any kind */
 static uint32_t s_flashes;
 static const char *s_last_fault = "none";
+static bool s_seq_valid;                    /* 0.3.0: times of the last transmission (strobe_last_sequence) */
+static int64_t s_seq_start_us;
+static int64_t s_seq_end_us;
 
 /* Pulse output. s_rmt_on_pin is also written by the shutdown handler (without the lock). */
 static rmt_channel_handle_t s_tx;
@@ -308,6 +312,9 @@ static const char *transmit_locked(size_t n, uint32_t duration_us)
     /* R3: the interrupt comes after the end of the tail, so this time is at or after the end of the pulse. */
     s_any_pulse = true;
     s_last_end_us = s_tx_done_us;
+    s_seq_valid = true;                                   /* 0.3.0: for the blanking of the triggers */
+    s_seq_start_us = s_tx_done_us - (int64_t)duration_us;
+    s_seq_end_us = s_tx_done_us - TAIL_US;
     return NULL;
 }
 
@@ -352,9 +359,13 @@ static const char *measure_bank_locked(int samples, int *bank_mv)
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Monitor (R5, R8)                                                                                           */
 
-/* Returns true if msg holds a message for the user. Preconditions: s_lock held. */
-static bool monitor_step_locked(char *msg, size_t len)
+/*
+ * Returns true if msg holds a message for the user. *fault is true if the message reports a fault (it then also
+ * goes to the computer as a link record). Preconditions: s_lock held.
+ */
+static bool monitor_step_locked(char *msg, size_t len, bool *fault)
 {
+    *fault = true;
     if (s_state != ST_ARMED) {
         return false;
     }
@@ -362,6 +373,7 @@ static bool monitor_step_locked(char *msg, size_t len)
     if (now >= s_deadline_us) {
         go_safe_locked(NULL, false);   /* R5 */
         snprintf(msg, len, "The arm time ended. The strobe is disarmed.");
+        *fault = false;
         return true;
     }
     int bank_mv = 0;
@@ -404,10 +416,14 @@ static void monitor_task(void *arg)
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(MONITOR_PERIOD_MS));
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        bool report = monitor_step_locked(msg, sizeof(msg));
+        bool fault = false;
+        bool report = monitor_step_locked(msg, sizeof(msg), &fault);
         xSemaphoreGive(s_lock);
         if (report) {
             printf("\n%s\n", msg);   /* printed after the lock is released: a slow console cannot block a disarm */
+            if (fault) {
+                link_fault(msg);     /* 0.3.0: also to the computer. Bounded wait, see link.h. */
+            }
         }
     }
 }
@@ -758,6 +774,30 @@ const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_u
     }
     xSemaphoreGive(s_lock);
     return why;
+}
+
+bool strobe_is_armed(void)
+{
+    if (s_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool armed = (s_state == ST_ARMED) && esp_timer_get_time() < s_deadline_us;
+    xSemaphoreGive(s_lock);
+    return armed;
+}
+
+bool strobe_last_sequence(int64_t *start_us, int64_t *end_us)
+{
+    if (s_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool valid = s_seq_valid;
+    *start_us = s_seq_start_us;
+    *end_us = s_seq_end_us;
+    xSemaphoreGive(s_lock);
+    return valid;
 }
 
 void strobe_get_status(strobe_status_t *st)
