@@ -260,3 +260,102 @@ def test_mf_mode_of_media_type_through_the_vtable(fake_com) -> None:
         120.0,
         3,
     )
+
+
+def test_dshow_index_counts_every_moniker_like_opencv_getdevice(
+    fake_com, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A moniker without a property bag keeps its index (videoInput::getDevice)."""
+    import ctypes
+
+    from flopshot.cameras.windows import dshow
+
+    keep: list[object] = []
+    released: list[int] = []
+    e_fail = -2147467259
+
+    def release(this: int) -> int:
+        released.append(this)
+        return 0
+
+    def bag(values: dict[str, str]) -> ctypes.c_void_p:
+        def read(this: int, key: str, var, _log) -> int:
+            if key not in values:
+                return e_fail
+            text = ctypes.create_unicode_buffer(values[key])
+            keep.append(text)
+            var.contents.vt = com.VT_BSTR
+            var.contents.value = ctypes.addressof(text)
+            return 0
+
+        argtypes = (ctypes.c_wchar_p, ctypes.POINTER(com.VARIANT), ctypes.c_void_p)
+        return fake_com({com.RELEASE: ((), release), 3: (argtypes, read)})
+
+    def moniker(storage: ctypes.c_void_p | None) -> ctypes.c_void_p:
+        def bind_to_storage(this: int, ctx, left, iid, out) -> int:
+            if storage is None:
+                return e_fail
+            out[0] = storage.value
+            return 0
+
+        argtypes = (
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.POINTER(GUID),
+            ctypes.POINTER(ctypes.c_void_p),
+        )
+        return fake_com({com.RELEASE: ((), release), 9: (argtypes, bind_to_storage)})
+
+    monikers = [
+        moniker(None),  # OpenCV index 0: no property bag
+        moniker(bag({"FriendlyName": "USB Camera", "DevicePath": PATH_A_DSHOW})),
+        moniker(bag({"Description": "Other", "DevicePath": PATH_B})),
+    ]
+    queue = list(monikers)
+
+    def next_moniker(this: int, count: int, out, fetched) -> int:
+        if not queue:
+            return com.S_FALSE
+        out[0] = queue.pop(0).value
+        fetched[0] = 1
+        return com.S_OK
+
+    pv = ctypes.POINTER(ctypes.c_void_p)
+    enum = fake_com(
+        {
+            com.RELEASE: ((), release),
+            3: ((ctypes.c_uint32, pv, ctypes.POINTER(ctypes.c_uint32)), next_moniker),
+        }
+    )
+
+    def create_class_enumerator(this: int, category, out, flags: int) -> int:
+        out[0] = enum.value
+        return 0
+
+    devenum = fake_com(
+        {
+            com.RELEASE: ((), release),
+            3: ((ctypes.POINTER(GUID), pv, ctypes.c_uint32), create_class_enumerator),
+        }
+    )
+
+    class Ole32:
+        @staticmethod
+        def CoCreateInstance(clsid, outer, context, iid, out) -> int:
+            out._obj.value = devenum.value
+            return 0
+
+    class OleAut32:
+        @staticmethod
+        def VariantClear(var) -> int:
+            return 0
+
+    monkeypatch.setattr(com, "ole32", lambda: Ole32)
+    monkeypatch.setattr(com, "oleaut32", lambda: OleAut32)
+    devices = dshow._list_devices()
+    assert devices == [
+        dshow.DshowDevice(1, "USB Camera", PATH_A_DSHOW),
+        dshow.DshowDevice(2, "Other", PATH_B),
+    ]
+    # Every moniker, both bags, the enumerator and the device enumerator are released.
+    assert len(released) == 3 + 2 + 2

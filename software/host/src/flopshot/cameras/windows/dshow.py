@@ -1,8 +1,11 @@
 """DirectShow through ctypes: the capture devices and their camera controls.
 
 `list_devices` gives the devices in the order of the DirectShow video input category.
-OpenCV CAP_DSHOW uses the same order for its camera index (videoInput::listDevices in
-modules/videoio/src/cap_dshow.cpp: it counts each moniker whose property bag it can open).
+OpenCV CAP_DSHOW uses the same order for its camera index. When it opens camera N,
+videoInput::getDevice in modules/videoio/src/cap_dshow.cpp counts every moniker of the
+category, also one whose property bag cannot be opened. (videoInput::listDevices skips
+such a moniker without a count, but the index of an open comes from getDevice.) The probe
+counts like getDevice.
 
 The controls are the classic IAMVideoProcAmp and IAMCameraControl properties. The UVC
 driver of Windows (usbvideo.sys) maps them to the UVC controls. Exposure uses log2
@@ -118,8 +121,12 @@ def _read_string(bag: ctypes.c_void_p, name: str, aut: Any) -> str | None:
         aut.VariantClear(ctypes.byref(var))
 
 
-def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
-    """Monikers in the OpenCV order with name and device path. The caller releases them."""
+def _monikers() -> list[tuple[int, ctypes.c_void_p, str, str | None]]:
+    """Monikers with their OpenCV index, name and device path. The caller releases them.
+
+    The index counts every moniker, like videoInput::getDevice. A moniker whose property
+    bag cannot be opened keeps its index, but it is not in the list.
+    """
     lib = com.ole32()
     aut = com.oleaut32()
     devenum = ctypes.c_void_p()
@@ -134,7 +141,8 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
         "CoCreateInstance(SystemDeviceEnum)",
     )
     enum = ctypes.c_void_p()
-    result: list[tuple[ctypes.c_void_p, str, str | None]] = []
+    result: list[tuple[int, ctypes.c_void_p, str, str | None]] = []
+    count = 0
     try:
         hr = com.check(
             com.call(
@@ -149,7 +157,7 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
         )
         if hr == com.S_FALSE or not enum.value:
             return result  # no video input device
-        while len(result) < MAX_DEVICES:
+        while count < MAX_DEVICES:
             moniker = ctypes.c_void_p()
             fetched = ctypes.c_uint32()
             hr = com.call(
@@ -162,6 +170,8 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
             )
             if hr != com.S_OK or not moniker.value:
                 break
+            index = count
+            count += 1
             bag = ctypes.c_void_p()
             hr = com.call(
                 moniker,
@@ -178,7 +188,7 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
                 ctypes.byref(bag),
             )
             if hr < 0:
-                com.release(moniker)  # OpenCV skips this moniker too
+                com.release(moniker)  # OpenCV cannot open it, but it has an index
                 continue
             try:
                 name = _read_string(bag, "FriendlyName", aut) or _read_string(
@@ -190,9 +200,9 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
                 raise
             finally:
                 com.release(bag)
-            result.append((moniker, name or "", path))
+            result.append((index, moniker, name or "", path))
     except BaseException:
-        for moniker, _, _ in result:
+        for _, moniker, _, _ in result:
             com.release(moniker)
         raise
     finally:
@@ -204,9 +214,9 @@ def _monikers() -> list[tuple[ctypes.c_void_p, str, str | None]]:
 def _list_devices() -> list[DshowDevice]:
     monikers = _monikers()
     try:
-        return [DshowDevice(i, name, path) for i, (_, name, path) in enumerate(monikers)]
+        return [DshowDevice(index, name, path) for index, _, name, path in monikers]
     finally:
-        for moniker, _, _ in monikers:
+        for _, moniker, _, _ in monikers:
             com.release(moniker)
 
 
@@ -222,7 +232,7 @@ def _with_interfaces(device_path: str, action: Any) -> Any:
     proc_amp = ctypes.c_void_p()
     camera = ctypes.c_void_p()
     try:
-        match = [m for m, _, path in monikers if path and path.lower() == device_path.lower()]
+        match = [m for _, m, _, path in monikers if path and path.lower() == device_path.lower()]
         if not match:
             raise LookupError(f"no DirectShow device with the path {device_path}")
         com.check(
@@ -255,7 +265,7 @@ def _with_interfaces(device_path: str, action: Any) -> Any:
         com.release(camera)
         com.release(proc_amp)
         com.release(filt)
-        for moniker, _, _ in monikers:
+        for _, moniker, _, _ in monikers:
             com.release(moniker)
 
 
@@ -304,8 +314,11 @@ def _read_one(name: str, proc_amp: ctypes.c_void_p, camera: ctypes.c_void_p) -> 
 class DirectShowControls:
     """The camera controls of one device, found by its DirectShow device path.
 
-    Each call opens its own filter instance in a COM thread. OpenCV CAP_DSHOW does the same
-    for each property change, so this works while a capture of the device is open.
+    Each call binds its own filter instance of the device in a COM thread and releases it
+    at the end. This is a second instance next to the one of an open OpenCV capture:
+    OpenCV CAP_DSHOW reuses its own filter for each property change (videoInput::getDevice,
+    "reuse existing filter"). The probe records each error; only the hardware can show
+    whether every driver accepts the second instance while a capture streams.
     """
 
     def __init__(self, device_path: str) -> None:
