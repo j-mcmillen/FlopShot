@@ -46,7 +46,7 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--reset-on-connect` | The controller restarts at each connection, as a reset by DTR or RTS |
 | `--drop radar:3,7` | Do not send the 3rd and the 7th `radar` line. Use `text` for console text. |
 | `--corrupt radar:5` | Cut the 5th `radar` line in the middle (broken JSON) |
-| `--drop-probability 0.01` | Do not send 1 % of the lines |
+| `--drop-probability 0.01` | Drop each line with a probability of 1 % |
 | `--rate 250000` | Send a maximum of 250 000 bytes per second |
 | `--line-delay-ms 5` | Wait 5 ms after each line |
 | `--ack-delay get:300` | Send the `ack` of `get` 300 ms late |
@@ -85,14 +85,17 @@ The tool reports:
 - The round-trip time of 50 `clock` requests: minimum, median and maximum.
 - The result of `get`.
 - A dump of 10 s: the transfer time, the bytes of text per second, and the seconds of radar data per second. The tool sends `stop` when half of the dump has arrived, and reports the time to the `ack` of `stop`.
+- On Windows: the result of the request for a larger receive buffer (1 MiB) of the port driver. "requested" means that Windows accepted the request. The driver can ignore it.
 
 The firmware 0.3.0 has protocol version 1. With it, the tool reports only the reset check and the `hello` record. The other checks need firmware 0.4.0 (protocol version 2).
 
-The tool opens the port with DTR and RTS low. If the controller resets when the port opens, try the other states and compare the results:
+The tool opens the port with DTR and RTS off (not asserted). If the controller resets when the port opens, try the other states and compare the results:
 
     uv run flopshot-link-check --port COM5 --dtr 1 --rts 0
     uv run flopshot-link-check --port COM5 --dtr 0 --rts 1
     uv run flopshot-link-check --port COM5 --dtr 1 --rts 1
+
+If the controller does not answer after a test with other DTR and RTS states, disconnect the USB cable and connect it again. Some combinations of DTR and RTS can put the chip in the ROM download mode.
 
 Send the JSON files to the developers (issue #24).
 
