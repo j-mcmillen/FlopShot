@@ -789,8 +789,11 @@ const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_u
     return why;
 }
 
-const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s)
+const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, uint32_t *granted_s)
 {
+    if (granted_s != NULL) {
+        *granted_s = 0;
+    }
     if (s_lock == NULL) {
         return "The strobe module did not start.";
     }
@@ -801,9 +804,13 @@ const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s)
     if (why == NULL) {
         /* R5: only the end of the arm time changes, to at most 600 s from now. No pin, no other state. If the
          * arm time already ended, 'armed' is false and the monitor disarms within MONITOR_PERIOD_MS. */
-        s_deadline_us = now + (int64_t)seconds * 1000000;
+        s_deadline_us = strobe_extend_deadline_us(user, seconds, now, s_last_user_us, auto_limit_s);
         if (user) {
             s_last_user_us = now;
+        }
+        if (granted_s != NULL) {
+            int64_t left = s_deadline_us - now;
+            *granted_s = (left > 0) ? (uint32_t)(left / 1000000) : 0;
         }
     }
     xSemaphoreGive(s_lock);

@@ -65,6 +65,12 @@ static void test_check_extend(void)
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 601, start, start, 3600) != NULL); /* R5: 600 s max */
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 0, start, start, 3600) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 601, start, start, 3600) != NULL);
+    /* Automatic extension: never later than last user extension + auto_limit_s. */
+    CHECK(strobe_extend_deadline_us(true, 300, start + 3500 * S, start, 3600) == start + 3800 * S);
+    CHECK(strobe_extend_deadline_us(false, 300, start + 10 * S, start, 3600) == start + 310 * S);
+    CHECK(strobe_extend_deadline_us(false, 300, start + 3500 * S, start, 3600) == start + 3600 * S);
+    CHECK(strobe_extend_deadline_us(false, 600, start + 3600 * S, start, 3600) == start + 3600 * S);
+    CHECK(strobe_extend_deadline_us(false, 300, start + 100 * S, start + 50 * S, 120) == start + 170 * S);
     /* never from a disarmed strobe, never in bench arm, never in an unknown mode */
     CHECK(strobe_check_extend(false, STROBE_MODE_NORMAL, true, 300, start, start, 3600) != NULL);
     CHECK(strobe_check_extend(false, STROBE_MODE_NORMAL, false, 300, start, start, 3600) != NULL);

@@ -118,6 +118,15 @@ const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint3
                                 int64_t last_user_us, uint32_t auto_limit_s);
 
 /*
+ * New end of the arm time for an extension that strobe_check_extend() permitted.
+ * User extension: now + seconds. Automatic extension: now + seconds, but never later than
+ * last_user_us + auto_limit_s. Thus the strobe stays armed for a maximum of auto_limit_s after the last
+ * user extension (or the start of the session) when only automatic extensions follow.
+ */
+int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
+                                  uint32_t auto_limit_s);
+
+/*
  * The arm decision from a measured bank voltage (R6, R7).
  * Preconditions: bank_mv is the mean of many ADC samples, converted to the bank voltage.
  * Returns NULL if arming is permitted in this mode, otherwise the reason.

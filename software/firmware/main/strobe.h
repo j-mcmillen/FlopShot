@@ -130,9 +130,11 @@ bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
  * now + seconds (1 s to 600 s, R5), and a user extension also records the time as the last user extension.
  * The bank monitor and all other rules continue unchanged. It never arms: a disarmed strobe stays disarmed.
  * Takes the mutex, so it waits for a running flash sequence (500 ms maximum).
+ * An automatic extension ends at the latest auto_limit_s after the last user extension
+ * (strobe_extend_deadline_us()). *granted_s (may be NULL) gets the arm time that remains, in whole seconds.
  * Returns NULL on success, otherwise the reason.
  */
-const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s);
+const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, uint32_t *granted_s);
 
 /*
  * Added in 0.4.0, read-only.

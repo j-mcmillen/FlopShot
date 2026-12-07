@@ -295,7 +295,7 @@ Version 2 adds these rules. The firmware enforces them. They do not depend on th
 | `ready [seconds]` | IDLE | Normal arm, as in version 1. This starts an arm session. |
 | `ready bench [seconds]` | IDLE | Bench arm, as in version 1. This starts an arm session. |
 | `ready [seconds]` | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now. |
-| `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now. Refused if the last user extension (or the start of the arm session) is more than `auto_limit_s` ago. |
+| `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now, but not later than `auto_limit_s` after the last user extension (or the start of the arm session). Refused if that time has passed. |
 | `ready auto [seconds]` | IDLE | Refused. An automatic extension cannot start an arm. |
 | `ready ...` (any) | Bench arm | Refused. A bench arm cannot be extended. |
 | `ready bench ...` | Normal arm | Refused. The mode cannot change. |
@@ -482,7 +482,7 @@ Requests (section 7.1):
 Extension of the arm time (section 7.4):
 
 - The new arm time replaces the old end time, also if it is shorter.
-- An automatic extension near the limit gives a full new arm time. Thus the strobe can stay armed for a maximum of `auto_limit_s` + 600 s after the last key of the user.
+- An automatic extension near the limit gives a shorter arm time: the end time is never later than `auto_limit_s` after the last user extension. The `state` record and the `ack` text give the arm time that the firmware applied. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last key of the user when only automatic extensions follow.
 - If a flash sequence runs, the extension waits for its end (500 ms maximum).
 - The `state` record of an extension comes before the `ack` record. A `state` record with `idle` that follows a disarm never comes before the `state` record of an extension that the firmware did before the disarm.
 

@@ -202,3 +202,16 @@ size_t strobe_build_sequence(uint32_t count, uint32_t width_us, uint32_t period_
     }
     return n;
 }
+
+int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
+                                  uint32_t auto_limit_s)
+{
+    int64_t end = now_us + (int64_t)seconds * 1000000;
+    if (!user) {
+        int64_t cap = last_user_us + (int64_t)auto_limit_s * 1000000;
+        if (end > cap) {
+            end = cap;
+        }
+    }
+    return end;
+}

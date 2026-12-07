@@ -629,14 +629,18 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
     settings_get(&s);
     bool user = (kind != STROBE_READY_AUTO);
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
-    const char *why = strobe_extend(seconds, user, s.auto_limit_s);
+    uint32_t granted = 0;
+    const char *why = strobe_extend(seconds, user, s.auto_limit_s, &granted);
     if (why == NULL) {
-        link_state_ready(strobe_mode_name(STROBE_MODE_NORMAL), seconds);
+        link_state_ready(strobe_mode_name(STROBE_MODE_NORMAL), granted);
     }
     xSemaphoreGive(s_rec_mx);
     if (why != NULL) return refused(why);
     cmd_printf("%s extension: the strobe stays armed for %u s from now.\n", user ? "User" : "Automatic",
-               (unsigned)seconds);
+               (unsigned)granted);
+    if (granted < seconds) {
+        cmd_printf("The automatic extension ends at auto_limit_s after the last user extension.\n");
+    }
     strobe_status_t st;
     strobe_get_status(&st);
     if (s.auto_limit_s == 0) {
