@@ -421,7 +421,7 @@ Then install the parts:
    - TP8 to pin 14 and to pin 15: more than 5 kilohm.
    - TP9 to pin 16 and to pin 17: more than 5 kilohm.
 3. Install the headers J6, J9, J10 and J12.
-4. Install the connector J13.
+4. Install the connector J13. Before you solder it, make sure that the housing is flat on the board. The pad of R107 is 0.47 mm from the housing.
 5. Install a shunt on J10 pins 1-2 (SAFE).
 6. Install a shunt on J6 pins 2-3 (marked INT). This connects the microphone on the board.
 7. Do not install the radar module A1 at this time. Section 10 tells you when to install it.
@@ -461,6 +461,7 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 6. Increase the voltage slowly to 15 V. The current must stay below the limit after the bank is charged. If the power supply stays at the current limit, stop and find the fault.
 7. Measure the voltage at TP1. It must be almost equal to the supply voltage.
 8. Make sure that D3 ("15V OK") comes on above approximately 13 V. Make sure that the lamp IR ON (D8) stays dark.
+   Then look at D8 in a dark room. A very dim light that you can see only in the dark comes from the leakage current of Q1. It is not a fault. Write it in your notes. A light that you can see in room light is a fault: remove the power.
 9. Measure the voltage at TP18. The voltage must be between 4.8 V and 5.2 V. If it is correct, you can install the radar module later (section 9).
 10. Set the power supply to 0 V and disconnect it. Wait 30 seconds.
 11. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
