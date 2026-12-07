@@ -10,7 +10,7 @@ dependencies = [
     "opencv-python>=4.10",
     "pyqtgraph>=0.13.7",
     "pyserial>=3.5",
-    "pyside6>=6.8",
+    "pyside6-essentials>=6.8",
 ]
 
 [project.scripts]
@@ -18,6 +18,7 @@ flopshot = "flopshot.__main__:main"
 
 [dependency-groups]
 dev = [
+    "pillow>=11",
     "pytest>=8.3",
     "ruff>=0.8",
 ]

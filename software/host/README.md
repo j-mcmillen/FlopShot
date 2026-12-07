@@ -20,6 +20,10 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 
     uv run flopshot --env
 
+## Make the example session again
+
+    uv run python ../docs/examples/shot-record/make_example.py
+
 ## Tests and checks
 
     uv run pytest
@@ -32,4 +36,4 @@ GitHub Actions does the same checks on Windows for each pull request that change
 
 - Read the design before you change the code.
 - The parts `link`, `core` and `storage` must not import Qt.
-- Each pull request: Claude reviews it, then the author merges it.
+- Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.

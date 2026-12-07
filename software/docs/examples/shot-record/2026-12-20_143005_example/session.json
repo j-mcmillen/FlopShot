@@ -14,8 +14,9 @@
   "t": "hello",
   "fw": "0.4.0",
   "proto": 2,
-  "now_us": 41150000,
-  "ring_s": 12
+  "now_us": 11152000,
+  "boot": 3660599584,
+  "ring_s": 16
  },
  "cameras": {
   "a": {
@@ -44,6 +45,7 @@
   "pass": 1,
   "fail": 0,
   "false_trigger": 0,
-  "bad_capture": 0
+  "bad_capture": 0,
+  "restarts": 0
  }
 }

@@ -31,7 +31,7 @@ W, H = 1280, 800
 
 # Clock relation: computer time (us since 1970, UTC) = controller time + OFFSET_US
 START_UTC = datetime(2026, 12, 20, 19, 30, 5, 123456, tzinfo=timezone.utc)
-CTRL_AT_START = 41_150_000
+CTRL_AT_START = 11_150_000   # the session starts 30 s before the shot
 OFFSET_US = int(START_UTC.timestamp() * 1_000_000) - CTRL_AT_START
 
 
@@ -71,10 +71,12 @@ def main() -> None:
     rec_dir = SESSION / "records" / "0001_shot"
     rec_dir.mkdir(parents=True)
     (SESSION / "orphans").mkdir()
-    (SESSION / "orphans" / ".gitkeep").write_text("")
+    (SESSION / "orphans" / ".gitkeep").write_text("", newline="\n")
 
     session_id = str(uuid.UUID(int=int(RNG.integers(0, 2**63)) << 64 | int(RNG.integers(0, 2**63)), version=4))
-    hello = {"t": "hello", "fw": "0.4.0", "proto": 2, "now_us": CTRL_AT_START, "ring_s": 12}
+    boot_id = int(RNG.integers(0, 2**32))
+    hello = {"t": "hello", "fw": "0.4.0", "proto": 2, "now_us": CTRL_AT_START + 2_000, "boot": boot_id,
+             "ring_s": 16}
     app = {"version": "0.1.0", "commit": None}
     cam_ids = {
         "a": {"name": "U20CAM-9281M", "path": "USB#VID_0000&PID_0000#example-a", "serial": None},
@@ -85,7 +87,7 @@ def main() -> None:
         "camera_sync": "strobe", "camera_delay_us": 2000, "shutter_timeout_us": 20000,
         "shutter_open_level": 0, "trigger_high_us": 1000, "radar_enable": 1, "radar_threshold": 6.0,
         "radar_blocks": 3, "mic_enable": 1, "mic_wait_ms": 50, "radar_pre_ms": 50, "radar_post_ms": 100,
-        "lockout_ms": 500,
+        "lockout_ms": 500, "auto_limit_s": 3600,
     }
     settings_cam = {"mode": "trigger", "width": W, "height": H, "format": "example", "exposure": None, "gain": None}
 
@@ -132,8 +134,8 @@ def main() -> None:
         "flags": {"flashes_in_exposure": True, "shutter_timeout": False, "shutter_a_seen": True, "shutter_b_seen": True,
                   "mic_seen": True, "aborted": False, "radar_ok": True},
         "ignored_triggers": 0,
-        "radar": {"fs": FS, "first_us": first_us, "n": n, "missing": 0, "chunks": chunks,
-                  "det_first_us": det_first_us, "det": det},
+        "radar": {"fs": FS, "first_us": first_us, "n": n, "missing": 0, "chunks": chunks, "det_chunks": 1},
+        "settings": settings_ctrl,
     }
     lines = [dump(shot_rec)]
     for k in range(chunks):
@@ -141,9 +143,12 @@ def main() -> None:
         lines.append(dump({"t": "radar", "id": 1, "seq": k, "of": chunks, "fs": FS,
                            "first_us": first_us + round(a * 1_000_000 / FS), "n": b - a, "fmt": "s24le_b64",
                            "q": s24_b64(radar[a:b, 0]), "i": s24_b64(radar[a:b, 1])}))
+    lines.append(dump({"t": "shot_det", "id": 1, "seq": 0, "of": 1, "first_us": det_first_us,
+                       "v": [min(v, 9999.99) for v in det]}))
     end_us = trigger_us + 470_000
-    lines.append(dump({"t": "shot_end", "id": 1, "chunks": chunks}))
-    (rec_dir / "link.txt").write_text("".join("@" + ln + "\n" for ln in lines), encoding="utf-8")
+    lines.append(dump({"t": "shot_end", "id": 1, "chunks": chunks, "det_chunks": 1}))
+    (rec_dir / "link.txt").write_text("".join("@" + ln + "\n" for ln in lines), encoding="utf-8",
+                                      newline="\n")
     np.save(rec_dir / "radar.npy", radar)
 
     # ---- images ----
@@ -172,7 +177,8 @@ def main() -> None:
     shot_json = {
         "format": "flopshot-record", "format_version": 1, "kind": "shot", "record": 1, "session_id": session_id,
         "created_utc": ctrl_to_utc(end_us + 180_000), "app": app,
-        "controller": {"fw": hello["fw"], "proto": hello["proto"], "shot_id": 1},
+        "controller": {"fw": hello["fw"], "proto": hello["proto"], "boot": 1, "boot_id": boot_id,
+                       "shot_id": 1},
         "trigger": "radar", "clock": clock,
         "pc_times": {"record_received_utc": received_utc, "camera_trigger_utc": ctrl_to_utc(camera_us)},
         "controller_record": shot_rec,
@@ -183,14 +189,16 @@ def main() -> None:
         "checks": checks,
         "_example": "SYNTHETIC DATA. Not from a camera or a radar.",
     }
-    (rec_dir / "shot.json").write_text(json.dumps(shot_json, indent=1) + "\n", encoding="utf-8")
+    (rec_dir / "shot.json").write_text(json.dumps(shot_json, indent=1) + "\n", encoding="utf-8",
+                                       newline="\n")
 
     cap = ctrl_to_utc(end_us + 170_000)
     labels = {"format": "flopshot-labels", "format_version": 1, "club": "7i", "ball": "normal", "player": "Justin",
               "reports": {"false_trigger": False, "bad_capture": False}, "note": "",
               "history": [{"utc": cap, "field": f, "old": None, "new": v, "source": "capture"}
                           for f, v in (("club", "7i"), ("ball", "normal"), ("player", "Justin"))]}
-    (rec_dir / "labels.json").write_text(json.dumps(labels, indent=1) + "\n", encoding="utf-8")
+    (rec_dir / "labels.json").write_text(json.dumps(labels, indent=1) + "\n", encoding="utf-8",
+                                         newline="\n")
 
     session = {
         "format": "flopshot-session", "format_version": 1, "session_id": session_id, "name": "example",
@@ -198,22 +206,39 @@ def main() -> None:
         "app": app, "controller": hello, "cameras": cam_ids, "players": ["Justin"],
         "notes": {"location": "Garage bay", "light": "LED ceiling lights", "setup": "Unit 0.6 m from the ball",
                   "text": "SYNTHETIC EXAMPLE"},
-        "counts": {"shots": 1, "missed": 0, "pass": 1, "fail": 0, "false_trigger": 0, "bad_capture": 0},
+        "counts": {"shots": 1, "missed": 0, "pass": 1, "fail": 0, "false_trigger": 0, "bad_capture": 0,
+                   "restarts": 0},
     }
-    (SESSION / "session.json").write_text(json.dumps(session, indent=1) + "\n", encoding="utf-8")
+    (SESSION / "session.json").write_text(json.dumps(session, indent=1) + "\n", encoding="utf-8",
+                                          newline="\n")
 
-    ready = {"t": "state", "state": "ready", "mode": "normal", "seconds": 600}
+    ready = {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}
     events = [
         {"utc": utc(START_UTC), "type": "session_start"},
+        {"utc": utc(START_UTC), "type": "controller", "event": "connect", "boot": 1, "hello": hello},
         {"utc": ctrl_to_utc(trigger_us - 20_000_000), "type": "state", "record": ready},
         {"utc": shot_json["created_utc"], "type": "record", "record": 1, "kind": "shot", "verdict": "pass"},
         {"utc": utc(START_UTC + timedelta(minutes=2)), "type": "session_end"},
     ]
-    (SESSION / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8")
+    (SESSION / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events), encoding="utf-8",
+                                          newline="\n")
 
-    log = [(utc(START_UTC), "@" + dump(hello)), (ctrl_to_utc(trigger_us - 20_000_000), "@" + dump(ready))]
-    log += [(received_utc, "@" + ln) for ln in lines]
-    (SESSION / "link.log").write_text("".join(f"{t}\t{ln}\n" for t, ln in log), encoding="utf-8")
+    # link.log: time, direction (< received, > sent), line. Section 6.3 of the format.
+    t_clock = trigger_us - 3_200_000
+    t_ready = trigger_us - 20_000_000
+    ack_clock = {"t": "ack", "req": 2, "cmd": "clock", "ok": True, "text": "", "now_us": t_clock + 700}
+    ack_ready = {"t": "ack", "req": 1, "cmd": "ready", "ok": True, "text": "Normal arm for 300 s."}
+    log = [
+        (utc(START_UTC), "<", "@" + dump(hello)),
+        (ctrl_to_utc(t_ready), ">", "@1 ready 300"),
+        (ctrl_to_utc(t_ready + 9_000), "<", "@" + dump(ready)),
+        (ctrl_to_utc(t_ready + 9_500), "<", "@" + dump(ack_ready)),
+        (ctrl_to_utc(t_clock), ">", "@2 clock"),
+        (ctrl_to_utc(t_clock + 1_400), "<", "@" + dump(ack_clock)),
+    ]
+    log += [(received_utc, "<", "@" + ln) for ln in lines]
+    (SESSION / "link.log").write_text("".join(f"{t}\t{d}\t{ln}\n" for t, d, ln in log),
+                                      encoding="utf-8", newline="\n")
 
     total = sum(p.stat().st_size for p in SESSION.rglob("*") if p.is_file())
     print(f"wrote {SESSION.name}: {total / 1024:.0f} KiB")

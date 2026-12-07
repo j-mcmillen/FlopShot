@@ -16,10 +16,11 @@ The folder [examples/shot-record/](examples/shot-record/) has one example sessio
 
 ## 3. Rules
 
-- **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 7).
+- **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 5.2).
 - **The raw data does not change.** The app writes the files of a record one time. Only the labels file (`labels.json`) can change after the record is complete.
 - **A record is complete or it is not there.** The app writes a new record into a folder with the extension `.partial`. When all files are complete, the app renames the folder. A program that reads the data ignores the folders with the extension `.partial`.
-- **Keep the controller data as received.** Each record contains the controller lines without change (`link.txt`). If a reader has an error, a new reader can read the lines again.
+- **Safe change of a file.** To change `labels.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. Thus a stop or a power failure does not leave a damaged file.
+- **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. If a reader has an error, a new reader can read the lines again.
 - **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields.
 
 ## 4. Folders
@@ -42,6 +43,7 @@ The data root is a folder on the local disk of the capture computer. The default
 
 - **Session folder:** `YYYY-MM-DD_hhmmss_<name>`. The date and the time are the local time of the computer at the start of the session. `<name>` is the session name with lower-case letters, digits and hyphens only. The maximum length of the name is 40 characters.
 - **Record folder:** `<number>_<kind>`. `<number>` has 4 digits, starts at 0001 in each session and increases by 1 for each record. `<kind>` is `shot` or `missed`. If a session has more than 9999 records, the number has more digits.
+  - The app gives the number when the record starts: at the first line of a shot, or when the user pushes the missed-shot key. The app does not use a number again, also if a record stays `.partial`.
 - **Files of the app:** lower-case letters, digits, hyphens and underscores.
 
 ### 4.2 Times
@@ -57,7 +59,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | `labels.json` | Club, ball, player, reports, note, and the history of the changes | Yes |
 | `cam_a.png`, `cam_b.png` | The image of camera A and camera B (section 5.4) | No |
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
-| `link.txt` | The controller lines of this shot, without change: the `shot` record, the `radar` records and the `shot_end` record | No |
+| `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
 
 If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is `"missing"` if camera B gave no frame.
 
@@ -72,12 +74,12 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `session_id` | text | The `session_id` of the session (section 6) |
 | `created_utc` | time | When the app completed the record |
 | `app` | object | `version` (text), `commit` (text, the git commit, or `null`) |
-| `controller` | object | `fw` (firmware version), `proto` (protocol version), `shot_id` (the shot number of the firmware. It starts at 1 after each start-up of the controller.) |
+| `controller` | object | `fw` (firmware version), `proto` (protocol version), `boot` (the number of the controller start-up in this session, from 1; it increases at each restart that the app finds), `boot_id` (the `boot` value of the `hello` record), `shot_id` (the shot number of the firmware; it starts at 1 after each start-up, thus `boot` and `shot_id` together identify the shot) |
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
 | `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the camera trigger time, changed to computer time. |
-| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the flash settings and the flags. |
-| `settings` | object | `controller`: all controller settings for this shot. `cameras`: the settings of the two cameras (section 5.4). |
+| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). |
+| `settings` | object | `controller`: all controller settings for this shot, from the `settings` field of the `shot` record. `cameras`: the settings of the two cameras (section 5.4). |
 | `cameras` | object | `a` and `b` (section 5.4) |
 | `radar` | object | Section 5.5 |
 | `checks` | object | Section 5.6 |
@@ -99,7 +101,12 @@ This file is the same for all kinds of records.
 
 At the start of a record, the app copies the current club, ball and player of the session into `labels.json`. The first entries of `history` have the source `"capture"`.
 
-The command "undo the last label" uses `history`. It sets the field to the `old` value of the last change and adds one more entry. It does not remove entries.
+The command "undo the last label" uses `history`:
+
+- It finds the last entry with the source `"key"` or `"browser"`. It ignores the entries with the source `"capture"`. Thus undo does not clear the values that the record got at the start.
+- It sets the field to the `old` value of that entry and adds one more entry, with the source `"key"`. It does not remove entries.
+- A second undo applies to the entry that the first undo added. Thus it sets the value back ("redo").
+- The reports are fields too: `reports.false_trigger` and `reports.bad_capture`.
 
 ### 5.3 Relation of the clocks
 
@@ -158,7 +165,7 @@ Fields of `radar` in `shot.json`:
 | `missing` | number | Samples that the controller did not receive |
 | `chunks_expected` | number | `chunks` from the `shot_end` record |
 | `chunks_received` | number | `radar` records that the app received. If a record is lost, its rows are 0 and `status` is `"incomplete"`. |
-| `det_first_us`, `det` | number, list | The detector values of the shot (controller link, section 7.7). `null` with protocol version 1. |
+| `det_first_us`, `det` | number, list | The detector values of the shot, from the `shot_det` records (controller link, section 7.7). `null` with protocol version 1, or if a `shot_det` record is lost. |
 
 ### 5.6 Checks
 
@@ -187,11 +194,11 @@ The app writes this file at the start of the session. It writes it again at the 
 | `start_utc`, `end_utc` | time | Start and end. `end_utc` is `null` while the session is open. If the app stops without an end, `end_utc` stays `null`. |
 | `computer` | text | The computer name |
 | `app` | object | `version`, `commit` |
-| `controller` | object | The first `hello` record of the session, without change |
+| `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
 | `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`) |
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user |
-| `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`. The app updates them at the end of the session. |
+| `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
 
 ### 6.2 events.jsonl
 
@@ -208,11 +215,20 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. |
 | `report` | The user pushed a report key. Fields: `record`, `report`. |
 | `orphan_frame` | A camera frame with no shot. Fields: `camera`, `file`. |
+| `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
 | `error` | An error. Fields: `source`, `text`. |
 
 ### 6.3 link.log
 
-All lines that the app received from the controller in the session, also the console text. Each line starts with the computer time (UTC) and a tab character. Then the line follows without change.
+All lines that the app received from the controller and all lines that it sent to the controller in the session, also the console text.
+
+Each line of the file has three parts, separated by a tab character:
+
+1. The computer time (UTC).
+2. The direction: `<` for a line that the app received, `>` for a line that the app sent.
+3. The line, as in section 3 (without the line end, without the empty lines).
+
+The app writes each line to the disk immediately (flush). Thus the file is complete up to the last line if the app stops.
 
 The simulated controller (issue #25) can send a `link.log` file again. Thus a session can be replayed for tests.
 
@@ -271,7 +287,7 @@ Estimates. Nobody measured them.
 | One missed-shot record | Approximately 8 MB (radar data and `link.txt`) |
 | 10 000 shots | 5 GB to 20 GB |
 
-The app warns when the free space is less than 10 GB. It does not start a new shot when the free space is less than 2 GB.
+The app warns when the free space is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB, and it disarms after the current record if the free space goes below 2 GB while the strobe is armed.
 
 ## 10. Changes to the format
 

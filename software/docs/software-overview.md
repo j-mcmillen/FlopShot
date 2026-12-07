@@ -40,11 +40,14 @@ The controller firmware must do these functions:
 - Send the data of each shot to the computer through USB.
 - Get the settings from the computer through USB.
 
+Decisions that are made:
+
+- The development framework for the ESP32-S3: ESP-IDF.
+- The format of the messages on the USB link: [the controller link document](controller-link.md).
+
 Decisions that are open:
 
-- The development framework for the ESP32-S3.
 - The number of flashes for each shot and the time between them.
-- The format of the messages on the USB link. Decided: [the controller link document](controller-link.md).
 - The method to find the club in the radar data.
 
 ## 5. Computer software

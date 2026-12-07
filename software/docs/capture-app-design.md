@@ -72,7 +72,7 @@ flowchart LR
 
 | Part | Function |
 | --- | --- |
-| Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Connects again if the port disappears. Writes all lines to `link.log`. |
+| Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Finds a restart of the controller (section 7.2). Connects again if the port disappears. Writes all received and sent lines to `link.log`. |
 | Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the frames of the last 5 s. |
 | Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). |
 | Storage writer | Writes the records to the disk in the shot record format. It encodes the images. It writes each record into a `.partial` folder, then renames it. |
@@ -109,7 +109,7 @@ sequenceDiagram
     C->>K: Camera trigger (pins)
     K->>A: Frame A, frame B (with computer time)
     C->>A: shot record
-    C->>A: radar records
+    C->>A: radar records, shot_det records
     C->>A: shot_end record
     A->>A: Match the frames, do the checks
     A->>S: Record to write
@@ -118,9 +118,9 @@ sequenceDiagram
 ```
 
 1. The controller triggers the two cameras. Each camera sends one frame to the computer. The camera service gives the frame a computer time when it arrives.
-2. The controller sends the `shot` record, the `radar` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
+2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
 3. When the `shot_end` record arrives, the core changes `camera_us` to app time with the relation of the clocks.
-4. The core selects, for each camera, the first frame that arrived from 20 ms before to 1000 ms after the camera trigger (first values). If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+4. The core selects, for each camera, the first frame that arrived from 20 ms before to 1000 ms after the camera trigger (first values). The window ends earlier at the camera trigger of the next shot. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
 5. The core does the checks (section 13) and sends the verdict to the user interface.
 6. The core gives the record to the storage writer.
 
@@ -137,9 +137,31 @@ The user hits one ball each 10 s to 20 s. The app must be ready again approximat
 | Checks | Less than 0.1 s |
 | Verdict on the screen | Less than 1 s after the impact (target) |
 | Write to the disk | 0.1 s to 0.5 s, in the storage writer |
-| Controller back in READY | `lockout_ms` after the shot (500 ms) |
+| Controller back in READY | `lockout_ms` (500 ms) after the controller sent the records: approximately 0.7 s to 1 s after the impact |
 
 The controller goes back to READY by itself. The app does not need to do something. The app must not hold the controller: the link reader reads all the time.
+
+### 7.2 Lost records and controller restart
+
+The controller drops a line if the computer does not read the port, and it does not send a line again (controller link, section 2). The app must keep a record also when lines are lost.
+
+| Condition | What the app does |
+| --- | --- |
+| A `shot` record arrived, but no `shot_end` in 3 s (first value) | Completes the record with the data that it has. `radar.status` is `"incomplete"`. |
+| `radar` or `shot_det` records arrived for a shot number with no `shot` record | Waits 3 s, then writes a record with `controller_record` `null` and `radar.status` `"incomplete"`. The frames in the time window go into this record. |
+| `shot_end` says more records than arrived | `radar.status` is `"incomplete"`. The lost rows are 0. |
+| A `dump` with no `dump_end` in 30 s | Completes the missed-shot record with `status` `"incomplete"`. |
+
+Each of these conditions also gives an `error` event in `events.jsonl`.
+
+A `hello` record with a new `boot` value shows a restart of the controller (controller link, section 7.8). After a restart:
+
+1. The app sets its state to "not armed". The controller is disarmed after a restart.
+2. It completes an open shot or dump as incomplete.
+3. It forgets the relation of the clocks and measures it again before it matches frames. Frames that arrive before the new measurement become orphan frames.
+4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`.
+5. It increases the restart count of the session (`controller.boot` in each record, shot record format, section 5.1) and adds a `controller` event.
+6. It tells the user. The user must push Ready again.
 
 ## 8. Missed shot, reports and labels
 
@@ -147,7 +169,7 @@ The controller goes back to READY by itself. The app does not need to do somethi
 
 The user pushes the missed-shot key when the controller did not see a shot.
 
-1. The core records the time and sends `dump 10` (controller link, section 7.6).
+1. The core gives the next record number to the missed shot, records the time and sends `dump 10` (controller link, section 7.6).
 2. The user interface shows "Missed shot: receiving data" and the progress.
 3. The capture continues during the transfer. A new shot during the transfer is a normal shot.
 4. When `dump_end` arrives, the core gives a missed-shot record to the storage writer (shot record format, section 8).
@@ -165,7 +187,7 @@ The reports apply to the last record. In the shot browser (milestone 6), they ap
 | Bad capture | The record is not usable, for example the ball went out of the image | `reports.bad_capture` = `true` |
 | Undo the last label | The last change of a label was wrong | Sets the old value again (shot record format, section 5.2) |
 
-Each report key is a toggle: push it again to remove the report.
+Each report key is a toggle: push it again to remove the report. Each change goes into the `history` of `labels.json`, with the field name `reports.false_trigger` or `reports.bad_capture`. Thus undo also applies to a report.
 
 ### 8.3 Labels
 
@@ -179,12 +201,15 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 - The app does not arm the strobe at the start. The user starts a session, then pushes the Ready key or the Ready button.
 - The app arms with `ready <seconds>` (normal arm). The arm time is a setting: default 300 s, maximum 600 s.
-- The app extends the arm time (controller link, section 7.4) only after a shot record or after a key that the user pushed in the main window. A timer, or data from the controller, never extends the arm time. Thus the strobe disarms when the user stops.
+- While the strobe is armed, each key that the user pushes in the main window sends `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. The other keys do not arm.
+- After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
+- The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
+- A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
 - The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`.
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
-- When a `fault` record arrives, the app shows the text of the firmware in a red window over the main window. The app goes to "stopped". It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
-- The app does not arm when the free disk space is less than 2 GB.
+- When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped". It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
+- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
@@ -194,9 +219,11 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 The main window must be easy to read from the mat. The verdict is large and has a colour: green for pass, red for fail, orange for a missed-shot record.
 
+The session row gives the counts for critical path stage 3: the passes in a row, the part of the shots that the radar started, and the triggers with a false-trigger report. It also gives the time that remains for automatic extensions.
+
     +----------------------------------------------------------------------------+
     | Controller OK  fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB  |
-    | Session: driver-tests                                                      |
+    | Session: driver-tests   passes in a row 37   radar start 94 %   auto 41 min |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -250,10 +277,12 @@ The keys operate when the main window has the focus and no text field is active.
 | Camera disconnected | Shows it. Tries to connect again. The shots continue: the check "frame" fails for that camera. |
 | No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
 | `radar` records lost | The record has `status` `"incomplete"`. The check fails. |
+| `shot` or `shot_end` record lost | Section 7.2 |
+| Controller restart | Section 7.2 |
 | Clock relation older than 60 s | Shows a warning. The frame matching continues with the old relation. |
 | Free disk space less than 10 GB | Shows a warning |
-| Free disk space less than 2 GB | Does not arm. Tells the user. |
-| `fault` record | Section 9 |
+| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. Tells the user. |
+| `fault` record, or `state` with `fault` `true` | Section 9 |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
 ## 13. Checks (first set)
@@ -265,7 +294,11 @@ The keys operate when the main window has the focus and no text field is active.
 | `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true` |
 | `radar_data` | Yes | All `radar` records arrived and `missing` is 0 |
 | `trigger_source` | No | Gives the source. It does not fail. |
-| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects (simple first method: threshold and size) |
+| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold and size). A ball that does not move gives one position only. |
+| `impact_time` | No | The record has a microphone time (`mic_seen`) |
+| `detection_before_impact` | No | The radar started the shot, and `radar_us` is before `mic_us` minus the sound delay. The sound delay is the distance from the ball to the microphone divided by 343 m/s (a setting of the session). |
+
+The checks `ball_seen_a` and `ball_seen_b` also decide the automatic extension of the arm time (section 9).
 
 The check set has a version number. A change of a check increases it (shot record format, section 5.6).
 
@@ -316,4 +349,6 @@ These later parts do not change the capture, the record format or the link.
 | Time from the camera trigger to the frame on the computer | #26 |
 | How to identify camera A and camera B | #26 |
 | Speed of the controller link for the dump | #27 |
+| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
+| Distance from the ball to the microphone, for the sound delay | Milestone 5 |
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s) | #28, then milestone 5 |

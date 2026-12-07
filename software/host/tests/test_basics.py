@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,9 @@ def test_example_radar_agrees_with_link_lines() -> None:
     shot, chunks, end = records[0], [r for r in records if r["t"] == "radar"], records[-1]
     assert shot["t"] == "shot" and end["t"] == "shot_end"
     assert len(chunks) == shot["radar"]["chunks"] == end["chunks"]
+    dets = [r for r in records if r["t"] == "shot_det"]
+    assert len(dets) == shot["radar"]["det_chunks"] == end["det_chunks"]
+    assert all(0 <= v <= 9999.99 for d in dets for v in d["v"])
     assert [c["seq"] for c in chunks] == list(range(len(chunks)))
     q = np.concatenate([_s24(c["q"]) for c in chunks])
     i = np.concatenate([_s24(c["i"]) for c in chunks])
@@ -68,3 +72,18 @@ def test_example_record_files() -> None:
     required = [r for r in shot["checks"]["results"] if r["required"]]
     verdict = "pass" if all(r["pass"] for r in required) else "fail"
     assert shot["checks"]["verdict"] == verdict
+
+
+def test_link_log_lines_and_time_order() -> None:
+    rows = [
+        line.split("\t") for line in (EXAMPLE / "link.log").read_text(encoding="utf-8").splitlines()
+    ]
+    assert all(len(row) == 3 and row[1] in ("<", ">") for row in rows)
+    times = [row[0] for row in rows]
+    assert times == sorted(times)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Qt libraries are checked on Windows only")
+def test_gui_libraries_import() -> None:
+    import pyqtgraph  # noqa: F401
+    from PySide6 import QtWidgets  # noqa: F401
