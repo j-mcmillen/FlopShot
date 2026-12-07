@@ -73,7 +73,9 @@ Examples:
 
     @{"t":"state","state":"ready","mode":"bench","seconds":60}
     @{"t":"state","state":"idle","reason":"The command 'stop' was given."}
-    @{"t":"state","state":"idle","reason":"The strobe is disarmed (the arm time ended, or a disarm or a fault occurred)."}
+    @{"t":"state","state":"idle","reason":"The strobe is disarmed (the arm time ended, or a disarm occurred)."}
+
+Firmware 0.3.0 sent "(the arm time ended, or a disarm or a fault occurred)" in the last example. Firmware 0.4.0 sends the text of the example. If a fault caused the disarm, firmware 0.4.0 sends the fault message and `fault` `true` (section 7.8).
 
 ### 4.3 shot
 
