@@ -10,6 +10,8 @@ An STE checker tool did not examine the text.
 
 **Nobody has run this protocol on hardware.** The firmware build has no errors and no warnings. No computer software reads the records at this time.
 
+Section 7 gives protocol version 2. Version 2 is a plan for the capture app. No firmware has it at this time. Sections 2 to 6 give version 1, which firmware 0.3.0 has.
+
 ## 2. Connection
 
 - The link uses the USB port of the ESP32-S3. This is the same port as the console.
@@ -197,3 +199,187 @@ Records of other types can come between these records. For example, a `fault` re
 | `trigger_us` (manual) | Time of the command in the console task |
 
 No person measured these values on a board.
+
+## 7. Protocol version 2 (plan)
+
+**Status: plan.** No firmware has these functions at this time. Issue #27 adds them to the firmware. Issue #22 is the record of this specification. When the firmware has them, move this text into sections 2 to 6 and remove this section.
+
+The capture app needs these functions. Version 2 keeps all records of version 1 without change. It adds commands and records.
+
+| Change | Why the capture app needs it |
+| --- | --- |
+| 7.1 Requests with a number | The app must know if a command succeeded, without reading console text. |
+| 7.2 Clock request | The app must convert controller times to computer times. It uses them to find the camera frames of a shot. |
+| 7.3 Settings as a record | The app must save the settings of each shot. |
+| 7.4 Extension of the arm time | The user hits one ball every 10 s to 20 s. The strobe must stay armed while the user hits, and disarm when the user stops. |
+| 7.5 Longer radar history and trigger history | The app must show why the controller did not see a shot. |
+| 7.6 Missed-shot dump | The user reports a missed shot after the shot. The controller sends the last 10 s of data. The capture continues during the transfer. |
+| 7.7 Detector values in the shot record | The data set for the training of the club detection. |
+| 7.8 Changes to `hello` | The app checks the protocol version and the clock at the start. |
+
+### 7.1 Requests with a number
+
+The app sends a command with a request number in front of it:
+
+    @<number> <command>
+
+- `<number>` is 1 to 999999. The app selects it. Each request has a different number.
+- `<command>` is the same text as the console command, for example `set flash_count 4`.
+- The firmware does the command. Then it sends one `ack` record.
+- A command without `@<number>` is a console command for persons. It operates as in version 1. It gives no `ack` record.
+
+Record `ack`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `t` | - | `"ack"` |
+| `req` | - | The request number |
+| `cmd` | - | The first word of the command |
+| `ok` | - | `true` if the firmware did the command. `false` if it refused the command. |
+| `text` | - | The console answer, or the reason for the refusal, in words |
+
+Some commands add fields to the `ack` record (sections 7.2 and 7.3).
+
+The firmware sends the `ack` record in 100 ms or less after it receives the line (first value). Exception: `dump` sends its `ack` before the dump records (section 7.6).
+
+Examples:
+
+    @{"t":"ack","req":17,"cmd":"set","ok":true,"text":"flash_count = 4"}
+    @{"t":"ack","req":18,"cmd":"trig","ok":false,"text":"Refused: the sequencer is not in READY."}
+
+### 7.2 Clock request
+
+Command `clock`. The `ack` record has one more field:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `now_us` | us | The `esp_timer` time when the firmware made the record |
+
+Method for the app:
+
+1. Record the computer time T1. Send `@<number> clock`.
+2. Receive the `ack` record. Record the computer time T2.
+3. The round-trip time is T2 - T1. The controller time `now_us` agrees approximately with the computer time (T1 + T2) / 2.
+4. Do this 8 times. Keep the result with the shortest round-trip time.
+5. Do it again each 10 s, and at each start of a session.
+
+The error of the relation is approximately half the shortest round-trip time (estimate: 1 ms or less). Nobody measured it.
+
+### 7.3 Settings as a record
+
+Command `get` with a request number. The `ack` record has one more field:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `settings` | - | An object with all settings and their values, for example `{"flash_count":3,"flash_width_us":12,...}` |
+
+The names and the units are the names and the units of the firmware README, section "Settings".
+
+### 7.4 Extension of the arm time
+
+In version 1, the firmware refuses `ready` when the sequencer is not in IDLE.
+
+In version 2: if the sequencer is in READY, the command `ready [seconds]` starts the arm time again.
+
+- The arm mode does not change. The command cannot change normal arm to bench arm, or bench arm to normal arm.
+- The maximum arm time is 600 s, as in version 1.
+- The firmware sends a `state` record with the new `seconds`.
+- During a shot or the lock-out, the firmware keeps the command. It applies it when the sequencer goes back to READY.
+
+The arm time stays a safety limit: if the user stops, the strobe disarms at the end of the time. The app sends this command only after a shot or after a key that the user pushes. Section 9 of [the capture app design](capture-app-design.md) gives the rule.
+
+### 7.5 Longer radar history and trigger history
+
+- The radar ring buffer keeps 12 s of data (version 1: 3 s). This is 2400 blocks of 5 ms, approximately 4.6 MB of the 8 MB PSRAM.
+- The firmware keeps the detector value of each 5 ms block for the same 12 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`.
+- The firmware keeps the times of the last 64 microphone events. A microphone event is the first falling edge on GPIO18 after 20 ms without an edge (first value). The firmware records the events also when the sequencer is in IDLE. It does not record the edges during the blanking time of the flashes.
+- The firmware keeps the times of the last 64 triggers that it ignored (during a shot or during the lock-out), with the source (`radar` or `mic`).
+
+### 7.6 Missed-shot dump
+
+Command `dump [seconds]`. The default is 10 s. The range is 1 s to 10 s.
+
+The firmware sends the data of the last `seconds` before the command:
+
+1. The `ack` record.
+2. One `dump` record.
+3. The `dump_radar` records, the oldest data first.
+4. The `dump_det` records.
+5. One `dump_end` record.
+
+The capture does not stop during the dump:
+
+- The radar data continue into the ring buffer.
+- The sequencer stays in READY. A shot can occur during the dump. The firmware sends the records of the shot before the next `dump_radar` record. Thus the records of a shot can come between the records of a dump.
+- The ring buffer keeps 12 s, and the dump sends a maximum of 10 s. The firmware sends the oldest data first. Thus the new data does not overwrite the data that the firmware did not send, if the link sends 1 s of radar data in 1 s or less. Issue #27 measures the speed of the link.
+- If the new data overwrites data that the firmware did not send, the firmware stops the dump. It sends `dump_end` with `complete` `false`.
+- The firmware does one dump at a time. It refuses a second `dump` command until the first dump is complete.
+
+The amount of data: 10 s of radar data is 480 000 samples for each channel, 1067 `dump_radar` records, approximately 4.0 MB of text. The time of the transfer is not known. The estimate is 4 s to 7 s.
+
+Record `dump`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `t` | - | `"dump"` |
+| `dump` | - | Dump number. It starts at 1 after each start-up. |
+| `req` | - | The request number of the command |
+| `cmd_us` | us | Time when the firmware received the command |
+| `from_us`, `to_us` | us | The time window of the data |
+| `state` | - | The state of the sequencer when the firmware received the command (`"idle"`, `"ready"`, `"shot"`, `"lockout"`) |
+| `radar` | - | `fs` (Hz), `first_us` (us), `n` (samples for each channel), `missing` (samples that the firmware did not receive; they are 0 in the data), `chunks` (number of `dump_radar` records) |
+| `det` | - | `block_us` (5000), `first_us` (us, start of the first block), `n` (number of values), `chunks` (number of `dump_det` records) |
+| `mic_us` | us | The times of the microphone events in the window (section 7.5) |
+| `ignored` | - | The ignored triggers in the window: a list of objects with `us` (us) and `src` (`"radar"` or `"mic"`) |
+| `shots` | - | The shot numbers of the shots that started in the window |
+| `settings` | - | The settings at the time of the command, as in section 7.3 |
+
+Record `dump_radar`: the same fields as the `radar` record (section 4.4), but with the field `dump` (the dump number) in place of `id`.
+
+Record `dump_det`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `t` | - | `"dump_det"` |
+| `dump` | - | Dump number |
+| `seq`, `of` | - | Number of this chunk, from 0, and number of chunks |
+| `first_us` | us | Start of the first block of this chunk |
+| `v` | - | Detector values, rounded to 0.01. Maximum 400 values in one record. |
+
+Record `dump_end`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `t` | - | `"dump_end"` |
+| `dump` | - | Dump number |
+| `complete` | - | `true` if the firmware sent all records |
+| `reason` | - | `null`, or why the dump stopped, in words |
+| `radar_chunks`, `det_chunks` | - | Number of records that the firmware sent |
+| `send_ms` | ms | Time from the `dump` record to the `dump_end` record |
+
+### 7.7 Detector values in the shot record
+
+The `radar` object of the `shot` record gets two more fields:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `det_first_us` | us | Start of the first 5 ms block in the radar window |
+| `det` | - | The detector value of each block in the radar window, rounded to 0.01 |
+
+With the default window (150 ms), this is 30 values.
+
+### 7.8 Changes to hello
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `proto` | - | `2` |
+| `now_us` | us | The `esp_timer` time when the firmware made the record |
+| `ring_s` | s | The length of the radar ring buffer: 12 |
+
+The app refuses a controller with `proto` less than 2. It tells the user to load the firmware again.
+
+### 7.9 Items that are open
+
+- The speed of the link for long transfers. Issue #27 measures it. If the link cannot send 1 s of radar data in 1 s, the dump becomes shorter, or the firmware stops the ring buffer during the dump.
+- The time between the microphone edges of one impact. The value 20 ms is a first value.
+- The firmware README must give the new commands when the firmware has them.
