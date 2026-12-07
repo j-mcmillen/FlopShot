@@ -1,0 +1,187 @@
+"""Command line of the simulated controller: ``flopshot-sim``.
+
+THE SIMULATOR IS NOT THE FIRMWARE. It follows controller-link.md section 7 as written.
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+from flopshot.sim.output import SimFaults
+from flopshot.sim.server import DEFAULT_PORT, ReplayServer, SimServer
+
+
+def _type_nth(text: str) -> tuple[str, set[int]]:
+    kind, sep, numbers = text.partition(":")
+    try:
+        values = {int(n) for n in numbers.split(",")} if sep else set()
+    except ValueError:
+        values = set()
+    if not kind or not values or min(values) < 1:
+        raise argparse.ArgumentTypeError(f"expected TYPE:N[,N...], got {text!r}")
+    return kind, values
+
+
+def _cmd_ms(text: str) -> tuple[str, float]:
+    cmd, sep, ms = text.partition(":")
+    try:
+        value = float(ms)
+    except ValueError:
+        value = -1.0
+    if not sep or not cmd or value < 0:
+        raise argparse.ArgumentTypeError(f"expected COMMAND:MS, got {text!r}")
+    return cmd, value / 1000
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="flopshot-sim",
+        description="Simulated FlopShot controller on a TCP port. "
+        "NOT THE FIRMWARE: it follows controller-link.md section 7 (protocol version 2).",
+    )
+    p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
+    p.add_argument(
+        "--port", type=int, default=DEFAULT_PORT, help=f"TCP port (default {DEFAULT_PORT})"
+    )
+    p.add_argument(
+        "--replay", type=Path, metavar="LINK_LOG", help="send the received lines of a link.log file"
+    )
+    p.add_argument("--speed", type=float, default=1.0, help="replay speed factor (default 1.0)")
+    p.add_argument("--seed", type=int, help="random seed (boot values, noise)")
+    p.add_argument("--bank-mv", type=int, default=14_980, help="simulated bank voltage in mV")
+    p.add_argument("--no-cameras", action="store_true", help="no shutter signals")
+    p.add_argument("--shot-every", type=float, metavar="S", help="a radar shot every S s in READY")
+    p.add_argument(
+        "--reset-on-connect",
+        action="store_true",
+        help="restart at each connection (as a DTR reset)",
+    )
+    g = p.add_argument_group("fault injection")
+    g.add_argument(
+        "--drop",
+        type=_type_nth,
+        action="append",
+        default=[],
+        metavar="TYPE:N[,N]",
+        help="drop the N-th line of a record type (text: console text); repeat it",
+    )
+    g.add_argument(
+        "--corrupt",
+        type=_type_nth,
+        action="append",
+        default=[],
+        metavar="TYPE:N[,N]",
+        help="cut the N-th line of a record type in the middle",
+    )
+    g.add_argument(
+        "--drop-probability",
+        type=float,
+        default=0.0,
+        metavar="P",
+        help="drop each line with probability P",
+    )
+    g.add_argument(
+        "--line-delay-ms", type=float, default=0.0, help="wait after each line (slow link)"
+    )
+    g.add_argument(
+        "--rate", type=float, default=0.0, metavar="BYTES_PER_S", help="limit the link speed"
+    )
+    g.add_argument(
+        "--ack-delay",
+        type=_cmd_ms,
+        action="append",
+        default=[],
+        metavar="CMD:MS",
+        help="extra time before the ack of a command; repeat it",
+    )
+    g.add_argument(
+        "--restart-every", type=float, metavar="S", help="restart the controller every S s"
+    )
+    g.add_argument(
+        "--restart-disconnect", action="store_true", help="close the connection at each restart"
+    )
+    g.add_argument(
+        "--fault-after", type=float, metavar="S", help="send a fault S s after the start"
+    )
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.replay is not None:
+        replay = ReplayServer(args.replay, args.host, args.port, speed=args.speed)
+        replay.start()
+        print(
+            f"flopshot-sim: replay of {args.replay} ({len(replay.lines)} lines) on {replay.address}"
+        )
+        print("Stop with Ctrl+C.")
+        return _wait(replay.close)
+
+    faults = SimFaults(
+        drop_nth=dict(args.drop),
+        corrupt_nth=dict(args.corrupt),
+        drop_probability=args.drop_probability,
+        line_delay_s=args.line_delay_ms / 1000,
+        rate_bytes_per_s=args.rate,
+        ack_delay_s=dict(args.ack_delay),
+        seed=args.seed or 1,
+    )
+    server = SimServer(
+        args.host,
+        args.port,
+        faults=faults,
+        restart_on_connect=args.reset_on_connect,
+        seed=args.seed,
+        bank_mv=args.bank_mv,
+        cameras=not args.no_cameras,
+        shot_every_s=args.shot_every,
+    )
+    server.start()
+    print(f"flopshot-sim: SIMULATED controller (not the firmware) on {server.address}")
+    print(
+        f"boot {server.controller.boot}. Connect with: flopshot-link-check --tcp {server.address}"
+    )
+    print("Stop with Ctrl+C.")
+    stop = threading.Event()
+    if args.restart_every:
+
+        def restarts() -> None:
+            while not stop.wait(args.restart_every):
+                server.restart(disconnect=args.restart_disconnect)
+                print(f"restart: boot {server.controller.boot}")
+
+        threading.Thread(target=restarts, daemon=True).start()
+    if args.fault_after is not None:
+
+        def fault() -> None:
+            if not stop.wait(args.fault_after):
+                server.controller.inject_fault()
+                print("fault sent")
+
+        threading.Thread(target=fault, daemon=True).start()
+
+    def close() -> None:
+        stop.set()
+        server.close()
+
+    return _wait(close)
+
+
+def _wait(close: Callable[[], None]) -> int:
+    try:
+        while True:
+            time.sleep(0.5)  # a sleep, not a wait on a lock: Ctrl+C operates also on Windows
+    except KeyboardInterrupt:
+        pass
+    finally:
+        close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

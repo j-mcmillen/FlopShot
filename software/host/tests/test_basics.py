@@ -92,3 +92,15 @@ def test_link_log_lines_and_time_order() -> None:
 def test_gui_libraries_import() -> None:
     import pyqtgraph  # noqa: F401
     from PySide6 import QtWidgets  # noqa: F401
+
+
+def test_link_and_sim_do_not_import_qt() -> None:
+    import subprocess
+
+    code = (
+        "import sys, flopshot.link, flopshot.link.check, flopshot.sim, flopshot.sim.cli; "
+        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
+        "bad = [m for m in sys.modules if m.split('.')[0] in qt]; "
+        "sys.exit(1 if bad else 0)"
+    )
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
