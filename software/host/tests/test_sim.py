@@ -91,6 +91,11 @@ def test_ready_auto_limit(sim: SimServer, make_client: ClientFactory) -> None:
     r = c.request("ready auto 60")
     assert not r.ok and "more than auto_limit_s" in r.text
     assert ctl.armed  # the refusal does not change the arm
+    # With auto_limit_s 1, even straight after a key less than 1 s remains: refused (firmware F6).
+    assert c.request("ready 60").ok  # a user key
+    r = c.request("ready auto 60")
+    assert not r.ok and "less than 1 s" in r.text
+    assert c.request("set auto_limit_s 5").ok
     assert c.request("ready 60").ok  # a user key
     assert c.request("ready auto 60").ok
 
@@ -110,7 +115,7 @@ def test_automatic_extension_ends_at_auto_limit_after_the_last_user_extension(
     assert r.ok
     assert ctl._arm_end_us == ctl._last_user_us + 5_000_000  # the cap, not now + 60 s
     granted = _state(c).seconds
-    assert granted is not None and 3 <= granted <= 4  # 5 s minus the time since, rounded down
+    assert granted is not None and 4 <= granted <= 5  # 5 s minus the time since, rounded up
     assert r.text.splitlines() == [
         f"Automatic extension: the strobe stays armed for {granted} s from now.",
         "The automatic extension ends at auto_limit_s after the last user extension.",
@@ -448,3 +453,17 @@ def test_cli_parser() -> None:
 def test_replay_needs_positive_speed(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         ReplayServer(EXAMPLE / "link.log", port=0, speed=0)
+
+
+def test_automatic_extension_refused_with_less_than_1_s_left(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    """Firmware 0.4.0: an automatic extension that would give less than 1 s is refused."""
+    c = make_client(sim)
+    assert c.request("set auto_limit_s 1").ok
+    assert c.request("ready 60").ok
+    _wait_until(lambda: sim.controller.seq == "ready", 3.0)
+    time.sleep(0.2)
+    r = c.request("ready auto 30")  # about 0.8 s remain to the cap
+    assert not r.ok and "less than 1 s" in r.text
+    assert c.request("stop").ok

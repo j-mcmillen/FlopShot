@@ -336,12 +336,22 @@ class SimController:
                     f"Refused: the last user extension is more than auto_limit_s ({limit_s} s) "
                     "ago.",
                 )
+            cap = self._last_user_us + limit_s * 1_000_000
+            # Firmware 0.4.0 (review F6): refused if less than 1 s remains to the cap.
+            if cap - now < 1_000_000:
+                return _Result(
+                    False,
+                    "Refused: the automatic extension ends less than 1 s from now (auto_limit_s "
+                    "after the last user extension).",
+                )
             # Section 7.4: not later than auto_limit_s after the last user extension.
-            end = min(end, self._last_user_us + limit_s * 1_000_000)
+            end = min(end, cap)
         else:
             self._last_user_us = now
         self._arm_end_us = end
-        granted = max(0, end - now) // 1_000_000  # rounded down, as the firmware
+        left = end - now
+        # Rounded up, as firmware 0.4.0 (strobe_granted_s): never less than the real arm time.
+        granted = 0 if left <= 0 else (left + 999_999) // 1_000_000
         self._send_state_ready(granted)
         lines = [
             f"{'Automatic' if auto else 'User'} extension: the strobe stays armed for "
