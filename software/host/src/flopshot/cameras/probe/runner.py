@@ -332,6 +332,7 @@ class Probe:
             device_now, _ = ctl.safe_read_all(controls)
             out["controls"] = {
                 "opencv_get": ctl.read_opencv_controls(cam.cap),
+                "opencv_get_meaningful": ctl.opencv_meaningful(backend),
                 "device": ctl.states_to_dict(device_now),
             }
             try:

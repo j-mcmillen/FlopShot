@@ -512,6 +512,20 @@ def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
         assert {m["native_kind"] for m in cam["backends"]["MSMF"]["modes"]} == {"jpeg"}
         assert all("native" not in m for m in cam["backends"]["DSHOW"]["modes"])
     assert measure.MSMF_SELECTION_NOTE in summary
+    # CAP_MSMF get() gives the default of a control: its readings are labelled.
+    for cam in results["cameras"]:
+        msmf, dshow = cam["backends"]["MSMF"], cam["backends"]["DSHOW"]
+        assert msmf["exposure_gain"]["opencv_readback_note"] == ctl.MSMF_GET_NOTE
+        first = msmf["exposure_gain"]["exposure"][0]["readback"]
+        assert first["opencv"] == -6.0 and first["opencv_meaningful"] is False  # the default
+        assert first["device"]["value"] == -10
+        assert msmf["controls"]["opencv_get_meaningful"] is False
+        assert msmf["trigger"]["focus_before"]["opencv_meaningful"] is False
+        assert "opencv_readback_note" not in dshow["exposure_gain"]
+        assert dshow["exposure_gain"]["exposure"][0]["readback"]["opencv_meaningful"] is True
+        assert dshow["controls"]["opencv_get_meaningful"] is True
+        assert dshow["trigger"]["focus_before"]["opencv_meaningful"] is True
+    assert ctl.MSMF_GET_NOTE in summary and "(default, not meaningful)" in summary
     assert "1280x800 YUY2 10 fps -> native jpeg (MJPG)" in summary
     assert "Two cameras at the same time" in summary
     pngs = sorted(out.glob("*.png"))

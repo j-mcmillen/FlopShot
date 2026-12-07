@@ -33,6 +33,12 @@ EXPOSURE_UNITS = (
     "DirectShow and Media Foundation (IAMCameraControl, CAP_PROP_EXPOSURE on Windows) give "
     "the exposure in log2 seconds: the value v is 2^v s. -13 is 122 us, -10 is 0.98 ms."
 )
+# CAP_MSMF get() of a control gives its default (readComplexProperty in cap_msmf.cpp
+# replaces the value and the flags of Get with the output of GetRange).
+MSMF_GET_NOTE = (
+    "CAP_MSMF get() of a camera control gives its default value, not the current value "
+    "or auto flag: the 'opencv' readings of MSMF are not meaningful."
+)
 DEFAULT_EXPOSURE_RANGE = (-13, -1)
 TARGET_EXPOSURES = (-10, -8, -6)
 DEFAULT_GAINS = (0, 32, 64)
@@ -235,10 +241,18 @@ def _measure_level(
     return {"level": level, "fps": stats.get("fps"), "frames": stats.get("frames")}
 
 
-def _readback(cap: VideoCaptureLike, controls: DeviceControls | None, name: str, prop: int) -> dict:
+def opencv_meaningful(backend: str) -> bool:
+    """False for CAP_MSMF: its get() of a camera control gives the default (MSMF_GET_NOTE)."""
+    return backend != "MSMF"
+
+
+def _readback(
+    cap: VideoCaptureLike, controls: DeviceControls | None, name: str, prop: int, backend: str
+) -> dict:
     out: dict[str, Any] = {"opencv": float(cap.get(prop))}
     if name == "exposure":
         out["opencv_auto_exposure"] = float(cap.get(PROP_AUTO_EXPOSURE))
+    out["opencv_meaningful"] = opencv_meaningful(backend)
     if controls is not None:
         try:
             value, flags = controls.get(name)
@@ -272,6 +286,8 @@ def exposure_gain_test(
         gain_state.minimum if gain_state else None, gain_state.maximum if gain_state else None
     )
     result: dict[str, Any] = {"units": EXPOSURE_UNITS, "exposure": [], "gain": []}
+    if not opencv_meaningful(backend):
+        result["opencv_readback_note"] = MSMF_GET_NOTE
     cap = cam.cap
     if backend == "DSHOW":
         # CAP_DSHOW: AUTO_EXPOSURE 0 sets the manual flag. set(EXPOSURE) alone sends flags 0.
@@ -286,7 +302,7 @@ def exposure_gain_test(
         }
         if -20 <= value <= 5:
             step["exposure_s_if_log2"] = 2.0**value
-        step["readback"] = _readback(cap, controls, "exposure", PROP_EXPOSURE)
+        step["readback"] = _readback(cap, controls, "exposure", PROP_EXPOSURE, backend)
         step.update(_measure_level(cam, settle_s, measure_s, size))
         result["exposure"].append(step)
     result["exposure_check"] = evaluate_levels([(s["set"], s["level"]) for s in result["exposure"]])
@@ -295,7 +311,8 @@ def exposure_gain_test(
     result["gain_at_exposure"] = middle
     for value in gains:
         ok = bool(cap.set(PROP_GAIN, float(value)))
-        step = {"set": value, "ok": ok, "readback": _readback(cap, controls, "gain", PROP_GAIN)}
+        readback = _readback(cap, controls, "gain", PROP_GAIN, backend)
+        step = {"set": value, "ok": ok, "readback": readback}
         step.update(_measure_level(cam, settle_s, measure_s, size))
         result["gain"].append(step)
     result["gain_check"] = evaluate_levels([(s["set"], s["level"]) for s in result["gain"]])
@@ -354,11 +371,13 @@ def mapping_check(
 __all__ = [
     "FLAG_AUTO",
     "FLAG_MANUAL",
+    "MSMF_GET_NOTE",
     "DeviceControls",
     "ensure_stream_mode",
     "evaluate_levels",
     "exposure_gain_test",
     "mapping_check",
+    "opencv_meaningful",
     "read_opencv_controls",
     "restore_device",
     "restore_opencv_defaults",

@@ -97,6 +97,14 @@ def _mode_line(m: dict[str, Any]) -> str:
     return text
 
 
+def _opencv_reading(readback: dict[str, Any]) -> str:
+    """The OpenCV reading of a control. CAP_MSMF gives the default: marked as such."""
+    text = _fmt(readback.get("opencv"))
+    if readback.get("opencv_meaningful") is False:
+        text += " (default, not meaningful)"
+    return text
+
+
 def _device_lines(devices: list[dict[str, Any]]) -> list[str]:
     lines = ["Devices"]
     for d in devices:
@@ -149,12 +157,14 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             )
     eg = b.get("exposure_gain")
     if eg:
+        if eg.get("opencv_readback_note"):
+            lines.append(f"    note: {eg['opencv_readback_note']}")
         lines.append(f"    Exposure: {eg.get('exposure_check', {}).get('verdict')}")
         for s in eg.get("exposure", []):
             dev = s.get("readback", {}).get("device")
             lines.append(
                 f"      set {s.get('set')} ok {s.get('ok')} -> level {_fmt(s.get('level'))}"
-                f" fps {_fmt(s.get('fps'))} opencv {_fmt(s.get('readback', {}).get('opencv'))}"
+                f" fps {_fmt(s.get('fps'))} opencv {_opencv_reading(s.get('readback', {}))}"
                 f" device {dev}"
             )
         lines.append(f"    Gain: {eg.get('gain_check', {}).get('verdict')}")
@@ -162,7 +172,7 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             dev = s.get("readback", {}).get("device")
             lines.append(
                 f"      set {s.get('set')} ok {s.get('ok')} -> level {_fmt(s.get('level'))}"
-                f" opencv {_fmt(s.get('readback', {}).get('opencv'))} device {dev}"
+                f" opencv {_opencv_reading(s.get('readback', {}))} device {dev}"
             )
     trig = b.get("trigger")
     if trig:

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from typing import Any
 
 from flopshot.cameras.opencv_capture import PROP_AUTOFOCUS, PROP_FOCUS, VideoCaptureLike
-from flopshot.cameras.probe.controls import DeviceControls
+from flopshot.cameras.probe.controls import DeviceControls, opencv_meaningful
 from flopshot.cameras.probe.measure import OpenCamera
 from flopshot.cameras.probe.reader import TimedReader
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL
@@ -61,13 +61,17 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
     }
 
 
-def _focus_state(cap: VideoCaptureLike, controls: DeviceControls | None) -> dict[str, Any]:
+def _focus_state(
+    cap: VideoCaptureLike, controls: DeviceControls | None, backend: str
+) -> dict[str, Any]:
+    """Focus through OpenCV and through the device. CAP_MSMF gives the default only."""
     state: dict[str, Any] = {}
     try:
         state["opencv_autofocus"] = float(cap.get(PROP_AUTOFOCUS))
         state["opencv_focus"] = float(cap.get(PROP_FOCUS))
     except Exception as exc:
         state["opencv_error"] = str(exc)
+    state["opencv_meaningful"] = opencv_meaningful(backend)
     if controls is not None:
         try:
             value, flags = controls.get("focus")
@@ -160,7 +164,7 @@ def trigger_check(
             focus_before = controls.get("focus")
         except Exception as exc:
             result["device_error"] = str(exc)
-    result["focus_before"] = _focus_state(cam.cap, controls)
+    result["focus_before"] = _focus_state(cam.cap, controls, backend)
     attempts: list[dict[str, Any]] = []
     result["attempts"] = attempts
     try:
@@ -171,7 +175,7 @@ def trigger_check(
             enter_trigger_opencv(cam.cap, backend, focus_before[0] if focus_before else None)
         )
         attempt["set_ms"] = round((clock() - t0) / 1e6, 1)
-        attempt["focus_after_set"] = _focus_state(cam.cap, controls)
+        attempt["focus_after_set"] = _focus_state(cam.cap, controls, backend)
         attempt["watch"] = watch(reader, watch_s, clock)
         if not attempt["watch"]["stopped"] and controls is not None and focus_before is not None:
             second: dict[str, Any] = {
@@ -182,7 +186,7 @@ def trigger_check(
             controls.set("focus", focus_before[0], FLAG_MANUAL)
             second["ok"] = True
             second["set_ms"] = round((clock() - t0) / 1e6, 1)
-            second["focus_after_set"] = _focus_state(cam.cap, controls)
+            second["focus_after_set"] = _focus_state(cam.cap, controls, backend)
             second["watch"] = watch(reader, watch_s, clock)
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
