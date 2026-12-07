@@ -151,6 +151,9 @@ def test_guid_round_trip_and_subtypes() -> None:
     assert subtype_name(mjpg) == "MJPG"
     assert subtype_name(yuy2) == "YUY2"
     assert subtype_name(rgb24) == "RGB24"
+    argb32 = GUID.from_string("00000015-0000-0010-8000-00aa00389b71")
+    rgb32 = GUID.from_string("00000016-0000-0010-8000-00aa00389b71")
+    assert (subtype_name(argb32), subtype_name(rgb32)) == ("ARGB32", "RGB32")
     assert subtype_name(GUID.from_string(text)).startswith("{")
     assert unpack_pair((1280 << 32) | 800) == (1280, 800)
 

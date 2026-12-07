@@ -32,7 +32,9 @@ IID_IMF_MEDIA_SOURCE = GUID.from_string("279a808d-aec7-40c8-9c6b-a6b492c78a66")
 
 # The video subtypes are FOURCC values in the base GUID XXXXXXXX-0000-0010-8000-00AA00389B71.
 _FORMAT_BASE_TAIL = bytes.fromhex("800000aa00389b71")
-_D3D_FORMATS = {20: "RGB24", 21: "RGB32", 22: "ARGB32", 23: "RGB565", 24: "RGB555", 50: "L8"}
+# D3DFORMAT values (d3d9types.h) of the RGB subtypes (mfapi.h): 21 is D3DFMT_A8R8G8B8
+# (MFVideoFormat_ARGB32), 22 is D3DFMT_X8R8G8B8 (MFVideoFormat_RGB32).
+_D3D_FORMATS = {20: "RGB24", 21: "ARGB32", 22: "RGB32", 23: "RGB565", 24: "RGB555", 50: "L8"}
 
 # vtable slots
 _GET_UINT64 = 8
