@@ -30,5 +30,12 @@ FlopShot timing and strobe board, rev N: notes for assembly
 7. Not fitted by JLCPCB (through-hole, fitted later by the customer): A1, J2, J3, J6, J9,
    J10, J12, J13.
 
-8. Please do not continue the order if a part is out of stock. The customer cannot fit
+8. D5 and D8 (C2286, red LED) are fitted opposite ways. D8: cathode on the upper pad, toward
+   the round pad marked SW. D5: cathode on the lower pad, away from R36. The closed end of
+   each silkscreen outline is the cathode.
+
+9. Standard PCBA is requested, because D10 to D21 are rated 245 C. Please add edge rails and
+   fiducials. Any edge may carry a rail; J1 overhangs the right edge by 0.5 mm.
+
+10. Please do not continue the order if a part is out of stock. The customer cannot fit
    surface-mount parts afterwards.

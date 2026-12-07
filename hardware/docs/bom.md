@@ -47,7 +47,7 @@ The column "Installed by" shows who installs the part.
 - **Sockets J2 and J3.** Each socket is a strip of 22 positions with a 2.54 mm pitch. No JLCPCB part number is selected for them. Strips of 22 positions are not common. You can cut strips of 40 positions.
 - **Header J6.** A pin header with 4 positions and a 2.54 mm pitch. No JLCPCB part number is selected for it.
 - **Shunts.** The shunts for J6, J9 and J10 are not in the parts list. Use standard 2.54 mm shunts.
-- **Stock.** Read the stock of each part when you make the order. On 6 December 2026, one source showed no stock for the USB-C receptacle J1 (C5143397) and for the camera connectors J4 and J5 (C265102). Do not accept an order without a part.
+- **Stock.** Read the stock of each part in the parts step of the JLCPCB order. On 6 December 2026, JLCPCB had stock of each part. The gate driver U1 (C2676982) had 22 pieces. The camera connectors J4 and J5 (C265102) had 90 to 140 pieces. Do not accept an order without a part. The stock number of LCSC is not the stock of JLCPCB.
 - **Resistor R7.** This resistor sets the voltage of the power supply to 15 V. Do not use a different value. The datasheet of the CH224A does not give the voltage without this resistor.
 - **Resistors R2 and R3.** These resistors set the continuous current of the emitters in a failure. Do not use a smaller value. [The safety document](../../docs/safety.md) gives the hazard.
 

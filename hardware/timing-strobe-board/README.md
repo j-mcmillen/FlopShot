@@ -63,7 +63,7 @@ The files are written in KiCad 7 format so that KiCad 7, 8, 9 and 10 can all ope
 - New in rev G: the gate driver's supply is clamped to 12 V (R101, 1 k, and D7). If R7 is wrong or badly soldered the PD controller may ask for more than 15 V (the datasheet gives 20 V for 120 k and 28 V for 210 k, and nothing for an open pin); the driver, which is rated to 20 V absolute, no longer sees it. Measure the 15 V rail at D2 or C1 before fitting the controller board. (TP17 is gone in rev N: it sat 1.4 mm from the ARM test pad.)
 - ARM rising while the flash command is high fires U2. Firmware must raise ARM only while the flash line is low.
 - D5 (marked ARMED) lights while ARM is high. It shows ARM only.
-- New in rev N: D8 (marked IR ON) lights while the switched bus is held low, which is when the emitters are lit. One flash is too short to see. A steady light means the emitters are lit continuously: unplug the charger and keep away from the emitters.
+- New in rev N: D8 (marked IR ON) lights while the switched bus is held low, which is when the emitters are lit. A faint blink at each shot is normal. A light that stays on means the emitters are lit continuously: unplug the charger and keep away from the emitters.
 - These limits protect the emitters, and they also bound the light a person can receive. An exposure calculation from data sheet values is in "Eye safety" below. It is a calculation, not a measurement and not a certified classification. View the emitters only through a camera.
 
 ## What was checked
@@ -107,7 +107,7 @@ The review compared the placement file with JLCPCB's own footprint for each part
 | J1 (USB-C socket) | | moved 1.43 mm | Off centre, toward the edge |
 
 - **Cause:** `jlcfab.py` corrected rotations by package name. JLCPCB has several footprints per package, drawn in different orientations and with different origins. For the bank capacitor, JLCPCB's footprint has the positive pad on the same side as KiCad's, so the usual half turn for electrolytic cans reversed it.
-- **Fix:** the corrections are now keyed on the JLCPCB part number, each worked out from JLCPCB's footprint data for that number on 6 December 2026. The script names any polarised or many-pin part that has no entry. Rev N adds no new part number.
+- **Fix:** the corrections are now keyed on the JLCPCB part number, each worked out from JLCPCB's footprint data for that number on 6 December 2026. The script names any polarised or many-pin part that has no entry. Rev N adds one part number, D2 (C115250); the follow-up review checked its footprint.
 - **Not yet done:** none of this has been seen in JLCPCB's placement preview. That is still the check that counts.
 - The parts file has one line for each JLCPCB part number: 55 lines, 169 parts.
 
@@ -121,7 +121,7 @@ The review compared the placement file with JLCPCB's own footprint for each part
 
 | Part | What it does |
 |---|---|
-| D8 (red), R39 (1 k) | **IR ON lamp.** From the bank to the switched bus, beside the clamp diode. It lights while the switched bus is held low, which is when the emitters are lit. A 47 us flash is too short to see. A steady light means a fault, or firmware that flashes without end: unplug the charger. About 3.5 mA in the fault case. |
+| D8 (red), R39 (1 k) | **IR ON lamp.** From the bank to the switched bus, beside the clamp diode. It lights while the switched bus is held low, which is when the emitters are lit. One 47 us flash gives at most a faint blink. A light that stays on means a fault, or firmware that flashes without end: unplug the charger. About 3.5 mA in the fault case. |
 | R37, R38 (10 k) | TP8 and TP9 now read the one-shot output and the hold-off through 10 k. Nothing that touches those pads or their tracks (a probe slip, a solder bridge at the socket) can hold the limiter's internal signals. A x10 probe reads them without visible error. |
 | R40 (100 ohm) | Between the converter's data output and GPIO4, in case firmware ever makes the pin an output. |
 | R41 (470 ohm) | Between the comparator outputs and GPIO18, for the same reason. The pull-up R76 is on the comparator side. |
@@ -146,14 +146,14 @@ The review compared the placement file with JLCPCB's own footprint for each part
 - Each crosses on the front (the sockets are soldered from the back), drawn by hand exactly half way between two pins.
 - The inner row's pads are now 1.5 mm wide along the row and 2.0 mm across it (were 1.7 mm round), so each crossing has 0.395 mm to the pad on either side (rev M: 0.23 to 0.31 mm).
 - The gap for each net was chosen for what a solder bridge there could do. GATE_LOGIC runs between the two unconnected pins. FLASH_CMD runs beside its own source. ARM runs beside its own source and the bank sense line. The two test point branches are behind 10 k.
-- Nothing else crosses the row between two pins, on either layer. On the back, no track or via of another net is within 1.0 mm of an inner row pad (rev M: 0.23 mm), 0.9 mm of a radar module pin, or 0.9 mm of any header pin.
-- The 5 V rail no longer runs between the rows.
+- Nothing else crosses the row between two pins, on either layer. On the back, no track or via of another net is within 1.0 mm of an inner row pad (rev M: 0.23 mm), 0.9 mm of a radar module pin, or 0.9 mm of any header pin. (Ground fill, under mask, still comes to 0.20 mm of every pin; a bridge to ground is the safe direction.)
+- The 5 V rail no longer runs across the limiter between the rows. It still enters 5.6 mm at the right end to reach C42.
 
 **Other copper**
 
 - **Camera B trigger:** no longer under the PD controller. The front under U10 carries only its own nets; the trigger track is 4.6 mm from its nearest pad (rev M: 0.22 mm from the centre pad).
 - **Decoupling:** U13 pin 4 to C97, U2 pin 8 to C31 and U5 pin 8 to C35 are now direct front tracks of 2.4, 1.8 and 1.4 mm (rev M: 16.3, 8.7 and 7.0 mm with vias). C31 and C35 moved to sit at their pins.
-- **Heat:** copper added at both pads of R2, R3 and R98.
+- **Heat:** copper added at both pads of R2 and R98 and at R3's bank pad. R3's 15 V pad has a 1.2 mm link to R2's block.
 - **Sense path:** the track from the MOSFET's source to the sense resistor is 2.2 mm wide (was 1.0 mm).
 
 **Print and solder mask**
@@ -202,11 +202,15 @@ The review compared the placement file with JLCPCB's own footprint for each part
 - Flash current without a scope: firmware reads the bank voltage just before one flash and 5 ms after it. A 15 A, 47 us flash takes about 0.32 V from the 2040 uF bank (calculated; pass window 0.2 to 0.55 V). It is an estimate: the capacitors are 20 % parts, and nobody has tried it.
 - The limiter's 47 us cap is checked with the 15 V supply unplugged: firmware holds the flash command high for 1 ms and the analyser shows the pulse at TP10 end on its own.
 
+**Follow-up review of rev N (6 December 2026)**
+
+Three independent reviewers looked at the changed parts, the new copper and the JLCPCB files: `docs/design-review-rev-N.md`. No blocker and no major finding. The placement file is right for all 169 parts. One recommendation stands open and needs the board routed once more: the gate driver's input pad (C103) is 0.60 mm from a 12 V pad (C20), where one bridge or probe slip would light the emitters continuously. Until that is changed, measure the driver supply at R101, never at C20. The other items are in sections A and B of that report.
+
 **What rev N does not know yet**
 
-- **Rev N has not been opened in KiCad 10, and no independent reviewer has looked at its new routing.** Rev M was checked both ways; rev N has new copper. Run the Design Rules Checker and the Electrical Rules Checker in KiCad 10 before ordering. Expect the same kind of library warnings as rev M.
+- **Rev N has not been opened in KiCad 10.** Run the Design Rules Checker and the Electrical Rules Checker in KiCad 10 before ordering. Expect the same kind of library warnings as rev M. Do not use "Update footprints from library": the oval pads of J2 exist only in the board file.
 - Rev N has not been seen in JLCPCB's placement preview.
-- Stock: on 6 December 2026 one source showed none of the USB-C socket (C5143397) or the camera sockets (C265102). Check at upload. Do not let an order go ahead without a part.
+- Stock: JLCPCB had every line on 6 December 2026. The thin ones were the gate driver U1 (C2676982, 22 pieces), the camera sockets (C265102, 90 to 140) and the emitters (1,030). An earlier "none" for the USB-C and camera sockets was LCSC's warehouse, not JLCPCB's. Check at upload. Do not let an order go ahead without a part.
 - Economic assembly reflows at 255 C; the emitters are rated for 245 C. The review recommends Standard assembly (240 C).
 - The tracks were placed by script, as before. The router needed help in the limiter block: the crossings, three supply links and the hold-off timing node are drawn by hand in `pcbgen.py`.
 - Everything in "What rev M does not know yet" below still applies.
@@ -580,8 +584,8 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 - **Stock:** read the stock for every line when you upload. Pre-order anything missing and wait. Do not accept an order with a part left out: nobody can fit it afterwards.
 - `fit-by-hand.csv`: the seven through-hole connectors and the radar module, 8 parts. The pin headers have JLCPCB numbers if you prefer to add them to the order. The two 1x22 socket strips (J2, J3) and the 1x4 header J6 have no number chosen.
 - **Check every polarised part and every IC in JLCPCB's placement preview before paying.** The rotations and positions in the placement file come from JLCPCB's own footprint data for each part number (see "What changed from rev M (rev N)"). None of it has been seen in JLCPCB's preview. Look first at C3 and C4 (both "+" marks face the middle of the board), the twelve emitters (pin 3 at the top, "+" toward the bottom edge), J4 and J5 (openings outward), U1, U3 and RV1.
-- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev M is 99 x 99 mm (rev L: 100 x 103 mm), so it is inside that size. I did not get a live quote.
-- `assembly-notes.txt`: eight points for the order remark: the emitters, the bank capacitors, the camera sockets, the PD controller's centre pad, the twenty-two parts between the socket strip holes, and stock.
+- JLCPCB's low prototype prices are for boards up to 100 x 100 mm. Rev N is 99 x 99 mm (rev L: 100 x 103 mm), so it is inside that size for Economic assembly. Standard assembly needs 5 mm edge rails, which make the panel 99 x 109 mm and take it out of that size. I did not get a live quote.
+- `assembly-notes.txt`: ten points for the order remark: the emitters, the bank capacitors, the camera sockets, the PD controller's centre pad, the twenty-two parts between the socket strip holes, the two red lamps, the request for Standard assembly, and stock.
 - Emitters: JNJ-3838JID0113B90/42mil, C19185848. JLCPCB showed 1,030 in stock at $1.33 each on 5 December 2026; each board needs 12. String resistors: C42415570, 8,193 in stock on the same day. Both are ordinary extended parts.
 
 ### Description
@@ -652,7 +656,8 @@ Rev B put every part on the front. Rev C replaced the 12 V jack with a USB-C PD 
 Added on 4 December 2026, after rev F was first issued. Each fitted part with a chosen JLCPCB number carries it in a hidden `LCSC` field in the schematic and in the LCSC column of `docs/bom.csv`.
 
 - **Feeder loading fee:** JLCPCB charges about $3 for each part type that is not on its "Basic & Promotional Extended" list when the order is Economic assembly. Every number in the BOM except the three named below was found on that list on 4 December 2026. The promotional half of the list changes, so the BOM upload at order time is the final word.
-- **On the list:** all the 0603, 0805 and 1206 resistors and capacitors except the 10 nF C0G, both SS34 diodes, the SMAJ16A (C41376405), the BZT52C11 (C19077409), both indicator LEDs, the LM393 (onsemi LM393DR2G, C7955), the LMV321IDBVR (C7972) and the 78M05 (C58069).
+- **On the list:** all the 0603, 0805 and 1206 resistors and capacitors except the 10 nF C0G, both SS34 diodes, the BZT52C11 (C19077409), both indicator LEDs, the LM393 (onsemi LM393DR2G, C7955), the LMV321IDBVR (C7972) and the 78M05 (C58069).
+- **Rev N correction:** JLCPCB's own data on 6 December 2026 lists 25 of the 55 part numbers as Extended and 30 as Basic. The parts step of the order shows the real fee. The two lines above and below this one are the earlier reading.
 - **Numbered but ordinary extended parts:** the ZTS6117 microphone (C481300), the CH224A (C42459160; the CH224K it replaces showed no stock) and the USB4110-GF-A receptacle (C5143397, listed as hard to assemble).
 - **Three changes made to get there:**
   - D3 is yellow (NCD0603Y2, C89811). No green 0603 LED is on the list. Yellow keeps the turn-on point where it was.
@@ -695,7 +700,7 @@ The controller board came with its pin headers fitted.
 4. **PD controller footprint.** Pin pitch (1.0 mm), body (3.9 x 5.0 mm, drawn 4.9), lead span (6.0 mm) and lead width (0.43 mm) match WCH's ESSOP-10 drawing. WCH's CH224 datasheet draws the centre pad without dimensions. A second WCH document gives them: its package dimension sheet for the CH series ("常用封装尺寸", version 3B, read on 6 December 2026 from a distributor's copy) states "eSSOP10 Exposed Pad: 2.1*3.3". The land is 2.1 x 3.3 mm, 2.1 mm across the body and 3.3 mm along it, which is the only way round that fits a 3.9 mm body. Only the text of that sheet was read, not its drawing, and the sheet does not name the CH224A. The land sits 0.8 mm clear of the pin lands. The pad is the chip's only ground, so look at that joint on the first board.
 5. **PD behaviour on the bench.** Not tested: what the controller does with a charger that has no 15 V level, and operation with D+ and D- left open (the board is PD only). Plug the first board into the charger you will use and check that D3 lights and TP1 reads about 14.5 V.
 6. **Microphone on the bench.** Not tested: which gain step suits your room, and how the trigger behaves with real impacts. Start with no shunt. The feedback capacitor C77 is a class 2 ceramic (X5R); if the trigger proves sensitive to knocks on the board at the 100 step, that capacitor is the first suspect. The header for an external microphone is still there as a fallback.
-7. **Parts at the assembler.** All 169 fitted parts have a JLCPCB number in `fab/rev-N/jlcpcb-bom.csv`, and the review of rev M confirmed that each number is the part intended. Stock is the open point: on 6 December 2026 one source showed none of the USB-C socket (C5143397) or the camera sockets (C265102). The two 1x22 socket strips and the 1x4 header J6 have no number; 1x22 is an uncommon length, so plan to cut 1x40 strips.
+7. **Parts at the assembler.** All 169 fitted parts have a JLCPCB number in `fab/rev-N/jlcpcb-bom.csv`. The reviews of rev M and rev N confirmed that each number is the part intended and that each lands the right way round. JLCPCB had every line in stock on 6 December 2026; the gate driver U1 was down to 22 pieces. The two 1x22 socket strips and the 1x4 header J6 have no number; 1x22 is an uncommon length, so plan to cut 1x40 strips.
 8. **Radar module position.** Checked on 6 December 2026 against RFbeam's datasheet, revision 2.3. The footprint agrees with every dimension it gives: body 25 x 25 mm, five pins at 2.54 mm, pin 1 7.42 mm from the corner, pins 0.64 mm square. The pin order agrees (1 IF Q, 2 VCC, 3 IF I, 4 GND, 5 VCO), and so does the way round: seen from the antenna side with the pin row at the top, pin 1 is on the left. The pins leave the back of the module, so it sits on its back cover and the pins reach about 5.5 mm past the cover. The datasheet does not give the pin row's distance in from the module's edge. The drawing scales to about 1.4 mm; the footprint uses 1.27 mm. That only moves the printed outline and the ground patch by about 0.1 mm, not the pins. On rev M the module body is 1.25 mm from the left edge and 1.9 mm from the top edge.
 9. **Radar on the bench.** Nothing in the radar section has been built or simulated. To check first: 5.0 V on the module's supply pin with R98 running warm but not hot, a clean 2.5 V at the amplifier outputs, and a tone on both channels when a hand moves in front of the module. The firmware to run the converter (master clock on GPIO7, I2S receive) is not written.
 10. **Radar parts at the assembler.** The 78M05 (L78M05ABDT-TR, C58069) is a Basic part. The PCM1808PWR and the MCP6022 are not on the fee-free list, and their stock was not looked up. The MCP6002 (C7377) is fee-free and fits U12's footprint, but has about 2.5 times the noise and limits the amplifier to about 10 kHz, so it is not used.

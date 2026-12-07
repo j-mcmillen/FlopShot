@@ -198,7 +198,7 @@ The voltage at GPIO10 is 0.130 times the voltage of the bank.
 - The resistors R2 and R3 (68 ohm each) keep the continuous current to approximately 0.3 A if the switch stays on. This current is not safe for the eyes at a distance of less than 77 mm.
 - The supply of the gate driver stays at 12 V if the power supply gives 20 V.
 - D5 ("ARMED") comes on when ARM is high.
-- D8 ("IR ON") comes on while the switch node is low. A continuous light shows that the emitters are on continuously. One flash is too short to see.
+- D8 ("IR ON") comes on while the switch node is low. A continuous light shows that the emitters are on continuously. One flash gives a very short light that you can possibly see. This is normal.
 - The test points TP8 and TP9 connect to the flash limiter through 10 kilohm. A probe at these test points cannot change the flash limiter.
 
 ## 5. Safety limits

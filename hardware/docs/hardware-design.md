@@ -201,7 +201,8 @@ A second radar unit can use this signal.
 R103 and R104 divide the bank voltage for GPIO10.
 D8 (red, "IR ON") and R39 (1 kilohm) connect between the bank and the switch node, adjacent to D4.
 D8 comes on while the switch node is low. This is the condition in which the emitters are on.
-One flash is too short to see. If D8 gives a continuous light, the emitters are on continuously: disconnect the USB-C power supply and keep away from the emitters.
+One flash gives a very short red light that you can possibly see. This is normal. If D8 gives a continuous light, the emitters are on continuously: disconnect the USB-C power supply and keep away from the emitters.
+Flashes at a rate of more than approximately 50 in one second also look continuous.
 D8 also comes on during the polarity check of the emitters (section 9.2).
 
 ## 5. Headers and links
@@ -264,6 +265,10 @@ A logic analyser with 8 channels and a sample rate of 24 MHz is sufficient. One 
 - TP8 and TP9 connect through 10 kilohm. A logic analyser and a multimeter read the correct level through this resistance.
 - Connect the ground of the logic analyser to a ground post (TP23 to TP26).
 - Without an oscilloscope, you cannot measure the flash current at TP4. Section 10.4 gives an estimate from the bank voltage.
+- If you use TP4, put tape on C22 and R24 first. These parts are 1.2 mm to 1.7 mm from TP4. A probe that touches TP4 and one of them connects the switch node to ground through 10 ohm, and the emitters come on.
+- To measure the 12 V supply of the gate driver, use the left pad of R101. Do not use C20.
+
+**WARNING: THE LEFT PAD OF C20 (12 V) IS 0.6 MM FROM THE LEFT PAD OF C103 (INPUT OF THE GATE DRIVER). A PROBE OR SOLDER THAT CONNECTS THESE TWO PADS KEEPS THE EMITTERS ON CONTINUOUSLY. THE FLASH LIMITER AND THE SAFE SHUNT CANNOT STOP THIS. DO NOT PUT A PROBE ON C20 OR C103 WHEN THE BOARD HAS POWER.**
 
 ## 7. Board layout
 
@@ -307,7 +312,7 @@ The folders of older revisions contain files for reference only. Do not use them
 | `jlcpcb-bom.csv` | Parts that the assembler installs (surface-mount parts, front side): 55 part numbers, 169 parts |
 | `jlcpcb-cpl.csv` | Position and rotation of each part |
 | `fit-by-hand.csv` | Parts that you install by hand |
-| `assembly-notes.txt` | Text for the order remarks |
+| `assembly-notes.txt` | Text for the order remarks (10 points) |
 
 Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
@@ -315,13 +320,24 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 Select the Standard assembly service.
 The Economic service uses a reflow temperature of 255 °C. The datasheet of the emitter permits 245 °C for 10 seconds.
-The Standard service uses 240 °C. It needs rails on the board edges and fiducial marks. The assembler can add them.
+The Standard service uses 240 °C. It needs rails on the board edges and fiducial marks. The assembler can add them. Point 9 of `assembly-notes.txt` asks for this.
+Rails of 5 mm increase the panel to 99 mm x 109 mm. This is larger than the size for the lowest price of the assembler.
 
 ### 8.2 Stock
 
 Read the stock quantity of each part when you upload the parts list.
-On 6 December 2026, one source showed no stock for the USB-C receptacle J1 (C5143397) and for the camera connectors J4 and J5 (C265102).
+On 6 December 2026, JLCPCB had stock of each part. These parts had the smallest stock:
+
+| Part | JLCPCB part | Stock on 6 December 2026 |
+| --- | --- | --- |
+| U1 (gate driver) | C2676982 | 22 |
+| J4, J5 (camera connectors) | C265102 | 90 to 140 |
+| D10 to D21 (emitters) | C19185848 | 1030 |
+| J1 (USB-C receptacle) | C5143397 | 2680 |
+
+The stock of U1 is small. Read this line first. Make the order soon.
 If a part has no stock, order the part first and wait.
+The stock number that LCSC or EasyEDA shows is not the stock of the assembler. Use the parts step of the JLCPCB order.
 
 **CAUTION: DO NOT ACCEPT AN ORDER WITHOUT A PART. NO PERSON CAN INSTALL A SURFACE-MOUNT PART ON THIS BOARD AFTER THE ASSEMBLY.**
 
@@ -358,7 +374,10 @@ No person did these checks on a real board.
 
 1. Measure the resistance of R7. It must be approximately 56 kilohm.
 2. Measure the resistance between TP1 (VBANK) and TP3 (SW). Then change the positions of the two probes and measure again. A value of approximately 3 ohm in the two directions shows that the two emitters of one string are in the incorrect direction.
-3. Measure the resistance between TP1 (VBANK) and TP6 (ground). The value changes while the bank charges from the meter. A stable value of less than 100 ohm shows a fault.
+3. A value of some kilohms between TP1 and TP3 is normal. The lamp D8 with R39 is between these points.
+4. Measure the resistance between TP1 (VBANK) and TP6 (ground). The value changes while the bank charges from the meter. A stable value of less than 100 ohm shows a fault.
+5. Measure the resistance between the left pad of C87 and ground. It must be less than 1 ohm. This shows that R42 is installed.
+6. Measure the resistance between the left pad of R34 and ground. It must be approximately 10 kilohm. R34 is on the right of U1. A value of less than 1 kilohm, or a connection to the 12 V supply, is a fault that can keep the emitters on: do not apply power.
 
 ### 9.2 Polarity check of the emitters
 
@@ -378,7 +397,14 @@ An emitter in the incorrect direction is a short circuit across its footprint. I
 | The power supply shows approximately 2.6 V. One emitter gives a bright light and eleven are dark. | One emitter is in the incorrect direction. The bright emitter is in the same string. |
 | The two emitters of one string are dark and the others give a dim light. | The dark string possibly has a bad solder joint. Do step 6. |
 
-5. The lamp IR ON (D8) must give a red light during this check. If it is dark, the power supply is not on the correct pads.
+5. Look at the lamp IR ON (D8) and at the voltage of the power supply:
+
+   | Power supply | Lamp D8 | Cause |
+   | --- | --- | --- |
+   | 5.0 V | Red light | Normal |
+   | Approximately 2.6 V | Dim red light | One emitter is in the incorrect direction |
+   | Approximately 0 V | Dark | A string has a short circuit, or the two probes are in the incorrect positions |
+   | 5.0 V | Dark | D8 or R39 has a fault, or D8 is in the incorrect direction. Do not use this lamp as a safety aid. |
 6. Measure the voltage across each of the resistors R10 to R15. Each resistor must show a voltage of some millivolts. A resistor that shows 0 mV is in a string with no current. Use this step also if you have no camera.
 7. Disconnect the laboratory power supply.
 8. If the result is not correct, do not connect the USB-C power supply.
@@ -441,12 +467,13 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 
 ### 10.2 First connection of the USB-C power supply
 
-1. If you have a USB-C meter, connect it between the USB-C power supply and J1.
-2. Connect the USB-C power supply to J1.
-3. Read the meter or measure the +15V supply at the lower pad of D2. The voltage must be between 13.5 V and 15.5 V.
-4. If the voltage is more than 16 V, disconnect the power supply immediately. Then examine R7.
-5. Measure the voltage at TP1. The voltage must be between 13.5 V and 15.5 V. A value of approximately 6 V shows that the emitters are on: disconnect the power supply immediately.
-6. Disconnect the power supply. Wait 30 seconds. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
+1. Do not put a probe on the row of test points below the controller board during this procedure. The flash limiter has no supply at this time, and the bare pad of R5 below TP9 has the voltage of the power input.
+2. If you have a USB-C meter, connect it between the USB-C power supply and J1.
+3. Connect the USB-C power supply to J1.
+4. Read the meter or measure the +15V supply at the lower pad of D2. The voltage must be between 13.5 V and 15.5 V.
+5. If the voltage is more than 16 V, disconnect the power supply immediately. Then examine R7.
+6. Measure the voltage at TP1. The voltage must be between 13.5 V and 15.5 V. A value of approximately 6 V shows that the emitters are on: disconnect the power supply immediately.
+7. Disconnect the power supply. Wait 30 seconds. Measure the voltage at TP1. Continue only when the voltage is less than 1 V.
 
 ### 10.3 Controller board and flash limiter
 
