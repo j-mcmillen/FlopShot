@@ -513,6 +513,78 @@ def test_probe_restores_controls_after_a_failure(
     assert (tmp_path / "out" / SUMMARY_FILE).is_file()
 
 
+def test_probe_interrupted_sets_the_cameras_back_and_keeps_the_results(
+    fast: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import signal
+
+    a, b = FakeDevice("a"), FakeDevice("b")
+    world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
+    start = {"a": a.state(), "b": b.state()}
+
+    def interrupted_test(cam: OpenCamera, *args: object, **kwargs: object) -> dict:
+        cam.cap.set(cv2.CAP_PROP_EXPOSURE, -12)
+        cam.cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)  # trigger mode
+        b.set("focus", 1, FLAG_MANUAL)  # the other camera too
+        raise KeyboardInterrupt  # Ctrl+C
+
+    monkeypatch.setattr(ctl, "exposure_gain_test", interrupted_test)
+    seen: dict[str, object] = {}
+    real_final_restore = runner.Probe.final_restore
+
+    def final_restore(self: runner.Probe, devices: list[CameraDevice]) -> dict:
+        seen["sigint"] = signal.getsignal(signal.SIGINT)
+        seen["saved"] = json.loads((tmp_path / "out" / RESULTS_FILE).read_text(encoding="utf-8"))
+        return real_final_restore(self, devices)
+
+    monkeypatch.setattr(runner.Probe, "final_restore", final_restore)
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b})
+    config.backends = ["DSHOW"]
+    handler = signal.getsignal(signal.SIGINT)
+    with pytest.raises(KeyboardInterrupt):
+        runner.run_probe(config)
+
+    # results.json was written before the final restore, and Ctrl+C was ignored during it.
+    assert seen["sigint"] == signal.SIG_IGN
+    assert signal.getsignal(signal.SIGINT) is handler
+    saved_first = seen["saved"]
+    assert isinstance(saved_first, dict) and saved_first["status"] == "interrupted"
+    assert "final_restore" not in saved_first
+    # Both cameras are back in stream mode (focus auto); camera0 has its first settings.
+    assert a.state() == start["a"]
+    assert not a.trigger_mode and not b.trigger_mode
+    out = tmp_path / "out"
+    saved = json.loads((out / RESULTS_FILE).read_text(encoding="utf-8"))
+    assert saved["status"] == "interrupted"
+    assert saved["final_restore"]["camera0"]["focus_auto"] is True
+    assert saved["final_restore"]["camera1"]["focus_auto"] is True
+    assert "Result: interrupted" in (out / SUMMARY_FILE).read_text(encoding="utf-8")
+
+
+def test_final_restore_goes_on_after_a_second_ctrl_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = FakeDevice("a"), FakeDevice("b")
+    world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b})
+    probe = runner.Probe(config)
+    for device in config.devices:
+        probe.controls[device.label] = config.controls_for(device)
+    probe.before = {"camera0": FakeControls(a).read_all(), "camera1": FakeControls(b).read_all()}
+    b.set("focus", 1, FLAG_MANUAL)
+    real_restore = runner.Probe.restore_camera
+
+    def restore(self: runner.Probe, device: CameraDevice, *args: object) -> list:
+        if device.label == "camera0":
+            raise KeyboardInterrupt
+        return real_restore(self, device, *args)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(runner.Probe, "restore_camera", restore)
+    out = probe.final_restore(config.devices)
+    assert out["camera0"] == {"error": "KeyboardInterrupt: "}
+    assert out["camera1"]["focus_auto"] is True and not b.trigger_mode
+
+
 def test_opencv_only_restore_uses_dshow_first_then_the_next_backend(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

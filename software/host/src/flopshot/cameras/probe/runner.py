@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import platform
+import signal
 import time
 import traceback
 from collections.abc import Callable
@@ -85,6 +86,27 @@ def environment_info() -> dict[str, Any]:
 
 def _error_text(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
+
+
+def ignore_sigint() -> Any:
+    """Ignore Ctrl+C. Returns the previous handler for restore_sigint, or None.
+
+    The final restore must not stop half way: a second Ctrl+C there could leave a camera
+    in trigger mode. signal.signal works on Windows for SIGINT, in the main thread only.
+    """
+    try:
+        previous = signal.getsignal(signal.SIGINT)
+        if previous is None:  # a handler that Python did not install: leave it
+            return None
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except ValueError:  # not the main thread
+        return None
+    return previous
+
+
+def restore_sigint(previous: Any) -> None:
+    if previous is not None:
+        signal.signal(signal.SIGINT, previous)
 
 
 def _prepare_for(backend: str, controls: ctl.DeviceControls | None) -> Callable[[OpenCamera], dict]:
@@ -357,7 +379,7 @@ class Probe:
                     "actions": actions,
                     "focus_auto": None if focus is None else focus.auto,
                 }
-            except Exception as exc:
+            except BaseException as exc:  # also KeyboardInterrupt: go on with the next camera
                 out[device.label] = {"error": _error_text(exc)}
         return out
 
@@ -434,10 +456,31 @@ def run_probe(config: ProbeConfig) -> dict[str, Any]:
         results["errors"].append(_error_text(exc))
         results["traceback"] = traceback.format_exc()
     finally:
-        results["final_restore"] = probe.final_restore(config.devices)
-        results["finished_utc"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
-        results["duration_s"] = round(time.perf_counter() - start, 1)
-        results["files"] = probe.samples
-        write_json(config.out_dir / RESULTS_FILE, results)
-        write_text(config.out_dir / SUMMARY_FILE, summary_text(results))
+        # Ctrl+C is ignored until the cameras are set back and the files are written.
+        previous = ignore_sigint()
+        try:
+            # First save the results: the final restore can take time.
+            _finish(results, probe, start)
+            _save_json(config, results, probe.log)
+            probe.log("Set the cameras back to their first settings. Wait until the probe stops.")
+            results["final_restore"] = probe.final_restore(config.devices)
+            _finish(results, probe, start)
+            write_json(config.out_dir / RESULTS_FILE, results)
+            write_text(config.out_dir / SUMMARY_FILE, summary_text(results))
+        finally:
+            restore_sigint(previous)
     return results
+
+
+def _finish(results: dict[str, Any], probe: Probe, start: float) -> None:
+    results["finished_utc"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    results["duration_s"] = round(time.perf_counter() - start, 1)
+    results["files"] = probe.samples
+
+
+def _save_json(config: ProbeConfig, results: dict[str, Any], log: Callable[[str], None]) -> None:
+    """Write results.json. A failure here must not stop the restore of the cameras."""
+    try:
+        write_json(config.out_dir / RESULTS_FILE, results)
+    except Exception as exc:
+        log(f"could not write {RESULTS_FILE}: {_error_text(exc)}")

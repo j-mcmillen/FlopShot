@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         results = runner.run_probe(config)
     except KeyboardInterrupt:
-        print(f"\nStopped. The partial results are in {out_dir}")
+        print(f"\nStopped. The partial results and the final restore are in {out_dir}")
         return 130
     print(f"\nDone ({results['status']}, {results['duration_s']} s). Send this folder back:")
     print(f"  {out_dir}")

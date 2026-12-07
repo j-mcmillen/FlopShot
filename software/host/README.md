@@ -40,6 +40,8 @@ The camera probe measures what the cameras can do with OpenCV on the capture com
 
 The probe takes approximately 10 to 15 minutes for two cameras. It shows each step in the terminal. Do not use the cameras during this time.
 
+To stop the probe before the end, push Ctrl+C one time, then wait until the probe sets the cameras back. The probe ignores Ctrl+C during this step.
+
 | Option | Function |
 | --- | --- |
 | `--list` | Show the cameras and stop |
