@@ -27,7 +27,7 @@ The reviewers took these values from datasheets. Examine them again before you u
 ## 3. Controller pins
 
 The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
-The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 MB of PSRAM.
+The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 MB of PSRAM. The bring-up firmware confirmed these two values on the owner's controller board on 6 December 2026.
 
 | Pin | Signal | Direction | Function |
 | --- | --- | --- | --- |
@@ -154,6 +154,7 @@ These rules come from the design review of revision M:
 ## 7. Items that are open
 
 - The controller board has two versions with the same pin sequence. Read the label adjacent to each USB socket.
+- The owner's controller board has no labels at the USB sockets. On that board, with the two sockets toward you, the left socket is the USB port of the ESP32-S3 (Windows shows "USB JTAG/serial debug unit"). The right socket is the UART port. The owner found this on 6 December 2026.
   - Version with a CH343P bridge: the USB port of the ESP32-S3 is the socket on the side of GPIO14. This is the lower of the two sockets on the right edge of the board. The other socket is the UART port.
   - Version with a CP2102 bridge: the two sockets are in the opposite positions.
 - The pin sequence in section 3 agrees with the pin sheet of the seller. Before you order the board, read the labels on one controller board again.
