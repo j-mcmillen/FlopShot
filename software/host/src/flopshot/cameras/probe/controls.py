@@ -94,7 +94,8 @@ def restore_device(
     """Set each control back to its recorded value and flags if it changed.
 
     Focus is an exception: it always ends in auto (stream mode), also if it was in manual
-    (trigger mode) before. Thus the probe never leaves a camera in trigger mode.
+    (trigger mode) before, and also if its first reading failed. Thus the probe never
+    leaves a camera in trigger mode.
     """
     actions: list[dict[str, Any]] = []
     try:
@@ -102,24 +103,57 @@ def restore_device(
     except Exception as exc:
         now = {}
         actions.append({"control": "*", "error": f"read failed: {exc}"})
+    focus_done = False
     order = sorted(before, key=lambda n: (n == "focus", n))  # focus last
     for name in order:
         b = before[name]
         if name in READ_ONLY or b.value is None or b.flags is None:
             continue
         flags = target_flags(name, b)
+        focus_done = focus_done or name == "focus"
         n = now.get(name)
         if n is not None and n.value == b.value and n.flags == flags:
             continue
-        action: dict[str, Any] = {"control": name, "value": b.value, "flags": flags}
-        try:
-            controls.set(name, b.value, flags)
-            action["ok"] = True
-        except Exception as exc:
-            action["ok"] = False
-            action["error"] = f"{type(exc).__name__}: {exc}"
-        actions.append(action)
+        actions.append(_set_action(controls, name, b.value, flags))
+    if not focus_done:
+        action = _focus_to_auto(controls, before.get("focus"), now.get("focus"))
+        if action is not None:
+            actions.append(action)
     return actions
+
+
+def _set_action(controls: DeviceControls, name: str, value: int, flags: int) -> dict[str, Any]:
+    action: dict[str, Any] = {"control": name, "value": value, "flags": flags}
+    try:
+        controls.set(name, value, flags)
+        action["ok"] = True
+    except Exception as exc:
+        action["ok"] = False
+        action["error"] = f"{type(exc).__name__}: {exc}"
+    return action
+
+
+def _focus_to_auto(
+    controls: DeviceControls, before: ControlState | None, now: ControlState | None
+) -> dict[str, Any] | None:
+    """Focus to auto when its first reading failed. None if it is in auto now."""
+    if now is not None and now.flags is not None and now.flags & FLAG_AUTO:
+        return None
+    states = [s for s in (before, now) if s is not None]
+    # The recorded value, else the value now, else the default of the control.
+    candidates = [s.value for s in states] + [s.default for s in states]
+    value = next((v for v in candidates if v is not None), None)
+    if value is None:
+        try:
+            value = controls.get("focus")[0]
+        except Exception as exc:
+            return {
+                "control": "focus",
+                "flags": FLAG_AUTO,
+                "ok": False,
+                "error": f"no value: {exc}",
+            }
+    return _set_action(controls, "focus", value, FLAG_AUTO)
 
 
 def ensure_stream_mode(controls: DeviceControls) -> dict[str, Any] | None:

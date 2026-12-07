@@ -313,6 +313,36 @@ def test_restore_device_sets_changed_controls_back_and_focus_to_auto() -> None:
     assert ctl.restore_device(controls, before) == []
 
 
+def test_restore_device_sets_focus_to_auto_if_its_first_reading_failed() -> None:
+    from flopshot.cameras.windows.dshow import ControlState
+
+    device = FakeDevice("a")
+    controls = FakeControls(device)
+    before = controls.read_all()
+    before["focus"] = ControlState("focus", "fake", default=1, error="Get failed")
+    device.controls["focus"][1] = FLAG_MANUAL  # trigger mode
+    actions = ctl.restore_device(controls, before)
+    assert actions == [{"control": "focus", "value": 1, "flags": FLAG_AUTO, "ok": True}]
+    assert not device.trigger_mode
+    assert ctl.restore_device(controls, before) == []  # focus is in auto now
+
+    # Also if the reading now fails: the default of the recorded state gives the value.
+    class NoReadAll(FakeControls):
+        def read_all(self) -> dict:
+            raise OSError("read failed")
+
+    device.controls["focus"][1] = FLAG_MANUAL
+    actions = ctl.restore_device(NoReadAll(device), before)
+    assert actions[-1]["control"] == "focus" and actions[-1]["ok"] is True
+    assert not device.trigger_mode
+    # No recorded focus at all: the value comes from Get.
+    device.controls["focus"][1] = FLAG_MANUAL
+    del before["focus"]
+    actions = ctl.restore_device(NoReadAll(device), before)
+    assert actions[-1] == {"control": "focus", "value": 1, "flags": FLAG_AUTO, "ok": True}
+    assert not device.trigger_mode
+
+
 def test_ensure_stream_mode() -> None:
     device = FakeDevice("a")
     controls = FakeControls(device)
