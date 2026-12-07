@@ -3,6 +3,8 @@
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 
 static void output_low(gpio_num_t pin)
 {
@@ -56,32 +58,57 @@ void board_print_pins(void)
     printf("An input with no connection can show 0 or 1.\n");
 }
 
-esp_err_t board_read_vbank_pin_mv(int *millivolts)
+/*
+ * Bank voltage measurement. The ADC unit and the calibration are made one time and are not deleted.
+ * The RC filter at GPIO10 has a time constant of 1.3 ms. The mean of many readings over about 1 ms
+ * removes the ADC noise. It does not remove the filter delay.
+ */
+static adc_oneshot_unit_handle_t s_adc;
+static adc_cali_handle_t s_cali;
+static SemaphoreHandle_t s_adc_lock;
+static StaticSemaphore_t s_adc_lock_buf;
+
+esp_err_t board_adc_init(void)
 {
-    adc_oneshot_unit_handle_t unit;
+    if (s_adc_lock != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_adc_lock = xSemaphoreCreateMutexStatic(&s_adc_lock_buf);
     adc_oneshot_unit_init_cfg_t unit_cfg = { .unit_id = ADC_UNIT_1 };
+    adc_oneshot_unit_handle_t unit = NULL;
     esp_err_t err = adc_oneshot_new_unit(&unit_cfg, &unit);
     if (err != ESP_OK) return err;
     adc_oneshot_chan_cfg_t chan_cfg = { .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
-    err = adc_oneshot_config_channel(unit, ADC_CHANNEL_9, &chan_cfg);
+    err = adc_oneshot_config_channel(unit, VBANK_ADC_CHANNEL, &chan_cfg);
     adc_cali_handle_t cali = NULL;
     if (err == ESP_OK) {
-        adc_cali_curve_fitting_config_t cali_cfg = { .unit_id = ADC_UNIT_1, .chan = ADC_CHANNEL_9,
+        adc_cali_curve_fitting_config_t cali_cfg = { .unit_id = ADC_UNIT_1, .chan = VBANK_ADC_CHANNEL,
                                                      .atten = ADC_ATTEN_DB_12, .bitwidth = ADC_BITWIDTH_DEFAULT };
         err = adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali);
     }
-    if (err == ESP_OK) {
-        long sum = 0;
-        const int samples = 64;
-        for (int i = 0; i < samples && err == ESP_OK; i++) {
-            int raw, mv;
-            err = adc_oneshot_read(unit, ADC_CHANNEL_9, &raw);
-            if (err == ESP_OK) err = adc_cali_raw_to_voltage(cali, raw, &mv);
-            sum += mv;
-        }
-        if (err == ESP_OK) *millivolts = (int)(sum / samples);
+    if (err != ESP_OK) {
+        adc_oneshot_del_unit(unit);   /* only at start-up: no measurement without calibration */
+        return err;
     }
-    if (cali) adc_cali_delete_scheme_curve_fitting(cali);
-    adc_oneshot_del_unit(unit);
+    s_cali = cali;
+    s_adc = unit;
+    return ESP_OK;
+}
+
+esp_err_t board_vbank_pin_mv_mean(int samples, int *millivolts)
+{
+    if (s_adc == NULL || s_adc_lock == NULL) return ESP_ERR_INVALID_STATE;
+    if (samples < 1 || samples > 256 || millivolts == NULL) return ESP_ERR_INVALID_ARG;
+    esp_err_t err = ESP_OK;
+    int64_t sum = 0;
+    xSemaphoreTake(s_adc_lock, portMAX_DELAY);
+    for (int i = 0; i < samples && err == ESP_OK; i++) {
+        int raw = 0, mv = 0;
+        err = adc_oneshot_read(s_adc, VBANK_ADC_CHANNEL, &raw);
+        if (err == ESP_OK) err = adc_cali_raw_to_voltage(s_cali, raw, &mv);
+        sum += mv;
+    }
+    xSemaphoreGive(s_adc_lock);
+    if (err == ESP_OK) *millivolts = (int)(sum / samples);
     return err;
 }

@@ -1,0 +1,143 @@
+/*
+ * FlopShot strobe: pure logic. No hardware access in this file.
+ */
+#include "strobe_logic.h"
+
+const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t period_us)
+{
+    /* R4: only the flashes that one shot needs. */
+    if (count < 1 || count > STROBE_COUNT_MAX) {
+        return "The count must be from 1 to 16.";
+    }
+    /* R2: firmware width range. */
+    if (width_us < STROBE_WIDTH_MIN_US || width_us > STROBE_WIDTH_MAX_US) {
+        return "The width must be from 1 us to 40 us.";
+    }
+    /* R3: at least 400 us from the end of one flash to the start of the next. Reject, do not clamp. */
+    if (period_us < width_us + STROBE_GAP_MIN_US) {
+        return "The period must be at least the width plus 400 us.";
+    }
+    if (period_us > STROBE_PERIOD_MAX_US) {
+        return "The period must be 100000 us or less.";
+    }
+    /* No RMT refill and a short disarm wait: the whole sequence is 500 ms or less. */
+    if ((uint64_t)(count - 1) * period_us + width_us > STROBE_SEQUENCE_MAX_US) {
+        return "The sequence is longer than 500 ms: (count - 1) x period + width must be 500000 us or less.";
+    }
+    return NULL;
+}
+
+const char *strobe_check_arm_time(uint32_t seconds)
+{
+    /* R5: every arm has a time limit, maximum 600 s. */
+    if (seconds < STROBE_ARM_MIN_S || seconds > STROBE_ARM_MAX_S) {
+        return "The arm time must be from 1 s to 600 s.";
+    }
+    return NULL;
+}
+
+const char *strobe_check_arm(strobe_mode_t mode, int bank_mv)
+{
+    /* R6, R7: above 15.8 V arming is refused in every mode. */
+    if (bank_mv > STROBE_BANK_MAX_MV) {
+        return "The bank voltage is above 15.8 V, so arming is not permitted in any mode.";
+    }
+    if (mode == STROBE_MODE_NORMAL) {
+        /* R6: normal arm needs 13.0 V to 15.8 V. */
+        if (bank_mv < STROBE_BANK_NORMAL_MIN_MV) {
+            return "The bank voltage is below 13.0 V, so normal arm is not permitted.";
+        }
+        return NULL;
+    }
+    if (mode == STROBE_MODE_BENCH) {
+        /* R7: bench arm at any bank voltage up to 15.8 V. */
+        return NULL;
+    }
+    return "The arm mode is not known.";
+}
+
+int strobe_low_limit_mv(strobe_mode_t mode, int recorded_mv)
+{
+    if (mode == STROBE_MODE_NORMAL) {
+        /* R8: normal arm, fault below 12.0 V for more than 1 s. */
+        return STROBE_BANK_LOW_FAULT_MV;
+    }
+    if (mode == STROBE_MODE_BENCH && recorded_mv >= STROBE_BANK_EMPTY_MV) {
+        /* R8, section 4.1: fault below recorded - max(1.0 V, 15 % of recorded) for more than 1 s. */
+        int drop = recorded_mv * STROBE_BENCH_DROP_PERCENT / 100;
+        if (drop < STROBE_BENCH_DROP_MIN_MV) {
+            drop = STROBE_BENCH_DROP_MIN_MV;
+        }
+        return recorded_mv - drop;
+    }
+    /* R8: bench arm with an empty bank (recorded below 2.0 V): no low-voltage check. */
+    return -1;
+}
+
+int strobe_bank_mv_from_pin_mv(int pin_mv)
+{
+    /* pin = 0.130 x bank, so bank = pin x 1000 / 130, rounded. */
+    return (int)(((int64_t)pin_mv * 1000 + 65) / 130);
+}
+
+uint32_t strobe_sequence_duration_us(uint32_t count, uint32_t width_us, uint32_t period_us)
+{
+    return (count - 1) * period_us + width_us + STROBE_TAIL_TICKS / STROBE_TICKS_PER_US;
+}
+
+static rmt_symbol_word_t symbol(uint32_t level0, uint32_t ticks0, uint32_t level1, uint32_t ticks1)
+{
+    rmt_symbol_word_t s = { .level0 = level0, .duration0 = ticks0, .level1 = level1, .duration1 = ticks1 };
+    return s;
+}
+
+/*
+ * Puts one pulse of high_ticks, then low_ticks low. The low time is spread evenly over an odd number of halves,
+ * so that every half is at least low_ticks / 31 ticks and never zero. Returns the number of symbols, or 0 if
+ * there is no room.
+ */
+static size_t put_pulse(rmt_symbol_word_t *out, size_t room, uint32_t high_ticks, uint32_t low_ticks)
+{
+    uint32_t halves = (low_ticks + STROBE_HALF_MAX_TICKS - 1) / STROBE_HALF_MAX_TICKS;
+    if (halves % 2 == 0) {
+        halves++;   /* the pulse symbol holds one low half; the low-only symbols hold two each */
+    }
+    size_t needed = 1 + (halves - 1) / 2;
+    if (needed > room) {
+        return 0;
+    }
+    uint32_t base = low_ticks / halves;
+    uint32_t extra = low_ticks % halves;   /* the first 'extra' halves get one more tick */
+    uint32_t h[2];
+    uint32_t half_index = 0;
+    out[0] = symbol(1, high_ticks, 0, base + (half_index++ < extra ? 1 : 0));
+    for (size_t i = 1; i < needed; i++) {
+        h[0] = base + (half_index++ < extra ? 1 : 0);
+        h[1] = base + (half_index++ < extra ? 1 : 0);
+        out[i] = symbol(0, h[0], 0, h[1]);
+    }
+    return needed;
+}
+
+size_t strobe_build_sequence(uint32_t count, uint32_t width_us, uint32_t period_us,
+                             rmt_symbol_word_t *out, size_t max)
+{
+    if (strobe_check_sequence(count, width_us, period_us) != NULL || out == NULL) {
+        return 0;
+    }
+    if (max > STROBE_SYMBOLS_MAX) {
+        max = STROBE_SYMBOLS_MAX;   /* never more than the RMT memory holds without a refill */
+    }
+    uint32_t high = width_us * STROBE_TICKS_PER_US;           /* at most 400 ticks (R2) */
+    uint32_t gap = (period_us - width_us) * STROBE_TICKS_PER_US;   /* at least 4000 ticks (R3) */
+    size_t n = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t low = (i + 1 < count) ? gap : STROBE_TAIL_TICKS;
+        size_t put = put_pulse(&out[n], max - n, high, low);
+        if (put == 0) {
+            return 0;
+        }
+        n += put;
+    }
+    return n;
+}

@@ -68,17 +68,39 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - The hardware stops the flash after approximately 47 microseconds if the flash command stays high.
 - The hardware ignores a flash command for approximately 300 microseconds after each flash.
 - Keep a minimum of 400 microseconds between the end of one flash and the start of the subsequent flash.
+- The firmware permits a flash time of 1 microsecond to 40 microseconds, a maximum of 16 flashes in one sequence, and a maximum sequence time of 500 milliseconds.
+- ARM has a time limit: 30 seconds as standard, 600 seconds as a maximum. Then the firmware sets ARM to low.
 - Set ARM to low when the system does not wait for a shot.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The firmware cannot change this.
 - A resistor holds ARM low during reset. Do not use a pull-up on GPIO9.
 - Set the flash command to low before each change of ARM to high. This is the same rule as the first rule. Two reviewers found that an incorrect sequence gives one flash (design review of revision M).
-- Measure the bank voltage before you set ARM to high. Set ARM to high only if the bank voltage is between 13.0 V and 15.8 V (design review of revision M). Above 15.8 V the flash current can be more than the maximum of the emitters.
+- Measure the bank voltage before you set ARM to high. Set ARM to high only if the bank voltage is between 13.0 V and 15.8 V (design review of revision M). Section 4.1 gives the one exception: bench arm. Above 15.8 V the flash current can be more than the maximum of the emitters.
 - Do not give flashes continuously. Give only the flashes that one shot needs. Flashes without a stop at the maximum rate give almost the same radiation as a switch that stays on.
 - Revision N has a red lamp ("IR ON") that comes on while the emitters have current. The firmware cannot read this lamp. Use the bank voltage.
 - Monitor the bank voltage while ARM is high and no flash is in progress. If the bank voltage is less than 12 V for more than 1 second, a failure possibly keeps the emitters on. Set ARM to low. Tell the user to disconnect the USB-C power supply and to keep away from the emitters (design review of revision M).
 - The firmware cannot stop the emitters if the switch has a short circuit. Only the removal of the USB-C power supply stops them.
 
 **WARNING: IF A FAILURE KEEPS THE EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM. THE FIRMWARE MUST REPORT A LOW BANK VOLTAGE TO THE USER IMMEDIATELY.**
+
+### 4.1 Bench arm
+
+The procedures for the first power need ARM high when the bank voltage is less than 13.0 V.
+Examples are the check of the flash limiter with no USB-C power supply, and the first flashes at 6 V.
+The firmware has a second arm function for these procedures. Its name is bench arm.
+
+- Bench arm is a different command from the normal arm. The operator must select it each time.
+- Bench arm is permitted at a bank voltage of 15.8 V or less. Above 15.8 V, no arm function is permitted.
+- When bench arm starts, the firmware tells the operator that the lower limit of 13.0 V is not applicable.
+- The firmware records the bank voltage when bench arm starts.
+- If the recorded voltage is 2.0 V or more, the firmware monitors the bank voltage while ARM is high and no flash is in progress. If the bank voltage is less than the recorded voltage by more than 1.0 V or by more than 15 % (use the larger value) for more than 1 second, a failure possibly keeps the emitters on. The firmware sets ARM to low. It tells the user to disconnect the power supply and to keep away from the emitters.
+- If the recorded voltage is less than 2.0 V, the bank is empty and the strobe cannot flash. The firmware does not monitor a decrease of the voltage.
+- If the bank voltage is more than 15.8 V at any time, the firmware sets ARM to low.
+- If you connect a power supply or change its voltage, set ARM to low first. Then start bench arm again. The firmware then records the new voltage.
+- The time limit and all the other rules of section 4 are applicable.
+- The test that holds the flash command high for 1 millisecond is permitted only in bench arm, and only if the recorded bank voltage is less than 2.0 V.
+
+The reason for the rule of 1.0 V or 15 %: with a power supply of 12 V to 15 V, a switch that stays on decreases the bank voltage to approximately 6 V. With a power supply of 6 V, the current through a switch that stays on is very small.
+No person measured these values on a board.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 UNTIL THE FIRMWARE IS CORRECT.**
 
@@ -119,7 +141,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Section 4 gives the limits of the bank voltage for ARM.
 - Write a test function that measures the bank voltage immediately before one flash and 5 milliseconds after it, and reports the difference. The owner uses this value to estimate the flash current, because no oscilloscope is available. One flash of 15 A decreases the bank voltage by approximately 0.32 V (calculated).
 - Use the mean of many ADC samples for each of the two values. The filter at GPIO10 has a time constant of 1.3 milliseconds. The bank charges again with a time constant of approximately 70 milliseconds.
-- Write a test function that holds the flash command high for 1 millisecond. The owner uses it to make sure that the hardware stops the flash.
+- Write a test function that holds the flash command high for 1 millisecond. The owner uses it to make sure that the hardware stops the flash. This function is permitted only in bench arm with an empty bank (section 4.1).
 
 ### 5.4 Pins at power-on
 
