@@ -53,7 +53,7 @@ An STE checker tool did not examine the text.
 | USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 57 mm from the top edge. Its socket extends 0.45 mm from the board edge. |
 | Space at the right edge | Necessary for three USB-C plugs and their cables |
 | Emitters | Bottom centre |
-| Sound port of the microphone | 6.3 mm from the left edge and 58.9 mm from the top edge |
+| Microphone | Its centre is 5.8 mm from the left edge and 58.9 mm from the top edge. The sound port is in the top of the part. |
 | Radar module | Top left corner |
 | Controller board | Along the top edge. Its antenna end points to the left. |
 

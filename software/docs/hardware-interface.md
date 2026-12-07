@@ -19,6 +19,7 @@ No board exists at this time.
 No person made a test of the rules in this document.
 
 Ten independent reviewers examined revision M on 6 December 2026. Some rules in section 4 and section 5 come from that design review. They show "(design review of revision M)".
+Three independent reviewers examined revision N on 6 December 2026. One rule in section 6 comes from that review.
 
 Section 6 gives the values that come from the design review of revision F.
 The reviewers took these values from datasheets. Examine them again before you use them.
@@ -144,6 +145,7 @@ These values come from the design review of revision F.
 These rules come from the design review of revision M:
 
 - GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N).
+- The 100 ohm resistor is not a full protection. If the firmware makes GPIO4 an output, the current is 13 mA to 23 mA. The limit of the converter is 10 mA (design review of revision N).
 - Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board.
 - Ignore the radar data for some seconds after power-on.
 - Keep the radio of the controller off (Wi-Fi and Bluetooth) while the radar operates. The antenna of the controller is approximately 10 mm from the radar module. Use the USB connection for the data.

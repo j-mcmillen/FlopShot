@@ -20,6 +20,7 @@ It contains more data than this document, but it does not obey the STE rules.
 Revision N is a design. No board of this revision exists at this time.
 Ten independent reviewers examined revision M on 6 December 2026. The file `docs/design-review-rev-M.md` in the KiCad project folder gives the result.
 Revision N includes all the corrections of the design review but one: R2 and R3 stay at 68 ohm.
+Three independent reviewers examined revision N on 6 December 2026. The file `docs/design-review-rev-N.md` gives the result. They found no fault that prevents an order. The owner decided to order revision N without more layout changes (section 11).
 The parts of revision N were placed again and the tracks are new. The board dimensions, the mounting holes, the connectors and the emitters did not move.
 
 - The placement file of revision M had incorrect rotations for seven parts and incorrect positions for three parts. Do not use the files of revision M for an order.
@@ -35,7 +36,7 @@ The parts of revision N were placed again and the tracks are new. The board dime
 - C106, C107 and C108 are capacitors at the pins of the radar module. R42 (0 ohm) is the only connection between the reference of the radar amplifier and ground.
 - The tracks that go across the inner socket row are on the front, at the centre between two pins.
 - No track goes below the PD controller U10 that is not a track of U10.
-- R2, R3 and R98 have more copper for their heat.
+- R2 and R98 have more copper at their two pads for their heat. R3 has more copper at its bank pad.
 
 Revision M has the same circuit and the same parts as revision L. The board is smaller: 99 mm x 99 mm. The positions of the parts and the tracks are new.
 Revision L has a different camera trigger circuit and a different strobe input circuit from revision K, and it has no optical gate input. The other circuits are the same.
@@ -57,10 +58,10 @@ No person made a simulation of the circuits.
 | `timing-strobe-board.kicad_sch` | Schematic, one sheet, 13 blocks (A to M) |
 | `timing-strobe-board.kicad_pcb` | Board, 4 layers |
 | `GolfSim.kicad_sym`, `GolfSim.pretty/` | Project symbol library and footprint library |
-| `docs/` | Schematic as a PDF file, images of the board, parts list, design review of revision M, design review of revision F |
+| `docs/` | Schematic as a PDF file, images of the board, parts list, design reviews of revision N, revision M and revision F |
 | `fab/rev-N/` | Files for manufacture: Gerber files, drill files, assembly parts list, placement file |
 | `generator/` | Python scripts that make the schematic and the board |
-| `archive/rev-F/` | Revision F, a board with 2 layers. For reference only. |
+| `archive/` | Revision F (a board with 2 layers) to revision M. For reference only. |
 
 The files are in the KiCad 7 format.
 KiCad 7 and later versions can open them.
@@ -111,6 +112,7 @@ R101 and D7 hold the supply of U1 at 12 V.
 C103 (22 nanofarad) connects the logic output to the input of U1.
 R34 (10 kilohm) holds the input of U1 low.
 Thus a logic output that stays high cannot keep the strobe on.
+A connection between the 12 V supply of U1 and the input of U1 keeps the strobe on. The pads of C20 and C103 are 0.6 mm apart at this point. Section 6.1 gives the warning.
 R23 (10 milliohm) measures the flash current. The total flash current is approximately 15 A (calculated). TP4 then shows approximately 150 mV.
 D4 absorbs the voltage peak when Q1 opens.
 R24 (10 ohm) and C22 (1 nanofarad) are a snubber on the switch node. The assembler installs them. No person measured their values.
@@ -295,7 +297,7 @@ A logic analyser with 8 channels and a sample rate of 24 MHz is sufficient. One 
 - On the front, the area of each analog circuit contains only the tracks of that circuit. Other tracks go across on the back.
 - Signal tracks are 0.25 mm wide. Power tracks are 0.5 mm wide. The minimum clearance is 0.2 mm.
 - Vias are 0.6 mm in diameter with a 0.3 mm hole. The solder mask covers them.
-- A script made the tracks. A person drew the five tracks across the socket row and some short tracks of the flash limiter. No person examined each track.
+- A script made the tracks. A person drew the five tracks across the socket row and some short tracks of the flash limiter. An independent reviewer measured the new tracks on 6 December 2026. No person examined each track.
 
 ## 8. Manufacture
 
@@ -320,7 +322,8 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 Select the Standard assembly service.
 The Economic service uses a reflow temperature of 255 °C. The datasheet of the emitter permits 245 °C for 10 seconds.
 The Standard service uses 240 °C. It needs rails on the board edges and fiducial marks. The assembler can add them. Point 9 of `assembly-notes.txt` asks for this.
-Rails of 5 mm increase the panel to 99 mm x 109 mm. This is larger than the size for the lowest price of the assembler.
+Put the rails on the top edge and the bottom edge. The left edge and the right edge have connectors.
+Rails of 5 mm increase the panel to 99 mm x 109 mm. The price of the board can change with this size. Read the price in the quote.
 
 ### 8.2 Stock
 
@@ -385,7 +388,7 @@ An emitter in the incorrect direction is a short circuit across its footprint. I
 **WARNING: THE EMITTERS GIVE INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS DURING THIS CHECK. USE THE CAMERA OF A TELEPHONE.**
 
 1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
-2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW). Do not use the ground post or TP4 that are in the same row as TP3.
+2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW). TP3 is at the left end of the emitter block, adjacent to D4. Do not use TP4 or the ground post TP24. They are above TP3 and on its right, adjacent to the current sensor.
 3. Decrease the light in the room. Look at the emitters through the camera of a telephone.
 4. Compare the result with this table.
 
@@ -510,6 +513,7 @@ Do these items before you order the board:
 - Examine the placement preview of the assembler. Section 8.3 gives the correct result for each part.
 - Read the stock of each part (section 8.2).
 - Select the Standard assembly service (section 8.1).
+- Make sure that the assembler reads four copper layers in this sequence: front, inner 1, inner 2, back. Make sure that its standard layer structure is acceptable.
 - The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
 - Measure the 5V pin of the controller board from each USB socket (section 10.3, step 1).
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
@@ -532,7 +536,7 @@ These items stay open until a board exists:
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
 - The current in the strings at 2.4 A is an estimate. Section 10.4 gives an estimate of the flash current from the bank voltage. An accurate measurement at TP4 needs an oscilloscope.
 - The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP10 while the radio of the controller operates.
-- A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
+- A script made the board layout of revision K to revision N. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
 - Find if a flash causes a false signal in the microphone trigger and in the radar data. Put a cover on the emitters and keep all objects still. For the microphone trigger, connect the logic analyser to TP10 and TP16. For the radar, let the firmware record the data of the converter during flashes. The firmware must ignore these sensors during the time in which a flash causes a signal.
 - Find which level of the camera strobe signal shows an open shutter. Connect the logic analyser to the trigger (TP12 or TP22) and the strobe signal (TP13 or TP14) of one camera.
 
@@ -542,7 +546,7 @@ Revision N includes these items of the design review. Three independent reviewer
 - The tracks of the flash limiter go across the socket row at the centre between two pins, on the front only.
 - TP3 (switch node) and TP2 (gate) are away from other bare pads.
 - Three decoupling capacitors have short connections.
-- R2, R3 and R98 have more copper for their heat.
+- R2 and R98 have more copper at their two pads for their heat. R3 has more copper at its bank pad.
 - The radar amplifier has one ground point (R42), and the radar module has capacitors at its pins.
 - TP27 is the test point on the controller side of R102. The lamp IR ON shows that the emitters are on.
 

@@ -35,7 +35,9 @@ FlopShot timing and strobe board, rev N: notes for assembly
    each silkscreen outline is the cathode.
 
 9. Standard PCBA is requested, because D10 to D21 are rated 245 C. Please add edge rails and
-   fiducials. Any edge may carry a rail; J1 overhangs the right edge by 0.5 mm.
+   fiducials. Please put the rails on the top and bottom edges (the edge beside J3 and the
+   edge beside C3 and C4). The left and right edges carry the connectors J4, J5 and J1, and
+   J1 overhangs the right edge by 0.5 mm.
 
 10. Please do not continue the order if a part is out of stock. The customer cannot fit
    surface-mount parts afterwards.

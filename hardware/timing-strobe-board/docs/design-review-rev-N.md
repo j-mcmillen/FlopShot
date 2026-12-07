@@ -12,6 +12,8 @@
 
 **Owner's decision, 6 December 2026:** no further layout pass. Rev N is ordered as it stands. Items A1 and B1 to B9 stay listed here for a later revision. The first-power procedure carries the precautions for A1. After this review the owner ran KiCad 10.0.8 on rev N: design rules 0; electrical rules 0 errors and 22 library warnings.
 
+**Corrections after the review, 6 December 2026:** (1) Price: section F says the rails take the panel over a 100 x 100 mm low-price size. JLCPCB's $2 offer does not apply to a 4-layer board above 50 x 50 mm in any case; read the price in the quote. (2) Rails: ask for them on the top and bottom edges; the left and right edges carry J4, J5 and J1. The assembly notes now say so. (3) Item C5: a very dim glow of D8 seen only in the dark is MOSFET leakage, not a fault; the procedure now says so.
+
 ## How the review was done
 
 | Reviewer | Slice |

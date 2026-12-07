@@ -1,6 +1,6 @@
 # FlopShot hardware bill of materials
 
-Applies to: timing and strobe board, revision N (6 December 2026). Revision N has two parts with a different value from revision M (R102 and D2) and ten more parts: D8, R37 to R42 and C106 to C108. All the new parts use part numbers that revision M also uses.
+Applies to: timing and strobe board, revision N (6 December 2026). Revision N has two parts with a different value from revision M (R102 and D2) and ten more parts: D8, R37 to R42 and C106 to C108. All the new parts use part numbers that revision M also uses. D2 has a new part number (C115250).
 
 ## 1. About this document
 
