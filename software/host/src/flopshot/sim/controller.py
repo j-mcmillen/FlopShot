@@ -1,0 +1,630 @@
+"""The simulated controller: a model of firmware 0.4.0 (protocol version 2).
+
+THIS IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (section 7) and the
+firmware README as written. Where the firmware and the documents differ, the firmware is
+correct and this module is wrong. Use it for tests and for development without hardware.
+
+What it has:
+
+- The sequencer states IDLE, READY, shot and lock-out, and the arm with its end time.
+- The commands ``info``, ``ready`` (with the extension rules of section 7.4), ``stop``,
+  ``disarm``, ``trig``, ``get``, ``set``, ``clock``, ``dump``, ``status`` and ``help``, with
+  and without request numbers (section 7.1). It refuses the other firmware commands.
+- ``hello`` with ``boot``, ``state`` records, shot records with synthetic radar data,
+  detector values and times that agree with the settings, the missed-shot dump in a
+  separate thread, and ``fault`` records on request.
+
+The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``) are
+not commands of the firmware.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import threading
+import time
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from flopshot.link.protocol import dumps_record, parse_request
+from flopshot.sim import settings as cfg
+from flopshot.sim.output import SimOutput
+from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
+from flopshot.sim.records import (
+    CHUNK,
+    DET_CHUNK,
+    ShotRun,
+    det_record,
+    radar_record,
+    shot_records,
+)
+
+FW_VERSION = "0.4.0-sim"
+PROTO = 2
+RING_S = 16
+BOOT_START_US = 250_000  # controller time when the simulated start-up is complete
+DEFAULT_ARM_S = 30
+MAX_ARM_S = 600
+SEND_DELAY_US = 30_000  # from the end of the radar window to the records
+MAX_ACK_TEXT = 1000
+MAX_LINE = 127
+DUMP_MAX_S = 10
+MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
+NORMAL_BANK_MV = (13_000, 15_800)
+
+REASON_STOP = "The command 'stop' was given."
+REASON_DISARM = "The strobe is disarmed (the arm time ended, or a disarm or a fault occurred)."
+DEFAULT_FAULT = (
+    "FAULT: The bank voltage is 16.02 V, above 15.8 V. The strobe is disarmed. "
+    "Disconnect the power supply and examine it. (SIMULATED FAULT)"
+)
+
+
+class SimClock:
+    """The ``esp_timer`` clock of the simulated controller: us since the start-up."""
+
+    def __init__(self) -> None:
+        self._base_ns = time.perf_counter_ns()
+
+    def restart(self) -> None:
+        self._base_ns = time.perf_counter_ns()
+
+    def now_us(self) -> int:
+        return BOOT_START_US + (time.perf_counter_ns() - self._base_ns) // 1000
+
+
+@dataclass
+class _Result:
+    ok: bool
+    text: str
+    extra: dict[str, Any] | None = None
+    after_ack: Callable[[], None] | None = None
+
+
+class SimController:
+    """The model. ``handle_line`` takes the lines from the computer."""
+
+    def __init__(
+        self,
+        output: SimOutput,
+        *,
+        seed: int | None = None,
+        bank_mv: int = 14_980,
+        ring_s: int = RING_S,
+        cameras: bool = True,
+        shot_every_s: float | None = None,
+        tick_s: float = 0.002,
+    ) -> None:
+        self.output = output
+        self._rng = random.Random(seed)
+        self._seed = self._rng.randrange(2**31)
+        self.bank_mv = bank_mv
+        self.ring_s = ring_s
+        self.cameras = cameras
+        self.shot_every_s = shot_every_s
+        self._tick_s = tick_s
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self.clock = SimClock()
+        #: All command lines that arrived, as received (for tests).
+        self.lines_received: list[str] = []
+        self._thread = threading.Thread(target=self._loop, name="sim-controller", daemon=True)
+        self._boot_gen = 0
+        self._current_req: int | None = None
+        self._reset_state()
+
+    # --- state -------------------------------------------------------------------------------
+
+    def _reset_state(self) -> None:
+        self.boot = self._rng.randrange(1, 2**32)
+        self.settings: dict[str, Any] = cfg.default_settings()
+        self.radar = SyntheticRadar(self._seed + self._boot_gen)
+        self.seq = "idle"  # idle, ready, shot, lockout
+        self.mode: str | None = None  # normal or bench while armed
+        self._arm_end_us = 0
+        self._last_user_us = 0
+        self._disarm_after_shot = False
+        self._shot: ShotRun | None = None
+        self._lockout_end_us = 0
+        self._next_auto_us = 0
+        self.shot_id = 0
+        self.ignored_triggers = 0
+        self._ignored: deque[dict[str, Any]] = deque(maxlen=64)
+        self._mic_events: deque[int] = deque(maxlen=64)
+        self._shot_times: deque[tuple[int, int]] = deque(maxlen=256)
+        self.dump_no = 0
+        self.dump_active = False
+        self._dump_abort: str | None = None
+
+    @property
+    def armed(self) -> bool:
+        return self.mode is not None
+
+    # --- start and stop ------------------------------------------------------------------------
+
+    def start(self) -> None:
+        self.send_hello()  # the start-up hello (nobody receives it if no client is connected)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        with self._lock:
+            self._boot_gen += 1  # stops a running dump
+        if self._thread.is_alive():
+            self._thread.join(timeout=2)
+
+    # --- output helpers ------------------------------------------------------------------------
+
+    def _send_record(self, raw: dict[str, Any]) -> None:
+        self.output.send(dumps_record(raw), raw["t"])
+
+    def _send_text(self, text: str) -> None:
+        for line in text.splitlines():
+            if line:
+                self.output.send(line, "text")
+
+    def send_hello(self) -> None:
+        self._send_record(
+            {
+                "t": "hello",
+                "fw": FW_VERSION,
+                "proto": PROTO,
+                "now_us": self.clock.now_us(),
+                "boot": self.boot,
+                "ring_s": self.ring_s,
+                "sim": True,
+            }
+        )
+
+    def _send_state_ready(self, seconds: int) -> None:
+        self._send_record({"t": "state", "state": "ready", "mode": self.mode, "seconds": seconds})
+
+    # --- commands ------------------------------------------------------------------------------
+
+    def handle_line(self, line: str) -> None:
+        """One line from the computer (without the line end)."""
+        self.lines_received.append(line)
+        req: int | None = None
+        command = line.strip()
+        if line.startswith("@"):
+            parsed = parse_request(line)
+            if parsed is None or len(line) > MAX_LINE:
+                self._send_text("Refused: the request line is not correct.")
+                return
+            req, command = parsed
+        if not command:
+            return
+        with self._lock:
+            gen = self._boot_gen
+            self._current_req = req
+            result = self._do(command)
+        word = command.split()[0]
+        delay = self.output.faults.ack_delay_s.get(word, 0.0)
+        if delay > 0:
+            time.sleep(delay)
+        with self._lock:
+            if gen != self._boot_gen:
+                return  # the controller restarted meanwhile: no answer
+            if req is None:
+                self._send_text(result.text)
+            else:
+                text = result.text
+                if len(text) > MAX_ACK_TEXT:
+                    text = text[: MAX_ACK_TEXT - 3] + "..."
+                ack: dict[str, Any] = {"t": "ack", "req": req, "cmd": word, "ok": result.ok}
+                ack["text"] = text
+                if result.extra:
+                    ack.update(result.extra)
+                if word == "clock" and result.ok:
+                    ack["now_us"] = self.clock.now_us()  # when the record is made
+                self._send_record(ack)
+            if result.after_ack is not None:
+                result.after_ack()
+
+    def _do(self, command: str) -> _Result:
+        words = command.split()
+        name, args = words[0], words[1:]
+        handler = {
+            "info": self._cmd_info,
+            "ready": self._cmd_ready,
+            "stop": self._cmd_stop,
+            "disarm": self._cmd_disarm,
+            "trig": self._cmd_trig,
+            "get": self._cmd_get,
+            "set": self._cmd_set,
+            "clock": self._cmd_clock,
+            "dump": self._cmd_dump,
+            "status": self._cmd_status,
+            "help": self._cmd_help,
+        }.get(name)
+        if handler is None:
+            if name in ("pins", "bank", "arm", "flash", "hold", "flashtest", "selftest", "shot"):
+                return _Result(False, f"The simulator does not have the command '{name}'.")
+            if name == "radar":
+                return _Result(False, "The simulator does not have the command 'radar'.")
+            return _Result(False, f"Unknown command '{name}'. Type 'help'.")
+        return handler(args)
+
+    def _cmd_info(self, args: list[str]) -> _Result:
+        self.send_hello()
+        return _Result(
+            True,
+            f"FlopShot controller firmware {FW_VERSION}, protocol {PROTO}. "
+            "SIMULATED CONTROLLER: this is not the firmware.",
+        )
+
+    def _cmd_help(self, args: list[str]) -> _Result:
+        return _Result(
+            True,
+            "Simulated commands: info, ready [bench|auto] [seconds], stop, disarm, trig, "
+            "get [name], set <name> <value>, clock, dump [seconds], status, help",
+        )
+
+    def _cmd_status(self, args: list[str]) -> _Result:
+        now = self.clock.now_us()
+        remain = max(0, (self._arm_end_us - now) // 1_000_000) if self.armed else 0
+        return _Result(
+            True,
+            f"state {self.seq}, arm {self.mode or 'none'}, {remain} s remain, "
+            f"bank {self.bank_mv} mV, shots {self.shot_id}",
+        )
+
+    def _cmd_ready(self, args: list[str]) -> _Result:
+        kind = "normal"
+        if args and args[0] in ("bench", "auto"):
+            kind, args = args[0], args[1:]
+        if len(args) > 1:
+            return _Result(False, "Usage: ready [bench|auto] [seconds]")
+        try:
+            seconds = int(args[0]) if args else DEFAULT_ARM_S
+        except ValueError:
+            return _Result(False, "Refused: the arm time must be a number of seconds.")
+        if not 1 <= seconds <= MAX_ARM_S:
+            return _Result(False, f"Refused: the arm time must be 1 s to {MAX_ARM_S} s.")
+        now = self.clock.now_us()
+        end = now + seconds * 1_000_000
+        if not self.armed:
+            if kind == "auto":
+                return _Result(False, "Refused: an automatic extension cannot start an arm.")
+            lo, hi = NORMAL_BANK_MV
+            volts = self.bank_mv / 1000
+            if kind == "normal" and not lo <= self.bank_mv <= hi:
+                return _Result(
+                    False,
+                    f"Refused: the bank voltage is {volts:.2f} V. Normal arm needs 13.0 V "
+                    "to 15.8 V.",
+                )
+            if kind == "bench" and self.bank_mv > hi:
+                return _Result(False, f"Refused: the bank voltage is {volts:.2f} V, above 15.8 V.")
+            self.mode = kind
+            self._arm_end_us = end
+            self._last_user_us = now
+            self._disarm_after_shot = False
+            self.seq = "ready"
+            self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
+            self._send_state_ready(seconds)
+            if kind == "bench":
+                return _Result(
+                    True, f"Bench arm for {seconds} s. The lower limit of 13.0 V is not applicable."
+                )
+            return _Result(True, f"Normal arm for {seconds} s.")
+        if self.mode == "bench":
+            return _Result(False, "Refused: a bench arm cannot be extended.")
+        if kind == "bench":
+            return _Result(False, "Refused: the mode cannot change.")
+        if kind == "auto":
+            limit_s = int(self.settings["auto_limit_s"])
+            if limit_s == 0:
+                return _Result(False, "Refused: the automatic extension is off (auto_limit_s 0).")
+            if now - self._last_user_us > limit_s * 1_000_000:
+                return _Result(
+                    False,
+                    f"Refused: the last user extension is more than auto_limit_s ({limit_s} s) "
+                    "ago.",
+                )
+            self._arm_end_us = end
+            self._send_state_ready(seconds)
+            return _Result(True, f"Automatic extension: {seconds} s.")
+        self._arm_end_us = end
+        self._last_user_us = now
+        self._send_state_ready(seconds)
+        return _Result(True, f"User extension: {seconds} s.")
+
+    def _cmd_stop(self, args: list[str]) -> _Result:
+        if self.seq == "idle" and not self.armed:
+            return _Result(True, "Stopped. The sequencer was in IDLE.")
+        self._go_idle(REASON_STOP, fault=False, aborted=True)
+        return _Result(True, "Stopped.")
+
+    def _cmd_disarm(self, args: list[str]) -> _Result:
+        if self.seq == "idle" and not self.armed:
+            return _Result(True, "Disarmed.")
+        self._go_idle(REASON_DISARM, fault=False, aborted=True)
+        return _Result(True, "Disarmed.")
+
+    def _cmd_trig(self, args: list[str]) -> _Result:
+        if self.seq != "ready":
+            return _Result(False, "Refused: the sequencer is not in READY.")
+        run = self._start_shot("manual", self.clock.now_us())
+        return _Result(True, f"Manual trigger. Shot {run.id}.")
+
+    def _cmd_get(self, args: list[str]) -> _Result:
+        extra = {"settings": dict(self.settings), "ranges": cfg.ranges()}
+        if not args:
+            return _Result(True, "", extra)  # section 7.3: the text is empty
+        spec = cfg.SPEC_BY_NAME.get(args[0])
+        if spec is None:
+            return _Result(False, f"Unknown setting '{args[0]}'.")
+        return _Result(
+            True, f"{spec.name} = {self.settings[spec.name]} ({spec.range_text()})", extra
+        )
+
+    def _cmd_set(self, args: list[str]) -> _Result:
+        if len(args) != 2:
+            return _Result(False, "Usage: set <name> <value>")
+        try:
+            value = cfg.apply_setting(self.settings, args[0], args[1])
+        except ValueError as exc:
+            return _Result(False, f"Refused: {exc}.")
+        return _Result(True, f"{args[0]} = {value}")
+
+    def _cmd_clock(self, args: list[str]) -> _Result:
+        return _Result(True, "")  # now_us is added when the ack is made
+
+    def _cmd_dump(self, args: list[str]) -> _Result:
+        if self.dump_active:
+            return _Result(False, "Refused: a dump is in progress. Wait for its end.")
+        if len(args) > 1:
+            return _Result(False, "Usage: dump [seconds]")
+        try:
+            seconds = int(args[0]) if args else DUMP_MAX_S
+        except ValueError:
+            return _Result(False, "Refused: the time must be a number of seconds.")
+        if not 1 <= seconds <= DUMP_MAX_S:
+            return _Result(False, f"Refused: the range is 1 s to {DUMP_MAX_S} s.")
+        self.dump_no += 1
+        self.dump_active = True
+        self._dump_abort = None
+        number, cmd_us, state, gen = self.dump_no, self.clock.now_us(), self.seq, self._boot_gen
+        req = self._current_req
+
+        def start() -> None:
+            t = threading.Thread(
+                target=self._dump_task,
+                args=(number, req, cmd_us, seconds, state, gen),
+                name="sim-dump",
+                daemon=True,
+            )
+            t.start()
+
+        return _Result(True, f"Dump {number}: {seconds} s.", after_ack=start)
+
+    # --- sequencer -----------------------------------------------------------------------------
+
+    def _go_idle(self, reason: str, *, fault: bool, aborted: bool) -> None:
+        if self.seq == "shot" and self._shot is not None:
+            self._send_shot(self._shot, aborted=aborted)
+            self._shot = None
+        self.seq = "idle"
+        self.mode = None
+        self._disarm_after_shot = False
+        self._send_record({"t": "state", "state": "idle", "reason": reason, "fault": fault})
+
+    def _start_shot(self, trigger: str, now: int) -> ShotRun:
+        self.shot_id += 1
+        radar_us = now if trigger == "radar" else None
+        if trigger == "mic":
+            mic_us: int | None = now
+        elif trigger == "radar" and self.settings["mic_enable"]:
+            mic_us = now + MIC_DELAY_US
+        else:
+            mic_us = None
+        if mic_us is not None:
+            self._mic_events.append(mic_us)
+        send_at = now + int(self.settings["radar_post_ms"]) * 1000 + SEND_DELAY_US
+        run = ShotRun(
+            self.shot_id, trigger, now, radar_us, mic_us, send_at, dict(self.settings), self.bank_mv
+        )
+        self._shot = run
+        self._shot_times.append((run.id, now))
+        self.seq = "shot"
+        return run
+
+    def _trigger(self, source: str, swing: bool) -> bool:
+        """A radar or microphone trigger. True if it started a shot."""
+        now = self.clock.now_us()
+        if swing:
+            ref = now if source == "radar" else now - MIC_DELAY_US
+            self.radar.add_swing(sample_index(ref))
+        enabled = (
+            self.settings["radar_enable"] if source == "radar" else self.settings["mic_enable"]
+        )
+        if source == "mic" and self.seq == "idle":
+            self._mic_events.append(now)  # section 7.5: recorded also in IDLE
+        if not enabled or self.seq == "idle":
+            return False
+        if self.seq in ("shot", "lockout"):
+            self.ignored_triggers += 1
+            self._ignored.append({"us": now, "src": source})
+            if source == "mic":
+                self._mic_events.append(now)
+            return False
+        self._start_shot(source, now)
+        return True
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            with self._lock:
+                self._tick()
+            time.sleep(self._tick_s)
+
+    def _tick(self) -> None:
+        now = self.clock.now_us()
+        if self.armed and now >= self._arm_end_us:
+            if self.seq == "shot":
+                self._disarm_after_shot = True
+            else:
+                self._go_idle(REASON_DISARM, fault=False, aborted=False)
+        if self.seq == "shot" and self._shot is not None and now >= self._shot.send_at_us:
+            self._send_shot(self._shot, aborted=False)
+            self._shot = None
+            if self._disarm_after_shot:
+                self._go_idle(REASON_DISARM, fault=False, aborted=False)
+            else:
+                self.seq = "lockout"
+                self._lockout_end_us = self.clock.now_us() + int(self.settings["lockout_ms"]) * 1000
+        if self.seq == "lockout" and now >= self._lockout_end_us:
+            self.seq = "ready"
+        if self.shot_every_s and self.seq == "ready" and now >= self._next_auto_us:
+            self._next_auto_us = now + int(self.shot_every_s * 1_000_000)
+            self._trigger("radar", swing=True)
+        self.radar.forget_before(sample_index(now) - self.ring_s * FS)
+
+    # --- shot records --------------------------------------------------------------------------
+
+    def _send_shot(self, run: ShotRun, *, aborted: bool) -> None:
+        for record in shot_records(
+            run,
+            self.radar,
+            now_us=self.clock.now_us(),
+            aborted=aborted,
+            cameras=self.cameras,
+            ignored_triggers=self.ignored_triggers,
+        ):
+            self._send_record(record)
+
+    # --- dump (section 7.6) --------------------------------------------------------------------
+
+    def _dump_task(
+        self, number: int, req: int | None, cmd_us: int, seconds: int, state: str, gen: int
+    ) -> None:
+        def cancel() -> bool:
+            return gen != self._boot_gen or self._stop.is_set()
+
+        with self._lock:
+            if cancel():
+                return
+            to_idx = sample_index(cmd_us)
+            from_idx = max(0, to_idx - seconds * FS, sample_index(cmd_us) - self.ring_s * FS)
+            from_us, to_us = sample_us(from_idx), sample_us(to_idx)
+            n = to_idx - from_idx
+            chunks = math.ceil(n / CHUNK)
+            b0 = -(-from_idx // BLOCK)
+            n_det = max(0, to_idx // BLOCK - b0)
+            det_chunks = math.ceil(n_det / DET_CHUNK)
+            head = {
+                "t": "dump",
+                "dump": number,
+                "req": req,
+                "cmd_us": cmd_us,
+                "from_us": from_us,
+                "to_us": to_us,
+                "state": state,
+                "radar": {
+                    "fs": FS,
+                    "first_us": from_us,
+                    "n": n,
+                    "missing": 0,
+                    "chunks": chunks,
+                },
+                "det": {
+                    "block_us": 5000,
+                    "first_us": sample_us(b0 * BLOCK),
+                    "n": n_det,
+                    "chunks": det_chunks,
+                },
+                "mic_us": [t for t in self._mic_events if from_us <= t <= to_us],
+                "ignored": [dict(x) for x in self._ignored if from_us <= x["us"] <= to_us],
+                "shots": [i for i, t in self._shot_times if from_us <= t <= to_us],
+                "settings": dict(self.settings),
+            }
+        t0 = time.perf_counter_ns()
+        if not self.output.send_dump(dumps_record(head), "dump", cancel):
+            return
+        sent_radar = sent_det = 0
+        reason: str | None = None
+        for k in range(chunks):
+            with self._lock:
+                reason = self._dump_abort
+                a = from_idx + k * CHUNK
+                if reason is None and a < sample_index(self.clock.now_us()) - self.ring_s * FS:
+                    reason = "New data overwrote data that the firmware did not send."
+            if reason is not None:
+                break
+            m = min(CHUNK, to_idx - a)
+            data = self.radar.samples(a, m)
+            line = dumps_record(radar_record("dump_radar", "dump", number, k, chunks, a, data))
+            if not self.output.send_dump(line, "dump_radar", cancel):
+                return
+            sent_radar += 1
+        if reason is None:
+            values = self.radar.detector(b0, n_det)
+            for k in range(det_chunks):
+                with self._lock:
+                    reason = self._dump_abort
+                if reason is not None:
+                    break
+                a = k * DET_CHUNK
+                v = values[a : a + DET_CHUNK]
+                line = dumps_record(
+                    det_record("dump_det", "dump", number, k, det_chunks, b0 + a, v)
+                )
+                if not self.output.send_dump(line, "dump_det", cancel):
+                    return
+                sent_det += 1
+        end = {
+            "t": "dump_end",
+            "dump": number,
+            "complete": reason is None,
+            "reason": reason,
+            "radar_chunks": sent_radar,
+            "det_chunks": sent_det,
+            "send_ms": (time.perf_counter_ns() - t0) // 1_000_000,
+        }
+        if not self.output.send_dump(dumps_record(end), "dump_end", cancel):
+            return
+        with self._lock:
+            if gen == self._boot_gen:
+                self.dump_active = False
+
+    # --- test methods (not firmware commands) --------------------------------------------------
+
+    def inject_shot(self, trigger: str = "radar", swing: bool = True) -> bool:
+        """A radar or microphone trigger, with the Doppler tones of a swing if ``swing``.
+
+        True if it started a shot (the sequencer was in READY and the source is enabled).
+        """
+        if trigger not in ("radar", "mic"):
+            raise ValueError("trigger must be 'radar' or 'mic'")
+        with self._lock:
+            return self._trigger(trigger, swing)
+
+    def inject_swing(self) -> None:
+        """The tones of a swing that does not trigger (for a missed-shot dump)."""
+        with self._lock:
+            self.radar.add_swing(sample_index(self.clock.now_us()))
+
+    def inject_fault(self, text: str = DEFAULT_FAULT) -> None:
+        """A fault of the strobe monitor: ``fault`` record, disarm, stop of the dump."""
+        with self._lock:
+            self._send_record({"t": "fault", "text": text})
+            if self.dump_active:
+                self._dump_abort = "A fault of the strobe monitor stopped the dump."
+            if self.armed or self.seq != "idle":
+                self._go_idle(text, fault=True, aborted=True)
+
+    def restart(self, send_hello: bool = True) -> None:
+        """A restart: new ``boot`` value, the clock starts again near 0, default settings.
+
+        The lines that were not sent are lost. A running dump stops without ``dump_end``.
+        """
+        with self._lock:
+            self._boot_gen += 1
+            self.output.clear()
+            self.clock.restart()
+            self._reset_state()
+            if send_hello:
+                self.send_hello()

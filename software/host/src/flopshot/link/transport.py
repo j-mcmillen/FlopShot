@@ -1,0 +1,276 @@
+"""Line transports for the controller link: a serial port and a TCP socket.
+
+The serial port is the real controller (USB Serial/JTAG of the ESP32-S3). The TCP socket is
+for the simulated controller (``flopshot-sim``).
+
+Line rules (controller link, sections 2 and 7.1):
+
+- The app sends lines that end with LF.
+- The firmware sends lines that end with CR LF. The reader accepts LF and CR LF.
+- The firmware sends an empty line before each record. The reader drops empty lines.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import select
+import socket
+import threading
+import time
+from abc import ABC, abstractmethod
+
+import serial
+
+#: A line longer than this without a line end is given as one line (protection only;
+#: the firmware lines have less than 4000 characters).
+MAX_LINE_BYTES = 65_536
+
+
+class TransportError(Exception):
+    """The port is not open, or it disappeared."""
+
+
+class LineSplitter:
+    """Splits received bytes into lines. Drops CR at the line end and empty lines."""
+
+    def __init__(self) -> None:
+        self._buf = bytearray()
+        self.bytes_received = 0
+
+    def feed(self, data: bytes) -> list[str]:
+        self.bytes_received += len(data)
+        self._buf += data
+        lines: list[str] = []
+        while True:
+            pos = self._buf.find(b"\n")
+            if pos < 0:
+                if len(self._buf) > MAX_LINE_BYTES:
+                    lines.append(self._take(len(self._buf), 0))
+                break
+            lines.append(self._take(pos, 1))
+        return [ln for ln in lines if ln]
+
+    def _take(self, end: int, skip: int) -> str:
+        raw = bytes(self._buf[:end])
+        del self._buf[: end + skip]
+        return raw.rstrip(b"\r").decode("utf-8", errors="replace")
+
+    def clear(self) -> None:
+        self._buf.clear()
+
+
+class Transport(ABC):
+    """A line link. ``read_line`` is called by one reader thread only.
+
+    ``write_line`` can be called from other threads; the client serializes the writes.
+    """
+
+    def __init__(self) -> None:
+        self._splitter = LineSplitter()
+        self._lines: list[str] = []
+
+    @property
+    @abstractmethod
+    def name(self) -> str:
+        """A short name for messages, e.g. ``COM5`` or ``tcp:127.0.0.1:7878``."""
+
+    @property
+    @abstractmethod
+    def is_open(self) -> bool: ...
+
+    @abstractmethod
+    def open(self) -> None:
+        """Open the link. Raises TransportError."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Close the link. Safe to call more than one time, and from another thread."""
+
+    @abstractmethod
+    def _read_some(self, timeout: float) -> bytes:
+        """Bytes that arrived, or b"" after ``timeout``. Raises TransportError on loss."""
+
+    @abstractmethod
+    def _write_bytes(self, data: bytes) -> None: ...
+
+    @property
+    def bytes_received(self) -> int:
+        return self._splitter.bytes_received
+
+    def read_line(self, timeout: float) -> str | None:
+        """The next non-empty line without its line end, or None after ``timeout`` seconds."""
+        deadline = time.monotonic() + timeout
+        while not self._lines:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            data = self._read_some(remaining)
+            if data:
+                self._lines.extend(self._splitter.feed(data))
+        return self._lines.pop(0)
+
+    def write_line(self, line: str) -> None:
+        """Send one line. Adds LF."""
+        self._write_bytes(line.encode("utf-8") + b"\n")
+
+    def _reset_buffers(self) -> None:
+        self._splitter.clear()
+        self._lines.clear()
+
+
+class SerialTransport(Transport):
+    """The serial port of the controller (pyserial).
+
+    The port is opened so that the controller is possibly not reset: the ``Serial`` object
+    is made without a port, ``dtr`` and ``rts`` are set, and then the port is opened. Thus
+    the lines have the given state from the first moment. On the ESP32-S3 USB Serial/JTAG,
+    the DTR and RTS lines are connected to the reset logic of the chip.
+
+    NOT CONFIRMED ON HARDWARE: it is not known if this prevents a reset of the controller
+    when the port opens (issue #24). The tool ``flopshot-link-check`` measures it. The
+    states of DTR and RTS are parameters so the owner can try the combinations.
+    """
+
+    def __init__(
+        self,
+        port: str,
+        *,
+        dtr: bool = False,
+        rts: bool = False,
+        baudrate: int = 115_200,
+        read_chunk_timeout: float = 0.02,
+    ) -> None:
+        super().__init__()
+        self._port = port
+        self._dtr = dtr
+        self._rts = rts
+        self._baudrate = baudrate  # no effect on USB Serial/JTAG (section 2)
+        self._chunk_timeout = read_chunk_timeout
+        self._ser: serial.Serial | None = None
+        self._lock = threading.Lock()
+
+    @property
+    def name(self) -> str:
+        return self._port
+
+    @property
+    def is_open(self) -> bool:
+        ser = self._ser
+        return ser is not None and ser.is_open
+
+    def open(self) -> None:
+        ser = serial.Serial()  # no port given: nothing opens here
+        ser.port = self._port
+        ser.baudrate = self._baudrate
+        ser.timeout = self._chunk_timeout
+        ser.write_timeout = 2.0
+        ser.dtr = self._dtr  # pyserial applies these states when it opens the port
+        ser.rts = self._rts
+        try:
+            ser.open()
+        except (serial.SerialException, OSError, ValueError) as exc:
+            raise TransportError(f"cannot open {self._port}: {exc}") from exc
+        self._reset_buffers()
+        with self._lock:
+            self._ser = ser
+
+    def close(self) -> None:
+        with self._lock:
+            ser, self._ser = self._ser, None
+        if ser is not None:
+            with contextlib.suppress(serial.SerialException, OSError):
+                ser.close()
+
+    def _read_some(self, timeout: float) -> bytes:
+        ser = self._ser
+        if ser is None:
+            raise TransportError("the port is not open")
+        try:
+            # The read timeout stays fixed: a change makes pyserial configure the port again.
+            waiting = ser.in_waiting
+            return ser.read(waiting if waiting > 0 else 1)
+        except (serial.SerialException, OSError, TypeError, AttributeError) as exc:
+            # TypeError/AttributeError: pyserial can give these when another thread closes it.
+            raise TransportError(f"{self._port}: {exc}") from exc
+
+    def _write_bytes(self, data: bytes) -> None:
+        ser = self._ser
+        if ser is None:
+            raise TransportError("the port is not open")
+        try:
+            ser.write(data)
+        except (serial.SerialException, OSError, TypeError, AttributeError) as exc:
+            raise TransportError(f"{self._port}: {exc}") from exc
+
+
+class TcpTransport(Transport):
+    """A TCP connection to the simulated controller."""
+
+    def __init__(self, host: str, port: int, *, connect_timeout: float = 2.0) -> None:
+        super().__init__()
+        self._host = host
+        self._port = port
+        self._connect_timeout = connect_timeout
+        self._sock: socket.socket | None = None
+        self._lock = threading.Lock()
+
+    @classmethod
+    def from_spec(cls, spec: str) -> TcpTransport:
+        """Make it from ``host:port``."""
+        host, sep, port = spec.rpartition(":")
+        if not sep or not host or not port.isdigit():
+            raise ValueError(f"expected host:port, got {spec!r}")
+        return cls(host, int(port))
+
+    @property
+    def name(self) -> str:
+        return f"tcp:{self._host}:{self._port}"
+
+    @property
+    def is_open(self) -> bool:
+        return self._sock is not None
+
+    def open(self) -> None:
+        try:
+            sock = socket.create_connection((self._host, self._port), self._connect_timeout)
+        except OSError as exc:
+            raise TransportError(f"cannot connect to {self._host}:{self._port}: {exc}") from exc
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        sock.settimeout(5.0)  # for sendall; reads use select() and never wait in recv()
+        self._reset_buffers()
+        with self._lock:
+            self._sock = sock
+
+    def close(self) -> None:
+        with self._lock:
+            sock, self._sock = self._sock, None
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+
+    def _read_some(self, timeout: float) -> bytes:
+        sock = self._sock
+        if sock is None:
+            raise TransportError("the connection is not open")
+        try:
+            readable, _, _ = select.select([sock], [], [], timeout)
+            if not readable:
+                return b""
+            data = sock.recv(65_536)
+        except TimeoutError:
+            return b""
+        except (OSError, ValueError) as exc:
+            raise TransportError(f"{self.name}: {exc}") from exc
+        if not data:
+            raise TransportError(f"{self.name}: the connection closed")
+        return data
+
+    def _write_bytes(self, data: bytes) -> None:
+        sock = self._sock
+        if sock is None:
+            raise TransportError("the connection is not open")
+        try:
+            sock.sendall(data)
+        except OSError as exc:
+            raise TransportError(f"{self.name}: {exc}") from exc

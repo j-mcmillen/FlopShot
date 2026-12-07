@@ -1,0 +1,81 @@
+"""Shared fixtures: the simulated controller on a free TCP port, and link clients for it."""
+
+from __future__ import annotations
+
+import queue
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from flopshot.link.client import LineReceived, LinkClient
+from flopshot.link.transport import TcpTransport
+from flopshot.sim import SimServer
+
+EXAMPLE = (
+    Path(__file__).resolve().parents[2]
+    / "docs"
+    / "examples"
+    / "shot-record"
+    / "2026-12-20_143005_example"
+)
+
+
+@pytest.fixture
+def sim() -> Iterator[SimServer]:
+    server = SimServer(port=0, seed=7)
+    server.start()
+    yield server
+    server.close()
+
+
+ClientFactory = Callable[..., LinkClient]
+
+
+@pytest.fixture
+def make_client() -> Iterator[ClientFactory]:
+    clients: list[LinkClient] = []
+
+    def make(server: SimServer, *, ready: bool = True, **kwargs: Any) -> LinkClient:
+        kwargs.setdefault("reconnect_s", 0.2)
+        client = LinkClient(TcpTransport("127.0.0.1", server.port), **kwargs)
+        client.start()
+        clients.append(client)
+        if ready:
+            assert client.wait_ready(5.0), "the handshake did not complete"
+        return client
+
+    yield make
+    for c in clients:
+        c.stop()
+
+
+def wait_item(q: queue.Queue, pred: Callable[[Any], bool], timeout: float = 5.0) -> Any:
+    """The first item of the queue for which ``pred`` is true. Fails after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail("the expected item did not arrive")
+        try:
+            item = q.get(timeout=remaining)
+        except queue.Empty:
+            continue
+        if pred(item):
+            return item
+
+
+def record_of(kind: type) -> Callable[[Any], bool]:
+    """A predicate for ``wait_item``: a received line with a record of this type."""
+    return lambda it: isinstance(it, LineReceived) and isinstance(it.item, kind)
+
+
+def drain(q: queue.Queue) -> list[Any]:
+    out = []
+    while True:
+        try:
+            out.append(q.get_nowait())
+        except queue.Empty:
+            return out
