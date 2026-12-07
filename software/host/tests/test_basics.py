@@ -1,0 +1,70 @@
+"""First tests: the package starts, and the example session agrees with the record format."""
+
+from __future__ import annotations
+
+import base64
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from flopshot import __version__
+from flopshot.__main__ import environment_report, main
+
+EXAMPLE = (
+    Path(__file__).resolve().parents[2]
+    / "docs"
+    / "examples"
+    / "shot-record"
+    / "2026-12-20_143005_example"
+)
+RECORD = EXAMPLE / "records" / "0001_shot"
+
+
+def test_version_and_environment(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--env"]) == 0
+    out = capsys.readouterr().out
+    assert __version__ in out
+    assert "time.time()" in environment_report()
+
+
+def _s24(text: str) -> np.ndarray:
+    raw = np.frombuffer(base64.b64decode(text), dtype=np.uint8).reshape(-1, 3).astype(np.int32)
+    value = raw[:, 0] | (raw[:, 1] << 8) | (raw[:, 2] << 16)
+    return np.where(value >= 1 << 23, value - (1 << 24), value)
+
+
+def _records(path: Path) -> list[dict]:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line[1:]) for line in lines if line.startswith("@")]
+
+
+def test_example_radar_agrees_with_link_lines() -> None:
+    records = _records(RECORD / "link.txt")
+    shot, chunks, end = records[0], [r for r in records if r["t"] == "radar"], records[-1]
+    assert shot["t"] == "shot" and end["t"] == "shot_end"
+    assert len(chunks) == shot["radar"]["chunks"] == end["chunks"]
+    assert [c["seq"] for c in chunks] == list(range(len(chunks)))
+    q = np.concatenate([_s24(c["q"]) for c in chunks])
+    i = np.concatenate([_s24(c["i"]) for c in chunks])
+    radar = np.load(RECORD / "radar.npy")
+    assert radar.dtype == np.dtype("<i4")
+    assert radar.shape == (shot["radar"]["n"], 2)
+    np.testing.assert_array_equal(radar[:, 0], q)
+    np.testing.assert_array_equal(radar[:, 1], i)
+
+
+def test_example_record_files() -> None:
+    shot = json.loads((RECORD / "shot.json").read_text(encoding="utf-8"))
+    labels = json.loads((RECORD / "labels.json").read_text(encoding="utf-8"))
+    session = json.loads((EXAMPLE / "session.json").read_text(encoding="utf-8"))
+    assert shot["format"] == "flopshot-record" and shot["format_version"] == 1
+    assert labels["format"] == "flopshot-labels" and labels["format_version"] == 1
+    assert session["format"] == "flopshot-session" and session["format_version"] == 1
+    assert shot["session_id"] == session["session_id"]
+    for cam in ("a", "b"):
+        assert (RECORD / shot["cameras"][cam]["file"]).is_file()
+    required = [r for r in shot["checks"]["results"] if r["required"]]
+    verdict = "pass" if all(r["pass"] for r in required) else "fail"
+    assert shot["checks"]["verdict"] == verdict

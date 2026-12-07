@@ -13,3 +13,7 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+# Python tools
+.venv/
+.pytest_cache/
+.ruff_cache/
