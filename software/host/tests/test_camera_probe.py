@@ -253,6 +253,19 @@ def test_measure_mode_msmf_records_the_native_format(
     assert "native_kind" not in dshow and "native" not in report._mode_line(dshow)
 
 
+def test_measure_mode_msmf_without_frames_skips_the_native_check(
+    fast: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from fake_camera import FakeCapture
+
+    monkeypatch.setattr(FakeCapture, "read", lambda self: (False, None))
+    world = FakeWorld({"MSMF": {0: FakeDevice("a")}})
+    result, _ = measure_mode(world.open, 0, "MSMF", PRIORITY_MODES[0], 0.2)
+    assert result["verdict"] == "no-frames" and result["native_kind"] is None
+    assert "not checked" in result["native"]["error"]
+    assert world.captures[0].convert is True  # CONVERT_RGB not changed
+
+
 # ----- controls ----------------------------------------------------------------------------
 
 

@@ -299,7 +299,10 @@ def measure_mode(
         result.update(summary)
         result["verdict"] = verdict(result, mode)
         if backend == "MSMF":
-            native = native_format(cam, size)
+            if result["verdict"] == "no-frames":
+                native = {"kind": None, "error": "no frames in this mode: not checked"}
+            else:
+                native = native_format(cam, size)
             result["native"] = native
             result["native_kind"] = native.get("kind")
     result["close"] = cam.close_info
