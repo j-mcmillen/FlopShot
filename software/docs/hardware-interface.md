@@ -27,7 +27,7 @@ The reviewers took these values from datasheets. Examine them again before you u
 ## 3. Controller pins
 
 The controller is an ESP32-S3 development board with the pin sequence of the ESP32-S3-DevKitC-1.
-The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 MB of PSRAM.
+The module on the board is an ESP32-S3-WROOM-1 with 16 MB of flash memory and 8 MB of PSRAM. The bring-up firmware confirmed these two values on the owner's controller board on 6 December 2026.
 
 | Pin | Signal | Direction | Function |
 | --- | --- | --- | --- |

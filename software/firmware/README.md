@@ -14,7 +14,7 @@ It does not operate the strobe, the cameras or the radar.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
 - It gives a console on the USB port of the ESP32-S3.
 
-No person operated this build on a controller board at the time of this text.
+The owner loaded this build on the controller board on 6 December 2026. The command `info` reported an ESP32-S3 (revision 0.2), 16 MB of flash and 8 MB of octal PSRAM. This is the N16R8 module that the board design assumes.
 
 ## Console commands
 
