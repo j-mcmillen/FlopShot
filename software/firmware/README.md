@@ -72,7 +72,7 @@ The capture app sends `@<number> <command>`, for example `@17 set flash_count 4`
 - A line that starts with `@` but has no correct number gives no `ack` record. The console shows the reason.
 - A line has a maximum of 127 characters. A longer request gets an `ack` record with `ok` `false`.
 
-The console reads the lines itself (0.4.0). It accepts CR, LF or CR LF at the end of a line, and the backspace key. It has no history and no line editing with the arrow keys. Ctrl-C clears the line.
+The console reads the lines itself (0.4.0). It accepts CR, LF or CR LF at the end of a line, and the backspace key. It has no history and no line editing with the arrow keys. It ignores the arrow keys and the other escape sequences of the terminal (ESC [ ... and ESC O ...). Ctrl-C clears the line.
 
 ### Extension of the arm time
 

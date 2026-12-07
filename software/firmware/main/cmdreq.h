@@ -60,3 +60,16 @@ void cmdreq_text_append(cmdreq_text_t *t, const char *s, size_t n);
 const char *cmdreq_text_finish(cmdreq_text_t *t);
 /* JSON characters of one byte after the sanitising above: 1, 2 for '"' and '\\', 6 for a line feed. */
 size_t cmdreq_json_chars(char c);
+
+/*
+ * Escape sequences of a terminal (review F7), for example the arrow keys: ESC [ A, ESC [ 1 ; 5 C, ESC O A.
+ * The console has no line editing, so it skips them. cmdreq_esc_skip() takes each received byte and returns true
+ * if the byte belongs to an escape sequence. A control byte (CR, LF, Ctrl-C, backspace) inside a sequence ends
+ * it and is not skipped. Start with a zeroed cmdreq_esc_t.
+ */
+typedef enum { CMDREQ_ESC_NONE = 0, CMDREQ_ESC_START, CMDREQ_ESC_SEQ } cmdreq_esc_state_t;
+typedef struct {
+    cmdreq_esc_state_t state;
+} cmdreq_esc_t;
+
+bool cmdreq_esc_skip(cmdreq_esc_t *e, char c);

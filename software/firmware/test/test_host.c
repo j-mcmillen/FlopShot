@@ -667,6 +667,39 @@ static void test_lines(void)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* Console escape sequences (review F7)                                                                        */
+
+/* Feeds in through the filter and returns the bytes that the console keeps. */
+static const char *esc_keep(const char *in, size_t n)
+{
+    static char out[64];
+    cmdreq_esc_t e = { 0 };
+    size_t k = 0;
+    for (size_t i = 0; i < n && k + 1 < sizeof(out); i++) {
+        if (!cmdreq_esc_skip(&e, in[i])) out[k++] = in[i];
+    }
+    out[k] = '\0';
+    return out;
+}
+#define ESC_KEEP(s) esc_keep((s), sizeof(s) - 1)
+
+static void test_esc(void)
+{
+    CHECK_STR(ESC_KEEP("status\r"), "status\r");
+    CHECK_STR(ESC_KEEP("sta\x1b[Atus"), "status");            /* arrow up */
+    CHECK_STR(ESC_KEEP("\x1b[A\x1b[B\x1b[C\x1b[Dready"), "ready"); /* all four arrows */
+    CHECK_STR(ESC_KEEP("a\x1b[1;5Cb"), "ab");                  /* Ctrl+arrow: parameters */
+    CHECK_STR(ESC_KEEP("a\x1b[3~b"), "ab");                    /* Delete key */
+    CHECK_STR(ESC_KEEP("a\x1bOAb"), "ab");                     /* SS3 arrow (application mode) */
+    CHECK_STR(ESC_KEEP("a\x1bxb"), "ab");                      /* Alt+x */
+    CHECK_STR(ESC_KEEP("a\x1b\x1b[Ab"), "ab");                 /* ESC ESC [ A */
+    CHECK_STR(ESC_KEEP("stop\x1b[\r"), "stop\r");             /* CR ends a cut sequence and stays */
+    CHECK_STR(ESC_KEEP("a\x1b\r"), "a\r");
+    CHECK_STR(ESC_KEEP("a\x1b[1\x03"), "a\x03");               /* Ctrl-C stays */
+    CHECK_STR(ESC_KEEP("[A@1 clock"), "[A@1 clock");          /* no ESC: nothing skipped */
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Link write policy (review F1)                                                                               */
 
 static void test_link_policy(void)
@@ -705,6 +738,7 @@ int main(int argc, char **argv)
     test_ring();
     test_lines();
     test_link_policy();
+    test_esc();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

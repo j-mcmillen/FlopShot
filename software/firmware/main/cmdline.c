@@ -36,6 +36,7 @@ static size_t s_len;
 static bool s_too_long;
 static bool s_echo;
 static bool s_prev_cr;
+static cmdreq_esc_t s_esc;
 
 /*
  * Writes the echo of the line end of a typed command, if it is still due. Console task only.
@@ -197,6 +198,9 @@ static void feed(char c)
         return;
     }
     s_prev_cr = (c == '\r');
+    if (cmdreq_esc_skip(&s_esc, c)) {
+        return;                     /* arrow keys and other escape sequences: no line editing (review F7) */
+    }
     if (c == '\r' || c == '\n') {
         line_done();
         return;

@@ -133,3 +133,37 @@ const char *cmdreq_text_finish(cmdreq_text_t *t)
     t->buf[t->len] = '\0';
     return t->buf;
 }
+
+bool cmdreq_esc_skip(cmdreq_esc_t *e, char c)
+{
+    unsigned char u = (unsigned char)c;
+    switch (e->state) {
+    case CMDREQ_ESC_NONE:
+        if (u == 0x1b) {
+            e->state = CMDREQ_ESC_START;
+            return true;
+        }
+        return false;
+    case CMDREQ_ESC_START:
+        if (u == '[' || u == 'O') {
+            e->state = CMDREQ_ESC_SEQ;      /* CSI (ESC [) or SS3 (ESC O): parameters, then a final byte */
+            return true;
+        }
+        if (u == 0x1b) {
+            return true;                    /* a new ESC */
+        }
+        e->state = CMDREQ_ESC_NONE;
+        return u >= 0x20 && u <= 0x7e;      /* ESC and one character (for example Alt+x): both skipped */
+    default:
+        if (u >= 0x20 && u <= 0x3f) {
+            return true;                    /* parameter and intermediate bytes, for example "1;5" */
+        }
+        if (u >= 0x40 && u <= 0x7e) {
+            e->state = CMDREQ_ESC_NONE;     /* the final byte, for example 'A' of an arrow key */
+            return true;
+        }
+        /* A control byte (CR, Ctrl-C, backspace) or a byte above 126 ends the sequence. ESC starts a new one. */
+        e->state = (u == 0x1b) ? CMDREQ_ESC_START : CMDREQ_ESC_NONE;
+        return u == 0x1b;
+    }
+}
