@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol version 1
+# FlopShot controller link, protocol versions 1 and 2
 
-Applies to: controller firmware 0.3.0.
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6) and controller firmware 0.4.0 (protocol version 2, sections 2 to 7).
 
 ## 1. About this document
 
@@ -8,9 +8,9 @@ This document gives the records that the controller firmware sends to the comput
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 
-**Nobody has run this protocol on hardware.** The firmware build has no errors and no warnings. No computer software reads the records at this time.
+**Nobody has run this protocol on hardware.** The firmware build has no errors and no warnings.
 
-Section 7 gives protocol version 2. Version 2 is a plan for the capture app. No firmware has it at this time. Sections 2 to 6 give version 1, which firmware 0.3.0 has.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7.
 
 ## 2. Connection
 
@@ -200,9 +200,9 @@ Records of other types can come between these records. For example, a `fault` re
 
 No person measured these values on a board.
 
-## 7. Protocol version 2 (plan)
+## 7. Protocol version 2
 
-**Status: plan.** No firmware has these functions at this time. Issue #27 adds them to the firmware. Issue #22 is the record of this specification. When the firmware has them, move this text into sections 2 to 6 and remove this section.
+**Status: implemented in firmware 0.4.0, not run on hardware.** Issue #27 added the functions to the firmware. Issue #22 is the record of this specification. The text stays in this section, because other documents refer to the sections 7.1 to 7.8. Section 7.10 gives the details of firmware 0.4.0.
 
 The capture app needs these functions. Version 2 keeps all records of version 1. It adds commands, records and fields.
 
@@ -307,7 +307,7 @@ Version 2 adds these rules. The firmware enforces them. They do not depend on th
 
 The result: while the user hits real shots, the strobe stays armed for a maximum of `auto_limit_s` after the last key of the user. When the user stops, the strobe disarms at the end of the arm time (300 s with the default of the app). The rule for `ready auto` in the app is in section 9 of [the capture app design](capture-app-design.md).
 
-Rule R5 of the firmware README and section 4 of [the hardware interface document](hardware-interface.md) say that each arm has a time limit of 600 s. Issue #27 must change them to these rules.
+Rule R5 of the firmware README and section 4 of [the hardware interface document](hardware-interface.md) give these rules (firmware 0.4.0).
 
 ### 7.5 Longer radar history and trigger history
 
@@ -456,6 +456,62 @@ The `fault` record can be lost if the computer does not read the port (section 2
 
 ### 7.9 Items that are open
 
-- The speed of the link for long transfers. Issue #27 measures it. If the link cannot send 10 s of radar data in 16 s, the dump becomes shorter. The capture does not stop during a dump.
+- The speed of the link for long transfers. Measure it with `dump 10` on the owner's computer (`send_ms` in `dump_end`). If the link cannot send 10 s of radar data in 16 s, the dump becomes shorter. The capture does not stop during a dump.
+- The time of `stop` and `disarm` during a dump. Measure it on the board.
 - The time that the firmware ignores GPIO18 after a microphone event. The value 20 ms is a first value.
-- When the firmware has these functions, these documents must change: the firmware README (commands, settings, rule R5), [the hardware interface document](hardware-interface.md) (section 4, the time limit of the arm), and sections 2 to 6 of this document.
+- The time limit of one line of a dump (500 ms) is a first value.
+- The settings for more than one frame (section 7.7) are issue #42.
+- The firmware README and section 4 of [the hardware interface document](hardware-interface.md) have the rules of section 7.4 (firmware 0.4.0).
+
+### 7.10 Details of firmware 0.4.0
+
+These details are not in the sections 7.1 to 7.8. The app can use them.
+
+Requests (section 7.1):
+
+- The firmware does not echo a line that starts with `@`, and it shows no prompt after it. The answer of the command also goes to the console as text.
+- The number must come immediately after the `@`, and a space must follow it. A line that starts with `@` but has no correct number (1 to 999999) gives no `ack` record. The console shows the reason.
+- A request with no command, or with a command that the firmware does not know, gives an `ack` record with `ok` `false`.
+- A request line longer than 127 characters gives an `ack` record with `ok` `false` and an empty `cmd`.
+- `cmd` has a maximum of 32 characters.
+- `text`: the firmware removes CR and the line breaks at the end. A line break in the text is `\u000a`. Other control characters become `?`. The text also stops at 3000 characters after the JSON escapes. If the firmware cuts the text, the text ends with `...`.
+- An `ack` record with more fields (`clock`, `get`) always has an empty `text`. `get` with a request number does not show the table on the console.
+- `ok` is `false` also when a command operated but reported a failure, for example `selftest` with the result FAIL.
+- The output of `help` does not go into `text`.
+
+Extension of the arm time (section 7.4):
+
+- The new arm time replaces the old end time, also if it is shorter.
+- An automatic extension near the limit gives a full new arm time. Thus the strobe can stay armed for a maximum of `auto_limit_s` + 600 s after the last key of the user.
+- If a flash sequence runs, the extension waits for its end (500 ms maximum).
+- The `state` record of an extension comes before the `ack` record. A `state` record with `idle` that follows a disarm never comes before the `state` record of an extension that the firmware did before the disarm.
+
+History (section 7.5):
+
+- The firmware records no microphone events in the first 5 s after start-up.
+- The list of ignored triggers does not have the command `trig`. The firmware counts an ignored `trig` in `ignored_triggers` only.
+- The detector value of a 5 ms block is 0 until the noise floor exists (the first block after the start or a restart of the radar clocks).
+
+Dump (section 7.6):
+
+- `req` is `null` if the command had no request number.
+- `cmd_us` is the time of the end of the received line. `to_us` is `cmd_us`. `from_us` is `cmd_us` - `seconds` x 1000000.
+- The firmware waits a maximum of 300 ms for the radar data up to `to_us`. Then it sends the dump.
+- If the window starts before the start-up of the controller, the radar data starts at the first sample. If the ring has no data, `radar.n` is 0, `radar.first_us` is `null` and `radar.chunks` is 0.
+- `det.first_us` is the start of the first block that is fully in the window. The `dump_det` records have the values of the blocks that are fully in the radar data of the dump.
+- Limits of the lists, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32, `shots` 24. If the window has more ignored triggers or shots, the record has the newest ones.
+- `shots` has the shots with `trigger_us` in the window.
+- `radar_chunks` and `det_chunks` in `dump_end` are the records that the firmware wrote completely to the port.
+- The reasons in `dump_end` are: "The strobe monitor found a fault.", "New radar data overwrote data that the firmware did not send.", "The link stalled: one line took more than 500 ms, or no computer read the port." and "The link was busy for more than 2 s.".
+- If no computer is connected to the USB port, the dump stops at the first line.
+
+Shot records (section 7.7):
+
+- The firmware gives one camera trigger for each shot. `camera_trigger_us` has one value, the same as `camera_us`. `frame_flash_us` has one list: the same values as `flash_us` (an empty list if the firmware gave no flash).
+- The `settings` of a `shot` record are the settings at the trigger of the shot.
+- If a block is missing in the radar window, the detector values after the gap have no value for that block. Then the time of value k is not `first_us` + k x 5000 us. The `shot` record shows this with `missing` not 0.
+
+`hello` and `state` (section 7.8):
+
+- `boot` comes from the random number generator of the ESP32-S3 with Wi-Fi and Bluetooth off. ESP-IDF uses the internal 8 MHz oscillator as the noise source in this condition. The value is not certified as random. If it is random, two start-ups give the same value with a probability of 1 in 4 294 967 296.
+- `fault` is `true` if the strobe monitor reported a fault during the arm session (then `reason` is the text of the `fault` record), or if the strobe module has a latched fault (then `reason` starts with "The strobe module has a fault:").

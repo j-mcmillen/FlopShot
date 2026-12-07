@@ -70,6 +70,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Keep a minimum of 400 microseconds between the end of one flash and the start of the subsequent flash.
 - The firmware permits a flash time of 1 microsecond to 40 microseconds, a maximum of 16 flashes in one sequence, and a maximum sequence time of 500 milliseconds.
 - ARM has a time limit: 30 seconds as standard, 600 seconds as a maximum. Then the firmware sets ARM to low.
+- In a normal arm session, the firmware can extend the time limit (firmware 0.4.0, [controller link](controller-link.md) section 7.4). Each extension sets a new end time of 1 second to 600 seconds from the extension. An automatic extension is permitted only if the last extension by the user is not more than `auto_limit_s` ago (3600 seconds as standard). A bench arm has no extension. An extension never sets ARM to high.
 - Set ARM to low when the system does not wait for a shot. ARM stays high between two shots of one session, for the lock-out time (a maximum of 5 seconds).
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The firmware cannot change this.
 - A resistor holds ARM low during reset. Do not use a pull-up on GPIO9.

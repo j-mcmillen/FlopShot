@@ -7,9 +7,9 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.3.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer.
+The firmware is version 0.4.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 2 of [the controller link](../docs/controller-link.md) (section 7).
 
-**Nobody has run this version on hardware.** The build has no errors and no warnings. No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
+**Nobody has run this version on hardware.** The build has no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -18,8 +18,12 @@ The firmware is version 0.3.0. It operates the strobe, the cameras, the micropho
 - It has the hold test and the flash test for the first power procedure.
 - It has a loop-back self test for a controller board without the timing and strobe board.
 - It runs the shot sequence: trigger, cameras, flashes, record (section "The shot sequence").
-- It receives the radar data continuously and keeps the last 3 seconds in the PSRAM.
+- It receives the radar data continuously and keeps the last 16 seconds in the PSRAM, with the detector value of each 5 ms block.
+- It records the microphone events and the ignored triggers, also in IDLE.
 - It sends machine records to the computer on the console port. [The controller link document](../docs/controller-link.md) gives the records.
+- It accepts requests with a number from the capture app and answers each one with an `ack` record (version 2).
+- It extends the arm time on request (`ready` while armed, `ready auto`). The rules are in the firmware (rule R5).
+- It sends the data of the last 1 s to 10 s on request (`dump`), while the capture continues.
 - It does not start Wi-Fi or Bluetooth.
 
 The radar detection (version 0) is a **placeholder**. It finds more signal power than usual. It does not find a club. Do not use it to decide that the club detection operates.
@@ -41,8 +45,9 @@ The owner loaded the bring-up build (0.1.0) on the controller board on 6 Decembe
 | `flashtest [width_us]` | Measures the bank voltage before one flash and 5 ms after it. The default width is 40 us. |
 | `selftest [count] [width_us] [period_us]` | Loop-back test from GPIO8 to GPIO12. Only when the strobe is disarmed. The defaults are 4 pulses, 12 us and 1000 us. The limits are the same as for `flash`. |
 | `status` | Shows the state, the arm mode, the seconds that remain, the bank voltage, the number of flashes and the last fault |
-| `ready [seconds]` | Normal arm, then the sequencer waits for a trigger. The default time is 30 s. The maximum time is 600 s. |
-| `ready bench [seconds]` | Bench arm, then the sequencer waits for a trigger. The rules of `arm bench` are applicable. |
+| `ready [seconds]` | In IDLE: normal arm, then the sequencer waits for a trigger. The default time is 30 s. The maximum time is 600 s. In a normal arm session: user extension (section "Extension of the arm time"). |
+| `ready bench [seconds]` | Bench arm, then the sequencer waits for a trigger. The rules of `arm bench` are applicable. Only in IDLE. |
+| `ready auto [seconds]` | Automatic extension of a normal arm session (section "Extension of the arm time"). Not in IDLE. |
 | `stop` | Sets the flash command to low, then ARM to low. The sequencer goes to IDLE. This command always operates. |
 | `trig` | Manual trigger. Only in READY. |
 | `shot` | Shows the state of the sequencer and the last shot record |
@@ -50,9 +55,46 @@ The owner loaded the bring-up build (0.1.0) on the controller board on 6 Decembe
 | `radar restart` | Stops the radar clocks for 20 ms and starts them again. Do this after the radar supply changes. |
 | `set <name> <value>` | Changes one setting. The section "Settings" gives the names. |
 | `get [name]` | Shows the settings, or one setting, with the range |
+| `clock` | Shows the `esp_timer` time. With a request number, the `ack` record has the field `now_us`. |
+| `dump [seconds]` | Sends the radar data, the detector values, the microphone events, the ignored triggers and the shots of the last 1 s to 10 s (default 10 s) as records. Only one dump at a time. |
 | `help` | Shows the commands |
 
 If the firmware refuses a command, it shows the reason.
+
+### Requests with a number
+
+The capture app sends `@<number> <command>`, for example `@17 set flash_count 4`. The number is 1 to 999999. The firmware does the command, then it sends one `ack` record ([controller link](../docs/controller-link.md), section 7.1).
+
+- The firmware does not echo a request line. It shows no prompt after it.
+- The answer of the command goes to the console and into the field `text` of the `ack` record (1000 characters maximum, cut with `...`).
+- `ok` is `true` if the firmware did the command. A refusal gives `ok` `false` and the text "Refused: ...".
+- `get` and `clock` with a request number give an empty `text` and more fields (sections 7.2 and 7.3).
+- A line that starts with `@` but has no correct number gives no `ack` record. The console shows the reason.
+- A line has a maximum of 127 characters. A longer request gets an `ack` record with `ok` `false`.
+
+The console reads the lines itself (0.4.0). It accepts CR, LF or CR LF at the end of a line, and the backspace key. It has no history and no line editing with the arrow keys. Ctrl-C clears the line.
+
+### Extension of the arm time
+
+These rules are in the firmware ([controller link](../docs/controller-link.md), section 7.4). They do not depend on the app.
+
+| Command | Sequencer state | Result |
+| --- | --- | --- |
+| `ready [seconds]` | IDLE | Normal arm. This starts an arm session. |
+| `ready bench [seconds]` | IDLE | Bench arm. This starts an arm session. |
+| `ready [seconds]` | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now |
+| `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now. Refused if the last user extension (or the start of the session) is more than `auto_limit_s` ago. |
+| `ready auto [seconds]` | IDLE | Refused |
+| `ready ...` (any) | Bench arm | Refused |
+| `ready bench ...` | Normal arm | Refused |
+
+- The new arm time is 1 s to 600 s from the command. It replaces the old end time, also if it is shorter.
+- The firmware applies the extension immediately, also during a shot and the lock-out. If a flash sequence runs, the extension waits for its end (500 ms maximum).
+- The extension changes only the end of the arm time. It does not set ARM to high. If the strobe is disarmed, the firmware refuses the extension.
+- After each extension the firmware sends a `state` record with the new `seconds`.
+- `auto_limit_s` 0 stops all automatic extensions.
+- An automatic extension near the limit gives a new arm time from now. Thus the strobe can stay armed for a maximum of `auto_limit_s` + 600 s after the last user key.
+- The command `status` shows the time since the last user extension.
 
 While the sequencer is not IDLE, the firmware refuses `arm`, `flash`, `hold`, `flashtest` and `selftest`. Type `stop` first. The command `disarm` always operates. After `disarm`, the sequencer goes to IDLE in less than 50 ms.
 
@@ -85,7 +127,7 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R2. A flash is from 1 us to 40 us. Only the hold test is longer (1 ms).
 - R3. The time from the end of one flash to the start of the next flash is a minimum of 400 us.
 - R4. The firmware gives flashes only when the strobe is armed. One sequence has a maximum of 16 flashes and a maximum length of 500 ms.
-- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates.
+- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates. Version 0.4.0: in a normal arm session, an extension sets a new end time of 1 s to 600 s from the command (section "Extension of the arm time"). An automatic extension is refused when the last user extension (or the start of the session) is more than `auto_limit_s` ago. A bench arm has no extension. An extension never sets ARM to high.
 - R6. Normal arm needs a bank voltage from 13.0 V to 15.8 V. Above 15.8 V, no arm is permitted.
 - R7. Bench arm is a different command. It permits a bank voltage up to 15.8 V. The firmware records the bank voltage at the start.
 - R8. While the strobe is armed, the firmware monitors the bank voltage. It disarms above 15.8 V. It disarms and gives a warning if the bank voltage stays low for more than 1 s.
@@ -93,6 +135,8 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R10. The flash command is high only during a commanded pulse. This is also true when the pulse generator starts.
 
 Version 0.3.0 adds two functions to the strobe module: `strobe_is_armed()` and `strobe_last_sequence()`. They only read the state. They take the mutex. The monitor also sends each fault to the computer as a `fault` record. No other file writes or configures GPIO8 or GPIO9.
+
+Version 0.4.0 adds one function that changes the state: `strobe_extend()`. It sets a new end of the arm time under the rules of section 7.4 of the controller link (the decision is `strobe_check_extend()` in `main/strobe_logic.c`). It does not touch a pin. It also adds read-only functions: `strobe_fault_count()`, `strobe_fault_text()`, and the field `since_user_s` of `strobe_get_status()`. The sequencer arms, extends and flashes only through the strobe module.
 
 If the firmware finds a low bank voltage for more than 1 s, a failure possibly keeps the emitters on. Disconnect the power supply immediately. Keep away from the emitters. Restart the controller before you arm again.
 
@@ -122,6 +166,7 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `radar_pre_ms` | 50 | 0 to 500 | ms | Radar data before the trigger |
 | `radar_post_ms` | 100 | 0 to 1000 | ms | Radar data after the trigger |
 | `lockout_ms` | 500 (first value) | 0 to 5000 | ms | After a shot, the firmware ignores the triggers for this time |
+| `auto_limit_s` | 3600 | 0 to 3600 | s | `ready auto` is refused if the last user extension (or the start of the arm session) is more than this time ago. 0 stops all automatic extensions. |
 
 The strobe module checks the flash values again before each flash. The settings cannot hold a flash sequence that the strobe module refuses.
 
@@ -132,7 +177,7 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 | State | What occurs | Time-out |
 | --- | --- | --- |
 | IDLE | ARM is low. The detectors are off. | None |
-| READY | The strobe is armed. The radar detector and the microphone trigger listen. | The arm time (600 s maximum). Then IDLE. |
+| READY | The strobe is armed. The radar detector and the microphone trigger listen. | The arm time (600 s maximum from the arm or from the last extension). Then IDLE. |
 | TRIGGERED | The first trigger starts the shot. The two camera trigger pins go high with one register write. | None |
 | WAIT_SHUTTER | `camera_sync strobe`: the firmware waits until the two shutters are open | `shutter_timeout_us` (20 ms). Then no flash. |
 | FLASH | The firmware waits `flash_delay_us` after the later shutter opened (or `camera_delay_us` after the camera trigger). Then it gives the flashes. | The sequence is 500 ms or less |
@@ -145,6 +190,10 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 - Each shot has one start only. The firmware ignores a second trigger during a shot or during the lock-out. It counts the ignored triggers.
 - The firmware ignores the microphone and the radar detection from the start of each flash to 1.5 ms after it (first value). It also ignores them for 5 s after start-up (microphone) and 5 s after the radar clocks start (radar).
 - The firmware records the radar data, also during the flashes.
+- Microphone events (0.4.0): the firmware records the time of each falling edge on GPIO18 that is not in the flash blanking, also in IDLE. After each event it ignores GPIO18 for 20 ms (first value). It keeps the last 64 events. The first event while the microphone trigger listens starts the shot, as in 0.3.0.
+- Ignored triggers (0.4.0): the firmware keeps the time and the source (`radar` or `mic`) of the last 64 triggers that it ignored. An ignored `trig` command is counted, but it is not in this list.
+- The `shot` record has the settings of the shot, `camera_trigger_us` and `frame_flash_us`. The `shot_det` records follow the `radar` records ([controller link](../docs/controller-link.md), section 7.7).
+- If a fault of the strobe monitor causes the disarm, the `state` record has `fault` `true` and the fault message.
 - After the arm time, the strobe module disarms. The sequencer goes to IDLE and tells the computer.
 - The command `stop` disarms immediately and the sequencer goes to IDLE. If a shot is in progress, the record shows `aborted`.
 - After each shot, the firmware does a check: all flashes must be between the open edge and the close edge of the two cameras. The flag `flashes_in_exposure` gives the result.
@@ -185,9 +234,50 @@ Result: a complete record goes to the computer. `shutter_a_seen` and `shutter_b_
 
 The steps 2 to 4 are not in the brief of the lead. The brief gives only GPIO10, `ready bench 60`, `set camera_sync delay` and `trig`. Those four steps also give a record, but false triggers can occur before the `trig` command.
 
+## The missed-shot dump
+
+The file `main/dump.c` has the command `dump [seconds]` ([controller link](../docs/controller-link.md), section 7.6).
+
+1. The console task checks the command. It records the time of the command, the sequencer state and the settings. It sends the `ack` record.
+2. The dump task (low priority) waits until the radar data of the time of the command is in the ring buffer (300 ms maximum).
+3. It sends `dump`, the `dump_radar` records (450 samples each, the oldest first), the `dump_det` records (200 values each) and `dump_end`.
+
+- The sequencer, the radar, the strobe monitor and the console continue during the dump. `stop` and `disarm` operate in the console task, which has a higher priority than the dump task.
+- The dump task makes each line in its own buffer. It holds the link lock only to write the line. After each line it waits while other records wait for the lock.
+- The firmware refuses a second `dump` until `dump_end`.
+- The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
+- The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3846 characters (host test).
+- A window that starts before the start-up of the controller starts at the first sample.
+
+PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB.
+
+### Bench test of protocol version 2
+
+Do this test only on a controller board without the timing and strobe board. Do the steps 1 to 5 of the procedure above first. Type the lines exactly as shown, with the `@`. The firmware does not echo a line that starts with `@`.
+
+1. Type `@1 clock`. Result: an `ack` record with `"cmd":"clock"`, `"ok":true` and `now_us`.
+2. Type `@2 get`. Result: an `ack` record with `settings` and `ranges`. `auto_limit_s` is 3600.
+3. Type `@3 ready auto 60`. Result: `"ok":false`. An automatic extension cannot start an arm.
+4. Type `@4 dump 2`. Result: an `ack` record, then `dump`, 214 `dump_radar` records, 2 `dump_det` records and `dump_end` with `"complete":true`. Without the radar, the samples are zeros or noise. Read `send_ms`.
+5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
+6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
+7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
+8. Type `info`. Result: a `hello` record with `"proto":2`, `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
+
 ## Known limits
 
 - Nobody has run this version on hardware.
+- The speed of the link for long transfers is not known. 10 s of radar data is approximately 4.0 MB of text. The ring buffer keeps 16 s, so the dump must send it in less than approximately 16 s (250 kB/s). Measure it with `dump 10`: `send_ms` in `dump_end`.
+- The time of `stop` and `disarm` during a dump is not measured. If the computer stops to read the port, a dump line can hold the console output for 500 ms. The disarm itself does not wait for the link.
+- An extension waits for a running flash sequence (500 ms maximum). Then its `ack` record can come later than 100 ms.
+- The 20 ms hold-off of the microphone is a first value. An impact sound less than 20 ms after another microphone event does not give an event and does not start a shot.
+- The microphone records no events in the first 5 s after start-up.
+- The output of `help` does not go into the `text` of an `ack` record.
+- The `boot` number comes from the hardware random number generator with Wi-Fi and Bluetooth off. ESP-IDF uses the internal 8 MHz oscillator as the noise source in this condition. The number is not certified as random. It is sufficient to find a restart.
+- The detector value of a block before the noise floor exists (the first block after a start or a restart of the clocks) is 0.
+- If samples are missing in a window, the times of the detector values after the gap can be wrong (the records give the time of the first block of each chunk only).
+- The ring counter has 32 bits. After 248 days without a restart, the slots of the ring are not correct for 16 s. Restart the controller before 248 days.
 - The radar detection (version 0) is a placeholder. Its threshold and block count are first values.
 - All times marked "first value" are estimates. Measure them on the first board.
 - The camera trigger delay is not known. The firmware cannot use it.
@@ -208,7 +298,15 @@ The steps 2 to 4 are not in the brief of the lead. The brief gives only GPIO10, 
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-0.3.0-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.4.0-esp32s3.bin`. This makes one file in the folder `build/`.
+
+## Tests on a computer
+
+The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line.
+
+1. Install gcc (and python3 for the JSON check).
+2. Do the command `sh software/firmware/test/run_host_tests.sh`.
+3. Read the last lines. All checks must pass.
 
 ## Load the firmware without ESP-IDF
 
@@ -227,19 +325,27 @@ If the page cannot connect: hold the BOOT button, push and release the RESET but
 | --- | --- |
 | `main/board.h`, `main/board.c` | Pins of the timing and strobe board, safe condition of the pins, bank voltage measurement |
 | `main/strobe.h`, `main/strobe.c` | Strobe control: arm, flashes, monitor, hold test, flash test, self test |
-| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision and pulse sequence. These functions do not use the hardware. |
+| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision, extension decision (0.4.0) and pulse sequence. These functions do not use the hardware. |
 | `main/blank.h`, `main/blank.c` | The time window around each flash in which the triggers are ignored |
-| `main/settings.h`, `main/settings.c` | Settings of the shot sequence, commands `set` and `get` |
+| `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get` |
+| `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON. These functions do not use the hardware. |
 | `main/radar.h`, `main/radar.c` | I2S reception from the radar converter, ring buffer, detection, `radar restart` |
-| `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0). These functions do not use the hardware. |
-| `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18) |
+| `main/radar_ring.h`, `main/radar_ring.c` | Readers of the ring buffer for a shot and for a dump, with the overwrite check. These functions do not use the hardware. |
+| `main/radar_dsp.h`, `main/radar_dsp.c` | Radar block calculations (detection version 0) and the detector value. These functions do not use the hardware. |
+| `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off |
+| `main/evring.h`, `main/evring.c` | Ring of time-stamped events (microphone events, ignored triggers, shot starts). These functions do not use the hardware. |
 | `main/camera.h`, `main/camera.c` | Camera triggers (GPIO17, GPIO11) and shutter signals (GPIO15, GPIO16) |
 | `main/shot.h`, `main/shot.c` | Shot sequencer, commands `ready`, `stop`, `trig`, `shot`, `radar` |
 | `main/shot_logic.h`, `main/shot_logic.c` | Check of the flashes against the exposures. These functions do not use the hardware. |
 | `main/shot_record.h` | The record of one shot |
-| `main/link.h`, `main/link.c` | Records to the computer ([controller link](../docs/controller-link.md)) |
+| `main/link.h`, `main/link.c` | Records to the computer ([controller link](../docs/controller-link.md)): the lock and the writes to the USB port |
+| `main/link_fmt.h`, `main/link_fmt.c` | The JSON objects of all records, with the worst-case line lengths. These functions do not use the hardware. |
 | `main/jsonw.h`, `main/jsonw.c` | JSON writer and base64 encoder. These functions do not use the hardware. |
-| `main/main.c` | Report and console |
+| `main/cmdline.h`, `main/cmdline.c` | Console: line reader, requests with a number, `ack` records, `cmd_printf()` |
+| `main/cmdreq.h`, `main/cmdreq.c` | Request parser and the text of an `ack` record. These functions do not use the hardware. |
+| `main/dump.h`, `main/dump.c` | Command `dump` and the dump task |
+| `main/main.c` | Report, start-up, commands of the strobe, `clock` |
+| `test/run_host_tests.sh`, `test/test_host.c` | Unit tests of the functions that do not use the hardware (gcc on a computer) |
 | `sdkconfig.defaults` | Settings of the project |
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE FIRMWARE THAT CONTROLS THE STROBE.**
