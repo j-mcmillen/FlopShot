@@ -16,6 +16,7 @@ _Static_assert(PIN_MIC_TRIG_N < 32, "the status clear below uses the first GPIO 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static bool s_enabled;                  /* listening for a trigger */
 static bool s_irq_on;                   /* the interrupt is on (not in the start blank or a hold-off) */
+static bool s_timer_due;                /* the interrupt handler will start the hold-off timer (review F4) */
 static int64_t s_edge_us = INT64_MIN;
 static TaskHandle_t s_task;
 static uint32_t s_bit;
@@ -25,7 +26,8 @@ static esp_timer_handle_t s_rearm;      /* end of the start blank and of each ho
 
 /*
  * Minimum work: read the time, check the flash blanking, record the event, turn the interrupt off for the
- * hold-off, keep the first event as the trigger when listening, notify the sequencer.
+ * hold-off, keep the first event as the trigger when listening, notify the sequencer, then start the hold-off
+ * timer (review F4: the notification first).
  */
 static void IRAM_ATTR mic_isr(void *arg)
 {
@@ -44,6 +46,7 @@ static void IRAM_ATTR mic_isr(void *arg)
         s_st.events++;
         gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);   /* hold-off: ignore the pin for MIC_HOLDOFF_US */
         s_irq_on = false;
+        s_timer_due = true;
         holdoff = true;
         if (s_enabled) {
             s_edge_us = now;
@@ -55,13 +58,18 @@ static void IRAM_ATTR mic_isr(void *arg)
     TaskHandle_t task = s_task;
     uint32_t bit = s_bit;
     portEXIT_CRITICAL_ISR(&s_mux);
-    if (holdoff && esp_timer_start_once(s_rearm, MIC_HOLDOFF_US) != ESP_OK) {
-        portENTER_CRITICAL_ISR(&s_mux);
-        s_st.rearm_errors++;      /* mic_enable() turns the interrupt on again */
-        portEXIT_CRITICAL_ISR(&s_mux);
-    }
     if (notify) {
+        /* Review F4: the sequencer first (core 1), so the timer start does not delay the camera trigger. */
         xTaskNotifyFromISR(task, bit, eSetBits, &woken);
+    }
+    if (holdoff) {
+        bool started = (esp_timer_start_once(s_rearm, MIC_HOLDOFF_US) == ESP_OK);
+        portENTER_CRITICAL_ISR(&s_mux);
+        s_timer_due = false;
+        if (!started) {
+            s_st.rearm_errors++;  /* mic_enable() turns the interrupt on again */
+        }
+        portEXIT_CRITICAL_ISR(&s_mux);
     }
     if (woken == pdTRUE) {
         portYIELD_FROM_ISR();
@@ -111,7 +119,7 @@ void mic_enable(void)
     portENTER_CRITICAL(&s_mux);
     s_edge_us = INT64_MIN;
     s_enabled = true;
-    bool off = !s_irq_on;
+    bool off = !s_irq_on && !s_timer_due;   /* not between the notification and the timer start */
     portEXIT_CRITICAL(&s_mux);
     /* Normally the timer turns the interrupt on. If the timer did not start (rearm_errors), do it here. */
     if (off && s_rearm != NULL && !esp_timer_is_active(s_rearm)) {
