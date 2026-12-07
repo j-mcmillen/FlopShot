@@ -1,0 +1,143 @@
+"""Find the images of the ball in one camera frame (first, simple method).
+
+capture-app-design.md section 13: "at least 2 bright round objects at different positions".
+The strobe shows the ball once for each flash, so a moving ball gives one bright round object
+for each flash. A ball that does not move gives one position only.
+
+Method:
+1. Estimate the background level (median of a sub-sampled image).
+2. Smooth the image with a small box filter (removes single-pixel noise).
+3. Threshold at background + BALL_THRESHOLD_ABOVE_BACKGROUND (and not below BALL_MIN_LEVEL).
+4. Connected components (8-connected) with their area and bounding box.
+5. Keep the blobs with a ball-like area and a round shape (bounding-box aspect and fill).
+6. Merge blob centres that are closer than BALL_MIN_SEPARATION_PX: they are one position.
+
+All thresholds are FIRST VALUES. Milestone 5 tunes them with real images of real shots.
+No I/O, no threads. Pure numpy and OpenCV.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+# --- Tuning constants (FIRST VALUES: milestone 5 tunes them with real shot images) -------------
+
+# Smoothing box size in pixels, before the threshold. Removes single-pixel sensor noise.
+BALL_BLUR_PX = 5
+# Step of the sub-sampling for the background estimate (median of every Nth pixel and row).
+BALL_BACKGROUND_STEP = 8
+# A pixel is "bright" when it is this many grey levels above the background median.
+BALL_THRESHOLD_ABOVE_BACKGROUND = 40
+# A pixel is never "bright" below this grey level, also with a very dark background.
+BALL_MIN_LEVEL = 30
+# Area of one ball image in pixels (after the threshold). The ball (43 mm) is approximately
+# 30 px to 40 px wide in the example images; the range is wide until real images exist.
+BALL_MIN_AREA_PX = 30
+BALL_MAX_AREA_PX = 20_000
+# Roundness: short side / long side of the bounding box. A disc gives 1.0, a club face
+# seen from the side gives much less.
+BALL_MIN_ASPECT = 0.7
+# Roundness: blob area / bounding-box area. A disc gives pi/4 = 0.785, a filled square 1.0,
+# a ring or a diagonal line much less.
+BALL_MIN_FILL = 0.6
+BALL_MAX_FILL = 0.9
+# Two blob centres closer than this are one position (the same place on the image).
+BALL_MIN_SEPARATION_PX = 10.0
+# More positions than this is not a ball: the firmware gives a maximum of 16 flashes for each
+# shot (strobe rules), so more round objects come from the scene (lamps, reflections, noise).
+BALL_MAX_POSITIONS = 16
+
+
+@dataclass(frozen=True, slots=True)
+class BallFindResult:
+    """Result for one image."""
+
+    # Distinct centres (x, y) of the round blobs, largest blob first. A maximum of
+    # BALL_MAX_POSITIONS + 1 entries: the search stops there.
+    positions: tuple[tuple[float, float], ...]
+    bright_blobs: int  # all bright connected regions, round or not (diagnostics)
+    round_blobs: int  # the regions that pass the area and roundness limits
+    threshold: int  # grey level used
+
+    @property
+    def count(self) -> int:
+        return len(self.positions)
+
+
+def decode_image(data: np.ndarray | bytes | bytearray | memoryview) -> np.ndarray | None:
+    """A 2-D uint8 image from an array or from JPEG (or PNG) bytes. ``None`` if not possible.
+
+    A 3-channel array (BGR) is changed to grey. Other dtypes or shapes give ``None``.
+    """
+    if isinstance(data, (bytes, bytearray, memoryview)):
+        buf = np.frombuffer(data, dtype=np.uint8)
+        if buf.size == 0:
+            return None
+        img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+        if img is None:
+            return None
+        return img
+    if not isinstance(data, np.ndarray) or data.dtype != np.uint8:
+        return None
+    if data.ndim == 2:
+        return data
+    if data.ndim == 3 and data.shape[2] == 3:
+        return cv2.cvtColor(data, cv2.COLOR_BGR2GRAY)
+    if data.ndim == 3 and data.shape[2] == 1:
+        return data[:, :, 0]
+    return None
+
+
+def _distinct(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Greedy merge: keep a point only if it is far enough from all kept points.
+
+    Stops after BALL_MAX_POSITIONS + 1 points: more is "too many" in all cases, and the stop
+    keeps the time short for an image of noise.
+    """
+    kept: list[tuple[float, float]] = []
+    for p in points:
+        if all(math.dist(p, k) >= BALL_MIN_SEPARATION_PX for k in kept):
+            kept.append(p)
+            if len(kept) > BALL_MAX_POSITIONS:
+                break
+    return kept
+
+
+def find_balls(image: np.ndarray) -> BallFindResult:
+    """Find the bright round objects in a 2-D uint8 image.
+
+    Raises ValueError if ``image`` is not a non-empty 2-D uint8 array.
+    """
+    if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
+        raise ValueError("find_balls needs a non-empty 2-D uint8 image")
+    background = float(np.median(image[::BALL_BACKGROUND_STEP, ::BALL_BACKGROUND_STEP]))
+    threshold = int(max(BALL_MIN_LEVEL, background + BALL_THRESHOLD_ABOVE_BACKGROUND))
+    if threshold >= 255:
+        # Nothing can be brighter than the threshold (a white image).
+        return BallFindResult((), 0, 0, 255)
+    smooth = cv2.blur(image, (BALL_BLUR_PX, BALL_BLUR_PX))
+    # THRESH_BINARY sets pixels > thresh; use threshold - 1 so that ">= threshold" is bright.
+    _, mask = cv2.threshold(smooth, threshold - 1, 255, cv2.THRESH_BINARY)
+    n, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    # Vectorised filter: an image of noise can give very many regions. Row 0 is the background.
+    area = stats[1:, cv2.CC_STAT_AREA].astype(np.int64)
+    w = stats[1:, cv2.CC_STAT_WIDTH].astype(np.float64)
+    h = stats[1:, cv2.CC_STAT_HEIGHT].astype(np.float64)
+    aspect = np.minimum(w, h) / np.maximum(w, h)
+    fill = area / (w * h)
+    keep = (
+        (area >= BALL_MIN_AREA_PX)
+        & (area <= BALL_MAX_AREA_PX)
+        & (aspect >= BALL_MIN_ASPECT)
+        & (fill >= BALL_MIN_FILL)
+        & (fill <= BALL_MAX_FILL)
+    )
+    idx = np.flatnonzero(keep)
+    # Largest first, so the merge keeps the main blob of a position.
+    idx = idx[np.argsort(-area[idx], kind="stable")]
+    points = [(float(centroids[i + 1, 0]), float(centroids[i + 1, 1])) for i in idx]
+    return BallFindResult(tuple(_distinct(points)), n - 1, len(idx), threshold)
