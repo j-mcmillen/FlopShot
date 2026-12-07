@@ -1,0 +1,125 @@
+/*
+ * FlopShot strobe control: ARM (GPIO9), flash command (GPIO8), bank voltage monitor, test functions.
+ *
+ * Specification: software/docs/hardware-interface.md, sections 4, 4.1, 5.3 and 5.4.
+ * Rules R1 to R10: /home/claude/fw/briefs/strobe-0.2.0.md and README.md ("Strobe rules in the firmware").
+ *
+ * All functions except strobe_init() are safe to call from more than one task: one mutex protects the state.
+ * Functions that can refuse return NULL on success, otherwise one plain sentence that gives the reason.
+ * The strings are constant; do not free them.
+ */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+#include "strobe_logic.h"
+
+/* Times of one flash sequence, for a later version that sends them to the computer. */
+typedef struct {
+    uint32_t count;
+    uint32_t width_us;
+    uint32_t period_us;
+    int64_t first_start_us;                 /* esp_timer time of the start of the first flash (estimate, see strobe.c) */
+    uint32_t start_offset_us[STROBE_COUNT_MAX];   /* start of each flash relative to the first flash */
+} strobe_record_t;
+
+typedef struct {
+    strobe_mode_t mode;
+    int bank_mv;          /* the recorded voltage */
+    int low_limit_mv;     /* -1: no low-voltage check */
+    uint32_t seconds;
+} strobe_arm_info_t;
+
+typedef struct {
+    uint32_t width_us;
+    int before_mv;                /* bank voltage, mean of many samples, immediately before the flash */
+    int after_mv;                 /* bank voltage, mean of many samples, starting about 5 ms after the flash */
+    int32_t after_start_us;       /* time from the end of the flash to the start of the second measurement */
+    int32_t after_window_us;      /* duration of the second measurement */
+} strobe_flash_test_t;
+
+typedef struct {
+    uint32_t count;
+    uint32_t width_us;
+    uint32_t period_us;
+    uint32_t rises;                            /* rising edges seen on GPIO12 */
+    uint32_t falls;                            /* falling edges seen on GPIO12 */
+    uint32_t width_ns[STROBE_COUNT_MAX];       /* measured high time of each pulse */
+    uint32_t gap_ns[STROBE_COUNT_MAX];         /* measured low time after each pulse (count - 1 values) */
+    bool pass;
+} strobe_selftest_t;
+
+typedef struct {
+    const char *state;          /* "disarmed", "armed", "self test", "fault" */
+    strobe_mode_t mode;
+    uint32_t seconds_left;
+    int bank_mv;                /* -1 if the measurement failed */
+    int recorded_mv;            /* bench arm only, else -1 */
+    int low_limit_mv;           /* -1: no low-voltage check */
+    uint32_t flashes;           /* flash commands given while armed, since start-up */
+    const char *last_fault;
+    bool fault_latched;         /* true: restart the controller before the next arm */
+} strobe_status_t;
+
+/*
+ * Prepares the strobe module: shutdown handler, RMT pulse output on GPIO8, MCPWM capture on GPIO12, monitor task.
+ * Preconditions: call one time, from app_main, after board_pins_safe() and board_adc_init().
+ * If it fails, the flash command and ARM are low and the module refuses all arm requests.
+ */
+esp_err_t strobe_init(void);
+
+/*
+ * Normal arm (mode NORMAL, R6) or bench arm (mode BENCH, R7) for 'seconds' (R5).
+ * Preconditions: the module is disarmed and has no latched fault. info can be NULL.
+ * ARM goes high only after the flash command reads back low (R1).
+ */
+const char *strobe_arm(strobe_mode_t mode, uint32_t seconds, strobe_arm_info_t *info);
+
+/* Sets the flash command low, then ARM low (R5, R9). Preconditions: none. Always succeeds. */
+void strobe_disarm(void);
+
+/*
+ * Sends count flashes of width_us, start to start period_us, in one RMT transmission. Blocks until the
+ * sequence is sent. Preconditions: armed (R4); parameters as strobe_check_sequence(); at least 400 us since the
+ * end of the last flash (R3). rec can be NULL.
+ */
+const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec);
+
+/*
+ * Hold test: the flash command high for 1 ms, one time. The hardware must end the flash after about 47 us.
+ * Preconditions: bench arm with a recorded bank voltage below 2.0 V, and the bank still below 2.0 V now.
+ */
+const char *strobe_hold_test(void);
+
+/*
+ * Flash test: bank voltage before one flash of width_us and again about 5 ms after it.
+ * Preconditions: armed (normal or bench); width 1 us to 40 us; 400 us since the last flash. res must not be NULL.
+ */
+const char *strobe_flash_test(uint32_t width_us, strobe_flash_test_t *res);
+
+/*
+ * Loop-back self test: GPIO8 jumpered to GPIO12. Sends a sequence on GPIO8 with ARM low and measures it on GPIO12.
+ * Preconditions: disarmed, no latched fault; parameters as strobe_check_sequence(). res must not be NULL.
+ * Arming is locked out while the test runs. GPIO12 is an input with no pull afterwards.
+ */
+const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_selftest_t *res);
+
+/*
+ * Added in 0.3.0 for the shot sequencer (the only two additions to the API).
+ *
+ * strobe_is_armed(): true if the module is armed and the arm time has not ended. It does not measure and it does
+ * not change the state (the monitor task disarms at the end of the arm time). Takes the mutex.
+ *
+ * strobe_last_sequence(): the esp_timer times of the start of the first pulse and the end of the last pulse of
+ * the last transmission of any kind (flash, hold test, flash test, self test). Estimates: they come from the
+ * end-of-transmission interrupt, so they are late by the interrupt latency. Returns false if no transmission
+ * occurred since start-up. Takes the mutex, so it waits for a running sequence. Used for the blanking (blank.c).
+ */
+bool strobe_is_armed(void);
+bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
+
+/* Gives the state of the module and a new bank voltage measurement. Preconditions: st must not be NULL. */
+void strobe_get_status(strobe_status_t *st);
+
+/* Name of a mode for messages. */
+const char *strobe_mode_name(strobe_mode_t mode);

@@ -1,0 +1,62 @@
+/*
+ * FlopShot: the record of one shot. The sequencer (shot.c) writes it; the link (link.c) sends it.
+ * All times are esp_timer microseconds since start-up. INT64_MIN means "did not occur".
+ */
+#pragma once
+#include <stdbool.h>
+#include <stdint.h>
+#include "strobe_logic.h"
+#include "settings.h"
+
+/* Most shutter edges kept per camera. More edges are counted, not kept. */
+#define SHOT_EDGES_MAX   16
+
+typedef enum { TRIG_NONE = 0, TRIG_RADAR, TRIG_MIC, TRIG_MANUAL } trig_source_t;
+
+typedef struct {
+    int64_t t_us;
+    uint8_t level;      /* the pin level after the edge: 0 or 1 */
+} shot_edge_t;
+
+typedef struct {
+    shot_edge_t edge[SHOT_EDGES_MAX];
+    uint32_t n_kept;
+    uint32_t n_total;   /* all edges seen during the capture window */
+    int64_t open_us;    /* first change to the open level, or INT64_MIN */
+    int64_t close_us;   /* first change back after open_us, or INT64_MIN */
+} shot_shutter_t;
+
+typedef struct {
+    uint32_t id;
+    trig_source_t trigger;
+    int64_t t_trigger_us;       /* time of the event that started the shot */
+    int64_t t_radar_us;         /* radar detection: end of the last block of the detection */
+    int64_t t_mic_us;           /* microphone: first falling edge on GPIO18 (raw, the sound delay is not subtracted) */
+    int64_t t_camera_us;        /* camera trigger: immediately before the register write */
+    shot_shutter_t shutter[2];  /* 0 = camera A (GPIO15), 1 = camera B (GPIO16) */
+
+    /* Settings used for this shot (copied at the trigger). */
+    settings_t set;
+
+    /* Flashes. n_flash = 0 if no flash was given. */
+    uint32_t n_flash;
+    int64_t flash_us[STROBE_COUNT_MAX]; /* start of each flash (estimate from the RMT end interrupt, see strobe.c) */
+    const char *flash_error;            /* NULL, or the reason why no flash was given */
+
+    int bank_mv;                /* bank voltage before the shot (last measurement in READY), -1 if unknown */
+    int64_t bank_t_us;          /* time of that measurement */
+
+    bool flashes_in_exposure;
+    bool shutter_timeout;       /* camera_sync = strobe: the two shutters were not open within the time-out */
+    bool mic_seen;
+    bool aborted;               /* the command 'stop' or a disarm ended the shot early */
+    uint32_t ignored_triggers;  /* total since start-up */
+
+    /* Radar window. */
+    bool radar_ok;              /* false: no radar data (radar not running, or the window was overwritten) */
+    int64_t radar_first_us;     /* time of the first sample (the filter delay is subtracted) */
+    uint32_t radar_n;           /* samples per channel */
+    uint32_t radar_missing;     /* samples in the window that were not received (zeros in the data) */
+} shot_record_t;
+
+const char *shot_trigger_name(trig_source_t t);
