@@ -25,6 +25,11 @@ import serial
 #: the firmware lines have less than 4000 characters).
 MAX_LINE_BYTES = 65_536
 
+#: Driver buffer sizes that ``SerialTransport`` asks for after the open (Windows only).
+#: pyserial gives 4096 bytes by default. At approximately 400 kB/s that is 10 ms of data.
+SERIAL_RX_BUFFER = 1 << 20
+SERIAL_TX_BUFFER = 1 << 16
+
 
 class TransportError(Exception):
     """The port is not open, or it disappeared."""
@@ -129,6 +134,15 @@ class SerialTransport(Transport):
     NOT CONFIRMED ON HARDWARE: it is not known if this prevents a reset of the controller
     when the port opens (issue #24). The tool ``flopshot-link-check`` measures it. The
     states of DTR and RTS are parameters so the owner can try the combinations.
+
+    After the open, on Windows, the transport asks the driver for a larger receive buffer
+    (``set_buffer_size``). ``buffer_size_set`` tells the result: None if the port class has
+    no such call (not Windows), True if the call gave no error, False if it raised an error
+    (the port then has the default buffer; ``buffer_size_error`` gives the reason). Note:
+    pyserial 3.5 does not check the result of ``SetupComm``, and a driver can ignore the
+    request, so True means "requested", not "confirmed".
+
+    ``port`` can also be a pyserial URL, for example ``loop://`` for tests.
     """
 
     def __init__(
@@ -148,6 +162,8 @@ class SerialTransport(Transport):
         self._chunk_timeout = read_chunk_timeout
         self._ser: serial.Serial | None = None
         self._lock = threading.Lock()
+        self.buffer_size_set: bool | None = None
+        self.buffer_size_error: str | None = None
 
     @property
     def name(self) -> str:
@@ -159,20 +175,35 @@ class SerialTransport(Transport):
         return ser is not None and ser.is_open
 
     def open(self) -> None:
-        ser = serial.Serial()  # no port given: nothing opens here
-        ser.port = self._port
-        ser.baudrate = self._baudrate
-        ser.timeout = self._chunk_timeout
-        ser.write_timeout = 2.0
-        ser.dtr = self._dtr  # pyserial applies these states when it opens the port
-        ser.rts = self._rts
         try:
+            # do_not_open: the port is only stored here. For a plain port name this is
+            # serial.Serial(); a URL such as loop:// gives its own class.
+            ser = serial.serial_for_url(self._port, do_not_open=True)
+            ser.baudrate = self._baudrate
+            ser.timeout = self._chunk_timeout
+            ser.write_timeout = 2.0
+            ser.dtr = self._dtr  # pyserial applies these states when it opens the port
+            ser.rts = self._rts
             ser.open()
         except (serial.SerialException, OSError, ValueError) as exc:
             raise TransportError(f"cannot open {self._port}: {exc}") from exc
+        self._set_buffer_size(ser)
         self._reset_buffers()
         with self._lock:
             self._ser = ser
+
+    def _set_buffer_size(self, ser: serial.Serial) -> None:
+        """Windows: ask the driver for larger buffers. A failure is not an error."""
+        self.buffer_size_set, self.buffer_size_error = None, None
+        set_buffer_size = getattr(ser, "set_buffer_size", None)
+        if set_buffer_size is None:
+            return  # not the Windows port class
+        try:
+            set_buffer_size(rx_size=SERIAL_RX_BUFFER, tx_size=SERIAL_TX_BUFFER)
+        except (serial.SerialException, OSError, ValueError, TypeError) as exc:
+            self.buffer_size_set, self.buffer_size_error = False, str(exc)
+        else:
+            self.buffer_size_set = True
 
     def close(self) -> None:
         with self._lock:

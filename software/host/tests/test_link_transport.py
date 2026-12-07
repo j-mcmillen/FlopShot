@@ -79,7 +79,7 @@ class _FakeSerial:
 
     calls: list[tuple[str, object]] = []
 
-    def __init__(self) -> None:
+    def __init__(self, *args: object, **kwargs: object) -> None:
         self.calls.clear()
         self.is_open = False
         self._dtr = self._rts = None
@@ -97,6 +97,17 @@ class _FakeSerial:
         self.calls.append(("close", None))
 
 
+class _FakeWindowsSerial(_FakeSerial):
+    """As _FakeSerial, with the Windows call set_buffer_size."""
+
+    fail = False
+
+    def set_buffer_size(self, rx_size: int = 4096, tx_size: int | None = None) -> None:
+        self.calls.append(("set_buffer_size", (rx_size, tx_size)))
+        if self.fail:
+            raise OSError("the driver refused")
+
+
 def test_serial_open_sets_dtr_and_rts_before_open(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tr.serial, "Serial", _FakeSerial)
     link = SerialTransport("COM9", dtr=False, rts=True)
@@ -106,14 +117,56 @@ def test_serial_open_sets_dtr_and_rts_before_open(monkeypatch: pytest.MonkeyPatc
     assert ("dtr", False) in _FakeSerial.calls and ("rts", True) in _FakeSerial.calls
     assert ("port", "COM9") in _FakeSerial.calls
     assert link.is_open and link.name == "COM9"
+    assert link.buffer_size_set is None  # no set_buffer_size: not the Windows class
     link.close()
     assert _FakeSerial.calls[-1] == ("close", None)
     assert not link.is_open
+
+
+def test_serial_open_asks_for_a_larger_driver_buffer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tr.serial, "Serial", _FakeWindowsSerial)
+    link = SerialTransport("COM9")
+    link.open()
+    names = [c[0] for c in _FakeWindowsSerial.calls]
+    assert names.index("open") < names.index("set_buffer_size")  # pyserial: after the open
+    assert ("set_buffer_size", (1 << 20, 1 << 16)) in _FakeWindowsSerial.calls
+    assert link.buffer_size_set is True and link.buffer_size_error is None
+    link.close()
+    monkeypatch.setattr(_FakeWindowsSerial, "fail", True)
+    link.open()  # a failure is not an error: the port opens with the default buffer
+    assert link.is_open
+    assert link.buffer_size_set is False and "refused" in (link.buffer_size_error or "")
+    link.close()
+
+
+def test_serial_read_path_with_pyserial_loop() -> None:
+    """The real pyserial read path (in_waiting, read) with the loop:// port of pyserial."""
+    link = SerialTransport("loop://", read_chunk_timeout=0.01)
+    link.open()
+    assert link.is_open and link.buffer_size_set is None
+    assert link.read_line(0.05) is None
+    link._write_bytes(b'\r\n@{"t":"hello"}\r\nconsole text\r\n\r\npart')
+    assert link.read_line(1.0) == '@{"t":"hello"}'
+    assert link.read_line(1.0) == "console text"
+    assert link.read_line(0.05) is None  # "part" has no line end yet
+    link.write_line(" of a line")
+    assert link.read_line(1.0) == "part of a line"
+    big = "x" * 3_000  # a long line, as a radar record (the loop:// buffer has 4096 bytes)
+    link.write_line(big)
+    assert link.read_line(2.0) == big
+    assert link.bytes_received > 3_000
+    link.close()
+    with pytest.raises(TransportError):
+        link.read_line(0.05)
+    with pytest.raises(TransportError):
+        link.write_line("x")
 
 
 def test_serial_open_error_is_a_transport_error() -> None:
     link = SerialTransport("FLOPSHOT_NO_SUCH_PORT")
     with pytest.raises(TransportError):
         link.open()
+    with pytest.raises(TransportError):
+        SerialTransport("nosuchprotocol://x").open()
     with pytest.raises(TransportError):
         link.read_line(0.01)

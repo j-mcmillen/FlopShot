@@ -1,7 +1,9 @@
 """``flopshot-link-check``: a check of the controller link, for the board on the desk.
 
 SAFETY: this tool sends only the commands in ``SAFE_COMMANDS`` (info, clock, get, dump,
-stop). It never arms the strobe and never gives a flash. ``send_checked`` enforces this.
+stop). It never arms the strobe and never gives a flash. ``SafeTransport`` enforces this:
+each line that goes to the port, also the lines of the link client, must pass
+``check_line``.
 
 It reports:
 
@@ -48,8 +50,16 @@ from flopshot.link.protocol import (
     Hello,
     ParseError,
     parse_line,
+    parse_request,
 )
-from flopshot.link.transport import SerialTransport, TcpTransport, Transport, TransportError
+from flopshot.link.transport import (
+    SERIAL_RX_BUFFER,
+    SERIAL_TX_BUFFER,
+    SerialTransport,
+    TcpTransport,
+    Transport,
+    TransportError,
+)
 
 #: The only commands that this tool sends. They do not arm and do not flash.
 SAFE_COMMANDS = frozenset({"info", "clock", "get", "dump", "stop"})
@@ -73,6 +83,66 @@ def assert_safe(command: str) -> str:
     if not words or words[0] not in SAFE_COMMANDS:
         raise UnsafeCommand(f"the link check does not send '{command}'")
     return command
+
+
+def check_line(line: str) -> str:
+    """Check a line before it goes to the port: a console command, or a request
+    ``@<n> <command>``. The command must be safe."""
+    if "\r" in line or "\n" in line:
+        raise UnsafeCommand("the link check sends one line at a time")
+    command = line
+    if line.startswith("@"):
+        parsed = parse_request(line)
+        if parsed is None:
+            raise UnsafeCommand(f"the link check does not send '{line}'")
+        command = parsed[1]
+    assert_safe(command)
+    return line
+
+
+class SafeTransport(Transport):
+    """A transport that refuses each line that is not safe (``check_line``).
+
+    The link check gives only this transport to its sessions and to the link client, so
+    every send path goes through the check, also a later change in the client.
+    """
+
+    def __init__(self, inner: Transport) -> None:
+        super().__init__()
+        self.inner = inner
+
+    @property
+    def name(self) -> str:
+        return self.inner.name
+
+    @property
+    def is_open(self) -> bool:
+        return self.inner.is_open
+
+    @property
+    def bytes_received(self) -> int:
+        return self.inner.bytes_received
+
+    def open(self) -> None:
+        self.inner.open()
+
+    def close(self) -> None:
+        self.inner.close()
+
+    def read_line(self, timeout: float) -> str | None:
+        return self.inner.read_line(timeout)
+
+    def write_line(self, line: str) -> None:
+        self.inner.write_line(check_line(line))
+
+    def _read_some(self, timeout: float) -> bytes:
+        return self.inner._read_some(timeout)
+
+    def _write_bytes(self, data: bytes) -> None:
+        for line in data.decode("utf-8").split("\n"):
+            if line:
+                check_line(line)
+        self.inner._write_bytes(data)
 
 
 # --- 1. Does the port open reset the controller? -------------------------------------------
@@ -112,7 +182,7 @@ def _listen_session(factory: TransportFactory, clock: AppClock, log: LinkLog | N
         hello = read_until(time.monotonic() + LISTEN_S, False)
         if hello is not None:
             result["spontaneous_hello"] = hello.raw
-        command = assert_safe("info")
+        command = check_line("info")
         if log is not None:
             log.write(clock.now_ns(), SENT, command)
         transport.write_line(command)
@@ -344,19 +414,40 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _factory(args: argparse.Namespace) -> TransportFactory:
+    """Transports for the target. Each one is wrapped in ``SafeTransport``."""
     if args.tcp:
         spec = args.tcp
         TcpTransport.from_spec(spec)  # check the text now
-        return lambda: TcpTransport.from_spec(spec)
+        return lambda: SafeTransport(TcpTransport.from_spec(spec))
     port, dtr, rts = args.port, bool(args.dtr), bool(args.rts)
-    return lambda: SerialTransport(port, dtr=dtr, rts=rts)
+    return lambda: SafeTransport(SerialTransport(port, dtr=dtr, rts=rts))
 
 
-def run_check(args: argparse.Namespace) -> tuple[dict, int]:
-    """Do the checks. Returns the result and the exit code."""
+def _stamp() -> str:
+    return datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+
+
+def _serial_buffer(transport: Transport) -> dict[str, Any] | None:
+    """The result of the driver buffer request of a serial port, or None (TCP)."""
+    inner = transport.inner if isinstance(transport, SafeTransport) else transport
+    if not isinstance(inner, SerialTransport):
+        return None
+    return {
+        "requested_rx_bytes": SERIAL_RX_BUFFER,
+        "requested_tx_bytes": SERIAL_TX_BUFFER,
+        "set": inner.buffer_size_set,
+        "error": inner.buffer_size_error,
+    }
+
+
+def run_check(args: argparse.Namespace, stamp: str | None = None) -> tuple[dict, int]:
+    """Do the checks. Returns the result and the exit code.
+
+    ``stamp`` is the time text of the default file names (the .log and .json names of one
+    run have the same stamp)."""
     clock = AppClock()
     factory = _factory(args)
-    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+    stamp = stamp or _stamp()
     log_path = args.log or Path(f"link-check_{stamp}.log")
     result: dict[str, Any] = {
         "tool": "flopshot-link-check",
@@ -371,44 +462,73 @@ def run_check(args: argparse.Namespace) -> tuple[dict, int]:
     with LinkLog(log_path, clock) as log:
         if not args.no_reset_check:
             result["reset_check"] = reset_check(factory, clock, log)
-        client = LinkClient(factory(), clock=clock, link_log=log, min_proto=1)
-        client.start()
-        try:
-            if not client.wait_ready(10.0):
-                msg = "no hello record from the controller"
-                if not client.connected:
-                    why = client.last_open_error or "the open did not complete"
-                    msg = f"cannot open the port: {why}"
-                result["errors"].append(msg)
-                return result, 1
-            hello = client.hello
-            assert hello is not None
-            result["hello"] = hello.raw
-            if (hello.proto or 0) < 2:
-                result["errors"].append(
-                    f"protocol {hello.proto}: clock, get and dump need protocol 2 "
-                    "(firmware 0.4.0 or later)"
-                )
-                return result, 2
-            for name, step in (
-                ("clock", lambda: clock_check(client, args.clock_tries)),
-                ("get", lambda: get_check(client)),
-                ("dump", None if args.no_dump else lambda: dump_check(client, args.dump_seconds)),
-            ):
-                if step is None:
-                    continue
-                try:
-                    result[name] = step()
-                except LinkError as exc:
-                    result["errors"].append(f"{name}: {exc}")
-            result["restarts_seen"] = client.restarts
-        finally:
-            client.stop()
-    return result, (1 if result["errors"] else 0)
+        code = _client_checks(args, factory, clock, log, result)
+    if log.error is not None:
+        result["errors"].append(f"link.log: cannot write {log_path}: {log.error}")
+    if code == 0 and result["errors"]:
+        code = 1
+    return result, code
+
+
+def _client_checks(
+    args: argparse.Namespace,
+    factory: TransportFactory,
+    clock: AppClock,
+    log: LinkLog,
+    result: dict[str, Any],
+) -> int:
+    """Steps 2 to 5 with the link client. Returns the exit code (0, 1 or 2)."""
+    # No periodic clock measurement: the clock step measures it, and extra clock requests
+    # during the dump would change the numbers of the dump step.
+    transport = factory()
+    client = LinkClient(transport, clock=clock, link_log=log, min_proto=1, clock_interval_s=None)
+    client.start()
+    try:
+        if not client.wait_ready(10.0):
+            msg = "no hello record from the controller"
+            if not client.connected:
+                why = client.last_open_error or "the open did not complete"
+                msg = f"cannot open the port: {why}"
+            result["errors"].append(msg)
+            return 1
+        hello = client.hello
+        assert hello is not None
+        result["hello"] = hello.raw
+        if (hello.proto or 0) < 2:
+            result["errors"].append(
+                f"protocol {hello.proto}: clock, get and dump need protocol 2 "
+                "(firmware 0.4.0 or later)"
+            )
+            return 2
+        for name, step in (
+            ("clock", lambda: clock_check(client, args.clock_tries)),
+            ("get", lambda: get_check(client)),
+            ("dump", None if args.no_dump else lambda: dump_check(client, args.dump_seconds)),
+        ):
+            if step is None:
+                continue
+            try:
+                result[name] = step()
+            except LinkError as exc:
+                result["errors"].append(f"{name}: {exc}")
+        result["restarts_seen"] = client.restarts
+        return 1 if result["errors"] else 0
+    finally:
+        client.stop()
+        buffer = _serial_buffer(transport)
+        if buffer is not None:
+            result["serial_buffer"] = buffer
 
 
 def summary(result: dict) -> str:
     lines = [f"FlopShot link check: {result['target']} (DTR {result['dtr']}, RTS {result['rts']})"]
+    sb = result.get("serial_buffer")
+    if sb:
+        state = {None: "not available", True: "requested", False: "FAILED"}[sb["set"]]
+        lines.append(
+            f"  Driver receive buffer {sb['requested_rx_bytes']} bytes: {state}"
+            + (f" ({sb['error']})" if sb.get("error") else "")
+        )
     rc = result.get("reset_check")
     if rc:
         lines.append(f"  Reset at port open: {rc['verdict'].upper()} ({rc['reason']})")
@@ -455,12 +575,12 @@ def summary(result: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    stamp = _stamp()
     try:
-        result, code = run_check(args)
+        result, code = run_check(args, stamp)
     except ValueError as exc:
         print(f"flopshot-link-check: {exc}", file=sys.stderr)
         return 1
-    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     json_path = args.json or Path(f"link-check_{stamp}.json")
     json_path.write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(summary(result))

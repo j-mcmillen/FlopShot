@@ -10,6 +10,7 @@ import pytest
 
 from flopshot.link import check
 from flopshot.link.linklog import read_link_log
+from flopshot.link.transport import TcpTransport
 from flopshot.sim import ReplayServer, SimFaults, SimServer
 
 
@@ -116,6 +117,87 @@ def test_link_check_no_controller(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     )
     result, code = check.run_check(args)
     assert code == 1 and result["errors"][0].startswith("cannot open the port")
+
+
+def test_the_transport_refuses_an_unsafe_line_from_the_client(sim: SimServer) -> None:
+    """Every line to the port goes through check_line, also the lines of the link client."""
+    args = check.build_parser().parse_args(["--tcp", f"127.0.0.1:{sim.port}"])
+    transport = check._factory(args)()
+    assert isinstance(transport, check.SafeTransport)
+    client = check.LinkClient(transport, clock_interval_s=None)
+    client.start()
+    try:
+        assert client.wait_ready(5.0)  # the client's own info and clock passed the check
+        for command in ("ready 60", "trig", "set flash_count 4", "flash 1"):
+            with pytest.raises(check.UnsafeCommand):
+                client.request(command)
+        with pytest.raises(check.UnsafeCommand):
+            client.send_console("ready 60")
+        assert client.request("get").ok  # the link continues
+    finally:
+        client.stop()
+    assert _first_words(sim) <= check.SAFE_COMMANDS
+    assert {"info", "clock", "get"} <= _first_words(sim)
+
+
+def test_check_line() -> None:
+    for line in ("info", "@1 clock", "@999999 dump 10", "@7 get flash_count", "stop"):
+        assert check.check_line(line) == line
+    for line in ("@1 ready 60", "@x clock", "@0 clock", "ready", "info\nready 60", "@1", ""):
+        with pytest.raises(check.UnsafeCommand):
+            check.check_line(line)
+    inner = SafeTransportProbe()
+    safe = check.SafeTransport(inner)
+    safe._write_bytes(b"@1 clock\n")
+    with pytest.raises(check.UnsafeCommand):
+        safe._write_bytes(b"@2 get\n@3 trig\n")
+    assert inner.sent == [b"@1 clock\n"]
+
+
+class SafeTransportProbe(TcpTransport):
+    """Records the bytes that pass the SafeTransport."""
+
+    def __init__(self) -> None:
+        super().__init__("127.0.0.1", 1)
+        self.sent: list[bytes] = []
+
+    def _write_bytes(self, data: bytes) -> None:
+        self.sent.append(data)
+
+
+def test_default_file_names_have_one_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sim: SimServer
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    stamps = iter(["20261207_101010", "20261207_101011"])  # the clock moves on
+    monkeypatch.setattr(check, "_stamp", lambda: next(stamps))
+    code = check.main(["--tcp", f"127.0.0.1:{sim.port}", "--no-dump", "--no-reset-check"])
+    assert code == 0
+    names = sorted(p.name for p in tmp_path.iterdir())
+    assert names == ["link-check_20261207_101010.json", "link-check_20261207_101010.log"]
+
+
+def test_serial_buffer_is_in_the_result() -> None:
+    serial = check.SafeTransport(check.SerialTransport("COM9"))
+    serial.inner.buffer_size_set, serial.inner.buffer_size_error = False, "refused"
+    assert check._serial_buffer(serial) == {
+        "requested_rx_bytes": 1 << 20,
+        "requested_tx_bytes": 1 << 16,
+        "set": False,
+        "error": "refused",
+    }
+    assert check._serial_buffer(check.SafeTransport(TcpTransport("127.0.0.1", 1))) is None
+    text = check.summary(
+        {
+            "target": "COM9",
+            "dtr": 0,
+            "rts": 0,
+            "serial_buffer": check._serial_buffer(serial),
+            "errors": [],
+            "link_log": "x.log",
+        }
+    )
+    assert "Driver receive buffer 1048576 bytes: FAILED (refused)" in text
 
 
 def test_only_safe_commands() -> None:
