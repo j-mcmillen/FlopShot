@@ -19,7 +19,7 @@
 
 #define DUMP_SECONDS_MAX       10
 #define DUMP_SECONDS_DEFAULT   10
-#define DUMP_STALL_MS          500    /* first value (controller-link.md section 7.6) */
+#define DUMP_STALL_MS          500    /* first value (section 7.6); must stay below LINK_LOCK_WAIT_MS (dump.c) */
 #define DUMP_LOCK_WAIT_MS      2000
 #define DUMP_DATA_WAIT_MS      300    /* longest wait for the radar data up to the time of the command */
 #define DUMP_TASK_PRIO         2

@@ -293,6 +293,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 - The settings are not kept after a restart.
 - After a panic or a watchdog reset, the shutdown handler does not operate. The pins keep their levels until the reset is complete. After the reset, the resistors on the board hold ARM low.
 - The monitor can report a fault late. The maximum delay is the length of a running sequence (0.5 s maximum) plus 50 ms.
+- The monitor disarms first. Then it writes the fault message to the console and sends the `fault` record. During a slow dump, these two writes can take approximately 1.3 s (500 ms for the console text, 600 ms for the link and 200 ms to write the record). The monitor does not measure in this time. If a person arms again in this time, the first check of the monitor can be up to approximately 1.3 s late. The arm itself measures the bank voltage (rule R6, R7).
 - The time of the first flash that the firmware records is late by the interrupt latency.
 
 ## Build
