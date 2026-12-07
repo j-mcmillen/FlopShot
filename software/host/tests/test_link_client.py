@@ -171,7 +171,11 @@ def test_reconnect_every_interval_until_the_port_is_back(make_client: ClientFact
     port = server.port
     server.close()  # nothing listens on the port now
     client = make_client(server, ready=False, reconnect_s=0.3)
-    time.sleep(0.8)
+    # Windows takes approximately 2 s to refuse a connection to a closed loopback port; Linux refuses
+    # at once. Wait for the first refusal instead of a fixed time.
+    deadline = time.monotonic() + 8.0
+    while client.last_open_error is None and time.monotonic() < deadline:
+        time.sleep(0.05)
     assert not client.connected and client.last_open_error is not None
     with pytest.raises(LinkNotConnected):
         client.request("clock")
