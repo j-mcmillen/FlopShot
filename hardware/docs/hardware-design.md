@@ -18,6 +18,7 @@ It contains more data than this document, but it does not obey the STE rules.
 ## 2. Status
 
 Revision N is a design. No board of this revision exists at this time.
+The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service. Section 8.1 gives the risk of this service for the emitters.
 Ten independent reviewers examined revision M on 6 December 2026. The file `docs/design-review-rev-M.md` in the KiCad project folder gives the result.
 Revision N includes all the corrections of the design review but one: R2 and R3 stay at 68 ohm.
 Three independent reviewers examined revision N on 6 December 2026. The file `docs/design-review-rev-N.md` gives the result. They found no fault that prevents an order. The owner decided to order revision N without more layout changes (section 11).
@@ -319,9 +320,27 @@ Order a board with 4 layers, 1.6 mm thickness and covered vias.
 
 ### 8.1 Type of assembly
 
-Select the Standard assembly service.
-The Economic service uses a reflow temperature of 255 °C. The datasheet of the emitter permits 245 °C for 10 seconds.
-The Standard service uses 240 °C. It needs rails on the board edges and fiducial marks. The assembler can add them. Point 9 of `assembly-notes.txt` asks for this.
+The assembler has two services: Economic and Standard.
+
+| Item | Economic | Standard |
+| --- | --- | --- |
+| Reflow temperature | 255 °C ± 5 °C. You cannot adjust it. | 240 °C ± 5 °C |
+| Rails and fiducial marks | Not necessary | Necessary |
+| Price in the quotes of 6 December 2026 (without transport) | 150.39 dollars | 222.37 dollars |
+
+The datasheet of the emitter permits 245 °C for 10 seconds.
+Thus the Economic service is hotter than the limit of the emitter by 5 °C to 15 °C.
+
+The owner ordered the first boards with the Economic service because of the price. The owner accepted this risk:
+
+- Heat can cause damage to the lens or to the connections in an emitter. The emitter can have less radiation, or it can fail early.
+- The assembler accepted this emitter for the Economic service. This is not a guarantee.
+- No person can replace an emitter on this board.
+- No person found the reflow limit of the bank capacitors C3 and C4.
+
+Section 9.2 has a check of the brightness of each emitter. Do this check on the first boards.
+For a subsequent order, the Standard service is the safer selection.
+The Standard service needs rails on the board edges and fiducial marks. The assembler can add them. Point 9 of `assembly-notes.txt` asks for this.
 Put the rails on the top edge and the bottom edge. The left edge and the right edge have connectors.
 Rails of 5 mm increase the panel to 99 mm x 109 mm. The price of the board can change with this size. Read the price in the quote.
 
@@ -346,7 +365,7 @@ The stock number that LCSC or EasyEDA shows is not the stock of the assembler. U
 ### 8.3 Placement preview
 
 The rotations and the positions in the placement file come from the footprint data of JLCPCB for each part number.
-No person saw the result in the placement preview of the assembler.
+The owner examined the placement preview of the assembler on 6 December 2026. All the parts in the table below were correct.
 
 **CAUTION: MAKE SURE THAT EACH PART HAS THE CORRECT ROTATION AND POSITION IN THE PLACEMENT PREVIEW OF THE ASSEMBLER BEFORE YOU PAY.**
 
@@ -390,7 +409,7 @@ An emitter in the incorrect direction is a short circuit across its footprint. I
 1. Set a laboratory power supply to 5.0 V. Set its current limit to 50 mA.
 2. Connect the positive output to TP1 (VBANK). Connect the negative output to TP3 (SW). TP3 is at the left end of the emitter block, adjacent to D4. Do not use TP4 or the ground post TP24. They are above TP3 and on its right, adjacent to the current sensor.
 3. Decrease the light in the room. Look at the emitters through the camera of a telephone.
-4. Compare the result with this table.
+4. Compare the result with this table. Compare also the brightness of the twelve emitters. All twelve must be approximately equal. An emitter that is darker than the others possibly has damage from the reflow heat (section 8.1). Write the result in your notes.
 
 | Result | Cause |
 | --- | --- |
@@ -508,13 +527,18 @@ The value from the bank voltage is an estimate. The capacitors have a tolerance 
 
 ## 11. Items that are open
 
-Do these items before you order the board:
+The board is ordered (6 December 2026, JLCPCB, Economic assembly service).
 
-- Examine the placement preview of the assembler. Section 8.3 gives the correct result for each part.
-- Read the stock of each part (section 8.2).
-- Select the Standard assembly service (section 8.1).
-- Make sure that the assembler reads four copper layers in this sequence: front, inner 1, inner 2, back. Make sure that its standard layer structure is acceptable.
-- The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you order.
+The owner did these items before the order:
+
+- The owner examined the placement preview of the assembler. All the parts in section 8.3 were correct.
+- The parts list of the assembler showed each of the 55 lines with the correct part number and with stock.
+- The owner selected the Economic assembly service. Section 8.1 gives the risk.
+
+Do these items before the board arrives:
+
+- If the assembler asks a question about the layer sequence, the sequence is: front, inner 1, inner 2, back.
+- The pin sequence of the controller board agrees with the pin sheet of the seller. Read the pin labels on one controller board again before you install it.
 - Measure the 5V pin of the controller board from each USB socket (section 10.3, step 1).
 - Make the two camera cables. The camera has two headers with two pins each. Connect pin 1 of J4 or J5 to the positive trigger pin and pin 3 to the positive strobe pin. Pins 2 and 4 are the negative pins.
 
@@ -530,6 +554,7 @@ These items are complete (6 December 2026):
 These items stay open until a board exists:
 
 - No person tested the polarity of a real emitter. Do the polarity check in section 9.2 before you apply power.
+- The emitters of the first boards got a reflow temperature above their limit (section 8.1). Compare the brightness of the twelve emitters in section 9.2. Make sure that the result of section 10.4 is in its limits. Examine the tops of C3 and C4: a top that is not flat shows damage.
 - Compare the noise of the radar signal with the radio of the controller on and with the radio off. The antenna of the controller is approximately 10 mm from the radar module.
 - The CH224A with a 56 kilohm resistor was not tested.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.

@@ -61,11 +61,11 @@ A shot from the second trigger has no speed of the club.
 - The design of the timing and strobe board is at revision N. No board exists.
 - Ten independent reviewers examined revision M. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
 - Three independent reviewers examined revision N on 6 December 2026. They found no fault that prevents an order. The owner examined revision N in KiCad 10 and found no errors. The owner decided to order revision N.
-- The board is not ordered at this time. The checks at the assembler are open.
+- The owner ordered the board from JLCPCB on 6 December 2026, with the Economic assembly service. No board exists at this time.
 - Revision N has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
 - The controller of revision N is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
-- No firmware and no computer software exist.
+- The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
 
 ## 5. Stage 1: capture hardware
@@ -76,8 +76,8 @@ Get hardware that can light the ball and record it with two cameras.
 
 ### Work
 
-1. Close the hardware issue that prevents manufacture: [#4](https://github.com/j-mcmillen/FlopShot/issues/4) (the checks at the assembler). The issues #2, #3, #5 and #6 are closed.
-2. Order the boards and the parts.
+1. The boards are ordered. Close the hardware issue [#4](https://github.com/j-mcmillen/FlopShot/issues/4) when the assembler accepts the files for production. The issues #2, #3, #5 and #6 are closed.
+2. Order the parts that the assembler does not install. The boards are ordered.
 3. Install the parts that the assembler does not install.
 4. Do the checks before power and the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md), sections 9 and 10.
 5. Install the band-pass filters and the lenses on the cameras.

@@ -39,8 +39,8 @@ Each portion has its own folder, its own README file and its own documents.
 | Portion | Status |
 | --- | --- |
 | Full system | The plan and the requirements are written. No system exists at this time. |
-| Hardware | The design of the electronics is complete but not made. See [hardware/](hardware/). |
-| Software | No code exists at this time. The necessary functions are written. See [software/](software/). |
+| Hardware | The design of the electronics is complete. The first boards are ordered (6 December 2026). No board exists at this time. See [hardware/](hardware/). |
+| Software | The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists at this time. See [software/](software/). |
 
 ## Documents
 
