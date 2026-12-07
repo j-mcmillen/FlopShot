@@ -13,6 +13,7 @@ An STE checker tool did not examine the text.
 ## 2. Status
 
 - Revision N is a design. No board of this revision exists at this time.
+- The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service.
 - Revision N has the same board dimensions, mounting holes, connector positions and emitter positions as revision M. The other parts were placed again and the tracks are new.
 - Revision N has two different part values: R102 is 470 ohm and D2 is an SMAJ20A. Its placement file is corrected. The front shows the safe position of the SAFE header.
 - Revision N has ten more parts: a lamp that shows that the emitters are on (D8, R39), resistors that isolate two test points (R37, R38), series resistors at two controller pins (R40, R41), capacitors at the radar module (C106, C107, C108) and one ground link for the radar amplifier (R42).

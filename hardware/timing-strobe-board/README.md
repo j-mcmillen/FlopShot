@@ -213,9 +213,9 @@ Three independent reviewers looked at the changed parts, the new copper and the 
 **What rev N does not know yet**
 
 - Do not use "Update footprints from library" or "Update symbols from library" in KiCad: the oval pads of J2 exist only in the board file, and the symbols are stored in the schematic.
-- Rev N has not been seen in JLCPCB's placement preview.
+- JLCPCB's placement preview was checked on 6 December 2026 from the owner's captures: the emitters, the bank capacitors, the three sockets, Q1 and U14, every IC's pin 1, every diode and the two lamps were right.
 - Stock: JLCPCB had every line on 6 December 2026. The thin ones were the gate driver U1 (C2676982, 22 pieces), the camera sockets (C265102, 90 to 140) and the emitters (1,030). An earlier "none" for the USB-C and camera sockets was LCSC's warehouse, not JLCPCB's. Check at upload. Do not let an order go ahead without a part.
-- Economic assembly reflows at 255 C; the emitters are rated for 245 C. The review recommends Standard assembly (240 C).
+- **Ordered with Economic assembly.** Economic reflows at 255 +/- 5 C (JLCPCB's capability table); the emitters are rated for 245 C for 10 s. The review recommended Standard (240 +/- 5 C). The owner chose Economic for the price and accepted the risk to the emitters. See "Ordering".
 - The tracks were placed by script, as before. The router needed help in the limiter block: the crossings, three supply links and the hold-off timing node are drawn by hand in `pcbgen.py`.
 - Everything in "What rev M does not know yet" below still applies.
 
@@ -581,14 +581,16 @@ Rev G carries out section A of `docs/design-review-rev-F.md`. The board was plac
 
 ### Ordering (files in `fab/rev-N/`)
 
+**Ordered from JLCPCB on 6 December 2026, Economic assembly.** JLCPCB's match sheet showed all 55 lines on the intended part numbers and in stock (the first download showed J1 and MK1 at quantity 0; that was corrected before ordering). The order remark was a condensed form of `assembly-notes.txt`, which is longer than JLCPCB's 500 characters. A parts list and a centroid file in NextPCB's format were also made, for a price comparison only; NextPCB was not used.
+
 - `timing-strobe-board-revN-gerbers.zip`: eleven Gerber layers and two drill files, ready to upload. The same files are loose in `gerbers/`. Layer order: `F_Cu` (.gtl), `In1_Cu` (.g2), `In2_Cu` (.g3), `B_Cu` (.gbl).
 - Board options: 4 layers, 99 x 99 mm, 1.6 mm, 1 oz outer copper, the default stack-up, vias covered ("tented"; the Gerbers leave no mask opening on them).
 - `jlcpcb-bom.csv` and `jlcpcb-cpl.csv`: the surface-mount parts JLCPCB fits, 55 lines (one for each JLCPCB part number) and 169 parts, top side only.
-- **Assembly type:** the review recommends Standard assembly. Economic reflows at 255 C and the emitters are rated for 245 C for 10 s; Standard reflows at 240 C. Standard needs edge rails and fiducials, which JLCPCB can add.
+- **Assembly type: the first order used Economic.** Quotes of 6 December 2026, without shipping: Economic $150.39, Standard $222.37. Of the $72 difference, $23.70 is the bare boards (Economic keeps an $8 special offer; with Standard's edge rails the boards are $31.70) and about $48 is assembly fees (Standard charges a feeder fee of $1.55 on all 55 lines; Economic charges about $3.09 on 21 Extended lines). Economic reflows at 255 +/- 5 C, not adjustable, against the emitters' 245 C for 10 s; Standard reflows at 240 +/- 5 C and needs edge rails and fiducials. JLCPCB's system accepted the emitter on Economic, which is not a guarantee. The bank capacitors' reflow limit for their size was not pinned down. On the first boards: compare the brightness of all twelve emitters in the polarity check, and look for a domed top on C3 and C4. For a later order Standard is the safer choice.
 - **Stock:** read the stock for every line when you upload. Pre-order anything missing and wait. Do not accept an order with a part left out: nobody can fit it afterwards.
 - `fit-by-hand.csv`: the seven through-hole connectors and the radar module, 8 parts. The pin headers have JLCPCB numbers if you prefer to add them to the order. The two 1x22 socket strips (J2, J3) and the 1x4 header J6 have no number chosen.
 - **Check every polarised part and every IC in JLCPCB's placement preview before paying.** The rotations and positions in the placement file come from JLCPCB's own footprint data for each part number (see "What changed from rev M (rev N)"). None of it has been seen in JLCPCB's preview. Look first at C3 and C4 (both "+" marks face the middle of the board), the twelve emitters (pin 3 at the top, "+" toward the bottom edge), J4 and J5 (openings outward), U1, U3 and RV1.
-- **Price and size:** no live quote has been taken. Rev N is 99 x 99 mm (rev L: 100 x 103 mm). Standard assembly needs 5 mm edge rails on two edges, which make the panel 99 x 109 mm; ask for them on the top and bottom edges, because the left and right edges carry connectors. JLCPCB's $2 prototype offer does not apply to this board: for four layers it stops at 50 x 50 mm (JLCPCB's offer page, read on 6 December 2026). Read the board price in the quote with the rails included.
+- **Price and size:** rev N is 99 x 99 mm. On Economic the bare 4-layer boards were $8 (special offer). Standard needs 5 mm edge rails on two edges (ask for top and bottom: the left and right edges carry connectors), which made the boards $31.70 in the quote of 6 December 2026.
 - `assembly-notes.txt`: ten points for the order remark: the emitters, the bank capacitors, the camera sockets, the PD controller's centre pad, the twenty-two parts between the socket strip holes, the two red lamps, the request for Standard assembly, and stock.
 - Emitters: JNJ-3838JID0113B90/42mil, C19185848. JLCPCB showed 1,030 in stock at $1.33 each on 5 December 2026; each board needs 12. String resistors: C42415570, 8,193 in stock on the same day. Both are ordinary extended parts.
 

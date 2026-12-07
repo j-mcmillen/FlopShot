@@ -14,6 +14,8 @@
 
 **Corrections after the review, 6 December 2026:** (1) Price: section F says the rails take the panel over a 100 x 100 mm low-price size. JLCPCB's $2 offer does not apply to a 4-layer board above 50 x 50 mm in any case; read the price in the quote. (2) Rails: ask for them on the top and bottom edges; the left and right edges carry J4, J5 and J1. The assembly notes now say so. (3) Item C5: a very dim glow of D8 seen only in the dark is MOSFET leakage, not a fault; the procedure now says so.
 
+**Order, 6 December 2026:** the owner ordered rev N from JLCPCB with Economic assembly (255 +/- 5 C), not the Standard assembly this review recommended, and accepted the risk to the emitters (rated 245 C for 10 s). The first-board checks now include a brightness comparison of the twelve emitters.
+
 ## How the review was done
 
 | Reviewer | Slice |

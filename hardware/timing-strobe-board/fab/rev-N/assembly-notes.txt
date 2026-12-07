@@ -1,5 +1,9 @@
 FlopShot timing and strobe board, rev N: notes for assembly
 
+Note of 6 December 2026: the first order used JLCPCB's Economic PCBA, not Standard. Point 9
+applies to a Standard order. The order remark was a shortened form of these points, because
+JLCPCB allows 500 characters.
+
 1. D10 to D21 (C19185848, JNJ 3838 infrared LED). Polarised. Twelve parts, all the same way round.
    Pin 3 is the cathode. On the board the cathode land is the upper of the three lands when the
    text "IR STROBE" is at the bottom. A short silkscreen bar is above each footprint, on the

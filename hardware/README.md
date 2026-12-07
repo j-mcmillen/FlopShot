@@ -20,8 +20,9 @@ Each camera has its own trigger pin on the controller. There is no optical gate 
 The flash limiter is below the controller board, between the two socket strips.
 The controller board is along the top edge. The radar module is in the top left corner. The emitters are at the bottom centre.
 The two camera connectors are opposite each other. The three USB sockets are on the right edge.
+The owner ordered revision N from JLCPCB on 6 December 2026, with the Economic assembly service. [Section 8.1 of the hardware design](docs/hardware-design.md#81-type-of-assembly) gives the risk of this service for the emitters.
 No board of revision N exists at this time. No person measured the design.
-Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order a board.
+Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-are-open) before you order more boards or apply power to a board.
 
 ## Contents
 

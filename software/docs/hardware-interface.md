@@ -15,7 +15,7 @@ If this document and the hardware specifications are different, the hardware spe
 ## 2. Status
 
 No firmware exists at this time.
-No board exists at this time.
+No board exists at this time. The first boards of revision N are ordered (6 December 2026).
 No person made a test of the rules in this document.
 
 Ten independent reviewers examined revision M on 6 December 2026. Some rules in section 4 and section 5 come from that design review. They show "(design review of revision M)".
