@@ -32,7 +32,7 @@ FlopShot has a hardware portion and a software portion.
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
 | Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision N. The first boards are ordered. No board exists at this time. |
-| Software | The controller firmware and the computer software | [software/](../software/) | No code exists at this time. The requirements from the hardware are written. |
+| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists at this time. |
 
 ## 4. Parts of the system
 
@@ -87,7 +87,7 @@ The software must include this delay when it calculates the time of the impact.
 | Interface | Between | Document |
 | --- | --- | --- |
 | Controller pins and signal rules | Board and controller firmware | [software/docs/hardware-interface.md](../software/docs/hardware-interface.md) |
-| USB link | Controller firmware and computer software | Not defined at this time |
+| USB link | Controller firmware and computer software | [software/docs/controller-link.md](../software/docs/controller-link.md) |
 | Camera images through USB | Cameras and computer software | Not defined at this time |
 | Shot data | Computer software and simulator software | Not defined at this time |
 

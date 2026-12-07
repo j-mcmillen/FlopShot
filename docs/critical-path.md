@@ -65,7 +65,7 @@ A shot from the second trigger has no speed of the club.
 - Revision N has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
 - The controller of revision N is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
-- No firmware and no computer software exist.
+- The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
 
 ## 5. Stage 1: capture hardware
