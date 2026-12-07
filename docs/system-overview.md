@@ -31,7 +31,7 @@ FlopShot has a hardware portion and a software portion.
 
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
-| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision M. No board exists at this time. |
+| Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision N. No board exists at this time. |
 | Software | The controller firmware and the computer software | [software/](../software/) | No code exists at this time. The requirements from the hardware are written. |
 
 ## 4. Parts of the system
@@ -79,6 +79,8 @@ Thus a trigger from the microphone is always late, and the images show only the 
 The software must include this delay when it calculates the time of the impact.
 
 [The critical path](critical-path.md) gives the sequence of the work.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. IF A FAILURE KEEPS THE EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM. THIS FAILURE IS NOT PROBABLE, BUT YOU MUST INCLUDE IT WHEN YOU SELECT THE POSITION OF THE SYSTEM. READ [THE SAFETY DOCUMENT](safety.md).**
 
 ## 6. Interfaces between the portions
 

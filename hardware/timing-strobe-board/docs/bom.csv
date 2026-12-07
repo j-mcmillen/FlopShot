@@ -9,18 +9,22 @@ C20,1,1uF 50V,C_0805_2012Metric,CL21B105KBFNNNE,C28323,yes,
 C22,1,1nF 50V,C_0603_1608Metric,CL10B102KB8NNNC,C1588,yes,
 C30 C34,2,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,
 C31 C32 C33 C35 C41 C71 C72 C73 C75 C78 C90 C92 C93 C95 C97 C102 C104 C105,18,100nF,C_0603_1608Metric,CC0603KRX7R9BB104,C14663,yes,
-C40 C42 C83 C87 C91 C94 C96 C98 C101,9,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,
+C40 C42 C91 C94 C96 C98 C101,7,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,
 C70 C80 C82 C86,4,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,
 C76,1,10nF C0G,C_0603_1608Metric,0603N103J500CT,C2894187,yes,C0G/NP0 only: the microphone maker asks for no class 2 ceramic in the signal path.
+C83 C87,2,10uF 25V,C_0805_2012Metric,CL21A106KAYNNNE,C15850,yes,"Gain leg. Rev N: returns to RAD_REF, which meets ground only at the module ground pin (R42)."
 C99,1,10uF 50V,C_1206_3216Metric,CL31A106KBHNNNE,C13585,yes,
 C103,1,22nF,C_0603_1608Metric,CL10B223KB8NNNC,C21122,yes,X7R 50 V. AC coupling into the gate driver; with R34 (10k) the time constant is 220 us.
+C106 C107,2,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,"Rev N: C0G, at the module pin."
+C108,1,100pF,C_0603_1608Metric,CL10C101JB8NNNC,C14858,yes,"Rev N: C0G, at the module pin. The pin has no other connection."
 D1,1,SS34,D_SMA,SS34,C8678,yes,Stops the capacitor bank feeding back into the USB port
-D2,1,SMAJ16A,D_SMA,SMAJ16A,C41376405,yes,
+D2,1,SMAJ20A,D_SMA,SMAJ20A,C115250,yes,"Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A."
 D3,1,Yellow,LED_0603_1608Metric,NCD0603Y2,C89811,yes,"15 V present. Yellow, about 2 V forward drop: a 3 V green or white part would raise the turn-on point."
 D4,1,SS34,D_SMA,SS34,C8678,yes,
 D5,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,
 D6,1,BZT52C11,D_SOD-123,BZT52C11,C19077409,yes,11 V zener: D3 lights only when the rail is near 15 V
 D7,1,BZT52C12,D_SOD-123,BZT52C12,C19077410,yes,12 V clamp on the gate driver supply.
+D8,1,Red,LED_0603_1608Metric,KT-0603R,C2286,yes,"IR ON: lit while the switched bus is held low, which is when the emitters are lit. A 47 us flash is too short to see; steady light means a fault."
 D10 D11 D12 D13 D14 D15 D16 D17 D18 D19 D20 D21,12,JNJ3838 850nm,LED_JNJ_3838_3P,JNJ-3838JID0113B90/42mil/845-860nm,C19185848,yes,"Rated 1 A continuous, 3 A pulsed (100 us, 10 % duty); driven at about 2.4 A. Pad 1 cathode (JNJ pad 3), pad 2 anode (JNJ pads 1 and 2). The centre pad is ANODE, not ground. Use within 24 h of opening the bag; one reflow only. Confirm polarity on a real part before assembly."
 F1,1,0.5A hold,Fuse_1812_4532Metric,BSMD1812-050-30V,C883141,yes,"Resettable fuse, 0.5 A hold, rated 24 V or more, 1812"
 J1,1,USB-C PD in,USB_C_Receptacle_GCT_USB4110,USB4110-GF-A,C5143397,yes,"GCT, 16 pin, all surface mount, two locating pegs. Power only: D+, D- and SBU are not used."
@@ -40,7 +44,7 @@ R2 R3 R98,3,68R 2W,R_2512_6332Metric,FRP2512F68R0TS,C7468384,yes,
 R4 R33 R76,3,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,
 R5,1,0R,R_1206_3216Metric,1206W4F0000T5E,C17888,yes,Fixed link: the supply pin of the CH224A takes VBUS directly.
 R6,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Fixed link for the CH224A.
-R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V"
+R7,1,56k 1%,R_0603_1608Metric,0603WAF5602T5E,C23206,yes,"Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out."
 R10 R11 R12 R13 R14 R15,6,3R 2W,R_2512_6332Metric,MFCR2512F3R00Q9R,C42415570,yes,"Sets the flash current: about 2.4 A. Metal alloy, not wirewound."
 R20,1,4.7R,R_0603_1608Metric,0603WAF470KT5E,C23164,yes,
 R21,1,2.2R,R_0603_1608Metric,0603WAF220KT5E,C22939,yes,
@@ -49,6 +53,12 @@ R23,1,10mR 1%,R_2512_6332Metric,HoJLR2512-3W-10mR-1%,C2903468,yes,"Current sense
 R24,1,10R,R_0805_2012Metric,0805W8F100JT5E,C17415,yes,
 R30 R91 R95 R100,4,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,
 R35,1,30k,R_0603_1608Metric,0603WAF3002T5E,C22984,yes,
+R37,1,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,"Rev N: TP8 reads OS1_Q through this, so nothing that touches the test pad or its track can hold the one-shot output."
+R38,1,10k,R_0603_1608Metric,0603WAF1002T5E,C25804,yes,Rev N: TP9 reads HOLD through this.
+R39,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,"Rev N: with D8, a visible lamp across the emitter strings."
+R40,1,100R,R_0603_1608Metric,0603WAF1000T5E,C22775,yes,"Rev N: between the converter data output and GPIO4, in case firmware ever drives the pin."
+R41,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,"Rev N: between the comparator outputs and GPIO18, in case firmware ever drives the pin."
+R42,1,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,Rev N: the one point where RAD_REF (the return of the two gain legs) meets ground. It is at the ground pin of the radar module.
 R51 R52,2,0R,R_0603_1608Metric,0603WAF0000T5E,C21189,yes,"Fixed link from the controller pin to the camera trigger. To lower the trigger current, put a resistor in the camera cable."
 R54 R56,2,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Series resistor between the camera cable and the controller pin.
 R71 R72 R79 R82 R83 R89 R93 R96 R97 R103,10,100k,R_0603_1608Metric,0603WAF1003T5E,C25803,yes,
@@ -56,7 +66,7 @@ R84,1,24k,R_0603_1608Metric,0603WAF2402T5E,C23352,yes,
 R85,1,5.6k,R_0603_1608Metric,0603WAF5601T5E,C23189,yes,
 R87,1,47k,R_0603_1608Metric,0603WAF4702T5E,C25819,yes,
 R101,1,1k,R_1206_3216Metric,1206W4F1001T5E,C4410,yes,Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.
-R102,1,1k,R_0603_1608Metric,0603WAF1001T5E,C21190,yes,Lets the SAFE shunt hold ARM low against the controller pin.
+R102,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,"Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node."
 R104,1,15k,R_0603_1608Metric,0603WAF1502T5E,C22809,yes,
 R107,1,470R,R_0603_1608Metric,0603WAF4700T5E,C23179,yes,
 R111 R112,2,4.7k,R_0603_1608Metric,0603WAF4701T5E,C23162,yes,"Pull-up for the camera strobe output, which is an optocoupler switch to ground (about 0.7 mA)."

@@ -1,9 +1,9 @@
-"""FlopShot timing and strobe board, rev M. Run: python3 design.py <outdir>"""
+"""FlopShot timing and strobe board, rev N. Run: python3 design.py <outdir>"""
 import sys, json, os
 from schgen import Schematic
 
 PROJECT = 'timing-strobe-board'
-s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'M', 'A1')
+s = Schematic(PROJECT, 'FlopShot launch monitor: timing and strobe board', 'N', 'A1')
 POWER = ('GND', '+3V3', '+5V', '+15V')
 
 FP = dict(
@@ -133,12 +133,12 @@ s.nc(u10.pin(4)); s.nc(u10.pin(5))        # data pins: open (the request goes ov
 R('R5', '0R', ox + 99.06, oy + 27.94, 'VBUS', 'PD_VDD', FP['r1206'], fields={'Notes': 'Fixed link: the supply pin of the CH224A takes VBUS directly.'})
 C('C9', '1uF 50V', ox + 114.3, oy + 27.94, 'PD_VDD', 'GND')
 R('R6', '0R', ox + 99.06, oy + 58.42, 'VBUS', 'PD_VSENSE', fields={'Notes': 'Fixed link for the CH224A.'})
-R('R7', '56k 1%', ox + 114.3, oy + 58.42, 'PD_CFG', 'GND', fields={'Notes': 'Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, not fitted = 20 V'})
+R('R7', '56k 1%', ox + 114.3, oy + 58.42, 'PD_CFG', 'GND', fields={'Notes': 'Sets the request: 6.8k = 9 V, 24k = 12 V, 56k = 15 V, 120k = 20 V. The datasheet gives no value for an open pin: do not leave R7 out.'})
 s.text('J1 CC1 goes to U10 pin 6 and CC2 to pin 7, crossed on', ox + 31.75, oy + 69.85, 1.27)
 s.text('purpose: the two CC pins do the same job, and this', ox + 31.75, oy + 72.39, 1.27)
 s.text('keeps the tracks from crossing on the board.', ox + 31.75, oy + 74.93, 1.27)
 s.text('Never run without R7: U10 would then ask for 20 V.', ox + 31.75, oy + 78.74, 1.27)
-d2 = s.place('Diode:SMAJ16A', 'D2', 'SMAJ16A', ox + 30.48, oy + 93.98, rot=270, footprint=FP['sma'], fields={'MPN': 'SMAJ16A'}, **VTXT)
+d2 = s.place('Diode:SMAJ20A', 'D2', 'SMAJ20A', ox + 30.48, oy + 93.98, rot=270, footprint=FP['sma'], fields={'MPN': 'SMAJ20A', 'Notes': 'Rev N: 20 V stand-off, so a 20 V source does not make it conduct. Rev M had the SMAJ16A.'}, **VTXT)
 conn(d2.pin(1), '+15V'); conn(d2.pin(2), 'GND')
 C('C1', '10uF 50V', ox + 45.72, oy + 93.98, '+15V', 'GND', FP['c1206'], fields={'Notes': 'X5R, 50 V part. Kept small on purpose: USB PD limits the capacitance a sink may put on VBUS.'})
 C('C2', '100nF 50V', ox + 63.5, oy + 93.98, '+15V', 'GND')
@@ -194,7 +194,7 @@ for k in range(6):
 
 # ------------------------------------------------------------------ D: switch and gate driver
 ox, oy = X2, Y2
-title('D. Strobe switch', ox, oy, W2, H, 'Q1 switches all enabled strings. R23 reads total current: 10 mV per amp at TP4.')
+title('D. Strobe switch', ox, oy, W2, H, 'Q1 switches all six strings. R23 reads total current: 10 mV per amp at TP4.')
 C('C20', '1uF 50V', ox + 7.62, oy + 38.1, 'DRV_VDD', 'GND', FP['c0805'])
 C('C21', '100nF 50V', ox + 25.4, oy + 38.1, 'DRV_VDD', 'GND')
 u1 = s.place('Driver_FET:UCC27511ADBV', 'U1', 'UCC27511A', ox + 63.5, oy + 40.64, footprint=FP['sot236'], fields={'MPN': 'UCC27511ADBVR'})
@@ -248,9 +248,9 @@ conn(r36.pin(1), 'ARM')
 d5 = s.place('Device:LED', 'D5', 'Red', ox + 190.5, oy + 83.82, rot=90, footprint=FP['led0603'], **VTXT)
 link(r36.pin(2), d5.pin(2), 'ARM_LED'); conn(d5.pin(1), 'GND')
 R('R34', '10k', ox + 218.44, oy + 88.9, 'GATE_DRV', 'GND')
-for i, (ref, net) in enumerate((('TP7', 'FLASH_CMD'), ('TP8', 'OS1_Q'), ('TP9', 'HOLD'), ('TP10', 'GATE_LOGIC'), ('TP11', 'ARM'))):
+for i, (ref, net) in enumerate((('TP7', 'FLASH_CMD'), ('TP8', 'OS1_TP'), ('TP9', 'HOLD_TP'), ('TP10', 'GATE_LOGIC'), ('TP11', 'ARM'))):
     TP(ref, net, ox + 215.9, oy + 43.18 + i * 6.35)
-s.text('GATE_LOGIC = FLASH_CMD and OS1_Q and ARM and not HOLD. C31, C35, C32 and C33 decouple U2, U5, U3 and U4.', ox, oy + 106.68, 1.27)
+s.text('GATE_LOGIC = FLASH_CMD and OS1_Q and ARM and not HOLD. C31, C35, C32 and C33 decouple U2, U5, U3 and U4. TP8 and TP9 read OS1_Q and HOLD through 10k (R37, R38, block M).', ox, oy + 106.68, 1.27)
 
 # ------------------------------------------------------------------ F: controller
 ox, oy = X1, Y3
@@ -326,10 +326,10 @@ link(rv.pin(3), r74.pin(1), 'MIC_VL'); conn(rv.pin(2), 'MIC_VL'); conn(r74.pin(2
 C('C71', '100nF', ox + 99.06, oy + 27.94, 'MIC_VH', 'GND')
 C('C72', '100nF', ox + 99.06, oy + 68.58, 'MIC_VL', 'GND')
 ua = s.place('Comparator:LM393', 'U9', 'LM393', ox + 127.0, oy + 30.48, unit=1, footprint=FP['soic8'], fields={'MPN': 'LM393DR2G'})
-conn(ua.pin(3), 'MIC_VH'); conn(ua.pin(2), 'MIC_IN'); conn(ua.pin(1), 'MIC_TRIG_N')
+conn(ua.pin(3), 'MIC_VH'); conn(ua.pin(2), 'MIC_IN'); conn(ua.pin(1), 'MIC_CMP_N')
 ub = s.place('Comparator:LM393', 'U9', 'LM393', ox + 127.0, oy + 53.34, unit=2, footprint=FP['soic8'], fields={'MPN': 'LM393DR2G'})
-conn(ub.pin(5), 'MIC_IN'); conn(ub.pin(6), 'MIC_VL'); conn(ub.pin(7), 'MIC_TRIG_N')
-R('R76', '4.7k', ox + 152.4, oy + 22.86, '+3V3', 'MIC_TRIG_N')
+conn(ub.pin(5), 'MIC_IN'); conn(ub.pin(6), 'MIC_VL'); conn(ub.pin(7), 'MIC_CMP_N')
+R('R76', '4.7k', ox + 152.4, oy + 22.86, '+3V3', 'MIC_CMP_N')
 TP('TP15', 'MIC_IN', ox + 111.76, oy + 78.74)
 TP('TP16', 'MIC_TRIG_N', ox + 111.76, oy + 86.36)
 C('C73', '100nF', ox + 134.62, oy + 83.82, '+5V', 'GND')
@@ -384,11 +384,11 @@ X4 = X3 + W3 + 12.7
 ox, oy = X4, Y1
 title('K. Side radar: module and amplifiers', ox, oy, W3, H,
       'K-LC2 24 GHz Doppler module looking across the ball. Sees the swing coming, and motion towards or away from the board.')
-s.text('A1 is soldered in by hand, antenna facing out, pin row at the top. It is static sensitive (250 V). VCO pin stays open.', ox, oy + 8.89, 1.27)
+s.text('A1 is soldered in by hand, antenna facing out. On the board its pin row is at the bottom of its outline. Static sensitive (250 V). C106 to C108 (100 pF) shunt radio pickup at the module pins. R42 (0 ohm) is the one point where RAD_REF meets ground.', ox, oy + 8.89, 1.27)
 s.text('U12: gain 101 per channel, about 16 Hz to 16 kHz, outputs centred on RAD_VB (2.5 V).', ox, oy + 11.43, 1.27)
 a1 = s.place('GolfSim:K-LC2', 'A1', 'K-LC2', ox + 20.32, oy + 55.88, footprint=FP['klc2'], dnp=True,
              fields={'MPN': 'K-LC2-RFB-00D', 'Notes': 'RFbeam 24 GHz radar module. Not fitted by the assembler: solder by hand, cover against the board. Mouser 62-K-LC2.'})
-conn(a1.pin(2), 'RAD_5V'); conn(a1.pin(4), 'GND'); conn(a1.pin(3), 'RAD_I'); conn(a1.pin(1), 'RAD_Q'); s.nc(a1.pin(5))
+conn(a1.pin(2), 'RAD_5V'); conn(a1.pin(4), 'GND'); conn(a1.pin(3), 'RAD_I'); conn(a1.pin(1), 'RAD_Q'); conn(a1.pin(5), 'RAD_VCO')
 vchain(ox + 45.72, oy + 25.4, [('R', 'R96', '100k', FP['r0603'], {}), ('R', 'R97', '100k', FP['r0603'], {})], ['RAD_5V', 'RAD_VB', 'GND'])
 C('C89', '1uF 50V', ox + 45.72, oy + 83.82, 'RAD_VB', 'GND')
 C('C91', '10uF 25V', ox + 12.7, oy + 91.44, 'RAD_5V', 'GND', FP['c0805'])
@@ -405,7 +405,8 @@ for k, (ch, y, c0, r0) in enumerate((('Q', 35.56, 81, 88), ('I', 81.28, 85, 92))
     R('R%d' % (r0 + 1), '100k', ox + 127.0, oy + y, n + 'A', n + 'N')
     C('C%d' % (c0 + 1), '100pF', ox + 139.7, oy + y, n + 'A', n + 'N')
     R('R%d' % (r0 + 2), '1k', ox + 152.4, oy + y, n + 'N', n + 'G')
-    C('C%d' % (c0 + 2), '10uF 25V', ox + 165.1, oy + y, n + 'G', 'GND', FP['c0805'])
+    C('C%d' % (c0 + 2), '10uF 25V', ox + 165.1, oy + y, n + 'G', 'RAD_REF', FP['c0805'],
+      fields={'Notes': 'Gain leg. Rev N: returns to RAD_REF, which meets ground only at the module ground pin (R42).'})
     R('R%d' % (r0 + 3), '100R', ox + 182.88, oy + y, n + 'A', n + 'S')
     C('C%d' % (c0 + 3), '1uF 50V', ox + 195.58, oy + y, n + 'S', 'ADC_L' if k == 0 else 'ADC_R')
 u12p = s.place('Amplifier_Operational:MCP6022', 'U12', 'MCP6022', ox + 215.9, oy + 58.42, unit=3, footprint=FP['soic8'],
@@ -435,7 +436,7 @@ u13 = s.place('GolfSim:PCM1808', 'U13', 'PCM1808', ox + 127.0, oy + 45.72, footp
 conn(u13.pin(13), 'ADC_L'); conn(u13.pin(14), 'ADC_R')
 conn(u13.pin(6), 'I2S_MCLK'); conn(u13.pin(8), 'I2S_BCLK'); conn(u13.pin(7), 'I2S_WS')
 conn(u13.pin(10), 'GND', 12.7); conn(u13.pin(11), 'GND', 20.32); conn(u13.pin(12), 'GND', 27.94)
-conn(u13.pin(9), 'I2S_DIN'); conn(u13.pin(1), 'ADC_VREF')
+conn(u13.pin(9), 'ADC_DOUT'); conn(u13.pin(1), 'ADC_VREF')
 conn(u13.pin(3), 'RAD_5V'); conn(u13.pin(4), '+3V3', 7.62); conn(u13.pin(2), 'GND'); conn(u13.pin(5), 'GND', 7.62)
 for i, (ref, val, net, fp) in enumerate((('C93', '100nF', 'ADC_VREF', FP['c0603']), ('C94', '10uF 25V', 'ADC_VREF', FP['c0805']),
                                          ('C95', '100nF', 'RAD_5V', FP['c0603']), ('C96', '10uF 25V', 'RAD_5V', FP['c0805']),
@@ -457,11 +458,27 @@ C('C103', '22nF', ox + 7.62, y1, 'GATE_LOGIC', 'GATE_DRV', fields={'Notes': 'X7R
 R('R101', '1k', ox + 25.4, y1, '+15V', 'DRV_VDD', FP['r1206'], fields={'Notes': 'Drops the rail to the 12 V clamp D7. 1206 for the 20 V fault case.'})
 d7 = s.place('Diode:BZT52Bxx', 'D7', 'BZT52C12', ox + 43.18, y1, rot=270, footprint=FP['sod123'], fields={'MPN': 'BZT52C12', 'Notes': '12 V clamp on the gate driver supply.'})
 conn(d7.pin(1), 'DRV_VDD'); conn(d7.pin(2), 'GND')
-R('R102', '1k', ox + 60.96, y1, 'ARM_MCU', 'ARM', fields={'Notes': 'Lets the SAFE shunt hold ARM low against the controller pin.'})
+R('R102', '470R', ox + 60.96, y1, 'ARM_MCU', 'ARM', fields={'Notes': 'Lets the SAFE shunt hold ARM low against the controller pin. Rev N: 470 ohm (was 1 k), so ARM reaches about 2.7 V with the ARMED lamp on the same node.'})
 R('R103', '100k', ox + 106.68, y1, 'VBANK', 'VBANK_SNS')
 R('R104', '15k', ox + 124.46, y1, 'VBANK_SNS', 'GND')
 C('C104', '100nF', ox + 142.24, y1, 'VBANK_SNS', 'GND')
 R('R107', '470R', ox + 190.5, y1, 'SYNC_DRV', 'SYNC_OUT')
+# rev N (design review of rev M): parts that keep a slip, a bridge or a wrong pin direction from doing harm
+y3 = oy + 50.8
+R('R37', '10k', ox + 7.62, y3, 'OS1_Q', 'OS1_TP', fields={'Notes': 'Rev N: TP8 reads OS1_Q through this, so nothing that touches the test pad or its track can hold the one-shot output.'})
+R('R38', '10k', ox + 25.4, y3, 'HOLD', 'HOLD_TP', fields={'Notes': 'Rev N: TP9 reads HOLD through this.'})
+R('R40', '100R', ox + 43.18, y3, 'ADC_DOUT', 'I2S_DIN', fields={'Notes': 'Rev N: between the converter data output and GPIO4, in case firmware ever drives the pin.'})
+R('R41', '470R', ox + 60.96, y3, 'MIC_CMP_N', 'MIC_TRIG_N', fields={'Notes': 'Rev N: between the comparator outputs and GPIO18, in case firmware ever drives the pin.'})
+r39 = part2('R', 'R39', '1k', ox + 78.74, y1, FP['r0603'], fields={'Notes': 'Rev N: with D8, a visible lamp across the emitter strings.'})
+conn(r39.pin(1), 'VBANK')
+d8 = s.place('Device:LED', 'D8', 'Red', ox + 78.74, y1 + 15.24, rot=90, footprint=FP['led0603'],
+             fields={'Notes': 'IR ON: lit while the switched bus is held low, which is when the emitters are lit. A 47 us flash is too short to see; steady light means a fault.'}, **VTXT)
+link(r39.pin(2), d8.pin(2), 'IR_LED'); conn(d8.pin(1), 'SW')
+C('C106', '100pF', ox + 96.52, y3, 'RAD_I', 'GND', fields={'Notes': 'Rev N: C0G, at the module pin.'})
+C('C107', '100pF', ox + 114.3, y3, 'RAD_Q', 'GND', fields={'Notes': 'Rev N: C0G, at the module pin.'})
+C('C108', '100pF', ox + 132.08, y3, 'RAD_VCO', 'GND', fields={'Notes': 'Rev N: C0G, at the module pin. The pin has no other connection.'})
+R('R42', '0R', ox + 149.86, y3, 'RAD_REF', 'GND', fields={'Notes': 'Rev N: the one point where RAD_REF (the return of the two gain legs) meets ground. It is at the ground pin of the radar module.'})
+s.text('Rev N: R37, R38 isolate TP8 and TP9. R40, R41 protect U13 and U9. D8 = IR ON lamp. R42 joins RAD_REF to ground at the radar module.', ox, oy + 19.05, 1.27)
 y2 = oy + 71.12
 C('C105', '100nF', ox + 109.22, y2, '+5V', 'GND')
 u15 = s.place('74xGxx:74AHCT1G125', 'U15', '74AHCT1G125', ox + 147.32, y2, footprint=FP['sot235'], fields={'MPN': 'SN74AHCT1G125DBVR'},
@@ -474,7 +491,7 @@ for i, net in enumerate(('+3V3', 'IO12', 'IO13', 'IO14', 'GND', 'GND')):
     conn(j12.pin(i + 1), net, {0: 5.08, 4: 5.08, 5: 12.7}.get(i, 2.54))
 j13 = s.place('Connector:Conn_01x04_Pin', 'J13', 'Sync', ox + 7.62, oy + 99.06, footprint=FP['ph4v'], fields={'MPN': 'B4B-PH-K-S(LF)(SN)', 'Notes': 'JST PH, top entry, through-hole. Same cable family as the camera connectors.'})
 conn(j13.pin(1), 'SYNC_OUT'); conn(j13.pin(2), 'GND', 15.24); s.nc(j13.pin(3)); s.nc(j13.pin(4))
-for i, (ref, net) in enumerate((('TP17', '+15V'), ('TP18', 'RAD_5V'), ('TP19', 'RAD_IA'), ('TP20', 'RAD_QA'), ('TP22', 'FSIN_B'))):
+for i, (ref, net) in enumerate((('TP27', 'ARM_MCU'), ('TP18', 'RAD_5V'), ('TP19', 'RAD_IA'), ('TP20', 'RAD_QA'), ('TP22', 'FSIN_B'))):
     TP(ref, net, ox + 53.34 + (i % 3) * 27.94, oy + 96.52 + (i // 3) * 7.62)
 for i in range(4):
     g = s.place('Connector:TestPoint', 'TP%d' % (23 + i), 'GND', ox + 127.0 + i * 22.86, oy + 104.14, rot=90, footprint=FP['tpg'], in_bom=False,
@@ -505,8 +522,8 @@ JLC_BY_VALUE = {
     ('0R', FP['r1206']): ('C17888', '1206W4F0000T5E'), ('1k', FP['r1206']): ('C4410', '1206W4F1001T5E'),
 }
 JLC_BY_REF = {
-    'D1': ('C8678', None), 'D4': ('C8678', None), 'D2': ('C41376405', None), 'D6': ('C19077409', None), 'D7': ('C19077410', None),
-    'D3': ('C89811', None), 'D5': ('C2286', 'KT-0603R'), 'U9': ('C7955', None),
+    'D1': ('C8678', None), 'D4': ('C8678', None), 'D2': ('C115250', None), 'D6': ('C19077409', None), 'D7': ('C19077410', None),
+    'D3': ('C89811', None), 'D5': ('C2286', 'KT-0603R'), 'D8': ('C2286', 'KT-0603R'), 'U9': ('C7955', None),
     'U11': ('C7972', None), 'U14': ('C58069', None), 'MK1': ('C481300', None), 'U10': ('C42459160', None),
     'J1': ('C5143397', None),
     # ordinary extended parts, numbers proposed in the rev F design review

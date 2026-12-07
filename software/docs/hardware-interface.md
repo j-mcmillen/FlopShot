@@ -1,6 +1,6 @@
 # FlopShot hardware interface for the software
 
-Applies to: timing and strobe board, revision L and revision M. The two revisions have the same circuit and the same pins. They have two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
+Applies to: timing and strobe board, revision L, revision M and revision N. The three revisions have the same circuit and the same pins. They have two camera trigger pins, strobe signals with the opposite level, and no optical gate input. Do not use the pins of revision J or revision K.
 
 ## 1. About this document
 
@@ -17,6 +17,9 @@ If this document and the hardware specifications are different, the hardware spe
 No firmware exists at this time.
 No board exists at this time.
 No person made a test of the rules in this document.
+
+Ten independent reviewers examined revision M on 6 December 2026. Some rules in section 4 and section 5 come from that design review. They show "(design review of revision M)".
+Three independent reviewers examined revision N on 6 December 2026. One rule in section 6 comes from that review.
 
 Section 6 gives the values that come from the design review of revision F.
 The reviewers took these values from datasheets. Examine them again before you use them.
@@ -68,6 +71,14 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Set ARM to low when the system does not wait for a shot.
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The firmware cannot change this.
 - A resistor holds ARM low during reset. Do not use a pull-up on GPIO9.
+- Set the flash command to low before each change of ARM to high. This is the same rule as the first rule. Two reviewers found that an incorrect sequence gives one flash (design review of revision M).
+- Measure the bank voltage before you set ARM to high. Set ARM to high only if the bank voltage is between 13.0 V and 15.8 V (design review of revision M). Above 15.8 V the flash current can be more than the maximum of the emitters.
+- Do not give flashes continuously. Give only the flashes that one shot needs. Flashes without a stop at the maximum rate give almost the same radiation as a switch that stays on.
+- Revision N has a red lamp ("IR ON") that comes on while the emitters have current. The firmware cannot read this lamp. Use the bank voltage.
+- Monitor the bank voltage while ARM is high and no flash is in progress. If the bank voltage is less than 12 V for more than 1 second, a failure possibly keeps the emitters on. Set ARM to low. Tell the user to disconnect the USB-C power supply and to keep away from the emitters (design review of revision M).
+- The firmware cannot stop the emitters if the switch has a short circuit. Only the removal of the USB-C power supply stops them.
+
+**WARNING: IF A FAILURE KEEPS THE EMITTERS ON, THE RADIATION CAN BE DANGEROUS TO THE EYES AT A DISTANCE OF LESS THAN 77 MM. THE FIRMWARE MUST REPORT A LOW BANK VOLTAGE TO THE USER IMMEDIATELY.**
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 UNTIL THE FIRMWARE IS CORRECT.**
 
@@ -77,6 +88,8 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 
 - The comparator has no hysteresis. The signal can change many times for one impact.
 - Use the first change to low. Then ignore the pin until the shot is complete.
+- Ignore the pin during each flash and for a short time after it. Ignore it for some seconds after power-on. A flash can cause a false trigger: the microphone can sense the light, and the flash current moves the ground voltage (design review of revision M). Measure this on the first board.
+- GPIO18 must always be an input. Do not configure it as an output. Revision N has a 470 ohm resistor (R41) between the comparator and this pin as a protection.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - Subtract this delay when you calculate the time of the impact.
 
@@ -84,7 +97,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 
 - GPIO17 is the trigger of camera A. GPIO11 is the trigger of camera B.
 - Each pin supplies the current for the LED of an optocoupler in the camera. The current is approximately 9 mA.
-- Set the drive strength of GPIO17 and GPIO11 to the maximum.
+- Set the drive strength of GPIO17 and GPIO11 to the maximum. One of the two pins has half the drive strength after reset (design review of revision M).
 - The camera makes an image when its trigger pin goes from low to high.
 - To trigger the two cameras at the same time, set the two pins with one write to the output register.
 - Keep the two pins low when the cameras are idle.
@@ -93,6 +106,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - The delay between the trigger and the exposure of the camera is not known at this time. Measure it on the first board before you write the camera timing.
 - GPIO15 and GPIO16 are the strobe signals of camera A and camera B. Each signal is low while the shutter of that camera is open.
 - The signal is high when the shutter is closed and when no camera is connected. The board has the pull-up resistors. Do not use the internal pull-up or pull-down of the pins.
+- No person measured the level of the strobe signal on a real camera. Make the level a setting in the firmware.
 - Use the change from high to low as the time when the shutter opens. This change is fast (a few microseconds).
 - The change from low to high comes late when the shutter closes (some tens of microseconds). Do not use it for accurate timing.
 - The strobe signal does not start a flash. The firmware gives the flash command while the two signals are low.
@@ -102,6 +116,10 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 
 - GPIO10 measures the bank voltage. The voltage at the pin is 0.130 times the bank voltage.
 - A bank voltage of 15 V gives 1.95 V at the pin.
+- Section 4 gives the limits of the bank voltage for ARM.
+- Write a test function that measures the bank voltage immediately before one flash and 5 milliseconds after it, and reports the difference. The owner uses this value to estimate the flash current, because no oscilloscope is available. One flash of 15 A decreases the bank voltage by approximately 0.32 V (calculated).
+- Use the mean of many ADC samples for each of the two values. The filter at GPIO10 has a time constant of 1.3 milliseconds. The bank charges again with a time constant of approximately 70 milliseconds.
+- Write a test function that holds the flash command high for 1 millisecond. The owner uses it to make sure that the hardware stops the flash.
 
 ### 5.4 Pins at power-on
 
@@ -124,6 +142,15 @@ These values come from the design review of revision F.
 - Start the clocks again after the radar supply changes. The radar supply comes from the USB-C power input.
 - Channel Q is the left channel. Channel I is the right channel. This is the same as revision J.
 
+These rules come from the design review of revision M:
+
+- GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N).
+- The 100 ohm resistor is not a full protection. If the firmware makes GPIO4 an output, the current is 13 mA to 23 mA. The limit of the converter is 10 mA (design review of revision N).
+- Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board.
+- Ignore the radar data for some seconds after power-on.
+- Keep the radio of the controller off (Wi-Fi and Bluetooth) while the radar operates. The antenna of the controller is approximately 10 mm from the radar module. Use the USB connection for the data.
+- The radar does not measure the speed of the club directly, because the club moves across the beam. The frequency of the signal changes during the swing. Calculate the speed from a fit to this change of frequency, not from the largest value in a spectrum.
+
 ## 7. Items that are open
 
 - The controller board has two versions with the same pin sequence. Read the label adjacent to each USB socket.
@@ -131,4 +158,6 @@ These values come from the design review of revision F.
   - Version with a CP2102 bridge: the two sockets are in the opposite positions.
 - The pin sequence in section 3 agrees with the pin sheet of the seller. Before you order the board, read the labels on one controller board again.
 - Measure the camera trigger delay on the first board.
+- Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6.
+- Find the level of the camera strobe signal that shows an open shutter.
 - Define the messages between the controller firmware and the computer software.

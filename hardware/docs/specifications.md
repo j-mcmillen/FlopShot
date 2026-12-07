@@ -1,6 +1,6 @@
 # FlopShot hardware specifications
 
-Applies to: timing and strobe board, revision M (6 December 2026).
+Applies to: timing and strobe board, revision N (6 December 2026).
 
 ## 1. About this document
 
@@ -12,7 +12,14 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-- Revision M is a design. No board of this revision exists at this time.
+- Revision N is a design. No board of this revision exists at this time.
+- Revision N has the same board dimensions, mounting holes, connector positions and emitter positions as revision M. The other parts were placed again and the tracks are new.
+- Revision N has two different part values: R102 is 470 ohm and D2 is an SMAJ20A. Its placement file is corrected. The front shows the safe position of the SAFE header.
+- Revision N has ten more parts: a lamp that shows that the emitters are on (D8, R39), resistors that isolate two test points (R37, R38), series resistors at two controller pins (R40, R41), capacitors at the radar module (C106, C107, C108) and one ground link for the radar amplifier (R42).
+- Revision N has no test point TP17. It has a new test point TP27.
+- Ten independent reviewers examined revision M on 6 December 2026. Revision N includes the corrections, with one exception: R2 and R3 stay at 68 ohm.
+- The owner examined revision N in KiCad 10.0.8 on 6 December 2026. The design rule check and the electrical rule check found no errors.
+- Three independent reviewers examined revision N on 6 December 2026. They found no fault that prevents an order. The owner decided to order revision N without more layout changes.
 - Revision M has the same circuit and the same parts as revision L. The board is smaller, and the positions of the parts are different.
 - Revision M is 1 mm narrower and 4 mm shorter than revision L. The mounting holes moved. A bracket for revision L is not applicable to revision M.
 - Revision L has a different camera trigger circuit from revision K: each camera has its own controller pin, and the pin connects directly to the camera.
@@ -38,12 +45,15 @@ An STE checker tool did not examine the text.
 | Copper layers | 4 (front, ground plane, ground plane, back) |
 | Mounting holes | 4, for M3 screws. Two are 4 mm from each edge at the bottom corners. One is 31.3 mm from the left edge and 5 mm from the top edge. One is 3.85 mm from the right edge and 39.9 mm from the top edge. The two holes at the bottom are 91 mm apart. |
 | Side for parts | Front only |
-| Maximum height of parts | Approximately 14 mm (the controller board in its sockets) |
+| Maximum height of parts | Approximately 16 mm (the top of the controller board, on socket strips that are 8.5 mm high). A USB plug in the controller board is approximately 17.5 mm above the board. |
+| Bottom of the controller board | Approximately 11 mm above the board |
+| Radar module | Its antenna face is 6.0 mm above the board. Its pins extend approximately 4.6 mm from the back of the board. |
 | Height of the bank capacitors | 10.5 mm |
 | Camera connectors | Left edge (camera A) and right edge (camera B). The two connectors are opposite each other, 75.5 mm from the top edge. |
-| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 57 mm from the top edge. Its socket extends approximately 1 mm from the board edge. |
+| USB sockets | Right edge. The two USB sockets of the controller board are near the top. The 15 V power input is 57 mm from the top edge. Its socket extends 0.45 mm from the board edge. |
 | Space at the right edge | Necessary for three USB-C plugs and their cables |
 | Emitters | Bottom centre |
+| Microphone | Its centre is 5.8 mm from the left edge and 58.9 mm from the top edge. The sound port is in the top of the part. |
 | Radar module | Top left corner |
 | Controller board | Along the top edge. Its antenna end points to the left. |
 
@@ -53,7 +63,8 @@ An STE checker tool did not examine the text.
 | --- | --- |
 | Power input | USB-C receptacle (J1), USB Power Delivery |
 | Voltage that the board requests | 15 V (set by R7, 56 kilohm) |
-| Voltage at TP17 (+15V) | Approximately 14.5 V (calculated) |
+| Voltage of the +15V supply | Approximately 14.5 V (calculated). Possible range: 13.8 V to 15.4 V. Measure at the lower pad of D2. Revision N has no test point for this supply. |
+| Protection diode D2 | SMAJ20A. It does not conduct at 20 V. |
 | Current from the 15 V supply | Less than 1 A (calculated) |
 | Parts on the 15 V supply | Strobe, gate driver, radar section |
 | Supply for the logic | 5 V and 3.3 V from the controller board. The controller board gets power from its own USB sockets. |
@@ -99,7 +110,7 @@ Use the flash time to set the brightness.
 | Trigger input of the camera | The LED of an optocoupler, with 200 ohm in series on the camera (camera datasheet) |
 | Trigger output | Directly from a controller pin at 3.3 V. The camera makes an image at the change from low to high. |
 | Trigger current | Approximately 9 mA for each camera (calculated) |
-| Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. Install a resistor to decrease the trigger current. |
+| Links in the trigger outputs | R51 (camera A) and R52 (camera B), 0 ohm. These are permanent parts. To decrease the trigger current, put a resistor in the trigger wire of the camera cable. |
 | Strobe output of the camera | The transistor of an optocoupler: a switch between the two strobe pins. The switch is closed while the shutter is open (camera datasheet). |
 | Strobe input | A 4.7 kilohm resistor to 3.3 V (R111, R112) and a 1 kilohm resistor in series to the controller pin (R54, R56) |
 | Strobe signal at the controller | Low while the shutter is open. High when the shutter is closed or when no camera is connected. |
@@ -180,13 +191,16 @@ The voltage at GPIO10 is 0.130 times the voltage of the bank.
 ## 4. Safety functions in the hardware
 
 - A flash is possible only when the ARM signal is high. A resistor holds ARM low during reset.
-- A shunt on J10 pins 1-2 (SAFE) holds ARM low. The controller cannot make a flash in this condition.
+- A shunt on J10 pins 1-2 (SAFE) holds ARM low. The controller cannot make a flash in this condition. The shunt does not prevent light from the emitters if the switch has a failure.
+- R102 (470 ohm) is between the controller pin and ARM. ARM gets to approximately 2.7 V (calculated).
 - The hardware stops each flash after approximately 47 microseconds.
 - The hardware prevents a new flash for approximately 300 microseconds after each flash.
 - A capacitor connects the logic to the gate driver. If the logic output stays high, the strobe goes off after approximately 0.2 milliseconds (calculated).
-- The resistors R2 and R3 keep the continuous current low if the switch stays on.
+- The resistors R2 and R3 (68 ohm each) keep the continuous current to approximately 0.3 A if the switch stays on. This current is not safe for the eyes at a distance of less than 77 mm.
 - The supply of the gate driver stays at 12 V if the power supply gives 20 V.
 - D5 ("ARMED") comes on when ARM is high.
+- D8 ("IR ON") comes on while the switch node is low. A continuous light shows that the emitters are on continuously. One flash gives a very short light that you can possibly see. This is normal.
+- The test points TP8 and TP9 connect to the flash limiter through 10 kilohm. A probe at these test points cannot change the flash limiter.
 
 ## 5. Safety limits
 
@@ -198,6 +212,7 @@ They also set the maximum radiation that a person can receive.
 
 The exposure calculation is a calculation from datasheet values. No person measured the radiation.
 Keep a distance of 100 mm or more between the emitters and the eyes of persons and animals.
+If a failure keeps the emitters on, the radiation can be dangerous to the eyes at a distance of less than 77 mm. This failure is not probable, but you must include it when you select the position of the system.
 
 ## 6. Items that are not specifications at this time
 

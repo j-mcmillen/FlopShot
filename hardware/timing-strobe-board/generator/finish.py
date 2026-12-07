@@ -16,27 +16,30 @@ REF_SIZES = ((1.0, 0.15), (0.8, 0.15))      # JLCPCB: 1.0 mm recommended, 0.8 mm
 NAME, TITLE = (1.3, 0.2), (1.0, 0.15)
 PAD_GAP = 0.2                                # silkscreen to solder mask opening
 CONNECTORS = {'J4': 'CAM A', 'J5': 'CAM B', 'J1': 'USB-C PD 15V', 'J6': 'MIC SRC', 'MK1': 'MIC', 'D3': '15V OK',
-              'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED'}
+              'A1': 'K-LC2', 'J10': 'SAFE', 'J12': 'DEBUG', 'J13': 'SYNC', 'D5': 'ARMED', 'D8': 'IR ON'}
 # headers: what each pin is, printed on the back beside the pins. (names, side of the pins the names go on)
 BACK_PINS = {'J10': ({'1': 'ARM', '2': 'GND', '3': 'PARK'}, 'below'),
              'J12': ({'1': '3V3', '2': 'IO12', '3': 'IO13', '4': 'IO14', '5': 'GND', '6': 'GND'}, 'below-side'),
              'J13': ({'1': 'OUT', '2': 'GND', '3': 'NC', '4': 'NC'}, 'below')}
 POWER_IN = 'USB-C PD 15V'                    # printed above the receptacle on the front and behind it on the back
-GAIN = ('22', '100')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
-REV = 'REV M'
+GAIN = ('23', '105')                         # microphone gain with a shunt on J9 pins 1-2, on pins 2-3 (none: 5)
+REV = 'REV N'
 # controller board pins, socket pin 1 at the antenna end. J2 is the inner row, J3 the row at the top edge.
 PINS = {'J2': ['3V3', '3V3', 'RST', 'IO4', 'IO5', 'IO6', 'IO7', 'IO15', 'IO16', 'IO17', 'IO18', 'IO8', 'IO3', 'IO46', 'IO9', 'IO10',
                'IO11', 'IO12', 'IO13', 'IO14', '5V', 'GND'],
         'J3': ['GND', 'TX', 'RX', 'IO1', 'IO2', 'IO42', 'IO41', 'IO40', 'IO39', 'IO38', 'IO37', 'IO36', 'IO35', 'IO0', 'IO45', 'IO48',
                'IO47', 'IO21', 'IO20', 'IO19', 'GND', 'GND']}
 NAME_FIRST = {'J12': (79.4, 33.6)}            # the DEBUG name: left of pin 1, above the logo
-NAME_SPOTS = {'J1': [(92.8, 49.25, 0), (92.8, 49.1, 0)], 'J12': [(88.6, 35.5, 0), (86.0, 35.5, 0)], 'D5': [(69.0, 44.5, 0), (69.0, 48.3, 0)]}
+NAME_SPOTS = {'J1': [(92.8, 49.25, 0), (92.8, 49.1, 0)], 'J12': [(88.6, 35.5, 0), (86.0, 35.5, 0)], 'D5': [(91.1, 39.1, 90), (91.0, 39.1, 90), (91.2, 39.1, 90)]}
 MODULE = (42.7, 1.2, 99.1, 29.2)             # outline of the controller board on its sockets; its antenna end reaches 5.8 mm further left
 LOGO_F = (72.4, 41.5, 16.0)                  # front artwork: left, bottom, width (rev L: between the microphone and camera A; the old place went with the 7 mm)
 LOGO_B = (20.0, 93.0, 54.0)                  # back artwork, board coordinates
 # rows of like parts: label them all the same way, even if a letter then lands on a via
 MIRRORED = ('J4', 'J5')                      # camera connectors: left one first
-TP_ROWS = (['TP7', 'TP8', 'TP9', 'TP10', 'TP11', 'TP17'], ['TP4', 'TP3'])
+TP_ROWS = (['TP7', 'TP10', 'TP8', 'TP9', 'TP11', 'TP27'],)     # rev N: in the order of their crossings of the socket row
+COVERED = ()                                # rev N: TP17 (+15 V beside ARM) is removed from the design; measure 15 V at D2 or C1
+TOOLING_MASK = 0.148                         # rev N: JLCPCB asks for this solder mask expansion round a 1.152 mm tooling hole.
+                                             # KiCad ignores a mask margin on a pad that is on no copper layer, so the pad itself is made larger.
 ROWS = ['D%d' % i for i in range(10, 22)] + ['R1%d' % i for i in range(6)] + ['C5', 'C6', 'C7', 'C8']
 
 
@@ -63,6 +66,14 @@ def netname(p):
 def main(src, dst):
     b = pcbnew.LoadBoard(src)
     fps = {fp.GetReference(): fp for fp in b.GetFootprints()}
+    for ref in COVERED:                      # no mask opening and no paste: the pad stays as copper under the mask
+        for pad in fps[ref].Pads():
+            ls = pcbnew.LSET(); ls.AddLayer(pcbnew.F_Cu); pad.SetLayerSet(ls)
+    for ref, fp in fps.items():
+        if ref.startswith('TH'):
+            for pad in fp.Pads():
+                d = pad.GetDrillSize().x + 2 * MM(TOOLING_MASK)
+                pad.SetLocalSolderMaskMargin(0); pad.SetSize(pcbnew.VECTOR2I(d, d))
     obst = {'F': [], 'B': []}            # (owner, box): pads, courtyards, footprint silk
     court = {}
     for ref, fp in fps.items():
@@ -194,6 +205,13 @@ def main(src, dst):
                 x = (x1 + x2) / 2
                 name = names[int(pad.GetNumber()) - 1]
                 inner = (y1 + y2) / 2 > 15           # the inner row: its names go above the pads, the outer row's below
+                if side == 'F' and inner:          # rev N: two resistors stand between the pin names here: a name moves a little sideways if it would print on a pad
+                    w, h = measure(name, *TITLE)
+                    for dx in (0.0, 0.15, -0.15, 0.3, -0.3, 0.45, -0.45):
+                        q = (x + dx - h / 2 - 0.12, y1 - 1.0 - w - 0.1, x + dx + h / 2 + 0.12, y1 - 1.0)
+                        if not any(o[0] < q[2] and q[0] < o[2] and o[1] < q[3] and q[1] < o[3] for oref, o in obst['F'] if oref.endswith(':pad')):
+                            x += dx
+                            break
                 r = add_text(name, side, x, (y1 - 1.0) if inner else (y2 + 1.0), rot=90, anchor='b' if inner else 't')
                 if side == 'B' and inner and netname(pad) not in ('NC', 'GND', '+3V3', '+5V'):
                     add_text(netname(pad), side, x, r[1] - 0.7, rot=90, font=(0.9, 0.15), anchor='b')
@@ -217,6 +235,17 @@ def main(src, dst):
     sp = {p.GetNumber(): box(p.GetBoundingBox()) for p in fps['J6'].Pads()}
     add_text('INT', 'F', max(r[2] for r in sp.values()) + 1.5, (sp['2'][1] + sp['2'][3] + sp['3'][1] + sp['3'][3]) / 4, rot=90, font=(0.9, 0.15))   # rev M: on the inner side, the header is 2 mm from the board edge
 
+    # ---- SAFE header (rev N): show on the front which shunt position is safe -----------------------
+    jp = {p.GetNumber(): box(p.GetBoundingBox()) for p in fps['J10'].Pads()}
+    jx = {n: (r[0] + r[2]) / 2 for n, r in jp.items()}
+    jy0, jy1 = min(r[1] for r in jp.values()), max(r[3] for r in jp.values())
+    ul = pcbnew.PCB_SHAPE(b); ul.SetShape(pcbnew.SHAPE_T_SEGMENT)          # a bar under pins 1 and 2: the SAFE position
+    ul.SetStart(pcbnew.VECTOR2I(MM(OX + jx['1'] - 0.9), MM(OY + jy1 + 0.95))); ul.SetEnd(pcbnew.VECTOR2I(MM(OX + jx['2'] + 0.9), MM(OY + jy1 + 0.95)))
+    ul.SetLayer(pcbnew.F_SilkS); ul.SetWidth(MM(0.2)); b.Add(ul)
+    reserve('F', (jx['1'] - 1.0, jy1 + 0.8, jx['2'] + 1.0, jy1 + 1.1))
+    add_text('SAFE', 'F', (jx['1'] + jx['2']) / 2, jy1 + 1.4, font=NAME, anchor='t')
+    add_text('PARK', 'F', jx['3'], jy0 - 0.95, font=(0.9, 0.15), anchor='b')
+
     # ---- test point names, then references --------------------------------------------------------
     order = sorted(fps.values(), key=lambda f: (0 if any(f.GetReference() in r for r in TP_ROWS) else 1 if f.GetReference().startswith('TP')
                                                 else 2 if f.GetReference()[0] in 'UJQD' else 3,
@@ -230,6 +259,8 @@ def main(src, dst):
             return
         if ref.startswith('TP'):
             t.SetVisible(False)
+            if ref in COVERED:
+                return
             name = fp.GetValue()
             row = next((r for r in TP_ROWS if ref in r), None)
             done = False
@@ -292,6 +323,8 @@ def main(src, dst):
         label(fps[ref])
     # ---- connector names ------------------------------------------------------------------------
     for ref, name in CONNECTORS.items():
+        if ref == 'J10':                 # rev N: printed above, beside the pins it belongs to
+            continue
         side, c = court[ref]
         s = None
         if ref in NAME_FIRST:        # rev M: a name with one good place: try that place before the search
