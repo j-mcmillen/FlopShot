@@ -90,6 +90,16 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 - The probe never leaves a camera in trigger mode. At the end, the "Auto" box of "Focus" is set (stream mode).
 - If a camera does not give an image after the probe, disconnect the camera and connect it again. Or open AMCap, select Options, Video Capture Filter, Camera Control, and set the "Auto" box of "Focus".
 
+## Data folder
+
+The app keeps the sessions in the data root. The default data root is `%USERPROFILE%\FlopShot\data`. The settings can give a different folder. [The shot record format](../docs/shot-record-format.md) gives the folders and the files.
+
+- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder.
+- The app gives the record number when the record starts. It does not use a number again. Thus a gap in the numbers is possible.
+- Do not change the files of a record. Only the app changes `labels.json`.
+- The app shows a warning when the free space on the disk of the data root is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB. These limits use the GB unit of Windows Explorer (1024 x 1024 x 1024 bytes).
+- To read a session in Python, use `flopshot.storage.read_session` and `flopshot.storage.read_record`.
+
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py

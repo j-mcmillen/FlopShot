@@ -1,0 +1,139 @@
+"""The events.jsonl appender (shot record format, section 6.2).
+
+One JSON object on each line: ``utc``, ``type``, then the fields of the type. The file is
+only appended to. Each line is flushed at once. ``append`` is thread-safe: the core and the
+storage writer use the same object.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, TextIO
+
+from flopshot.link.clock import format_utc_us
+from flopshot.storage.fileio import json_default
+
+SESSION_START = "session_start"
+SESSION_END = "session_end"
+SETTINGS = "settings"
+STATE = "state"
+FAULT = "fault"
+RECORD = "record"
+REPORT = "report"
+ORPHAN_FRAME = "orphan_frame"
+CONTROLLER = "controller"
+ERROR = "error"
+EVENT_TYPES = (
+    SESSION_START,
+    SESSION_END,
+    SETTINGS,
+    STATE,
+    FAULT,
+    RECORD,
+    REPORT,
+    ORPHAN_FRAME,
+    CONTROLLER,
+    ERROR,
+)
+
+
+def utc_now() -> str:
+    """The wall-clock time now as ISO 8601 UTC with microseconds."""
+    return format_utc_us(time.time_ns() // 1000)
+
+
+class EventLog:
+    """Appends events to events.jsonl.
+
+    ``now``: the source of the ``utc`` field when the caller gives none (the app can give
+    ``lambda: app_clock.utc_text(app_clock.now_ns())``; tests give a fixed time).
+    ``append`` raises ``OSError`` if the disk refuses the line; the caller decides.
+    """
+
+    def __init__(self, path: Path, now: Callable[[], str] = utc_now) -> None:
+        self.path = Path(path)
+        self._now = now
+        self._lock = threading.Lock()
+        self._file: TextIO | None = self.path.open("a", encoding="utf-8", newline="\n")
+
+    def now(self) -> str:
+        """The current time from the time source of the log."""
+        return self._now()
+
+    def append(self, type_: str, utc: str | None = None, **fields: Any) -> dict[str, Any]:
+        """Add one event. Returns the object that was written."""
+        if type_ not in EVENT_TYPES:
+            raise ValueError(f"bad event type {type_!r}")
+        if "utc" in fields or "type" in fields:
+            raise ValueError("'utc' and 'type' are set by the event log")
+        obj: dict[str, Any] = {"utc": utc if utc is not None else self._now(), "type": type_}
+        obj.update(fields)
+        line = json.dumps(obj, ensure_ascii=False, allow_nan=False, default=json_default)
+        with self._lock:
+            if self._file is None:
+                raise ValueError("the event log is closed")
+            self._file.write(line + "\n")
+            self._file.flush()
+        return obj
+
+    # Helpers with the fields of section 6.2.
+
+    def session_start(self, utc: str | None = None, **extra: Any) -> dict[str, Any]:
+        return self.append(SESSION_START, utc, **extra)
+
+    def session_end(self, utc: str | None = None) -> dict[str, Any]:
+        return self.append(SESSION_END, utc)
+
+    def settings(
+        self, target: str, name: str, old: Any, new: Any, utc: str | None = None
+    ) -> dict[str, Any]:
+        if target not in ("controller", "camera_a", "camera_b"):
+            raise ValueError(f"bad settings target {target!r}")
+        return self.append(SETTINGS, utc, target=target, name=name, old=old, new=new)
+
+    def state(self, record: dict[str, Any], utc: str | None = None) -> dict[str, Any]:
+        return self.append(STATE, utc, record=record)
+
+    def fault(self, record: dict[str, Any], utc: str | None = None) -> dict[str, Any]:
+        return self.append(FAULT, utc, record=record)
+
+    def record(
+        self, number: int, kind: str, verdict: str | None, utc: str | None = None
+    ) -> dict[str, Any]:
+        return self.append(RECORD, utc, record=number, kind=kind, verdict=verdict)
+
+    def report(self, number: int, report: str, utc: str | None = None) -> dict[str, Any]:
+        return self.append(REPORT, utc, record=number, report=report)
+
+    def orphan_frame(self, camera: str, file: str, utc: str | None = None) -> dict[str, Any]:
+        return self.append(ORPHAN_FRAME, utc, camera=camera, file=file)
+
+    def controller(
+        self, event: str, boot: int, hello: dict[str, Any] | None, utc: str | None = None
+    ) -> dict[str, Any]:
+        if event not in ("connect", "disconnect", "restart"):
+            raise ValueError(f"bad controller event {event!r}")
+        return self.append(CONTROLLER, utc, event=event, boot=boot, hello=hello)
+
+    def error(self, source: str, text: str, utc: str | None = None) -> dict[str, Any]:
+        return self.append(ERROR, utc, source=source, text=text)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._file is not None:
+                self._file.close()
+                self._file = None
+
+    @property
+    def closed(self) -> bool:
+        return self._file is None
+
+    def __enter__(self) -> EventLog:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
