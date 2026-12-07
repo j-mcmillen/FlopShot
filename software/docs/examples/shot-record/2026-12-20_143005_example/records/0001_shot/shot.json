@@ -1,0 +1,336 @@
+{
+ "format": "flopshot-record",
+ "format_version": 1,
+ "kind": "shot",
+ "record": 1,
+ "session_id": "05eb487d-beff-4607-a4be-a47777c7da46",
+ "created_utc": "2026-12-20T19:30:35.826767Z",
+ "app": {
+  "version": "0.1.0",
+  "commit": null
+ },
+ "controller": {
+  "fw": "0.4.0",
+  "proto": 2,
+  "boot": 1,
+  "boot_id": 3660599584,
+  "shot_id": 1
+ },
+ "trigger": "radar",
+ "clock": {
+  "offset_us": 1797794993973456,
+  "rtt_us": 1400,
+  "measured_utc": "2026-12-20T19:30:31.976767Z"
+ },
+ "pc_times": {
+  "record_received_utc": "2026-12-20T19:30:35.646767Z",
+  "camera_trigger_utc": "2026-12-20T19:30:35.176798Z"
+ },
+ "controller_record": {
+  "t": "shot",
+  "id": 1,
+  "trigger": "radar",
+  "trigger_us": 41203311,
+  "radar_us": 41203311,
+  "mic_us": 41209731,
+  "camera_us": 41203342,
+  "shutter_a": {
+   "open_us": 41205182,
+   "close_us": 41209331,
+   "edges": 2,
+   "edge_us": [
+    41205182,
+    41209331
+   ],
+   "edge_level": [
+    0,
+    1
+   ]
+  },
+  "shutter_b": {
+   "open_us": 41205194,
+   "close_us": 41209343,
+   "edges": 2,
+   "edge_us": [
+    41205194,
+    41209343
+   ],
+   "edge_level": [
+    0,
+    1
+   ]
+  },
+  "flash_us": [
+   41205431,
+   41206931,
+   41208431
+  ],
+  "flash_error": null,
+  "flash": {
+   "count": 3,
+   "width_us": 12,
+   "period_us": 1500,
+   "delay_us": 200
+  },
+  "camera_sync": "strobe",
+  "camera_delay_us": 2000,
+  "trigger_high_us": 1000,
+  "shutter_open_level": 0,
+  "bank_mv": 14980,
+  "bank_t_us": 41142311,
+  "flags": {
+   "flashes_in_exposure": true,
+   "shutter_timeout": false,
+   "shutter_a_seen": true,
+   "shutter_b_seen": true,
+   "mic_seen": true,
+   "aborted": false,
+   "radar_ok": true
+  },
+  "ignored_triggers": 0,
+  "radar": {
+   "fs": 48000,
+   "first_us": 41153311,
+   "n": 7200,
+   "missing": 0,
+   "chunks": 16,
+   "det_chunks": 1
+  },
+  "settings": {
+   "flash_count": 3,
+   "flash_width_us": 12,
+   "flash_period_us": 1500,
+   "flash_delay_us": 200,
+   "camera_sync": "strobe",
+   "camera_delay_us": 2000,
+   "shutter_timeout_us": 20000,
+   "shutter_open_level": 0,
+   "trigger_high_us": 1000,
+   "radar_enable": 1,
+   "radar_threshold": 6.0,
+   "radar_blocks": 3,
+   "mic_enable": 1,
+   "mic_wait_ms": 50,
+   "radar_pre_ms": 50,
+   "radar_post_ms": 100,
+   "lockout_ms": 500,
+   "auto_limit_s": 3600
+  },
+  "camera_trigger_us": [
+   41203342
+  ],
+  "frame_flash_us": [
+   [
+    41205431,
+    41206931,
+    41208431
+   ]
+  ]
+ },
+ "settings": {
+  "controller": {
+   "flash_count": 3,
+   "flash_width_us": 12,
+   "flash_period_us": 1500,
+   "flash_delay_us": 200,
+   "camera_sync": "strobe",
+   "camera_delay_us": 2000,
+   "shutter_timeout_us": 20000,
+   "shutter_open_level": 0,
+   "trigger_high_us": 1000,
+   "radar_enable": 1,
+   "radar_threshold": 6.0,
+   "radar_blocks": 3,
+   "mic_enable": 1,
+   "mic_wait_ms": 50,
+   "radar_pre_ms": 50,
+   "radar_post_ms": 100,
+   "lockout_ms": 500,
+   "auto_limit_s": 3600
+  },
+  "cameras": {
+   "a": {
+    "mode": "trigger",
+    "width": 1280,
+    "height": 800,
+    "format": "example",
+    "exposure": null,
+    "gain": null
+   },
+   "b": {
+    "mode": "trigger",
+    "width": 1280,
+    "height": 800,
+    "format": "example",
+    "exposure": null,
+    "gain": null
+   }
+  }
+ },
+ "cameras": {
+  "a": {
+   "status": "ok",
+   "device": {
+    "name": "U20CAM-9281M",
+    "path": "USB#VID_0000&PID_0000#example-a",
+    "serial": null
+   },
+   "frames": [
+    {
+     "frame": 0,
+     "status": "ok",
+     "file": "cam_a_0.png",
+     "width": 1280,
+     "height": 800,
+     "encoding": "png-gray8",
+     "trigger_us": 41203342,
+     "trigger_utc": "2026-12-20T19:30:35.176798Z",
+     "flash_us": [
+      41205431,
+      41206931,
+      41208431
+     ],
+     "frame_utc": "2026-12-20T19:30:35.215198Z",
+     "frame_delay_ms": 38.4,
+     "error": null
+    }
+   ],
+   "error": null
+  },
+  "b": {
+   "status": "ok",
+   "device": {
+    "name": "U20CAM-9281M",
+    "path": "USB#VID_0000&PID_0000#example-b",
+    "serial": null
+   },
+   "frames": [
+    {
+     "frame": 0,
+     "status": "ok",
+     "file": "cam_b_0.png",
+     "width": 1280,
+     "height": 800,
+     "encoding": "png-gray8",
+     "trigger_us": 41203342,
+     "trigger_utc": "2026-12-20T19:30:35.176798Z",
+     "flash_us": [
+      41205431,
+      41206931,
+      41208431
+     ],
+     "frame_utc": "2026-12-20T19:30:35.218698Z",
+     "frame_delay_ms": 41.9,
+     "error": null
+    }
+   ],
+   "error": null
+  }
+ },
+ "radar": {
+  "status": "ok",
+  "file": "radar.npy",
+  "fs": 48000,
+  "first_us": 41153311,
+  "n": 7200,
+  "missing": 0,
+  "chunks_expected": 16,
+  "chunks_received": 16,
+  "det_first_us": 41153311,
+  "det": [
+   0.91,
+   0.99,
+   0.95,
+   0.95,
+   1.03,
+   0.99,
+   0.89,
+   2213.5,
+   2226.45,
+   2226.16,
+   671.44,
+   3190.6,
+   3711.61,
+   2897.76,
+   2262.03,
+   1762.12,
+   1360.59,
+   1069.04,
+   826.87,
+   643.54,
+   504.02,
+   393.43,
+   306.15,
+   237.58,
+   187.7,
+   146.57,
+   112.17,
+   87.81,
+   68.89,
+   53.05
+  ]
+ },
+ "checks": {
+  "version": 1,
+  "verdict": "pass",
+  "results": [
+   {
+    "name": "frame_a",
+    "pass": true,
+    "required": true,
+    "value": null,
+    "text": "Camera A gave a frame."
+   },
+   {
+    "name": "frame_b",
+    "pass": true,
+    "required": true,
+    "value": null,
+    "text": "Camera B gave a frame."
+   },
+   {
+    "name": "flash_count",
+    "pass": true,
+    "required": true,
+    "value": 3,
+    "text": "3 flashes of 3."
+   },
+   {
+    "name": "flashes_in_exposure",
+    "pass": true,
+    "required": true,
+    "value": null,
+    "text": "All flashes were in the exposure of the two cameras."
+   },
+   {
+    "name": "radar_data",
+    "pass": true,
+    "required": true,
+    "value": 16,
+    "text": "16 of 16 radar records."
+   },
+   {
+    "name": "trigger_source",
+    "pass": true,
+    "required": false,
+    "value": "radar",
+    "text": "The radar started the shot."
+   },
+   {
+    "name": "ball_seen_a",
+    "pass": true,
+    "required": false,
+    "value": 3,
+    "text": "3 bright objects in camera A."
+   },
+   {
+    "name": "ball_seen_b",
+    "pass": true,
+    "required": false,
+    "value": 3,
+    "text": "3 bright objects in camera B."
+   }
+  ]
+ },
+ "_example": "SYNTHETIC DATA. Not from a camera or a radar."
+}

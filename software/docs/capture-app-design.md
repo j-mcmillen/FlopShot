@@ -1,0 +1,355 @@
+# FlopShot capture app: design
+
+## 1. About this document
+
+This document gives the design of the capture app. The capture app is the program on the capture computer. It records the shots and shows if each capture was successful.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+
+Issue #20 is the record of this design. The first comment of issue #20 gives the decisions of the owner.
+
+Related documents:
+
+| Document | Contents |
+| --- | --- |
+| [Shot record format](shot-record-format.md) | How the app stores the shots on the disk |
+| [Controller link](controller-link.md) | The records and the commands between the controller and the app. Section 7 is the plan for protocol version 2. |
+| [Hardware interface](hardware-interface.md) | The controller pins and the strobe rules |
+| [Critical path](../../docs/critical-path.md) | Stage 3 gives the targets of the capture |
+
+## 2. Status
+
+**Status: draft.** No code exists at this time.
+Two developers review this document. They change it until they agree. Then the code starts (milestone 2).
+
+## 3. Scope
+
+The capture app has two jobs at this time:
+
+1. Record a data set of shots: the images of the two cameras, the radar data and the times from the controller.
+2. Help the user to adjust the hardware until the capture is reliable (critical path, stage 3).
+
+The capture app does not calculate the shot data at this time.
+
+The capture app becomes the main FlopShot program later. Later versions add the shot calculation and the link to OpenGolfSim. Section 16 tells how the design lets these functions connect without a rewrite.
+
+## 4. Decisions
+
+| Subject | Decision | Reason |
+| --- | --- | --- |
+| Operating system | Windows 10 or Windows 11, 64-bit | The capture computer uses Windows. The two developers use Windows. |
+| Language | Python 3.13 | The shot calculation and the model training use Python. One language for all the computer software. From Python 3.13, `time.time()` on Windows uses the precise system clock (better than 1 us). Before 3.13, the resolution was approximately 15.6 ms. |
+| User interface | Qt, with PySide6 | A desktop toolkit that is stable on Windows. LGPL licence. |
+| Plots | pyqtgraph | Fast plots of the radar data in Qt |
+| Cameras | OpenCV (opencv-python), behind an interface | The usual library for UVC cameras. The interface lets a different camera layer replace it if the camera probe (issue #26) finds a problem. |
+| Controller | pyserial | Serial port library |
+| Arrays and files | numpy | Radar data and `.npy` files |
+| Project tools | uv (environment and lock file), ruff (lint and format), pytest (tests) | Fast and simple. One lock file gives the same versions on the two computers. |
+| Folder | `software/host/` | [The software overview](software-overview.md) gives this folder for the computer software. |
+| Package name | `flopshot` | |
+| Storage | Local disk of the capture computer | Owner decision |
+
+## 5. Architecture
+
+The core of the app does not use Qt. Thus the tests can run the core without a window, and a later version can run the core without a window.
+
+```mermaid
+flowchart LR
+    CTRL[Controller<br/>USB serial] <--> LINK[Link]
+    CAMA[Camera A] --> CA[Camera service A]
+    CAMB[Camera B] --> CB[Camera service B]
+    LINK -- records --> CORE
+    CA -- frames --> CORE
+    CB -- frames --> CORE
+    CORE[Core<br/>assembler, checks,<br/>session, arm manager] -- records to write --> STORE[Storage writer]
+    STORE --> DISK[(Data root)]
+    CORE -- events --> UI[User interface<br/>Qt]
+    UI -- user commands --> CORE
+    CORE -- commands --> LINK
+    CORE -. later .-> ANA[Analysis:<br/>shot calculation]
+    ANA -. later .-> OUT[Outputs:<br/>OpenGolfSim]
+```
+
+| Part | Function |
+| --- | --- |
+| Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Finds a restart of the controller (section 7.2). Connects again if the port disappears. Writes all received and sent lines to `link.log`. |
+| Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the frames of the last 5 s. |
+| Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). |
+| Storage writer | Writes the records to the disk in the shot record format. It encodes the images. It writes each record into a `.partial` folder, then renames it. |
+| User interface | The windows (section 10). It shows the events of the core and sends the user commands to the core. It does no capture work. |
+| Simulated controller | A program that operates as the controller (issue #25). The tests and the developers use it when no hardware is available. |
+
+### 5.1 Clocks
+
+- The app uses one clock for all times in the app: `time.perf_counter_ns()`. This clock does not jump when Windows adjusts the system time.
+- At the start, the app records the UTC time and the `perf_counter_ns()` value together. It uses them to change each time to UTC for the files.
+- The link measures the relation between the controller clock and the app clock (controller link, section 7.2) each 10 s. The core uses the newest measurement.
+
+## 6. Threads
+
+| Thread | Work | Must not |
+| --- | --- | --- |
+| Link reader | Reads the serial port without stop. Converts the lines. Puts them in the core queue. | Wait for other threads. If the app does not read the port, the controller drops lines (controller link, section 2). |
+| Camera A, camera B | Wait for frames. Put them in the core queue. | Encode or write images |
+| Core | All decisions and all state | Write files, or do slow work |
+| Storage writer | Encodes and writes the records | Change the state |
+| Qt main thread | The windows | Capture work |
+
+The threads exchange data through queues only. The core keeps all the state, so the state needs no locks.
+
+## 7. Sequence of one shot
+
+```mermaid
+sequenceDiagram
+    participant C as Controller
+    participant K as Cameras
+    participant A as App core
+    participant S as Storage writer
+    participant U as User interface
+    C->>K: Camera trigger (pins)
+    K->>A: Frame A, frame B (with computer time)
+    C->>A: shot record
+    C->>A: radar records, shot_det records
+    C->>A: shot_end record
+    A->>A: Match the frames, do the checks
+    A->>S: Record to write
+    A->>U: Verdict, images, radar
+    S->>A: Record written
+```
+
+1. The controller triggers the two cameras. Each camera trigger gives one frame from each camera. The default is one camera trigger for each shot (shot record format, section 5.7). The camera service gives each frame a computer time when it arrives.
+2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
+3. When the `shot_end` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
+4. For each camera trigger and each camera, the core selects the first frame that arrived from 20 ms before to 1000 ms after the trigger (first values). The window ends earlier at the next camera trigger. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+5. The core does the checks (section 13) and sends the verdict to the user interface.
+6. The core gives the record to the storage writer.
+
+Frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
+
+### 7.1 Time budget
+
+The user hits one ball each 10 s to 20 s. The app must be ready again approximately 5 s after a shot.
+
+| Step | Time (estimate) |
+| --- | --- |
+| Impact to `shot_end` record | 0.2 s to 0.5 s |
+| Frames to the computer | Not known. Issue #26 measures it. |
+| Checks | Less than 0.1 s |
+| Verdict on the screen | Less than 1 s after the impact (target) |
+| Write to the disk | 0.1 s to 0.5 s, in the storage writer |
+| Controller back in READY | `lockout_ms` (500 ms) after the controller sent the records: approximately 0.7 s to 1 s after the impact |
+
+The controller goes back to READY by itself. The app does not need to do something. The app must not hold the controller: the link reader reads all the time.
+
+### 7.2 Lost records and controller restart
+
+The controller drops a line if the computer does not read the port, and it does not send a line again (controller link, section 2). The app must keep a record also when lines are lost.
+
+| Condition | What the app does |
+| --- | --- |
+| A `shot` record arrived, but no `shot_end` in 3 s (first value) | Completes the record with the data that it has. `radar.status` is `"incomplete"`. |
+| `radar` or `shot_det` records arrived for a shot number with no `shot` record | Waits 3 s, then writes a record with `controller_record` `null` and `radar.status` `"incomplete"`. The frames in the time window go into this record. |
+| `shot_end` says more records than arrived | `radar.status` is `"incomplete"`. The lost rows are 0. |
+| A `dump` with no `dump_end` in 30 s | Completes the missed-shot record with `status` `"incomplete"`. |
+
+Each of these conditions also gives an `error` event in `events.jsonl`.
+
+A `hello` record with a new `boot` value shows a restart of the controller (controller link, section 7.8). After a restart:
+
+1. The app sets its state to "not armed". The controller is disarmed after a restart.
+2. It completes an open shot or dump as incomplete.
+3. It forgets the relation of the clocks and measures it again before it matches frames. Frames that arrive before the new measurement become orphan frames.
+4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`.
+5. It increases the restart count of the session (`controller.boot` in each record, shot record format, section 5.1) and adds a `controller` event.
+6. It tells the user. The user must push Ready again.
+
+## 8. Missed shot, reports and labels
+
+### 8.1 Missed shot
+
+The user pushes the missed-shot key when the controller did not see a shot.
+
+1. The core gives the next record number to the missed shot, records the time and sends `dump 10` (controller link, section 7.6).
+2. The user interface shows "Missed shot: receiving data" and the progress.
+3. The capture continues during the transfer. A new shot during the transfer is a normal shot.
+4. When `dump_end` arrives, the core gives a missed-shot record to the storage writer (shot record format, section 8).
+5. The user can type a note. The note goes into `labels.json`.
+
+The app does one dump at a time. If the user pushes the key again during a dump, the app tells the user to wait.
+
+### 8.2 Reports
+
+The reports apply to the last record. In the shot browser (milestone 6), they apply to the selected record.
+
+| Report | Meaning | Effect |
+| --- | --- | --- |
+| False trigger | A trigger without a ball hit, for example a practice swing | `reports.false_trigger` = `true` |
+| Bad capture | The record is not usable, for example the ball went out of the image | `reports.bad_capture` = `true` |
+| Undo the last label | The last change of a label was wrong | Sets the old value again (shot record format, section 5.2) |
+
+Each report key is a toggle: push it again to remove the report. Each change goes into the `history` of `labels.json`, with the field name `reports.false_trigger` or `reports.bad_capture`. Thus undo also applies to a report.
+
+### 8.3 Labels
+
+- The session has a current club, a current ball type and a current player.
+- Each new record gets the current values in `labels.json`.
+- When the user changes the current club after a shot, the app asks nothing. It applies the new club to the next shot only. To change the last shot, use the key for "apply to the last shot" (section 11).
+
+## 9. Arm and safety
+
+The firmware enforces the strobe rules (firmware README, rules R1 to R10). The app does not replace them. The app must not make them weaker.
+
+- The app does not arm the strobe at the start. The user starts a session, then pushes the Ready key or the Ready button.
+- The app arms with `ready <seconds>` (normal arm). The arm time is a setting: default 300 s, maximum 600 s.
+- While the strobe is armed, each key that the user pushes in the main window sends `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. The other keys do not arm.
+- After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
+- The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
+- A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
+- Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
+- The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`.
+- If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
+- When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped". It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
+- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
+
+## 10. Screens
+
+### 10.1 Main window
+
+The main window must be easy to read from the mat. The verdict is large and has a colour: green for pass, red for fail, orange for a missed-shot record.
+
+The session row gives the counts for critical path stage 3: the passes in a row, the part of the shots that the radar started, and the triggers with a false-trigger report. It also gives the time that remains for automatic extensions.
+
+    +----------------------------------------------------------------------------+
+    | Controller OK  fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB  |
+    | Session: driver-tests   passes in a row 37   radar start 94 %   auto 41 min |
+    +----------------------------------------------------------------------------+
+    |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
+    +-------------------------------+-------------------------------+------------+
+    |                               |                               | Checks     |
+    |        Camera A image         |        Camera B image         | ok frame A |
+    |                               |                               | ok frame B |
+    |                               |                               | ok flashes |
+    +-------------------------------+-------------------------------+------------+
+    |  Radar: Q and I, detector value, trigger, impact, flashes                  |
+    +----------------------------------------------------------------------------+
+    |  #0042 PASS 7i | #0041 FAIL no frame B | #0040 MISSED | #0039 PASS 7i      |
+    +----------------------------------------------------------------------------+
+    | [Ready R] [Stop Esc] [Missed M] [False F] [Bad B] [Undo Ctrl+Z]           |
+    +----------------------------------------------------------------------------+
+
+### 10.2 Other windows
+
+| Window | Contents |
+| --- | --- |
+| Start session | Name, players, current club, ball type, notes (location, light, setup) |
+| Settings | Controller settings (from `get`, with the ranges), camera exposure and gain, arm time, data root, club list. Bench arm, with a warning. |
+| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. It sets the cameras back to trigger mode when it closes. The strobe is not armed while this window is open. |
+| Fault | Section 9 |
+
+## 11. Keyboard
+
+The keys operate when the main window has the focus and no text field is active.
+
+| Key | Function |
+| --- | --- |
+| R | Ready: arm, or extend the arm time |
+| Esc | Stop: disarm now |
+| M | Missed shot |
+| F | False trigger (toggle) on the last record |
+| B | Bad capture (toggle) on the last record |
+| Ctrl+Z | Undo the last label change |
+| 1 to 9, 0 | Select a club from the first 10 clubs of the session list |
+| C, Shift+C | Next club, previous club |
+| T | Ball type: normal or radar |
+| P | Next player |
+| L | Apply the current club, ball type and player to the last record |
+| N | Type a note for the last record |
+| Ctrl+T | Manual trigger (`trig`) |
+
+## 12. Errors
+
+| Condition | What the app does |
+| --- | --- |
+| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. Tells the user that the strobe stays armed until the end of the arm time. |
+| Protocol version less than 2 | Does not connect. Tells the user to load the firmware again. |
+| Camera disconnected | Shows it. Tries to connect again. The shots continue: the check "frame" fails for that camera. |
+| No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
+| `radar` records lost | The record has `status` `"incomplete"`. The check fails. |
+| `shot` or `shot_end` record lost | Section 7.2 |
+| Controller restart | Section 7.2 |
+| Clock relation older than 60 s | Shows a warning. The frame matching continues with the old relation. |
+| Free disk space less than 10 GB | Shows a warning |
+| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. Tells the user. |
+| `fault` record, or `state` with `fault` `true` | Section 9 |
+| Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
+
+## 13. Checks (first set)
+
+| Check | Required for "pass" | Pass when |
+| --- | --- | --- |
+| `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit |
+| `flash_count` | Yes | The number of values in `flash_us` is `flash.count`, and `flash_error` is `null` |
+| `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true` |
+| `radar_data` | Yes | All `radar` records arrived and `missing` is 0 |
+| `trigger_source` | No | Gives the source. It does not fail. |
+| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold and size). A ball that does not move gives one position only. |
+| `impact_time` | No | The record has a microphone time (`mic_seen`) |
+| `detection_before_impact` | No | The radar started the shot, and `radar_us` is before `mic_us` minus the sound delay. The sound delay is the distance from the ball to the microphone divided by 343 m/s (a setting of the session). |
+
+The checks `ball_seen_a` and `ball_seen_b` also decide the automatic extension of the arm time (section 9).
+
+The check set has a version number. A change of a check increases it (shot record format, section 5.6).
+
+## 14. Code layout and tools
+
+    software/host/
+        pyproject.toml
+        uv.lock
+        README.md
+        src/flopshot/
+            link/          serial port, record parser, requests, clock relation
+            cameras/       camera interface, OpenCV camera layer, test camera layer
+            core/          assembler, checks, session, labels, arm manager
+            storage/       writer and reader of the shot record format
+            ui/            Qt windows
+            sim/           simulated controller
+        tests/
+
+- The parts in `link`, `core` and `storage` do not import Qt.
+- The test camera layer gives frames from files. The tests and the simulated controller use it.
+- GitHub Actions runs ruff and pytest on Windows for each pull request that changes `software/host/`.
+
+## 15. Tests
+
+| Level | What | Hardware |
+| --- | --- | --- |
+| Unit tests | Record parser, assembler (with a test clock), checks, storage writer and reader, labels and undo | None |
+| Integration tests | The app core with the simulated controller and the test camera layer. Replay of `link.log` files. | None |
+| Bench tests | The controller board on the desk (issue #24). The cameras (issue #26). | Controller board, cameras |
+| System tests | Real shots with the board (milestone 5) | All |
+
+The example session in [examples/shot-record/](examples/shot-record/) is the first test data.
+
+## 16. Later functions
+
+The core sends each completed record to a list of "record consumers". At this time, the storage writer and the user interface are the consumers. Later:
+
+- **Analysis** gets each record and adds the shot data (ball speed, launch angles, club speed). It writes its result in a new file in the record folder. It does not change the raw files.
+- **Outputs** get the shot data. The first output is the link to OpenGolfSim.
+
+These later parts do not change the capture, the record format or the link.
+
+## 17. Items that are open
+
+| Item | Issue |
+| --- | --- |
+| Can OpenCV set the trigger mode and get uncompressed frames from the cameras? | #26 |
+| Time from the camera trigger to the frame on the computer | #26 |
+| How to identify camera A and camera B | #26 |
+| Speed of the controller link for the dump | #27 |
+| A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
+| Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
+| Distance from the ball to the microphone, for the sound delay | Milestone 5 |
+| The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s) | #28, then milestone 5 |

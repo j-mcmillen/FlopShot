@@ -1,0 +1,35 @@
+{
+ "format": "flopshot-labels",
+ "format_version": 1,
+ "club": "7i",
+ "ball": "normal",
+ "player": "Justin",
+ "reports": {
+  "false_trigger": false,
+  "bad_capture": false
+ },
+ "note": "",
+ "history": [
+  {
+   "utc": "2026-12-20T19:30:35.816767Z",
+   "field": "club",
+   "old": null,
+   "new": "7i",
+   "source": "capture"
+  },
+  {
+   "utc": "2026-12-20T19:30:35.816767Z",
+   "field": "ball",
+   "old": null,
+   "new": "normal",
+   "source": "capture"
+  },
+  {
+   "utc": "2026-12-20T19:30:35.816767Z",
+   "field": "player",
+   "old": null,
+   "new": "Justin",
+   "source": "capture"
+  }
+ ]
+}

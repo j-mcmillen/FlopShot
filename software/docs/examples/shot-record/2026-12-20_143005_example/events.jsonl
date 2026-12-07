@@ -1,0 +1,5 @@
+{"utc": "2026-12-20T19:30:05.123456Z", "type": "session_start"}
+{"utc": "2026-12-20T19:30:05.123456Z", "type": "controller", "event": "connect", "boot": 1, "hello": {"t": "hello", "fw": "0.4.0", "proto": 2, "now_us": 11152000, "boot": 3660599584, "ring_s": 16}}
+{"utc": "2026-12-20T19:30:15.176767Z", "type": "state", "record": {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}}
+{"utc": "2026-12-20T19:30:35.826767Z", "type": "record", "record": 1, "kind": "shot", "verdict": "pass"}
+{"utc": "2026-12-20T19:32:05.123456Z", "type": "session_end"}
