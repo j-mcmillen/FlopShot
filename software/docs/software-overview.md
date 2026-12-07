@@ -9,9 +9,9 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-No code exists at this time.
+The controller firmware exists at version 0.3.0.
+The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. No functions of the capture app exist at this time.
 This document gives the functions that the software must have.
-It does not give a design. The design decisions are open.
 
 ## 3. Parts of the software
 
@@ -44,7 +44,7 @@ Decisions that are open:
 
 - The development framework for the ESP32-S3.
 - The number of flashes for each shot and the time between them.
-- The format of the messages on the USB link.
+- The format of the messages on the USB link. Decided: [the controller link document](controller-link.md).
 - The method to find the club in the radar data.
 
 ## 5. Computer software
@@ -63,10 +63,13 @@ The computer software must do these functions:
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
 
+Decisions that are made (see [the capture app design](capture-app-design.md), section 4):
+
+- The programming language: Python. The vision library: OpenCV.
+- The operating system of the computer: Windows.
+
 Decisions that are open:
 
-- The programming language and the vision library.
-- The operating system of the computer.
 - The method to send the shot data to OpenGolfSim.
 - The method of calibration.
 - The method to measure the spin.
