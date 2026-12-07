@@ -56,6 +56,7 @@ MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 NORMAL_BANK_MV = (13_000, 15_800)
 
 REASON_STOP = "The command 'stop' was given."
+NOT_ARMED = "The strobe is not armed."
 REASON_DISARM = "The strobe is disarmed (the arm time ended, or a disarm or a fault occurred)."
 DEFAULT_FAULT = (
     "FAULT: The bank voltage is 16.02 V, above 15.8 V. The strobe is disarmed. "
@@ -315,8 +316,18 @@ class SimController:
             return _Result(False, "Refused: a bench arm cannot be extended.")
         if kind == "bench":
             return _Result(False, "Refused: the mode cannot change.")
-        if kind == "auto":
-            limit_s = int(self.settings["auto_limit_s"])
+        return self._extend(kind == "auto", seconds, now)
+
+    def _extend(self, auto: bool, seconds: int, now: int) -> _Result:
+        """An extension of a running normal arm, as firmware 0.4.0 does it (strobe.c
+        strobe_extend, strobe_logic.c strobe_check_extend and strobe_extend_deadline_us)."""
+        if now >= self._arm_end_us:
+            # The arm time ended (for example during a shot): the strobe is not armed. The
+            # sequencer goes to IDLE after the shot, so a new 'ready' is needed.
+            return _Result(False, f"Refused: {NOT_ARMED}")
+        limit_s = int(self.settings["auto_limit_s"])
+        end = now + seconds * 1_000_000
+        if auto:
             if limit_s == 0:
                 return _Result(False, "Refused: the automatic extension is off (auto_limit_s 0).")
             if now - self._last_user_us > limit_s * 1_000_000:
@@ -325,13 +336,22 @@ class SimController:
                     f"Refused: the last user extension is more than auto_limit_s ({limit_s} s) "
                     "ago.",
                 )
-            self._arm_end_us = end
-            self._send_state_ready(seconds)
-            return _Result(True, f"Automatic extension: {seconds} s.")
+            # Section 7.4: not later than auto_limit_s after the last user extension.
+            end = min(end, self._last_user_us + limit_s * 1_000_000)
+        else:
+            self._last_user_us = now
         self._arm_end_us = end
-        self._last_user_us = now
-        self._send_state_ready(seconds)
-        return _Result(True, f"User extension: {seconds} s.")
+        granted = max(0, end - now) // 1_000_000  # rounded down, as the firmware
+        self._send_state_ready(granted)
+        lines = [
+            f"{'Automatic' if auto else 'User'} extension: the strobe stays armed for "
+            f"{granted} s from now."
+        ]
+        if granted < seconds:
+            lines.append(
+                "The automatic extension ends at auto_limit_s after the last user extension."
+            )
+        return _Result(True, "\n".join(lines))
 
     def _cmd_stop(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:

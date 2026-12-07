@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -37,6 +38,15 @@ def _state(client: LinkClient) -> State:
     return wait_item(client.items, record_of(State)).item
 
 
+def _wait_until(cond: Callable[[], bool], timeout: float = 5.0, what: str = "condition") -> None:
+    """Poll ``cond`` until it is true. Fails after ``timeout``."""
+    deadline = time.monotonic() + timeout
+    while not cond():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out: {what}")
+        time.sleep(0.005)
+
+
 def test_ready_rules_of_section_7_4(sim: SimServer, make_client: ClientFactory) -> None:
     c = make_client(sim)
     drain(c.items)
@@ -46,9 +56,11 @@ def test_ready_rules_of_section_7_4(sim: SimServer, make_client: ClientFactory) 
     assert r.ok and r.text == "Normal arm for 300 s."
     s = _state(c)
     assert (s.state, s.mode, s.seconds) == ("ready", "normal", 300)
-    assert c.request("ready 120").ok  # user extension
+    r = c.request("ready 120")  # user extension
+    assert r.ok and r.text == "User extension: the strobe stays armed for 120 s from now."
     assert _state(c).seconds == 120
-    assert c.request("ready auto 90").ok  # automatic extension
+    r = c.request("ready auto 90")  # automatic extension, in the limit (default 3600 s)
+    assert r.ok and r.text == "Automatic extension: the strobe stays armed for 90 s from now."
     assert _state(c).seconds == 90
     r = c.request("ready bench 60")
     assert not r.ok and "mode cannot change" in r.text
@@ -68,17 +80,74 @@ def test_ready_rules_of_section_7_4(sim: SimServer, make_client: ClientFactory) 
 
 def test_ready_auto_limit(sim: SimServer, make_client: ClientFactory) -> None:
     c = make_client(sim)
+    ctl = sim.controller
     assert c.request("set auto_limit_s 0").ok
     assert c.request("ready 60").ok
     r = c.request("ready auto 60")
     assert not r.ok and "auto_limit_s 0" in r.text
     assert c.request("set auto_limit_s 1").ok
-    assert c.request("ready auto 60").ok
-    time.sleep(1.2)
+    # More than auto_limit_s after the last user extension (here: the start of the arm).
+    _wait_until(lambda: ctl.clock.now_us() - ctl._last_user_us > 1_000_000, what="1 s")
     r = c.request("ready auto 60")
     assert not r.ok and "more than auto_limit_s" in r.text
+    assert ctl.armed  # the refusal does not change the arm
     assert c.request("ready 60").ok  # a user key
     assert c.request("ready auto 60").ok
+
+
+def test_automatic_extension_ends_at_auto_limit_after_the_last_user_extension(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    """Firmware PR #45: strobe_extend_deadline_us caps the end of an automatic extension at
+    the last user extension + auto_limit_s. The state record and the ack give the granted
+    seconds, rounded down."""
+    c = make_client(sim)
+    ctl = sim.controller
+    assert c.request("set auto_limit_s 5").ok
+    assert c.request("ready 60").ok
+    drain(c.items)
+    r = c.request("ready auto 60")
+    assert r.ok
+    assert ctl._arm_end_us == ctl._last_user_us + 5_000_000  # the cap, not now + 60 s
+    granted = _state(c).seconds
+    assert granted is not None and 3 <= granted <= 4  # 5 s minus the time since, rounded down
+    assert r.text.splitlines() == [
+        f"Automatic extension: the strobe stays armed for {granted} s from now.",
+        "The automatic extension ends at auto_limit_s after the last user extension.",
+    ]
+    # An automatic extension shorter than the cap is not changed.
+    r = c.request("ready auto 2")
+    assert r.ok and _state(c).seconds == 2
+    assert r.text == "Automatic extension: the strobe stays armed for 2 s from now."
+    # A user extension is never capped, and moves the reference time.
+    r = c.request("ready 30")
+    assert r.ok and _state(c).seconds == 30
+    assert ctl._last_user_us == ctl._arm_end_us - 30_000_000
+    r = c.request("ready auto 60")
+    assert r.ok and ctl._arm_end_us == ctl._last_user_us + 5_000_000
+
+
+def test_extension_refused_after_the_arm_time_ended_during_a_shot(
+    sim: SimServer, make_client: ClientFactory
+) -> None:
+    """Firmware 0.4.0 (strobe.c): armed = ST_ARMED and now < deadline. An extension after the
+    end of the arm time is refused, also while the shot of that arm runs. The sequencer
+    then goes to IDLE after the shot."""
+    c = make_client(sim)
+    ctl = sim.controller
+    assert c.request("set radar_post_ms 1000").ok  # a long shot: 1 s after the trigger
+    assert c.request("ready 1").ok
+    _wait_until(lambda: ctl.clock.now_us() >= ctl._arm_end_us - 400_000, what="arm end - 0.4 s")
+    assert c.request("trig").ok
+    _wait_until(lambda: ctl.clock.now_us() >= ctl._arm_end_us, what="the end of the arm time")
+    assert ctl.seq == "shot"  # the shot continues after the end of the arm time
+    drain(c.items)
+    for cmd in ("ready 60", "ready auto 60"):
+        r = c.request(cmd)
+        assert not r.ok and r.text == "Refused: The strobe is not armed.", cmd
+    s = wait_item(c.items, record_of(State), timeout=5).item
+    assert s.state == "idle" and "arm time ended" in s.reason
+    assert ctl.seq == "idle" and not ctl.armed
 
 
 def test_arm_time_ends(sim: SimServer, make_client: ClientFactory) -> None:
