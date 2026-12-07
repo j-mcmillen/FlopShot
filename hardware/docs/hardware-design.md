@@ -247,7 +247,23 @@ The documents use the test point numbers. The board shows the name of the signal
 - TP9 is 1.4 mm above a bare pad of R5 that has the voltage of the power input. A probe that touches the two pads cannot cause damage, because TP9 connects through 10 kilohm.
 - When the SAFE shunt is installed, TP11 stays at 0 V. Use TP27 to see the ARM output of the controller.
 - If a tool connects TP3 (switch node) to ground, the emitters come on. No bare pad of a different net is nearer than 3.7 mm to TP3. Put tape on TP3 when you do not use it.
-- Use an oscilloscope probe with 10 megohm at TP8 and TP9. A multimeter shows the correct DC level.
+
+### 6.1 Instruments
+
+The procedures in this document need a multimeter and a logic analyser. They do not need an oscilloscope.
+A logic analyser with 8 channels and a sample rate of 24 MHz is sufficient. One sample is then approximately 0.04 microseconds. A sample rate of 4 MHz is also sufficient.
+
+**CAUTION: THE INPUTS OF A LOGIC ANALYSER ARE FOR 5 V OR LESS. DO NOT CONNECT A LOGIC ANALYSER TO TP1, TP2, TP3, D2 OR C1. THESE POINTS HAVE 12 V TO 15 V.**
+
+| Instrument | Test points |
+| --- | --- |
+| Multimeter | TP1, TP3, TP11, TP18, TP27, the +15V supply at D2 or C1, and all ground points. Also TP15, TP19 and TP20 for the DC level only (approximately 1.65 V, 2.5 V and 2.5 V). |
+| Logic analyser | TP7, TP8, TP9, TP10, TP11, TP27 (flash limiter, 3.3 V logic). TP12, TP13, TP14, TP22 (cameras). TP16 (microphone trigger). J13 pin 1 (the flash pulse at 5 V logic). |
+| Oscilloscope only | TP2 (gate of Q1, 12 V pulses) and TP4 (flash current, 150 mV pulses). The procedures do not use these two test points. |
+
+- TP8 and TP9 connect through 10 kilohm. A logic analyser and a multimeter read the correct level through this resistance.
+- Connect the ground of the logic analyser to a ground post (TP23 to TP26).
+- Without an oscilloscope, you cannot measure the flash current at TP4. Section 10.4 gives an estimate from the bank voltage.
 
 ## 7. Board layout
 
@@ -441,7 +457,7 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 5. Make sure that the voltage at TP1 is less than 1 V. In this condition the gate driver has no supply and the strobe cannot flash.
 6. Remove the shunt from J10 pins 1-2 and install it on pins 2-3.
 7. Let the firmware set ARM to high. Measure TP11. The voltage must be 2.3 V or more. The calculated value is 2.7 V. TP27 shows the voltage at the controller pin.
-8. Let the firmware give flash commands. Measure the pulse at TP10 with an oscilloscope. TP8 shows the same pulse at the output of U2. The pulse must be between 44 and 55 microseconds. The time before a new pulse is possible must be between 282 and 350 microseconds.
+8. Connect the logic analyser to TP7, TP8, TP9 and TP10. Let the firmware give flash commands. Let the firmware also hold the flash command high for 1 millisecond: the pulse at TP10 must stop without a command from the firmware. Measure the pulse at TP10. TP8 shows the same pulse at the output of U2. TP9 is high during the time in which a new pulse is not possible. The pulse must be between 44 and 55 microseconds. The time before a new pulse is possible must be between 282 and 350 microseconds.
 9. Do step 8 again with the radio of the controller on.
 10. Install the shunt on J10 pins 1-2 (SAFE) again.
 
@@ -450,10 +466,15 @@ Use a laboratory power supply for the first power. If a capacitor or a diode is 
 1. Keep the cover on the emitters. Keep the tape on TP3.
 2. Connect the laboratory power supply as in section 10.1. Set it to 6 V with a current limit of 500 mA.
 3. Install the shunt on J10 pins 2-3.
-4. Let the firmware give one flash. Measure TP4 with an oscilloscope. The lamp IR ON (D8) must stay dark between flashes. If it gives a continuous light, disconnect the power supply.
-5. Increase the voltage in steps to 15 V. Give one flash at each step. At 15 V, TP4 must show between 125 mV and 170 mV.
-6. Disconnect the laboratory power supply. Then do the same check with the USB-C power supply.
-7. Install the shunt on J10 pins 1-2 (SAFE) when you do not make flashes. Keep it there until the firmware is correct.
+4. Let the firmware measure the bank voltage (GPIO10), give one flash, and measure the bank voltage again 5 milliseconds after the flash. The difference is the voltage that the flash took from the bank.
+5. The lamp IR ON (D8) must stay dark between flashes. If it gives a continuous light, disconnect the power supply.
+6. Increase the voltage in steps to 15 V. Give one flash at each step. The difference must increase with the voltage.
+7. At 15 V, the difference must be between 0.2 V and 0.55 V. The calculated value is 0.32 V (a flash of 15 A for 47 microseconds from a bank of 2040 microfarad, less the charge that returns in 5 milliseconds). A difference of 0 V shows that there was no flash. A difference of more than 0.55 V shows too much current or a flash that is too long: stop and find the cause.
+8. If you have an oscilloscope, measure TP4 at 15 V. It must show between 125 mV and 170 mV. This step is optional.
+9. Disconnect the laboratory power supply. Then do the same check with the USB-C power supply.
+10. Install the shunt on J10 pins 1-2 (SAFE) when you do not make flashes. Keep it there until the firmware is correct.
+
+The value from the bank voltage is an estimate. The capacitors have a tolerance of 20 %. No person did this measurement on a real board.
 
 ## 11. Items that are open
 
@@ -482,11 +503,11 @@ These items stay open until a board exists:
 - The CH224A with a 56 kilohm resistor was not tested.
 - The footprint of the CH224A has a centre pad of 2.1 mm x 3.3 mm. The package dimension sheet of WCH gives this dimension for the eSSOP10 package. No person compared the footprint with a real part. Examine the solder joint of the centre pad on the first board.
 - The eye safety result is a calculation. No person measured the radiation of the emitters.
-- The current in the strings at 2.4 A is an estimate. Measure the flash current at TP4.
+- The current in the strings at 2.4 A is an estimate. Section 10.4 gives an estimate of the flash current from the bank voltage. An accurate measurement at TP4 needs an oscilloscope.
 - The flash limiter is below the controller board. No person measured the effect of the controller board on the flash limiter. Measure the maximum flash time at TP10 while the radio of the controller operates.
 - A script made the board layout of revision K, revision L and revision M. Make sure that three USB-C plugs go into the three sockets on the right edge at the same time.
-- Measure the radar outputs (TP19, TP20) and the microphone trigger (TP15, TP16) during flashes, with a cover on the emitters and no movement. A flash can cause a false signal. The firmware must ignore these sensors during this time.
-- Find which level of the camera strobe signal shows an open shutter.
+- Find if a flash causes a false signal in the microphone trigger and in the radar data. Put a cover on the emitters and keep all objects still. For the microphone trigger, connect the logic analyser to TP10 and TP16. For the radar, let the firmware record the data of the converter during flashes. The firmware must ignore these sensors during the time in which a flash causes a signal.
+- Find which level of the camera strobe signal shows an open shutter. Connect the logic analyser to the trigger (TP12 or TP22) and the strobe signal (TP13 or TP14) of one camera.
 
 Revision N includes these items of the design review. No independent person examined them after the change:
 

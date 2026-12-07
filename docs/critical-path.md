@@ -123,7 +123,9 @@ Get controller firmware that operates the strobe and the cameras for one shot.
 
 ### Safety gate
 
-**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 (SAFE) UNTIL THE STROBE CONTROL IS CORRECT ON AN OSCILLOSCOPE.**
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. KEEP THE SHUNT ON J10 PINS 1-2 (SAFE) UNTIL THE STROBE CONTROL IS CORRECT ON A LOGIC ANALYSER.**
+
+The owner has a multimeter and a logic analyser, and no oscilloscope. [The hardware design](../hardware/docs/hardware-design.md), section 6.1, shows which test points each instrument can measure.
 
 [The safety document](safety.md) gives the exposure calculation to IEC 62471 and the hazards.
 If a failure keeps the emitters on, the radiation can be dangerous to the eyes at a distance of less than 77 mm. The firmware must find this condition from the bank voltage and tell the user.
@@ -135,7 +137,8 @@ If a failure keeps the emitters on, the radiation can be dangerous to the eyes a
 - The firmware does not set ARM to high when the bank voltage is not in its limits.
 - The firmware reports a bank voltage that stays low while ARM is high.
 - With the SAFE shunt in the normal position, a manual trigger gives the set number of flashes.
-- The flash current at TP4 and the flash time agree with the specifications.
+- The flash time agrees with the specifications. Measure it with a logic analyser at TP10.
+- The estimate of the flash current agrees with the specifications. [The hardware design](../hardware/docs/hardware-design.md), section 10.4, gives the procedure. It uses the bank voltage and does not need an oscilloscope.
 - The measured time of each flash agrees with the time that the firmware sends, in 10 microseconds (first target).
 - Each camera gives one image for each trigger. The image shows the light of the strobe.
 - The firmware operates for 1000 manual triggers (first target) with no incorrect flash.

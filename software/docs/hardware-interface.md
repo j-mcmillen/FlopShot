@@ -116,6 +116,9 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - GPIO10 measures the bank voltage. The voltage at the pin is 0.130 times the bank voltage.
 - A bank voltage of 15 V gives 1.95 V at the pin.
 - Section 4 gives the limits of the bank voltage for ARM.
+- Write a test function that measures the bank voltage immediately before one flash and 5 milliseconds after it, and reports the difference. The owner uses this value to estimate the flash current, because no oscilloscope is available. One flash of 15 A decreases the bank voltage by approximately 0.32 V (calculated).
+- Use the mean of many ADC samples for each of the two values. The filter at GPIO10 has a time constant of 1.3 milliseconds. The bank charges again with a time constant of approximately 70 milliseconds.
+- Write a test function that holds the flash command high for 1 millisecond. The owner uses it to make sure that the hardware stops the flash.
 
 ### 5.4 Pins at power-on
 

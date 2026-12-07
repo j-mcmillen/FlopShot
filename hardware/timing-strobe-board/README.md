@@ -193,6 +193,15 @@ The review compared the placement file with JLCPCB's own footprint for each part
 - Each review item above was measured on the finished board by script; the figures in this section come from those measurements.
 - Placement file: every part number has a rotation entry checked against JLCPCB's footprint; the ten parts corrected in rev N are C3, C4, J1, J4, J5, U1, U3, RV1, Q1 and U14.
 
+**Bench tools this board is now documented for**
+
+- The owner has a bench supply, a multimeter and an 8-channel 24 MHz USB logic analyser (5 V inputs). No oscilloscope.
+- Multimeter: TP1, TP3, TP11, TP18, TP27, the 15 V rail at D2 or C1, and the resting level of TP15, TP19 and TP20.
+- Logic analyser: TP7 to TP10, TP11, TP27, TP12 to TP14, TP16, TP22 and J13 pin 1. Never TP1, TP2, TP3, D2 or C1 (12 to 15 V).
+- Oscilloscope only: TP2 (gate) and TP4 (flash current). The first-power procedures no longer use them.
+- Flash current without a scope: firmware reads the bank voltage just before one flash and 5 ms after it. A 15 A, 47 us flash takes about 0.32 V from the 2040 uF bank (calculated; pass window 0.2 to 0.55 V). It is an estimate: the capacitors are 20 % parts, and nobody has tried it.
+- The limiter's 47 us cap is checked with the 15 V supply unplugged: firmware holds the flash command high for 1 ms and the analyser shows the pulse at TP10 end on its own.
+
 **What rev N does not know yet**
 
 - **Rev N has not been opened in KiCad 10, and no independent reviewer has looked at its new routing.** Rev M was checked both ways; rev N has new copper. Run the Design Rules Checker and the Electrical Rules Checker in KiCad 10 before ordering. Expect the same kind of library warnings as rev M.

@@ -34,6 +34,7 @@ These names are the technical names that those rules permit.
 | Strobe | The twelve emitters and the circuit that operates them |
 | Controller board | The ESP32-S3 development board that installs in the sockets J2 and J3 |
 | Test point (TP) | A bare pad for a measurement |
+| Logic analyser | An instrument that records the high and low levels of many digital signals against time |
 | Trigger sensor | A sensor that tells the controller that an impact occurred |
 
 ## Software
