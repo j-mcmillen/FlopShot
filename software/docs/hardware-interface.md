@@ -14,7 +14,7 @@ If this document and the hardware specifications are different, the hardware spe
 
 ## 2. Status
 
-No firmware exists at this time.
+The controller firmware exists at version 0.3.0. The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
 No board exists at this time.
 No person made a test of the rules in this document.
 
@@ -70,7 +70,7 @@ the flash command, the 47 microsecond limit, ARM and the hold-off.
 - Keep a minimum of 400 microseconds between the end of one flash and the start of the subsequent flash.
 - The firmware permits a flash time of 1 microsecond to 40 microseconds, a maximum of 16 flashes in one sequence, and a maximum sequence time of 500 milliseconds.
 - ARM has a time limit: 30 seconds as standard, 600 seconds as a maximum. Then the firmware sets ARM to low.
-- Set ARM to low when the system does not wait for a shot.
+- Set ARM to low when the system does not wait for a shot. ARM stays high between two shots of one session, for the lock-out time (a maximum of 5 seconds).
 - A shunt on J10 pins 1-2 (SAFE) holds ARM low. The firmware cannot change this.
 - A resistor holds ARM low during reset. Do not use a pull-up on GPIO9.
 - Set the flash command to low before each change of ARM to high. This is the same rule as the first rule. Two reviewers found that an incorrect sequence gives one flash (design review of revision M).
@@ -113,7 +113,8 @@ No person measured these values on a board.
 - Ignore the pin during each flash and for a short time after it. Ignore it for some seconds after power-on. A flash can cause a false trigger: the microphone can sense the light, and the flash current moves the ground voltage (design review of revision M). Measure this on the first board.
 - GPIO18 must always be an input. Do not configure it as an output. Revision N has a 470 ohm resistor (R41) between the comparator and this pin as a protection.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
-- Subtract this delay when you calculate the time of the impact.
+- The firmware sends the time of the first edge without a correction. The computer software subtracts the sound delay, because it has the distance between the ball and the microphone.
+- With a start from the radar, the sound of the impact can come during a flash or in the 1.5 milliseconds after it. The firmware ignores the pin during this time. The time of the microphone in the record is then late, or the record has no time. Measure on the first board if a flash causes false edges. If it does not, decrease this time.
 
 ### 5.2 Cameras (GPIO17, GPIO11, GPIO15, GPIO16)
 
@@ -132,6 +133,7 @@ No person measured these values on a board.
 - Use the change from high to low as the time when the shutter opens. This change is fast (a few microseconds).
 - The change from low to high comes late when the shutter closes (some tens of microseconds). Do not use it for accurate timing.
 - The strobe signal does not start a flash. The firmware gives the flash command while the two signals are low.
+- The firmware has a setting for tests with no camera (`camera_sync delay`). With this setting, the firmware gives the flashes after a fixed time and does not use the two signals. Do not use this setting for shots.
 - After each shot, make sure that all flashes were between the high-to-low change and the low-to-high change of the two cameras.
 
 ### 5.3 Bank voltage (GPIO10)
@@ -168,7 +170,7 @@ These rules come from the design review of revision M:
 
 - GPIO4 must always be an input. The data output of the converter connects to this pin through 100 ohm (R40, revision N).
 - The 100 ohm resistor is not a full protection. If the firmware makes GPIO4 an output, the current is 13 mA to 23 mA. The limit of the converter is 10 mA (design review of revision N).
-- Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board.
+- Ignore the radar data from the start of each flash to approximately 1.5 milliseconds after the flash. The flash current can cause a false signal. Measure this on the first board. The club detection in the firmware ignores this data. The record for the computer contains all the data and the time of each flash. The computer software must ignore the data near each flash.
 - Ignore the radar data for some seconds after power-on.
 - Keep the radio of the controller off (Wi-Fi and Bluetooth) while the radar operates. The antenna of the controller is approximately 10 mm from the radar module. Use the USB connection for the data.
 - The radar does not measure the speed of the club directly, because the club moves across the beam. The frequency of the signal changes during the swing. Calculate the speed from a fit to this change of frequency, not from the largest value in a spectrum.
@@ -183,4 +185,4 @@ These rules come from the design review of revision M:
 - Measure the camera trigger delay on the first board.
 - Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6.
 - Find the level of the camera strobe signal that shows an open shutter.
-- Define the messages between the controller firmware and the computer software.
+- The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 1). No computer software uses them at this time.
