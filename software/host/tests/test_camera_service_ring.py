@@ -1,0 +1,126 @@
+"""The frame ring of the camera service: time window queries, take, expiry, memory limit."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from flopshot.cameras.interface import Frame
+from flopshot.cameras.ring import (
+    RING_MAX_BYTES,
+    STREAM_KEEP_S,
+    TRIGGER_KEEP_S,
+    FrameRing,
+    RingLimits,
+)
+
+MS = 1_000_000
+W, H = 8, 4  # 32 bytes for each frame
+
+
+def frame(sequence: int, t_ns: int, camera: str = "a") -> Frame:
+    image = np.full((H, W), sequence % 256, dtype=np.uint8)
+    return Frame(camera, sequence, t_ns, image, "png-gray8", W, H)  # type: ignore[arg-type]
+
+
+def filled(n: int, trigger_mode: bool, limits: RingLimits | None = None) -> FrameRing:
+    ring = FrameRing(limits)
+    for i in range(n):
+        ring.push(frame(i, 1000 * MS + i * 10 * MS), trigger_mode)
+    return ring
+
+
+def test_defaults() -> None:
+    limits = RingLimits()
+    assert (limits.trigger_keep_s, TRIGGER_KEEP_S) == (5.0, 5.0)
+    assert (limits.stream_keep_s, STREAM_KEEP_S) == (2.5, 2.5)
+    assert limits.max_bytes == RING_MAX_BYTES == 256 * 1024 * 1024
+    with pytest.raises(ValueError):
+        RingLimits(max_bytes=0)
+
+
+def test_window_queries_are_inclusive_and_ordered() -> None:
+    ring = filled(10, trigger_mode=True)
+    t = 1000 * MS
+    got = ring.between(t + 20 * MS, t + 50 * MS)
+    assert [f.sequence for f in got] == [2, 3, 4, 5]
+    assert ring.first_between(t + 21 * MS, t + 90 * MS).sequence == 3  # type: ignore[union-attr]
+    assert ring.first_between(t + 91 * MS, t + 99 * MS) is None
+    assert ring.between(t + 200 * MS, t + 300 * MS) == []
+    assert ring.latest().sequence == 9  # type: ignore[union-attr]
+    assert len(ring) == 10  # queries do not remove frames
+
+
+def test_take_removes_the_frame_and_it_does_not_expire() -> None:
+    ring = filled(5, trigger_mode=True)
+    taken = ring.take(2)
+    assert taken is not None and taken.sequence == 2
+    assert ring.take(2) is None
+    assert [f.sequence for f in ring.between(0, 2**62)] == [0, 1, 3, 4]
+    assert ring.nbytes == 4 * W * H
+    t = 1000 * MS
+    first = ring.take_first_between(t + 5 * MS, t + 100 * MS)
+    assert first is not None and first.sequence == 1
+    expired = ring.expire(t + 10_000 * MS)
+    assert [f.sequence for f in expired] == [0, 3, 4]  # 1 and 2 were taken
+    assert len(ring) == 0 and ring.nbytes == 0
+
+
+def test_trigger_frames_expire_after_the_keep_time() -> None:
+    ring = filled(3, trigger_mode=True, limits=RingLimits(trigger_keep_s=1.0))
+    t = 1000 * MS
+    assert ring.expire(t + 1000 * MS) == []  # frame 0 is exactly 1.0 s old: it stays
+    expired = ring.expire(t + 1015 * MS)
+    assert [f.sequence for f in expired] == [0, 1]
+    assert ring.expired == 2 and ring.dropped == 0
+    assert [f.sequence for f in ring.between(0, 2**62)] == [2]
+
+
+def test_stream_frames_are_dropped_without_a_report() -> None:
+    ring = filled(4, trigger_mode=False, limits=RingLimits(stream_keep_s=0.5))
+    assert ring.expire(1000 * MS + 10_000 * MS) == []
+    assert ring.dropped == 4 and ring.expired == 0 and len(ring) == 0
+
+
+def test_mixed_modes_keep_their_own_time() -> None:
+    ring = FrameRing(RingLimits(trigger_keep_s=5.0, stream_keep_s=1.0))
+    ring.push(frame(0, 0), trigger_mode=True)
+    ring.push(frame(1, 10 * MS), trigger_mode=False)
+    assert ring.expire(2000 * MS) == []  # the stream frame went, the trigger frame stays
+    assert [f.sequence for f in ring.between(0, 2**62)] == [0]
+    assert [f.sequence for f in ring.expire(5001 * MS)] == [0]
+
+
+def test_memory_limit_pushes_out_the_oldest_frames() -> None:
+    ring = FrameRing(RingLimits(max_bytes=3 * W * H))
+    out = []
+    for i in range(10):
+        out += ring.push(frame(i, i * MS), trigger_mode=False)
+        assert ring.nbytes <= 3 * W * H
+    assert out == []  # stream frames: no report
+    assert [f.sequence for f in ring.between(0, 2**62)] == [7, 8, 9]
+    assert ring.dropped == 7
+
+
+def test_memory_limit_reports_trigger_frames() -> None:
+    ring = FrameRing(RingLimits(max_bytes=2 * W * H))
+    pushed_out = []
+    for i in range(4):
+        pushed_out += ring.push(frame(i, i * MS), trigger_mode=True)
+    assert [f.sequence for f in pushed_out] == [0, 1]
+    assert ring.expired == 2
+
+
+def test_a_frame_larger_than_the_limit_stays_alone() -> None:
+    ring = FrameRing(RingLimits(max_bytes=10))
+    ring.push(frame(0, 0), trigger_mode=False)
+    ring.push(frame(1, MS), trigger_mode=False)
+    assert [f.sequence for f in ring.between(0, 2**62)] == [1]
+
+
+def test_remove_all_gives_the_trigger_frames() -> None:
+    ring = FrameRing()
+    ring.push(frame(0, 0), trigger_mode=False)
+    ring.push(frame(1, MS), trigger_mode=True)
+    assert [f.sequence for f in ring.remove_all()] == [1]
+    assert len(ring) == 0 and ring.nbytes == 0
