@@ -1,0 +1,798 @@
+/*
+ * FlopShot strobe control.
+ *
+ * This is safety-related code. A fault that keeps the emitters on is an eye hazard.
+ * The hardware has its own limiter (about 47 us per flash, about 300 us hold-off, ARM gate), but this module
+ * must be correct on its own. Each rule R1 to R10 (README.md, "Strobe rules in the firmware") is marked where
+ * it is enforced.
+ *
+ * Structure
+ * - One mutex (s_lock) protects all state. Every public function takes it. A flash sequence holds it from start
+ *   to end, so the monitor never measures during a flash (R8: "no flash in progress").
+ * - arm_pin_set() is the only function that changes ARM (GPIO9).
+ * - go_safe_locked() is the end of every disarm and every error path: flash command low, then ARM low (R9).
+ * - The monitor task checks the arm time limit (R5) and the bank voltage (R8) every 50 ms.
+ * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
+ *
+ * R10: how GPIO8 stays low outside a commanded pulse
+ *  1. At reset, GPIO8 is an input. The pin can only go low at power-on (hardware-interface.md, section 5.4).
+ *  2. app_main() calls board_pins_safe() first: the GPIO output register of GPIO8 is set to 0, then the output
+ *     is enabled. GPIO8 now drives low. ARM is driven low the same way. Input is also enabled on GPIO8, so the
+ *     firmware can read the pad back (R1).
+ *  3. strobe_init() registers the shutdown handler, then calls arm_pin_set(false) (ARM stays low during all of
+ *     the initialisation), then rmt_new_tx_channel() with init_level 0 and invert_out 0. In ESP-IDF 5.5.6 that
+ *     function (a) resets the RMT peripheral when it enables its bus clock (rmt_acquire_group_handle), so the
+ *     RMT output signal is 0; (b) resets the channel; (c) sets the idle level of the channel to 0 with the idle
+ *     level output enabled (rmt_ll_tx_fix_idle_level); and only then (d) connects the RMT signal to GPIO8
+ *     through the GPIO matrix (esp_rom_gpio_connect_out_signal). At the moment of (d) the pin changes from the
+ *     GPIO output register (0) to the RMT idle level (0). It does not go high.
+ *  4. rmt_enable() does not change the pin (it only changes the driver state; no DMA is used).
+ *  5. Between rmt_enable() and the first rmt_transmit() the channel is idle and its output is the idle level 0.
+ *     The firmware reads GPIO8 back after each step and refuses to start if it is not low.
+ *  6. Every rmt_transmit() uses eot_level 0, so after the last symbol the output returns to 0. The first half of
+ *     every pulse symbol is the pulse; there is no other high level in any symbol.
+ *  7. The firmware never deletes the RMT channel (rmt_del_channel would leave GPIO8 as a floating input).
+ *     If the pin must leave the RMT (an error path, the shutdown handler), flash_pin_to_gpio_low() sets the GPIO
+ *     output register to 0 first and then routes GPIO8 back to it. Thus the pin goes from "RMT, low or high"
+ *     to "GPIO, low", never to high.
+ */
+#include <stdio.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "freertos/semphr.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_attr.h"
+#include "esp_log.h"
+#include "driver/gpio.h"
+#include "driver/rmt_tx.h"
+#include "driver/mcpwm_cap.h"
+#include "board.h"
+#include "strobe.h"
+
+static const char *TAG = "strobe";
+
+#define RMT_RESOLUTION_HZ   (STROBE_TICKS_PER_US * 1000000u)
+/*
+ * RMT memory for the TX channel: all four 48-symbol TX blocks of the ESP32-S3 (192 symbols). Every accepted
+ * sequence (500 ms or less) needs at most STROBE_SYMBOLS_MAX symbols, and with the end marker it fits completely
+ * in this memory. The driver writes all of it before the start, so the hardware never needs a refill during a
+ * sequence and cannot replay old symbols (R4).
+ */
+#define RMT_MEM_SYMBOLS     192
+#define HOLD_TICKS          (1000u * STROBE_TICKS_PER_US)  /* hold test: 1 ms */
+#define TAIL_US             (STROBE_TAIL_TICKS / STROBE_TICKS_PER_US)
+#define TX_MARGIN_MS        100     /* time-out margin for a transmission, in addition to its duration */
+#define MONITOR_PERIOD_MS   50
+#define MONITOR_SAMPLES     16
+#define ARM_SAMPLES         64
+#define TEST_SAMPLES        64
+#define FLASH_TEST_DELAY_US 5000
+#define SELFTEST_TOL_NS     1000    /* +/- 1 us */
+#define MONITOR_STACK       3072
+
+_Static_assert(STROBE_SYMBOLS_MAX + 1 <= RMT_MEM_SYMBOLS,
+               "the worst accepted sequence and its end marker must fit in the RMT memory: no refill");
+_Static_assert(HOLD_TICKS <= STROBE_HALF_MAX_TICKS, "the hold pulse must fit in one RMT half");
+_Static_assert(STROBE_WIDTH_MAX_US * STROBE_TICKS_PER_US <= STROBE_HALF_MAX_TICKS, "a pulse must fit in one half");
+
+typedef enum { ST_DISARMED, ST_ARMED, ST_SELFTEST, ST_FAULT } state_t;
+
+/* State. All of it is protected by s_lock, except where a comment says otherwise. */
+static SemaphoreHandle_t s_lock;
+static StaticSemaphore_t s_lock_buf;
+static state_t s_state = ST_FAULT;          /* FAULT until strobe_init() succeeds */
+static strobe_mode_t s_mode = STROBE_MODE_NONE;
+static int64_t s_deadline_us;               /* R5: end of the arm time */
+static int s_recorded_mv = -1;              /* bank voltage at the start of the arm */
+static int s_low_limit_mv = -1;             /* R8: -1 = no low-voltage check */
+static int64_t s_low_since_us;              /* R8: 0 = the bank is not below the limit */
+static int s_last_bank_mv = -1;
+static bool s_any_pulse;                    /* R3: true after the first pulse */
+static int64_t s_last_end_us;               /* R3: end of the last pulse of any kind */
+static uint32_t s_flashes;
+static const char *s_last_fault = "none";
+
+/* Pulse output. s_rmt_on_pin is also written by the shutdown handler (without the lock). */
+static rmt_channel_handle_t s_tx;
+static rmt_encoder_handle_t s_copy;
+static volatile bool s_rmt_on_pin;
+static rmt_symbol_word_t s_symbols[STROBE_SYMBOLS_MAX];
+static SemaphoreHandle_t s_tx_done;
+static StaticSemaphore_t s_tx_done_buf;
+static volatile int64_t s_tx_done_us;       /* written in the RMT interrupt */
+
+/* Loop-back capture on GPIO12: one MCPWM capture channel for rising edges, one for falling edges. */
+static mcpwm_cap_timer_handle_t s_cap_timer;
+static mcpwm_cap_channel_handle_t s_cap_rise_ch;
+static mcpwm_cap_channel_handle_t s_cap_fall_ch;
+static uint32_t s_cap_res_hz;
+static volatile uint32_t s_cap_rise[STROBE_COUNT_MAX];
+static volatile uint32_t s_cap_fall[STROBE_COUNT_MAX];
+static volatile uint32_t s_n_rise;
+static volatile uint32_t s_n_fall;
+
+static StaticTask_t s_monitor_tcb;
+static StackType_t s_monitor_stack[MONITOR_STACK];
+
+const char *strobe_mode_name(strobe_mode_t mode)
+{
+    switch (mode) {
+    case STROBE_MODE_NORMAL: return "normal";
+    case STROBE_MODE_BENCH:  return "bench";
+    default:                 return "none";
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Pins                                                                                                       */
+
+/*
+ * R9, R10: puts GPIO8 on the GPIO output register, low, and disconnects the RMT from the pin.
+ * The output register is set to 0 before the pin is routed to it, so the pin never goes high here.
+ * Preconditions: none. Safe without the lock (shutdown handler, error paths).
+ */
+static void flash_pin_to_gpio_low(void)
+{
+    gpio_set_level(PIN_FLASH, 0);
+    /* gpio_set_direction() routes GPIO8 to the GPIO output register (0) in the GPIO matrix, with output and
+     * input (read-back) enabled. */
+    gpio_set_direction(PIN_FLASH, GPIO_MODE_INPUT_OUTPUT);
+    s_rmt_on_pin = false;
+}
+
+/*
+ * The only function that changes ARM (GPIO9).
+ * high = true (R1): the flash command is low first, then it is read back, then ARM goes high. If GPIO8 does not
+ *   read low, ARM stays low and the function returns false. Never the other order.
+ *   While the RMT drives GPIO8, the RMT idle level (0) drives the pin low. The caller holds s_lock, and every
+ *   transmission ends before the lock is released, so no transmission is in progress here. gpio_set_level()
+ *   also sets the GPIO output register to 0: that is the level of the pin if it ever leaves the RMT.
+ * high = false (R9): the flash command low, then ARM low. If GPIO8 does not read low, the pin is taken from the
+ *   RMT and driven low by the GPIO before ARM goes low. Always succeeds.
+ * Preconditions: s_lock held, or called from the shutdown handler; no RMT transmission in progress.
+ */
+static bool arm_pin_set(bool high)
+{
+    gpio_set_level(PIN_FLASH, 0);
+    if (high) {
+        if (gpio_get_level(PIN_FLASH) != 0) {
+            gpio_set_level(PIN_ARM, 0);
+            return false;
+        }
+        gpio_set_level(PIN_ARM, 1);
+        return true;
+    }
+    if (gpio_get_level(PIN_FLASH) != 0) {
+        flash_pin_to_gpio_low();
+    }
+    gpio_set_level(PIN_ARM, 0);
+    return true;
+}
+
+/* R9: software restart. Flash command low (independent of the RMT), then ARM low. No lock: it must not block. */
+static void strobe_shutdown(void)
+{
+    flash_pin_to_gpio_low();
+    arm_pin_set(false);
+}
+
+/*
+ * End of every disarm and of every error path (R5, R9). Flash command low, then ARM low.
+ * fault: text for "last fault", or NULL. latch: true = refuse every arm until restart.
+ * If GPIO8 had to be taken from the RMT, the fault is always latched (the pulse output is gone).
+ * Preconditions: s_lock held.
+ */
+static void go_safe_locked(const char *fault, bool latch)
+{
+    arm_pin_set(false);
+    if (!s_rmt_on_pin) {
+        latch = true;
+    }
+    s_mode = STROBE_MODE_NONE;
+    s_recorded_mv = -1;
+    s_low_limit_mv = -1;
+    s_low_since_us = 0;
+    if (fault != NULL) {
+        s_last_fault = fault;
+    }
+    if (latch) {
+        s_state = ST_FAULT;
+    } else if (s_state != ST_FAULT) {
+        s_state = ST_DISARMED;
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Pulse output (RMT TX on GPIO8)                                                                             */
+
+static bool IRAM_ATTR tx_done_cb(rmt_channel_handle_t channel, const rmt_tx_done_event_data_t *edata, void *ctx)
+{
+    s_tx_done_us = esp_timer_get_time();
+    BaseType_t woken = pdFALSE;
+    xSemaphoreGiveFromISR(s_tx_done, &woken);
+    return woken == pdTRUE;
+}
+
+/* R10: initialisation order. See the comment at the top of this file. Preconditions: s_lock held. */
+static esp_err_t pulse_output_init(void)
+{
+    arm_pin_set(false);   /* ARM low during all of the initialisation */
+    if (gpio_get_level(PIN_FLASH) != 0) {
+        ESP_LOGE(TAG, "GPIO8 does not read low before the RMT takes it");
+        return ESP_ERR_INVALID_STATE;
+    }
+    rmt_tx_channel_config_t cfg = {
+        .gpio_num = PIN_FLASH,
+        .clk_src = RMT_CLK_SRC_DEFAULT,     /* APB 80 MHz on the ESP32-S3: divider 8 gives exactly 10 MHz */
+        .resolution_hz = RMT_RESOLUTION_HZ,
+        .mem_block_symbols = RMT_MEM_SYMBOLS,
+        .trans_queue_depth = 1,
+        .flags = { .invert_out = 0, .with_dma = 0, .init_level = 0 },
+    };
+    esp_err_t err = rmt_new_tx_channel(&cfg, &s_tx);
+    if (err != ESP_OK) {
+        return err;
+    }
+    s_rmt_on_pin = true;
+    gpio_input_enable(PIN_FLASH);   /* only the input enable bit: keeps the read-back path for R1 */
+    if (gpio_get_level(PIN_FLASH) != 0) {
+        ESP_LOGE(TAG, "GPIO8 does not read low after the RMT took it");
+        return ESP_ERR_INVALID_STATE;
+    }
+    rmt_copy_encoder_config_t enc_cfg = {};   /* the copy encoder has no settings */
+    err = rmt_new_copy_encoder(&enc_cfg, &s_copy);
+    if (err != ESP_OK) {
+        return err;
+    }
+    rmt_tx_event_callbacks_t cbs = { .on_trans_done = tx_done_cb };
+    err = rmt_tx_register_event_callbacks(s_tx, &cbs, NULL);
+    if (err != ESP_OK) {
+        return err;
+    }
+    err = rmt_enable(s_tx);
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (gpio_get_level(PIN_FLASH) != 0) {
+        ESP_LOGE(TAG, "GPIO8 does not read low after rmt_enable");
+        return ESP_ERR_INVALID_STATE;
+    }
+    return ESP_OK;
+}
+
+/*
+ * Error in the pulse output: flash command low through the GPIO (independent of the RMT), then ARM low,
+ * then the RMT is stopped. The fault is latched. Preconditions: s_lock held.
+ */
+static void pulse_output_failed_locked(const char *fault)
+{
+    flash_pin_to_gpio_low();
+    go_safe_locked(fault, true);
+    (void)rmt_disable(s_tx);
+}
+
+/*
+ * Sends s_symbols[0..n-1] and blocks until the RMT reports the end, with a time-out.
+ * duration_us: the time from the first symbol to the end of the last one.
+ * Preconditions: s_lock held; every check of the caller is done; n >= 1.
+ */
+static const char *transmit_locked(size_t n, uint32_t duration_us)
+{
+    if (!s_rmt_on_pin) {
+        go_safe_locked(NULL, true);
+        return "The flash output is not available, so restart the controller.";
+    }
+    (void)xSemaphoreTake(s_tx_done, 0);   /* clear an old event */
+    s_tx_done_us = 0;
+    rmt_transmit_config_t cfg = { .loop_count = 0, .flags = { .eot_level = 0 } };   /* R10: low at the end */
+    esp_err_t err = rmt_transmit(s_tx, s_copy, s_symbols, n * sizeof(s_symbols[0]), &cfg);
+    if (err == ESP_OK) {
+        TickType_t wait = pdMS_TO_TICKS(duration_us / 1000 + TX_MARGIN_MS);
+        if (xSemaphoreTake(s_tx_done, wait) != pdTRUE) {
+            err = ESP_ERR_TIMEOUT;
+        }
+    }
+    if (err == ESP_OK) {
+        err = rmt_tx_wait_all_done(s_tx, TX_MARGIN_MS);   /* gives the transaction back to the driver */
+    }
+    if (err == ESP_OK && gpio_get_level(PIN_FLASH) != 0) {
+        err = ESP_ERR_INVALID_STATE;   /* R10: the pin must be low after the sequence */
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "transmission failed: %s", esp_err_to_name(err));
+        pulse_output_failed_locked("The pulse generator failed.");   /* R9 */
+        return "The pulse generator failed. The flash command and ARM are low. Restart the controller.";
+    }
+    /* R3: the interrupt comes after the end of the tail, so this time is at or after the end of the pulse. */
+    s_any_pulse = true;
+    s_last_end_us = s_tx_done_us;
+    return NULL;
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Checks shared by the commands. Preconditions: s_lock held.                                                 */
+
+static const char *check_armed_locked(void)
+{
+    if (s_state == ST_FAULT) {
+        return "A fault is latched, so restart the controller.";
+    }
+    if (s_state != ST_ARMED) {
+        return "The strobe is not armed.";   /* R4 */
+    }
+    if (esp_timer_get_time() >= s_deadline_us) {
+        go_safe_locked(NULL, false);   /* R5 */
+        return "The arm time ended, so the strobe is now disarmed.";
+    }
+    return NULL;
+}
+
+/* R3: at least 400 us from the end of the last pulse of any kind to the start of the next. */
+static const char *check_gap_locked(void)
+{
+    if (s_any_pulse && esp_timer_get_time() - s_last_end_us < STROBE_GAP_MIN_US) {
+        return "Less than 400 us passed since the end of the last flash.";
+    }
+    return NULL;
+}
+
+static const char *measure_bank_locked(int samples, int *bank_mv)
+{
+    int pin_mv = 0;
+    if (board_vbank_pin_mv_mean(samples, &pin_mv) != ESP_OK) {
+        return "The bank voltage measurement failed.";
+    }
+    *bank_mv = strobe_bank_mv_from_pin_mv(pin_mv);
+    s_last_bank_mv = *bank_mv;
+    return NULL;
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Monitor (R5, R8)                                                                                           */
+
+/* Returns true if msg holds a message for the user. Preconditions: s_lock held. */
+static bool monitor_step_locked(char *msg, size_t len)
+{
+    if (s_state != ST_ARMED) {
+        return false;
+    }
+    int64_t now = esp_timer_get_time();
+    if (now >= s_deadline_us) {
+        go_safe_locked(NULL, false);   /* R5 */
+        snprintf(msg, len, "The arm time ended. The strobe is disarmed.");
+        return true;
+    }
+    int bank_mv = 0;
+    if (measure_bank_locked(MONITOR_SAMPLES, &bank_mv) != NULL) {
+        go_safe_locked("The bank voltage measurement failed while armed.", false);
+        snprintf(msg, len, "The bank voltage measurement failed. The strobe is disarmed.");
+        return true;
+    }
+    /* R8, every mode: above 15.8 V at any time. */
+    if (bank_mv > STROBE_BANK_MAX_MV) {
+        go_safe_locked("The bank voltage was above 15.8 V while armed.", false);
+        snprintf(msg, len, "FAULT: The bank voltage is %d.%02d V, above 15.8 V. The strobe is disarmed. "
+                 "Disconnect the power supply and examine it.", bank_mv / 1000, (bank_mv % 1000) / 10);
+        return true;
+    }
+    /* R8: normal arm below 12.0 V, or bench arm below the relative limit, for more than 1 s. */
+    if (s_low_limit_mv >= 0 && bank_mv < s_low_limit_mv) {
+        if (s_low_since_us == 0) {
+            s_low_since_us = now;
+        } else if (now - s_low_since_us > STROBE_LOW_FAULT_TIME_US) {
+            int limit = s_low_limit_mv;
+            go_safe_locked("The bank voltage stayed low while armed: a failure possibly keeps the emitters on.", true);
+            snprintf(msg, len,
+                     "FAULT: The bank voltage stayed below %d.%02d V for more than 1 s (now %d.%02d V).\n"
+                     "A failure possibly keeps the emitters on. The strobe is disarmed.\n"
+                     "DISCONNECT THE USB-C POWER SUPPLY (OR THE BENCH SUPPLY) NOW. KEEP AWAY FROM THE EMITTERS.\n"
+                     "Restart the controller before you arm again.",
+                     limit / 1000, (limit % 1000) / 10, bank_mv / 1000, (bank_mv % 1000) / 10);
+            return true;
+        }
+    } else {
+        s_low_since_us = 0;
+    }
+    return false;
+}
+
+static void monitor_task(void *arg)
+{
+    static char msg[320];
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(MONITOR_PERIOD_MS));
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        bool report = monitor_step_locked(msg, sizeof(msg));
+        xSemaphoreGive(s_lock);
+        if (report) {
+            printf("\n%s\n", msg);   /* printed after the lock is released: a slow console cannot block a disarm */
+        }
+    }
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Loop-back capture (MCPWM capture on GPIO12)                                                                */
+
+static bool IRAM_ATTR cap_rise_cb(mcpwm_cap_channel_handle_t ch, const mcpwm_capture_event_data_t *e, void *ctx)
+{
+    uint32_t n = s_n_rise;
+    if (n < STROBE_COUNT_MAX) {
+        s_cap_rise[n] = e->cap_value;
+    }
+    s_n_rise = n + 1;
+    return false;
+}
+
+static bool IRAM_ATTR cap_fall_cb(mcpwm_cap_channel_handle_t ch, const mcpwm_capture_event_data_t *e, void *ctx)
+{
+    uint32_t n = s_n_fall;
+    if (n < STROBE_COUNT_MAX) {
+        s_cap_fall[n] = e->cap_value;
+    }
+    s_n_fall = n + 1;
+    return false;
+}
+
+/*
+ * Two capture channels on GPIO12, one per edge, so a 1 us pulse cannot overwrite a value before the interrupt
+ * reads it. Made one time here (no allocation later). GPIO12 is an input with no pull.
+ */
+static esp_err_t capture_init(void)
+{
+    mcpwm_capture_timer_config_t tcfg = { .group_id = 0, .clk_src = MCPWM_CAPTURE_CLK_SRC_DEFAULT };
+    esp_err_t err = mcpwm_new_capture_timer(&tcfg, &s_cap_timer);
+    if (err == ESP_OK) err = mcpwm_capture_timer_get_resolution(s_cap_timer, &s_cap_res_hz);
+    mcpwm_capture_channel_config_t ccfg = { .gpio_num = PIN_DEBUG_12, .prescale = 1,
+                                            .flags = { .pos_edge = 1, .neg_edge = 0, .pull_up = 0, .pull_down = 0 } };
+    if (err == ESP_OK) err = mcpwm_new_capture_channel(s_cap_timer, &ccfg, &s_cap_rise_ch);
+    ccfg.flags.pos_edge = 0;
+    ccfg.flags.neg_edge = 1;
+    if (err == ESP_OK) err = mcpwm_new_capture_channel(s_cap_timer, &ccfg, &s_cap_fall_ch);
+    mcpwm_capture_event_callbacks_t rise_cbs = { .on_cap = cap_rise_cb };
+    mcpwm_capture_event_callbacks_t fall_cbs = { .on_cap = cap_fall_cb };
+    if (err == ESP_OK) err = mcpwm_capture_channel_register_event_callbacks(s_cap_rise_ch, &rise_cbs, NULL);
+    if (err == ESP_OK) err = mcpwm_capture_channel_register_event_callbacks(s_cap_fall_ch, &fall_cbs, NULL);
+    if (err == ESP_OK && s_cap_res_hz == 0) err = ESP_ERR_INVALID_STATE;
+    gpio_set_direction(PIN_DEBUG_12, GPIO_MODE_INPUT);
+    gpio_set_pull_mode(PIN_DEBUG_12, GPIO_FLOATING);
+    return err;
+}
+
+static esp_err_t capture_start(void)
+{
+    s_n_rise = 0;
+    s_n_fall = 0;
+    esp_err_t err = mcpwm_capture_timer_enable(s_cap_timer);
+    if (err == ESP_OK) err = mcpwm_capture_channel_enable(s_cap_rise_ch);
+    if (err == ESP_OK) err = mcpwm_capture_channel_enable(s_cap_fall_ch);
+    if (err == ESP_OK) err = mcpwm_capture_timer_start(s_cap_timer);
+    return err;
+}
+
+/* Stops the capture. Ignores the errors of the parts that did not start. GPIO12: input, no pull. */
+static void capture_stop(void)
+{
+    (void)mcpwm_capture_timer_stop(s_cap_timer);
+    (void)mcpwm_capture_channel_disable(s_cap_rise_ch);
+    (void)mcpwm_capture_channel_disable(s_cap_fall_ch);
+    (void)mcpwm_capture_timer_disable(s_cap_timer);
+    gpio_set_direction(PIN_DEBUG_12, GPIO_MODE_INPUT);
+    gpio_set_pull_mode(PIN_DEBUG_12, GPIO_FLOATING);
+}
+
+static uint32_t cap_ticks_to_ns(uint32_t ticks)
+{
+    return (uint32_t)((uint64_t)ticks * 1000000000ull / s_cap_res_hz);
+}
+
+static bool within_tolerance(uint32_t measured_ns, uint32_t commanded_ns)
+{
+    uint32_t diff = measured_ns > commanded_ns ? measured_ns - commanded_ns : commanded_ns - measured_ns;
+    return diff <= SELFTEST_TOL_NS;
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Public functions                                                                                           */
+
+esp_err_t strobe_init(void)
+{
+    if (s_lock != NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+    s_tx_done = xSemaphoreCreateBinaryStatic(&s_tx_done_buf);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_state = ST_FAULT;
+    /* R9: the shutdown handler first, so a software restart during the rest of the start-up is covered. */
+    esp_err_t err = esp_register_shutdown_handler(strobe_shutdown);
+    if (err == ESP_OK) err = pulse_output_init();   /* R10 */
+    if (err == ESP_OK) err = capture_init();
+    if (err == ESP_OK) {
+        TaskHandle_t t = xTaskCreateStatic(monitor_task, "strobe_mon", MONITOR_STACK, NULL, 5,
+                                           s_monitor_stack, &s_monitor_tcb);
+        if (t == NULL) err = ESP_FAIL;
+    }
+    if (err == ESP_OK) {
+        s_state = ST_DISARMED;
+        s_last_fault = "none";
+    } else {
+        ESP_LOGE(TAG, "start-up failed: %s", esp_err_to_name(err));
+        flash_pin_to_gpio_low();   /* R9, R10: also if rmt_new_tx_channel() left GPIO8 as an input */
+        go_safe_locked("The strobe module did not start.", true);
+    }
+    xSemaphoreGive(s_lock);
+    return err;
+}
+
+const char *strobe_arm(strobe_mode_t mode, uint32_t seconds, strobe_arm_info_t *info)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    if (mode != STROBE_MODE_NORMAL && mode != STROBE_MODE_BENCH) {
+        return "The arm mode is not known.";
+    }
+    const char *why = strobe_check_arm_time(seconds);   /* R5 */
+    if (why != NULL) {
+        return why;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_state == ST_FAULT) {
+        why = "A fault is latched, so restart the controller before you arm again.";
+    } else if (s_state == ST_ARMED) {
+        why = "The strobe is already armed, so disarm it first.";
+    } else if (s_state != ST_DISARMED) {
+        why = "The self test is running, so arming is locked out.";
+    }
+    int bank_mv = 0;
+    if (why == NULL) {
+        why = measure_bank_locked(ARM_SAMPLES, &bank_mv);
+    }
+    if (why == NULL) {
+        why = strobe_check_arm(mode, bank_mv);   /* R6 (normal), R7 (bench), 15.8 V in every mode */
+    }
+    if (why == NULL) {
+        if (!arm_pin_set(true)) {   /* R1 */
+            go_safe_locked("The flash command did not read back low before arming.", true);
+            why = "The flash command did not read back low, so arming is refused.";
+        } else {
+            s_state = ST_ARMED;
+            s_mode = mode;
+            s_deadline_us = esp_timer_get_time() + (int64_t)seconds * 1000000;   /* R5 */
+            s_recorded_mv = bank_mv;                                           /* R7: recorded voltage */
+            s_low_limit_mv = strobe_low_limit_mv(mode, bank_mv);              /* R8 */
+            s_low_since_us = 0;
+            if (info != NULL) {
+                info->mode = mode;
+                info->bank_mv = bank_mv;
+                info->low_limit_mv = s_low_limit_mv;
+                info->seconds = seconds;
+            }
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+void strobe_disarm(void)
+{
+    if (s_lock == NULL) {
+        arm_pin_set(false);   /* before strobe_init(): board_pins_safe() has GPIO8 on the GPIO, low */
+        return;
+    }
+    /* Waits at most for a running sequence (at most 500 ms plus the 100 ms time-out margin). Then always succeeds. */
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    go_safe_locked(NULL, false);   /* R5, R9 */
+    xSemaphoreGive(s_lock);
+}
+
+const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_record_t *rec)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = check_armed_locked();                            /* R4, R5 */
+    if (why == NULL) why = strobe_check_sequence(count, width_us, period_us);   /* R2, R3, R4 */
+    if (why == NULL) why = check_gap_locked();                         /* R3 */
+    size_t n = 0;
+    if (why == NULL) {
+        n = strobe_build_sequence(count, width_us, period_us, s_symbols, STROBE_SYMBOLS_MAX);
+        if (n == 0) why = "The flash sequence could not be built.";
+    }
+    uint32_t duration_us = 0;
+    if (why == NULL) {
+        duration_us = strobe_sequence_duration_us(count, width_us, period_us);
+        why = transmit_locked(n, duration_us);
+    }
+    if (why == NULL) {
+        s_flashes += count;
+        if (rec != NULL) {
+            rec->count = count;
+            rec->width_us = width_us;
+            rec->period_us = period_us;
+            /* Estimate: the end-of-transmission interrupt time minus the programmed duration. It is late by the
+             * interrupt latency (some microseconds). The offsets come from the RMT clock and are exact to it. */
+            rec->first_start_us = s_tx_done_us - duration_us;
+            for (uint32_t i = 0; i < STROBE_COUNT_MAX; i++) {
+                rec->start_offset_us[i] = i < count ? i * period_us : 0;
+            }
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+const char *strobe_hold_test(void)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = check_armed_locked();
+    /* Section 4.1: only in bench arm, only with a recorded bank voltage below 2.0 V. */
+    if (why == NULL && s_mode != STROBE_MODE_BENCH) {
+        why = "The hold test is permitted only in bench arm.";
+    }
+    if (why == NULL && s_recorded_mv >= STROBE_BANK_EMPTY_MV) {
+        why = "The hold test is permitted only if the bank voltage was below 2.0 V at bench arm.";
+    }
+    /* Also the bank voltage now: a supply connected after the arm makes the bank no longer empty. */
+    int bank_mv = 0;
+    if (why == NULL) why = measure_bank_locked(TEST_SAMPLES, &bank_mv);
+    if (why == NULL && bank_mv >= STROBE_BANK_EMPTY_MV) {
+        why = "The bank voltage is now 2.0 V or more, so the hold test is not permitted.";
+    }
+    if (why == NULL) why = check_gap_locked();   /* R3 */
+    if (why == NULL) {
+        /* R2 exception: the only pulse longer than 40 us. It is built here, not by strobe_build_sequence(). */
+        s_symbols[0] = (rmt_symbol_word_t){ .level0 = 1, .duration0 = HOLD_TICKS,
+                                            .level1 = 0, .duration1 = STROBE_TAIL_TICKS };
+        why = transmit_locked(1, 1000 + TAIL_US);
+    }
+    if (why == NULL) {
+        s_flashes += 1;
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+const char *strobe_flash_test(uint32_t width_us, strobe_flash_test_t *res)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = check_armed_locked();
+    if (why == NULL) why = strobe_check_sequence(1, width_us, width_us + STROBE_GAP_MIN_US);   /* R2 */
+    if (why == NULL) why = check_gap_locked();                                                 /* R3 */
+    int before_mv = 0;
+    if (why == NULL) why = measure_bank_locked(TEST_SAMPLES, &before_mv);   /* immediately before */
+    size_t n = 0;
+    if (why == NULL) {
+        n = strobe_build_sequence(1, width_us, width_us + STROBE_GAP_MIN_US, s_symbols, STROBE_SYMBOLS_MAX);
+        if (n == 0) why = "The flash could not be built.";
+    }
+    if (why == NULL) why = transmit_locked(n, width_us + TAIL_US);
+    if (why == NULL) {
+        s_flashes += 1;
+        int64_t flash_end = s_tx_done_us - TAIL_US;
+        int64_t target = flash_end + FLASH_TEST_DELAY_US;
+        while (esp_timer_get_time() < target) {
+            vTaskDelay(1);   /* 1 ms ticks: the second measurement starts 5 ms to about 6 ms after the flash */
+        }
+        int64_t t0 = esp_timer_get_time();
+        int after_mv = 0;
+        why = measure_bank_locked(TEST_SAMPLES, &after_mv);
+        int64_t t1 = esp_timer_get_time();
+        if (why == NULL) {
+            res->width_us = width_us;
+            res->before_mv = before_mv;
+            res->after_mv = after_mv;
+            res->after_start_us = (int32_t)(t0 - flash_end);
+            res->after_window_us = (int32_t)(t1 - t0);
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_selftest_t *res)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = NULL;
+    if (s_state == ST_FAULT) {
+        why = "A fault is latched, so restart the controller.";
+    } else if (s_state != ST_DISARMED) {
+        why = "The self test is permitted only while the strobe is disarmed.";
+    }
+    if (why == NULL) why = strobe_check_sequence(count, width_us, period_us);
+    if (why == NULL && gpio_get_level(PIN_ARM) != 0) {
+        go_safe_locked("ARM did not read back low before the self test.", true);
+        why = "ARM did not read back low, so the self test is refused.";
+    }
+    if (why == NULL) why = check_gap_locked();
+    size_t n = 0;
+    if (why == NULL) {
+        n = strobe_build_sequence(count, width_us, period_us, s_symbols, STROBE_SYMBOLS_MAX);
+        if (n == 0) why = "The test sequence could not be built.";
+    }
+    if (why == NULL) {
+        s_state = ST_SELFTEST;   /* arming is locked out (the lock is also held for the whole test) */
+        if (capture_start() != ESP_OK) {
+            why = "The capture on GPIO12 did not start.";
+        } else {
+            why = transmit_locked(n, strobe_sequence_duration_us(count, width_us, period_us));
+            vTaskDelay(pdMS_TO_TICKS(2));   /* let the last capture interrupts finish */
+        }
+        capture_stop();   /* GPIO12: input, no pull */
+        if (s_state == ST_SELFTEST) {
+            s_state = ST_DISARMED;
+        }
+    }
+    if (why == NULL) {
+        memset(res, 0, sizeof(*res));
+        res->count = count;
+        res->width_us = width_us;
+        res->period_us = period_us;
+        res->rises = s_n_rise;
+        res->falls = s_n_fall;
+        bool pass = (res->rises == count && res->falls == count);
+        uint32_t pairs = count;
+        if (res->rises < pairs) pairs = res->rises;
+        if (res->falls < pairs) pairs = res->falls;
+        for (uint32_t i = 0; i < pairs; i++) {
+            res->width_ns[i] = cap_ticks_to_ns(s_cap_fall[i] - s_cap_rise[i]);
+            pass = pass && within_tolerance(res->width_ns[i], width_us * 1000);
+            if (i + 1 < pairs) {
+                res->gap_ns[i] = cap_ticks_to_ns(s_cap_rise[i + 1] - s_cap_fall[i]);
+                pass = pass && within_tolerance(res->gap_ns[i], (period_us - width_us) * 1000);
+            }
+        }
+        res->pass = pass;
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+void strobe_get_status(strobe_status_t *st)
+{
+    memset(st, 0, sizeof(*st));
+    if (s_lock == NULL) {
+        st->state = "not started";
+        st->bank_mv = -1;
+        st->recorded_mv = -1;
+        st->low_limit_mv = -1;
+        st->last_fault = "The strobe module did not start.";
+        st->fault_latched = true;
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    switch (s_state) {
+    case ST_DISARMED: st->state = "disarmed"; break;
+    case ST_ARMED:    st->state = "armed"; break;
+    case ST_SELFTEST: st->state = "self test"; break;
+    default:          st->state = "fault"; break;
+    }
+    st->mode = s_mode;
+    if (s_state == ST_ARMED) {
+        int64_t left = s_deadline_us - esp_timer_get_time();
+        st->seconds_left = left > 0 ? (uint32_t)((left + 999999) / 1000000) : 0;
+    }
+    int bank_mv = -1;
+    if (measure_bank_locked(MONITOR_SAMPLES, &bank_mv) != NULL) {
+        bank_mv = -1;
+    }
+    st->bank_mv = bank_mv;
+    st->recorded_mv = (s_state == ST_ARMED) ? s_recorded_mv : -1;
+    st->low_limit_mv = s_low_limit_mv;
+    st->flashes = s_flashes;
+    st->last_fault = s_last_fault;
+    st->fault_latched = (s_state == ST_FAULT);
+    xSemaphoreGive(s_lock);
+}

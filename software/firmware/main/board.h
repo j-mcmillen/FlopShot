@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include "driver/gpio.h"
 #include "esp_err.h"
+#include "hal/adc_types.h"
 
 /* Strobe. FLASH high commands a flash. ARM high lets the strobe flash. */
 #define PIN_FLASH        GPIO_NUM_8
@@ -26,6 +27,7 @@
 /* Bank voltage. ADC1 channel 9. The voltage at the pin is 0.130 times the bank voltage. */
 #define PIN_VBANK_SNS    GPIO_NUM_10
 #define VBANK_DIVIDER    0.130f
+#define VBANK_ADC_CHANNEL ADC_CHANNEL_9
 /* Debug header J12. */
 #define PIN_DEBUG_12     GPIO_NUM_12
 #define PIN_DEBUG_13     GPIO_NUM_13
@@ -40,5 +42,16 @@ void board_pins_safe(void);
 /* Prints the level of each board pin. */
 void board_print_pins(void);
 
-/* Measures the voltage at the bank voltage pin. Gives the pin voltage in millivolts. */
-esp_err_t board_read_vbank_pin_mv(int *millivolts);
+/*
+ * Prepares the bank voltage measurement: ADC1 channel 9 (GPIO10), 12 dB attenuation, curve-fitting calibration.
+ * The unit stays open for the life of the firmware. Call this function one time, after board_pins_safe().
+ * If it fails, board_vbank_pin_mv_mean() gives an error, and the strobe module refuses to arm.
+ */
+esp_err_t board_adc_init(void);
+
+/*
+ * Measures the voltage at the bank voltage pin. Gives the mean of 'samples' calibrated readings in millivolts.
+ * Preconditions: board_adc_init() succeeded; 1 <= samples <= 256. A mutex makes the function safe for
+ * more than one task. One reading takes some tens of microseconds; the function does not wait between readings.
+ */
+esp_err_t board_vbank_pin_mv_mean(int samples, int *millivolts);
