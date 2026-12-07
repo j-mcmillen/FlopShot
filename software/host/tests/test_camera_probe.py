@@ -1,0 +1,483 @@
+"""Camera probe with a fake camera backend: statistics, frames, modes, controls, trigger, report."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+from fake_camera import FakeControls, FakeDevice, FakeWorld
+
+from flopshot.cameras.devices import CameraDevice
+from flopshot.cameras.opencv_capture import fourcc_code, fourcc_text
+from flopshot.cameras.probe import controls as ctl
+from flopshot.cameras.probe import measure, runner, trigger
+from flopshot.cameras.probe.frames import analyse, jpeg_components, mean_level
+from flopshot.cameras.probe.measure import OpenCamera, apply_mode, measure_mode
+from flopshot.cameras.probe.modes import (
+    DATASHEET_MODES,
+    PRIORITY_MODES,
+    Mode,
+    compare_with_datasheet,
+    plan_modes,
+)
+from flopshot.cameras.probe.report import RESULTS_FILE, SUMMARY_FILE
+from flopshot.cameras.probe.stats import device_time_stats, interval_stats
+from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL
+from flopshot.cameras.windows.mf import NativeMode
+
+
+@pytest.fixture
+def fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Short times for the tests."""
+    monkeypatch.setattr(measure, "WARMUP_S", 0.02)
+    monkeypatch.setattr(ctl, "SETTLE_S", 0.02)
+    monkeypatch.setattr(ctl, "LEVEL_S", 0.1)
+    monkeypatch.setattr(trigger, "BEFORE_S", 0.15)
+    monkeypatch.setattr(trigger, "WATCH_S", 0.4)
+    monkeypatch.setattr(trigger, "QUIET_S", 0.15)
+    monkeypatch.setattr(trigger, "RESUME_S", 2.0)
+
+
+# ----- statistics --------------------------------------------------------------------------
+
+
+def test_interval_stats_rate_jitter_and_gaps() -> None:
+    period = 10_000_000  # 10 ms: 100 fps
+    times = [i * period for i in range(101)]
+    del times[50:52]  # two lost frames: one gap of 30 ms
+    stats = interval_stats(times)
+    assert stats["frames"] == 99
+    assert stats["interval_ms_median"] == pytest.approx(10.0)
+    assert stats["interval_ms_max"] == pytest.approx(30.0)
+    assert stats["gaps"] == 1 and stats["estimated_lost"] == 2
+    assert stats["fps"] == pytest.approx(98 / 1.0)
+    assert stats["fps_from_median"] == pytest.approx(100.0)
+    assert stats["jitter_ms"] > 0
+
+
+def test_interval_stats_without_jitter_and_too_few_frames() -> None:
+    stats = interval_stats([i * 8_333_333 for i in range(121)])
+    assert stats["fps"] == pytest.approx(120.0, rel=1e-4)
+    assert stats["jitter_ms"] == pytest.approx(0.0, abs=1e-3)
+    assert stats["gaps"] == 0
+    assert interval_stats([5]) == {"frames": 1, "fps": None}
+
+
+def test_device_time_stats() -> None:
+    arrival = [1_000_000_000 + i * 10_000_000 for i in range(20)]
+    assert device_time_stats(arrival, [None] * 20) is None
+    device = [1000.0 - 25.0 + i * 10.0 for i in range(20)]  # 25 ms before the arrival
+    stats = device_time_stats(arrival, device)
+    assert stats is not None and stats["usable"]
+    assert stats["offset_ms_mean"] == pytest.approx(25.0)
+    assert stats["fps"] == pytest.approx(100.0)
+    backwards = device_time_stats(arrival[:3], [5.0, 4.0, 6.0])
+    assert backwards is not None and backwards["usable"] is False
+
+
+# ----- frames ------------------------------------------------------------------------------
+
+
+def test_analyse_bgr_grey_and_colour() -> None:
+    grey = np.random.default_rng(1).integers(0, 255, (40, 64), dtype=np.uint8)
+    info, out = analyse(np.dstack([grey] * 3), 64, 40)
+    assert info["kind"] == "bgr-grey" and info["max_channel_difference"] == 0
+    assert info["channels"] == 3 and info["size_matches"] is True
+    assert out is not None and np.array_equal(out, grey)
+    colour = np.dstack([grey, grey // 2, grey])
+    info, out = analyse(colour, 64, 40)
+    assert info["kind"] == "bgr-colour" and out is not None and out.shape == (40, 64)
+
+
+def test_analyse_grey_yuyv_and_raw() -> None:
+    y = np.full((40, 64), 77, dtype=np.uint8)
+    info, out = analyse(y, 64, 40)
+    assert info["kind"] == "grey" and out is y
+    packed = np.dstack([y, np.full_like(y, 128)])
+    info, out = analyse(packed, 64, 40)
+    assert info["kind"] == "yuy2" and info["chroma_mean_abs"] == 0
+    assert out is not None and np.array_equal(out, y)
+    raw = packed.reshape(1, -1)
+    info, out = analyse(raw, 64, 40)
+    assert info["kind"] == "yuy2-raw" and out is not None and out.shape == (40, 64)
+    info, out = analyse(np.zeros((1, 17), np.uint8), 64, 40)
+    assert info["kind"] == "raw-unknown" and out is None
+    assert analyse(None)[0] == {"kind": "empty"}
+    assert mean_level(y) == pytest.approx(77.0)
+
+
+def test_analyse_raw_jpeg_counts_components() -> None:
+    grey = np.random.default_rng(2).integers(0, 255, (48, 64), dtype=np.uint8)
+    ok, data = cv2.imencode(".jpg", grey)
+    assert ok
+    info, out = analyse(data.reshape(1, -1), 64, 48)
+    assert info["kind"] == "jpeg" and info["jpeg_components"] == 1
+    assert out is not None and out.shape == (48, 64)
+    ok, colour = cv2.imencode(".jpg", np.dstack([grey] * 3))
+    assert jpeg_components(colour.tobytes()) == 3
+    assert jpeg_components(b"\x00\x01") is None
+
+
+# ----- modes -------------------------------------------------------------------------------
+
+
+def test_fourcc_helpers() -> None:
+    assert fourcc_code("MJPG") == cv2.VideoWriter.fourcc(*"MJPG")
+    assert fourcc_text(fourcc_code("YUY2")) == "YUY2"
+    assert fourcc_text(0) == "0x00000000"
+    with pytest.raises(ValueError):
+        fourcc_code("MJPEG")
+
+
+def test_mode_table_from_datasheet() -> None:
+    plan = plan_modes(None)
+    assert plan[: len(PRIORITY_MODES)] == list(PRIORITY_MODES)
+    assert plan[0].label == "1280x800 MJPG 120 fps" and plan[0].priority
+    keys = [m.key for m in plan]
+    assert len(keys) == len(set(keys))
+    # One entry for each (format, size) of the datasheet, at the highest rate.
+    sizes = {(m.fourcc, m.width, m.height) for m in plan}
+    assert sizes == set(DATASHEET_MODES)
+    extra = [m for m in plan if not m.priority]
+    assert all(m.fps == max(DATASHEET_MODES[(m.fourcc, m.width, m.height)]) for m in extra)
+
+
+def _native(fmt: str, w: int, h: int, fps: int) -> NativeMode:
+    return NativeMode(0, 0, fmt, w, h, fps, 1)
+
+
+def test_mode_table_from_camera_list() -> None:
+    reported = [
+        _native("MJPG", 1280, 800, 120),
+        _native("MJPG", 1280, 800, 30),
+        _native("YUY2", 1280, 800, 10),
+        _native("NV12", 640, 400, 30),
+    ]
+    plan = plan_modes(reported)
+    extra = [m for m in plan if not m.priority]
+    assert [(m.fourcc, m.width, m.height, m.fps, m.source) for m in extra] == [
+        ("NV12", 640, 400, 30, "camera")
+    ]
+    diff = compare_with_datasheet(reported)
+    assert "1280x800 MJPG at 10, 15 fps" in diff["in_datasheet_not_reported"]
+    assert diff["reported_not_in_datasheet"] == ["640x400 NV12 at 30 fps"]
+
+
+# ----- measurement -------------------------------------------------------------------------
+
+
+def test_apply_mode_order_depends_on_backend() -> None:
+    world = FakeWorld({"DSHOW": {0: FakeDevice("a")}, "MSMF": {0: FakeDevice("b")}})
+    mode = PRIORITY_MODES[0]
+    dshow = [s["property"] for s in apply_mode(world.open(0, cv2.CAP_DSHOW), "DSHOW", mode)]
+    msmf = [s["property"] for s in apply_mode(world.open(0, cv2.CAP_MSMF), "MSMF", mode)]
+    assert dshow == ["fps", "frame_width", "frame_height", "fourcc"]
+    assert msmf == ["fourcc", "frame_width", "frame_height", "fps"]
+
+
+def test_measure_mode_rate_and_verdict(fast: None) -> None:
+    device = FakeDevice("a", speedup=1.0)
+    world = FakeWorld({"DSHOW": {0: device}})
+    result, grey = measure_mode(world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 100, "test"), 0.5)
+    assert result["verdict"] == "ok"
+    assert result["stats"]["fps"] == pytest.approx(100, rel=0.15)
+    assert result["frame"]["kind"] == "bgr-grey" and result["frame"]["size_matches"]
+    assert result["readback"]["fourcc"] == "MJPG"
+    assert grey is not None and grey.shape == (40, 64)
+    assert result["close"] == {"released": True}
+    # The fake gives YUY2 above 640x480 at 10 fps only: the 20 fps request is slow.
+    slow, _ = measure_mode(world.open, 0, "DSHOW", Mode("YUY2", 1280, 800, 20, "seller"), 0.5)
+    assert slow["verdict"] == "slow"
+    missing, _ = measure_mode(world.open, 3, "DSHOW", PRIORITY_MODES[0], 0.2)
+    assert missing["error"] == "the camera did not open"
+
+
+# ----- controls ----------------------------------------------------------------------------
+
+
+def test_evaluate_levels() -> None:
+    assert ctl.evaluate_levels([(-10, 5.0), (-8, 20.0), (-6, 80.0)])["verdict"] == "works"
+    assert ctl.evaluate_levels([(-10, 40.0), (-8, 40.5), (-6, 41.0)])["verdict"] == "no change"
+    assert ctl.evaluate_levels([(-10, 1.0), (-8, 1.5), (-6, 2.0)])["verdict"] == "too dark to judge"
+    assert ctl.evaluate_levels([(-10, 255.0), (-6, 255.0)])["verdict"] == "saturated"
+    assert ctl.evaluate_levels([(-10, 50.0), (-8, 10.0), (-6, 90.0)])["verdict"] == "not monotonic"
+    assert ctl.evaluate_levels([(-10, None)])["verdict"] == "not enough data"
+    assert ctl.evaluate_levels([(-10, 20.0), (-8, 80.0), (-6, 255.0)])["verdict"] == "works"
+
+
+def test_choose_settings() -> None:
+    assert ctl.choose_exposures(-13, -1) == [-10, -8, -6]
+    assert ctl.choose_exposures(-7, -1) == [-7, -6]
+    assert ctl.choose_exposures(None, None) == [-10, -8, -6]
+    assert ctl.choose_exposures(1, 5000) == [101, 501, 2001]
+    assert ctl.choose_gains(0, 100) == [0, 50, 100]
+    assert ctl.choose_gains(None, None) == list(ctl.DEFAULT_GAINS)
+
+
+def test_exposure_and_gain_change_the_brightness(fast: None) -> None:
+    device = FakeDevice("a", speedup=5.0)
+    world = FakeWorld({"DSHOW": {0: device}})
+    controls = FakeControls(device)
+    before = controls.read_all()
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        apply_mode(cam.cap, "DSHOW", Mode("MJPG", 64, 40, 100, "test"))
+        result = ctl.exposure_gain_test(cam, "DSHOW", controls, before, (64, 40))
+    assert result["manual_exposure_set"] is True
+    assert result["exposure_check"]["verdict"] == "works"
+    assert result["gain_check"]["verdict"] == "works"
+    first = result["exposure"][0]
+    assert first["readback"]["device"] == {"value": -10, "flags": FLAG_MANUAL, "auto": False}
+    assert first["exposure_s_if_log2"] == pytest.approx(2.0**-10)
+    device.exposure_works = False
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        apply_mode(cam.cap, "DSHOW", Mode("MJPG", 64, 40, 100, "test"))
+        result = ctl.exposure_gain_test(cam, "DSHOW", controls, before, (64, 40))
+    assert result["exposure_check"]["verdict"] == "no change"
+
+
+def test_restore_device_sets_changed_controls_back_and_focus_to_auto() -> None:
+    device = FakeDevice("a")
+    controls = FakeControls(device)
+    device.controls["focus"][1] = FLAG_MANUAL  # the camera starts in trigger mode
+    before = controls.read_all()
+    controls.set("exposure", -11, FLAG_MANUAL)
+    controls.set("gain", 90, FLAG_MANUAL)
+    actions = ctl.restore_device(controls, before)
+    assert {a["control"] for a in actions} == {"exposure", "gain", "focus"}
+    assert all(a["ok"] for a in actions)
+    assert device.state()["exposure"] == (-6, FLAG_AUTO)
+    assert device.state()["gain"] == (10, FLAG_MANUAL)
+    assert device.state()["focus"] == (1, FLAG_AUTO)
+    assert device.state()["low_light_compensation"] == (1, FLAG_MANUAL)  # never set
+    assert ctl.restore_device(controls, before) == []
+
+
+def test_ensure_stream_mode() -> None:
+    device = FakeDevice("a")
+    controls = FakeControls(device)
+    assert ctl.ensure_stream_mode(controls) is None
+    device.controls["focus"][1] = FLAG_MANUAL
+    assert ctl.ensure_stream_mode(controls) is not None
+    assert not device.trigger_mode
+
+
+def test_mapping_check_finds_the_device_of_the_index() -> None:
+    a, b = FakeDevice("a"), FakeDevice("b")
+    world = FakeWorld({"MSMF": {0: b, 1: a}})
+    all_controls = {"camera0": FakeControls(a), "camera1": FakeControls(b)}
+    good = ctl.mapping_check(world.open(1, cv2.CAP_MSMF), "camera0", all_controls, (-64, 64, 1))
+    assert good["verified"] is True and good["changed"] == ["camera0"]
+    wrong = ctl.mapping_check(world.open(0, cv2.CAP_MSMF), "camera0", all_controls, (-64, 64, 1))
+    assert wrong["verified"] is False and wrong["changed"] == ["camera1"]
+    assert a.state()["brightness"] == b.state()["brightness"] == (0, FLAG_MANUAL)
+
+
+# ----- trigger mode ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("backend", ["DSHOW", "MSMF"])
+def test_trigger_check_frames_stop_and_come_back(fast: None, backend: str) -> None:
+    device = FakeDevice("a")
+    world = FakeWorld({backend: {0: device}})
+    controls = FakeControls(device)
+    with OpenCamera(world.open, 0, backend) as cam:
+        apply_mode(cam.cap, backend, Mode("MJPG", 64, 40, 60, "test"))
+        result = trigger.trigger_check(cam, backend, controls)
+    assert result["trigger_mode_confirmed"] is True
+    assert result["frames_stopped_with"] == [f"OpenCV {backend}"]
+    assert result["attempts"][0]["focus_after_set"]["device"]["auto"] is False
+    assert result["stream_resumed"] is True
+    assert device.state()["focus"] == (1, FLAG_AUTO)
+
+
+def test_trigger_check_uses_device_method_if_opencv_fails(fast: None) -> None:
+    device = FakeDevice("a")
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        cam.cap._set = lambda prop, value: False  # type: ignore[attr-defined]
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
+    assert [a["method"] for a in result["attempts"]][1].startswith("device")
+    assert result["frames_stopped_with"] == [result["attempts"][1]["method"]]
+    assert not device.trigger_mode and result["stream_resumed"] is True
+
+
+def test_trigger_check_restores_stream_mode_after_an_error(fast: None) -> None:
+    device = FakeDevice("a")
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        # The switch happens, then the call fails.
+        cam.cap.fail_on[cv2.CAP_PROP_AUTOFOCUS] = RuntimeError("driver error")  # type: ignore[attr-defined]
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
+    assert "driver error" in result["error"]
+    assert not device.trigger_mode
+    assert device.state()["focus"] == (1, FLAG_AUTO)
+
+
+@pytest.mark.parametrize("with_controls", [True, False])
+def test_trigger_check_restores_stream_mode_on_interrupt(
+    fast: None, monkeypatch: pytest.MonkeyPatch, with_controls: bool
+) -> None:
+    device = FakeDevice("a")
+    world = FakeWorld({"MSMF": {0: device}})
+    real_watch = trigger.watch
+    calls = []
+
+    def watch_then_stop(*args: object, **kwargs: object) -> dict:
+        calls.append(device.trigger_mode)
+        if len(calls) == 1:
+            return real_watch(*args, **kwargs)  # type: ignore[arg-type]
+        raise KeyboardInterrupt  # Ctrl+C while the camera is in trigger mode
+
+    monkeypatch.setattr(trigger, "watch", watch_then_stop)
+    controls = FakeControls(device) if with_controls else None
+    with OpenCamera(world.open, 0, "MSMF") as cam, pytest.raises(KeyboardInterrupt):
+        trigger.trigger_check(cam, "MSMF", controls)
+    assert calls == [False, True]
+    assert not device.trigger_mode
+
+
+def test_trigger_check_needs_frames_first(fast: None) -> None:
+    device = FakeDevice("a")
+    device.controls["focus"][1] = FLAG_MANUAL  # no frames
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
+        device.controls["focus"][1] = FLAG_AUTO  # let the waiting read finish
+    assert "check not done" in result["error"]
+    assert "attempts" not in result
+
+
+# ----- the whole probe and its files -------------------------------------------------------
+
+
+def _camera(number: int, msmf: int, dshow: int) -> CameraDevice:
+    return CameraDevice(
+        number=number,
+        name="USB Camera",
+        instance_id=f"USB\\VID_0C45&PID_6366&MI_00\\7&{number}&0&0000",
+        msmf_index=msmf,
+        dshow_index=dshow,
+    )
+
+
+NATIVE = [
+    _native("MJPG", 1280, 800, 120),
+    _native("YUY2", 1280, 800, 10),
+    _native("MJPG", 640, 400, 120),
+    _native("YUY2", 640, 400, 30),
+    _native("MJPG", 320, 240, 120),
+]
+
+
+def _config(tmp_path: Path, world: FakeWorld, devices: dict[str, FakeDevice]) -> runner.ProbeConfig:
+    cams = [_camera(0, msmf=1, dshow=0), _camera(1, msmf=0, dshow=1)]
+    return runner.ProbeConfig(
+        out_dir=tmp_path / "out",
+        devices=cams,
+        enumeration={"method": "test", "errors": []},
+        backends=["MSMF", "DSHOW"],
+        seconds=0.15,
+        opener=world.open,
+        controls_for=lambda d: FakeControls(devices[d.label]),
+        native_modes_for=lambda d: NATIVE,
+        log=lambda _text: None,
+    )
+
+
+def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
+    a, b = FakeDevice("a", speedup=10), FakeDevice("b", speedup=10)
+    world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
+    start = {"a": a.state(), "b": b.state()}
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b})
+    results = runner.run_probe(config)
+
+    assert results["status"] == "complete", results["errors"]
+    assert a.state() == start["a"] and b.state() == start["b"]
+    for cam in results["cameras"]:
+        assert cam["controls_after"]["focus"]["auto"] is True
+        for backend in ("MSMF", "DSHOW"):
+            b_res = cam["backends"][backend]
+            assert b_res["errors"] == []
+            assert b_res["mapping"]["verified"] is True
+            assert len(b_res["modes"]) == len(PRIORITY_MODES) + 1
+            assert b_res["modes"][0]["verdict"] == "ok"
+            assert b_res["control_test_mode"] == PRIORITY_MODES[0].label
+            assert b_res["exposure_gain"]["exposure_check"]["verdict"] == "works"
+            assert b_res["trigger"]["trigger_mode_confirmed"] is True
+            assert b_res["trigger"]["stream_resumed"] is True
+            assert len(b_res["formats"]) == 10
+    assert len(results["dual"]) == 6
+    for dual in results["dual"]:
+        assert set(dual["cameras"]) == {"camera0", "camera1"}
+        assert all(c["stats"]["fps"] for c in dual["cameras"].values())
+
+    out = tmp_path / "out"
+    saved = json.loads((out / RESULTS_FILE).read_text(encoding="utf-8"))
+    assert saved["format"] == "flopshot-camera-probe" and saved["status"] == "complete"
+    summary = (out / SUMMARY_FILE).read_text(encoding="utf-8")
+    assert "camera0" in summary and "Trigger mode: confirmed=True" in summary
+    assert "Two cameras at the same time" in summary
+    pngs = sorted(out.glob("*.png"))
+    assert len(pngs) == 2 * len(PRIORITY_MODES) == len(results["files"])
+    image = cv2.imread(str(pngs[0]), cv2.IMREAD_UNCHANGED)
+    assert image is not None and image.ndim == 2 and image.dtype == np.uint8
+
+
+def test_probe_restores_controls_after_a_failure(
+    fast: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = FakeDevice("a"), FakeDevice("b")
+    world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
+    start = {"a": a.state(), "b": b.state()}
+
+    def broken_test(cam: OpenCamera, *args: object, **kwargs: object) -> dict:
+        cam.cap.set(cv2.CAP_PROP_EXPOSURE, -12)
+        cam.cap.set(cv2.CAP_PROP_AUTOFOCUS, 0)  # left in trigger mode
+        raise RuntimeError("test failure")
+
+    monkeypatch.setattr(ctl, "exposure_gain_test", broken_test)
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b})
+    config.backends = ["DSHOW"]
+    results = runner.run_probe(config)
+    assert results["status"] == "complete"
+    for cam in results["cameras"]:
+        assert any("test failure" in e for e in cam["backends"]["DSHOW"]["errors"])
+    assert a.state() == start["a"] and b.state() == start["b"]
+    assert (tmp_path / "out" / SUMMARY_FILE).is_file()
+
+
+# ----- command line --------------------------------------------------------------------------
+
+
+def test_cli_selection_and_arguments() -> None:
+    from flopshot.cameras.probe import cli
+
+    usb = _camera(0, msmf=0, dshow=1)
+    virtual = CameraDevice(number=1, name="OBS Virtual Camera", dshow_index=0)
+    assert cli.select([usb, virtual], None) == [usb]
+    assert cli.select([virtual], None) == [virtual]
+    assert cli.select([usb, virtual], [1]) == [virtual]
+    with pytest.raises(SystemExit):
+        cli.select([usb], [4])
+    args = cli.parse_args(
+        ["--camera", "0", "--camera", "1", "--seconds", "2", "--backend", "DSHOW"]
+    )
+    assert args.camera == [0, 1] and args.seconds == 2.0 and args.backend == ["DSHOW"]
+    with pytest.raises(SystemExit):
+        cli.parse_args(["--seconds", "0"])
+
+
+def test_camera_packages_do_not_import_qt() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, flopshot.cameras.probe.cli, flopshot.cameras.probe.runner;"
+        "import flopshot.cameras.devices, flopshot.cameras.windows.mf;"
+        "print([m for m in sys.modules if m.startswith(('PySide6', 'pyqtgraph'))])"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

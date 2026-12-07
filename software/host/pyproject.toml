@@ -15,6 +15,7 @@ dependencies = [
 
 [project.scripts]
 flopshot = "flopshot.__main__:main"
+flopshot-camera-probe = "flopshot.cameras.probe:main"
 
 [dependency-groups]
 dev = [
