@@ -58,6 +58,8 @@ To stop the probe before the end, push Ctrl+C one time, then wait until the prob
 2. Make a ZIP file of the folder.
 3. Send the ZIP file. Also send the text of the terminal if the probe showed an error.
 
+If the probe stops before the end, send the folder too. The probe writes `results.json` after each camera. Thus the file contains the results of each finished camera.
+
 The folder contains these files:
 
 | File | Contents |

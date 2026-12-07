@@ -591,6 +591,36 @@ def test_probe_interrupted_sets_the_cameras_back_and_keeps_the_results(
     assert "Result: interrupted" in (out / SUMMARY_FILE).read_text(encoding="utf-8")
 
 
+def test_probe_writes_the_results_after_each_camera(
+    fast: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = FakeDevice("a"), FakeDevice("b")
+    world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
+    saved: list[dict] = []
+    real_run_camera = runner.Probe.run_camera
+
+    def run_camera(self: runner.Probe, device: CameraDevice) -> dict:
+        path = tmp_path / "out" / RESULTS_FILE
+        if path.exists():
+            saved.append(json.loads(path.read_text(encoding="utf-8")))
+        return real_run_camera(self, device)
+
+    def run_dual(self: runner.Probe, devices: list[CameraDevice]) -> list:
+        saved.append(json.loads((tmp_path / "out" / RESULTS_FILE).read_text(encoding="utf-8")))
+        return []
+
+    monkeypatch.setattr(runner.Probe, "run_camera", run_camera)
+    monkeypatch.setattr(runner.Probe, "run_dual", run_dual)
+    monkeypatch.setattr(runner, "plan_modes", lambda _native: [PRIORITY_MODES[0]])
+    monkeypatch.setattr(runner, "FORMAT_TEST_MODES", ())
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b})
+    config.backends = ["DSHOW"]
+    runner.run_probe(config)
+    assert [len(s["cameras"]) for s in saved] == [1, 2]
+    assert all(s["status"] == "running" for s in saved)
+    assert saved[0]["cameras"][0]["label"] == "camera0"
+
+
 def test_final_restore_goes_on_after_a_second_ctrl_c(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

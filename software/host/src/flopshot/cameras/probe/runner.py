@@ -444,6 +444,9 @@ def run_probe(config: ProbeConfig) -> dict[str, Any]:
         for device in config.devices:
             config.log(f"{device.label}: {device.name}")
             results["cameras"].append(probe.run_camera(device))
+            # Save after each camera: a crash in native code then keeps the data so far.
+            results["files"] = probe.samples
+            _save_json(config, results, probe.log)
         if len(config.devices) >= 2:
             config.log("Two cameras at the same time")
             results["dual"] = probe.run_dual(config.devices)
