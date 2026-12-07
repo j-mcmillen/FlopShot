@@ -19,6 +19,15 @@
 #include "settings.h"
 
 #define TASK_STACK   6144
+
+/* Review F1: a record that waits for the link lock must wait longer than one dump line can hold it (DUMP_STALL_MS
+ * plus one tick, plus the console text before the line). Else a slow computer makes the firmware drop 'fault',
+ * 'state' and shot lines during a dump. */
+#define HOLD_MARGIN_MS 100
+_Static_assert(LINK_LOCK_WAIT_MS >= DUMP_STALL_MS + HOLD_MARGIN_MS,
+               "records must wait longer for the link lock than one dump line can hold it");
+/* The reason texts below (and controller-link.md section 7.10) give these values in words. */
+_Static_assert(DUMP_STALL_MS == 500 && DUMP_LOCK_WAIT_MS == 2000, "change the reason texts with the values");
 #define DET_MAX      (DUMP_SECONDS_MAX * (1000000 / RADAR_BLOCK_US) + 1)
 #define SAMPLES_MAX  ((uint32_t)DUMP_SECONDS_MAX * RADAR_FS_HZ)
 
@@ -48,7 +57,12 @@ static int32_t s_i[LINK_RADAR_CHUNK];
 static float *s_det;                  /* PSRAM or internal RAM, DET_MAX values */
 static int64_t *s_det_t;
 
-/* Sends one line from s_buf. Returns NULL, or the reason to stop the dump. */
+/*
+ * Sends one line from s_buf. Returns NULL, or the reason to stop the dump.
+ * The line holds the link lock for at most DUMP_STALL_MS (500 ms) plus one tick. The other records wait up to
+ * LINK_LOCK_WAIT_MS (600 ms) for the lock, so a slow dump line does not make them drop (review F1). The dump
+ * waits up to DUMP_LOCK_WAIT_MS (2 s) for the lock.
+ */
 static const char *send(jsonw_t *w)
 {
     link_result_t r = link_send_bulk(w, DUMP_LOCK_WAIT_MS, DUMP_STALL_MS);

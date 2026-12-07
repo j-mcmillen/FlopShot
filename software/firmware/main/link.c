@@ -76,9 +76,12 @@ static bool write_locked(const char *buf, size_t len, uint32_t limit_ms)
     if (!s_driver || !usb_serial_jtag_is_connected()) {
         return false;   /* no computer: the port refuses the data */
     }
-    flockfile(stdout);
-    fflush(stdout);     /* console text of this task first */
+    /* The limit starts here, so it includes the wait for the stdout stream and the console text before the line.
+     * Thus s_lock is held for about limit_ms plus one tick (review F1: LINK_LOCK_WAIT_MS must be longer than the
+     * limit of a dump line). */
     int64_t end = esp_timer_get_time() + (int64_t)limit_ms * 1000;
+    flockfile(stdout);
+    fflush(stdout);     /* console text that is in the stdout buffer goes first */
     size_t done = 0;
     bool ok = true;
     while (done < len) {
@@ -134,8 +137,8 @@ static void line_end(jsonw_t *w)
         s_dropped++;   /* never send a cut line */
     } else {
         /* After a dropped line, do not wait for space: the computer probably does not read (as the VFS). */
-        bool ok = write_locked(w->buf, w->len, s_stalled ? 0 : LINK_WRITE_MS);
-        s_stalled = !ok;
+        bool ok = write_locked(w->buf, w->len, link_write_limit_ms(s_stalled, LINK_WRITE_MS));
+        s_stalled = link_stalled_after(s_stalled, false, ok);
         if (!ok) {
             s_dropped++;
         }
@@ -153,7 +156,7 @@ link_result_t link_send_bulk(const jsonw_t *w, uint32_t lock_wait_ms, uint32_t s
         return LINK_BUSY;
     }
     bool ok = write_locked(w->buf, w->len, stall_ms);
-    s_stalled = !ok;
+    s_stalled = link_stalled_after(s_stalled, true, ok);   /* a dump line never sets it (review F1) */
     if (!ok) {
         s_dropped++;
     }

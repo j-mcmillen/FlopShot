@@ -25,6 +25,7 @@ static const char *s_prompt = "> ";
 static uint32_t s_req;
 static int64_t s_line_us;
 static bool s_capture;
+static bool s_nl_pending;    /* a typed command runs before the line end is echoed (review F3) */
 static cmdreq_text_t s_text;
 static link_ack_fields_fn s_fields;
 static void (*s_after)(void);
@@ -36,6 +37,20 @@ static bool s_too_long;
 static bool s_echo;
 static bool s_prev_cr;
 
+/*
+ * Writes the echo of the line end of a typed command, if it is still due. Console task only.
+ * Review F3: the console echo can wait for the stdout stream (a dump line holds it for up to 500 ms). The
+ * typed command runs first, so 'stop' and 'disarm' disarm before this wait. The first console text of the
+ * command writes the line end before it.
+ */
+static void nl_flush(void)
+{
+    if (s_nl_pending) {
+        s_nl_pending = false;
+        fputs("\n", stdout);
+    }
+}
+
 int cmd_printf(const char *fmt, ...)
 {
     char buf[PRINTF_BUF];
@@ -45,6 +60,9 @@ int cmd_printf(const char *fmt, ...)
     va_end(ap);
     if (n < 0) {
         return n;
+    }
+    if (xTaskGetCurrentTaskHandle() == s_task) {
+        nl_flush();
     }
     if (n < (int)sizeof(buf)) {
         fputs(buf, stdout);
@@ -106,6 +124,9 @@ static void run(uint32_t req, const char *cmd)
     if (word[0] == '\0') {
         if (req != 0) cmd_printf("Refused: The request has no command.\n");
     } else {
+        if (strcmp(word, "help") == 0) {
+            nl_flush();   /* the help command of esp_console writes with printf(), not cmd_printf() */
+        }
         err = esp_console_run(cmd, &ret);
         if (err == ESP_ERR_NOT_FOUND) {
             cmd_printf("Refused: The command '%s' is not known. Type 'help'.\n", word);
@@ -135,12 +156,16 @@ static void line_done(void)
     s_line_us = esp_timer_get_time();
     s_line[s_len] = '\0';
     bool person = s_echo || s_len == 0;
-    if (person) {
-        fputs("\n", stdout);
-    }
     uint32_t req = 0;
     const char *cmd = NULL;
     cmdreq_kind_t kind = (s_len == 0) ? CMDREQ_PERSON : cmdreq_parse(s_line, &req, &cmd);
+    if (person) {
+        /* A typed command runs before the echo of the line end (review F3). Other lines get it now. */
+        s_nl_pending = true;
+        if (s_too_long || kind != CMDREQ_PERSON || s_len == 0) {
+            nl_flush();
+        }
+    }
     if (s_too_long) {
         if (kind == CMDREQ_OK) {
             link_ack(req, "", false, "Refused: The line is longer than 127 characters.", NULL);
@@ -158,6 +183,7 @@ static void line_done(void)
     s_too_long = false;
     s_echo = true;
     if (person) {
+        nl_flush();   /* a command with no console text */
         prompt();
     } else {
         fflush(stdout);

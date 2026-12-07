@@ -642,6 +642,32 @@ static void test_lines(void)
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
 }
 
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Link write policy (review F1)                                                                               */
+
+static void test_link_policy(void)
+{
+    /* A normal line waits for space only if the last line went out. */
+    CHECK(link_write_limit_ms(false, 200) == 200);
+    CHECK(link_write_limit_ms(true, 200) == 0);
+    /* Normal lines: set on a dropped line, clear on a sent line. */
+    CHECK(link_stalled_after(false, false, false) == true);
+    CHECK(link_stalled_after(true, false, false) == true);
+    CHECK(link_stalled_after(true, false, true) == false);
+    CHECK(link_stalled_after(false, false, true) == false);
+    /* Dump lines never set it: after a slow dump line (or dump_end) the next fault or state record still waits
+     * LINK_WRITE_MS for space. A dump line that went out clears it (the computer reads again). */
+    CHECK(link_stalled_after(false, true, false) == false);
+    CHECK(link_stalled_after(true, true, false) == true);
+    CHECK(link_stalled_after(true, true, true) == false);
+    CHECK(link_stalled_after(false, true, true) == false);
+    /* A stalled dump, then its stalled dump_end: the next normal record waits its full limit. */
+    bool st = false;
+    st = link_stalled_after(st, true, false);
+    st = link_stalled_after(st, true, false);
+    CHECK(link_write_limit_ms(st, 200) == 200);
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -654,6 +680,7 @@ int main(int argc, char **argv)
     test_chunks_det();
     test_ring();
     test_lines();
+    test_link_policy();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

@@ -182,7 +182,7 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 | WAIT_SHUTTER | `camera_sync strobe`: the firmware waits until the two shutters are open | `shutter_timeout_us` (20 ms). Then no flash. |
 | FLASH | The firmware waits `flash_delay_us` after the later shutter opened (or `camera_delay_us` after the camera trigger). Then it gives the flashes. | The sequence is 500 ms or less |
 | COLLECT | The firmware waits for the microphone (after a radar start), the close edges and the radar data | `mic_wait_ms` (50 ms); close edges: `shutter_timeout_us` from the camera trigger, or the last flash, plus 5 ms; radar data: `radar_post_ms` plus 300 ms |
-| SEND | The firmware sends the records to the computer | Each line waits a maximum of 200 ms for the link |
+| SEND | The firmware sends the records to the computer | Each line waits a maximum of 600 ms for the link and then a maximum of 200 ms to write |
 | LOCKOUT | The firmware ignores and counts all triggers | `lockout_ms` (500 ms). Then READY. |
 
 - The first trigger is the radar detection. The second trigger is the microphone (GPIO18 low). It starts the shot if the radar did not find the club. The command `trig` is a manual trigger.
@@ -246,6 +246,7 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 - The dump task makes each line in its own buffer. It holds the link lock only to write the line. After each line it waits while other records wait for the lock.
 - The firmware refuses a second `dump` until `dump_end`.
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
+- The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
 - The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3846 characters (host test).
 - A window that starts before the start-up of the controller starts at the first sample.
 
@@ -269,7 +270,8 @@ Do this test only on a controller board without the timing and strobe board. Do 
 
 - Nobody has run this version on hardware.
 - The speed of the link for long transfers is not known. 10 s of radar data is approximately 4.0 MB of text. The ring buffer keeps 16 s, so the dump must send it in less than approximately 16 s (250 kB/s). Measure it with `dump 10`: `send_ms` in `dump_end`.
-- The time of `stop` and `disarm` during a dump is not measured. If the computer stops to read the port, a dump line can hold the console output for 500 ms. The disarm itself does not wait for the link.
+- The time of `stop` and `disarm` during a dump is not measured. A request (`@N stop`, `@N disarm`) disarms before the firmware writes to the port, so the disarm does not wait for the link. A person who types `stop` or `disarm` can wait for the console output, because the firmware echoes each character. If the computer stops to read the port, this wait is approximately 1 s (one stalled dump line and the `dump_end` line). The firmware runs a typed command before it writes the line end.
+- A command that arrives while the console task sends an `ack` record waits for that record: a maximum of 600 ms for the link and 200 ms to write.
 - An extension waits for a running flash sequence (500 ms maximum). Then its `ack` record can come later than 100 ms.
 - The 20 ms hold-off of the microphone is a first value. An impact sound less than 20 ms after another microphone event does not give an event and does not start a shot.
 - The microphone records no events in the first 5 s after start-up.

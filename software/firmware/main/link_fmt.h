@@ -32,6 +32,27 @@ static inline uint32_t link_chunks(uint32_t n, uint32_t per)
     return per == 0 ? 0 : (n + per - 1u) / per;
 }
 
+/*
+ * Write policy of link.c (pure, so that the host test can check it).
+ * link_write_limit_ms(): after a normal line that did not go out, the next normal line does not wait for space
+ * (the computer probably does not read the port), until a line goes out.
+ * link_stalled_after(): the 'stalled' state after a line. A normal line sets it if it did not go out and clears
+ * it if it did. A dump line (bulk = true) only clears it: a slow dump line must not make the next record (often
+ * the 'fault' or the 'state' idle record) skip its wait (review F1).
+ */
+static inline uint32_t link_write_limit_ms(bool stalled, uint32_t limit_ms)
+{
+    return stalled ? 0u : limit_ms;
+}
+
+static inline bool link_stalled_after(bool stalled, bool bulk, bool ok)
+{
+    if (ok) {
+        return false;
+    }
+    return bulk ? stalled : true;
+}
+
 /* Sources of an ignored trigger (controller-link.md section 7.5). */
 typedef enum { LINK_SRC_RADAR = 1, LINK_SRC_MIC = 2 } link_src_t;
 const char *link_src_name(uint32_t src);

@@ -498,11 +498,15 @@ static void task(void *arg)
             uint32_t seconds = s_ready_seconds;
             xSemaphoreGive(s_mx);
             if (ready) {
-                enter_ready();
+                /* Review F1: the record first, then the detectors listen. The record can wait for the link (up to
+                 * LINK_LOCK_WAIT_MS + LINK_WRITE_MS during a slow dump). While the task waits here, it cannot serve
+                 * a trigger; with the detectors off, no trigger can come and start a shot late. A 'stop' or the end
+                 * of the arm time during the wait is found in READY (BIT_STOP, strobe_is_armed). */
                 xSemaphoreTake(s_rec_mx, portMAX_DELAY);
                 printf("\nSequencer READY (%s arm, %u s).\n", strobe_mode_name(mode), (unsigned)seconds);
                 link_state_ready(strobe_mode_name(mode), seconds);
                 xSemaphoreGive(s_rec_mx);
+                enter_ready();
             }
             continue;
         }

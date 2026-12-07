@@ -330,13 +330,16 @@ The firmware sends the data of the last `seconds` before the command:
 
 The firmware does the dump in a separate task, not in the console task. Thus:
 
-- The commands continue to operate during the dump. `stop` and `disarm` operate in their usual time. Issue #27 measures this during a dump.
+- The commands continue to operate during the dump.
+- A request `@N stop` or `@N disarm` disarms the strobe before the firmware writes to the port. Thus the disarm does not wait for the link. The `ack` record can wait for the link.
+- A `stop` or `disarm` that a person types can wait for the console output: the firmware echoes each character. If the computer does not read the port, this wait is approximately 1 s (one stalled dump line and the `dump_end` line). Issue #27 measures the time of `stop` during a dump.
 - The radar data continue into the ring buffer.
 - The sequencer continues. A shot can occur during the dump. The lines of the shot and the lines of the dump can come in any order. The app uses the fields `id` and `dump` to separate them.
 
 Other rules:
 
 - If the strobe monitor finds a fault, the firmware stops the dump. It sends `dump_end` with `complete` `false`.
+- One line of the dump holds the port for a maximum of 500 ms. If the line needs more time, the firmware stops the dump. The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the port. Thus a slow line of the dump does not cause the firmware to drop them.
 - The ring buffer keeps 16 s, and the dump sends a maximum of 10 s, the oldest data first. Thus the new data overwrites data that the firmware did not send only if the transfer takes more than 16 s. The link must send 10 s of radar data in 16 s: approximately 250 kB/s. Issue #27 measures the speed of the link.
 - If the new data overwrites data that the firmware did not send, the firmware stops the dump. It sends `dump_end` with `complete` `false`.
 - The firmware does one dump at a time. It refuses a second `dump` command until the first dump is complete.
@@ -459,7 +462,7 @@ The `fault` record can be lost if the computer does not read the port (section 2
 - The speed of the link for long transfers. Measure it with `dump 10` on the owner's computer (`send_ms` in `dump_end`). If the link cannot send 10 s of radar data in 16 s, the dump becomes shorter. The capture does not stop during a dump.
 - The time of `stop` and `disarm` during a dump. Measure it on the board.
 - The time that the firmware ignores GPIO18 after a microphone event. The value 20 ms is a first value.
-- The time limit of one line of a dump (500 ms) is a first value.
+- The time limit of one line of a dump (500 ms) is a first value. The wait of the other records for the port (600 ms) must stay longer than this limit. If you change one value, change the other value.
 - The settings for more than one frame (section 7.7) are issue #42.
 - The firmware README and section 4 of [the hardware interface document](hardware-interface.md) have the rules of section 7.4 (firmware 0.4.0).
 
@@ -504,6 +507,8 @@ Dump (section 7.6):
 - `radar_chunks` and `det_chunks` in `dump_end` are the records that the firmware wrote completely to the port.
 - The reasons in `dump_end` are: "The strobe monitor found a fault.", "New radar data overwrote data that the firmware did not send.", "The link stalled: one line took more than 500 ms, or no computer read the port." and "The link was busy for more than 2 s.".
 - If no computer is connected to the USB port, the dump stops at the first line.
+- `dump_end` can come without a `dump` record. This occurs if new radar data overwrote the data of the window before the firmware started to send it, or if the firmware cannot send the `dump` record (the link stalled, or the link was busy for more than 2 s). Then `radar_chunks` and `det_chunks` are 0. Also `dump_end` can be lost if the computer does not read the port.
+- Times of the port: one line of a dump holds the port for a maximum of 500 ms. A different record waits a maximum of 600 ms for the port and then a maximum of 200 ms to write its line. If a record did not go out, the next records do not wait for space until a line goes out. A line of a dump that stalls does not change these times for the next record.
 
 Shot records (section 7.7):
 

@@ -15,10 +15,21 @@
  * counted. Thus a caller (for example the strobe monitor task) never waits for long.
  * Write time: at most LINK_WRITE_MS for one line. If the computer does not read the port, the line is dropped;
  * after one dropped line the next lines do not wait for space (as the VFS of ESP-IDF), until a line goes out.
+ * The write time counts from the start of write_locked(), so it includes the wait for the stdout stream lock.
  *
  * The missed-shot dump (dump.c) builds its lines in its own buffer, without the lock, and sends them with
- * link_send_bulk(), which has a longer write limit and reports a stall. After each line it calls
+ * link_send_bulk(), which has a longer write limit (DUMP_STALL_MS) and reports a stall. After each line it calls
  * link_bulk_pause(), so that the other records do not wait behind a long transfer.
+ *
+ * 0.4.0 review F1: LINK_LOCK_WAIT_MS (600 ms) is longer than the longest time that one dump line can hold the
+ * lock (DUMP_STALL_MS, 500 ms, plus one tick), so a record that waits behind a slow dump line is not dropped.
+ * dump.c has the static assert. A dump line never sets the 'stalled' state of the normal records
+ * (link_stalled_after() in link_fmt.h). Callers that wait on this lock: the console task (ack, hello,
+ * the state record of an extension), the sequencer in SEND (the shot records) and before READY (the state
+ * record, sent before the detectors listen), the sequencer after its disarm (state idle) and the strobe monitor
+ * after its disarm (fault). No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
+ * disarm before they write any output. (A command that arrives while the console task sends an ack waits for that
+ * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS.)
  */
 #pragma once
 #include <stdint.h>
@@ -29,7 +40,7 @@
 #include "link_fmt.h"
 #include "shot_record.h"
 
-#define LINK_LOCK_WAIT_MS   200
+#define LINK_LOCK_WAIT_MS   600    /* > DUMP_STALL_MS + margin (review F1); static assert in dump.c */
 #define LINK_WRITE_MS       200
 /* USB Serial/JTAG driver buffers (installed by link_init). */
 #define LINK_TX_BUFFER      8192
