@@ -12,6 +12,8 @@
  * - arm_pin_set() is the only function that changes ARM (GPIO9).
  * - go_safe_locked() is the end of every disarm and every error path: flash command low, then ARM low (R9).
  * - The monitor task checks the arm time limit (R5) and the bank voltage (R8) every 50 ms.
+ * - 0.4.0: strobe_extend() sets a new end of the arm time (R5, controller-link.md section 7.4). It changes
+ *   s_deadline_us and s_last_user_us only, under the mutex, and never a pin.
  * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
  *
  * R10: how GPIO8 stays low outside a commanded pulse
@@ -86,6 +88,7 @@ static StaticSemaphore_t s_lock_buf;
 static state_t s_state = ST_FAULT;          /* FAULT until strobe_init() succeeds */
 static strobe_mode_t s_mode = STROBE_MODE_NONE;
 static int64_t s_deadline_us;               /* R5: end of the arm time */
+static int64_t s_last_user_us;              /* R5, 0.4.0: last user extension, or the start of the arm */
 static int s_recorded_mv = -1;              /* bank voltage at the start of the arm */
 static int s_low_limit_mv = -1;             /* R8: -1 = no low-voltage check */
 static int64_t s_low_since_us;              /* R8: 0 = the bank is not below the limit */
@@ -97,6 +100,8 @@ static const char *s_last_fault = "none";
 static bool s_seq_valid;                    /* 0.3.0: times of the last transmission (strobe_last_sequence) */
 static int64_t s_seq_start_us;
 static int64_t s_seq_end_us;
+static char s_fault_msg[320];               /* 0.4.0: the last message that the monitor reported as a fault */
+static volatile uint32_t s_fault_count;     /* 0.4.0: written with s_lock held; read without it */
 
 /* Pulse output. s_rmt_on_pin is also written by the shutdown handler (without the lock). */
 static rmt_channel_handle_t s_tx;
@@ -412,12 +417,18 @@ static bool monitor_step_locked(char *msg, size_t len, bool *fault)
 
 static void monitor_task(void *arg)
 {
-    static char msg[320];
+    static char msg[sizeof(s_fault_msg)];
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(MONITOR_PERIOD_MS));
         xSemaphoreTake(s_lock, portMAX_DELAY);
         bool fault = false;
         bool report = monitor_step_locked(msg, sizeof(msg), &fault);
+        if (report && fault) {
+            /* 0.4.0: the sequencer and the dump read these (strobe_fault_count, strobe_fault_text). */
+            memcpy(s_fault_msg, msg, sizeof(s_fault_msg));
+            s_fault_msg[sizeof(s_fault_msg) - 1] = '\0';
+            s_fault_count = s_fault_count + 1;
+        }
         xSemaphoreGive(s_lock);
         if (report) {
             printf("\n%s\n", msg);   /* printed after the lock is released: a slow console cannot block a disarm */
@@ -576,7 +587,9 @@ const char *strobe_arm(strobe_mode_t mode, uint32_t seconds, strobe_arm_info_t *
         } else {
             s_state = ST_ARMED;
             s_mode = mode;
-            s_deadline_us = esp_timer_get_time() + (int64_t)seconds * 1000000;   /* R5 */
+            int64_t now = esp_timer_get_time();
+            s_deadline_us = now + (int64_t)seconds * 1000000;   /* R5 */
+            s_last_user_us = now;   /* 0.4.0, section 7.4: the start of the session counts as a user extension */
             s_recorded_mv = bank_mv;                                           /* R7: recorded voltage */
             s_low_limit_mv = strobe_low_limit_mv(mode, bank_mv);              /* R8 */
             s_low_since_us = 0;
@@ -776,6 +789,46 @@ const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_u
     return why;
 }
 
+const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    int64_t now = esp_timer_get_time();
+    bool armed = (s_state == ST_ARMED) && now < s_deadline_us;
+    const char *why = strobe_check_extend(armed, s_mode, user, seconds, now, s_last_user_us, auto_limit_s);
+    if (why == NULL) {
+        /* R5: only the end of the arm time changes, to at most 600 s from now. No pin, no other state. If the
+         * arm time already ended, 'armed' is false and the monitor disarms within MONITOR_PERIOD_MS. */
+        s_deadline_us = now + (int64_t)seconds * 1000000;
+        if (user) {
+            s_last_user_us = now;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return why;
+}
+
+uint32_t strobe_fault_count(void)
+{
+    return s_fault_count;
+}
+
+void strobe_fault_text(char *buf, size_t len)
+{
+    if (len == 0) {
+        return;
+    }
+    buf[0] = '\0';
+    if (s_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    snprintf(buf, len, "%s", s_fault_msg);
+    xSemaphoreGive(s_lock);
+}
+
 bool strobe_is_armed(void)
 {
     if (s_lock == NULL) {
@@ -821,8 +874,10 @@ void strobe_get_status(strobe_status_t *st)
     }
     st->mode = s_mode;
     if (s_state == ST_ARMED) {
-        int64_t left = s_deadline_us - esp_timer_get_time();
+        int64_t now = esp_timer_get_time();
+        int64_t left = s_deadline_us - now;
         st->seconds_left = left > 0 ? (uint32_t)((left + 999999) / 1000000) : 0;
+        st->since_user_s = now > s_last_user_us ? (uint32_t)((now - s_last_user_us) / 1000000) : 0;
     }
     int bank_mv = -1;
     if (measure_bank_locked(MONITOR_SAMPLES, &bank_mv) != NULL) {

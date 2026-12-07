@@ -1,9 +1,10 @@
 /*
- * FlopShot controller firmware 0.3.0: the capture pipeline.
+ * FlopShot controller firmware 0.4.0: the capture pipeline with controller link protocol version 2.
  *
- * This build puts the board pins in their safe condition, reports the controller board, gives a console,
- * operates the strobe (strobe.c), and runs the shot sequence (shot.c): radar and microphone triggers, the
- * camera triggers and shutter signals, the flashes, and the records to the computer (link.c).
+ * This build puts the board pins in their safe condition, reports the controller board, gives a console
+ * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
+ * sequence (shot.c): radar and microphone triggers, the camera triggers and shutter signals, the flashes, and
+ * the records to the computer (link.c). It keeps 16 s of radar history and sends it on request (dump.c).
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
@@ -23,6 +24,7 @@
 #include "esp_heap_caps.h"
 #include "esp_console.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "board.h"
 #include "strobe.h"
 #include "blank.h"
@@ -32,9 +34,12 @@
 #include "mic.h"
 #include "radar.h"
 #include "shot.h"
+#include "dump.h"
+#include "cmdline.h"
+#include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.4.0"
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {
@@ -63,32 +68,34 @@ static void print_report(void)
     uint8_t mac[6] = { 0 };
     esp_read_mac(mac, ESP_MAC_WIFI_STA);
 
-    printf("\n%s %s\n", FW_NAME, FW_VERSION);
-    printf("ESP-IDF        %s\n", esp_get_idf_version());
-    printf("Chip           %s, revision %d.%d, %d cores\n",
+    cmd_printf("\n%s %s\n", FW_NAME, FW_VERSION);
+    cmd_printf("ESP-IDF        %s\n", esp_get_idf_version());
+    cmd_printf("Chip           %s, revision %d.%d, %d cores\n",
            chip.model == CHIP_ESP32S3 ? "ESP32-S3" : "NOT an ESP32-S3", chip.revision / 100, chip.revision % 100, chip.cores);
     if (flash_err == ESP_OK) {
-        printf("Flash          %" PRIu32 " MB %s\n", flash_bytes / (1024 * 1024),
+        cmd_printf("Flash          %" PRIu32 " MB %s\n", flash_bytes / (1024 * 1024),
                flash_bytes == 16u * 1024 * 1024 ? "(as the design assumes: N16)" : "(the design assumes 16 MB)");
     } else {
-        printf("Flash          size not read (error 0x%x)\n", flash_err);
+        cmd_printf("Flash          size not read (error 0x%x)\n", flash_err);
     }
     if (psram_bytes) {
-        printf("PSRAM          %u MB, octal %s\n", (unsigned)(psram_bytes / (1024 * 1024)),
+        cmd_printf("PSRAM          %u MB, octal %s\n", (unsigned)(psram_bytes / (1024 * 1024)),
                psram_bytes == 8u * 1024 * 1024 ? "(as the design assumes: R8)" : "(the design assumes 8 MB)");
     } else {
-        printf("PSRAM          no octal PSRAM found (the design assumes the N16R8 module)\n");
+        cmd_printf("PSRAM          no octal PSRAM found (the design assumes the N16R8 module)\n");
     }
-    printf("MAC address    %02x:%02x:%02x:%02x:%02x:%02x\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
-    printf("Reset reason   %s\n", reset_reason_text(esp_reset_reason()));
-    printf("Free memory    %u kB internal, %u kB PSRAM\n",
+    cmd_printf("MAC address    %02x:%02x:%02x:%02x:%02x:%02x\n", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+    cmd_printf("Reset reason   %s\n", reset_reason_text(esp_reset_reason()));
+    cmd_printf("Free memory    %u kB internal, %u kB PSRAM\n",
            (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024), (unsigned)(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
-    printf("Up time        %lld s\n", (long long)(esp_timer_get_time() / 1000000));
-    printf("Console        USB Serial/JTAG (the USB port of the ESP32-S3)\n");
+    cmd_printf("Up time        %lld s\n", (long long)(esp_timer_get_time() / 1000000));
+    cmd_printf("Console        USB Serial/JTAG (the USB port of the ESP32-S3)\n");
+    cmd_printf("Link           protocol %d, boot %u, radar ring %u s, %u kB PSRAM for the radar\n", LINK_PROTO,
+               (unsigned)link_boot(), (unsigned)RADAR_RING_S, (unsigned)(radar_psram_bytes() / 1024));
     strobe_status_t st;
     strobe_get_status(&st);
-    printf("Strobe         %s. Type 'status' for the details.\n", st.state);
-    printf("Sequencer      %s. Type 'shot' for the details.\n", shot_is_idle() ? "IDLE" : "active");
+    cmd_printf("Strobe         %s. Type 'status' for the details.\n", st.state);
+    cmd_printf("Sequencer      %s. Type 'shot' for the details.\n", shot_is_idle() ? "IDLE" : "active");
 }
 
 static int refused(const char *why);
@@ -132,15 +139,15 @@ static bool parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *ou
 static void print_volts(const char *label, int mv)
 {
     if (mv < 0) {
-        printf("%s not available\n", label);
+        cmd_printf("%s not available\n", label);
     } else {
-        printf("%s %d.%02d V\n", label, mv / 1000, (mv % 1000) / 10);
+        cmd_printf("%s %d.%02d V\n", label, mv / 1000, (mv % 1000) / 10);
     }
 }
 
 static int refused(const char *why)
 {
-    printf("Refused: %s\n", why);
+    cmd_printf("Refused: %s\n", why);
     return 1;
 }
 
@@ -150,12 +157,12 @@ static int cmd_bank(int argc, char **argv)
     int mv = 0;
     esp_err_t err = board_vbank_pin_mv_mean(64, &mv);
     if (err != ESP_OK) {
-        printf("The measurement failed (error 0x%x).\n", err);
+        cmd_printf("The measurement failed (error 0x%x).\n", err);
         return 1;
     }
     int bank_mv = strobe_bank_mv_from_pin_mv(mv);
-    printf("GPIO10: %d mV. Bank voltage: %d.%02d V.\n", mv, bank_mv / 1000, (bank_mv % 1000) / 10);
-    printf("Without the timing and strobe board, this pin has no connection and the value has no meaning.\n");
+    cmd_printf("GPIO10: %d mV. Bank voltage: %d.%02d V.\n", mv, bank_mv / 1000, (bank_mv % 1000) / 10);
+    cmd_printf("Without the timing and strobe board, this pin has no connection and the value has no meaning.\n");
     return 0;
 }
 
@@ -176,18 +183,18 @@ static int cmd_arm(int argc, char **argv)
     strobe_arm_info_t info;
     const char *why = strobe_arm(mode, seconds, &info);
     if (why != NULL) return refused(why);
-    printf("ARMED (%s arm) for %u s. Type 'disarm' to stop.\n", strobe_mode_name(mode), (unsigned)seconds);
+    cmd_printf("ARMED (%s arm) for %u s. Type 'disarm' to stop.\n", strobe_mode_name(mode), (unsigned)seconds);
     print_volts("Bank voltage at arm:", info.bank_mv);
     if (mode == STROBE_MODE_BENCH) {
-        printf("BENCH ARM: THE LOWER LIMIT OF 13.0 V IS NOT APPLICABLE. The bank voltage window is not enforced.\n");
-        printf("The upper limit of 15.8 V is applicable.\n");
+        cmd_printf("BENCH ARM: THE LOWER LIMIT OF 13.0 V IS NOT APPLICABLE. The bank voltage window is not enforced.\n");
+        cmd_printf("The upper limit of 15.8 V is applicable.\n");
         if (info.low_limit_mv < 0) {
-            printf("The bank is empty (below 2.0 V at arm). There is NO low-voltage check in this arm.\n");
+            cmd_printf("The bank is empty (below 2.0 V at arm). There is NO low-voltage check in this arm.\n");
         } else {
             print_volts("Low-voltage fault limit (recorded voltage minus 1.0 V or 15 %, the larger):", info.low_limit_mv);
         }
     } else {
-        printf("Low-voltage fault limit: 12.00 V for more than 1 s.\n");
+        cmd_printf("Low-voltage fault limit: 12.00 V for more than 1 s.\n");
     }
     return 0;
 }
@@ -195,8 +202,8 @@ static int cmd_arm(int argc, char **argv)
 static int cmd_disarm(int argc, char **argv)
 {
     strobe_disarm();   /* R5: disarm always succeeds, also with wrong arguments */
-    printf("Disarmed. The flash command and ARM are low.\n");
-    if (argc != 1) printf("The command 'disarm' has no arguments. The arguments were ignored.\n");
+    cmd_printf("Disarmed. The flash command and ARM are low.\n");
+    if (argc != 1) cmd_printf("The command 'disarm' has no arguments. The arguments were ignored.\n");
     return 0;
 }
 
@@ -219,8 +226,8 @@ static int cmd_flash(int argc, char **argv)
     const char *why = strobe_flash(count, width, period, &rec);
     blank_end_after_strobe();
     if (why != NULL) return refused(why);
-    printf("Sent %u flash(es) of %u us, period %u us.\n", (unsigned)count, (unsigned)width, (unsigned)period);
-    printf("First flash at esp_timer %lld us (estimate).\n", (long long)rec.first_start_us);
+    cmd_printf("Sent %u flash(es) of %u us, period %u us.\n", (unsigned)count, (unsigned)width, (unsigned)period);
+    cmd_printf("First flash at esp_timer %lld us (estimate).\n", (long long)rec.first_start_us);
     return 0;
 }
 
@@ -232,8 +239,8 @@ static int cmd_hold(int argc, char **argv)
     const char *why = strobe_hold_test();
     blank_end_after_strobe();
     if (why != NULL) return refused(why);
-    printf("The flash command was high for 1 ms, one time.\n");
-    printf("Examine the logic analyser. The hardware must end the flash after approximately 47 us.\n");
+    cmd_printf("The flash command was high for 1 ms, one time.\n");
+    cmd_printf("Examine the logic analyser. The hardware must end the flash after approximately 47 us.\n");
     return 0;
 }
 
@@ -251,13 +258,13 @@ static int cmd_flashtest(int argc, char **argv)
     blank_end_after_strobe();
     if (why != NULL) return refused(why);
     int diff = res.before_mv - res.after_mv;
-    printf("One flash of %u us.\n", (unsigned)width);
+    cmd_printf("One flash of %u us.\n", (unsigned)width);
     print_volts("Bank voltage before the flash:", res.before_mv);
-    printf("Bank voltage after the flash:  %d.%02d V (measured from %ld us to %ld us after the flash)\n",
+    cmd_printf("Bank voltage after the flash:  %d.%02d V (measured from %ld us to %ld us after the flash)\n",
            res.after_mv / 1000, (res.after_mv % 1000) / 10, (long)res.after_start_us,
            (long)(res.after_start_us + res.after_window_us));
-    printf("Decrease: %d mV. A flash of 15 A for 47 us gives approximately 320 mV (calculated);\n", diff);
-    printf("for %u us expect approximately %u mV.\n", (unsigned)width, (unsigned)(320 * width / 47));
+    cmd_printf("Decrease: %d mV. A flash of 15 A for 47 us gives approximately 320 mV (calculated);\n", diff);
+    cmd_printf("for %u us expect approximately %u mV.\n", (unsigned)width, (unsigned)(320 * width / 47));
     return 0;
 }
 
@@ -278,26 +285,45 @@ static int cmd_selftest(int argc, char **argv)
     static strobe_selftest_t res;
     const char *why = strobe_selftest(count, width, period, &res);
     if (why != NULL) return refused(why);
-    printf("Loop-back test: GPIO8 to GPIO12. ARM was low.\n");
-    printf("Edges on GPIO12: %u rising, %u falling (expected %u each).\n",
+    cmd_printf("Loop-back test: GPIO8 to GPIO12. ARM was low.\n");
+    cmd_printf("Edges on GPIO12: %u rising, %u falling (expected %u each).\n",
            (unsigned)res.rises, (unsigned)res.falls, (unsigned)count);
     if (res.rises == 0 && res.falls == 0) {
-        printf("FAIL: No edges arrived. The jumper from GPIO8 to GPIO12 is probably missing.\n");
+        cmd_printf("FAIL: No edges arrived. The jumper from GPIO8 to GPIO12 is probably missing.\n");
         return 1;
     }
     uint32_t pairs = count;
     if (res.rises < pairs) pairs = res.rises;
     if (res.falls < pairs) pairs = res.falls;
-    printf("pulse  width cmd   width meas     gap cmd     gap meas\n");
+    cmd_printf("pulse  width cmd   width meas     gap cmd     gap meas\n");
     for (uint32_t i = 0; i < pairs; i++) {
-        printf("%5u  %6u us  %8.2f us", (unsigned)(i + 1), (unsigned)width, res.width_ns[i] / 1000.0);
+        cmd_printf("%5u  %6u us  %8.2f us", (unsigned)(i + 1), (unsigned)width, res.width_ns[i] / 1000.0);
         if (i + 1 < pairs) {
-            printf("  %7u us  %8.2f us", (unsigned)(period - width), res.gap_ns[i] / 1000.0);
+            cmd_printf("  %7u us  %8.2f us", (unsigned)(period - width), res.gap_ns[i] / 1000.0);
         }
-        printf("\n");
+        cmd_printf("\n");
     }
-    printf("%s (tolerance +/- 1 us, and the number of edges must agree).\n", res.pass ? "PASS" : "FAIL");
+    cmd_printf("%s (tolerance +/- 1 us, and the number of edges must agree).\n", res.pass ? "PASS" : "FAIL");
     return res.pass ? 0 : 1;
+}
+
+/* 0.4.0, section 7.2: the time when the firmware makes the ack record. */
+static void clock_fields(jsonw_t *w)
+{
+    jsonw_key(w, "now_us");
+    jsonw_i64(w, esp_timer_get_time());
+}
+
+static int cmd_clock(int argc, char **argv)
+{
+    if (argc != 1) return refused("The command 'clock' has no arguments.");
+    if (cmd_request() != 0) {
+        cmd_ack_fields(clock_fields);
+        cmd_ack_text_off();
+        return 0;
+    }
+    cmd_printf("esp_timer %lld us\n", (long long)esp_timer_get_time());
+    return 0;
 }
 
 static int cmd_status(int argc, char **argv)
@@ -305,18 +331,21 @@ static int cmd_status(int argc, char **argv)
     if (argc != 1) return refused("The command 'status' has no arguments.");
     strobe_status_t st;
     strobe_get_status(&st);
-    printf("State          %s\n", st.state);
-    printf("Mode           %s\n", strobe_mode_name(st.mode));
-    printf("Seconds left   %u\n", (unsigned)st.seconds_left);
+    cmd_printf("State          %s\n", st.state);
+    cmd_printf("Mode           %s\n", strobe_mode_name(st.mode));
+    cmd_printf("Seconds left   %u\n", (unsigned)st.seconds_left);
+    if (strcmp(st.state, "armed") == 0) {
+        cmd_printf("Last user key  %u s ago (ready auto needs less than auto_limit_s)\n", (unsigned)st.since_user_s);
+    }
     print_volts("Bank voltage  ", st.bank_mv);
     if (st.recorded_mv >= 0) print_volts("Recorded       ", st.recorded_mv);
     if (strcmp(st.state, "armed") == 0) {
         if (st.low_limit_mv >= 0) print_volts("Low limit     ", st.low_limit_mv);
-        else printf("Low limit      none (bench arm, empty bank)\n");
+        else cmd_printf("Low limit      none (bench arm, empty bank)\n");
     }
-    printf("Flashes sent   %u\n", (unsigned)st.flashes);
-    printf("Last fault     %s\n", st.last_fault);
-    if (st.fault_latched) printf("A fault is latched. Restart the controller before you arm again.\n");
+    cmd_printf("Flashes sent   %u\n", (unsigned)st.flashes);
+    cmd_printf("Last fault     %s\n", st.last_fault);
+    if (st.fault_latched) cmd_printf("A fault is latched. Restart the controller before you arm again.\n");
     return 0;
 }
 
@@ -342,12 +371,15 @@ static void register_commands(void)
           .func = &cmd_selftest },
         { .command = "status", .help = "State, mode, seconds left, bank voltage, flashes sent, last fault",
           .func = &cmd_status },
+        { .command = "clock", .help = "Show the esp_timer time (with a request number: the field now_us)",
+          .func = &cmd_clock },
     };
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         ESP_ERROR_CHECK(esp_console_cmd_register(&commands[i]));
     }
     settings_register_commands();
     shot_register_commands();
+    dump_register_command();
     ESP_ERROR_CHECK(esp_console_register_help_command());
 }
 
@@ -357,12 +389,16 @@ void app_main(void)
     board_pins_safe();
     esp_err_t adc_err = board_adc_init();
     esp_err_t link_err = link_init();      /* before strobe_init(): the monitor task can report faults */
+    /* Section 7.8: a random number for each start-up. Wi-Fi and Bluetooth are off; the entropy comes from the
+     * internal 8 MHz oscillator that the bootloader starts for the hardware RNG (ESP-IDF esp_random()). */
+    link_set_boot(esp_random());
     esp_err_t strobe_err = strobe_init();
     settings_init();
     esp_err_t cam_err = camera_init();
     esp_err_t mic_err = mic_init();
     esp_err_t radar_err = radar_init();
     esp_err_t shot_err = shot_init();
+    esp_err_t dump_err = dump_init();
 
     print_report();
     if (adc_err != ESP_OK) {
@@ -376,15 +412,16 @@ void app_main(void)
     if (mic_err != ESP_OK) printf("The microphone trigger did not start (error 0x%x).\n", mic_err);
     if (radar_err != ESP_OK) printf("The radar did not start (error 0x%x). Shots have no radar data.\n", radar_err);
     if (shot_err != ESP_OK) printf("The shot sequencer did not start (error 0x%x).\n", shot_err);
+    if (dump_err != ESP_OK) printf("The dump task did not start (error 0x%x).\n", dump_err);
     link_hello(FW_VERSION);
 
-    esp_console_repl_t *repl = NULL;
-    esp_console_repl_config_t repl_config = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-    repl_config.prompt = "flopshot> ";
-    repl_config.max_cmdline_length = 128;
-    esp_console_dev_usb_serial_jtag_config_t hw_config = ESP_CONSOLE_DEV_USB_SERIAL_JTAG_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_console_new_repl_usb_serial_jtag(&hw_config, &repl_config, &repl));
+    /* 0.4.0: own line reader (cmdline.c) in place of the esp_console REPL; the commands stay in esp_console. */
+    esp_console_config_t console_config = ESP_CONSOLE_CONFIG_DEFAULT();
+    console_config.max_cmdline_length = CMDREQ_LINE_MAX + 1;
+    ESP_ERROR_CHECK(esp_console_init(&console_config));
     register_commands();
     printf("\nType 'help' for the commands.\n");
-    ESP_ERROR_CHECK(esp_console_start_repl(repl));
+    if (link_err == ESP_OK) {
+        ESP_ERROR_CHECK(cmdline_start("flopshot> "));
+    }
 }

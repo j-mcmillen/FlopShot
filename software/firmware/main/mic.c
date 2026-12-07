@@ -1,5 +1,5 @@
 /*
- * FlopShot microphone trigger. See mic.h.
+ * FlopShot microphone trigger and microphone events. See mic.h.
  */
 #include "mic.h"
 #include "esp_attr.h"
@@ -9,37 +9,57 @@
 #include "soc/gpio_struct.h"
 #include "board.h"
 #include "blank.h"
+#include "evring.h"
+
+_Static_assert(PIN_MIC_TRIG_N < 32, "the status clear below uses the first GPIO status register");
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static bool s_enabled;
+static bool s_enabled;                  /* listening for a trigger */
+static bool s_irq_on;                   /* the interrupt is on (not in the start blank or a hold-off) */
 static int64_t s_edge_us = INT64_MIN;
-static int64_t s_blank_until_us;
 static TaskHandle_t s_task;
 static uint32_t s_bit;
 static mic_stats_t s_st;
+static evring_t s_events;               /* 0.4.0: the last 64 events */
+static esp_timer_handle_t s_rearm;      /* end of the start blank and of each hold-off */
 
-/* Minimum work: read the time, check the blanking, keep the first edge, notify the sequencer. */
+/*
+ * Minimum work: read the time, check the flash blanking, record the event, turn the interrupt off for the
+ * hold-off, keep the first event as the trigger when listening, notify the sequencer.
+ */
 static void IRAM_ATTR mic_isr(void *arg)
 {
     int64_t now = esp_timer_get_time();
     BaseType_t woken = pdFALSE;
     bool notify = false;
+    bool holdoff = false;
     portENTER_CRITICAL_ISR(&s_mux);
     s_st.edges++;
-    if (!s_enabled) {
-        gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);
-    } else if (now < s_blank_until_us || blank_overlaps(now, now)) {
+    if (!s_irq_on) {
+        gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);   /* an edge that came while the interrupt went off */
+    } else if (blank_overlaps(now, now)) {
         s_st.blanked++;
     } else {
-        s_edge_us = now;
-        s_enabled = false;
-        s_st.captures++;
-        gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);   /* ignore the pin until mic_enable() */
-        notify = (s_task != NULL);
+        evring_push(&s_events, now, 0);
+        s_st.events++;
+        gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);   /* hold-off: ignore the pin for MIC_HOLDOFF_US */
+        s_irq_on = false;
+        holdoff = true;
+        if (s_enabled) {
+            s_edge_us = now;
+            s_enabled = false;    /* one trigger per mic_enable() */
+            s_st.captures++;
+            notify = (s_task != NULL);
+        }
     }
     TaskHandle_t task = s_task;
     uint32_t bit = s_bit;
     portEXIT_CRITICAL_ISR(&s_mux);
+    if (holdoff && esp_timer_start_once(s_rearm, MIC_HOLDOFF_US) != ESP_OK) {
+        portENTER_CRITICAL_ISR(&s_mux);
+        s_st.rearm_errors++;      /* mic_enable() turns the interrupt on again */
+        portEXIT_CRITICAL_ISR(&s_mux);
+    }
     if (notify) {
         xTaskNotifyFromISR(task, bit, eSetBits, &woken);
     }
@@ -48,15 +68,33 @@ static void IRAM_ATTR mic_isr(void *arg)
     }
 }
 
+/* Interrupt on again: the edges of the hold-off (or of the start blank) are old, so clear them first. */
+static void irq_on(void)
+{
+    portENTER_CRITICAL(&s_mux);
+    gpio_ll_clear_intr_status(&GPIO, 1u << PIN_MIC_TRIG_N);
+    s_irq_on = true;
+    portEXIT_CRITICAL(&s_mux);
+    gpio_intr_enable(PIN_MIC_TRIG_N);
+}
+
+/* esp_timer task: the end of the start blank or of a hold-off. */
+static void rearm_cb(void *arg)
+{
+    irq_on();
+}
+
 esp_err_t mic_init(void)
 {
-    s_blank_until_us = esp_timer_get_time() + MIC_START_BLANK_US;
     /* No change of direction or pull: GPIO18 is an input with no pull (board_pins_safe). */
-    esp_err_t err = gpio_install_isr_service(0);
+    const esp_timer_create_args_t targs = { .callback = rearm_cb, .name = "mic_rearm" };
+    esp_err_t err = esp_timer_create(&targs, &s_rearm);
+    if (err == ESP_OK) err = gpio_install_isr_service(0);
     if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;   /* already installed */
     if (err == ESP_OK) err = gpio_set_intr_type(PIN_MIC_TRIG_N, GPIO_INTR_NEGEDGE);
     if (err == ESP_OK) err = gpio_isr_handler_add(PIN_MIC_TRIG_N, mic_isr, NULL);
-    if (err == ESP_OK) err = gpio_intr_disable(PIN_MIC_TRIG_N);   /* on with mic_enable() */
+    if (err == ESP_OK) err = gpio_intr_disable(PIN_MIC_TRIG_N);   /* on after the start blank */
+    if (err == ESP_OK) err = esp_timer_start_once(s_rearm, MIC_START_BLANK_US);
     return err;
 }
 
@@ -73,17 +111,18 @@ void mic_enable(void)
     portENTER_CRITICAL(&s_mux);
     s_edge_us = INT64_MIN;
     s_enabled = true;
-    s_st.enabled = true;
+    bool off = !s_irq_on;
     portEXIT_CRITICAL(&s_mux);
-    gpio_intr_enable(PIN_MIC_TRIG_N);
+    /* Normally the timer turns the interrupt on. If the timer did not start (rearm_errors), do it here. */
+    if (off && s_rearm != NULL && !esp_timer_is_active(s_rearm)) {
+        irq_on();
+    }
 }
 
 void mic_disable(void)
 {
-    gpio_intr_disable(PIN_MIC_TRIG_N);
     portENTER_CRITICAL(&s_mux);
     s_enabled = false;
-    s_st.enabled = false;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -101,4 +140,13 @@ void mic_get_stats(mic_stats_t *st)
     *st = s_st;
     st->enabled = s_enabled;
     portEXIT_CRITICAL(&s_mux);
+}
+
+uint32_t mic_events(int64_t from_us, int64_t to_us, int64_t *t_out, uint32_t max)
+{
+    static evring_t copy;   /* one caller at a time: the dump task */
+    portENTER_CRITICAL(&s_mux);
+    copy = s_events;
+    portEXIT_CRITICAL(&s_mux);
+    return evring_window(&copy, from_us, to_us, t_out, NULL, max);
 }

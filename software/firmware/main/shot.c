@@ -28,6 +28,8 @@
 #include "radar.h"
 #include "link.h"
 #include "shot_logic.h"
+#include "evring.h"
+#include "cmdline.h"
 
 #define BIT_RADAR    (1u << 0)
 #define BIT_MIC      (1u << 1)
@@ -62,12 +64,30 @@ static StaticSemaphore_t s_mx_buf;
 static sq_t s_state = SQ_IDLE;
 static strobe_mode_t s_ready_mode;
 static uint32_t s_ready_seconds;
+static uint32_t s_ready_faults;         /* 0.4.0: strobe_fault_count() at the start of the arm session */
 static shot_record_t s_last;
 static bool s_have_last;
 
 /* Written by the console, read by the task after BIT_MANUAL. */
 static volatile int64_t s_manual_us = INT64_MIN;
 static atomic_uint s_ignored;
+
+/*
+ * 0.4.0: order of the 'state' records. The console (extension, section 7.4) and the task (READY, IDLE) send
+ * them with this mutex held, so a 'state' idle after a disarm never comes before the 'state' ready of an
+ * extension that came first. Never taken on the timed path of a shot.
+ */
+static SemaphoreHandle_t s_rec_mx;
+static StaticSemaphore_t s_rec_mx_buf;
+
+/* 0.4.0 (section 7.5): the last 64 ignored triggers (tag: link_src_t) and shot starts (tag: shot number). */
+static portMUX_TYPE s_hist_mux = portMUX_INITIALIZER_UNLOCKED;
+static evring_t s_ign_ring;
+static evring_t s_start_ring;
+
+/* 0.4.0 (section 7.7): detector values of the shot window. Task-owned. */
+static float s_det[RADAR_WINDOW_DET_MAX];
+static int64_t s_det_t[RADAR_WINDOW_DET_MAX];
 
 /* Task-owned. */
 static TaskHandle_t s_task;
@@ -157,7 +177,17 @@ static bool wait_until_us(int64_t target_us)
     }
 }
 
-/* Counts and clears trigger bits that no step uses (a second trigger). */
+static void hist_push(evring_t *r, int64_t t_us, uint32_t tag)
+{
+    if (t_us == INT64_MIN) {
+        return;
+    }
+    portENTER_CRITICAL(&s_hist_mux);
+    evring_push(r, t_us, tag);
+    portEXIT_CRITICAL(&s_hist_mux);
+}
+
+/* Counts and clears trigger bits that no step uses (a second trigger). 0.4.0: also records time and source. */
 static void drop_triggers(uint32_t bits)
 {
     uint32_t t = s_pend & bits;
@@ -165,6 +195,9 @@ static void drop_triggers(uint32_t bits)
     for (uint32_t b = t; b != 0; b &= b - 1) {
         atomic_fetch_add(&s_ignored, 1);
     }
+    if (t & BIT_RADAR) hist_push(&s_ign_ring, radar_detection_us(), LINK_SRC_RADAR);
+    if (t & BIT_MIC) hist_push(&s_ign_ring, mic_edge_us(), LINK_SRC_MIC);
+    /* A manual trigger ('trig') is counted only: the list has the sources radar and mic. */
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -219,20 +252,36 @@ static void go_idle(const char *reason)
     s_pend &= ~(BITS_TRIG | BITS_SHUT | BIT_STOP);
     s_active = false;
     s_bank_on = false;
+    /* 0.4.0 (section 7.8): did a fault of the strobe cause the disarm? Then the reason is the fault message. */
+    static char text[360];
+    bool fault = false;
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    uint32_t faults0 = s_ready_faults;
+    xSemaphoreGive(s_mx);
+    if (strobe_fault_count() != faults0) {
+        strobe_fault_text(text, sizeof(text));
+        reason = text;
+        fault = true;
+    } else {
+        strobe_status_t st;
+        strobe_get_status(&st);
+        if (st.fault_latched) {
+            snprintf(text, sizeof(text), "The strobe module has a fault: %s Type 'status'.", st.last_fault);
+            reason = text;
+            fault = true;
+        }
+    }
+    xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     set_state(SQ_IDLE);
     printf("\nSequencer IDLE: %s\n", reason);
-    link_state_idle(reason);
+    link_state_idle(reason, fault);
+    xSemaphoreGive(s_rec_mx);
 }
 
-/* Reason text after the strobe module disarmed by itself. */
+/* Reason text after the strobe module disarmed by itself (go_idle() replaces it if a fault caused it). */
 static const char *disarm_reason(void)
 {
-    strobe_status_t st;
-    strobe_get_status(&st);
-    if (st.fault_latched) {
-        return "The strobe module has a fault. Type 'status'.";
-    }
-    return "The strobe is disarmed (the arm time ended, or a disarm or a fault occurred).";
+    return "The strobe is disarmed (the arm time ended, or a disarm occurred).";
 }
 
 static void enter_ready(void)
@@ -258,6 +307,7 @@ static void run_shot(uint32_t src_bit)
     settings_get(&r->set);   /* the settings of this shot */
     r->id = ++s_shot_id;
     r->t_radar_us = r->t_mic_us = r->t_trigger_us = r->t_camera_us = INT64_MIN;
+    r->radar_first_us = INT64_MIN;
     const settings_t *s = &r->set;
 
     /* TRIGGERED: the camera trigger first (no lock on this path), the record after. */
@@ -289,6 +339,7 @@ static void run_shot(uint32_t src_bit)
     if (r->t_trigger_us == INT64_MIN) {
         r->t_trigger_us = r->t_camera_us;   /* cannot occur; keeps the radar window defined */
     }
+    hist_push(&s_start_ring, r->t_trigger_us, r->id);   /* 0.4.0: the shots of a dump window */
 
     /* WAIT_SHUTTER (camera_sync strobe) or the fixed delay (camera_sync delay). */
     int64_t flash_at = INT64_MIN;
@@ -370,17 +421,20 @@ static void run_shot(uint32_t src_bit)
     s_mic_on = false;
     camera_window_close(&r->shutter[0], &r->shutter[1]);
     const int32_t *q = NULL, *i = NULL;
+    uint32_t n_det = 0;
     r->radar_ok = radar_copy_window(r->t_trigger_us - (int64_t)s->radar_pre_ms * 1000, radar_end, &q, &i,
-                                    &r->radar_n, &r->radar_first_us, &r->radar_missing);
+                                    &r->radar_n, &r->radar_first_us, &r->radar_missing,
+                                    s_det, s_det_t, RADAR_WINDOW_DET_MAX, &n_det);
     if (!r->radar_ok) {
         r->radar_n = 0;
+        n_det = 0;
     }
     r->flashes_in_exposure = shot_flashes_in_exposure(r);
     r->ignored_triggers = atomic_load(&s_ignored);
 
     /* SEND */
     set_state(SQ_SEND);
-    link_shot(r, q, i);
+    link_shot(r, q, i, s_det, s_det_t, n_det);
     xSemaphoreTake(s_mx, portMAX_DELAY);
     s_last = *r;
     s_have_last = true;
@@ -445,8 +499,10 @@ static void task(void *arg)
             xSemaphoreGive(s_mx);
             if (ready) {
                 enter_ready();
+                xSemaphoreTake(s_rec_mx, portMAX_DELAY);
                 printf("\nSequencer READY (%s arm, %u s).\n", strobe_mode_name(mode), (unsigned)seconds);
                 link_state_ready(strobe_mode_name(mode), seconds);
+                xSemaphoreGive(s_rec_mx);
             }
             continue;
         }
@@ -502,9 +558,43 @@ static void task(void *arg)
     }
 }
 
+const char *shot_state_v2(void)
+{
+    if (s_mx == NULL) return "idle";
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    sq_t st = s_state;
+    xSemaphoreGive(s_mx);
+    switch (st) {
+    case SQ_IDLE:    return "idle";
+    case SQ_READY:   return "ready";
+    case SQ_LOCKOUT: return "lockout";
+    default:         return "shot";
+    }
+}
+
+uint32_t shot_ignored(int64_t from_us, int64_t to_us, int64_t *us, uint32_t *src, uint32_t max)
+{
+    static evring_t copy;   /* one caller at a time: the dump task */
+    portENTER_CRITICAL(&s_hist_mux);
+    copy = s_ign_ring;
+    portEXIT_CRITICAL(&s_hist_mux);
+    return evring_window(&copy, from_us, to_us, us, src, max);
+}
+
+uint32_t shot_starts(int64_t from_us, int64_t to_us, uint32_t *ids, uint32_t max)
+{
+    static evring_t copy;   /* one caller at a time: the dump task */
+    static int64_t t[EVRING_N];
+    portENTER_CRITICAL(&s_hist_mux);
+    copy = s_start_ring;
+    portEXIT_CRITICAL(&s_hist_mux);
+    return evring_window(&copy, from_us, to_us, t, ids, max < EVRING_N ? max : EVRING_N);
+}
+
 esp_err_t shot_init(void)
 {
     s_mx = xSemaphoreCreateMutexStatic(&s_mx_buf);
+    s_rec_mx = xSemaphoreCreateMutexStatic(&s_rec_mx_buf);
     atomic_store(&s_ignored, 0);
     s_task = xTaskCreateStaticPinnedToCore(task, "shot", TASK_STACK, NULL, TASK_PRIO, s_stack, &s_tcb, 1);
     if (s_task == NULL) {
@@ -525,46 +615,85 @@ esp_err_t shot_init(void)
 
 static int refused(const char *why)
 {
-    printf("Refused: %s\n", why);
+    cmd_printf("Refused: %s\n", why);
     return 1;
+}
+
+/*
+ * 0.4.0, section 7.4: a user extension or an automatic extension of a running normal arm. The strobe module
+ * enforces the rules again (strobe_extend). The 'state' record with the new seconds follows the extension.
+ */
+static int extend(strobe_ready_kind_t kind, uint32_t seconds)
+{
+    settings_t s;
+    settings_get(&s);
+    bool user = (kind != STROBE_READY_AUTO);
+    xSemaphoreTake(s_rec_mx, portMAX_DELAY);
+    const char *why = strobe_extend(seconds, user, s.auto_limit_s);
+    if (why == NULL) {
+        link_state_ready(strobe_mode_name(STROBE_MODE_NORMAL), seconds);
+    }
+    xSemaphoreGive(s_rec_mx);
+    if (why != NULL) return refused(why);
+    cmd_printf("%s extension: the strobe stays armed for %u s from now.\n", user ? "User" : "Automatic",
+               (unsigned)seconds);
+    strobe_status_t st;
+    strobe_get_status(&st);
+    if (s.auto_limit_s == 0) {
+        cmd_printf("The automatic extension is off (auto_limit_s 0).\n");
+    } else {
+        uint32_t left = st.since_user_s < s.auto_limit_s ? s.auto_limit_s - st.since_user_s : 0;
+        cmd_printf("Automatic extensions are permitted for %u s more.\n", (unsigned)left);
+    }
+    return 0;
 }
 
 static int cmd_ready(int argc, char **argv)
 {
-    strobe_mode_t mode = STROBE_MODE_NORMAL;
+    strobe_ready_kind_t kind = STROBE_READY_NORMAL;
     int next = 1;
     if (argc >= 2 && strcmp(argv[1], "bench") == 0) {
-        mode = STROBE_MODE_BENCH;
+        kind = STROBE_READY_BENCH;
+        next = 2;
+    } else if (argc >= 2 && strcmp(argv[1], "auto") == 0) {
+        kind = STROBE_READY_AUTO;
         next = 2;
     }
-    if (argc > next + 1) return refused("Too many arguments. Use: ready [seconds] or ready bench [seconds].");
+    if (argc > next + 1) {
+        return refused("Too many arguments. Use: ready [seconds], ready bench [seconds] or ready auto [seconds].");
+    }
     uint32_t seconds = STROBE_ARM_DEFAULT_S;
     if (argc == next + 1 && !settings_parse_u32(argv[next], STROBE_ARM_MIN_S, STROBE_ARM_MAX_S, &seconds)) {
         return refused("The arm time must be a whole number of seconds from 1 to 600.");
     }
     if (s_task == NULL) return refused("The sequencer did not start.");
+    strobe_mode_t mode = (kind == STROBE_READY_BENCH) ? STROBE_MODE_BENCH : STROBE_MODE_NORMAL;
     strobe_arm_info_t info;
     const char *why = NULL;
     xSemaphoreTake(s_mx, portMAX_DELAY);
-    if (s_state != SQ_IDLE) {
-        why = "The sequencer is not IDLE. Type 'stop' first.";
-    } else {
+    strobe_ready_action_t act = strobe_ready_decide(s_state == SQ_IDLE, s_ready_mode, kind, &why);
+    if (act == STROBE_READY_DO_ARM) {
+        uint32_t faults = strobe_fault_count();
         why = strobe_arm(mode, seconds, &info);   /* R1, R5, R6, R7 are checked there */
         if (why == NULL) {
             s_state = SQ_READY;
             s_ready_mode = mode;
             s_ready_seconds = seconds;
+            s_ready_faults = faults;
         }
     }
     xSemaphoreGive(s_mx);
     if (why != NULL) return refused(why);
+    if (act == STROBE_READY_DO_EXTEND) {
+        return extend(kind, seconds);   /* not with s_mx held: the shot task takes it on its timed path */
+    }
     xTaskNotify(s_task, BIT_READY, eSetBits);
-    printf("ARMED (%s arm) for %u s. The sequencer waits for a trigger. Type 'stop' to stop.\n",
+    cmd_printf("ARMED (%s arm) for %u s. The sequencer waits for a trigger. Type 'stop' to stop.\n",
            strobe_mode_name(mode), (unsigned)seconds);
     if (mode == STROBE_MODE_BENCH) {
-        printf("BENCH ARM: THE LOWER LIMIT OF 13.0 V IS NOT APPLICABLE. The upper limit of 15.8 V is applicable.\n");
+        cmd_printf("BENCH ARM: THE LOWER LIMIT OF 13.0 V IS NOT APPLICABLE. The upper limit of 15.8 V is applicable.\n");
     }
-    printf("Bank voltage at arm: %d.%02d V\n", info.bank_mv / 1000, (info.bank_mv % 1000) / 10);
+    cmd_printf("Bank voltage at arm: %d.%02d V\n", info.bank_mv / 1000, (info.bank_mv % 1000) / 10);
     return 0;
 }
 
@@ -575,8 +704,8 @@ static int cmd_stop(int argc, char **argv)
     if (s_task != NULL) {
         xTaskNotify(s_task, BIT_STOP, eSetBits);
     }
-    printf("Disarmed. The flash command and ARM are low. The sequencer goes to IDLE.\n");
-    if (argc != 1) printf("The command 'stop' has no arguments. The arguments were ignored.\n");
+    cmd_printf("Disarmed. The flash command and ARM are low. The sequencer goes to IDLE.\n");
+    if (argc != 1) cmd_printf("The command 'stop' has no arguments. The arguments were ignored.\n");
     return 0;
 }
 
@@ -593,16 +722,16 @@ static int cmd_trig(int argc, char **argv)
     }
     s_manual_us = esp_timer_get_time();
     xTaskNotify(s_task, BIT_MANUAL, eSetBits);
-    printf("Manual trigger.\n");
+    cmd_printf("Manual trigger.\n");
     return 0;
 }
 
 static void print_time(const char *label, int64_t t, int64_t ref)
 {
     if (t == INT64_MIN) {
-        printf("%-22s none\n", label);
+        cmd_printf("%-22s none\n", label);
     } else {
-        printf("%-22s %lld us (%+lld us from the camera trigger)\n", label, (long long)t, (long long)(t - ref));
+        cmd_printf("%-22s %lld us (%+lld us from the camera trigger)\n", label, (long long)t, (long long)(t - ref));
     }
 }
 
@@ -615,43 +744,43 @@ static int cmd_shot(int argc, char **argv)
     bool have = s_have_last;
     if (have) r = s_last;
     xSemaphoreGive(s_mx);
-    printf("Sequencer state      %s\n", STATE_NAME[st]);
-    printf("Ignored triggers     %u\n", (unsigned)atomic_load(&s_ignored));
+    cmd_printf("Sequencer state      %s\n", STATE_NAME[st]);
+    cmd_printf("Ignored triggers     %u\n", (unsigned)atomic_load(&s_ignored));
     if (!have) {
-        printf("No shot since start-up.\n");
+        cmd_printf("No shot since start-up.\n");
         return 0;
     }
     int64_t ref = r.t_camera_us;
-    printf("Shot                 %u, trigger %s\n", (unsigned)r.id, shot_trigger_name(r.trigger));
+    cmd_printf("Shot                 %u, trigger %s\n", (unsigned)r.id, shot_trigger_name(r.trigger));
     print_time("Trigger event", r.t_trigger_us, ref);
     print_time("Radar detection", r.t_radar_us, ref);
     print_time("Microphone edge", r.t_mic_us, ref);
     print_time("Camera trigger", r.t_camera_us, ref);
     for (int c = 0; c < 2; c++) {
         const shot_shutter_t *s = &r.shutter[c];
-        printf("Camera %c shutter      %u edge(s)\n", c == 0 ? 'A' : 'B', (unsigned)s->n_total);
+        cmd_printf("Camera %c shutter      %u edge(s)\n", c == 0 ? 'A' : 'B', (unsigned)s->n_total);
         print_time("  open", s->open_us, ref);
         print_time("  close", s->close_us, ref);
     }
-    printf("Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s\n",
+    cmd_printf("Flashes              %u x %u us, period %u us, delay %u us, camera_sync %s\n",
            (unsigned)r.n_flash, (unsigned)r.set.flash_width_us, (unsigned)r.set.flash_period_us,
            (unsigned)r.set.flash_delay_us, r.set.camera_sync == CAMERA_SYNC_DELAY ? "delay" : "strobe");
     for (uint32_t k = 0; k < r.n_flash; k++) {
-        printf("  flash %2u            %lld us (%+lld us)\n", (unsigned)(k + 1), (long long)r.flash_us[k],
+        cmd_printf("  flash %2u            %lld us (%+lld us)\n", (unsigned)(k + 1), (long long)r.flash_us[k],
                (long long)(r.flash_us[k] - ref));
     }
-    if (r.flash_error != NULL) printf("No flash: %s\n", r.flash_error);
-    if (r.bank_mv >= 0) printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
-    else printf("Bank voltage before  not measured\n");
-    printf("Flashes in exposure  %s\n", r.flashes_in_exposure ? "yes" : "no");
-    printf("Shutter time-out     %s\n", r.shutter_timeout ? "yes" : "no");
-    printf("Microphone seen      %s\n", r.mic_seen ? "yes" : "no");
-    printf("Aborted              %s\n", r.aborted ? "yes" : "no");
+    if (r.flash_error != NULL) cmd_printf("No flash: %s\n", r.flash_error);
+    if (r.bank_mv >= 0) cmd_printf("Bank voltage before  %d.%02d V\n", r.bank_mv / 1000, (r.bank_mv % 1000) / 10);
+    else cmd_printf("Bank voltage before  not measured\n");
+    cmd_printf("Flashes in exposure  %s\n", r.flashes_in_exposure ? "yes" : "no");
+    cmd_printf("Shutter time-out     %s\n", r.shutter_timeout ? "yes" : "no");
+    cmd_printf("Microphone seen      %s\n", r.mic_seen ? "yes" : "no");
+    cmd_printf("Aborted              %s\n", r.aborted ? "yes" : "no");
     if (r.radar_ok) {
-        printf("Radar window         %u samples per channel from %lld us, %u missing\n",
+        cmd_printf("Radar window         %u samples per channel from %lld us, %u missing\n",
                (unsigned)r.radar_n, (long long)r.radar_first_us, (unsigned)r.radar_missing);
     } else {
-        printf("Radar window         no data\n");
+        cmd_printf("Radar window         no data\n");
     }
     return 0;
 }
@@ -661,7 +790,7 @@ static int cmd_radar(int argc, char **argv)
     if (argc == 2 && strcmp(argv[1], "restart") == 0) {
         const char *why = radar_restart();
         if (why != NULL) return refused(why);
-        printf("The radar clocks started again. The detector is blanked for 5 s.\n");
+        cmd_printf("The radar clocks started again. The detector is blanked for 5 s.\n");
         return 0;
     }
     if (argc != 1) return refused("Use: radar or radar restart.");
@@ -669,17 +798,19 @@ static int cmd_radar(int argc, char **argv)
     radar_get_stats(&st);
     mic_stats_t ms;
     mic_get_stats(&ms);
-    printf("Radar                %s%s\n", st.running ? "running" : "NOT running", st.psram_ok ? "" : " (no PSRAM)");
-    printf("Block RMS Q / I      %.6f / %.6f of full scale\n", (double)st.rms_q, (double)st.rms_i);
-    printf("Block power          %.3e (noise floor %.3e)\n", (double)st.power, (double)st.floor);
-    printf("Detections           %u (detector %s)\n", (unsigned)st.detections, st.detect_armed ? "armed" : "not armed");
-    printf("Blocks               %u received, %u dropped, %u read errors\n",
+    cmd_printf("Radar                %s%s\n", st.running ? "running" : "NOT running", st.psram_ok ? "" : " (no PSRAM)");
+    cmd_printf("Block RMS Q / I      %.6f / %.6f of full scale\n", (double)st.rms_q, (double)st.rms_i);
+    cmd_printf("Block power          %.3e (noise floor %.3e)\n", (double)st.power, (double)st.floor);
+    cmd_printf("Detections           %u (detector %s)\n", (unsigned)st.detections, st.detect_armed ? "armed" : "not armed");
+    cmd_printf("Blocks               %u received, %u dropped, %u read errors\n",
            (unsigned)st.blocks, (unsigned)st.dropped, (unsigned)st.read_errors);
-    printf("Clocks started at    %lld us\n", (long long)st.clocks_start_us);
-    printf("Microphone           %s, %u edges, %u blanked, %u first edges kept\n",
-           ms.enabled ? "enabled" : "disabled", (unsigned)ms.edges, (unsigned)ms.blanked, (unsigned)ms.captures);
-    printf("Link lines dropped   %u\n", (unsigned)link_dropped());
-    printf("Detection v0 is a placeholder. Its threshold and block count are first values.\n");
+    cmd_printf("Clocks started at    %lld us\n", (long long)st.clocks_start_us);
+    cmd_printf("Microphone           %s, %u edges, %u blanked, %u events, %u kept as a trigger\n",
+           ms.enabled ? "listening" : "not listening", (unsigned)ms.edges, (unsigned)ms.blanked,
+           (unsigned)ms.events, (unsigned)ms.captures);
+    cmd_printf("Ring buffer          %u s of radar data and detector values\n", (unsigned)RADAR_RING_S);
+    cmd_printf("Link lines dropped   %u\n", (unsigned)link_dropped());
+    cmd_printf("Detection v0 is a placeholder. Its threshold and block count are first values.\n");
     return 0;
 }
 
@@ -687,7 +818,8 @@ void shot_register_commands(void)
 {
     const esp_console_cmd_t commands[] = {
         { .command = "ready", .help = "ready [seconds] | ready bench [seconds]: arm and wait for shots (default 30 s, "
-                                      "maximum 600 s)", .func = &cmd_ready },
+                                      "maximum 600 s); while armed: ready [seconds] | ready auto [seconds] gives a "
+                                      "new arm time from now", .func = &cmd_ready },
         { .command = "stop", .help = "Disarm and stop the sequencer (always operates)", .func = &cmd_stop },
         { .command = "trig", .help = "Manual trigger (only in READY)", .func = &cmd_trig },
         { .command = "shot", .help = "Show the sequencer state and the last shot record", .func = &cmd_shot },

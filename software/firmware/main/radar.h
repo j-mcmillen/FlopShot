@@ -8,8 +8,10 @@
  *
  * Tasks and protection
  * - The reader task (core 0) is the only writer of the ring buffer, the sample count and the time model.
- *   It publishes each block with an atomic block counter (release/acquire). A reader of the ring
- *   (radar_copy_window(), only the sequencer) checks the counter after the copy to find an overwrite.
+ *   It publishes each block with an atomic block counter (release/acquire). A reader of the ring checks the
+ *   counter after the copy to find an overwrite. Readers: radar_copy_window() (only the sequencer) and
+ *   radar_span_open() / radar_span_read() (only the dump task, 0.4.0).
+ * - 0.4.0: each block also holds its detector value (power / noise floor, controller-link.md section 7.5).
  * - Detector settings, detection result and statistics: one spinlock (s_mux).
  *
  * Times: every block has the esp_timer time of its first sample and the running sample count of that sample.
@@ -19,16 +21,24 @@
  */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "radar_dsp.h"
+#include "radar_ring.h"
 
-#define RADAR_RING_BLOCKS      600      /* 3 s in PSRAM (the brief asks for 2 s or more) */
+#define RADAR_RING_BLOCKS      3200     /* 16 s in PSRAM (controller-link.md section 7.5) */
+#define RADAR_RING_S           16       /* the field ring_s of the hello record */
 #define RADAR_START_BLANK_US   5000000  /* detector blanked for 5 s after the clocks start (first value) */
 #define RADAR_WINDOW_MAX_MS    1500     /* radar_pre_ms (500 max) + radar_post_ms (1000 max) */
 #define RADAR_WINDOW_MAX       (RADAR_WINDOW_MAX_MS * (RADAR_FS_HZ / 1000) + 2 * RADAR_BLOCK_FRAMES)
+/* Most detector values of one shot window: the blocks that are fully inside it. */
+#define RADAR_WINDOW_DET_MAX   (RADAR_WINDOW_MAX / RADAR_BLOCK_FRAMES + 1)
+
+_Static_assert((int64_t)RADAR_RING_BLOCKS * RADAR_BLOCK_US == (int64_t)RADAR_RING_S * 1000000,
+               "ring_s must agree with the ring length");
 
 typedef struct {
     bool running;             /* the I2S channel is enabled and the reader task runs */
@@ -71,7 +81,33 @@ int64_t radar_newest_end_us(void);
  * Copies the samples with times in [from_us, to_us) into the window buffer of this module (PSRAM).
  * *q and *i point to that buffer: they stay valid until the next call. Samples that were not received are 0
  * and are counted in *missing. Returns false if no data exists or if the ring was overwritten during the copy.
+ * 0.4.0: also copies the detector value and the start time of each block that is fully inside the window
+ * (controller-link.md section 7.7) into det[] and det_t[] (at most det_max), oldest first; *det_n is the count.
  * Preconditions: only one task calls it (the sequencer).
  */
 bool radar_copy_window(int64_t from_us, int64_t to_us, const int32_t **q, const int32_t **i,
-                       uint32_t *n, int64_t *first_us, uint32_t *missing);
+                       uint32_t *n, int64_t *first_us, uint32_t *missing,
+                       float *det, int64_t *det_t, uint32_t det_max, uint32_t *det_n);
+
+/*
+ * 0.4.0: reader for the missed-shot dump (controller-link.md section 7.6). The dump sends up to 10 s of data
+ * from the ring, chunk by chunk, while the reader task writes new blocks. Only the dump task uses these.
+ * radar_span_t is in radar_ring.h.
+ */
+/*
+ * Plans the span of [from_us, to_us), at most n_max samples. A window that starts before the first sample since
+ * start-up starts at that sample. Also copies the detector values of the blocks that are fully inside the span
+ * (det, det_t, at most det_max; *det_n is the count). Returns false if no ring exists or if the ring was
+ * overwritten during the plan (then sp->n is 0).
+ */
+bool radar_span_open(int64_t from_us, int64_t to_us, uint32_t n_max, radar_span_t *sp,
+                     float *det, int64_t *det_t, uint32_t det_max, uint32_t *det_n);
+
+/*
+ * Copies samples [offset, offset + cnt) of the span into q and i (0 for missing samples). The reads must come in
+ * order (offset increases). Returns false if new data overwrote a block of the range before or during the copy.
+ */
+bool radar_span_read(radar_span_t *sp, uint32_t offset, uint32_t cnt, int32_t *q, int32_t *i);
+
+/* Bytes of PSRAM that this module allocated (ring and window buffers), 0 if none. */
+size_t radar_psram_bytes(void);
