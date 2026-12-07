@@ -485,7 +485,7 @@ Requests (section 7.1):
 Extension of the arm time (section 7.4):
 
 - The new arm time replaces the old end time, also if it is shorter.
-- An automatic extension near the limit gives a shorter arm time: the end time is never later than `auto_limit_s` after the last user extension. The `state` record and the `ack` text give the arm time that the firmware applied. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last key of the user when only automatic extensions follow.
+- An automatic extension near the limit gives a shorter arm time: the end time is never later than `auto_limit_s` after the last user extension. The `state` record and the `ack` text give the arm time that the firmware applied, in whole seconds, rounded up. Thus the strobe never stays armed longer than `seconds`. The firmware refuses an automatic extension if less than 1 s remains to `auto_limit_s` after the last user extension. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last key of the user when only automatic extensions follow.
 - If a flash sequence runs, the extension waits for its end (500 ms maximum).
 - The `state` record of an extension comes before the `ack` record. A `state` record with `idle` that follows a disarm never comes before the `state` record of an extension that the firmware did before the disarm.
 

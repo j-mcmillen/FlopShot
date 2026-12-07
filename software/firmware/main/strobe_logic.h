@@ -112,10 +112,18 @@ strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_m
  * session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
  * Returns NULL if the extension is permitted, otherwise the reason. The caller then sets the end of the arm time
  * to now_us + seconds (never more than 600 s from now), and for a user extension last_user_us = now_us.
+ * An automatic extension is refused if less than 1 s remains to last_user_us + auto_limit_s (review F6).
  * Preconditions: none.
  */
 const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint32_t seconds, int64_t now_us,
                                 int64_t last_user_us, uint32_t auto_limit_s);
+
+/*
+ * The arm time in whole seconds that an extension gave (the 'seconds' of the 'state' record), from the time that
+ * remains to the end of the arm time. Rounded up, so the strobe never stays armed longer than the value says
+ * (the end is at most 999999 us earlier). 0 if no time remains. Review F6.
+ */
+uint32_t strobe_granted_s(int64_t left_us);
 
 /*
  * New end of the arm time for an extension that strobe_check_extend() permitted.

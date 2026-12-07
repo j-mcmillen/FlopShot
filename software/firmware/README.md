@@ -83,7 +83,7 @@ These rules are in the firmware ([controller link](../docs/controller-link.md), 
 | `ready [seconds]` | IDLE | Normal arm. This starts an arm session. |
 | `ready bench [seconds]` | IDLE | Bench arm. This starts an arm session. |
 | `ready [seconds]` | Normal arm (READY, a shot, or the lock-out) | User extension: a new arm time from now |
-| `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now, but not later than `auto_limit_s` after the last user extension (or the start of the session). Refused if that time has passed. |
+| `ready auto [seconds]` | Normal arm (READY, a shot, or the lock-out) | Automatic extension: a new arm time from now, but not later than `auto_limit_s` after the last user extension (or the start of the session). Refused if less than 1 s remains to that time. |
 | `ready auto [seconds]` | IDLE | Refused |
 | `ready ...` (any) | Bench arm | Refused |
 | `ready bench ...` | Normal arm | Refused |
@@ -93,7 +93,7 @@ These rules are in the firmware ([controller link](../docs/controller-link.md), 
 - The extension changes only the end of the arm time. It does not set ARM to high. If the strobe is disarmed, the firmware refuses the extension.
 - After each extension the firmware sends a `state` record with the new `seconds`.
 - `auto_limit_s` 0 stops all automatic extensions.
-- An automatic extension near the limit gives a shorter arm time: it ends `auto_limit_s` after the last user extension. The `state` record gives the arm time that the firmware applied. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last user key when only automatic extensions follow.
+- An automatic extension near the limit gives a shorter arm time: it ends `auto_limit_s` after the last user extension. The `state` record gives the arm time that the firmware applied, in whole seconds, rounded up. Thus the strobe never stays armed longer than the `seconds` value. The firmware refuses an automatic extension that would give less than 1 s. Thus the strobe stays armed for a maximum of `auto_limit_s` after the last user key when only automatic extensions follow.
 - The command `status` shows the time since the last user extension.
 
 While the sequencer is not IDLE, the firmware refuses `arm`, `flash`, `hold`, `flashtest` and `selftest`. Type `stop` first. The command `disarm` always operates. After `disarm`, the sequencer goes to IDLE in less than 50 ms.
@@ -127,7 +127,7 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R2. A flash is from 1 us to 40 us. Only the hold test is longer (1 ms).
 - R3. The time from the end of one flash to the start of the next flash is a minimum of 400 us.
 - R4. The firmware gives flashes only when the strobe is armed. One sequence has a maximum of 16 flashes and a maximum length of 500 ms.
-- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates. Version 0.4.0: in a normal arm session, an extension sets a new end time of 1 s to 600 s from the command (section "Extension of the arm time"). An automatic extension is refused when the last user extension (or the start of the session) is more than `auto_limit_s` ago. The end time of an automatic extension is never later than `auto_limit_s` after the last user extension. A bench arm has no extension. An extension never sets ARM to high.
+- R5. Each arm has a time limit (30 s default, 600 s maximum). Then the firmware disarms. The command `disarm` always operates. Version 0.4.0: in a normal arm session, an extension sets a new end time of 1 s to 600 s from the command (section "Extension of the arm time"). An automatic extension is refused when less than 1 s remains to `auto_limit_s` after the last user extension (or the start of the session). The end time of an automatic extension is never later than `auto_limit_s` after the last user extension. A bench arm has no extension. An extension never sets ARM to high.
 - R6. Normal arm needs a bank voltage from 13.0 V to 15.8 V. Above 15.8 V, no arm is permitted.
 - R7. Bench arm is a different command. It permits a bank voltage up to 15.8 V. The firmware records the bank voltage at the start.
 - R8. While the strobe is armed, the firmware monitors the bank voltage. It disarms above 15.8 V. It disarms and gives a warning if the bank voltage stays low for more than 1 s.

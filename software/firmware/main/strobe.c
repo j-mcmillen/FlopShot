@@ -839,8 +839,7 @@ const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, ui
             s_last_user_us = now;
         }
         if (granted_s != NULL) {
-            int64_t left = s_deadline_us - now;
-            *granted_s = (left > 0) ? (uint32_t)(left / 1000000) : 0;
+            *granted_s = strobe_granted_s(s_deadline_us - now);   /* rounded up (review F6) */
         }
     }
     unlock();

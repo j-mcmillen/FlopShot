@@ -77,11 +77,35 @@ static void test_check_extend(void)
     CHECK(strobe_check_extend(true, STROBE_MODE_BENCH, true, 300, start, start, 3600) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_BENCH, false, 300, start, start, 3600) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_NONE, true, 300, start, start, 3600) != NULL);
-    /* automatic extension: up to auto_limit_s after the last user extension, inclusive */
-    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 3600 * S, start, 3600) == NULL);
+    /* automatic extension: permitted while 1 s or more remains to auto_limit_s after the last user extension
+     * (review F6: at the limit itself it would give 0 s) */
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 3599 * S, start, 3600) == NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 3599 * S + 1, start, 3600) != NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 3600 * S, start, 3600) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 3600 * S + 1, start, 3600) != NULL);
-    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 10 * S, start, 10) == NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 9 * S, start, 10) == NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 10 * S, start, 10) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 11 * S, start, 10) != NULL);
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start, start, 1) == NULL);   /* 1 s left */
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start + 1, start, 1) != NULL);
+    /* the user extension has no such limit */
+    CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, true, 300, start + 3600 * S, start, 3600) == NULL);
+    /* every accepted automatic extension gives 1 s or more, and the 'seconds' value is never less than the
+     * real arm time (rounded up) */
+    for (int64_t now = start + 3590 * S; now <= start + 3601 * S; now += S / 4) {
+        if (strobe_check_extend(true, STROBE_MODE_NORMAL, false, 30, now, start, 3600) == NULL) {
+            int64_t left = strobe_extend_deadline_us(false, 30, now, start, 3600) - now;
+            uint32_t g = strobe_granted_s(left);
+            CHECK(left >= S && g >= 1 && (int64_t)g * S >= left && (int64_t)g * S - left < S);
+        }
+    }
+    CHECK(strobe_granted_s(0) == 0);
+    CHECK(strobe_granted_s(-5) == 0);
+    CHECK(strobe_granted_s(1) == 1);
+    CHECK(strobe_granted_s(S) == 1);
+    CHECK(strobe_granted_s(S + 1) == 2);
+    CHECK(strobe_granted_s(300 * S) == 300);
+    CHECK(strobe_granted_s(600 * S) == 600);
     /* 0 disables the automatic extension; above 3600 s is refused */
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start, start, 0) != NULL);
     CHECK(strobe_check_extend(true, STROBE_MODE_NORMAL, false, 300, start, start, 3601) != NULL);

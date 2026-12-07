@@ -94,6 +94,12 @@ const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint3
     if (now_us < last_user_us || now_us - last_user_us > (int64_t)auto_limit_s * 1000000) {
         return "The last user extension is more than auto_limit_s ago. Push a key, or type 'ready [seconds]'.";
     }
+    /* Review F6: the automatic extension ends at last_user_us + auto_limit_s. If less than 1 s (the shortest arm
+     * time, R5) remains to that end, refuse: an accepted extension must give at least 1 s. */
+    if (last_user_us + (int64_t)auto_limit_s * 1000000 - now_us < (int64_t)STROBE_ARM_MIN_S * 1000000) {
+        return "The automatic extension ends less than 1 s from now (auto_limit_s after the last user "
+               "extension). Push a key, or type 'ready [seconds]'.";
+    }
     return NULL;
 }
 
@@ -201,6 +207,15 @@ size_t strobe_build_sequence(uint32_t count, uint32_t width_us, uint32_t period_
         n += put;
     }
     return n;
+}
+
+uint32_t strobe_granted_s(int64_t left_us)
+{
+    if (left_us <= 0) {
+        return 0;
+    }
+    /* Rounded up, as 'status' (seconds left): the strobe never stays armed longer than the value says. */
+    return (uint32_t)((left_us + 999999) / 1000000);
 }
 
 int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
