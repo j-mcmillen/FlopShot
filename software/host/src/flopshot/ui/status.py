@@ -78,12 +78,8 @@ class ArmView:
 
 
 def is_unconfirmed(arm: Any) -> bool:
-    """``ArmState.unconfirmed``: the arm state is assumed, the controller did not confirm it.
-
-    TODO(after the merge of m4-fix-core): read ``arm.unconfirmed`` directly. The getattr is
-    only there because this branch has the ArmState without the new field.
-    """
-    return bool(getattr(arm, "unconfirmed", False))
+    """``ArmState.unconfirmed``: the arm state is assumed, the controller did not confirm it."""
+    return bool(arm.unconfirmed)
 
 
 def can_be_armed(arm: Any | None) -> bool:
