@@ -6,13 +6,20 @@ window is open, the core keeps the cameras in stream mode and does not arm the s
 window sends ``SetPreview(open=True)`` when it opens and ``SetPreview(open=False)`` when it
 closes (Close button, Esc, window close button, end of the session, end of the app).
 
+The window needs a running session: if the proxy does not send ``SetPreview(open=True)``
+(no session), the window closes at once. It also closes when the app of the session ends
+(``app_ended``), also after a failed end.
+
 The window reads the frames with ``latest_frame(camera)`` from a QTimer in the UI thread. It
-never touches the link, the camera services or the storage.
+never touches the link, the camera services or the storage. It decodes and paints a camera
+view only when the camera gives a new frame (or the view changes its size). A JPEG frame
+whose header gives a size other than the size of the frame is not decoded.
 """
 
 from __future__ import annotations
 
 import contextlib
+import struct
 import time
 from collections import deque
 from collections.abc import Callable
@@ -22,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import cv2
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPaintEvent, QPen
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -47,10 +54,12 @@ UPDATE_INTERVAL_MS = 66
 FPS_WINDOW_NS = 1_000_000_000
 # After this time without a new frame, the view says that the image does not change.
 STALE_S = 1.0
+# The largest image that the preview decodes (a corrupt JPEG header can give any size).
+MAX_PIXELS = 4096 * 4096
 
 NOTE_TEXT = (
     "The strobe is not armed while this window is open. The cameras are in stream mode. "
-    "Close this window to arm the strobe again."
+    "Close this window before you push R to arm the strobe."
 )
 
 
@@ -59,6 +68,7 @@ class PreviewEvents(Protocol):
 
     camera_status: Any  # Signal(object): CameraStatus
     session_ended: Any  # Signal(object): SessionEnded
+    # Optional: app_ended (Signal(object): AppEnded, ui/bridge.py). The window closes on it.
 
 
 class PreviewProxy(Protocol):
@@ -70,22 +80,69 @@ class PreviewProxy(Protocol):
 
     def latest_frame(self, camera: str) -> Frame | None: ...
 
+    # Optional: camera_status(camera) -> the last CameraStatus (ui/bridge.py AppProxy).
+
 
 # ----- frame data (no Qt) ---------------------------------------------------------------------
 
 
-def decode_payload(payload: np.ndarray | bytes, encoding: str) -> np.ndarray | None:
+#: The JPEG start-of-frame markers (the frame header gives the image size).
+_SOF_MARKERS = frozenset(
+    {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
+)
+
+
+def jpeg_size(data: bytes | bytearray | memoryview) -> tuple[int, int] | None:
+    """(width, height) from the frame header of a JPEG, or None if there is no valid one."""
+    view = memoryview(data).cast("B")
+    if len(view) < 4 or view[0] != 0xFF or view[1] != 0xD8:
+        return None
+    i = 2
+    while i + 4 <= len(view):
+        if view[i] != 0xFF:
+            return None
+        marker = view[i + 1]
+        if marker == 0xFF:  # fill byte
+            i += 1
+            continue
+        if marker in (0x01, *range(0xD0, 0xD8)):  # markers without a length
+            i += 2
+            continue
+        if marker in (0xD9, 0xDA):  # end of image, start of scan: no frame header before
+            return None
+        (length,) = struct.unpack_from(">H", view, i + 2)
+        if length < 2:
+            return None
+        if marker in _SOF_MARKERS:
+            if i + 9 > len(view):
+                return None
+            height, width = struct.unpack_from(">HH", view, i + 5)
+            return width, height
+        i += 2 + length
+    return None
+
+
+def decode_payload(
+    payload: np.ndarray | bytes,
+    encoding: str,
+    expected: tuple[int, int] | None = None,
+) -> np.ndarray | None:
     """A 2-D uint8 image from a frame payload, or None if it cannot be decoded.
 
     A "png-gray8" payload is shown as it is (no copy). A "jpeg" payload is decoded to grey:
-    the cameras are monochrome, and the focus value needs grey.
+    the cameras are monochrome, and the focus value needs grey. A JPEG is decoded only if its
+    header gives ``expected`` (width, height), when given, and not more than ``MAX_PIXELS``:
+    a corrupt header could make the decoder take seconds and gigabytes.
     """
     if encoding == "png-gray8" and isinstance(payload, np.ndarray):
         return payload if payload.ndim == 2 and payload.dtype == np.uint8 else None
     if encoding == "jpeg" and isinstance(payload, bytes | bytearray | memoryview):
-        data = np.frombuffer(payload, dtype=np.uint8)
-        if data.size == 0:
+        size = jpeg_size(payload)
+        if size is None or size[0] * size[1] > MAX_PIXELS or size[0] * size[1] == 0:
             return None
+        if expected is not None and size != expected:
+            return None
+        data = np.frombuffer(payload, dtype=np.uint8)
         image = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
         return image if image is not None and image.ndim == 2 else None
     return None
@@ -133,7 +190,8 @@ class CameraFeed:
     error: str | None = None
 
     def update(self, frame: Frame | None, now_s: float) -> bool:
-        """Take the newest frame. Returns True if the image changed."""
+        """Take the newest frame. Returns True if the view must paint again (a new image,
+        or a frame that did not decode: its error text)."""
         if frame is None:
             if self.image is not None:
                 self.image = None
@@ -142,15 +200,16 @@ class CameraFeed:
                 self.fps.reset()
                 return True
             return False
-        if frame.sequence == self.sequence and self.image is not None:
-            return False
-        image = decode_payload(frame.payload, frame.encoding)
+        if frame.sequence == self.sequence:
+            return False  # the same frame (also one that did not decode): no second decode
+        # The sequence first: a frame that raises or does not decode is not tried again.
         self.sequence = frame.sequence
         self.last_new_s = now_s
         self.fps.add(frame.t_ns, frame.sequence)
+        image = decode_payload(frame.payload, frame.encoding, (frame.width, frame.height))
         if image is None:
             self.error = f"frame {frame.sequence}: the {frame.encoding} image did not decode"
-            return False
+            return True
         self.error = None
         self.image = image
         self.focus = focus_value(image)
@@ -194,6 +253,8 @@ class CameraView(QWidget):
         self._clock = clock
         self._qimage: QImage | None = None
         self._array: np.ndarray | None = None  # keeps the memory of _qimage
+        self._scaled: QPixmap | None = None  # the image at the size of the view
+        self._painted_lines: tuple[str, str] | None = None
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -205,21 +266,50 @@ class CameraView(QWidget):
         else:
             self._array = image if image.flags.c_contiguous else np.ascontiguousarray(image)
             self._qimage = to_qimage(self._array)
+        self._scaled = None
         self.update()
+
+    def texts_changed(self) -> bool:
+        """True if the overlay texts differ from the texts of the last paint."""
+        return self.overlay_lines() != self._painted_lines
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        self._scaled = None
+        super().resizeEvent(event)
+
+    def _scaled_pixmap(self, target: QRectF) -> QPixmap | None:
+        """The image scaled to ``target`` once for each new frame or size (smooth)."""
+        if self._qimage is None:
+            return None
+        width, height = round(target.width()), round(target.height())
+        if width <= 0 or height <= 0:
+            return None
+        cached = self._scaled
+        if cached is None or (cached.width(), cached.height()) != (width, height):
+            scaled = self._qimage.scaled(
+                width,
+                height,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            cached = QPixmap.fromImage(scaled)
+            self._scaled = cached
+        return cached
 
     def overlay_lines(self) -> tuple[str, str]:
         """The top line (camera, fps, focus) and the bottom line (status) of the overlay."""
         feed = self.feed
         parts = [f"Camera {feed.camera.upper()}"]
         fps = feed.fps.fps
-        parts.append(f"{fps:.1f} fps" if fps is not None else "-- fps")
+        stale = feed.stale_s(self._clock())
+        # No frames for a time: the last measured rate is not true now.
+        parts.append(f"{fps:.1f} fps" if fps is not None and stale is None else "-- fps")
         if feed.focus is not None:
             best = feed.best.best
             parts.append(f"focus {feed.focus:.1f}")
             if best is not None:
                 parts.append(f"best {best:.1f}")
         bottom = feed.status_text
-        stale = feed.stale_s(self._clock())
         if stale is not None:
             bottom = f"No new image for {stale:.0f} s. {bottom}"
         if feed.error:
@@ -232,12 +322,16 @@ class CameraView(QWidget):
             painter.fillRect(self.rect(), QColor(16, 16, 16))
             area = QRectF(self.rect())
             top, bottom = self.overlay_lines()
-            if self._qimage is None:
+            self._painted_lines = (top, bottom)
+            pixmap = None
+            target = QRectF()
+            if self._qimage is not None:
+                target = image_rect(self._qimage.width(), self._qimage.height(), area)
+                pixmap = self._scaled_pixmap(target)
+            if pixmap is None:
                 self._paint_no_image(painter, area)
             else:
-                target = image_rect(self._qimage.width(), self._qimage.height(), area)
-                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-                painter.drawImage(target, self._qimage)
+                painter.drawPixmap(target.topLeft(), pixmap)
                 self._paint_cross(painter, target)
                 self._paint_focus_bar(painter, target)
             self._paint_text(painter, area, top, Qt.AlignmentFlag.AlignTop)
@@ -344,17 +438,34 @@ class PreviewWindow(QDialog):
             (proxy.events.camera_status, self.on_camera_status),
             (proxy.events.session_ended, self.on_session_ended),
         ]
+        app_ended = getattr(proxy.events, "app_ended", None)
+        if app_ended is not None:
+            self._connections.append((app_ended, self.on_session_ended))
         app = QCoreApplication.instance()
         if app is not None:
             self._connections.append((app.aboutToQuit, self._finish))
         for signal, slot in self._connections:
             signal.connect(slot)
 
+        # The last status of each camera: the core sends a CameraStatus only on a change.
+        last_status = getattr(proxy, "camera_status", None)
+        if callable(last_status):
+            for camera in CAMERAS:
+                status = last_status(camera)
+                if status is not None:
+                    self.on_camera_status(status)
+
         self.timer = QTimer(self)
         self.timer.setInterval(interval_ms)
         self.timer.timeout.connect(self.update_frames)
         # The core puts the cameras in stream mode and refuses to arm from now on.
-        self.proxy.command(cmd.SetPreview(open=True))
+        self.refused = self.proxy.command(cmd.SetPreview(open=True)) is False
+        if self.refused:
+            # No session: the core cannot block the arm, thus no preview. Nothing to undo.
+            self._finished = True
+            self._disconnect()
+            self.deleteLater()
+            return
         self.timer.start()
 
     @property
@@ -363,19 +474,23 @@ class PreviewWindow(QDialog):
         return self._finished
 
     def update_frames(self) -> None:
-        """Read the newest frame of each camera (the QTimer calls this)."""
+        """Read the newest frame of each camera (the QTimer calls this). An error of one
+        camera does not stop the other. A view paints again only for a new frame, or once
+        each second for the texts (fps, the time without a new image)."""
         now = self._clock()
         for camera in CAMERAS:
             feed = self.feeds[camera]
+            view = self.views[camera]
             try:
                 frame = self.proxy.latest_frame(camera)
-            except Exception as exc:  # the app ended or the camera service is gone
-                frame = None
-                feed.error = f"no frame: {exc}"
-            if feed.update(frame, now):
-                self.views[camera].image_changed()
-            else:
-                self.views[camera].update()  # fps, stale time, status
+                changed = feed.update(frame, now)
+            except Exception as exc:  # the app ended, the camera service is gone, a bad frame
+                feed.error = f"no frame: {type(exc).__name__}: {exc}"
+                changed = True
+            if changed:
+                view.image_changed()
+            elif view.texts_changed():
+                view.update()
 
     def on_camera_status(self, status: CameraStatus) -> None:
         feed = self.feeds.get(status.camera)
@@ -399,17 +514,20 @@ class PreviewWindow(QDialog):
         for view in self.views.values():
             view.update()
 
+    def _disconnect(self) -> None:
+        for signal, slot in self._connections:
+            with contextlib.suppress(RuntimeError, TypeError):
+                signal.disconnect(slot)
+        self._connections.clear()
+        _open_windows.discard(self)
+
     def _finish(self) -> None:
         """Stop the timer and send SetPreview(open=False). Only one time."""
         if self._finished:
             return
         self._finished = True
         self.timer.stop()
-        for signal, slot in self._connections:
-            with contextlib.suppress(RuntimeError, TypeError):
-                signal.disconnect(slot)
-        self._connections.clear()
-        _open_windows.discard(self)
+        self._disconnect()
         self.proxy.command(cmd.SetPreview(open=False))
 
     def done(self, result: int) -> None:
@@ -437,13 +555,18 @@ def find_preview(parent: QWidget | None) -> PreviewWindow | None:
     return None
 
 
-def open_preview(parent: QWidget | None, app_proxy: PreviewProxy) -> None:
-    """Open the setup preview, or bring the open one to the front (one window only)."""
+def open_preview(parent: QWidget | None, app_proxy: PreviewProxy) -> PreviewWindow | None:
+    """Open the setup preview, or bring the open one to the front (one window only).
+
+    Returns None if the proxy did not send ``SetPreview(open=True)`` (no session)."""
     window = find_preview(parent)
     if window is None:
         window = PreviewWindow(parent, app_proxy)
+        if window.refused:
+            return None
         if parent is None:
             _open_windows.add(window)
     window.show()
     window.raise_()
     window.activateWindow()
+    return window

@@ -15,14 +15,16 @@ from flopshot.ui import focus as focus_module
 from flopshot.ui.focus import BestFocus, centre_region, focus_value, to_gray
 
 
-def scene(width: int = 640, height: int = 400, seed: int = 3) -> np.ndarray:
+def scene(width: int = 640, height: int = 400, seed: int = 3, noise: bool = True) -> np.ndarray:
     """A sharp synthetic scene: a checker pattern, a ball and noise."""
     rng = np.random.default_rng(seed)
     yy, xx = np.mgrid[0:height, 0:width]
     image = (((xx // 8) + (yy // 8)) % 2 * 160 + 40).astype(np.uint8)
     cv2.circle(image, (width // 2, height // 2), height // 10, 250, -1)
-    noise = rng.integers(-10, 10, size=image.shape)
-    return np.clip(image.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+    if not noise:
+        return image
+    noise_values = rng.integers(-10, 10, size=image.shape)
+    return np.clip(image.astype(np.int16) + noise_values, 0, 255).astype(np.uint8)
 
 
 def test_sharper_image_gives_a_larger_value() -> None:
@@ -62,15 +64,38 @@ def test_colour_and_small_images() -> None:
         to_gray(np.zeros((4, 4), np.float32))
 
 
-def test_best_focus_keeps_the_maximum_until_reset() -> None:
-    best = BestFocus()
+def test_best_focus_keeps_the_largest_median_until_reset() -> None:
+    best = BestFocus(frames=5)
     assert best.best is None
     assert best.add(5.0) == 5.0
-    assert best.add(3.0) == 5.0
-    assert best.add(8.0) == 8.0
+    assert best.add(3.0) == 5.0  # median of 5 and 3 is 4
+    # One noisy frame does not set the best value: the median of 5 frames in a row does.
+    assert best.add(50.0) == 5.0  # median(5, 3, 50) = 5
+    for _ in range(3):
+        best.add(8.0)
+    assert best.best == 8.0  # median(3, 50, 8, 8, 8) = 8
     best.reset()
     assert best.best is None
     assert best.add(2.0) == 2.0
+
+
+def test_noise_does_not_hide_a_small_focus_step() -> None:
+    """Review of milestone 4 (focus_study.py): with camera noise and JPEG, the step from
+    2 px to 3 px of blur must be larger than the spread from frame to frame."""
+    rng = np.random.default_rng(1)
+    sharp = scene(noise=False)
+
+    def frame(sigma: float) -> np.ndarray:
+        blurred = cv2.GaussianBlur(sharp, (0, 0), sigma).astype(np.float32)
+        noisy = np.clip(blurred + rng.normal(0, 8, sharp.shape), 0, 255).astype(np.uint8)
+        ok, data = cv2.imencode(".jpg", noisy, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        assert ok
+        return cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+
+    at2 = [focus_value(frame(2.0)) for _ in range(8)]
+    at3 = [focus_value(frame(3.0)) for _ in range(8)]
+    spread = max(float(np.std(at2)), float(np.std(at3)))
+    assert float(np.mean(at2)) - float(np.mean(at3)) > 5 * spread
 
 
 def test_focus_value_is_fast_for_a_1280x800_frame() -> None:

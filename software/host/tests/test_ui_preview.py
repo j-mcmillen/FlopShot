@@ -30,6 +30,7 @@ class FakeEvents(QObject):
     camera_status = Signal(object)
     message = Signal(object)
     session_ended = Signal(object)
+    app_ended = Signal(object)
 
 
 class FakeProxy:
@@ -38,9 +39,15 @@ class FakeProxy:
         self.commands: list[Any] = []
         self.frames: dict[str, Frame | None] = {}
         self.calls = 0
+        self.result: Any = None  # False: as AppProxy without a session (nothing sent)
+        self.statuses: dict[str, CameraStatus] = {}
 
-    def command(self, command: Any) -> None:
+    def command(self, command: Any) -> Any:
         self.commands.append(command)
+        return self.result
+
+    def camera_status(self, camera: str) -> CameraStatus | None:
+        return self.statuses.get(camera)
 
     def latest_frame(self, camera: str) -> Frame | None:
         self.calls += 1
@@ -169,6 +176,39 @@ def test_timer_reads_frames_at_about_15_fps(parent: QWidget) -> None:
 
 def test_note_says_the_strobe_is_not_armed() -> None:
     assert "strobe is not armed while this window is open" in pw.NOTE_TEXT
+    assert "Close this window before you push R to arm the strobe." in pw.NOTE_TEXT
+
+
+def test_no_preview_when_the_proxy_does_not_send_set_preview(
+    parent: QWidget, qapp: QApplication
+) -> None:
+    """Review P-1 (inverted): without a session the window stayed open, the core did not
+    know it, and the next session could arm with the preview open."""
+    proxy = FakeProxy()
+    proxy.result = False
+    assert pw.open_preview(parent, proxy) is None
+    qapp.processEvents()
+    assert pw.find_preview(parent) is None
+    assert previews(proxy) == [True]  # tried once; no SetPreview(False) for nothing
+    assert all(not w.isVisible() for w in parent.findChildren(pw.PreviewWindow))
+
+
+def test_app_end_closes_the_preview(parent: QWidget) -> None:
+    """Review P-1: the preview closes when the app of the session ends (also a failed end,
+    which gives no SessionEnded)."""
+    proxy = FakeProxy()
+    window = open_window(parent, proxy)
+    proxy.events.app_ended.emit(object())
+    assert window.finished_preview and previews(proxy) == [True, False]
+
+
+def test_preview_starts_from_the_last_camera_status(parent: QWidget) -> None:
+    """Review P-3 (inverted): a preview opened after a disconnect said "Status not known."."""
+    proxy = FakeProxy()
+    proxy.statuses = {"b": CameraStatus(1, "b", False, None, "Camera B is disconnected.")}
+    window = open_window(parent, proxy)
+    assert window.views["b"].overlay_lines()[1] == "Camera B is disconnected."
+    assert window.feeds["a"].status_text == "Status not known."
 
 
 # ----- frames ---------------------------------------------------------------------------------
@@ -206,6 +246,82 @@ def test_jpeg_frames_decode(parent: QWidget) -> None:
     assert decoded is not None and decoded.shape == (400, 640)
     assert np.mean(np.abs(decoded.astype(int) - image.astype(int))) < 5
     assert window.feeds["b"].image is None
+
+
+def jpeg_with_size(image: np.ndarray, width: int, height: int) -> bytes:
+    """A JPEG whose frame header (SOF) gives a different size."""
+    ok, encoded = cv2.imencode(".jpg", image)
+    assert ok
+    data = bytearray(encoded.tobytes())
+    i = data.find(b"\xff\xc0")
+    data[i + 5 : i + 7] = height.to_bytes(2, "big")
+    data[i + 7 : i + 9] = width.to_bytes(2, "big")
+    return bytes(data)
+
+
+def test_jpeg_size_from_the_frame_header() -> None:
+    image = scene(320, 200)
+    ok, encoded = cv2.imencode(".jpg", image)
+    assert ok and pw.jpeg_size(encoded.tobytes()) == (320, 200)
+    assert pw.jpeg_size(jpeg_with_size(image, 30000, 30000)) == (30000, 30000)
+    assert pw.jpeg_size(b"") is None and pw.jpeg_size(b"\xff\xd8\xff\xd9") is None
+    assert pw.jpeg_size(b"not a jpeg") is None
+    ok, progressive = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_PROGRESSIVE, 1])
+    assert ok and pw.jpeg_size(progressive.tobytes()) == (320, 200)
+
+
+def test_a_corrupt_jpeg_header_is_not_decoded(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review P-5 (inverted): a JPEG with a huge size in its header took 1.5 s and 1.8 GB in
+    the UI thread at each tick, and its exception stopped camera B too."""
+    decodes: list[int] = []
+    real = cv2.imdecode
+    monkeypatch.setattr(pw.cv2, "imdecode", lambda d, f: decodes.append(1) or real(d, f))
+    image = scene(320, 200)
+    huge = jpeg_with_size(image, 30000, 30000)
+    assert pw.decode_payload(huge, "jpeg") is None  # more than MAX_PIXELS
+    assert pw.decode_payload(jpeg_with_size(image, 640, 400), "jpeg", (320, 200)) is None
+    assert decodes == []
+    proxy = FakeProxy()
+    proxy.frames = {
+        "a": Frame("a", 1, 0, huge, "jpeg", 320, 200),
+        "b": jpeg_frame("b", 1, image),
+    }
+    window = open_window(parent, proxy)
+    for _ in range(3):
+        window.update_frames()
+    assert window.feeds["a"].image is None and "did not decode" in (window.feeds["a"].error or "")
+    assert window.feeds["b"].image is not None
+    assert decodes == [1]  # camera B only, one time
+
+
+def test_an_exception_of_one_camera_does_not_stop_the_other(
+    parent: QWidget, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review P-5: the sequence is kept before the decode, thus a frame that raises is not
+    tried again at each tick."""
+    calls: list[str] = []
+    real = pw.decode_payload
+
+    def decode(payload: Any, encoding: str, expected: Any = None) -> Any:
+        calls.append(encoding)
+        if encoding == "jpeg":
+            raise MemoryError("decoder")
+        return real(payload, encoding, expected)
+
+    monkeypatch.setattr(pw, "decode_payload", decode)
+    proxy = FakeProxy()
+    proxy.frames = {
+        "a": jpeg_frame("a", 1, scene(320, 200)),
+        "b": grey_frame("b", 1, scene(320, 200)),
+    }
+    window = open_window(parent, proxy)
+    window.update_frames()
+    window.update_frames()
+    assert "MemoryError" in (window.feeds["a"].error or "")
+    assert window.feeds["b"].image is not None
+    assert calls.count("jpeg") == 1
 
 
 def test_decode_payload_rejects_bad_data() -> None:
@@ -288,7 +404,35 @@ def test_fps_and_stale_image(parent: QWidget) -> None:
     assert fps == pytest.approx(120.0, rel=0.01)
     assert "120.0 fps" in window.views["a"].overlay_lines()[0]
     now[0] += 3.0
-    assert "No new image for 3 s" in window.views["a"].overlay_lines()[1]
+    top, bottom = window.views["a"].overlay_lines()
+    assert "No new image for 3 s" in bottom
+    assert "-- fps" in top  # review P-6: no rate while no frames arrive
+    window.close()
+
+
+def test_views_paint_only_for_a_new_frame_or_a_new_text(parent: QWidget) -> None:
+    """Review P-8: both views painted at each tick (4-5 ms each) without a new frame."""
+    now = [100.0]
+    proxy = FakeProxy()
+    window = pw.PreviewWindow(parent, proxy, clock=lambda: now[0])
+    window.timer.stop()
+    window.show()
+    painted: list[str] = []
+    for camera, view in window.views.items():
+        view.update = lambda c=camera: painted.append(c)  # type: ignore[method-assign]
+    image = scene(320, 200)
+    proxy.frames = {"a": grey_frame("a", 1, image)}
+    window.update_frames()
+    assert painted.count("a") == 1
+    window.views["a"].grab()  # a real paint: it keeps the texts of the overlay
+    window.views["b"].grab()
+    painted.clear()
+    for _ in range(5):
+        window.update_frames()  # no new frame, the same texts
+    assert painted == []
+    now[0] += 2.0  # the image is stale now: the texts change
+    window.update_frames()
+    assert painted == ["a"]
     window.close()
 
 
@@ -357,3 +501,34 @@ def test_one_update_with_two_1280x800_frames_takes_less_than_15_ms(parent: QWidg
         times.append(time.perf_counter() - start)
     best = sorted(times)[len(times) // 2]  # the median, so one slow run does not fail
     assert best < 0.015, f"median update {best * 1000:.1f} ms"
+
+
+def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None:
+    """Review P-7: a realistic case (camera noise, JPEG quality 85, ~280 KB a frame)."""
+    proxy = FakeProxy()
+    window = open_window(parent, proxy)
+    window.resize(1280, 520)
+    window.show()
+    rng = np.random.default_rng(5)
+    frames = []
+    for k in range(4):
+        noisy = scene().astype(np.float32) + rng.normal(0, 8, (800, 1280))
+        image = np.clip(cv2.GaussianBlur(noisy, (0, 0), 0.5 + k * 0.3), 0, 255).astype(np.uint8)
+        ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        assert ok
+        frames.append(data.tobytes())
+    assert len(frames[0]) > 150_000
+    times = []
+    for seq in range(12):
+        data = frames[seq % len(frames)]
+        proxy.frames = {
+            c: Frame(c, seq, seq * 8_333_333, data, "jpeg", 1280, 800) for c in ("a", "b")
+        }
+        start = time.perf_counter()
+        window.update_frames()
+        window.views["a"].grab()  # grab() paints (repaint() can skip offscreen)
+        window.views["b"].grab()
+        times.append(time.perf_counter() - start)
+    median = sorted(times)[len(times) // 2]
+    # About 15 updates in one second: an update must take much less than 66 ms.
+    assert median < 0.040, f"median update {median * 1000:.1f} ms"
