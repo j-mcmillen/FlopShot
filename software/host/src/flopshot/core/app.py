@@ -13,7 +13,12 @@ storage writer, core), gives commands to the core and ends the session in the co
 If the start fails, the app stops the parts that exist in the reverse order, closes the
 Session without an end (its lock is released) and raises the error again.
 
-It never arms the strobe. The user interface (milestone 4) and the headless runner use it.
+The user interface (milestone 4) and the headless runner use it. Only the arm manager of the
+core (core/arm.py) arms the strobe, on the commands ``Ready`` and ``BenchArm``; the runner
+never sends them.
+
+The UI reads the camera rings only through the read-only accessors ``latest_frame`` and
+``camera_settings`` (thread-safe: the ring and the service have locks).
 """
 
 from __future__ import annotations
@@ -24,8 +29,9 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from flopshot.cameras.interface import CameraId, CameraLayer, CameraMode
+from flopshot.cameras.interface import CameraId, CameraLayer, CameraMode, Frame
 from flopshot.cameras.service import CameraService, ServiceConfig
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -133,11 +139,14 @@ class CaptureApp:
             now=lambda: self.clock.utc_text(self.clock.now_ns()),
         )
         self.link_log = session.open_link_log(self.clock)
+        # The arm guard is always on in the app: only the ArmLink of the arm manager can
+        # send an arm command (it takes the only arm key of the client).
+        options = {**self._link_options, "arm_guard": True}
         self.link = LinkClient(
             self.transport,
             clock=self.clock,
             link_log=self.link_log,
-            **self._link_options,  # type: ignore[arg-type]
+            **options,  # type: ignore[arg-type]
         )
         core_box: list[Core] = []
 
@@ -234,6 +243,20 @@ class CaptureApp:
         if self.core is None:
             raise RuntimeError("the session is not started")
         self.core.put(command)
+
+    # ------------------------------------------------------------------ read-only accessors
+
+    def latest_frame(self, camera: CameraId) -> Frame | None:
+        """The newest frame in the ring of the camera (the setup preview), or None. The frame
+        stays in the ring. Thread-safe."""
+        service = self.services.get(camera)
+        return None if service is None else service.latest()
+
+    def camera_settings(self, camera: CameraId) -> dict[str, Any]:
+        """The camera service ``settings()``: exposure, gain, ranges if known, pixels, format.
+        A copy; empty if the camera has no service. Thread-safe."""
+        service = self.services.get(camera)
+        return {} if service is None else service.settings()
 
     # ------------------------------------------------------------------ end
 

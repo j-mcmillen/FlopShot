@@ -68,6 +68,9 @@ def start_app(
     )
     app.start()
     events.wait(out.LinkStatus, pred=lambda e: e.ready)
+    # The stop of the session start (design 9.1) is confirmed: a test can arm the simulator
+    # with test_ready() now (else that stop can come after it).
+    events.wait(out.ArmState, pred=lambda e: e.state != "stopped" and not e.unconfirmed)
     events.wait(out.CameraStatus, 2, pred=lambda e: e.connected)
     return app, events
 

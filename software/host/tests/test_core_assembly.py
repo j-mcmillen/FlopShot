@@ -370,7 +370,7 @@ def test_restart_in_the_middle_of_a_shot(tmp_path: Any) -> None:
     rig.frame("b", cam_s(5.0) + 0.03)
     lines = rig.lines(1, 5.0)
     rig.feed(lines[:5], at_s=5.2)  # the controller restarts during the radar lines
-    rig.core.armed = True
+    rig.state_ready()  # the controller is armed
     rig.link.settings = sim_settings.default_settings()  # the controller restarts
     new_boot = 999
     rig.clock.set_ns(round(5.3e9))

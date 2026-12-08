@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 3 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app has no windows at this time.
+**Status: milestone 4 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window, the setup preview and the arm functions.
 
 | Document | Contents |
 | --- | --- |
@@ -16,9 +16,129 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 
-## Run
+## Run the app
 
-    uv run flopshot --env
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
+
+The command `flopshot` opens the main window of the capture app. The window shows the state of the controller and the cameras, the verdict of each record, the images, the checks and the radar data. The design is in [the capture app design](../docs/capture-app-design.md), sections 8 to 12.
+
+Open a terminal in the folder `software\host`. With the simulated controller and two test cameras (no hardware), do the command:
+
+    uv run flopshot --sim
+
+With the controller board, do the command (use your port name):
+
+    uv run flopshot --port COM5
+
+1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
+2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Push R again to start the arm time again. Until firmware issue #50 is done, only R and the Ready button extend the arm time: the other keys and buttons do not. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last push of R (controller setting, default 3600 s).
+4. To disarm the strobe, push Esc (or the button "Esc  Stop").
+
+With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
+
+### Main window
+
+| Part | Contents |
+| --- | --- |
+| Status row | The controller (with the firmware version), camera A and camera B (with the mode), the arm state (with the time that remains), the time that remains for automatic extensions, the free disk space. Each "Connect" button connects the controller or a camera again. |
+| Session row | The session name and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. |
+| Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
+| Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
+| Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
+| Checks | The result of each check. The checks that the verdict needs are in bold. |
+| Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
+| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
+| Messages | The warnings and the errors of the app. Errors are red. |
+
+The menu "Tools" opens the settings window and the setup preview. The menu "Connection" connects the controller or a camera again.
+
+The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
+
+| Text | Meaning |
+| --- | --- |
+| ARMED 287 s | The strobe is armed. The time that remains. "(link lost)": the app cannot stop the strobe. The strobe disarms at the end of the time. |
+| STOP SENT - STILL ARMED | The app sent stop. The controller did not confirm it yet. |
+| FAULT - STOP NOT CONFIRMED | A fault. The controller did not confirm the disarm yet. |
+| MAYBE ARMED until 14:36:05 | The controller did not confirm the arm state. Keep away from the emitters until this time. This text can also stay after the end of a session, and at the start of the next session. |
+| MAYBE ARMED (stop not confirmed) | A new session sends stop first: a crashed app can leave the strobe armed. The controller did not confirm the stop yet. |
+| NOT ARMED | The strobe is not armed. |
+| Arm state not known (no session) | No session is open. |
+
+The window fits a screen of 1366 x 768 pixels. The app opens it maximised. If you show an older record of the history, the keys F, B, L and N still change the last record. The verdict bar tells you this.
+
+### Keys
+
+The keys operate when the main window has the focus and no text field is active. The label of each button shows its key first, for example "M  Missed shot".
+
+Esc is different. Esc always stops the strobe:
+
+- In the main window, also when a text field is active.
+- In a dialog of the main window. The setup preview also closes. The settings window stays open.
+- The fault window does not close with Esc.
+
+The Stop button always operates.
+
+| Key | Function |
+| --- | --- |
+| R | Arm the strobe, or extend the arm time |
+| Esc | Stop: disarm the strobe now |
+| M | Missed shot |
+| F | False trigger (toggle) on the last record |
+| B | Bad capture (toggle) on the last record |
+| Ctrl+Z | Undo the last label change |
+| 1 to 9, 0 | Select a club from the first 10 clubs of the club list |
+| C, Shift+C | Next club, previous club |
+| T | Ball type: normal or radar |
+| P | Next player |
+| L | Apply the current club, ball type and player to the last record |
+| N | Type a note for the last record (the note field) |
+| Ctrl+T | Manual trigger (`trig`) |
+
+Only R and the Ready button extend the arm time. The other keys and buttons do not extend it. This rule stays until firmware issue #50 (a command that only extends the arm time) is done. Esc and the Stop button never extend it.
+
+Without a session, Esc shows "No session: the app cannot send stop." While the session ends, only Esc and the Stop button operate.
+
+### Settings and setup preview
+
+The menu "Tools" opens these windows.
+
+- Settings: the controller settings (with their ranges), the camera controls, the arm time and the bench arm. The bench arm is only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on the bench arm button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm: Enter, Space, Esc and Y give "No". Without a session, the window shows "No session: not sent." for each change. It reads the controller settings when the next session starts.
+- Setup preview: the live image of each camera, with a centre cross and a focus value. It opens only while a session runs. The app disarms the strobe when the preview opens, and it does not arm while the preview is open. Close the preview before you push R. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames.
+
+### Fault
+
+If the firmware reports a fault of the strobe, a red window opens over the main window. It shows the text of the firmware. If the text tells you to disconnect the power supply, the window shows this instruction first, and the title says that the emitters can still be on. Do it immediately. The app does not arm the strobe until you close the window. Esc, Space and Enter do not close this window: click its button. Do the steps of the fault text before you arm again. If the text tells you to restart the controller, restart it first.
+
+### End the session
+
+Select "End the session" in the menu "Session", or close the main window. The app sends `stop` to the controller, writes the open records and ends the session. Wait until the window closes.
+
+### The console window (Windows)
+
+The app writes its log lines in the console window (the terminal) where you started it.
+
+- Do not close the console window while a session is open. This stops the app immediately: the app cannot send `stop`, and the strobe stays armed until the end of its arm time (a maximum of 600 s). Close the main window of the app first.
+- Ctrl+C in the console window has the same effect as a close of the main window, without the question: the app sends `stop`, ends the session and closes. Wait until the window closes.
+- Do not select text in the console window while the app operates. In a Windows console with QuickEdit mode, a selection stops the log output of the app until you push Enter or Esc. This can also delay the work of the app (for example `stop`). To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
+
+### Options
+
+| Option | Function |
+| --- | --- |
+| `--sim` | The simulated controller and two test cameras |
+| `--port COM5` | The serial port of the controller |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal. The port must be 1 to 65535. |
+| `--every 15` | With `--sim`: the time in seconds between two shots while the simulated controller is armed |
+| `--seed 1` | With `--sim`: the random seed of the simulated controller |
+| `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
+| `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
+| `--no-cameras` | Do not open the cameras |
+| `--env` | Show the versions and the clock resolution, then stop |
+
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), and `--every` and `--seed` without `--sim`.
+
+The app keeps the club list, the players and the last values of the start-session window for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ## Camera probe (issue #26)
 
@@ -112,7 +232,7 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 
 The tool `flopshot-record` records a session without the user interface. It starts a session in the data root, receives the shots, matches the camera frames, does the checks and writes the records. It shows one line for each event: the record number, the verdict, the checks that failed, the progress of a missed-shot transfer, the warnings and the errors.
 
-**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, arm the controller in a different way. Milestone 4 adds the arm functions to the app.
+**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, use the app `flopshot` (section "Run the app").
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
 

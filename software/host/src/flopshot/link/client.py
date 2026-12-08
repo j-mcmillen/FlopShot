@@ -81,12 +81,59 @@ class LinkNotConnected(LinkError):
     """The port is not open, or it closed during the request."""
 
 
+class NotConnectedNotSent(LinkNotConnected):
+    """The port was not open before the write: the line did not go to the controller."""
+
+
 class RequestTimeout(LinkError):
     """No ack arrived in the time-out."""
 
 
 class ProtocolVersionError(LinkError):
     """The controller has a protocol version that the app does not accept."""
+
+
+class CommandRefused(LinkError):
+    """The client refused the command before it sent it (the arm guard)."""
+
+
+# --- The arm guard (capture app design 9.1) -----------------------------------------------
+#: The first words of the firmware commands that arm the strobe or fire the emitters
+#: (controller link 7.4; the firmware console: arm, flash, flashtest, hold, selftest).
+ARM_WORDS = frozenset({"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest"})
+#: The arm words that the holder of the arm key may send (the ArmLink of the arm manager).
+KEY_WORDS = frozenset({"ready"})
+#: With the arm guard, a line may contain only these characters: printable ASCII (0x21 to
+#: 0x7E) and the space, but no double quote and no backslash. The firmware can turn a line
+#: with other characters into an arm word that the guard does not see:
+#: - the line reader (firmware cmdline.c feed()) ignores control bytes and non-ASCII bytes,
+#:   deletes a character for each backspace (0x08, 0x7F), forgets the line at Ctrl-C (0x03)
+#:   and skips escape sequences (ESC, 0x1B);
+#: - the argv split of esp_console removes double quotes and backslashes ("re""ady" and
+#:   re\ady give the word ready).
+GUARD_CHARS = (frozenset(chr(c) for c in range(0x21, 0x7F)) - {'"', "\\"}) | {" "}
+
+
+def unsafe_chars(line: str) -> str:
+    """The characters of ``line`` that the arm guard does not accept (empty if none)."""
+    return "".join(sorted({c for c in line if c not in GUARD_CHARS}))
+
+
+def _check_guard_chars(line: str) -> None:
+    bad = unsafe_chars(line)
+    if bad:
+        raise CommandRefused(
+            f"the arm guard refused a line with the characters {bad!r}: only printable ASCII "
+            "and the space, without '\"' and '\\', can go to the controller"
+        )
+
+
+def first_word(command: str) -> str:
+    """The command word of a line, in lower case, without a request number ``@<n>``."""
+    words = command.split()
+    if words and words[0].startswith("@"):
+        words = words[1:]
+    return words[0].lower() if words else ""
 
 
 # --- Items on the output queue -------------------------------------------------------------
@@ -226,6 +273,7 @@ class LinkClient:
         clock_interval_s: float | None = CLOCK_INTERVAL_S,
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
+        arm_guard: bool = False,
     ) -> None:
         """
         ``min_proto``: the client refuses a controller with a lower protocol version.
@@ -239,6 +287,10 @@ class LinkClient:
 
         ``reconnect_s``: the time between two opens of the port, after a failed open and
         after a lost connection. Also the time before a failed handshake is tried again.
+
+        ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
+        ``ARM_WORDS`` unless the call gives the arm key (``arm_key()``, one holder only), and
+        then only ``ready``. ``send_console`` refuses them always.
         """
         self.transport = transport
         self.clock = clock or AppClock()
@@ -250,6 +302,8 @@ class LinkClient:
         self._clock_interval_s = clock_interval_s
         self._hello_timeout_s = hello_timeout_s
         self._margin_s = timeout_margin_s
+        self._arm_guard = arm_guard
+        self._arm_key: object | None = None
 
         self._lock = threading.Lock()  # short sections only: the pending table, the counters
         self._write_lock = threading.Lock()
@@ -332,14 +386,43 @@ class LinkClient:
         self._refused = False
         self._wake.set()
 
+    def reconnect_now(self) -> None:
+        """Try to open the port now, not after ``reconnect_s`` (design 12: connect again
+        without a restart of the app). Also after a ``LinkRefused`` (as ``retry``). No
+        effect while the port is open."""
+        self.retry()
+
     # --- requests -------------------------------------------------------------------------
 
-    def request(self, command: str, timeout: float | None = None) -> Reply:
+    def arm_key(self) -> object:
+        """The private key for the arm commands. Only the first caller gets it: the
+        ``ArmLink`` of the arm manager (core/safety.py). Raises ``CommandRefused`` after."""
+        with self._lock:
+            if self._arm_key is not None:
+                raise CommandRefused("the arm key was given already")
+            self._arm_key = key = object()
+        return key
+
+    def _check_arm_guard(self, command: str, key: object | None) -> None:
+        if not self._arm_guard:
+            return
+        _check_guard_chars(command)
+        word = first_word(command)
+        if word not in ARM_WORDS:
+            return
+        if key is None or key is not self._arm_key or word not in KEY_WORDS:
+            raise CommandRefused(f"the arm guard refused '{word}': only the arm manager arms")
+
+    def request(
+        self, command: str, timeout: float | None = None, *, arm_key: object | None = None
+    ) -> Reply:
         """Send ``@<n> <command>`` and wait for its ack.
 
         Returns the reply also if ``ok`` is false (the firmware refused the command).
-        Raises ``RequestTimeout``, ``LinkNotConnected`` or ``ProtocolVersionError``.
+        Raises ``RequestTimeout``, ``LinkNotConnected``, ``ProtocolVersionError`` or
+        ``CommandRefused`` (the arm guard; nothing was sent).
         """
+        self._check_arm_guard(command, arm_key)
         if self._refused:
             raise ProtocolVersionError("the controller protocol version is not accepted")
         hello = self._hello
@@ -376,15 +459,20 @@ class LinkClient:
         return self._last_number
 
     def send_console(self, text: str) -> None:
-        """Send a console command without a request number. The firmware sends no ack."""
+        """Send a console command without a request number. The firmware sends no ack.
+        With the arm guard, the arm words are refused (``CommandRefused``)."""
         if any(c in text for c in "\r\n"):
             raise ValueError("a command must be one line")
+        if self._arm_guard:
+            _check_guard_chars(text)
+            if first_word(text) in ARM_WORDS:
+                raise CommandRefused(f"the arm guard refused '{first_word(text)}' on the console")
         self._send_line(text)
 
     def _send_line(self, line: str) -> int:
         with self._write_lock:
             if not self._connected:
-                raise LinkNotConnected("the link is not connected")
+                raise NotConnectedNotSent("the link is not connected")
             sent_ns = self.clock.now_ns()
             if self.link_log is not None:
                 self.link_log.write(sent_ns, SENT, line)
@@ -454,7 +542,7 @@ class LinkClient:
             return
         if not self._connected:
             if not self._try_open():
-                self._stop.wait(self._reconnect_s)
+                self._wait_reconnect()
             return
         try:
             line = self.transport.read_line(0.1)
@@ -462,7 +550,7 @@ class LinkClient:
             self._on_lost(str(exc))
             # Design section 12: try again each reconnect_s, also after a lost connection.
             # Without this wait, a peer that accepts and closes at once gives a tight loop.
-            self._stop.wait(self._reconnect_s)
+            self._wait_reconnect()
             return
         if line is None:
             return
@@ -475,6 +563,12 @@ class LinkClient:
             self._on_ack(item, t_ns)
         elif isinstance(item, Hello):
             self._on_hello(item, t_ns)
+
+    def _wait_reconnect(self) -> None:
+        """Wait ``reconnect_s`` before the next open. ``stop()`` and ``reconnect_now()`` end
+        the wait (both set ``_wake``)."""
+        self._wake.wait(self._reconnect_s)
+        self._wake.clear()
 
     def _check_link_log(self) -> None:
         """Report a write error of link.log one time. The link continues without the file."""

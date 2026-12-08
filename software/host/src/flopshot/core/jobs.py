@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -35,8 +35,9 @@ class JobDone:
 class Jobs(Protocol):
     def submit(self, tag: str, fn: Callable[[], Any], **data: Any) -> None: ...
 
-    def drop_queued(self) -> list[str]:
-        """Remove the jobs that did not start. Returns their tags."""
+    def drop_queued(self, tags: Collection[str] | None = None) -> list[str]:
+        """Remove the jobs that did not start (only those with a tag in ``tags``, if given).
+        Returns their tags. The other jobs stay in the queue, in their order."""
         ...
 
     def close(self, timeout: float | None = None) -> None: ...
@@ -66,9 +67,14 @@ class JobRunner:
             raise RuntimeError("the job runner is closed")
         self._queue.put((tag, fn, data))
 
-    def drop_queued(self) -> list[str]:
-        """Remove the jobs that did not start (the job in work continues). Their tags."""
+    def drop_queued(self, tags: Collection[str] | None = None) -> list[str]:
+        """Remove the jobs that did not start (the job in work continues). Their tags.
+
+        With ``tags``: only the jobs with one of these tags; the others go back into the
+        queue in their order. Call it from the thread that submits (the core thread).
+        """
         dropped: list[str] = []
+        kept: list[tuple[str, Callable[[], Any], dict[str, Any]]] = []
         stop_marker = False
         while True:
             try:
@@ -77,8 +83,12 @@ class JobRunner:
                 break
             if item is None:
                 stop_marker = True
-            else:
+            elif tags is None or item[0] in tags:
                 dropped.append(item[0])
+            else:
+                kept.append(item)
+        for item in kept:
+            self._queue.put(item)
         if stop_marker:
             self._queue.put(None)
         return dropped
@@ -123,9 +133,9 @@ class ManualJobs:
             out.append(run_job(tag, fn, data))
         return out
 
-    def drop_queued(self) -> list[str]:
-        dropped = [tag for tag, _, _ in self.queued]
-        self.queued.clear()
+    def drop_queued(self, tags: Collection[str] | None = None) -> list[str]:
+        dropped = [tag for tag, _, _ in self.queued if tags is None or tag in tags]
+        self.queued = [job for job in self.queued if tags is not None and job[0] not in tags]
         return dropped
 
     def close(self, timeout: float | None = None) -> None:

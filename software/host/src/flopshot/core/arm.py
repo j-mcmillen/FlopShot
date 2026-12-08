@@ -1,0 +1,833 @@
+"""The arm manager (design section 9): the only code that arms the strobe.
+
+SAFETY: the strobe gives infrared radiation that nobody can see, and the product is used in
+homes with children and pets. The firmware enforces the strobe rules (firmware README, R1 to
+R10). This module does not replace them, and it must not make them weaker.
+
+This is the only module that makes the text of ``ready``, ``ready auto`` and ``ready bench``.
+It sends them only through its own ``ArmLink`` (safety.py), in its own job runner. ``stop``
+goes through the same runner (in order with the arm commands), through a ``SafeLink``.
+
+The principle: check the rules at the send, not only at the queue; an arm command without an
+answer counts as done; a stop intention stays until the controller confirms the disarm.
+
+The rules (design 9 and 9.1):
+
+- No arm at the session start. ``Ready`` arms with ``ready <arm_time_s>``.
+- Session start: the arm state of the controller is not known (a crashed app or an earlier
+  session can leave the strobe armed). The session starts with a stop intention: at the
+  first link ready the runner sends ``stop``. Until the controller confirms the arm state
+  (``_start_unknown``) the state is "stopped" and ``unconfirmed`` is True, also when
+  ``armed`` is False. After 600 s (firmware rule R5: the longest arm time) an arm from
+  before the session start has ended.
+- While the strobe is armed, ``Ready`` gives a user extension (``ready <arm_time_s>``). A user
+  extension that waits in the queue absorbs the next one. Until firmware issue #50 (an
+  extend-only command) only ``Ready`` (key R, the Ready button) extends: ``UserActivity``
+  has no effect on the arm (owner decision 1; the core ignores it).
+- After a shot record that ``checks.is_real_shot`` judges real, ``ready auto <arm_time_s>``,
+  only while the app's normal arm is on. Never from a timer.
+- "The app's arm" (``owned``): an arm session that the app started (or extended with
+  ``Ready``). An arm that the app did not start (for example ``SimController.test_ready`` in
+  the tests and in ``flopshot-record --sim``) is shown, but the app never extends it by
+  itself. ``stop``, a fault and a lost link end the app's arm: then only ``Ready`` arms.
+- The app does not arm (``reason``) with no session, no ready link, protocol < 2, a fault
+  window that is open, the setup preview open, less than 2 GB free, or a bench arm.
+- Check at the send: each arm job checks the rules again in the runner thread, just before
+  it sends (``_send_check``). If the rules do not permit it now, the job raises
+  ``ArmNotSent`` and the controller gets nothing. An automatic extension also needs the same
+  arm session (``_arm_no``) that it was queued for, an app's arm and no stop intention.
+- An arm command without an answer (ack time-out, link lost) is "possibly done": the state
+  is armed until the end of the arm time of that command, ``unconfirmed`` is True, and the
+  user is told to push Ready again.
+- ``Stop``: the queued arm commands and the queued ``trig`` are dropped, then ``stop`` goes
+  at once. A command that is on its way completes first (at most its ack time-out), so the
+  order on the wire is correct. The stop intention (``stop_pending``) stays until the
+  controller confirms the disarm: the ack of ``stop``, a ``state`` record with ``idle``, a
+  restart, or the end of the arm time. A ``stop`` that fails goes one more time at once if
+  the link is ready, and again each time the link becomes ready. Only ``Ready`` and a bench
+  arm end the intention (the runner sends the waiting ``stop`` first).
+- At each sign of an arm (the ack of an arm command or its "possibly done", a ``state``
+  record with ``ready``, the link ready again) the manager checks again (``_enforce``): an
+  arm while the fault window or the setup preview is open, or while a stop intention has no
+  ``stop`` on its way, gets a ``stop``; an arm with less than 2 GB free gets the disk stop.
+- Fault (a ``fault`` record, or a ``state`` record with ``fault`` true): one ``FaultRaised``
+  and one ``stop`` for each fault, also when the firmware reports it twice. A report belongs
+  to the same fault until the controller reports a new arm after the disarm of the fault, or
+  restarts. No arm until ``AcknowledgeFault``.
+- Setup preview open: ``stop`` always, also when the app thinks that the strobe is idle (an
+  arm command can be on its way).
+- Less than 2 GB free: ``stop`` after the current shot record if armed with a shot open, else
+  ``stop`` at once (also when the app thinks that the strobe is idle).
+- Link lost while armed: the state stays "armed" until ``arm_end_ns`` (the firmware disarms by
+  itself); then "idle".
+- Session end: ``shutdown()`` closes the ArmLink and drops the queued arm commands. The core
+  then sends ``stop`` as the last command.
+
+The arm state comes from the controller: ``state`` records (with the granted seconds) and the
+acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_end_ns``.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal, Protocol
+
+from flopshot.core import outputs as out
+from flopshot.core.checks import is_real_shot
+from flopshot.core.jobs import JobDone, Jobs
+from flopshot.core.safety import (
+    FIRMWARE_ARM_MAX_S,
+    FIRMWARE_ARM_MIN_S,
+    ArmLink,
+    Requester,
+    SafeLink,
+    SafetyError,
+)
+from flopshot.link.client import (
+    CommandRefused,
+    NotConnectedNotSent,
+    ProtocolVersionError,
+    Reply,
+)
+from flopshot.link.protocol import Hello
+from flopshot.storage import names
+
+log = logging.getLogger(__name__)
+
+S_NS = 1_000_000_000
+
+#: The arm time setting of the app (design 9): default, minimum and maximum, in seconds.
+ARM_TIME_DEFAULT_S = 300
+ARM_TIME_MIN_S = 10
+ARM_TIME_MAX_S = 600
+#: The firmware default of ``auto_limit_s`` (controller link 7.4), until ``get`` gives it.
+AUTO_LIMIT_DEFAULT_S = 3600
+#: After the end of the arm time, the firmware disarms by itself (a shot in progress ends
+#: first). If no ``state`` record tells it, the app shows "idle" this time after the end.
+ARM_END_GRACE_NS = 2_000_000_000
+
+#: The job tags of the arm runner (the core gives their results to ``on_job``).
+TAG_ARM = "arm_ready"
+TAG_USER = "arm_user"
+TAG_AUTO = "arm_auto"
+TAG_BENCH = "arm_bench"
+TAG_STOP = "arm_stop"
+TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH, TAG_STOP})
+#: The jobs that send an arm command (all but ``stop``).
+ARM_COMMAND_TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH})
+#: The jobs of the Ready key: an arm in IDLE, a user extension while armed.
+READY_TAGS = frozenset({TAG_ARM, TAG_USER})
+
+ControllerArm = Literal["idle", "armed", "bench"]
+
+# The firmware text of a fault that needs the power off (firmware strobe.c and shot.c):
+# "Disconnect the power supply and examine it." (bank above 15.8 V), "DISCONNECT THE USB-C
+# POWER SUPPLY (OR THE BENCH SUPPLY) NOW." (bank low: emitters possibly on), and the latched
+# fault of a state record: "... a failure possibly keeps the emitters on ...".
+_POWER_OFF = re.compile(
+    r"disconnect\s+the\s+(?:[\w-]+\s+){0,3}?power\s+supply|keeps?\s+the\s+emitters\s+on",
+    re.IGNORECASE,
+)
+# The granted seconds in the ack text: "ARMED (normal arm) for 300 s.", "... stays armed for
+# 41 s from now." (firmware 0.4.0 shot.c; the simulator has the same numbers).
+_GRANTED = re.compile(r"\bfor (\d+) s\b")
+# An extension ack: "User extension: ...", "Automatic extension: ..." (firmware and simulator).
+# An arm from IDLE has a different text ("ARMED (normal arm) for 300 s.").
+_EXTENSION = re.compile(r"\bextension\b", re.IGNORECASE)
+
+
+class ArmNotSent(RuntimeError):
+    """The rules did not permit the arm command at the time of the send: nothing was sent."""
+
+
+#: The errors of an arm job that show that the command did not go to the controller (also
+#: ``NotConnectedNotSent``: the link was not connected before the write). Any other error (a
+#: time-out, a link lost during the write or the wait) leaves the outcome unknown: "possibly
+#: done".
+NOT_SENT_ERRORS: tuple[type[BaseException], ...] = (
+    ArmNotSent,
+    SafetyError,
+    CommandRefused,
+    ProtocolVersionError,
+    NotConnectedNotSent,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Sent:
+    """The result of an arm job: the reply and the app time just before the send."""
+
+    reply: Reply
+    sent_ns: int
+
+
+def needs_power_off(text: str) -> bool:
+    """True if the fault text tells the user to disconnect the power supply."""
+    return _POWER_OFF.search(text) is not None
+
+
+def granted_seconds(text: str) -> int | None:
+    """The arm time in the ack text of an arm command, or None."""
+    m = _GRANTED.search(text)
+    return int(m.group(1)) if m else None
+
+
+class ArmHost(Protocol):
+    """What the arm manager needs from the core."""
+
+    link_ready: bool
+    hello: Hello | None
+    no_arm: bool
+
+    @property
+    def ending(self) -> bool: ...
+
+    def now_ns(self) -> int: ...
+
+    def emit(self, event: out.CoreEvent) -> None: ...
+
+    def info(self, source: str, text: str) -> None: ...
+
+    def warn(self, source: str, text: str) -> None: ...
+
+    def error(self, source: str, text: str) -> None: ...
+
+    def known_settings(self) -> Mapping[str, Any] | None: ...
+
+    def record_in_progress(self) -> bool: ...
+
+    def drop_queued_trig(self) -> None:
+        """Remove the ``trig`` jobs that wait in the link queue (each ``stop``)."""
+        ...
+
+
+class ArmManager:
+    """The arm state and the arm commands. Runs in the core thread (no locks).
+
+    ``_send_check`` runs in the runner thread. It only reads the state.
+    """
+
+    def __init__(
+        self,
+        host: ArmHost,
+        link: Requester | None,
+        jobs: Jobs,
+        arm_time_s: int = ARM_TIME_DEFAULT_S,
+    ) -> None:
+        self._host = host
+        # The only ArmLink of the session. Nobody else gets it.
+        self._arm_link = ArmLink(link) if link is not None else None
+        self._stop_link = SafeLink(link) if link is not None else None
+        self._jobs = jobs
+        self.arm_time_s = check_arm_time(arm_time_s)
+
+        self.controller: ControllerArm = "idle"
+        # The session start (design 9.1): the arm state of the controller is not known until
+        # the controller confirms it. A stop intention from the start: ``on_link`` sends
+        # ``stop`` at the first link ready.
+        self._start_unknown = link is not None
+        self._start_ns = host.now_ns()
+        self.arm_end_ns: int | None = None
+        self.last_user_ns: int | None = None  # the arm or the last user extension of the app
+        self.owned = False  # the app started this arm session (or extended it with Ready)
+        # A stop intention that the controller did not confirm yet.
+        self.stop_pending = self._start_unknown
+        self.fault_active = False
+        self.preview_open = False
+        self.stop_after_record = False
+        self.ended = False
+        self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
+        self._assumed = False  # an arm command without an answer: armed, not confirmed
+        self._ready_state_ns: int | None = None  # the last state record with "ready"
+        self._stops_out = 0  # stop jobs in the queue or on their way
+        self._stop_failures = 0  # failed stops since the last stop intention or link ready
+        self._ready_jobs_out = 0  # Ready jobs (arm or user extension) in the queue or on the way
+        self._fault_episode_open = False  # a fault report now belongs to the open fault
+        self._fault_disarm_seen = False  # the controller reported the disarm of that fault
+        self._fault_texts: set[str] = set()
+        self._user_pending = False  # a user extension waits in the queue or is on its way
+        self._note = ""
+        self._published: tuple[Any, ...] | None = None
+
+    # ================================================================== state
+
+    @property
+    def armed(self) -> bool:
+        return self.controller != "idle"
+
+    @property
+    def start_unknown(self) -> bool:
+        """The controller did not confirm its arm state since the session start."""
+        return self._start_unknown
+
+    @property
+    def unconfirmed(self) -> bool:
+        """The app assumes the arm: an arm command without an answer, or a stop that the
+        controller did not confirm (``armed`` stays True). Also from the session start until
+        the controller confirms its arm state (``armed`` can be False then: not known)."""
+        return (self.armed and (self._assumed or self.stop_pending)) or self._start_unknown
+
+    @property
+    def state(self) -> out.ArmStateName:
+        if self.fault_active:
+            return "fault"
+        if self.stop_pending or (self._start_unknown and self.controller == "idle"):
+            return "stopped"
+        return self.controller
+
+    def auto_limit_s(self) -> int:
+        value = (self._host.known_settings() or {}).get("auto_limit_s")
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+        return AUTO_LIMIT_DEFAULT_S
+
+    @property
+    def auto_end_ns(self) -> int | None:
+        if self.controller != "armed" or not self.owned or self.last_user_ns is None:
+            return None
+        return self.last_user_ns + self.auto_limit_s() * S_NS
+
+    def block_reason(self) -> str:
+        """Why the Ready key cannot arm (or extend) now, in words. Empty if it can."""
+        host = self._host
+        if self.ended or host.ending:
+            return "No session: the session ends."
+        if self._arm_link is None:
+            return "No controller link in this session."
+        if self.fault_active:
+            return "A fault occurred. Close the fault window first."
+        if not host.link_ready:
+            return "The controller is not connected."
+        hello = host.hello
+        if hello is None or (hello.proto or 0) < 2:
+            return "The controller has protocol version 1. Load firmware 0.4.0 or later."
+        if self.preview_open:
+            return "The setup preview is open."
+        if host.no_arm:
+            return "The free disk space is less than 2 GB."
+        if self.controller == "bench":
+            return "Bench arm: the firmware does not extend a bench arm."
+        return ""
+
+    def publish(self, note: str | None = None) -> None:
+        """Give an ``ArmState`` to the UI if something changed."""
+        if note is not None:
+            self._note = note
+        reason = self.block_reason()
+        text = self._text()
+        key = (
+            self.armed,
+            text,
+            self.state,
+            self.arm_end_ns,
+            self.auto_end_ns,
+            not reason,
+            reason,
+            self.arm_time_s,
+            self.unconfirmed,
+        )
+        if key == self._published:
+            return
+        self._published = key
+        self._host.emit(
+            out.ArmState(
+                self._host.now_ns(),
+                self.armed,
+                text,
+                self.state,
+                self.arm_end_ns,
+                self.auto_end_ns,
+                not reason,
+                reason,
+                self.arm_time_s,
+                self.unconfirmed,
+            )
+        )
+
+    def _text(self) -> str:
+        if self.fault_active:
+            text = "FAULT. Close the fault window before you arm again."
+        elif self._start_unknown and self.controller == "idle":
+            text = (
+                "Arm state not known: a crashed app or an earlier session can leave the strobe "
+                "armed. The app sends 'stop' at the session start. The controller did not "
+                "confirm it yet."
+            )
+        elif self.stop_pending:
+            text = "Stop sent. The controller did not confirm it yet."
+        elif self.controller == "armed":
+            text = "Armed (normal arm)."
+        elif self.controller == "bench":
+            text = "Armed (BENCH ARM)."
+        else:
+            text = "Not armed."
+        if self.armed and self._assumed:
+            text += " Possibly armed: the controller did not confirm the arm command."
+        if self.armed and not self._host.link_ready:
+            text += " The link is lost: the strobe stays armed until the end of its arm time."
+        if self._note:
+            text += f" {self._note}"
+        return text
+
+    # ================================================================== user commands
+
+    def ready(self) -> None:
+        """Key R or the Ready button: arm in IDLE, a user extension while armed."""
+        reason = self.block_reason()
+        if reason:
+            self._refuse(reason)
+            return
+        self._end_stop_intention()
+        if self.controller == "armed":
+            if not self._user_pending:  # the extension in the queue starts its time when sent
+                self._user_pending = True
+                self._submit(TAG_USER, self.arm_time_s, f"ready {self.arm_time_s}")
+            self.publish("")
+            return
+        self._submit(TAG_ARM, self.arm_time_s, f"ready {self.arm_time_s}")
+        self.publish("Arm requested.")
+
+    def bench(self, seconds: int, confirmed: bool) -> None:
+        """Bench arm from the settings window, after the warning (design 9). Never a key."""
+        if confirmed is not True:
+            self._refuse("Bench arm needs the confirmation of the warning.")
+            return
+        if (
+            not isinstance(seconds, int)
+            or isinstance(seconds, bool)
+            or not FIRMWARE_ARM_MIN_S <= seconds <= FIRMWARE_ARM_MAX_S
+        ):
+            self._refuse(
+                f"The bench arm time must be {FIRMWARE_ARM_MIN_S} s to {FIRMWARE_ARM_MAX_S} s."
+            )
+            return
+        reason = self.block_reason()
+        if not reason and self.armed:
+            reason = "The strobe is armed. Push Stop first."
+        if reason:
+            self._refuse(reason)
+            return
+        self._end_stop_intention()
+        self._submit(TAG_BENCH, seconds, f"ready bench {seconds}")
+        self.publish("Bench arm requested.")
+
+    def _end_stop_intention(self) -> None:
+        """The user wants to arm: a stop that waits in the queue still goes first."""
+        self.stop_pending = False
+        self._stop_failures = 0
+
+    def stop(self, why: str) -> None:
+        """``stop`` at once: drop the queued arm commands (and ``trig``) first.
+
+        The stop intention stays until the controller confirms the disarm (``_set_idle``).
+        A stop that is in the queue or on its way already is enough: the queue has no arm
+        command before it.
+        """
+        self.owned = False
+        self.stop_after_record = False
+        # A user extension on its way must not absorb the next Ready (R after Esc).
+        self._user_pending = False
+        if self.ended or self._stop_link is None:
+            return  # the session end sends its own stop
+        self._drop_queued(ARM_COMMAND_TAGS, f"stop ({why})")
+        self._host.drop_queued_trig()
+        self.stop_pending = True
+        self._stop_failures = 0
+        if self._stops_out == 0:
+            self._submit_stop(why)
+        self.publish("")
+
+    def set_arm_time(self, seconds: int) -> bool:
+        try:
+            self.arm_time_s = check_arm_time(seconds)
+        except ValueError as exc:
+            self._host.warn("arm", str(exc))
+            return False
+        self._host.info("arm", f"Arm time: {self.arm_time_s} s.")
+        self.publish()  # the settings window shows the arm time of the core
+        return True
+
+    def acknowledge_fault(self) -> None:
+        if not self.fault_active:
+            return
+        self.fault_active = False
+        self._fault_episode_open = False
+        self._fault_texts.clear()
+        self._host.emit(out.FaultCleared(self._host.now_ns()))
+        self.publish("")
+
+    def set_preview(self, open_: bool) -> None:
+        """The setup preview: ``stop`` always when it opens (an arm can be on its way)."""
+        self.preview_open = open_
+        if open_:
+            self.stop("setup preview")
+        self.publish()
+
+    # ================================================================== controller
+
+    def on_state(
+        self,
+        t_ns: int,
+        state: str | None,
+        mode: str | None,
+        seconds: int | None,
+        fault: bool | None,
+        reason: str | None,
+    ) -> None:
+        """A ``state`` record (controller link 4.2, 7.4, 7.8)."""
+        if state == "ready":
+            self.controller = "bench" if mode == "bench" else "armed"
+            self._assumed = False
+            self._start_unknown = False  # the controller tells its arm state
+            self._ready_state_ns = t_ns
+            if isinstance(seconds, int) and not isinstance(seconds, bool):
+                self.arm_end_ns = t_ns + seconds * S_NS
+            if self._ready_jobs_out and self.controller == "armed" and not self.stop_pending:
+                # The arm of a Ready job (its ack can be late or lost): the app's arm.
+                self.owned = True
+                if self.last_user_ns is None:
+                    self.last_user_ns = t_ns
+            if self.fault_active and self._fault_disarm_seen:
+                self._fault_episode_open = False  # a new arm: a new fault is a new fault
+            self.publish("")
+            self._enforce()
+        elif state == "idle":
+            self._set_idle()
+            if self.fault_active:
+                self._fault_disarm_seen = True
+            if fault is True:
+                self.on_fault(t_ns, reason or "fault (no text)")
+            else:
+                self.publish(reason or "")
+
+    def on_fault(self, t_ns: int, text: str) -> None:
+        """A fault report (a ``fault`` record, or a ``state`` record with ``fault`` true)."""
+        if text not in self._fault_texts:
+            self._fault_texts.add(text)
+            self._host.error("controller", text)
+        if self.fault_active and self._fault_episode_open:
+            return  # the same fault: no second window, no second stop
+        self.fault_active = True
+        self._fault_episode_open = True
+        self._fault_disarm_seen = self.controller == "idle"
+        self._host.emit(out.FaultRaised(t_ns, text, needs_power_off(text)))
+        self.stop("fault")
+
+    def on_restart(self) -> None:
+        """Design 7.2 step 1: the controller is disarmed after a restart. An arm command in
+        the queue is dropped: the user must push Ready again."""
+        self._drop_queued(ARM_COMMAND_TAGS, "controller restart")
+        self._set_idle()
+        self._fault_episode_open = False  # a new fault after the restart is a new fault
+        self.publish("The controller restarted. Push Ready again.")
+
+    def on_link(self) -> None:
+        """The link became ready or was lost.
+
+        Lost: the arm is no longer the app's arm (no automatic extension; only Ready arms).
+        Ready: a stop intention without a stop on its way sends ``stop`` again; then the
+        rules are checked again.
+        """
+        if not self._host.link_ready:
+            self.owned = False
+        else:
+            if self.stop_pending and self._stops_out == 0 and not self.ended:
+                self._stop_failures = 0
+                why = "session start" if self._start_unknown else "the link is ready again"
+                self._submit_stop(why)
+            self._enforce()
+        self.publish()
+
+    def on_disk(self, critical: bool) -> None:
+        """Design 9 and 12: less than 2 GB free. Stop after the current record if armed with
+        a shot open, else at once (an arm command can be on its way)."""
+        if critical:
+            self._disk_stop()
+        self.publish()
+
+    def _disk_stop(self) -> None:
+        if self.armed and self._host.record_in_progress():
+            if not self.stop_after_record:
+                self._host.warn(
+                    "arm",
+                    "Free disk space less than 2 GB: the app stops the strobe after the "
+                    "current record.",
+                )
+            self._drop_queued(ARM_COMMAND_TAGS, "disk below 2 GB")
+            self.stop_after_record = True
+        else:
+            self.stop("disk below 2 GB")
+
+    def _enforce(self) -> None:
+        """At each sign of an arm: an arm that the rules do not permit gets a ``stop``."""
+        if not self.armed or self.ended:
+            return
+        if self.fault_active:
+            self.stop("fault window open")
+        elif self.preview_open:
+            self.stop("setup preview")
+        elif self.stop_pending and self._stops_out == 0:
+            self.stop("stop not confirmed")
+        elif self._host.no_arm and not self.stop_after_record:
+            self._disk_stop()
+
+    def on_record(self, kind: str, checks: Mapping[str, Any] | None) -> None:
+        """A completed record: the stop of a low disk, or the automatic extension."""
+        if self.stop_after_record:
+            self.stop("disk below 2 GB")
+            return
+        if kind != names.SHOT or not self._may_extend():
+            return
+        if not is_real_shot(checks or {}):
+            return  # design 9: a record without a moving ball does not extend the arm time
+        self._submit(TAG_AUTO, self.arm_time_s, f"ready auto {self.arm_time_s}")
+
+    def _may_extend(self) -> bool:
+        if self.controller != "armed" or not self.owned or self.stop_pending:
+            return False
+        if self.block_reason():
+            return False
+        end = self.arm_end_ns
+        return end is None or self._host.now_ns() < end
+
+    def on_tick(self, now_ns: int) -> None:
+        if self.stop_after_record and not self._host.record_in_progress():
+            self.stop("disk below 2 GB")
+        end = self.arm_end_ns
+        if self.armed and end is not None and now_ns > end + ARM_END_GRACE_NS:
+            # No state record told it (for example the link is lost): the firmware disarms
+            # at the end of the arm time (rule R5).
+            self._set_idle(confirmed=False)
+            self.publish("The arm time ended.")
+        start_end = self._start_ns + FIRMWARE_ARM_MAX_S * S_NS + ARM_END_GRACE_NS
+        if self._start_unknown and now_ns > start_end:
+            # No confirmation from the controller: an arm from before the session start
+            # ended at the latest 600 s after the start (rule R5).
+            self._start_unknown = False
+            if not self.armed:
+                self._set_idle(confirmed=False)
+            self.publish("An arm from before the session start ended (600 s maximum).")
+
+    def _set_idle(self, confirmed: bool = True) -> None:
+        """The controller is disarmed: a new arm session starts at the next arm.
+
+        ``confirmed`` False: the end of the arm time without a word of the controller. It does
+        not confirm the arm state of the session start."""
+        if confirmed:
+            self._start_unknown = False
+        self.controller = "idle"
+        self.arm_end_ns = None
+        self.owned = False
+        self.last_user_ns = None
+        self.stop_pending = False
+        self.stop_after_record = False
+        self._assumed = False
+        self._stop_failures = 0
+        self._arm_no += 1
+
+    # ================================================================== jobs
+
+    def _submit(self, tag: str, seconds: int, command: str) -> None:
+        link = self._arm_link
+        if link is None or self.ended:
+            return
+        arm_no = self._arm_no
+        now_ns = self._host.now_ns
+
+        def job() -> Sent:
+            # The runner thread, just before the send (core-verify rule 1).
+            reason = self._send_check(tag, arm_no)
+            if reason:
+                raise ArmNotSent(reason)
+            sent_ns = now_ns()
+            return Sent(link.request(command), sent_ns)
+
+        if tag in READY_TAGS:
+            self._ready_jobs_out += 1
+        self._jobs.submit(tag, job, t_ns=now_ns(), seconds=seconds, arm_no=arm_no)
+
+    def _send_check(self, tag: str, arm_no: int) -> str:
+        """Why the arm job must not send now (empty: it can). Reads the state only."""
+        reason = self.block_reason()
+        if reason:
+            return reason
+        if self.stop_pending:
+            return "A stop waits for the confirmation of the controller."
+        if tag == TAG_AUTO and (
+            arm_no != self._arm_no or self.controller != "armed" or not self.owned
+        ):
+            return "The arm session of this extension ended."
+        return ""
+
+    def _submit_stop(self, why: str) -> None:
+        link = self._stop_link
+        if link is None:
+            return
+        self._stops_out += 1
+        self._jobs.submit(TAG_STOP, lambda: link.request("stop"), why=why)
+
+    def _drop_queued(self, tags: frozenset[str] | None, why: str) -> None:
+        dropped = self._jobs.drop_queued(tags)
+        for tag in dropped:
+            if tag == TAG_STOP:
+                self._stops_out = max(0, self._stops_out - 1)
+            elif tag in READY_TAGS:
+                self._ready_jobs_out = max(0, self._ready_jobs_out - 1)
+            if tag == TAG_USER:
+                self._user_pending = False
+        if dropped:
+            log.info("%s: arm runner jobs not sent: %s", why, ", ".join(dropped))
+
+    def on_job(self, done: JobDone) -> None:
+        """The result of an arm runner job."""
+        if done.tag in READY_TAGS:
+            self._ready_jobs_out = max(0, self._ready_jobs_out - 1)
+        if done.tag == TAG_USER:
+            self._user_pending = False
+        if done.tag == TAG_STOP:
+            self._stops_out = max(0, self._stops_out - 1)
+        if self.ended:
+            return
+        if done.tag == TAG_STOP:
+            self._on_stop_done(done)
+            return
+        what = {
+            TAG_ARM: "Ready",
+            TAG_USER: "User extension",
+            TAG_AUTO: "Automatic extension",
+            TAG_BENCH: "Bench arm",
+        }.get(done.tag, done.tag)
+        if isinstance(done.error, NOT_SENT_ERRORS):
+            self._host.info("arm", f"{what} not sent: {done.error}")
+            self.publish()
+            return
+        if done.error is not None:
+            self._possibly_done(done, what)
+            self._enforce()
+            return
+        sent = done.result
+        if not isinstance(sent, Sent):
+            return
+        reply = sent.reply
+        if not reply.ok:
+            if done.tag == TAG_AUTO:
+                self._host.info("arm", f"{what} refused by the controller: {reply.text}")
+            else:
+                self._host.warn("arm", f"{what} refused by the controller: {reply.text}")
+            self.publish()
+            return
+        if done.tag == TAG_AUTO and not _EXTENSION.search(reply.text):
+            # The firmware refuses "ready auto" in IDLE. An ack that shows a new arm is not
+            # expected: only Ready arms, so stop.
+            self.controller = "armed"
+            self._host.warn(
+                "arm",
+                "The controller armed for an automatic extension. The app stops it. Push "
+                "Ready to arm.",
+            )
+            self.stop("automatic extension armed the controller")
+            return
+        self.controller = "bench" if done.tag == TAG_BENCH else "armed"
+        self._assumed = False
+        self._start_unknown = False  # the ack of an arm command tells the arm state
+        if done.tag in (TAG_ARM, TAG_USER, TAG_BENCH):
+            if not self.stop_pending:  # as on_state: an arm during a stop is not the app's arm
+                self.owned = True
+            self.last_user_ns = sent.sent_ns
+        seconds = granted_seconds(reply.text)
+        if seconds is not None:
+            # The state record of an extension comes before its ack and set the end already.
+            # If it was lost, this gives the end. Never earlier than the known end: the
+            # display must not show "not armed" while the strobe can be armed.
+            self._extend_end(self._host.now_ns() + seconds * S_NS)
+        self.publish("")
+        self._enforce()
+
+    def _extend_end(self, end: int) -> None:
+        self.arm_end_ns = end if self.arm_end_ns is None else max(self.arm_end_ns, end)
+
+    def _possibly_done(self, done: JobDone, what: str) -> None:
+        """An arm command without an answer: the controller possibly did it (rule 3)."""
+        seconds = done.data.get("seconds")
+        if isinstance(seconds, int):
+            self._extend_end(self._host.now_ns() + seconds * S_NS)
+        if done.tag == TAG_BENCH:
+            self.controller = "bench"
+        elif done.tag in READY_TAGS:
+            self.controller = "armed"
+        # The app's arm needs an answer: "owned" does not change here.
+        submitted = int(done.data.get("t_ns", 0))
+        confirmed = self._ready_state_ns is not None and self._ready_state_ns >= submitted
+        if self.armed and not confirmed:
+            self._assumed = True
+        if done.tag == TAG_AUTO:
+            note = "The automatic extension is possibly done."
+        else:
+            note = "The controller did not confirm. Push Ready again."
+        self._host.warn(
+            "arm",
+            f"{what}: no answer from the controller ({done.error}). The strobe is possibly "
+            f"armed until the end of the arm time. {note}",
+        )
+        self.publish(note)
+
+    def _on_stop_done(self, done: JobDone) -> None:
+        if done.error is None and isinstance(done.result, Reply) and done.result.ok:
+            self._set_idle()  # the firmware always disarms on stop
+            self._host.info("controller", "'stop' done")
+            self.publish()
+            return
+        if done.error is not None:
+            text = f"'stop' was not done: {done.error}."
+        else:
+            reply_text = done.result.text if isinstance(done.result, Reply) else "no reply"
+            text = f"'stop' refused: {reply_text}."
+        if not self.stop_pending:
+            # The controller confirmed the disarm meanwhile, or the user pushed Ready.
+            self._host.warn("arm", text)
+            self.publish()
+            return
+        self._stop_failures += 1
+        if self._stops_out == 0 and self._host.link_ready and self._stop_failures == 1:
+            self._host.warn("arm", f"{text} The app sends 'stop' again.")
+            self._submit_stop(str(done.data.get("why", "again")))
+        elif self._stops_out == 0:
+            self._host.warn(
+                "arm",
+                f"{text} The app sends 'stop' again when the link is ready. If the strobe is "
+                "armed, it stays armed until the end of its arm time.",
+            )
+        self.publish()
+
+    def _refuse(self, reason: str) -> None:
+        self._host.warn("arm", f"The app does not arm the strobe: {reason}")
+        self.publish()
+
+    # ================================================================== session end
+
+    def shutdown(self) -> None:
+        """Session end: no arm command after this. The core then sends ``stop`` last."""
+        self.ended = True
+        if self._arm_link is not None:
+            self._arm_link.close()  # waits for an arm command that is on its way
+        self._drop_queued(None, "session end")
+
+    def close_jobs(self, timeout: float) -> None:
+        self._jobs.close(timeout)
+
+    def session_stop_done(self, ok: bool) -> None:
+        if ok:
+            self._set_idle()
+        self.publish()
+
+
+def check_arm_time(seconds: int) -> int:
+    """The arm time setting, 10 s to 600 s. Raises ValueError."""
+    if not isinstance(seconds, int) or isinstance(seconds, bool):
+        raise ValueError("The arm time must be a whole number of seconds.")
+    if not ARM_TIME_MIN_S <= seconds <= ARM_TIME_MAX_S:
+        raise ValueError(f"The arm time must be {ARM_TIME_MIN_S} s to {ARM_TIME_MAX_S} s.")
+    return seconds

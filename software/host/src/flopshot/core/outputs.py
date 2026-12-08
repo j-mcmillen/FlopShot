@@ -34,13 +34,105 @@ class ControllerRestarted:
     text: str
 
 
+#: The values of ``ArmState.state``.
+ArmStateName = Literal["idle", "armed", "bench", "stopped", "fault"]
+
+
 @dataclass(frozen=True, slots=True)
 class ArmState:
-    """The arm state that the core knows from the controller (``state`` records, restarts)."""
+    """The arm state from the arm manager (design 9). The controller records and acks decide
+    it; the app never guesses an arm that the controller did not report.
+
+    ``armed``: the controller reported an arm (normal or bench) and no disarm since. It stays
+    True when the link is lost: the firmware disarms by itself at ``arm_end_ns``.
+    ``state``: "idle" (not armed), "armed" (normal arm), "bench" (bench arm), "stopped" (the
+    app sent ``stop``; the controller did not confirm it yet), "fault" (a fault window that the
+    user did not close: no arm until ``AcknowledgeFault``).
+    ``arm_end_ns``: app clock time when the arm time ends (the UI counts down by itself).
+    ``auto_end_ns``: app clock time when the automatic extensions stop (last user extension +
+    ``auto_limit_s``), for an arm that the app started; else None.
+    ``can_arm``: the Ready key would arm (in IDLE) or extend (while armed). ``reason``: why
+    not, in words (empty when ``can_arm``).
+    ``arm_time_s``: the arm time setting of the app (``SetArmTime``, 10 s to 600 s), for the
+    settings window. None only from code that does not know it.
+    ``unconfirmed``: the app assumes this state; the controller did not confirm it. True after
+    an arm command without an answer (the arm is "possibly done") and while a ``stop`` is not
+    confirmed. ``armed`` stays True then: the UI never shows "not armed" for it. Also True at
+    the session start until the controller confirms its arm state (the ``stop`` of the session
+    start): then ``armed`` can be False (no arm reported) with the state "stopped". The arm
+    state is not known: the UI shows "maybe armed".
+    """
 
     t_ns: int
     armed: bool
     text: str
+    state: str = "idle"
+    arm_end_ns: int | None = None
+    auto_end_ns: int | None = None
+    can_arm: bool = False
+    reason: str = ""
+    arm_time_s: int | None = None
+    unconfirmed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class FaultRaised:
+    """Show the red fault window over the main window (design 9). Once for each fault.
+
+    ``power_off``: the firmware text tells the user to disconnect the power supply (or that a
+    failure possibly keeps the emitters on): show that instruction first.
+    """
+
+    t_ns: int
+    text: str
+    power_off: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FaultCleared:
+    """After ``AcknowledgeFault``: the fault window can close; the arm is possible again."""
+
+    t_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerSettings:
+    """The answer of ``get`` (controller link 7.3): the settings and their ranges.
+
+    ``ranges``: for each setting ``{"min": a, "max": b}`` (numbers) or ``{"values": [...]}``
+    (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
+    ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
+    """
+
+    t_ns: int
+    values: dict[str, object]
+    ranges: dict[str, dict]
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCountsEvent:
+    """The session row of design 10.1 (critical path stage 3), at the session start (all
+    zero), after each record and after each report change.
+
+    An attempt: a shot record with the trigger "radar" or "mic" and no false-trigger report,
+    or a missed-shot record. Manual-trigger and false-trigger records are not attempts.
+    ``ball_images_in_a_row``: attempts back from the newest that are real shots
+    (``checks.is_real_shot``); a missed record, a shot that is not real or a bad-capture
+    report ends the row (target 100). ``first_trigger_complete``: of the last
+    ``attempts_in_window`` attempts (at most 100), those with the trigger "radar" and the
+    verdict "pass" (target 95 of 100). ``false_trigger_count``: records with the
+    false-trigger report. ``attempts``, ``missed``: all attempts and the missed records of the
+    session (this run of the app).
+    """
+
+    t_ns: int
+    ball_images_in_a_row: int
+    first_trigger_complete: int
+    attempts_in_window: int
+    false_trigger_count: int
+    attempts: int
+    missed: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,4 +253,8 @@ CoreEvent = (
     | DiskStatusEvent
     | Message
     | SessionEnded
+    | FaultRaised
+    | FaultCleared
+    | ControllerSettings
+    | SessionCountsEvent
 )

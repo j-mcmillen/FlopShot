@@ -1,8 +1,10 @@
-"""Milestone 3 safety rule: no code path of the core or of the runner arms the strobe.
+"""The safety rule of the link: only the arm manager (core/arm.py) arms the strobe.
 
-Three layers: the allowed list of SafeLink, a scan of the source code of core/ and runner/
-for an arm command text, and every command and state of the core against a recording link.
-The integration tests also check each line that the simulated controller received.
+Layers: the allowed list of SafeLink (no arm command), the arm-only list of ArmLink, a scan of
+the source code of the package for an arm command text (only core/arm.py may have it), and
+every command and state of the core without Ready against a recording link. The integration
+tests also check each line that the simulated controller received (the ``sim_setup``
+fixture; the arm tests use ``arm_sim_setup``).
 """
 
 from __future__ import annotations
@@ -16,17 +18,40 @@ import pytest
 from core_rig import BOOT, Rig, make_hello
 
 from flopshot.core import commands as cmd
-from flopshot.core.safety import ALLOWED_COMMANDS, SafeLink, SafetyError, check_command
+from flopshot.core.safety import (
+    ALLOWED_COMMANDS,
+    ArmLink,
+    SafeLink,
+    SafetyError,
+    check_arm_command,
+    check_command,
+)
 from flopshot.link.client import ControllerRestart, LinkDisconnected
 from flopshot.link.protocol import dumps_record
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "flopshot"
 ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench)\b", re.IGNORECASE)
+#: The firmware console commands that arm the strobe or fire the emitters (firmware main.c:
+#: ``arm``, ``arm bench``, ``flash``, ``flashtest``, ``hold``, ``selftest``). The firmware
+#: compares the command word with strcmp: lower case only.
+CONSOLE_ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(arm|flash|flashtest|hold|selftest)\b")
+#: Word constants that are not commands: the ``flash`` key of a controller record (the checks,
+#: the fake shot record and the radar plot of the UI), and the word lists of the link client
+#: (the ack time-outs and the arm guard). Exact text, file by file: "flash 1" is still found.
+ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
+    "core/checks.py": frozenset({"flash"}),
+    "ui/fake.py": frozenset({"flash"}),
+    "ui/radar_plot.py": frozenset({"flash"}),
+    "link/client.py": frozenset(
+        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm"}
+    ),
+}
 
 
 def is_arm_command(line: str) -> bool:
-    """True for a line that would arm or extend the arm: ``ready ...`` or ``bench``."""
-    return ARM_TEXT.search(line) is not None
+    """True for a line that would arm, extend the arm or fire the emitters: ``ready ...``,
+    ``bench``, or a firmware console command (``arm``, ``flash``, ``hold``, ...)."""
+    return ARM_TEXT.search(line) is not None or CONSOLE_ARM_TEXT.search(line) is not None
 
 
 @pytest.mark.parametrize(
@@ -73,47 +98,404 @@ def test_allowed_commands() -> None:
 
 
 def _string_constants(path: Path) -> list[tuple[int, str]]:
-    """The text constants of a module, without the operands of comparisons (for example
-    ``rec.state == "ready"`` reads a state record; it sends nothing)."""
+    """The text constants of a module that could be sent. Not: the direct operands of
+    comparisons (for example ``rec.state == "ready"`` reads a state record), the docstrings,
+    and the values of a ``Literal[...]`` type (for example the arm state name "bench"). A
+    constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    compared = {
-        id(sub)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Compare)
-        for sub in ast.walk(node)
-    }
+    skipped: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            for operand in (node.left, *node.comparators):
+                if isinstance(operand, ast.Constant):
+                    skipped.add(id(operand))
+                elif isinstance(operand, ast.Tuple | ast.List | ast.Set):
+                    skipped.update(id(e) for e in operand.elts if isinstance(e, ast.Constant))
+        elif isinstance(node, ast.Subscript) and _name(node.value) == "Literal":
+            skipped.update(id(sub) for sub in ast.walk(node.slice))
+        elif isinstance(
+            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ) and (body := node.body):
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                skipped.add(id(first.value))
     return [
         (node.lineno, node.value)
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
-        and id(node) not in compared
+        and id(node) not in skipped
     ]
 
 
-def test_no_arm_command_text_in_core_or_runner() -> None:
-    files = sorted((SRC / "core").rglob("*.py")) + sorted((SRC / "runner").rglob("*.py"))
-    assert len(files) > 5
-    found = [
-        f"{p.relative_to(SRC)}:{line}: {text!r}"
-        for p in files
-        for line, text in _string_constants(p)
-        if is_arm_command(text)
+def _name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+#: The only module that may have the text of an arm command. The simulator is the controller
+#: side: it reads the commands, it does not send them.
+ARM_MODULE = SRC / "core" / "arm.py"
+NOT_SCANNED = (SRC / "sim",)
+
+
+def _scanned_files() -> list[Path]:
+    return [
+        p
+        for p in sorted(SRC.rglob("*.py"))
+        if p != ARM_MODULE and not any(p.is_relative_to(d) for d in NOT_SCANNED)
     ]
-    assert found == []
+
+
+def _arm_text_found(path: Path) -> list[str]:
+    allowed = ARM_WORD_ALLOWED.get(path.relative_to(SRC).as_posix(), frozenset())
+    return [
+        f"{path.relative_to(SRC).as_posix()}:{line}: {text!r}"
+        for line, text in _string_constants(path)
+        if is_arm_command(text) and text not in allowed
+    ]
+
+
+def test_only_the_arm_manager_has_arm_command_text() -> None:
+    """core/, runner/, ui/ (milestone 4), link/, storage/, cameras/: no arm command text."""
+    files = _scanned_files()
+    assert any(p.is_relative_to(SRC / "runner") for p in files)
+    assert any(p.is_relative_to(SRC / "core") for p in files)
+    assert [f for p in files for f in _arm_text_found(p)] == []
+
+
+def test_the_arm_manager_has_the_three_arm_commands() -> None:
+    texts = [t for _, t in _string_constants(ARM_MODULE)]
+    for prefix in ("ready ", "ready auto ", "ready bench "):
+        assert prefix in texts
+    # The manager sends them only through its ArmLink: no other module makes one.
+    makers = []
+    key_users: set[str] = set()
+    for p in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        where = p.relative_to(SRC).as_posix()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _name(node.func) == "ArmLink":
+                makers.append(where)
+            if (
+                isinstance(node, ast.Name)
+                and node.id == "ArmLink"
+                and where not in ("core/safety.py", "core/arm.py")
+            ):
+                makers.append(f"{where}: name ArmLink")  # an alias or a second maker
+            if isinstance(node, ast.Attribute) and node.attr in ("arm_key", "_arm_key"):
+                key_users.add(where)
+            if isinstance(node, ast.Constant) and node.value == "arm_key":
+                key_users.add(where)
+            if isinstance(node, ast.keyword) and node.arg == "arm_key":
+                key_users.add(where)
+    assert makers == ["core/arm.py"]
+    # The arm key of the link client: only the client and the ArmLink know it.
+    assert key_users == {"core/safety.py", "link/client.py"}
+
+
+@pytest.mark.parametrize(
+    ("command", "ok"),
+    [
+        ("ready 300", True),
+        ("ready auto 300", True),
+        ("ready bench 60", True),
+        ("  ready  600 ", True),
+        ("ready 1", True),
+        ("ready 0", False),
+        ("ready 601", False),
+        ("ready", False),
+        ("ready auto", False),
+        ("ready normal 30", False),
+        ("ready 30 30", False),
+        ("ready -5", False),
+        ("ready 3e2", False),
+        ("READY 30", False),
+        ("@4 ready 30", False),
+        ("stop", False),
+        ("set flash_count 4", False),
+        ("ready bench 60\nready 300", False),
+        ("ready \u0663\u0660", False),  # Arabic-Indic digits are digits for str.isdigit
+    ],
+)
+def test_arm_link_allows_only_the_arm_commands(command: str, ok: bool) -> None:
+    if ok:
+        assert check_arm_command(command) == " ".join(command.split())
+    else:
+        with pytest.raises(SafetyError):
+            check_arm_command(command)
+
+
+def test_arm_link_close_refuses_and_waits() -> None:
+    import threading
+    import time
+
+    started, release = threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    class Slow:
+        def request(self, command: str, timeout: float | None = None) -> Any:
+            sent.append(command)
+            started.set()
+            release.wait(2.0)
+            return "reply"
+
+    link = ArmLink(Slow())
+    worker = threading.Thread(target=lambda: link.request("ready 300"))
+    worker.start()
+    assert started.wait(2.0)
+    closed_at: list[float] = []
+    closer = threading.Thread(target=lambda: (link.close(), closed_at.append(time.monotonic())))
+    closer.start()
+    time.sleep(0.1)
+    assert closed_at == []  # close() waits for the arm command on its way
+    release.set()
+    closer.join(2.0)
+    worker.join(2.0)
+    assert closed_at and link.closed
+    with pytest.raises(SafetyError):
+        link.request("ready 300")
+    assert sent == ["ready 300"]
+    with pytest.raises(SafetyError):
+        ArmLink(Slow()).request("stop")  # stop goes through SafeLink
+
+
+#: The UI (flopshot.ui) talks to the core only through ``CaptureApp.command`` and the
+#: read-only accessors (contract sections 1 and 4). These names give a way around the arm
+#: manager: the UI must not use them.
+UI_FORBIDDEN_NAMES = frozenset(
+    {"ArmLink", "SafeLink", "LinkClient", "ArmManager", "Requester", "Core", "Jobs"}
+)
+#: Calls and attributes that reach the link, the transport or the core object of CaptureApp.
+UI_FORBIDDEN_CALLS = frozenset(
+    {"request", "write_line", "check_arm_command", "check_command", "send_console", "_send_line"}
+)
+UI_FORBIDDEN_ATTRIBUTES = frozenset(
+    {"core", "transport", "link_log", "services", "writer", "app", "_app"}
+)
+#: ui/bridge.py holds the CaptureApp (contract section 1): only it may use ``self._app``.
+UI_ATTRIBUTE_EXEMPT = {"bridge.py": frozenset({"_app"})}
+#: ``.link`` of the UI's own objects is permitted (``self.link`` of the status row is a
+#: ``LinkStatus``). ``.link`` of anything else (``app.link``, ``self._app.link``) is not.
+UI_LINK_HOLDERS = frozenset({"app", "_app", "core", "capture"})
+
+
+def _foreign_link(node: ast.Attribute) -> bool:
+    """``<x>.link`` where ``<x>`` is not ``self`` or a plain attribute of ``self``."""
+    value = node.value
+    if isinstance(value, ast.Name) and value.id == "self":
+        return False
+    return not (
+        isinstance(value, ast.Attribute)
+        and isinstance(value.value, ast.Name)
+        and value.value.id == "self"
+        and value.attr not in UI_LINK_HOLDERS
+    )
+
+
+#: Modules of the core and the link that the UI must not import. ui/app.py makes the
+#: transport of the session (contract section 6): only it imports flopshot.link.transport.
+UI_FORBIDDEN_MODULES = ("flopshot.core.safety", "flopshot.core.arm", "flopshot.core.core")
+UI_LINK_IMPORTS = {"app.py": {"flopshot.link.transport"}}
+
+
+def _ui_violations(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[str] = []
+    allowed_link = UI_LINK_IMPORTS.get(path.name, set())
+    exempt = UI_ATTRIBUTE_EXEMPT.get(path.name, frozenset())
+    for node in ast.walk(tree):
+        where = f"{path.name}:{getattr(node, 'lineno', 0)}"
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            modules = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [a.name for a in node.names]
+            )
+            names = [a.name for a in node.names]
+            for module in modules:
+                full = [module] + [f"{module}.{n}" for n in names]
+                if any(m.startswith(UI_FORBIDDEN_MODULES) for m in full):
+                    found.append(f"{where}: import {module}")
+                if module.startswith("flopshot.link") and module not in allowed_link:
+                    found.append(f"{where}: import {module}")
+            found += [f"{where}: import {n}" for n in names if n in UI_FORBIDDEN_NAMES]
+        elif isinstance(node, ast.Name) and node.id in UI_FORBIDDEN_NAMES:
+            found.append(f"{where}: {node.id}")
+        elif isinstance(node, ast.Call) and _name(node.func) in UI_FORBIDDEN_CALLS:
+            found.append(f"{where}: call {_name(node.func)}()")
+        elif isinstance(node, ast.Attribute) and (
+            node.attr in UI_FORBIDDEN_NAMES
+            or (node.attr in UI_FORBIDDEN_ATTRIBUTES and node.attr not in exempt)
+            or (node.attr == "link" and _foreign_link(node))
+        ):
+            found.append(f"{where}: .{node.attr}")
+    return found
+
+
+def test_the_ui_is_in_the_scan_and_never_reaches_the_link() -> None:
+    """flopshot.ui (milestone 4): no arm command text (the scan above covers it), no request
+    to the link, no ArmLink or SafeLink, no way around the arm manager."""
+    ui = sorted((SRC / "ui").rglob("*.py"))
+    assert len(ui) > 15
+    assert set(ui) <= set(_scanned_files())
+    assert [f for p in ui for f in _arm_text_found(p)] == []
+    assert [v for p in ui for v in _ui_violations(p)] == []
+
+
+def test_the_ui_scan_finds_a_way_around_the_arm_manager(tmp_path: Path) -> None:
+    module = tmp_path / "w.py"
+    module.write_text(
+        "from flopshot.core.safety import ArmLink\n"
+        "from flopshot.link.client import LinkClient\n"
+        "import flopshot.core.arm\n"
+        "proxy.app.core.handle(x)\n"
+        "proxy.app.link.request('stop')\n"
+        "ArmLink(link)\n"
+        "proxy._app.link.send_console('arm 30')\n"
+        "x._send_line('hold')\n"
+        "flopshot.core.safety.ArmLink(y)\n"
+        "self._app.link.request('stop')\n"
+        "capture.link\n"
+        "self.link\n"
+        "self.status_row.link\n",
+        "utf-8",
+    )
+    found = _ui_violations(module)
+    assert any(v.endswith(": .app") for v in found)
+    assert any(v.endswith(": ._app") for v in found)
+    links = [v for v in found if v.endswith(": .link")]
+    assert sorted(int(v.split(":")[1]) for v in links) == [5, 7, 10, 11]  # not 12, 13
+    assert any("call send_console()" in v for v in found)
+    assert any("call _send_line()" in v for v in found)
+    assert any(v.endswith(": .ArmLink") for v in found)
+    assert any("flopshot.core.safety" in v for v in found)
+    assert any("flopshot.link.client" in v for v in found)
+    assert any("flopshot.core.arm" in v for v in found)
+    assert any(".core" in v for v in found)
+    assert any("call request()" in v for v in found)
+    assert any(v.endswith(": ArmLink") for v in found)
 
 
 def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
     module = tmp_path / "m.py"
-    module.write_text('link.request("ready 300")\nif state == "ready":\n    pass\n', "utf-8")
-    assert [t for _, t in _string_constants(module) if is_arm_command(t)] == ["ready 300"]
+    module.write_text(
+        'link.request("ready 300")\n'
+        'if state == "ready":\n    pass\n'
+        'if link.request("ready auto 300").ok == True:\n    pass\n'
+        'if word in ("arm", "hold"):\n    pass\n'
+        'link.send_console("arm 30")\n'
+        'link.request("flash 3 12 1000")\n'
+        'x = "hold"\n',
+        "utf-8",
+    )
+    found = sorted(t for _, t in _string_constants(module) if is_arm_command(t))
+    assert found == ["arm 30", "flash 3 12 1000", "hold", "ready 300", "ready auto 300"]
     assert is_arm_command("ready 300") and is_arm_command("@12 ready auto 300")
     assert is_arm_command("ready bench 60") and is_arm_command("bench")
+    for line in ("arm", "arm 30", "arm bench 60", "flash 1", "flashtest", "hold", "selftest"):
+        assert is_arm_command(line), line
     assert not is_arm_command("Push Ready again.") and not is_arm_command("stop")
+    assert not is_arm_command("Arm time (s)") and not is_arm_command("flash_count")
+
+
+# ====================================================================== the runtime guard
+
+
+class _NoTransport:
+    """A transport that is never opened: the guard acts before the send."""
+
+    def open(self) -> None:
+        raise OSError("not used")
+
+    def close(self) -> None:
+        pass
+
+
+def _client(guard: bool) -> Any:
+    from flopshot.link.client import LinkClient
+
+    return LinkClient(_NoTransport(), arm_guard=guard, clock_interval_s=None)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ready 300",
+        "ready auto 300",
+        "READY 30",
+        "bench",
+        "arm 30",
+        "arm bench 60",
+        "flash 1",
+        "flashtest",
+        "hold",
+        "selftest",
+        "@4 ready 30",
+    ],
+)
+def test_the_link_guard_refuses_arm_words_without_the_key(command: str) -> None:
+    from flopshot.link.client import CommandRefused
+
+    client = _client(True)
+    with pytest.raises(CommandRefused):
+        client.request(command)
+    with pytest.raises(CommandRefused):
+        client.send_console(command)
+    with pytest.raises(CommandRefused):
+        client.request(command, arm_key=object())  # not the key of this client
+
+
+def test_the_link_guard_lets_the_arm_link_send_ready_only() -> None:
+    from flopshot.link.client import CommandRefused, LinkNotConnected
+
+    client = _client(True)
+    arm = ArmLink(client)  # the ArmLink takes the only key
+    with pytest.raises(CommandRefused):
+        client.arm_key()  # nobody else gets it
+    with pytest.raises(LinkNotConnected):
+        arm.request("ready 300")  # the guard let it through: the port is not open
+    key = arm._key
+    for command in ("flash 1", "hold", "arm 30"):
+        with pytest.raises(CommandRefused):
+            client.request(command, arm_key=key)  # the key permits only 'ready'
+    with pytest.raises(LinkNotConnected):
+        client.request("stop")  # other words: no key needed
+    with pytest.raises(LinkNotConnected):
+        client.send_console("info")
+
+
+def test_the_capture_app_turns_the_link_guard_on(tmp_path: Path) -> None:
+    from flopshot.core.app import CaptureApp, SessionParams
+    from flopshot.link.client import CommandRefused
+
+    app = CaptureApp(SessionParams("guard", tmp_path), _NoTransport())  # type: ignore[arg-type]
+    app.start()
+    try:
+        assert app.link is not None and app.link._arm_guard
+        with pytest.raises(CommandRefused):
+            app.link.request("ready 300")
+        with pytest.raises(CommandRefused):
+            app.link.arm_key()  # the arm manager has it
+    finally:
+        app.end(10.0)
+
+
+def test_without_the_guard_the_client_sends_arm_words() -> None:
+    """The guard is a switch: the link tests and the link check tool use the client without
+    it (the check tool has its own transport check)."""
+    from flopshot.link.client import LinkNotConnected
+
+    with pytest.raises(LinkNotConnected):
+        _client(False).request("ready 300")
 
 
 def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
-    """Every user command, a restart, a fault, a disk below 2 GB while armed, the end."""
+    """Every user command except Ready and BenchArm, a restart, a fault, a disk below 2 GB
+    while armed (by somebody else), the end: no arm command."""
     rig = Rig(tmp_path)
     rig.link.settings["flash_count"] = 5
     rig.ready()
@@ -128,6 +510,18 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
         cmd.SetNote("x"),
         cmd.ManualTrigger(),
         cmd.StopController(),
+        cmd.UserActivity(),  # the arm is not the app's arm: no extension
+        cmd.Stop(),
+        cmd.SetArmTime(120),
+        cmd.BenchArm(60, confirmed=False),
+        cmd.AcknowledgeFault(),
+        cmd.SetPreview(True),
+        cmd.SetPreview(False),
+        cmd.ReadSettings(),
+        cmd.ChangeSetting("flash_count", 4),
+        cmd.SetCameraControls("a", {"exposure": -7.0}),
+        cmd.Reconnect("controller"),
+        cmd.Reconnect("a"),
     ):
         rig.core.handle(command)
         rig.run_jobs()
@@ -135,7 +529,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.at(7.0)
     rig.feed([dumps_record({"t": "fault", "text": "FAULT"})])
     rig.free_gb = 1.0
-    rig.core.armed = True
+    rig.state_ready()  # the controller is armed
     rig.core.check_disk()
     rig.run_jobs()
     rig.link.settings["flash_count"] = 3  # the defaults after the restart: the core sets 5
@@ -143,6 +537,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.run_jobs()
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())
+    rig.run_jobs()
     sent = rig.link.commands
     assert {"get", "dump", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
     assert not [c for c in sent if is_arm_command(c)]

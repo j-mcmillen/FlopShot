@@ -17,14 +17,18 @@ in order with the records. The free disk space is read in a job thread. Only
 ``Session.allocate_record`` runs here: the record number and its ``.partial`` folder exist
 from the first line (format 4.1).
 
-The core never arms the strobe (milestone 3). It talks to the controller only through
-``SafeLink`` (safety.py), in the link job thread, so it never waits for an ack.
+The core talks to the controller only through ``SafeLink`` (safety.py), in the link job
+thread, so it never waits for an ack. The arm manager (arm.py, milestone 4) is the only part
+that arms the strobe: it has its own ``ArmLink`` and its own job runner, which also sends
+``stop`` (in order with the arm commands). The rest of the core never arms.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import queue
+import re
 import threading
 import time
 from collections.abc import Callable, Sequence
@@ -36,9 +40,12 @@ from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.arm import TAGS as ARM_TAGS
+from flopshot.core.arm import ArmManager, check_arm_time
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
+from flopshot.core.counts import SessionCounter
 from flopshot.core.dumping import DumpManager
 from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
@@ -98,6 +105,11 @@ RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
     "the app sends the session settings again. Push Ready again."
 )
+#: The setup preview changes the camera mode only this time after the last trigger-mode frame:
+#: the ``shot`` record of that frame arrives approximately 0.2 s to 0.5 s after the trigger
+#: (design 7), and its frame matching uses the mode of the camera service (first value).
+PREVIEW_MODE_WAIT_NS = 2_000_000_000
+
 DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
@@ -141,6 +153,7 @@ class Core:
         listeners: Sequence[Listener] = (),
         link_jobs: Jobs | None = None,
         disk_jobs: Jobs | None = None,
+        arm_jobs: Jobs | None = None,
         disk_usage: UsageFunction | None = None,
         data_root: Path | None = None,
         app: AppInfo | None = None,
@@ -155,6 +168,8 @@ class Core:
         self.inbox: queue.Queue[object] = queue.Queue()
         self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
         self._link = SafeLink(link) if link is not None else None
+        # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
+        self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
         self._writer = writer
         self._consumers = list(consumers)
         self._listeners = list(listeners)
@@ -166,11 +181,19 @@ class Core:
         self.camera_modes: dict[CameraId, CameraMode] = dict(
             camera_modes or {"a": "trigger", "b": "trigger"}
         )
+        # The modes of the session: the cameras go back to them when the preview closes.
+        self.session_camera_modes: dict[CameraId, CameraMode] = dict(self.camera_modes)
+        self.preview_open = False
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
         self._camera_settings: dict[str, dict[str, Any] | None] = {}
         # Cameras whose settings in session.json wait for the first frame (pixels, format).
         self._settings_after_frame: set[CameraId] = set()
+        # SetCameraControls: for each camera, in order, the settings before the change and the
+        # wanted controls, until the camera service applies them (one event each).
+        self._controls_wanted: dict[CameraId, list[tuple[dict[str, Any], dict[str, float]]]] = {}
+        # Cameras that got controls while not connected: session.json again at the connect.
+        self._controls_at_connect: set[CameraId] = set()
         self._shown_warnings: set[tuple[int | None, str]] = set()
         self.current = current or Current()
 
@@ -179,7 +202,6 @@ class Core:
         self.boot = 0  # start-up number in the session (0: no hello yet)
         self.boot_id: int | None = None
         self.link_ready = False
-        self.armed = False
         self.session_settings: dict[str, Any] | None = None
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
@@ -187,10 +209,6 @@ class Core:
         # Design 7.2 step 4 after a failed first try: the settings to send at the next clock
         # measurement or handshake (one more try).
         self._restore_retry: dict[str, Any] | None = None
-        # A fault: one stop until the controller is ready again (a fault record and a state
-        # record with fault true report the same fault).
-        self._fault_active = False
-        self._fault_texts: set[str] = set()
 
         # Disk
         self.disk_level: DiskLevel | None = None
@@ -199,6 +217,19 @@ class Core:
         self.assembly = ShotAssembly(self)
         self.dumps = DumpManager(self)
         self.labels = LabelBook()
+        self.counts = SessionCounter()
+        # The arm manager (design 9): the only part that sends the arm commands. A session
+        # that the app opens again keeps its arm time (session.json settings.arm_time_s).
+        self.arm = ArmManager(
+            self,
+            link,
+            arm_jobs or JobRunner(self.put, "core-arm-jobs"),
+            _stored_arm_time(session) or self.config.arm_time_s,
+        )
+        # SetPreview(True) while a shot record is open (or its trigger-mode frames wait for
+        # the shot record): the stream mode waits for the end of the record.
+        self._preview_mode_pending = False
+        self._last_trigger_frame_ns: int | None = None
 
         self._thread: threading.Thread | None = None
         self._next_tick_ns = 0
@@ -212,6 +243,9 @@ class Core:
         self.inbox.put(item)
 
     def start(self) -> None:
+        if _stored_arm_time(self.session) != self.arm.arm_time_s:
+            self._write_arm_time()
+        self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
         self.check_disk()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
@@ -219,6 +253,19 @@ class Core:
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def armed(self) -> bool:
+        """The controller reported an arm (design 9; the arm manager keeps the state)."""
+        return self.arm.armed
+
+    @property
+    def ending(self) -> bool:
+        return self.ended or self._ending
+
+    def record_in_progress(self) -> bool:
+        """A shot record is open (its lines arrive, or it waits for its frames)."""
+        return bool(self.assembly.shots)
 
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is not None:
@@ -259,6 +306,7 @@ class Core:
         elif isinstance(item, Frame):
             # Only a wake-up: the frame stays in the ring of the camera service, and the
             # matching takes it from there (frames.py).
+            self._last_trigger_frame_ns = self.clock.now_ns()
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -282,6 +330,7 @@ class Core:
         elif isinstance(item, LinkRefused):
             self.link_ready = False
             self.error("link", item.message)
+            self.arm.on_link()
         elif isinstance(item, LinkProblem):
             self.warn("link", item.text)
         elif isinstance(item, cmd.EndSession):
@@ -300,6 +349,8 @@ class Core:
             now = self.clock.now_ns()
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
+            self.arm.on_tick(now)
+            self._preview_mode_after_record()
             self._camera_settings_after_first_frame()
             self._check_stale(now)
         except Exception as exc:
@@ -435,6 +486,7 @@ class Core:
                 record,
             )
         )
+        self._after_record(record)
 
     def request_dump(self, seconds: int) -> None:
         self._link_job("dump", f"dump {seconds}")
@@ -471,6 +523,14 @@ class Core:
                 record,
             )
         )
+        self._after_record(record)
+
+    def _after_record(self, record: Record) -> None:
+        """The session row (design 10.1) and the arm (design 9) after each record."""
+        self.counts.add(record)
+        self.emit(self.counts.event(self.clock.now_ns()))
+        checks = record.checks if isinstance(record, ShotRecord) else None
+        self.arm.on_record(record.kind, checks)
 
     def _deliver(self, record: Record) -> None:
         """Give a completed record to the record consumers: the writer first (design 16).
@@ -493,6 +553,12 @@ class Core:
 
     # ================================================================== link
 
+    def drop_queued_trig(self) -> None:
+        """Each ``stop`` (arm manager): a ``trig`` that waits must not follow a new arm."""
+        dropped = self._link_jobs.drop_queued({"trig"})
+        if dropped:
+            log.info("stop: %d queued 'trig' not sent", len(dropped))
+
     def _link_job(self, tag: str, command: str, **data: Any) -> None:
         link = self._link
         if link is None:
@@ -514,37 +580,10 @@ class Core:
             self.dumps.on_ack_line(item.line, rec)
         elif isinstance(rec, State):
             self._jsonl("state", dict(rec.raw))
-            armed = rec.state == "ready"
-            if rec.state in ("ready", "idle"):
-                self._set_armed(armed, f"controller state: {rec.state}")
-            if rec.state == "idle" and rec.fault is True:
-                self._on_fault(rec.reason or "fault (no text)")
+            self.arm.on_state(item.t_ns, rec.state, rec.mode, rec.seconds, rec.fault, rec.reason)
         elif isinstance(rec, Fault):
             self._jsonl("fault", dict(rec.raw))
-            self._on_fault(rec.text)
-
-    def _set_armed(self, armed: bool, text: str) -> None:
-        if armed != self.armed:
-            self.armed = armed
-        if armed:  # ready again: a new fault is a new fault
-            self._fault_active = False
-            self._fault_texts.clear()
-        self.emit(out.ArmState(self.clock.now_ns(), armed, text))
-
-    def _on_fault(self, text: str) -> None:
-        """Design 9: show the text of the firmware; the app goes to "stopped".
-
-        The firmware can report one fault twice (a ``fault`` record and a ``state`` record
-        with ``fault`` true): one stop, and each text once, until the controller is ready
-        again or restarts.
-        """
-        self._set_armed(False, "fault")
-        if text not in self._fault_texts:
-            self._fault_texts.add(text)
-            self.error("controller", text)
-        if not self._fault_active:
-            self._fault_active = True
-            self._link_job("stop", "stop")
+            self.arm.on_fault(item.t_ns, rec.text or "fault (no text)")
 
     def _set_relation(self, relation: ClockRelation | None) -> None:
         if relation is None:
@@ -576,6 +615,7 @@ class Core:
         if self.session_settings is None:
             self._link_job("get_initial", "get")
         self._retry_restore()
+        self.arm.on_link()
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -583,14 +623,13 @@ class Core:
         self.emit(out.LinkStatus(item.t_ns, False, False, f"{DISCONNECT_TEXT} ({item.reason})"))
         self.warn("link", DISCONNECT_TEXT)
         self.dumps.finish(f"the link was lost: {item.reason}")
+        self.arm.on_link()
 
     def _on_restart(self, item: ControllerRestart) -> None:
         """Design 7.2, steps 1 to 6."""
         old_boot_id = self.boot_id
         # 1. Not armed: the controller is disarmed after a restart.
-        self._set_armed(False, "the controller restarted")
-        self._fault_active = False  # the controller restarted: a new fault is a new fault
-        self._fault_texts.clear()
+        self.arm.on_restart()
         self._restore_retry = None
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
@@ -617,7 +656,13 @@ class Core:
 
     def _on_job(self, done: JobDone) -> None:
         tag = done.tag
-        if tag == "dump":
+        if tag in ARM_TAGS:
+            self.arm.on_job(done)
+        elif tag == "settings_read":
+            self._on_settings_read(done)
+        elif tag == "settings_change":
+            self._on_setting_changed(done)
+        elif tag == "dump":
             self.dumps.on_request_done(done.result, done.error)
         elif tag == "get_initial":
             self._on_get(done)
@@ -719,8 +764,18 @@ class Core:
         if ev.kind == "connected":
             self.camera_connected[camera] = True
             self._camera_known(camera, ev.detail)
+            # The service set all its controls at the connect (service._wait_and_open).
+            while self._controls_wanted.get(camera):
+                self._controls_applied(camera)
+            if camera in self._controls_at_connect:
+                self._controls_at_connect.discard(camera)
+                self._settings_after_frame.add(camera)  # the settings of the camera again
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
+        elif ev.kind == "controls":
+            self._controls_applied(camera)
+        elif ev.kind == "error" and ev.detail.get("what") == "controls":
+            self._controls_failed(camera)
         self.emit(
             out.CameraStatus(
                 ev.t_ns, camera, self.camera_connected[camera], self.camera_modes[camera], ev.text
@@ -827,8 +882,8 @@ class Core:
         if status.level is DiskLevel.CRITICAL:
             text = f"Free disk space {gb}: less than 2 GB. The app does not arm the strobe."
             self.error("disk", text)
-            if self.armed:
-                self._link_job("stop", "stop")
+            # Design 9: stop after the current record if armed (arm.py).
+            self.arm.on_disk(True)
         elif status.level is DiskLevel.LOW:
             text = f"Free disk space {gb}: less than 10 GB."
             self.warn("disk", text)
@@ -839,6 +894,8 @@ class Core:
                 self.clock.now_ns(), status.free_gb, status.level.value, status.can_arm, text
             )
         )
+        if status.level is not DiskLevel.CRITICAL:
+            self.arm.publish()  # can_arm can change
 
     # ================================================================== clock
 
@@ -893,8 +950,31 @@ class Core:
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
             self._link_job("trig", "trig")
-        elif isinstance(c, cmd.StopController):
-            self._link_job("stop", "stop")
+        elif isinstance(c, cmd.Stop | cmd.StopController):
+            self.arm.stop("user")
+        elif isinstance(c, cmd.Ready):
+            self.arm.ready()
+        elif isinstance(c, cmd.UserActivity):
+            # Owner decision 1: no effect on the arm until firmware issue #50 (an
+            # extend-only command). Only Ready extends a normal arm.
+            return
+        elif isinstance(c, cmd.BenchArm):
+            self.arm.bench(c.seconds, c.confirmed)
+        elif isinstance(c, cmd.AcknowledgeFault):
+            self.arm.acknowledge_fault()
+        elif isinstance(c, cmd.SetArmTime):
+            if self.arm.set_arm_time(c.seconds):
+                self._write_arm_time()
+        elif isinstance(c, cmd.SetPreview):
+            self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ReadSettings):
+            self._link_job("settings_read", "get")
+        elif isinstance(c, cmd.ChangeSetting):
+            self._change_setting(c.name, c.value)
+        elif isinstance(c, cmd.SetCameraControls):
+            self._set_camera_controls(c.camera, c.controls)
+        elif isinstance(c, cmd.Reconnect):
+            self._reconnect(c.target)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -913,6 +993,249 @@ class Core:
             self.info("labels", change.text)
         else:
             self.warn("labels", change.text)
+        if change.action in ("open", "write") and change.labels is not None:
+            if change.number is not None:
+                self.counts.labels(change.number, change.labels)
+            self.emit(self.counts.event(now))
+
+    # ------------------------------------------------------------------ milestone 4 commands
+
+    def _write_arm_time(self) -> None:
+        """session.json ``settings.arm_time_s`` (format 6.1)."""
+        seconds, session = self.arm.arm_time_s, self.session
+        self._write_task("session.json arm time", lambda: _set_app_setting(session, seconds))
+
+    def _set_preview(self, open_: bool) -> None:
+        """The setup preview (design 10.2): stream mode while it is open, no arm.
+
+        The stop goes at once. The mode change waits for the end of an open shot record (and
+        for ``PREVIEW_MODE_WAIT_NS`` after a trigger-mode frame): the frame matching of that
+        shot uses the mode of the camera service (design 7, step 4).
+        """
+        self.preview_open = open_
+        self.arm.set_preview(open_)
+        if open_ and self._shot_needs_its_mode():
+            self._preview_mode_pending = True
+            self.info(
+                "preview",
+                "The setup preview is open. The cameras go to stream mode after the current "
+                "record.",
+            )
+            return
+        was_pending, self._preview_mode_pending = self._preview_mode_pending, False
+        if open_ or not was_pending:
+            self._set_camera_modes("stream" if open_ else None)
+        self.info("preview", "The setup preview is open." if open_ else "The preview closed.")
+
+    def _shot_needs_its_mode(self) -> bool:
+        """A shot record is open, or a trigger-mode frame arrived a short time ago (its
+        ``shot`` record can still come)."""
+        if self.record_in_progress():
+            return True
+        last = self._last_trigger_frame_ns
+        return last is not None and self.clock.now_ns() - last < PREVIEW_MODE_WAIT_NS
+
+    def _preview_mode_after_record(self) -> None:
+        if self._preview_mode_pending and not self._shot_needs_its_mode():
+            self._preview_mode_pending = False
+            if self.preview_open:
+                self._set_camera_modes("stream")
+
+    def _set_camera_modes(self, mode: CameraMode | None) -> None:
+        """All cameras to ``mode``, or back to the modes of the session (None)."""
+        for camera, session_mode in self.session_camera_modes.items():
+            wanted: CameraMode = mode or session_mode
+            try:
+                self.frames.set_mode(camera, wanted)
+            except Exception as exc:
+                self.warn(f"camera_{camera}", f"mode {wanted} not requested: {exc}")
+
+    def _change_setting(self, name: str, value: object) -> None:
+        text = setting_text(value)
+        if not _SETTING_NAME.fullmatch(name or "") or text is None:
+            self.message(
+                "error", "controller", f"setting {name!r}: the value {value!r} is not valid"
+            )
+            return
+        old = (self.controller_settings or {}).get(name)
+        link = self._link
+        if link is None:
+            self.message("error", "link", f"setting {name} not changed: no link")
+            return
+        self._link_jobs.submit(
+            "settings_change",
+            lambda: change_setting(link, name, text),
+            name=name,
+            old=old,
+            value=value,
+        )
+
+    def _on_settings_read(self, done: JobDone) -> None:
+        reply = done.result
+        if done.error is not None or not isinstance(reply, Reply):
+            self.message("error", "link", f"the controller settings were not read: {done.error}")
+            return
+        if not reply.ok or reply.ack.settings is None:
+            self.message("error", "controller", f"'get' gave no settings: {reply.text}")
+            return
+        self.controller_settings = dict(reply.ack.settings)
+        if self.session_settings is None:
+            self.session_settings = dict(reply.ack.settings)
+        self._emit_settings(reply, "")
+        self.arm.publish()
+
+    def _on_setting_changed(self, done: JobDone) -> None:
+        name = str(done.data.get("name"))
+        if done.error is not None or not isinstance(done.result, SettingChange):
+            self.message("error", "link", f"setting {name} not changed: {done.error}")
+            return
+        change: SettingChange = done.result
+        set_reply, get = change.set_reply, change.get_reply
+        if set_reply is None:
+            self.message(
+                "error",
+                "link",
+                f"setting {name}: no answer to 'set' ({change.set_error}). The controller "
+                "possibly took the value: the app reads the settings again.",
+            )
+        elif not set_reply.ok:
+            text = set_reply.text
+            refused = (
+                f"setting {name}: {text}"
+                if text.lstrip().lower().startswith("refused")
+                else f"setting {name}: the controller refused: {text}"
+            )
+            self.message("error", "controller", refused)
+        got = get is not None and get.ok and get.ack.settings is not None
+        settings = dict(get.ack.settings or {}) if got and get is not None else None
+        if settings is not None:
+            self.controller_settings = settings
+        if set_reply is not None and set_reply.ok:
+            # The controller took it. Without 'get', the sent value is the new value.
+            new = settings.get(name) if settings is not None else done.data.get("value")
+            self._session_setting(name, new, done.data.get("old"))
+        elif set_reply is None and settings is not None:
+            # No ack: 'get' tells if the controller took the value.
+            new = settings.get(name)
+            if new != done.data.get("old"):
+                self._session_setting(name, new, done.data.get("old"))
+        if get is None or settings is None:
+            why = change.get_error or (get.text if get is not None else "no answer")
+            self.warn("controller", f"the settings were not read after 'set': {why}")
+            return
+        self._emit_settings(get, set_reply.text if set_reply is not None else "")
+        self.arm.publish()  # auto_limit_s can change auto_end_ns
+
+    def _session_setting(self, name: str, new: object, old: object) -> None:
+        """A controller setting of the session changed: design 7.2 step 4 restores it."""
+        if self.session_settings is None:
+            self.session_settings = dict(self.controller_settings or {})
+        self.session_settings[name] = new
+        self._jsonl("settings", "controller", name, old, new)
+
+    def _emit_settings(self, reply: Reply, text: str) -> None:
+        self.emit(
+            out.ControllerSettings(
+                self.clock.now_ns(),
+                dict(reply.ack.settings or {}),
+                setting_ranges(reply.ack.ranges),
+                text,
+            )
+        )
+
+    def _set_camera_controls(self, camera: str, controls: object) -> None:
+        if camera not in ("a", "b"):
+            self.message("error", "camera", f"unknown camera {camera!r}")
+            return
+        clean = camera_controls(controls)
+        if clean is None:
+            self.message("error", f"camera_{camera}", f"camera controls not valid: {controls!r}")
+            return
+        cam: CameraId = "a" if camera == "a" else "b"
+        before = dict(self.frames.settings(cam) or {})
+        queued = self._controls_wanted.setdefault(cam, [])
+        for _, earlier in queued:  # the changes that the service did not apply yet
+            before.update(earlier)
+        try:
+            self.frames.set_controls(cam, clean)
+        except Exception as exc:
+            self.message("error", f"camera_{camera}", f"camera controls not set: {exc}")
+            return
+        queued.append((before, clean))
+        if not self.frames.connected(cam):
+            # The service keeps the controls and sets them when the camera connects.
+            self._controls_applied(cam)
+            self.emit(
+                out.CameraStatus(
+                    self.clock.now_ns(),
+                    cam,
+                    False,
+                    self.camera_modes.get(cam),
+                    f"Camera {cam.upper()} is not connected. The app sets the controls when "
+                    "it connects.",
+                )
+            )
+
+    def _controls_applied(self, camera: CameraId) -> None:
+        """events.jsonl ``settings`` events and session.json ``cameras.<x>.settings``.
+
+        A connected camera: the settings that the camera service read back. A camera that is
+        not connected: the last settings with the wanted controls (set at the connect).
+        """
+        queued = self._controls_wanted.get(camera)
+        before, wanted = queued.pop(0) if queued else ({}, {})
+        settings = dict(self.frames.settings(camera) or {})
+        connected = self.frames.connected(camera)
+        if not connected:
+            settings.update(wanted)
+        for name, value in wanted.items():
+            new = value if not connected else settings.get(name, value)
+            if before.get(name) != new:
+                self._jsonl("settings", f"camera_{camera}", name, before.get(name), new)
+        self._camera_settings[camera] = settings
+        self._write_session_cameras()
+        if connected:
+            self._settings_after_frame.add(camera)  # again with the next frame (pixels)
+        else:
+            # The service of a camera that is not connected has old settings: no rewrite
+            # from them. The settings are read again after the next connect.
+            self._settings_after_frame.discard(camera)
+            self._controls_at_connect.add(camera)
+
+    def _controls_failed(self, camera: CameraId) -> None:
+        """The camera service could not set the oldest change: no settings event for it."""
+        queued = self._controls_wanted.get(camera)
+        if queued:
+            queued.pop(0)
+
+    def _reconnect(self, target: str) -> None:
+        """Design 12: connect again now, without a restart of the app."""
+        if target == "controller":
+            fn = self._reconnect_link
+            if fn is None:
+                self.warn("link", "This link cannot connect again on request.")
+                return
+            if self.link_ready:
+                self.info("link", "The controller is connected. The app does not connect again.")
+                return
+            fn()
+            self.info("link", "The app tries to connect to the controller now.")
+        elif target in ("a", "b"):
+            cam: CameraId = "a" if target == "a" else "b"
+            if self.frames.connected(cam):
+                self.info(
+                    f"camera_{cam}",
+                    f"Camera {cam.upper()} is connected. The app does not open it again.",
+                )
+                return
+            try:
+                self.frames.reconnect(cam)
+            except Exception as exc:
+                self.warn(f"camera_{cam}", f"camera {cam.upper()} not opened again: {exc}")
+                return
+            self.info(f"camera_{cam}", f"The app tries to open camera {cam.upper()} now.")
+        else:
+            self.warn("app", f"unknown reconnect target {target!r}")
 
     def _set_current(self, field: str, value: str | None) -> None:
         if field not in ("club", "ball", "player"):
@@ -947,17 +1270,23 @@ class Core:
 
     def _end_capture(self) -> None:
         # Design 9: the end of a session sends stop. It never arms. stop is the last command:
-        # the link jobs that still wait are dropped (before and after the grace time).
+        # the arm manager closes its ArmLink (it waits for an arm command on its way) and
+        # drops its queue; the link jobs that still wait are dropped (before and after the
+        # grace time).
+        self.arm.shutdown()
         self._drop_link_jobs()
         # A shot that the stop ends still sends its records: take them during a short grace
         # time.
         if self._link is not None and self.link_ready:
+            ok = False
             try:
                 reply = self._link.request("stop")
+                ok = reply.ok
                 if not reply.ok:
                     self.warn("controller", f"'stop' refused: {reply.text}")
             except LinkError as exc:
                 self.warn("link", f"'stop' at the session end was not done: {exc}")
+            self.arm.session_stop_done(ok)
             self._grace(self.config.end_grace_s)
         self._drop_link_jobs()
         # The open shots and the dump: complete them now with the data that arrived.
@@ -973,6 +1302,7 @@ class Core:
             self._submit_orphan(frame)
         self._disk_jobs.close(5.0)
         self._link_jobs.close(5.0)
+        self.arm.close_jobs(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -1030,6 +1360,126 @@ def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
         if set_reply.ok:
             after[name] = value
     return RestoreResult(before, after, changes)
+
+
+@dataclass(frozen=True, slots=True)
+class SettingChange:
+    """``set_reply`` None: no answer to ``set`` (``set_error``); the controller possibly
+    took the value."""
+
+    set_reply: Reply | None
+    get_reply: Reply | None
+    get_error: str | None = None
+    set_error: str | None = None
+
+
+def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
+    """``set <name> <value>``, then ``get`` (also after a refusal or a failed ``set``: the
+    controller can have taken the value). Link job thread."""
+    set_reply: Reply | None = None
+    set_error: str | None = None
+    try:
+        set_reply = link.request(f"set {name} {value_text}")
+    except LinkError as exc:
+        set_error = str(exc)
+    try:
+        return SettingChange(set_reply, link.request("get"), None, set_error)
+    except LinkError as exc:
+        return SettingChange(set_reply, None, str(exc), set_error)
+
+
+_SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
+_SETTING_TEXT = re.compile(r"[A-Za-z0-9_.,+-]{1,40}")
+
+
+def setting_text(value: object) -> str | None:
+    """The text of a setting value for ``set`` (one word), or None if it is not valid."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        text = str(value)
+    elif isinstance(value, float):
+        return _float_text(value)
+    elif isinstance(value, str):
+        text = value.strip()
+    else:
+        return None
+    return text if _SETTING_TEXT.fullmatch(text) else None
+
+
+#: The firmware parse_float (settings_logic.c): digits and one '.', at most 12 characters.
+FLOAT_TEXT_MAX = 12
+_FLOAT_TEXT = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def _float_text(value: float) -> str | None:
+    """A float with fixed decimals (at most 6) that the firmware accepts, or None."""
+    if not math.isfinite(value) or value < 0:
+        return None
+    if value.is_integer():
+        text = str(int(value))
+        return text if len(text) <= FLOAT_TEXT_MAX else None
+    for decimals in range(6, 0, -1):
+        text = f"{value:.{decimals}f}".rstrip("0").rstrip(".")
+        if len(text) <= FLOAT_TEXT_MAX and _FLOAT_TEXT.fullmatch(text):
+            if float(text) == 0.0:
+                return None  # too small for the decimals: not the value that the user gave
+            return text
+    return None
+
+
+def setting_ranges(ranges: dict[str, Any] | None) -> dict[str, dict]:
+    """The ranges of ``get`` (controller link 7.3) as ``{"min", "max"}`` or ``{"values"}``."""
+    result: dict[str, dict] = {}
+    for name, value in (ranges or {}).items():
+        if isinstance(value, dict):
+            result[name] = dict(value)
+        elif (
+            isinstance(value, list)
+            and len(value) == 2
+            and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value)
+        ):
+            result[name] = {"min": value[0], "max": value[1]}
+        elif isinstance(value, list):
+            result[name] = {"values": list(value)}
+        else:
+            result[name] = {"values": [value]}
+    return result
+
+
+def camera_controls(controls: object) -> dict[str, float] | None:
+    """The camera controls as names and finite numbers, or None if they are not valid."""
+    if not isinstance(controls, dict) or not controls:
+        return None
+    clean: dict[str, float] = {}
+    for name, value in controls.items():
+        if not isinstance(name, str) or not name:
+            return None
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            return None
+        if not math.isfinite(value):
+            return None
+        clean[name] = float(value)
+    return clean
+
+
+def _stored_arm_time(session: Session) -> int | None:
+    """``settings.arm_time_s`` of session.json if it is valid (a session opened again)."""
+    settings = session.info.extra.get("settings")
+    value = settings.get("arm_time_s") if isinstance(settings, dict) else None
+    try:
+        return check_arm_time(value)  # type: ignore[arg-type]
+    except ValueError:
+        return None
+
+
+def _set_app_setting(session: Session, arm_time_s: int) -> None:
+    """session.json ``settings`` (format 6.1): the app settings of the session."""
+    extra = dict(session.info.extra)
+    settings = dict(extra.get("settings") or {})
+    settings["arm_time_s"] = arm_time_s
+    extra["settings"] = settings
+    session.update(extra=extra)
 
 
 def _set_session_ball(session: Session, ball: str | None) -> None:

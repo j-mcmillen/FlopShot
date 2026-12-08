@@ -137,6 +137,8 @@ Time window for the frame, from the camera trigger (first values; milestone 5 an
 
 In trigger mode, the frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
 
+The setup preview (section 10.2) puts the cameras in stream mode. The matching of a shot uses the mode of the camera service. Thus, if the preview opens while a shot record is open, or less than 2 s after a trigger-mode frame (its `shot` record can still arrive), the core changes the mode after that record. The `stop` of the preview goes immediately.
+
 In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB at 120 fps, the memory limit makes this time 2.18 s. Thus the core takes the frames when the `shot` record arrives, not at the end of the shot. The core accepts a stream-mode frame only if the ring still has a frame from before the window. If not, the ring can have lost the first frame of the window, and the frame is "missing". The frames that the core does not take leave the ring. Thus stream mode gives no orphan frames.
 
 ### 7.1 Time budget
@@ -172,7 +174,7 @@ Each of these conditions also gives an `error` event in `events.jsonl`.
 
 A `hello` record with a new `boot` value shows a restart of the controller (controller link, section 7.8). After a restart:
 
-1. The app sets its state to "not armed". The controller is disarmed after a restart.
+1. The app sets its state to "not armed". The controller is disarmed after a restart. The app removes the arm commands that wait in its queue.
 2. It completes an open shot or dump as incomplete.
 3. It forgets the relation of the clocks and measures it again before it matches frames. Frames that arrive before the new measurement become orphan frames.
 4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`. If `get` or `set` fails, the app tries one more time at the next measurement of the clocks.
@@ -217,29 +219,168 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 - The app does not arm the strobe at the start. The user starts a session, then pushes the Ready key or the Ready button.
 - The app arms with `ready <seconds>` (normal arm). The arm time is a setting: default 300 s, maximum 600 s.
-- While the strobe is armed, each key that the user pushes in the main window sends `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. The other keys do not arm.
+- While the strobe is armed, the Ready key (R) and the Ready button send `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, the other keys do not extend the arm time. Then each key that the user pushes in the main window extends it.
 - After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
 - The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
+- A user extension is the same command as a normal arm. If the controller is in IDLE when it arrives, the controller arms. Thus only the Ready key and the Ready button extend (the decision above). Section 9.1 gives the guards of the arm manager.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
-- The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
+- The Stop key (Esc) and the Stop button send `stop` immediately. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
+- The app keeps a stop until the controller confirms it. If `stop` fails, the app sends it again when the link is ready. Only the Ready key, the Ready button and a bench arm cancel a stop that waits.
+- When the setup preview opens, the app always sends `stop`, also when it shows "not armed".
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
 - When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
-- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
+- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record. If no record is open, it sends `stop` immediately.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
+### 9.1 Arm manager (milestone 4)
+
+The arm manager is part of the core (`core/arm.py`). It applies the rules above. This section gives the details of the implementation.
+
+The path of the commands:
+
+- The arm manager is the only part of the app that sends `ready`, `ready auto` and `ready bench`. It has its own link object (`ArmLink`). This object accepts only these three commands, with 1 s to 600 s. The other parts of the core use `SafeLink`. `SafeLink` refuses all arm commands.
+- The arm manager sends `stop` in the same queue as the arm commands. Thus the controller gets the commands in the correct order.
+- A test reads the source code. Only `core/arm.py` can contain the text of an arm command.
+- The user interface never sends a link command. It sends commands to the core.
+
+The arm state comes from the controller: the `state` records (with the seconds) and the `ack` records of the arm commands. The user interface gets these states:
+
+| State | Meaning |
+| --- | --- |
+| `idle` | The strobe is not armed. |
+| `armed` | Normal arm. |
+| `bench` | Bench arm. |
+| `stopped` | The app sent `stop` (or sends it at the first link ready of the session). The controller did not confirm it yet. |
+| `fault` | A fault occurred. The user did not close the fault window yet. |
+
+The principle of the arm manager: it checks the rules when it sends a command, not only when it puts the command in the queue. An arm command without an answer counts as done. A stop stays until the controller confirms it.
+
+An unknown result counts as armed. The arm state has the field `unconfirmed`. It is true when the app assumes the arm and the controller did not confirm it:
+
+- An arm command got no `ack` (time-out or link lost), and no `state` record confirmed the arm. The controller possibly did the command. The app shows the strobe as armed until the end of the arm time of that command. It tells the user to push Ready again.
+- The app sent `stop`, and the controller did not confirm it yet.
+- A session starts, and the controller did not confirm its arm state yet (see "Session start" below).
+
+While `unconfirmed` is true, the state stays "armed" (`armed` is true). The exception is the session start: there `armed` is false, because the controller reported no arm. The user interface never shows "not armed" while `armed` or `unconfirmed` is true.
+
+Session start:
+
+- A new session sends `stop` first. A crashed app or an earlier session can leave the strobe armed. The new session cannot know this.
+- The session starts with a stop intention. The arm manager sends `stop` in its own queue at the first link ready of the session.
+- Until the controller confirms its arm state, the state is "stopped" and `unconfirmed` is true. The controller confirms its arm state with the `ack` of `stop`, a `state` record, the `ack` of an arm command, or a restart.
+- The Ready key and the Ready button stay possible after the link is ready. The `stop` of the session start goes first. Then the arm command goes.
+- If the controller does not confirm the stop, the arm manager sends `stop` again as for each stop intention. 600 s after the session start, an arm from before the session has ended (firmware rule R5). Then the state is "idle".
+- If the last session ended while the strobe was possibly armed, the user interface keeps the time of that arm (section 10.1). It keeps it until the controller confirms the arm state in the new session, or until the time ends.
+
+Extensions:
+
+- The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. An arm that the controller confirms while a stop waits is not the app's arm either. Then only the Ready key arms or extends.
+- Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
+- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way.
+- The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
+- The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
+
+Guards at the send. The arm manager sends the commands in its own job thread. Just before it sends an arm command, the job checks the rules again. If a rule does not permit the command now, the job does not send it:
+
+- The refusals below apply to each arm command.
+- No arm command goes while a stop waits for the confirmation of the controller.
+- An automatic extension goes only for the same arm session that it was queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
+- The Ready key always means "arm": a Ready command that waits also goes after the end of the arm time.
+
+Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
+
+- If the fault window or the setup preview is open, it sends `stop`.
+- If a stop waits and no `stop` is on its way, it sends `stop`.
+- If the free disk space is less than 2 GB, it applies the disk rule below.
+
+Refusals: the app does not arm, and it tells the user why, in these conditions:
+
+- The session ends.
+- The controller is not connected, or it has protocol version 1.
+- The fault window is open.
+- The setup preview is open.
+- The free disk space is less than 2 GB.
+- The strobe has a bench arm. The firmware does not extend a bench arm.
+
+Stop:
+
+- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager first removes the arm commands and the `trig` commands that wait in the queue. A command that is on its way completes first (a maximum of its time-out, 0.5 s).
+- The setup preview always sends `stop` when it opens, also when the app shows "idle": an arm command can be on its way.
+- The stop stays until the controller confirms it: the `ack` of `stop`, a `state` record with `idle`, a restart of the controller, or the end of the arm time (2 s after the end, if no record tells it). Until then the state is "stopped". If the strobe can be armed, `armed` stays true.
+- If `stop` fails and the link is ready, the arm manager sends `stop` one more time. Then it sends `stop` again each time the link becomes ready. The strobe stays armed until the end of its arm time if the controller cannot get `stop`.
+- If a `stop` is in the queue or on its way, a second Stop sends no second `stop`. The queue has no arm command before it.
+- The Ready key, the Ready button and a bench arm cancel a stop that waits. The `stop` that is in the queue goes first. Then the arm command goes.
+
+Fault:
+
+- One fault gives one fault window and one `stop`. A second report of the same fault (the `fault` record and the `state` record) gives no second window and no second `stop`.
+- A report belongs to the same fault until the controller reports a new arm after the disarm of the fault, or until the controller restarts.
+- The window shows the power-off instruction first when the text tells the user to disconnect the power supply. The app also does this when the text tells that a failure possibly keeps the emitters on (the latched fault of a `state` record).
+- A restart of the controller does not close the fault window.
+
+Free disk space less than 2 GB: if the strobe is armed and a shot record is open, the arm manager sends `stop` when the record is complete. Else it sends `stop` immediately, also when the app shows "idle". The record does not extend the arm time.
+
+Link lost while the strobe is armed: the state stays "armed" until the end of the arm time. The text tells the user that the strobe stays armed. When no `state` record arrives, the app shows "idle" 2 s after the end of the arm time. The arm is no longer the app's arm: no automatic extension after the link is ready again.
+
+Restart of the controller: the arm manager removes the arm commands that wait in the queue. The user must push Ready again.
+
+Bench arm: only from the settings window, after the user confirmed the warning. The arm time is 1 s to 600 s. The app sends `ready bench <seconds>` only in IDLE.
+
+The arm time setting is 10 s to 600 s (default 300 s). The app writes it in `session.json` (`settings.arm_time_s`, shot record format section 6.1).
+
+End of the session and of the app: the arm manager closes its link object. It waits for an arm command that is on its way. Then the core sends `stop` as the last command.
+
+The guard of the link client. The link client of the app refuses the arm words (`ready`, `bench`, and the console commands `arm`, `flash`, `flashtest`, `hold`, `selftest`). Only a request with the private arm key of the client can send `ready`. The link object of the arm manager takes this key when it starts. No other part of the app can get it. A console command never sends an arm word. The source-code test also finds the console commands.
+
+The guard also refuses each line (request and console command) with a character that is not printable ASCII (0x21 to 0x7E) or the space, and each line with `"` or `\`. The line reader of the firmware ignores control bytes and non-ASCII bytes, and it applies backspace, Ctrl-C and escape sequences. The command line of the firmware (esp_console) removes quotes and backslashes. Thus such a line can become an arm word in the firmware. Example: `re<0x01>ady 300` becomes `ready 300`.
+
+A request that fails because the link was not connected before the write is not "possibly done": the line did not go to the controller. A link that stops during the write or during the wait for the `ack` leaves the result unknown.
+
 ## 10. Screens
+
+The app has a main window and these other windows: the start-session window, the settings window, the setup preview and the fault window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
 
 ### 10.1 Main window
 
 The main window must be easy to read from the mat. The verdict is large and has a colour: green for pass, red for fail, orange for a missed-shot record.
 
-The session row gives the counts for critical path stage 3: the passes in a row, the part of the shots that the radar started, and the triggers with a false-trigger report. It also gives the time that remains for automatic extensions.
+The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
+
+The status row gives the connections, the arm state, the time that remains for automatic extensions and the free disk space. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+
+| Text | When |
+| --- | --- |
+| `ARMED 287 s` | Normal arm. The time that remains. |
+| `ARMED (bench test) 25 s` | Bench arm. |
+| `STOP SENT - STILL ARMED 12 s` | The app sent `stop`. The controller did not confirm it yet. |
+| `FAULT - STOP NOT CONFIRMED` | A fault. The controller did not confirm the disarm yet. |
+| `MAYBE ARMED until 14:36:05 (not confirmed)` | The controller did not confirm the arm state (for example no `ack` of an arm command). The time is the end of the arm time. |
+| `FAULT - NOT ARMED` | A fault. The strobe is not armed. The fault window is open. |
+| `NOT ARMED` | The strobe is not armed. |
+| `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session, or a new session before the controller confirmed the `stop` of the session start (section 9.1). The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time, or until the controller confirms the arm state in the new session. |
+| `MAYBE ARMED (stop not confirmed)` | A new session. The controller did not confirm the `stop` of the session start yet (section 9.1). The app does not know the arm state: for example, a crashed app can leave the strobe armed. With a controller that is connected, this text stays for less than 1 s. |
+| `Arm state not known (no session)` | No session. |
+
+If the link is lost while the strobe is armed, the text ends with "(link lost)".
+
+The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
+
+| Count | Meaning |
+| --- | --- |
+| Ball images in a row (target 100) | The attempts back from the newest attempt with a ball in the images of both cameras. A missed-shot record, a shot without the ball and a bad-capture report stop the row. |
+| First-trigger complete sets (target 95 of 100) | Of the last 100 attempts (or fewer), the attempts with the trigger "radar" and the verdict "pass". |
+| False triggers | The records with a false-trigger report. |
+| Attempts, missed | All the attempts of the session, and the missed-shot records. |
+
+The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK  fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB  |
-    | Session: driver-tests   passes in a row 37   radar start 94 %   auto 41 min |
+    | Controller OK fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB   |
+    | Session: driver-tests  ball images in a row 37 / 100                        |
+    |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
+    |   false triggers 2   attempts 41  missed 1   auto 41 min                    |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -252,21 +393,63 @@ The session row gives the counts for critical path stage 3: the passes in a row,
     +----------------------------------------------------------------------------+
     |  #0042 PASS 7i | #0041 FAIL no frame B | #0040 MISSED | #0039 PASS 7i      |
     +----------------------------------------------------------------------------+
-    | [Ready R] [Stop Esc] [Missed M] [False F] [Bad B] [Undo Ctrl+Z]           |
+    | [R Ready] [Esc Stop] [M Missed shot] [F False trigger] [B Bad capture]     |
+    | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
+
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page.
+
+The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
+
+A click on a record of the history shows that record. The keys F, B, L and N always change the last record. When the window shows an older record, the verdict bar tells this and gives the number of the last record. The note field (key N) starts with the note of the last record.
 
 ### 10.2 Other windows
 
 | Window | Contents |
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
-| Settings | Controller settings (from `get`, with the ranges), camera exposure and gain, arm time, data root, club list. Bench arm, with a warning. |
-| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. It sets the cameras back to trigger mode when it closes. The strobe is not armed while this window is open. |
-| Fault | Section 9 |
+| Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
+| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. Refer to the list below. |
+| Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
+
+The tabs of the settings window:
+
+- Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
+- Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". The device controls (DirectShow) are whole numbers. The image format is for information only.
+- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window.
+- Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
+
+The settings window can open without a session. A command that the app cannot send (no session) gives the text "No session: not sent." The window reads the controller settings again when the next session starts.
+
+Esc in the settings window sends `stop`. The window does not close. Use the Close button to close it.
+
+The setup preview:
+
+- It opens only while a session runs. The menu item does not operate without a session. If the core does not get the open command, the window closes at once.
+- While the window is open, the core keeps the cameras in stream mode and does not arm the strobe. When it closes, the cameras go back to the camera mode of the session.
+- It closes at the end of the session, also when the end has an error.
+- It starts with the last status of each camera.
+- The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
+- When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
+- The app does not decode a JPEG frame when the size in its header is not the size of the frame.
+
+Esc in the setup preview sends `stop` and closes the preview.
 
 ## 11. Keyboard
 
-The keys operate when the main window has the focus and no text field is active.
+The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
+
+Until firmware issue #50 (a command that only extends the arm time) is done, only R and the Ready button extend a normal arm. The core ignores the user activity for the arm. The automatic extension after a real shot stays (section 9).
+
+Rules for Esc (safety):
+
+- Esc in the main window always sends `stop`. This is also true when a text field has the focus.
+- Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
+- The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
+- The Stop button always operates.
+- Stop sends no user extension.
+- Without a session, Esc and the Stop button show "No session: the app cannot send stop."
+- While the session ends, only Esc and the Stop button operate. The other keys send nothing.
 
 | Key | Function |
 | --- | --- |
@@ -284,21 +467,26 @@ The keys operate when the main window has the focus and no text field is active.
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
 
+Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
+
 ## 12. Errors
 
 | Condition | What the app does |
 | --- | --- |
-| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. Tells the user that the strobe stays armed until the end of the arm time. |
+| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. If the controller is connected, the app tells the user and does not connect again. Tells the user that the strobe stays armed until the end of the arm time. A `stop` that failed goes again when the link is ready (section 9.1). |
 | Protocol version less than 2 | Does not connect. Tells the user to load the firmware again. |
-| Camera disconnected | Shows it. Tries to connect again. The shots continue: the check "frame" fails for that camera. |
+| Camera disconnected | Shows it. Tries to connect again. The user can also tell the app to connect again immediately. If the camera is connected, the app tells the user and does not open it again. The shots continue: the check "frame" fails for that camera. |
 | No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
 | `radar` records lost | The record has `status` `"incomplete"`. The check fails. |
 | `shot` or `shot_end` record lost | Section 7.2 |
 | Controller restart | Section 7.2 |
 | Clock relation older than 60 s | Shows a warning. The frame matching continues with the old relation. |
 | Free disk space less than 10 GB | Shows a warning |
-| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. Tells the user. |
+| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. If no record is open, sends `stop` immediately. Tells the user. |
 | `fault` record, or `state` with `fault` `true` | Section 9 |
+| Controller setting: no answer to `set` | Reads the settings again with `get` and shows them. If `get` shows the new value, the app keeps it as the session value. |
+| Controller setting: `set` done, `get` failed | Keeps the sent value as the session value (section 7.2, step 4) and records it in `events.jsonl`. |
+| Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
 ## 13. Checks (first set)

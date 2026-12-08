@@ -1,0 +1,507 @@
+"""The status row and the session row of the main window (design 10.1, issue #32).
+
+The status row: the controller (with the firmware version), camera A, camera B (with the
+mode), the arm state with a countdown, the time that remains for automatic extensions, and
+the free disk space. Each connection has a button to connect again (``Reconnect``).
+
+The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
+
+- ``ArmState.armed`` True: "ARMED", "STOP SENT - STILL ARMED" (state "stopped"), "FAULT -
+  STOP NOT CONFIRMED" (state "fault") or "MAYBE ARMED until hh:mm:ss (not confirmed)"
+  (``ArmState.unconfirmed``).
+- ``ArmState.armed`` False and ``unconfirmed`` True: a new session before the controller
+  confirmed the ``stop`` of the session start (design 9.1). "MAYBE ARMED until hh:mm:ss
+  (stop not confirmed)" while the arm of the last session can still be on, else "MAYBE
+  ARMED (stop not confirmed)". The arm state is not known.
+- No session: "Arm state not known (no session)". If the last session ended while its last
+  ``ArmState`` said armed, "MAYBE ARMED until hh:mm:ss (stop not confirmed)" until 2 s
+  after the end of that arm time.
+
+The session row: the session name and the counts of critical path stage 3
+(``SessionCountsEvent``): the ball images in a row (target 100), the first-trigger complete
+sets in the last 100 attempts (target 95 of 100), the false triggers, the attempts and the
+missed shots. It also gives the time that remains for automatic extensions and the reason
+why the app cannot arm.
+
+The countdowns use the app clock: ``tick(now_ns)`` updates them.
+"""
+
+from __future__ import annotations
+
+import functools
+import itertools
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, get_args
+
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QWidget
+
+from flopshot.core.outputs import ArmState, ArmStateName
+from flopshot.ui import style
+from flopshot.ui.bridge import ARM_END_GRACE_S
+from flopshot.ui.fit import ElidedButton, ElidedLabel, two_line_width
+
+#: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
+#: attempts with a complete set from the first trigger.
+ROW_TARGET = 100
+FIRST_TRIGGER_TARGET = 95
+ATTEMPTS_WINDOW = 100
+
+NO_SESSION_TEXT = "Arm state not known (no session)"
+
+# ---------------------------------------------------------------- text (no Qt)
+
+
+def seconds_left(end_ns: int | None, now_ns: int) -> int | None:
+    """Whole seconds from now to ``end_ns`` (rounded up, never below 0)."""
+    if end_ns is None:
+        return None
+    remaining = end_ns - now_ns
+    if remaining <= 0:
+        return 0
+    return -(-remaining // 1_000_000_000)
+
+
+def duration_text(seconds: int | None) -> str:
+    """``287 s`` below 10 minutes, ``41 min`` from 10 minutes, ``-`` when not known."""
+    if seconds is None:
+        return "-"
+    if seconds < 600:
+        return f"{seconds} s"
+    return f"{seconds // 60} min"
+
+
+def clock_text(wall_s: float) -> str:
+    """The local time of day ``hh:mm:ss`` of a ``time.time()`` value."""
+    return time.strftime("%H:%M:%S", time.localtime(wall_s))
+
+
+@dataclass(frozen=True, slots=True)
+class ArmView:
+    text: str
+    colour: str
+    detail: str  # tooltip and second line: the core text and why it cannot arm
+
+
+def is_unconfirmed(arm: Any) -> bool:
+    """``ArmState.unconfirmed``: the arm state is assumed, the controller did not confirm it."""
+    return bool(arm.unconfirmed)
+
+
+def can_be_armed(arm: Any | None) -> bool:
+    """True when the ``ArmState`` says (or cannot exclude) that the strobe is armed."""
+    if arm is None:
+        return False
+    return bool(arm.armed) or arm.state in ("armed", "bench") or is_unconfirmed(arm)
+
+
+def cannot_arm_text(arm: Any | None) -> str:
+    """``Cannot arm: <reason>`` when the core cannot arm and the strobe is not armed."""
+    if arm is None or arm.can_arm or not arm.reason or can_be_armed(arm):
+        return ""
+    return f"Cannot arm: {arm.reason}"
+
+
+LINK_LOST_DETAIL = (
+    "The app cannot stop the strobe. The strobe stays armed until the end of the arm time."
+)
+MAYBE_DETAIL = (
+    "The controller did not confirm the arm state. The strobe can be armed until this time. "
+    "Keep away from the emitters. Push Stop (Esc) to send stop again."
+)
+START_DETAIL = (
+    "The app sends 'stop' at the start of each session: a crashed app or an earlier session "
+    "can leave the strobe armed. The controller did not confirm the stop yet. Keep away from "
+    "the emitters."
+)
+AFTER_SESSION_DETAIL = (
+    "The session ended while the strobe was armed, and the controller did not confirm a stop. "
+    "The firmware disarms the strobe at the end of the arm time. Keep away from the emitters "
+    "until this time."
+)
+
+
+def arm_view(
+    arm: Any | None,
+    now_ns: int,
+    link_connected: bool = True,
+    *,
+    wall_now_s: float | None = None,
+    maybe_armed_until_s: float | None = None,
+) -> ArmView:
+    """The text of the arm indicator for an ``ArmState`` (contract section 3).
+
+    ``arm`` None: no session. ``maybe_armed_until_s`` (wall clock): the arm of the last
+    session that can still be on (``AppProxy.maybe_armed_until_s``). ``wall_now_s``: the
+    wall clock now (default ``time.time()``), for the times of day.
+    """
+    wall = time.time() if wall_now_s is None else wall_now_s
+    last_on = maybe_armed_until_s is not None and wall < maybe_armed_until_s + ARM_END_GRACE_S
+    if arm is None:
+        if last_on and maybe_armed_until_s is not None:
+            until = clock_text(maybe_armed_until_s)
+            text = f"MAYBE ARMED until {until} (stop not confirmed)"
+            return ArmView(text, style.ARMED, AFTER_SESSION_DETAIL)
+        return ArmView(
+            NO_SESSION_TEXT,
+            style.NEUTRAL,
+            "No session: the app does not know the arm state of the controller.",
+        )
+    state = arm.state
+    armed = bool(arm.armed)
+    left = duration_text(seconds_left(arm.arm_end_ns, now_ns))
+    lost = "" if link_connected else " (link lost)"
+    details = [arm.text] if arm.text else []
+    if cannot_arm_text(arm):
+        details.append(cannot_arm_text(arm))
+    if armed and not link_connected:
+        details.append(LINK_LOST_DETAIL)
+    detail = "\n".join(details)
+    if state == "fault":
+        if armed or is_unconfirmed(arm):
+            return ArmView(f"FAULT - STOP NOT CONFIRMED{lost}", style.FAIL, detail)
+        return ArmView("FAULT - NOT ARMED", style.FAIL, detail)
+    if state == "stopped" and armed:
+        return ArmView(f"STOP SENT - STILL ARMED {left}{lost}", style.ARMED, detail)
+    if state == "stopped" and not armed and is_unconfirmed(arm):
+        # The session start: the arm state is not known until the controller confirms the
+        # stop. The arm of the last session can still be on.
+        detail = "\n".join([*details, START_DETAIL])
+        if last_on and maybe_armed_until_s is not None:
+            until = clock_text(maybe_armed_until_s)
+            return ArmView(
+                f"MAYBE ARMED until {until} (stop not confirmed){lost}", style.ARMED, detail
+            )
+        return ArmView(f"MAYBE ARMED (stop not confirmed){lost}", style.ARMED, detail)
+    if is_unconfirmed(arm):
+        until = ""
+        end_s = None if arm.arm_end_ns is None else wall + (arm.arm_end_ns - now_ns) / 1e9
+        if last_on and maybe_armed_until_s is not None:
+            end_s = maybe_armed_until_s if end_s is None else max(end_s, maybe_armed_until_s)
+        if end_s is not None:
+            until = f" until {clock_text(end_s)}"
+        detail = "\n".join([*details, MAYBE_DETAIL])
+        return ArmView(f"MAYBE ARMED{until} (not confirmed){lost}", style.ARMED, detail)
+    if state in ("armed", "bench") or armed:
+        text = f"ARMED (bench test) {left}" if state == "bench" else f"ARMED {left}"
+        return ArmView(f"{text}{lost}", style.ARMED, detail)
+    if state == "stopped":
+        return ArmView("NOT ARMED (stopped)", style.NEUTRAL, detail)
+    return ArmView("NOT ARMED", style.NEUTRAL, detail)
+
+
+@functools.cache
+def arm_text_samples() -> tuple[str, ...]:
+    """Each text that the arm indicator can show, with the widest times (``599 s``, ``10
+    min``). The arm badge is wide enough to show each of them in two lines."""
+    s = 1_000_000_000
+    wall = 0.0
+    texts = {arm_view(None, 0, wall_now_s=wall, maybe_armed_until_s=until) for until in (None, 1.0)}
+    for state, armed, unconfirmed, end_s, connected, until in itertools.product(
+        get_args(ArmStateName),
+        (False, True),
+        (False, True),
+        (None, 599, 600),
+        (False, True),
+        (None, 1.0),
+    ):
+        arm = ArmState(
+            0,
+            armed,
+            "",
+            state,
+            arm_end_ns=None if end_s is None else end_s * s,
+            unconfirmed=unconfirmed,
+        )
+        texts.add(arm_view(arm, 0, connected, wall_now_s=wall, maybe_armed_until_s=until))
+    return tuple(sorted(view.text for view in texts))
+
+
+def auto_text(arm: Any | None, now_ns: int) -> str:
+    """The time that remains for automatic extensions, or ``-``."""
+    if arm is None or arm.state != "armed" or arm.auto_end_ns is None:
+        return "-"
+    return duration_text(seconds_left(arm.auto_end_ns, now_ns))
+
+
+def counts_texts(counts: Any | None) -> tuple[str, str, str, str]:
+    """The four count texts of the session row for a ``SessionCountsEvent`` (or None)."""
+    if counts is None:
+        return (
+            "ball images in a row -",
+            "first-trigger complete sets -",
+            "false triggers -",
+            "attempts -",
+        )
+    return (
+        f"ball images in a row {counts.ball_images_in_a_row} / {ROW_TARGET}",
+        f"first-trigger complete sets {counts.first_trigger_complete} of "
+        f"{counts.attempts_in_window} (target {FIRST_TRIGGER_TARGET} of {ATTEMPTS_WINDOW})",
+        f"false triggers {counts.false_trigger_count}",
+        f"attempts {counts.attempts}  missed {counts.missed}",
+    )
+
+
+def link_text(status: Any | None) -> tuple[str, str]:
+    """(text, colour) of the controller indicator for a ``LinkStatus``."""
+    if status is None:
+        return "Controller -", style.NEUTRAL
+    hello = status.hello or {}
+    fw = hello.get("fw")
+    version = f" fw {fw}" if fw else ""
+    if status.connected and status.ready:
+        return f"Controller OK{version}", style.OK
+    if status.connected:
+        return f"Controller connecting{version}", style.WARNING
+    return "Controller DISCONNECTED", style.FAIL
+
+
+def camera_text(camera: str, status: Any | None) -> tuple[str, str]:
+    """(text, colour) of a camera indicator for a ``CameraStatus``."""
+    name = f"Camera {camera.upper()}"
+    if status is None:
+        return f"{name}: -", style.NEUTRAL
+    mode = f" {status.mode}" if status.mode else ""
+    if status.connected:
+        return f"{name} OK{mode}", style.OK
+    return f"{name} DISCONNECTED", style.FAIL
+
+
+def disk_text(status: Any | None) -> tuple[str, str]:
+    if status is None:
+        return "Disk -", style.NEUTRAL
+    colour = {"ok": style.OK, "low": style.WARNING}.get(status.level, style.FAIL)
+    return f"{status.free_gb:.0f} GB free", colour
+
+
+# ---------------------------------------------------------------- widgets
+
+
+def _badge(point_size: int = 14, *, elide: bool = True) -> QLabel:
+    """A coloured badge. A narrow window shows the start of the text of a badge that can
+    elide (the tooltip gives all of it)."""
+    label = ElidedLabel() if elide else QLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
+    style.set_font(label, point_size, bold=True)
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    return label
+
+
+class ArmBadge(QLabel):
+    """The arm indicator. It can wrap its text to two lines, but it never cuts it: its
+    minimum size shows each text of ``arm_text_samples`` in two lines."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        style.set_font(self, 20, bold=True)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        fm = self.fontMetrics()
+        contents = self.contentsRect()
+        width = max(two_line_width(fm, text) for text in arm_text_samples())
+        width += self.width() - contents.width() + 2 * self.margin()
+        height = 2 * fm.lineSpacing() + self.height() - contents.height() + 2 * self.margin()
+        return QSize(width, height)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        # Not wider: the other badges get the free width first (they can elide, this one
+        # cannot).
+        return self.minimumSizeHint()
+
+
+def _set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None:
+    label.setText(text)
+    label.setStyleSheet(style.badge_css(colour))
+    label.setToolTip(tooltip)
+
+
+class StatusRow(QFrame):
+    """Controller, cameras, arm state, automatic extensions, disk; reconnect buttons."""
+
+    reconnect = Signal(str)  # "controller", "a" or "b"
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.link_status: Any | None = None
+        self.cameras: dict[str, Any | None] = {"a": None, "b": None}
+        self.arm: Any | None = None
+        self.maybe_armed_until_s: float | None = None
+        self.disk: Any | None = None
+        self.wall_clock: Callable[[], float] = time.time
+        self._now_ns = 0
+        # Two lines: each connection with its button below it, then the arm badge (two lines
+        # high, so that the long texts can wrap), then the automatic extensions over the disk.
+        # The window thus fits a 1366 x 768 screen also with wide fonts.
+        layout = QGridLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(2)
+        self.controller_label = _badge()
+        self.camera_labels = {"a": _badge(), "b": _badge()}
+        self.arm_label = ArmBadge()
+        # The short value texts do not elide; the connections elide first.
+        self.auto_label = _badge(elide=False)
+        self.disk_label = _badge(elide=False)
+        self.reconnect_buttons: dict[str, ElidedButton] = {}
+        for column, (target, label) in enumerate(
+            (
+                ("controller", self.controller_label),
+                ("a", self.camera_labels["a"]),
+                ("b", self.camera_labels["b"]),
+            )
+        ):
+            layout.addWidget(label, 0, column)
+            button = ElidedButton("Connect")
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            what = "the controller" if target == "controller" else f"camera {target.upper()}"
+            button.setToolTip(f"Connect {what} again now")
+            button.clicked.connect(lambda _=False, t=target: self.reconnect.emit(t))
+            self.reconnect_buttons[target] = button
+            layout.addWidget(button, 1, column)
+        layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
+        layout.addWidget(self.arm_label, 0, 4, 2, 1)
+        layout.addWidget(self.auto_label, 0, 5)
+        layout.addWidget(self.disk_label, 1, 5)
+        self.refresh()
+
+    def set_link(self, status: Any) -> None:
+        self.link_status = status
+        self.refresh()
+
+    def set_camera(self, status: Any) -> None:
+        if status.camera in self.cameras:
+            self.cameras[status.camera] = status
+        self.refresh()
+
+    def set_arm(self, arm: Any, maybe_armed_until_s: float | None = None) -> None:
+        """The arm state of the session. ``maybe_armed_until_s``: the arm of the last session
+        that can still be on (``AppProxy.maybe_armed_until_s``), until the controller confirms
+        the stop of the session start."""
+        self.arm = arm
+        self.maybe_armed_until_s = maybe_armed_until_s
+        self.refresh()
+
+    def set_disk(self, status: Any) -> None:
+        self.disk = status
+        self.refresh()
+
+    def clear(self, maybe_armed_until_s: float | None = None) -> None:
+        """No session. ``maybe_armed_until_s``: the arm of the last session that can still
+        be on (``AppProxy.maybe_armed_until_s``)."""
+        self.link_status, self.arm, self.disk = None, None, None
+        self.maybe_armed_until_s = maybe_armed_until_s
+        self.cameras = {"a": None, "b": None}
+        self.refresh()
+
+    def tick(self, now_ns: int) -> None:
+        self._now_ns = now_ns
+        self._refresh_arm()
+
+    def refresh(self) -> None:
+        link = self.link_status
+        text, colour = link_text(link)
+        _set_badge(self.controller_label, text, colour, "" if link is None else link.text)
+        for camera, label in self.camera_labels.items():
+            status = self.cameras[camera]
+            text, colour = camera_text(camera, status)
+            _set_badge(label, text, colour, "" if status is None else status.text)
+        text, colour = disk_text(self.disk)
+        _set_badge(self.disk_label, text, colour, "" if self.disk is None else self.disk.text)
+        self._refresh_arm()
+
+    def _refresh_arm(self) -> None:
+        link = self.link_status
+        connected = link is None or bool(link.connected)
+        view = arm_view(
+            self.arm,
+            self._now_ns,
+            connected,
+            wall_now_s=self.wall_clock(),
+            maybe_armed_until_s=self.maybe_armed_until_s,
+        )
+        _set_badge(self.arm_label, view.text, view.colour, view.detail)
+        _set_badge(self.auto_label, f"auto {auto_text(self.arm, self._now_ns)}", style.NEUTRAL)
+        self.auto_label.setToolTip(
+            "Time that remains for automatic extensions of the arm time after real shots"
+        )
+
+
+class SessionRow(QFrame):
+    """Session name and the counts of critical path stage 3 (``SessionCountsEvent``)."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.name = ""
+        self.counts: Any | None = None
+        self.arm: Any | None = None
+        self._now_ns = 0
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(6, 2, 6, 2)
+        # One line (design 10.1). A narrow window shows the start of each text; the tooltip
+        # gives all of it.
+        self.name_label = ElidedLabel()
+        self.row_label = ElidedLabel()
+        self.first_trigger_label = ElidedLabel()
+        self.false_label = ElidedLabel()
+        self.attempts_label = ElidedLabel()
+        self.auto_label = ElidedLabel()
+        self.reason_label = ElidedLabel(min_text="Cannot arm")
+        self.reason_label.setStyleSheet(f"color: {style.WARNING};")
+        style.set_font(self.reason_label, 13, bold=True)
+        self.name_label.setMaximumWidth(320)  # a long session name does not widen the window
+        self.row_label.setToolTip(
+            f"Attempts in a row with a ball in the images of both cameras (target {ROW_TARGET})"
+        )
+        self.first_trigger_label.setToolTip(
+            f"Attempts with the radar trigger and a pass, in the last {ATTEMPTS_WINDOW} "
+            f"attempts (target {FIRST_TRIGGER_TARGET} of {ATTEMPTS_WINDOW})"
+        )
+        for label in (
+            self.name_label,
+            self.row_label,
+            self.first_trigger_label,
+            self.false_label,
+            self.attempts_label,
+            self.auto_label,
+        ):
+            style.set_font(label, 12, bold=label is self.name_label)
+            layout.addWidget(label)
+            layout.addSpacing(10)
+        layout.addWidget(self.reason_label, 1)
+        self.refresh()
+
+    def set_name(self, name: str) -> None:
+        self.name = name
+        self.refresh()
+
+    def set_counts(self, counts: Any) -> None:
+        self.counts = counts
+        self.refresh()
+
+    def set_arm(self, arm: Any) -> None:
+        self.arm = arm
+        self.refresh()
+
+    def clear(self) -> None:
+        """No session: no name, no counts, no arm."""
+        self.name, self.counts, self.arm = "", None, None
+        self.refresh()
+
+    def tick(self, now_ns: int) -> None:
+        self._now_ns = now_ns
+        self.auto_label.setText(f"auto {auto_text(self.arm, now_ns)}")
+
+    def refresh(self) -> None:
+        self.name_label.setText(f"Session: {self.name}" if self.name else "No session")
+        row, first, false, attempts = counts_texts(self.counts)
+        self.row_label.setText(row)
+        self.first_trigger_label.setText(first)
+        self.false_label.setText(false)
+        self.attempts_label.setText(attempts)
+        self.auto_label.setText(f"auto {auto_text(self.arm, self._now_ns)}")
+        self.reason_label.setText(cannot_arm_text(self.arm))

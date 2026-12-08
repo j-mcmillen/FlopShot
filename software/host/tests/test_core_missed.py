@@ -87,7 +87,7 @@ def test_missed_shot_ok(tmp_path: Any) -> None:
     assert (rig.session.records_dir / "0001_missed.partial").is_dir()
     assert rig.of(out.DumpProgress)[0].text == "Missed shot: receiving data"
     rig.run_jobs()
-    assert rig.link.commands == ["get", "dump 10"]
+    assert rig.link.commands == ["get", "stop", "dump 10"]  # stop: the session start
     lines = [ack_line(), *dump_lines()]
     rig.feed(lines, at_s=3.5)
     (rec,) = missed(rig)
