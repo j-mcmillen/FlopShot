@@ -53,7 +53,7 @@ from flopshot.storage.session import (
     data_root_warning,
     default_data_root,
 )
-from flopshot.storage.writer import StorageWriter, WriteResult
+from flopshot.storage.writer import StorageWriter, WriteResult, WriteState
 
 __all__ = [
     "NO_ARM_FREE_BYTES",
@@ -83,6 +83,7 @@ __all__ = [
     "ShotRecord",
     "StorageWriter",
     "WriteResult",
+    "WriteState",
     "check_free_space",
     "data_root_warning",
     "default_data_root",

@@ -1,70 +1,123 @@
 """The storage writer (design sections 5 and 6; shot record format sections 3, 5, 6.4, 8).
 
-One thread with one input queue. It encodes and writes; it never changes the state of the app.
+One thread with one input queue: the one ordered I/O path of the session. It encodes and
+writes; it never changes the state of the app. The queue takes:
+
+- records (``ShotRecord``, ``MissedRecord``) and orphan frames (``OrphanFrame``): ``submit``;
+- small writes of the core, in order with the records: ``submit_task`` (any function),
+  ``submit_labels`` (labels.json of a record), ``submit_session_update`` (session.json),
+  ``submit_event`` (one events.jsonl line).
 
 For each record:
 
-1. Check the payloads (image types and sizes, radar and detector arrays, link lines).
-2. Write into ``records/<number>_<kind>.partial/`` (the session may have made it already):
-   the images, ``radar.npy``, ``detector.npy``, ``link.txt``, ``labels.json``, then
-   ``shot.json`` or ``missed.json`` last. Each file is flushed and fsynced.
+1. The session made ``records/<number>_<kind>.partial/`` (``Session.allocate_record``). The
+   writer refuses a record without that folder; it never makes the session folders.
+2. Encode and write each payload file on its own, in this order: the images, ``radar.npy``,
+   ``detector.npy``, ``link.txt``, then ``labels.json``, then ``shot.json`` or ``missed.json``.
+   Each file is flushed and fsynced. A payload that does not agree with the record (image
+   size, radar or detector ``n``, 24-bit radar values, a JPEG without the SOI marker) is
+   written as it is; the JSON gives the true size and ``n``, and the writer adds an ``error``
+   event and a warning in the result. A payload that cannot be encoded at all is not written;
+   the JSON tells why (frame ``status`` "error", ``file`` null). Thus the other files of the
+   shot are kept. A float of the JSON that is not finite is written as null.
 3. fsync the folder (not possible on Windows), rename it to ``<number>_<kind>/``, fsync
-   ``records/``.
+   ``records/``. Windows can refuse the rename while an antivirus has a file open: the rename
+   is tried again for about 20 s (``fileio.RENAME_BUDGET_S``). If it is still refused, the
+   record goes to the "rename pending" list. The result has the state ``RENAME_PENDING``.
+   The writer tries the rename again before each next item, each second when it has no work,
+   and at ``close``. When the rename completes, a second result with the state ``WRITTEN``
+   follows. ``Session.open`` and ``Session.end`` complete a folder that is still ``.partial``.
 4. Add the ``record`` event and report a ``WriteResult``.
 
 A crash leaves a complete record or a ``.partial`` folder. An error is reported (result and
-``error`` event); the record stays ``.partial`` and the thread continues with the next item.
-An existing finished record is never overwritten.
+``error`` event); the thread continues with the next item. An existing finished record is
+never overwritten.
 
 Orphan frames go to ``orphans/`` (name rule of section 6.4) with an ``orphan_frame`` event.
+
+Do not call ``wait_idle`` or ``close`` in the result callback: the callback runs in the writer
+thread (``wait_idle`` raises ``RuntimeError`` there).
 """
 
 from __future__ import annotations
 
-import io
+import dataclasses
 import logging
 import queue
 import threading
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
-import cv2
-import numpy as np
-
-from flopshot.storage import names
-from flopshot.storage.events import EventLog
+from flopshot.storage import fileio, names
+from flopshot.storage.events import EVENT_TYPES, EventLog
 from flopshot.storage.fileio import (
     fsync_dir,
     json_text,
     rename_with_retry,
     write_bytes_durable,
+    write_json_atomic,
 )
-from flopshot.storage.model import MissedRecord, OrphanFrame, Record, ShotRecord
+from flopshot.storage.labels import rewrite_labels
+from flopshot.storage.model import (
+    CameraRecord,
+    DetectorInfo,
+    Labels,
+    MissedRecord,
+    OrphanFrame,
+    RadarInfo,
+    Record,
+    ShotRecord,
+)
+from flopshot.storage.payload import (
+    PNG_COMPRESSION,
+    encode_image,
+    link_text,
+    npy_bytes,
+    prepare_detector,
+    prepare_radar,
+)
+from flopshot.storage.payload import encode_png_gray8 as encode_png_gray8
+
+if TYPE_CHECKING:
+    from flopshot.storage.session import Session
 
 log = logging.getLogger(__name__)
 
-PNG_COMPRESSION = 1
-"""zlib level of cv2.imencode for PNG (0 to 9). PNG is lossless at each level; 1 is fast."""
-
-RADAR_MIN = -8_388_608
-RADAR_MAX = 8_388_607
-RADAR_DTYPE = np.dtype("<i4")
-DETECTOR_DTYPE = np.dtype("<f4")
 EVENT_SOURCE = "storage"
 ORPHAN = "orphan"
+TASK = "task"
+RENAME_IDLE_RETRY_S = 1.0
+"""With records in the "rename pending" list and no work, try the renames again this often."""
 
 Item = ShotRecord | MissedRecord | OrphanFrame
 
 
+class WriteState(StrEnum):
+    """The state of a ``WriteResult``."""
+
+    WRITTEN = "written"
+    """The item is complete on the disk (a record: renamed, visible to the readers)."""
+    RENAME_PENDING = "rename_pending"
+    """All files are written and fsynced, but the record folder is still ``.partial``
+    (the rename was refused). The writer tries again; a ``WRITTEN`` result follows."""
+    FAILED = "failed"
+    """Not written; ``error`` tells why."""
+
+
 @dataclass(frozen=True, slots=True)
 class WriteResult:
-    """The result of one write, for the core.
+    """The result of one item of the writer, for the core.
 
-    ``kind``: "shot", "missed" or "orphan". ``number``: the record number (None for an orphan).
-    ``path``: the finished folder or orphan file; on failure the ``.partial`` folder (or None).
-    ``verdict``: the checks verdict of a shot record.
+    ``kind``: "shot", "missed", "orphan" or "task". ``number``: the record number (None for
+    an orphan and a general task). ``ok``: the data is safe on the disk (``WRITTEN`` or
+    ``RENAME_PENDING``). ``path``: the finished folder or orphan file; the ``.partial`` folder
+    if the rename is pending or the write failed (or None). ``verdict``: the checks verdict of
+    a shot record. ``warnings``: the problems of a record that was written all the same.
+    ``name``: the name of a task; ``value``: the return value of its function.
     """
 
     kind: str
@@ -75,6 +128,40 @@ class WriteResult:
     seconds: float
     verdict: str | None = None
     camera: str | None = None
+    state: WriteState | None = None
+    warnings: tuple[str, ...] = ()
+    name: str | None = None
+    value: object = field(default=None, compare=False)
+
+    def __post_init__(self) -> None:
+        if self.state is None:
+            state = WriteState.WRITTEN if self.ok else WriteState.FAILED
+            object.__setattr__(self, "state", state)
+
+    @property
+    def rename_pending(self) -> bool:
+        return self.state is WriteState.RENAME_PENDING
+
+
+@dataclass(frozen=True, slots=True)
+class _Task:
+    fn: Callable[[], object]
+    name: str
+    internal: bool = False  # fn returns the WriteResult itself
+
+
+@dataclass(slots=True)
+class _PendingRename:
+    """A complete record whose folder rename was refused."""
+
+    number: int
+    kind: str
+    verdict: str | None
+    partial: Path
+    final: Path
+    t0: float
+    warnings: tuple[str, ...]
+    labels: Labels | None = None  # a labels.json change that waits for the rename
 
 
 def _write_file(path: Path, data: bytes) -> None:
@@ -82,26 +169,12 @@ def _write_file(path: Path, data: bytes) -> None:
     write_bytes_durable(path, data)
 
 
-def npy_bytes(array: np.ndarray) -> bytes:
-    """The .npy file (format version 1.0 for these arrays) of an array."""
-    buf = io.BytesIO()
-    np.save(buf, array, allow_pickle=False)
-    return buf.getvalue()
-
-
-def encode_png_gray8(image: np.ndarray, compression: int = PNG_COMPRESSION) -> bytes:
-    ok, data = cv2.imencode(".png", image, [cv2.IMWRITE_PNG_COMPRESSION, compression])
-    if not ok:
-        raise ValueError("cv2.imencode could not encode the PNG image")
-    return data.tobytes()
-
-
 class StorageWriter:
-    """Writes records and orphan frames of one session in its own thread.
+    """Writes the records, orphan frames and small files of one session in its own thread.
 
-    ``on_result`` is called in the writer thread for each item. Without it, the results go to
-    the queue ``results``. ``events``: the event log of the session (``record``,
-    ``orphan_frame`` and ``error`` events); None writes no events.
+    ``on_result`` is called in the writer thread for each result. Without it, the results go
+    to the queue ``results``. ``events``: the event log of the session (``record``,
+    ``orphan_frame`` and ``error`` events, and ``submit_event``); None writes no events.
     """
 
     def __init__(
@@ -116,25 +189,83 @@ class StorageWriter:
         self.results: queue.SimpleQueue[WriteResult] = queue.SimpleQueue()
         self._on_result = on_result
         self._png_compression = png_compression
-        self._queue: queue.SimpleQueue[Item | None] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[Item | _Task | None] = queue.SimpleQueue()
         self._thread = threading.Thread(target=self._run, name="storage-writer", daemon=True)
         self._pending = 0
         self._idle = threading.Condition()
         self._closed = False
+        self._renames: dict[tuple[int, str], _PendingRename] = {}
+        self._renames_lock = threading.Lock()
 
     def start(self) -> StorageWriter:
         self._thread.start()
         return self
 
+    # ------------------------------------------------------------ input
+
     def submit(self, item: Item) -> None:
         """Queue a record or an orphan frame. Never blocks."""
         if not isinstance(item, ShotRecord | MissedRecord | OrphanFrame):
             raise TypeError(f"cannot write {type(item).__name__}")
+        self._put(item)
+
+    def submit_task(self, fn: Callable[[], object], *, name: str) -> None:
+        """Run ``fn`` in the writer thread, in queue order with the records. Never blocks.
+
+        For the small writes of the core (labels.json, session.json, events.jsonl), so that
+        the core thread never writes files, and a change of a record that is still in the
+        queue is done after its rename. The result is a ``WriteResult`` with the kind
+        ``"task"`` (``error``: the name and the exception).
+        """
+        self._put(_Task(fn, name))
+
+    def submit_labels(self, number: int, kind: str, labels: Labels) -> None:
+        """Replace labels.json of record ``number`` after the items queued before.
+
+        The record must be submitted before (or be finished on the disk). If its rename is
+        pending, the change waits and is written when the rename completes (result state
+        ``RENAME_PENDING`` first). A record that is not finished gives a failed result.
+        """
+        if kind not in names.RECORD_KINDS:
+            raise ValueError(f"bad record kind {kind!r}")
+        if not isinstance(labels, Labels):
+            raise TypeError(f"labels must be Labels, not {type(labels).__name__}")
+        self._put(
+            _Task(
+                lambda: self._apply_labels(number, kind, labels),
+                f"labels.json of record {number}",
+                internal=True,
+            )
+        )
+
+    def submit_session_update(self, session: Session, **changes: Any) -> None:
+        """``session.update(**changes)`` (session.json) in the writer thread.
+
+        The result ``value`` is the new ``SessionInfo``.
+        """
+        keys = ", ".join(sorted(changes)) or "no change"
+        self.submit_task(lambda: session.update(**changes), name=f"session.json ({keys})")
+
+    def submit_event(self, type_: str, utc: str | None = None, **fields: Any) -> None:
+        """One events.jsonl line (``EventLog.append``) in the writer thread.
+
+        Give ``utc`` (the time of the event); None uses the time of the write.
+        """
+        events = self.events
+        if events is None:
+            raise RuntimeError("this storage writer has no event log")
+        if type_ not in EVENT_TYPES:
+            raise ValueError(f"bad event type {type_!r}")
+        self.submit_task(lambda: events.append(type_, utc, **fields), name=f"event {type_}")
+
+    def _put(self, item: Item | _Task) -> None:
         with self._idle:
             if self._closed:
                 raise RuntimeError("the storage writer is closed")
             self._pending += 1
-        self._queue.put(item)
+            self._queue.put(item)  # in the lock: never after the stop marker of close()
+
+    # ------------------------------------------------------------ state
 
     @property
     def pending(self) -> int:
@@ -142,18 +273,36 @@ class StorageWriter:
         with self._idle:
             return self._pending
 
+    @property
+    def pending_renames(self) -> list[Path]:
+        """The ``.partial`` folders of complete records whose rename was refused."""
+        with self._renames_lock:
+            return [p.partial for p in self._renames.values()]
+
     def wait_idle(self, timeout: float | None = None) -> bool:
-        """Wait until all queued items are written. False after the timeout."""
+        """Wait until all queued items are done. False after the timeout.
+
+        ``RuntimeError`` in the writer thread (the result callback): it would wait for itself.
+        """
+        if threading.current_thread() is self._thread:
+            raise RuntimeError("wait_idle in the storage writer thread would wait for itself")
         with self._idle:
             return self._idle.wait_for(lambda: self._pending == 0, timeout)
 
     def close(self, timeout: float | None = None) -> bool:
-        """Write the queued items, then stop the thread. False if it did not stop in time."""
+        """Write the queued items, then stop the thread. False if it did not stop in time.
+
+        At the stop the writer tries the pending renames again for up to
+        ``fileio.RENAME_BUDGET_S``. A record that stays ``.partial`` is completed by
+        ``Session.end`` or by the next ``Session.open``.
+        """
         with self._idle:
             if self._closed:
                 return not self._thread.is_alive()
             self._closed = True
-        self._queue.put(None)
+            self._queue.put(None)
+        if threading.current_thread() is self._thread:
+            return False
         if self._thread.is_alive():
             self._thread.join(timeout)
         return not self._thread.is_alive()
@@ -168,25 +317,39 @@ class StorageWriter:
 
     def _run(self) -> None:
         while True:
-            item = self._queue.get()
+            wait = RENAME_IDLE_RETRY_S if self._renames else None
+            try:
+                item = self._queue.get(timeout=wait)
+            except queue.Empty:
+                self._retry_renames(0.0)
+                continue
             if item is None:
+                self._finish_renames()
                 return
             try:
-                result = self.write_now(item)
-            except BaseException as exc:  # never stop the thread
-                log.exception("storage writer: unexpected error")
-                result = WriteResult(
-                    _kind(item),
-                    getattr(item, "number", None),
-                    False,
-                    None,
-                    f"{type(exc).__name__}: {exc}",
-                    0.0,
-                )
-            self._deliver(result)
-            with self._idle:
-                self._pending -= 1
-                self._idle.notify_all()
+                self._retry_renames(0.0)
+                self._deliver(self._process(item))
+            finally:
+                with self._idle:
+                    self._pending -= 1
+                    self._idle.notify_all()
+
+    def _process(self, item: Item | _Task) -> WriteResult:
+        try:
+            if isinstance(item, _Task):
+                return _run_task(item)
+            return self.write_now(item)
+        except BaseException as exc:  # never stop the thread
+            log.exception("storage writer: unexpected error")
+            return WriteResult(
+                _kind(item),
+                getattr(item, "number", None),
+                False,
+                None,
+                f"{type(exc).__name__}: {exc}",
+                0.0,
+                name=item.name if isinstance(item, _Task) else None,
+            )
 
     def _deliver(self, result: WriteResult) -> None:
         if self._on_result is None:
@@ -194,120 +357,240 @@ class StorageWriter:
             return
         try:
             self._on_result(result)
-        except Exception:
+        except BaseException:  # a bad callback must not stop the thread
             log.exception("storage writer: the result callback failed")
 
-    def _event(self, method: str, *args: object) -> None:
+    def _event(self, method: str, *args: object, **kwargs: object) -> None:
         if self.events is None:
             return
         try:
-            getattr(self.events, method)(*args)
+            getattr(self.events, method)(*args, **kwargs)
         except (OSError, ValueError):
             log.exception("storage writer: could not write the %s event", method)
 
-    # ------------------------------------------------------------ writing
+    def _error(self, text: str) -> None:
+        log.error("storage writer: %s", text)
+        self._event("error", EVENT_SOURCE, text)
+
+    # ------------------------------------------------------------ records
 
     def write_now(self, item: Item) -> WriteResult:
         """Write one item in the calling thread. The thread uses it; tests can call it."""
         t0 = time.perf_counter()
         if isinstance(item, OrphanFrame):
             return self._write_orphan(item, t0)
-        partial = names.record_path(self.folder, item.number, item.kind, partial=True)
-        final = names.record_path(self.folder, item.number, item.kind)
-        try:
-            if final.exists():
-                raise FileExistsError(f"the record {final.name} exists; it is not overwritten")
-            files = self._encode(item)
-            partial.mkdir(parents=True, exist_ok=True)
-            for name, data in files:
-                _write_file(partial / name, data)
-            fsync_dir(partial)
-            rename_with_retry(partial, final)
-            fsync_dir(final.parent)
-        except Exception as exc:
-            text = f"record {item.number} ({item.kind}): {type(exc).__name__}: {exc}"
-            log.error("storage writer: %s", text)
-            self._event("error", EVENT_SOURCE, text)
+        return self._write_record(item, t0)
+
+    def _write_record(self, record: Record, t0: float) -> WriteResult:
+        number, kind, verdict = record.number, record.kind, record.verdict
+        prefix = f"record {number} ({kind})"
+        partial = names.record_path(self.folder, number, kind, partial=True)
+        final = names.record_path(self.folder, number, kind)
+        warnings: list[str] = []
+
+        def problem(text: str) -> None:
+            warnings.append(text)
+            self._error(f"{prefix}: {text}")
+
+        def fail(text: str) -> WriteResult:
+            self._error(f"{prefix}: {text}")
             return WriteResult(
-                item.kind,
-                item.number,
+                kind,
+                number,
                 False,
                 partial if partial.exists() else None,
-                text,
+                f"{prefix}: {text}",
                 time.perf_counter() - t0,
-                item.verdict,
+                verdict,
+                warnings=tuple(warnings),
             )
-        self._event("record", item.number, item.kind, item.verdict)
+
+        if final.exists():
+            return fail(f"the record {final.name} exists; it is not overwritten")
+        if not partial.is_dir():
+            return fail(
+                f"the folder {partial.name} was not allocated (Session.allocate_record); "
+                "the record is not written"
+            )
+        try:
+            main_name, main_data = self._write_payload(record, partial, problem)
+            _write_file(partial / main_name, main_data)
+            fsync_dir(partial)
+        except Exception as exc:
+            return fail(f"{type(exc).__name__}: {exc}")
+        try:
+            rename_with_retry(partial, final)
+        except PermissionError as exc:
+            text = f"the rename to {final.name} was refused ({exc}); the writer tries again"
+            self._error(f"{prefix}: {text}")
+            pending = _PendingRename(number, kind, verdict, partial, final, t0, (*warnings, text))
+            with self._renames_lock:
+                self._renames[(number, kind)] = pending
+            return WriteResult(
+                kind,
+                number,
+                True,
+                partial,
+                None,
+                time.perf_counter() - t0,
+                verdict,
+                state=WriteState.RENAME_PENDING,
+                warnings=pending.warnings,
+            )
+        except OSError as exc:
+            return fail(f"rename: {type(exc).__name__}: {exc}")
+        fsync_dir(final.parent)
+        self._event("record", number, kind, verdict)
         return WriteResult(
-            item.kind, item.number, True, final, None, time.perf_counter() - t0, item.verdict
+            kind,
+            number,
+            True,
+            final,
+            None,
+            time.perf_counter() - t0,
+            verdict,
+            warnings=tuple(warnings),
         )
 
-    def _encode(self, record: Record) -> list[tuple[str, bytes]]:
-        """All files of the record, in the order of writing; the main JSON file is last."""
-        files: list[tuple[str, bytes]] = []
+    def _write_payload(
+        self, record: Record, partial: Path, problem: Callable[[str], None]
+    ) -> tuple[str, bytes]:
+        """Write the payload files and labels.json; return the main JSON file to write.
+
+        The JSON comes from a copy of the record that tells the truth about the files that
+        were written (the record of the core does not change). An OSError stops the record.
+        """
+        written: set[str] = set()
         if isinstance(record, ShotRecord):
+            cameras = dict(record.cameras)
             for camera in names.CAMERAS:
                 cam = record.cameras.get(camera)
-                for frame in cam.frames if cam else []:
-                    name = frame.file_name(camera)
-                    if frame.status == "ok" and frame.image is None:
-                        raise ValueError(f"camera {camera} frame {frame.frame}: ok without image")
-                    if name is None:
-                        continue
-                    if frame.image is None:
-                        raise ValueError(
-                            f"camera {camera} frame {frame.frame}: no image for {name}"
-                        )
-                    files.append(
-                        (
-                            name,
-                            self._encode_image(
-                                frame.image, frame.encoding, frame.width, frame.height
-                            ),
-                        )
-                    )
-        radar = record.radar
-        if radar.file_name() is not None:
-            files.append((names.RADAR_NPY, npy_bytes(check_radar(radar.samples, radar.n))))
-        if isinstance(record, MissedRecord) and record.detector.file_name() is not None:
-            det = record.detector
-            files.append((names.DETECTOR_NPY, npy_bytes(check_detector(det.values, det.n))))
-        files.append((names.LINK_TXT, link_text(record.link_lines).encode("utf-8")))
-        files.append((names.LABELS_JSON, json_text(record.labels.to_json()).encode("utf-8")))
-        main = names.SHOT_JSON if isinstance(record, ShotRecord) else names.MISSED_JSON
-        files.append((main, json_text(record.to_json()).encode("utf-8")))
-        seen = [n for n, _ in files]
-        if len(seen) != len(set(seen)):
-            raise ValueError(f"two files with the same name: {seen}")
-        return files
+                if cam is not None:
+                    cameras[camera] = self._write_camera(camera, cam, partial, written, problem)
+            record = dataclasses.replace(record, cameras=cameras)
 
-    def _encode_image(
-        self, image: object, encoding: str | None, width: int | None, height: int | None
-    ) -> bytes:
-        if encoding == names.PNG_GRAY8:
-            if not isinstance(image, np.ndarray) or image.dtype != np.uint8 or image.ndim != 2:
-                raise ValueError("png-gray8 needs a uint8 2-D array")
-            if (width is not None and image.shape[1] != width) or (
-                height is not None and image.shape[0] != height
-            ):
-                raise ValueError(
-                    f"image is {image.shape[1]}x{image.shape[0]}, the record says {width}x{height}"
-                )
-            return encode_png_gray8(image, self._png_compression)
-        if encoding == names.JPEG:
-            if not isinstance(image, bytes | bytearray | memoryview):
-                raise ValueError("jpeg needs the JPEG bytes")
-            data = bytes(image)
-            if not data.startswith(b"\xff\xd8"):
-                raise ValueError("the JPEG data does not start with the SOI marker")
-            return data
-        raise ValueError(f"bad image encoding {encoding!r}")
+        radar = self._write_radar(record.radar, partial, problem)
+        if isinstance(record, MissedRecord):
+            detector = self._write_detector(record.detector, partial, problem)
+            record = dataclasses.replace(record, radar=radar, detector=detector)
+        else:
+            record = dataclasses.replace(record, radar=radar)
+
+        lines = [str(line) for line in record.link_lines]
+        if any("\n" in line or "\r" in line for line in lines):
+            problem("a link line contains a line end; it is written as more lines")
+        text = link_text(lines)
+        try:
+            data = text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            problem(f"link.txt: {exc}; the bad characters are written as escapes")
+            data = text.encode("utf-8", errors="backslashreplace")
+        _write_file(partial / names.LINK_TXT, data)
+
+        labels = _json_bytes(record.labels.to_json(), names.LABELS_JSON, problem)
+        _write_file(partial / names.LABELS_JSON, labels)
+
+        main = names.SHOT_JSON if isinstance(record, ShotRecord) else names.MISSED_JSON
+        return main, _json_bytes(record.to_json(), main, problem)
+
+    def _write_camera(
+        self,
+        camera: str,
+        cam: CameraRecord,
+        partial: Path,
+        written: set[str],
+        problem: Callable[[str], None],
+    ) -> CameraRecord:
+        frames = list(cam.frames)
+        first_error: str | None = None
+        for i, frame in enumerate(cam.frames):
+            where = f"camera {camera} frame {frame.frame}"
+            try:
+                name = frame.file_name(camera)
+            except ValueError as exc:
+                name, error = None, f"{where}: {exc}"
+            else:
+                error = None
+                if name is None:
+                    if frame.status == "ok":
+                        error = f"{where}: status ok but no image"
+                elif name in written:
+                    error = f"{where}: a second file with the name {name}"
+                else:
+                    try:
+                        data, size, soft = encode_image(
+                            frame.image,
+                            frame.encoding,
+                            frame.width,
+                            frame.height,
+                            self._png_compression,
+                        )
+                    except ValueError as exc:
+                        error = f"{where}: {exc}"
+                    else:
+                        _write_file(partial / name, data)
+                        written.add(name)
+                        for text in soft:
+                            problem(f"{where}: {text}")
+                        if size is not None:
+                            frames[i] = dataclasses.replace(frame, width=size[0], height=size[1])
+                        continue
+            if error is None:
+                continue
+            problem(f"{error}; no image file")
+            first_error = first_error or error
+            frames[i] = dataclasses.replace(
+                frame, status="error", error=f"storage: {error}", image=None, file=None
+            )
+        if first_error is None:
+            return dataclasses.replace(cam, frames=frames)
+        return dataclasses.replace(
+            cam,
+            frames=frames,
+            status="error" if cam.status == "ok" else cam.status,
+            error=cam.error or f"storage: {first_error}",
+        )
+
+    def _write_radar(
+        self, radar: RadarInfo, partial: Path, problem: Callable[[str], None]
+    ) -> RadarInfo:
+        if radar.file_name() is None:
+            return radar
+        try:
+            array, soft = prepare_radar(radar.samples, radar.n)
+        except ValueError as exc:
+            problem(f"radar: {exc}; no {names.RADAR_NPY}")
+            return dataclasses.replace(radar, samples=None, file=None)
+        _write_file(partial / names.RADAR_NPY, npy_bytes(array))
+        for text in soft:
+            problem(f"radar: {text}")
+        return dataclasses.replace(radar, n=array.shape[0], file=names.RADAR_NPY)
+
+    def _write_detector(
+        self, det: DetectorInfo, partial: Path, problem: Callable[[str], None]
+    ) -> DetectorInfo:
+        if det.file_name() is None:
+            return det
+        try:
+            array, soft = prepare_detector(det.values, det.n)
+        except ValueError as exc:
+            problem(f"detector: {exc}; no {names.DETECTOR_NPY}")
+            return dataclasses.replace(det, values=None, file=None)
+        _write_file(partial / names.DETECTOR_NPY, npy_bytes(array))
+        for text in soft:
+            problem(f"detector: {text}")
+        return dataclasses.replace(det, n=array.shape[0], file=names.DETECTOR_NPY)
+
+    # ------------------------------------------------------------ orphans
 
     def _write_orphan(self, frame: OrphanFrame, t0: float) -> WriteResult:
         orphans = self.folder / names.ORPHANS_DIR
+        warnings: list[str] = []
         try:
-            data = self._encode_image(frame.image, frame.encoding, None, None)
-            orphans.mkdir(exist_ok=True)
+            data, _, soft = encode_image(
+                frame.image, frame.encoding, None, None, self._png_compression
+            )
+            orphans.mkdir(exist_ok=True)  # not the parents: never make a session folder
             name = frame.file_name()
             path = orphans / name
             n = 2
@@ -321,52 +604,188 @@ class StorageWriter:
             fsync_dir(orphans)
         except Exception as exc:
             text = f"orphan frame {frame.camera} {frame.frame_utc}: {type(exc).__name__}: {exc}"
-            log.error("storage writer: %s", text)
-            self._event("error", EVENT_SOURCE, text)
+            self._error(text)
             return WriteResult(
                 ORPHAN, None, False, None, text, time.perf_counter() - t0, camera=frame.camera
             )
+        for text in soft:
+            warnings.append(text)
+            self._error(f"orphan frame {path.name}: {text}")
         self._event("orphan_frame", frame.camera, path.name)
         return WriteResult(
-            ORPHAN, None, True, path, None, time.perf_counter() - t0, camera=frame.camera
+            ORPHAN,
+            None,
+            True,
+            path,
+            None,
+            time.perf_counter() - t0,
+            camera=frame.camera,
+            warnings=tuple(warnings),
         )
 
+    # ------------------------------------------------------------ labels and renames
 
-def check_radar(samples: np.ndarray | None, n: int | None) -> np.ndarray:
-    """The radar array as ``<i4`` with shape (n, 2); values must be 24-bit (section 5.5)."""
-    if not isinstance(samples, np.ndarray):
-        raise ValueError("radar samples are missing")
-    if samples.ndim != 2 or samples.shape[1] != 2:
-        raise ValueError(f"radar samples must have the shape (n, 2), not {samples.shape}")
-    if not np.issubdtype(samples.dtype, np.integer):
-        raise ValueError(f"radar samples must be integers, not {samples.dtype}")
-    if n is not None and samples.shape[0] != n:
-        raise ValueError(f"radar has {samples.shape[0]} rows, the record says n = {n}")
-    if samples.size and (samples.min() < RADAR_MIN or samples.max() > RADAR_MAX):
-        raise ValueError("radar values outside the 24-bit range")
-    return np.ascontiguousarray(samples, dtype=RADAR_DTYPE)
+    def _apply_labels(self, number: int, kind: str, labels: Labels) -> WriteResult:
+        t0 = time.perf_counter()
+        name = f"labels.json of record {number}"
+        with self._renames_lock:
+            pending = self._renames.get((number, kind))
+            if pending is not None:
+                pending.labels = labels
+        if pending is not None:
+            return WriteResult(
+                TASK,
+                number,
+                True,
+                pending.partial,
+                None,
+                time.perf_counter() - t0,
+                state=WriteState.RENAME_PENDING,
+                warnings=("the record is still .partial; labels.json is written after the rename",),
+                name=name,
+            )
+        final = names.record_path(self.folder, number, kind)
+        if not final.is_dir():
+            raise FileNotFoundError(f"the record {final.name} is not finished")
+        rewrite_labels(final, labels)
+        return WriteResult(TASK, number, True, final, None, time.perf_counter() - t0, name=name)
+
+    def _retry_renames(self, budget_s: float) -> None:
+        """Try each pending rename again (``budget_s`` 0: one try each)."""
+        with self._renames_lock:
+            todo = list(self._renames.values())
+        for pending in todo:
+            try:
+                self._retry_one(pending, budget_s)
+            except BaseException:  # never stop the thread
+                log.exception("storage writer: error in a pending rename")
+
+    def _retry_one(self, p: _PendingRename, budget_s: float) -> None:
+        prefix = f"record {p.number} ({p.kind})"
+        try:
+            if p.partial.exists() or not p.final.is_dir():  # else Session completed it
+                rename_with_retry(p.partial, p.final, budget_s=budget_s)
+        except PermissionError:
+            return
+        except OSError as exc:
+            self._drop_rename(p)
+            text = f"{prefix}: rename: {type(exc).__name__}: {exc}; the folder stays .partial"
+            self._error(text)
+            self._deliver(
+                WriteResult(
+                    p.kind,
+                    p.number,
+                    False,
+                    p.partial if p.partial.exists() else None,
+                    text,
+                    time.perf_counter() - p.t0,
+                    p.verdict,
+                    warnings=p.warnings,
+                )
+            )
+            return
+        self._drop_rename(p)
+        fsync_dir(p.final.parent)
+        self._event("record", p.number, p.kind, p.verdict)
+        if p.labels is not None:
+            self._deliver(self._labels_after_rename(p))
+        self._deliver(
+            WriteResult(
+                p.kind,
+                p.number,
+                True,
+                p.final,
+                None,
+                time.perf_counter() - p.t0,
+                p.verdict,
+                warnings=p.warnings,
+            )
+        )
+
+    def _labels_after_rename(self, p: _PendingRename) -> WriteResult:
+        t0 = time.perf_counter()
+        name = f"labels.json of record {p.number}"
+        assert p.labels is not None
+        try:
+            rewrite_labels(p.final, p.labels)
+        except Exception as exc:
+            text = f"task {name}: {type(exc).__name__}: {exc}"
+            self._error(text)
+            return WriteResult(
+                TASK, p.number, False, p.final, text, time.perf_counter() - t0, name=name
+            )
+        return WriteResult(TASK, p.number, True, p.final, None, time.perf_counter() - t0, name=name)
+
+    def _drop_rename(self, p: _PendingRename) -> None:
+        with self._renames_lock:
+            self._renames.pop((p.number, p.kind), None)
+
+    def _finish_renames(self) -> None:
+        """At close: try the pending renames for up to ``RENAME_BUDGET_S`` in all."""
+        wait, waited = fileio.RENAME_FIRST_WAIT_S, 0.0
+        while True:
+            self._retry_renames(0.0)
+            if not self._renames or waited >= fileio.RENAME_BUDGET_S:
+                break
+            step = min(wait, fileio.RENAME_MAX_WAIT_S, fileio.RENAME_BUDGET_S - waited)
+            time.sleep(step)
+            waited += step
+            wait *= 2
+        with self._renames_lock:
+            left = list(self._renames.values())
+            self._renames.clear()
+        for p in left:
+            prefix = f"record {p.number} ({p.kind})"
+            if p.labels is not None:  # the writer owns the .partial folder: keep the change
+                try:
+                    write_json_atomic(p.partial / names.LABELS_JSON, p.labels.to_json())
+                except Exception as exc:
+                    self._error(f"{prefix}: labels.json not written: {type(exc).__name__}: {exc}")
+            text = (
+                f"{prefix}: the folder stays {p.partial.name}; Session.end or the next "
+                "Session.open completes it"
+            )
+            self._error(text)
+            self._deliver(
+                WriteResult(
+                    p.kind,
+                    p.number,
+                    True,
+                    p.partial,
+                    None,
+                    time.perf_counter() - p.t0,
+                    p.verdict,
+                    state=WriteState.RENAME_PENDING,
+                    warnings=(*p.warnings, text),
+                )
+            )
 
 
-def check_detector(values: np.ndarray | None, n: int | None) -> np.ndarray:
-    """The detector values as ``<f4``, one dimension (section 8)."""
-    if not isinstance(values, np.ndarray):
-        raise ValueError("detector values are missing")
-    if values.ndim != 1:
-        raise ValueError(f"detector values must have one dimension, not {values.shape}")
-    if not np.issubdtype(values.dtype, np.number):
-        raise ValueError(f"detector values must be numbers, not {values.dtype}")
-    if n is not None and values.shape[0] != n:
-        raise ValueError(f"detector has {values.shape[0]} values, the record says n = {n}")
-    return np.ascontiguousarray(values, dtype=DETECTOR_DTYPE)
+def _json_bytes(obj: object, name: str, problem: Callable[[str], None]) -> bytes:
+    """The JSON file; if a value cannot be written as JSON, its text is written (a warning)."""
+    try:
+        return json_text(obj).encode("utf-8")
+    except (TypeError, ValueError) as exc:
+        problem(f"{name}: {exc}; such values are written as text")
+        return json_text(obj, lenient=True).encode("utf-8", errors="backslashreplace")
 
 
-def link_text(lines: list[str]) -> str:
-    """link.txt: one controller line on each text line, LF line ends (section 3)."""
-    for line in lines:
-        if "\n" in line or "\r" in line:
-            raise ValueError("a link line contains a line end")
-    return "".join(line + "\n" for line in lines)
+def _run_task(task: _Task) -> WriteResult:
+    t0 = time.perf_counter()
+    try:
+        value = task.fn()
+    except Exception as exc:
+        text = f"task {task.name}: {type(exc).__name__}: {exc}"
+        log.error("storage writer: %s", text)
+        return WriteResult(TASK, None, False, None, text, time.perf_counter() - t0, name=task.name)
+    if task.internal and isinstance(value, WriteResult):
+        return value
+    return WriteResult(
+        TASK, None, True, None, None, time.perf_counter() - t0, name=task.name, value=value
+    )
 
 
-def _kind(item: Item) -> str:
+def _kind(item: Item | _Task) -> str:
+    if isinstance(item, _Task):
+        return TASK
     return ORPHAN if isinstance(item, OrphanFrame) else item.kind
