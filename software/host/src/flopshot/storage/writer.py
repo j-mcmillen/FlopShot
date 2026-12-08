@@ -645,9 +645,14 @@ class StorageWriter:
                 name=name,
             )
         final = names.record_path(self.folder, number, kind)
-        if not final.is_dir():
-            raise FileNotFoundError(f"the record {final.name} is not finished")
-        rewrite_labels(final, labels)
+        try:
+            if not final.is_dir():
+                raise FileNotFoundError(f"the record {final.name} is not finished")
+            rewrite_labels(final, labels)
+        except Exception as exc:
+            text = f"task {name}: {type(exc).__name__}: {exc}"
+            log.error("storage writer: %s", text)
+            return WriteResult(TASK, number, False, None, text, time.perf_counter() - t0, name=name)
         return WriteResult(TASK, number, True, final, None, time.perf_counter() - t0, name=name)
 
     def _retry_renames(self, budget_s: float) -> None:
@@ -662,8 +667,9 @@ class StorageWriter:
 
     def _retry_one(self, p: _PendingRename, budget_s: float) -> None:
         prefix = f"record {p.number} ({p.kind})"
+        done_by_session = not p.partial.exists() and p.final.is_dir()
         try:
-            if p.partial.exists() or not p.final.is_dir():  # else Session completed it
+            if not done_by_session:
                 rename_with_retry(p.partial, p.final, budget_s=budget_s)
         except PermissionError:
             return
@@ -686,7 +692,8 @@ class StorageWriter:
             return
         self._drop_rename(p)
         fsync_dir(p.final.parent)
-        self._event("record", p.number, p.kind, p.verdict)
+        if not done_by_session:  # Session.complete_partial_records wrote the event
+            self._event("record", p.number, p.kind, p.verdict)
         if p.labels is not None:
             self._deliver(self._labels_after_rename(p))
         self._deliver(

@@ -353,7 +353,8 @@ def test_labels_update_applies_after_the_rename_of_its_record(session: Session) 
     assert shot.ok and labels.ok and labels.state is WriteState.WRITTEN
     assert labels.name == "labels.json of record 1"
     assert read_labels(shot.path).note == "toe"
-    assert not missing.ok and "0002_shot is not finished" in missing.error
+    assert not missing.ok and missing.number == 2
+    assert "0002_shot is not finished" in missing.error
 
 
 def test_session_update_and_events_in_queue_order(session: Session) -> None:
