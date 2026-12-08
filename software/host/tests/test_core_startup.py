@@ -25,7 +25,7 @@ def test_core_packages_do_not_import_qt() -> None:
     import sys
 
     code = (
-        "import sys, flopshot.core.app, flopshot.core.core, "
+        "import sys, flopshot.core.app, flopshot.core.core, flopshot.runner.cli, "
         "flopshot.runner.simulate; "
         "bad = [m for m in sys.modules if m.split('.')[0] in ('PySide6', 'pyqtgraph')]; "
         "print(bad); sys.exit(1 if bad else 0)"

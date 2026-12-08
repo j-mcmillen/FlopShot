@@ -18,6 +18,7 @@ flopshot = "flopshot.__main__:main"
 flopshot-camera-probe = "flopshot.cameras.probe:main"
 flopshot-sim = "flopshot.sim.cli:main"
 flopshot-link-check = "flopshot.link.check:main"
+flopshot-record = "flopshot.runner.cli:main"
 
 [dependency-groups]
 dev = [
