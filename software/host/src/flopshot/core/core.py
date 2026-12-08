@@ -49,7 +49,7 @@ from flopshot.core.counts import SessionCounter
 from flopshot.core.dumping import DumpManager
 from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
-from flopshot.core.labelling import Change, LabelBook
+from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
@@ -946,6 +946,8 @@ class Core:
                     lambda labels: lab.set_field(labels, "note", c.text, lab.KEY, utc), "note"
                 )
             )
+        elif isinstance(c, cmd.EditRecordLabels):
+            self._edit_record_labels(c)
         elif isinstance(c, cmd.SetCurrent):
             self._set_current(c.field, c.value)
         elif isinstance(c, cmd.ManualTrigger):
@@ -996,6 +998,62 @@ class Core:
         if change.action in ("open", "write") and change.labels is not None:
             if change.number is not None:
                 self.counts.labels(change.number, change.labels)
+            self.emit(self.counts.event(now))
+
+    def _edit_record_labels(self, c: cmd.EditRecordLabels) -> None:
+        """The shot browser changed the labels of a record of this session (milestone 6).
+
+        The browser never writes a record of the running session: the change goes to the
+        storage writer here, in order with the label changes of the keys. A record in the label
+        book must not have changed after the browser read it (its history must continue the
+        history of the book), else the change is refused: the browser reads it again.
+        """
+        n, kind, labels = c.number, c.kind, c.labels
+        what = f"shot browser: record {n}"
+        if kind not in names.RECORD_KINDS or not isinstance(labels, Labels):
+            self.warn("labels", f"{what}: bad label change (kind {kind!r})")
+            return
+        entry = self.labels.get(n)
+        queued = False
+        if entry is not None:
+            if entry.kind != kind:
+                self.warn("labels", f"{what} is a {entry.kind} record, not {kind}")
+                return
+            if entry.state == FAILED:
+                self.warn("labels", f"{what} was not written; its labels cannot change")
+                return
+            known = entry.labels.history
+            if labels.history[: len(known)] != known:
+                self.warn(
+                    "labels",
+                    f"{what}: the labels changed after the shot browser read them. The change "
+                    "was not written. Do it again.",
+                )
+                return
+            if labels == entry.labels:
+                self.info("labels", f"{what}: no change")
+                return
+            entry.labels = labels
+            if entry.state == OPEN:  # not built yet: the labels go into the record
+                self._browser_labels_changed(n, labels, True, f"{what} (the change goes into it)")
+                return
+            if entry.state == WRITING:
+                entry.changed_while_writing = True
+                queued = True
+        try:
+            self._writer.submit_labels(n, kind, labels)
+        except Exception as exc:  # the writer is closed
+            self.error("storage", f"labels.json of record {n} not written: {exc}")
+            return
+        text = f"{what} is being written; the change follows it" if queued else what
+        self._browser_labels_changed(n, labels, queued, text)
+
+    def _browser_labels_changed(self, number: int, labels: Labels, queued: bool, text: str) -> None:
+        now = self.clock.now_ns()
+        self.emit(out.LabelsChanged(now, number, labels, queued, text))
+        # The counts are for the records of this run of the app (counts.py).
+        if any(e.number == number for e in self.counts.entries):
+            self.counts.labels(number, labels)
             self.emit(self.counts.event(now))
 
     # ------------------------------------------------------------------ milestone 4 commands
@@ -1298,6 +1356,8 @@ class Core:
         for item in self._drain():
             if isinstance(item, FrameExpired):
                 self._on_expired(item.frame)
+            elif isinstance(item, cmd.EditRecordLabels):
+                self._edit_record_labels(item)  # the writer is still open
         for frame in leftovers:  # the frames that the core took are not in the rings
             self._submit_orphan(frame)
         self._disk_jobs.close(5.0)

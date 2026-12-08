@@ -243,6 +243,19 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 - To read a session in Python, use `flopshot.storage.read_session` and `flopshot.storage.read_record`.
 - For programmers: while a session is open, the storage writer (`flopshot.storage.StorageWriter`) writes the records, `labels.json`, `session.json` and `events.jsonl`. The link package writes `link.log`. Give it the records, the `labels.json` changes (`submit_labels`), the `session.json` changes (`submit_session_update`) and the events (`submit_event`). It calls the result callback in its own thread. Do not call `wait_idle` or `close` in the result callback: the writer thread would wait for itself. Close the writer before `Session.end`, and do not call `Session.end` in the core thread.
 
+## Dataset tools
+
+The package `flopshot.dataset` reads the sessions of the data root. The shot browser of the app (menu item "Shot browser") uses it. The design is in [the capture app design](../docs/capture-app-design.md), section 16.
+
+- **Index.** `DataIndex(data_root)` lists the sessions and a summary of each finished record. It reads only the JSON files, not the images. It ignores the `.partial` folders and skips a damaged record (`problems`). `Filter` and `apply` select records.
+- **Labels.** `Editor` changes `labels.json` of one record or of many records, with undo. "Mark as bad" sets the report `bad_capture`. The editor never deletes a file. It does not change a session that another app has open. A record of the session that the app records goes through the core.
+- **Statistics.** `stats_by_session` gives the counts of each session (the same counts as the session row). `write_csv` writes one row for each session. `write_report` writes an HTML page with charts. The default folder is `<data root>\reports`.
+- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. The export never changes the data root.
+
+To measure the time of the index for 50 sessions of 500 records, do the command:
+
+    uv run python tests/bench_dataset_index.py 50 500
+
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py

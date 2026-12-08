@@ -1,0 +1,410 @@
+"""Export of a data set: a manifest of records, with or without a copy of the record folders.
+
+Specification: software/docs/dataset-export.md.
+
+- The export never writes into the data root's sessions: ``dest`` must not be inside a
+  session folder of the records. The record files are only read.
+- Copy mode: ``dest`` must not exist. Each record folder is copied without change (no new
+  encoding) to ``<dest>/<session folder>/records/<record folder>/``, with the session.json
+  of its session. Temporary files (``*.tmp``) of an interrupted labels.json write are not
+  copied. The manifest then reads the copied files, so it agrees with them.
+- Manifest only: ``dest`` must not exist, or must be an empty folder. The paths in the
+  manifest are the absolute paths of the original files.
+- The manifest (``manifest.jsonl``) is written last: first to a temporary name, then
+  renamed. ``export.json`` is renamed just before it. Thus an export without
+  ``manifest.jsonl`` is not complete. If the export fails (or ``progress`` raises, which
+  cancels it), the files of the export are removed again.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from flopshot import __version__
+from flopshot.dataset.index import RecordSummary, failed_check_names, folder_key
+from flopshot.storage import names
+from flopshot.storage.events import utc_now
+from flopshot.storage.fileio import json_line, json_text, rename_with_retry, write_text_durable
+
+EXPORT_FORMAT = "flopshot-export"
+EXPORT_FORMAT_VERSION = 1
+MANIFEST = "manifest.jsonl"
+EXPORT_JSON = "export.json"
+#: Free space that must stay on the disk after a copy.
+FREE_MARGIN_BYTES = 256 * 1024 * 1024
+
+Progress = Callable[[int, int], None]
+
+
+class ExportError(RuntimeError):
+    """The export cannot start (a bad destination, not enough free space)."""
+
+
+@dataclass(frozen=True, slots=True)
+class SkippedRecord:
+    record: RecordSummary
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class ExportResult:
+    dest: Path
+    manifest: Path
+    export_json: Path
+    count: int
+    copy_files: bool
+    bytes_copied: int = 0
+    files_copied: int = 0
+    skipped: tuple[SkippedRecord, ...] = ()
+
+
+# ---------------------------------------------------------------- checks
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    p, f = folder_key(path), folder_key(folder)
+    return p == f or p.startswith(f.rstrip(os.sep) + os.sep)
+
+
+def _check_dest(dest: Path, records: Sequence[RecordSummary], copy_files: bool) -> None:
+    for folder in {folder_key(r.session_folder): r.session_folder for r in records}.values():
+        if _inside(dest, folder):
+            raise ExportError(f"the export folder must not be inside a session: {folder}")
+    if dest.exists():
+        if copy_files:
+            raise ExportError(f"the export folder exists: {dest}. Give a new folder.")
+        if not dest.is_dir() or any(dest.iterdir()):
+            raise ExportError(f"the export folder must be new or empty: {dest}")
+
+
+def _copy_list(record: RecordSummary) -> list[Path]:
+    return sorted(
+        p for p in record.folder.rglob("*") if p.is_file() and not p.name.endswith(".tmp")
+    )
+
+
+# ---------------------------------------------------------------- manifest lines
+
+
+def _load(path: Path) -> dict[str, Any]:
+    data = json.loads(path.read_bytes())
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} is not a JSON object")
+    return data
+
+
+def _map(v: Any) -> Mapping[str, Any]:
+    return v if isinstance(v, Mapping) else {}
+
+
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _check_value(checks: Mapping[str, Any], name: str) -> Any:
+    for r in checks.get("results") or []:
+        if isinstance(r, Mapping) and r.get("name") == name:
+            return r.get("value")
+    return None
+
+
+def manifest_entry(
+    record: RecordSummary, folder: Path, path_of: Callable[[Path], str]
+) -> dict[str, Any]:
+    """The manifest object of one record. ``folder``: where its files are read (the copy or
+    the original). ``path_of``: the text of a path in the manifest."""
+    main_name = names.SHOT_JSON if record.kind == names.SHOT else names.MISSED_JSON
+    data = _load(folder / main_name)
+    labels = _load(folder / names.LABELS_JSON)
+    if labels.get("format") != "flopshot-labels" or data.get("format") != "flopshot-record":
+        raise ValueError("not a record of the shot record format")
+    reports = _map(labels.get("reports"))
+    radar = _map(data.get("radar"))
+
+    def file_or_none(name: Any) -> str | None:
+        if not isinstance(name, str) or not name:
+            return None
+        p = folder / name
+        return path_of(p) if p.is_file() else None
+
+    files: dict[str, Any] = {
+        "folder": path_of(folder),
+        "record_json": path_of(folder / main_name),
+        "labels_json": path_of(folder / names.LABELS_JSON),
+        "link_txt": file_or_none(names.LINK_TXT),
+        "radar_npy": file_or_none(radar.get("file")),
+    }
+    entry: dict[str, Any] = {
+        "session": {
+            "folder": record.session_folder.name,
+            "name": record.session_name,
+            "session_id": record.session_id or data.get("session_id"),
+            "start_utc": record.session_start_utc,
+        },
+        "record": record.number,
+        "kind": record.kind,
+        "created_utc": data.get("created_utc"),
+        "files": files,
+        "labels": {
+            "club": labels.get("club"),
+            "ball": labels.get("ball"),
+            "player": labels.get("player"),
+            "note": labels.get("note") or "",
+            "false_trigger": reports.get("false_trigger") is True,
+            "bad_capture": reports.get("bad_capture") is True,
+        },
+    }
+    radar_summary: dict[str, Any] = {
+        "status": radar.get("status"),
+        "fs": radar.get("fs"),
+        "first_us": radar.get("first_us"),
+        "n": radar.get("n"),
+        "missing": radar.get("missing"),
+    }
+    if record.kind == names.SHOT:
+        files["images"] = _images(data, folder, path_of)
+        files["detector_npy"] = None
+        checks = _map(data.get("checks"))
+        ctrl = _map(data.get("controller_record"))
+        flags = _map(ctrl.get("flags"))
+        settings = _map(data.get("settings"))
+        entry["capture"] = {
+            "verdict": checks.get("verdict"),
+            "checks_version": checks.get("version"),
+            "failed_checks": list(failed_check_names(checks)),
+            "real_shot": record.real_shot,
+            "trigger": data.get("trigger"),
+            "camera_status": {
+                c: _map(_map(data.get("cameras")).get(c)).get("status") for c in "ab"
+            },
+            "flash_us": ctrl.get("flash_us"),
+            "flash_error": ctrl.get("flash_error"),
+            "frames": _frames(data),
+            "settings": {
+                "controller": settings.get("controller"),
+                "cameras": settings.get("cameras"),
+            },
+            "clock_offset_us": _map(data.get("clock")).get("offset_us"),
+        }
+        trigger_us = _int(ctrl.get("trigger_us"))
+        impact_us = _int(ctrl.get("mic_us")) if flags.get("mic_seen") is True else None
+        lead = _check_value(checks, "detection_before_impact")
+        radar_summary.update(
+            {
+                "trigger_us": trigger_us,
+                "radar_us": _int(ctrl.get("radar_us")),
+                "impact_us": impact_us,
+                "detection_lead_us": _int(lead),
+                "chunks_expected": radar.get("chunks_expected"),
+                "chunks_received": radar.get("chunks_received"),
+            }
+        )
+    else:
+        detector = _map(data.get("detector"))
+        files["images"] = []
+        files["detector_npy"] = file_or_none(detector.get("file"))
+        entry["capture"] = {
+            "verdict": None,
+            "failed_checks": [],
+            "real_shot": False,
+            "trigger": None,
+            "missed_status": data.get("status"),
+            "press_utc": data.get("press_utc"),
+            "detector": {
+                "block_us": detector.get("block_us"),
+                "first_us": detector.get("first_us"),
+                "n": detector.get("n"),
+            },
+            "clock_offset_us": _map(data.get("clock")).get("offset_us"),
+        }
+        radar_summary.update(
+            {"trigger_us": None, "radar_us": None, "impact_us": None, "detection_lead_us": None}
+        )
+    entry["radar"] = radar_summary
+    return entry
+
+
+def _camera_frames(data: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
+    cams = _map(data.get("cameras"))
+    out: list[tuple[str, Mapping[str, Any]]] = []
+    for c in names.CAMERAS:
+        for f in _map(cams.get(c)).get("frames") or []:
+            if isinstance(f, Mapping):
+                out.append((c, f))
+    return out
+
+
+def _images(
+    data: Mapping[str, Any], folder: Path, path_of: Callable[[Path], str]
+) -> list[dict[str, Any]]:
+    images = []
+    for camera, f in _camera_frames(data):
+        name = f.get("file")
+        if not isinstance(name, str) or not (folder / name).is_file():
+            continue
+        images.append(
+            {
+                "camera": camera,
+                "frame": f.get("frame"),
+                "path": path_of(folder / name),
+                "encoding": f.get("encoding"),
+                "width": f.get("width"),
+                "height": f.get("height"),
+            }
+        )
+    return images
+
+
+def _frames(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {
+            "camera": camera,
+            "frame": f.get("frame"),
+            "status": f.get("status"),
+            "trigger_us": f.get("trigger_us"),
+            "flash_us": f.get("flash_us"),
+            "frame_delay_ms": f.get("frame_delay_ms"),
+        }
+        for camera, f in _camera_frames(data)
+    ]
+
+
+# ---------------------------------------------------------------- export
+
+
+def export_manifest(
+    records: Sequence[RecordSummary],
+    dest: Path,
+    copy_files: bool,
+    progress: Progress | None = None,
+    *,
+    description: str = "",
+) -> ExportResult:
+    """Export ``records`` (normally the records that the browser filter shows) to ``dest``.
+
+    ``description``: the filter in words (``Filter.describe``), for export.json.
+    ``progress(done, total)`` is called at the start and after each record; an exception
+    from it cancels the export. A record that cannot be read is skipped (``skipped``).
+    """
+    dest = Path(os.path.abspath(dest))
+    _check_dest(dest, records, copy_files)
+    total = len(records)
+    plan: list[list[Path]] = []
+    if copy_files:
+        plan = [_copy_list(r) for r in records]
+        size = sum(p.stat().st_size for files in plan for p in files)
+        free_root = dest.parent if dest.parent.exists() else Path(dest.anchor or ".")
+        free = shutil.disk_usage(free_root).free
+        if size + FREE_MARGIN_BYTES > free:
+            raise ExportError(
+                f"not enough free space: the copy needs {size / 2**30:.2f} GB and "
+                f"{FREE_MARGIN_BYTES / 2**30:.2f} GB must stay free; {free / 2**30:.2f} GB free"
+            )
+    created = not dest.exists()
+    dest.mkdir(parents=True, exist_ok=True)
+    tag = uuid.uuid4().hex[:8]
+    manifest_tmp = dest / f"{MANIFEST}.{tag}.tmp"
+    export_tmp = dest / f"{EXPORT_JSON}.{tag}.tmp"
+    written: list[Path] = []
+    try:
+        if progress is not None:
+            progress(0, total)
+        lines: list[str] = []
+        skipped: list[SkippedRecord] = []
+        n_files = n_bytes = 0
+        copied_sessions: set[str] = set()
+        for k, record in enumerate(records):
+            folder = record.folder
+            if copy_files:
+                session_dest = dest / record.session_folder.name
+                target = session_dest / names.RECORDS_DIR / record.folder.name
+                if target.exists():
+                    skipped.append(SkippedRecord(record, "the record is twice in the list"))
+                    if progress is not None:
+                        progress(k + 1, total)
+                    continue
+                for src in plan[k]:
+                    out = target / src.relative_to(record.folder)
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src, out)
+                    n_files += 1
+                    n_bytes += out.stat().st_size
+                key = folder_key(record.session_folder)
+                if key not in copied_sessions:
+                    copied_sessions.add(key)
+                    src = record.session_folder / names.SESSION_JSON
+                    if src.is_file():
+                        session_dest.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(src, session_dest / names.SESSION_JSON)
+                        n_files += 1
+                        n_bytes += src.stat().st_size
+                folder = target
+            try:
+                entry = manifest_entry(record, folder, _path_text(dest, copy_files))
+            except (OSError, ValueError) as exc:
+                skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
+            else:
+                lines.append(json_line(entry) + "\n")
+            if progress is not None:
+                progress(k + 1, total)
+        info = {
+            "format": EXPORT_FORMAT,
+            "format_version": EXPORT_FORMAT_VERSION,
+            "created_utc": utc_now(),
+            "app": {"version": __version__},
+            "filter": description or "",
+            "count": len(lines),
+            "copy_files": copy_files,
+            "skipped": [
+                {
+                    "session": s.record.session_folder.name,
+                    "record": s.record.number,
+                    "kind": s.record.kind,
+                    "reason": s.text,
+                }
+                for s in skipped
+            ],
+            "manifest": MANIFEST,
+        }
+        write_text_durable(manifest_tmp, "".join(lines))
+        write_text_durable(export_tmp, json_text(info))
+        rename_with_retry(export_tmp, dest / EXPORT_JSON)
+        written.append(dest / EXPORT_JSON)
+        rename_with_retry(manifest_tmp, dest / MANIFEST)  # last: the export is complete
+    except BaseException:
+        manifest_tmp.unlink(missing_ok=True)
+        export_tmp.unlink(missing_ok=True)
+        for p in written:
+            p.unlink(missing_ok=True)
+        if created:
+            shutil.rmtree(dest, ignore_errors=True)
+        raise
+    return ExportResult(
+        dest,
+        dest / MANIFEST,
+        dest / EXPORT_JSON,
+        len(lines),
+        copy_files,
+        n_bytes,
+        n_files,
+        tuple(skipped),
+    )
+
+
+def _path_text(dest: Path, copy_files: bool) -> Callable[[Path], str]:
+    if copy_files:
+        return lambda p: p.relative_to(dest).as_posix()
+    return lambda p: os.path.abspath(p)
+
+
+def read_manifest(path: Path) -> list[dict[str, Any]]:
+    """The objects of a manifest.jsonl file (for the tests and for later tools)."""
+    with Path(path).open(encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
