@@ -252,7 +252,7 @@ The arm state comes from the controller: the `state` records (with the seconds) 
 | `idle` | The strobe is not armed. |
 | `armed` | Normal arm. |
 | `bench` | Bench arm. |
-| `stopped` | The app sent `stop`. The controller did not confirm it yet. |
+| `stopped` | The app sent `stop` (or sends it at the first link ready of the session). The controller did not confirm it yet. |
 | `fault` | A fault occurred. The user did not close the fault window yet. |
 
 The principle of the arm manager: it checks the rules when it sends a command, not only when it puts the command in the queue. An arm command without an answer counts as done. A stop stays until the controller confirms it.
@@ -261,14 +261,24 @@ An unknown result counts as armed. The arm state has the field `unconfirmed`. It
 
 - An arm command got no `ack` (time-out or link lost), and no `state` record confirmed the arm. The controller possibly did the command. The app shows the strobe as armed until the end of the arm time of that command. It tells the user to push Ready again.
 - The app sent `stop`, and the controller did not confirm it yet.
+- A session starts, and the controller did not confirm its arm state yet (see "Session start" below).
 
-While `unconfirmed` is true, the state stays "armed" (`armed` is true). The user interface never shows "not armed" while `armed` is true.
+While `unconfirmed` is true, the state stays "armed" (`armed` is true). The exception is the session start: there `armed` is false, because the controller reported no arm. The user interface never shows "not armed" while `armed` or `unconfirmed` is true.
+
+Session start:
+
+- A new session sends `stop` first. A crashed app or an earlier session can leave the strobe armed. The new session cannot know this.
+- The session starts with a stop intention. The arm manager sends `stop` in its own queue at the first link ready of the session.
+- Until the controller confirms its arm state, the state is "stopped" and `unconfirmed` is true. The controller confirms its arm state with the `ack` of `stop`, a `state` record, the `ack` of an arm command, or a restart.
+- The Ready key and the Ready button stay possible after the link is ready. The `stop` of the session start goes first. Then the arm command goes.
+- If the controller does not confirm the stop, the arm manager sends `stop` again as for each stop intention. 600 s after the session start, an arm from before the session has ended (firmware rule R5). Then the state is "idle".
+- If the last session ended while the strobe was possibly armed, the user interface keeps the time of that arm (section 10.1). It keeps it until the controller confirms the arm state in the new session, or until the time ends.
 
 Extensions:
 
-- The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. Then only the Ready key arms or extends.
+- The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. An arm that the controller confirms while a stop waits is not the app's arm either. Then only the Ready key arms or extends.
 - Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
-- If an extension waits in the queue, the arm manager does not add one more.
+- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way.
 - The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
 - The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
 
@@ -324,6 +334,10 @@ End of the session and of the app: the arm manager closes its link object. It wa
 
 The guard of the link client. The link client of the app refuses the arm words (`ready`, `bench`, and the console commands `arm`, `flash`, `flashtest`, `hold`, `selftest`). Only a request with the private arm key of the client can send `ready`. The link object of the arm manager takes this key when it starts. No other part of the app can get it. A console command never sends an arm word. The source-code test also finds the console commands.
 
+The guard also refuses each line (request and console command) with a character that is not printable ASCII (0x21 to 0x7E) or the space, and each line with `"` or `\`. The line reader of the firmware ignores control bytes and non-ASCII bytes, and it applies backspace, Ctrl-C and escape sequences. The command line of the firmware (esp_console) removes quotes and backslashes. Thus such a line can become an arm word in the firmware. Example: `re<0x01>ady 300` becomes `ready 300`.
+
+A request that fails because the link was not connected before the write is not "possibly done": the line did not go to the controller. A link that stops during the write or during the wait for the `ack` leaves the result unknown.
+
 ## 10. Screens
 
 The app has a main window and these other windows: the start-session window, the settings window, the setup preview and the fault window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
@@ -345,7 +359,8 @@ The status row gives the connections, the arm state, the time that remains for a
 | `MAYBE ARMED until 14:36:05 (not confirmed)` | The controller did not confirm the arm state (for example no `ack` of an arm command). The time is the end of the arm time. |
 | `FAULT - NOT ARMED` | A fault. The strobe is not armed. The fault window is open. |
 | `NOT ARMED` | The strobe is not armed. |
-| `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session. The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time. |
+| `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session, or a new session before the controller confirmed the `stop` of the session start (section 9.1). The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time, or until the controller confirms the arm state in the new session. |
+| `MAYBE ARMED (stop not confirmed)` | A new session. The controller did not confirm the `stop` of the session start yet (section 9.1). The app does not know the arm state: for example, a crashed app can leave the strobe armed. With a controller that is connected, this text stays for less than 1 s. |
 | `Arm state not known (no session)` | No session. |
 
 If the link is lost while the strobe is armed, the text ends with "(link lost)".

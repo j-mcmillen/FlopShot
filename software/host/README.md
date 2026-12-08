@@ -60,7 +60,8 @@ The arm state shows "ARMED" only when the controller reported the arm. It never 
 | ARMED 287 s | The strobe is armed. The time that remains. "(link lost)": the app cannot stop the strobe. The strobe disarms at the end of the time. |
 | STOP SENT - STILL ARMED | The app sent stop. The controller did not confirm it yet. |
 | FAULT - STOP NOT CONFIRMED | A fault. The controller did not confirm the disarm yet. |
-| MAYBE ARMED until 14:36:05 | The controller did not confirm the arm state. Keep away from the emitters until this time. This text can also stay after the end of a session. |
+| MAYBE ARMED until 14:36:05 | The controller did not confirm the arm state. Keep away from the emitters until this time. This text can also stay after the end of a session, and at the start of the next session. |
+| MAYBE ARMED (stop not confirmed) | A new session sends stop first: a crashed app can leave the strobe armed. The controller did not confirm the stop yet. |
 | NOT ARMED | The strobe is not armed. |
 | Arm state not known (no session) | No session is open. |
 
