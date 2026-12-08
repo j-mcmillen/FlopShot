@@ -27,10 +27,12 @@
 #define STROBE_PERIOD_MAX_US         100000u
 /* R4: most flashes in one sequence. */
 #define STROBE_COUNT_MAX             16u
-/* R5: arm time limit. */
+/* R5: arm time limit. Each arm and each extension sets an end time of at most 600 s from now. */
 #define STROBE_ARM_DEFAULT_S         30u
 #define STROBE_ARM_MIN_S             1u
 #define STROBE_ARM_MAX_S             600u
+/* R5, controller-link.md section 7.4: the largest value of the setting auto_limit_s. */
+#define STROBE_AUTO_LIMIT_MAX_S      3600u
 /* R6, R7, R8: bank voltage limits in millivolts. */
 #define STROBE_BANK_MAX_MV           15800
 #define STROBE_BANK_NORMAL_MIN_MV    13000
@@ -63,6 +65,20 @@ typedef enum {
     STROBE_MODE_BENCH,
 } strobe_mode_t;
 
+/* The three forms of the command 'ready' (controller-link.md section 7.4). */
+typedef enum {
+    STROBE_READY_NORMAL = 0,   /* ready [seconds] */
+    STROBE_READY_BENCH,        /* ready bench [seconds] */
+    STROBE_READY_AUTO,         /* ready auto [seconds] */
+} strobe_ready_kind_t;
+
+/* What the command 'ready' does. */
+typedef enum {
+    STROBE_READY_DO_ARM = 0,   /* start an arm session (strobe_arm) */
+    STROBE_READY_DO_EXTEND,    /* extend the running arm session (strobe_extend) */
+    STROBE_READY_DO_REFUSE,
+} strobe_ready_action_t;
+
 /*
  * Checks the parameters of a flash sequence (R2, R3 inside the sequence, R4), and the total length:
  * (count - 1) x period + width must be STROBE_SEQUENCE_MAX_US or less.
@@ -77,6 +93,46 @@ const char *strobe_check_sequence(uint32_t count, uint32_t width_us, uint32_t pe
  * Returns NULL if the time is correct, otherwise the reason.
  */
 const char *strobe_check_arm_time(uint32_t seconds);
+
+/*
+ * R5, controller-link.md section 7.4, the table: the decision for the command 'ready'.
+ * seq_idle: the sequencer is IDLE. session_mode: the mode of the running arm session (NORMAL or BENCH); it is not
+ * used when seq_idle is true. kind: the form of the command.
+ * Returns the action. For STROBE_READY_DO_REFUSE, *why is the reason; otherwise *why is NULL.
+ * Preconditions: why is not NULL.
+ */
+strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_mode, strobe_ready_kind_t kind,
+                                          const char **why);
+
+/*
+ * R5, controller-link.md section 7.4: the check of one extension of the arm time.
+ * armed: the strobe is armed and its arm time has not ended. mode: the arm mode. user: true for a user extension
+ * ('ready [seconds]'), false for an automatic extension ('ready auto [seconds]'). seconds: the new arm time from
+ * now. now_us: the time now. last_user_us: the time of the last user extension, or of the start of the arm
+ * session. auto_limit_s: the setting auto_limit_s (0 disables the automatic extension).
+ * Returns NULL if the extension is permitted, otherwise the reason. The caller then sets the end of the arm time
+ * to now_us + seconds (never more than 600 s from now), and for a user extension last_user_us = now_us.
+ * An automatic extension is refused if less than 1 s remains to last_user_us + auto_limit_s (review F6).
+ * Preconditions: none.
+ */
+const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint32_t seconds, int64_t now_us,
+                                int64_t last_user_us, uint32_t auto_limit_s);
+
+/*
+ * The arm time in whole seconds that an extension gave (the 'seconds' of the 'state' record), from the time that
+ * remains to the end of the arm time. Rounded up, so the strobe never stays armed longer than the value says
+ * (the end is at most 999999 us earlier). 0 if no time remains. Review F6.
+ */
+uint32_t strobe_granted_s(int64_t left_us);
+
+/*
+ * New end of the arm time for an extension that strobe_check_extend() permitted.
+ * User extension: now + seconds. Automatic extension: now + seconds, but never later than
+ * last_user_us + auto_limit_s. Thus the strobe stays armed for a maximum of auto_limit_s after the last
+ * user extension (or the start of the session) when only automatic extensions follow.
+ */
+int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
+                                  uint32_t auto_limit_s);
 
 /*
  * The arm decision from a measured bank voltage (R6, R7).

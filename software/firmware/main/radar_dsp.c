@@ -69,3 +69,11 @@ bool radar_det_step(radar_det_t *d, float power, float threshold, uint32_t block
     }
     return false;
 }
+
+float radar_det_value(const radar_det_t *d, float power)
+{
+    if (!d->floor_valid || !(d->floor > 0.0f)) {
+        return 0.0f;
+    }
+    return power / d->floor;
+}
