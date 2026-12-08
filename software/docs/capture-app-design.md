@@ -137,6 +137,8 @@ Time window for the frame, from the camera trigger (first values; milestone 5 an
 
 In trigger mode, the frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
 
+The setup preview (section 10.2) puts the cameras in stream mode. The matching of a shot uses the mode of the camera service. Thus, if the preview opens while a shot record is open, or less than 2 s after a trigger-mode frame (its `shot` record can still arrive), the core changes the mode after that record. The `stop` of the preview goes immediately.
+
 In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB at 120 fps, the memory limit makes this time 2.18 s. Thus the core takes the frames when the `shot` record arrives, not at the end of the shot. The core accepts a stream-mode frame only if the ring still has a frame from before the window. If not, the ring can have lost the first frame of the window, and the frame is "missing". The frames that the core does not take leave the ring. Thus stream mode gives no orphan frames.
 
 ### 7.1 Time budget
@@ -172,7 +174,7 @@ Each of these conditions also gives an `error` event in `events.jsonl`.
 
 A `hello` record with a new `boot` value shows a restart of the controller (controller link, section 7.8). After a restart:
 
-1. The app sets its state to "not armed". The controller is disarmed after a restart.
+1. The app sets its state to "not armed". The controller is disarmed after a restart. The app removes the arm commands that wait in its queue.
 2. It completes an open shot or dump as incomplete.
 3. It forgets the relation of the clocks and measures it again before it matches frames. Frames that arrive before the new measurement become orphan frames.
 4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`. If `get` or `set` fails, the app tries one more time at the next measurement of the clocks.
@@ -217,16 +219,18 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 - The app does not arm the strobe at the start. The user starts a session, then pushes the Ready key or the Ready button.
 - The app arms with `ready <seconds>` (normal arm). The arm time is a setting: default 300 s, maximum 600 s.
-- While the strobe is armed, each key that the user pushes in the main window sends `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. The other keys do not arm.
+- While the strobe is armed, the Ready key (R) and the Ready button send `ready <seconds>` (user extension, controller link section 7.4). In IDLE, only the Ready key arms. Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, the other keys do not extend the arm time. Then each key that the user pushes in the main window extends it.
 - After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
 - The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
-- A user extension is the same command as a normal arm. Thus the arm manager has an extra guard. A key other than Ready gives no extension in the last 1 s of the arm time. If an extension of such a key arms the controller again (the controller was in IDLE), the app sends `stop` at once. Section 9.1 gives the details.
+- A user extension is the same command as a normal arm. If the controller is in IDLE when it arrives, the controller arms. Thus only the Ready key and the Ready button extend (the decision above). Section 9.1 gives the guards of the arm manager.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
 - The Stop key (Esc) and the Stop button send `stop` immediately. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
+- The app keeps a stop until the controller confirms it. If `stop` fails, the app sends it again when the link is ready. Only the Ready key, the Ready button and a bench arm cancel a stop that waits.
+- When the setup preview opens, the app always sends `stop`, also when it shows "not armed".
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
 - When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
-- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
+- The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record. If no record is open, it sends `stop` immediately.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
@@ -241,7 +245,7 @@ The path of the commands:
 - A test reads the source code. Only `core/arm.py` can contain the text of an arm command.
 - The user interface never sends a link command. It sends commands to the core.
 
-The arm state comes from the controller: the `state` records (with the seconds) and the `ack` records of the arm commands. The app does not guess an arm. The user interface gets these states:
+The arm state comes from the controller: the `state` records (with the seconds) and the `ack` records of the arm commands. The user interface gets these states:
 
 | State | Meaning |
 | --- | --- |
@@ -251,14 +255,35 @@ The arm state comes from the controller: the `state` records (with the seconds) 
 | `stopped` | The app sent `stop`. The controller did not confirm it yet. |
 | `fault` | A fault occurred. The user did not close the fault window yet. |
 
+The principle of the arm manager: it checks the rules when it sends a command, not only when it puts the command in the queue. An arm command without an answer counts as done. A stop stays until the controller confirms it.
+
+An unknown result counts as armed. The arm state has the field `unconfirmed`. It is true when the app assumes the arm and the controller did not confirm it:
+
+- An arm command got no `ack` (time-out or link lost), and no `state` record confirmed the arm. The controller possibly did the command. The app shows the strobe as armed until the end of the arm time of that command. It tells the user to push Ready again.
+- The app sent `stop`, and the controller did not confirm it yet.
+
+While `unconfirmed` is true, the state stays "armed" (`armed` is true). The user interface never shows "not armed" while `armed` is true.
+
 Extensions:
 
-- The app extends only an arm that it started. Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it.
-- The user interface sends "user activity" before the command of each key and each button of the main window. While the app's normal arm is on, the arm manager then sends one user extension. If the Ready command follows within 100 ms, the arm manager does not send a second extension. If an extension waits in the queue, the arm manager does not add one more.
-- A user extension is the same command as a normal arm (`ready <seconds>`). If the controller is in IDLE when it arrives, the controller arms. Thus:
-    - A key other than Ready gives no extension when less than 1 s of the arm time remains.
-    - If the `ack` of the extension of such a key shows a new arm (not an extension), the app sends `stop` at once.
-- The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app shows it.
+- The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. Then only the Ready key arms or extends.
+- Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
+- If an extension waits in the queue, the arm manager does not add one more.
+- The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
+- The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
+
+Guards at the send. The arm manager sends the commands in its own job thread. Just before it sends an arm command, the job checks the rules again. If a rule does not permit the command now, the job does not send it:
+
+- The refusals below apply to each arm command.
+- No arm command goes while a stop waits for the confirmation of the controller.
+- An automatic extension goes only for the same arm session that it was queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
+- The Ready key always means "arm": a Ready command that waits also goes after the end of the arm time.
+
+Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
+
+- If the fault window or the setup preview is open, it sends `stop`.
+- If a stop waits and no `stop` is on its way, it sends `stop`.
+- If the free disk space is less than 2 GB, it applies the disk rule below.
 
 Refusals: the app does not arm, and it tells the user why, in these conditions:
 
@@ -271,8 +296,12 @@ Refusals: the app does not arm, and it tells the user why, in these conditions:
 
 Stop:
 
-- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager first removes the arm commands that wait in the queue. A command that is on its way completes first (a maximum of its time-out, 0.5 s).
-- If `stop` fails (for example the link is lost), the state stays "armed". The strobe stays armed until the end of its arm time.
+- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager first removes the arm commands and the `trig` commands that wait in the queue. A command that is on its way completes first (a maximum of its time-out, 0.5 s).
+- The setup preview always sends `stop` when it opens, also when the app shows "idle": an arm command can be on its way.
+- The stop stays until the controller confirms it: the `ack` of `stop`, a `state` record with `idle`, a restart of the controller, or the end of the arm time (2 s after the end, if no record tells it). Until then the state is "stopped". If the strobe can be armed, `armed` stays true.
+- If `stop` fails and the link is ready, the arm manager sends `stop` one more time. Then it sends `stop` again each time the link becomes ready. The strobe stays armed until the end of its arm time if the controller cannot get `stop`.
+- If a `stop` is in the queue or on its way, a second Stop sends no second `stop`. The queue has no arm command before it.
+- The Ready key, the Ready button and a bench arm cancel a stop that waits. The `stop` that is in the queue goes first. Then the arm command goes.
 
 Fault:
 
@@ -281,15 +310,19 @@ Fault:
 - The window shows the power-off instruction first when the text tells the user to disconnect the power supply. The app also does this when the text tells that a failure possibly keeps the emitters on (the latched fault of a `state` record).
 - A restart of the controller does not close the fault window.
 
-Free disk space less than 2 GB while the strobe is armed: the arm manager sends `stop` when the open shot record is complete. If no shot record is open, it sends `stop` immediately. The record does not extend the arm time.
+Free disk space less than 2 GB: if the strobe is armed and a shot record is open, the arm manager sends `stop` when the record is complete. Else it sends `stop` immediately, also when the app shows "idle". The record does not extend the arm time.
 
-Link lost while the strobe is armed: the state stays "armed" until the end of the arm time. The text tells the user that the strobe stays armed. When no `state` record arrives, the app shows "idle" 2 s after the end of the arm time.
+Link lost while the strobe is armed: the state stays "armed" until the end of the arm time. The text tells the user that the strobe stays armed. When no `state` record arrives, the app shows "idle" 2 s after the end of the arm time. The arm is no longer the app's arm: no automatic extension after the link is ready again.
+
+Restart of the controller: the arm manager removes the arm commands that wait in the queue. The user must push Ready again.
 
 Bench arm: only from the settings window, after the user confirmed the warning. The arm time is 1 s to 600 s. The app sends `ready bench <seconds>` only in IDLE.
 
 The arm time setting is 10 s to 600 s (default 300 s). The app writes it in `session.json` (`settings.arm_time_s`, shot record format section 6.1).
 
 End of the session and of the app: the arm manager closes its link object. It waits for an arm command that is on its way. Then the core sends `stop` as the last command.
+
+The guard of the link client. The link client of the app refuses the arm words (`ready`, `bench`, and the console commands `arm`, `flash`, `flashtest`, `hold`, `selftest`). Only a request with the private arm key of the client can send `ready`. The link object of the arm manager takes this key when it starts. No other part of the app can get it. A console command never sends an arm word. The source-code test also finds the console commands.
 
 ## 10. Screens
 
@@ -372,17 +405,20 @@ Rules for Esc (safety):
 
 | Condition | What the app does |
 | --- | --- |
-| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. Tells the user that the strobe stays armed until the end of the arm time. |
+| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. If the controller is connected, the app tells the user and does not connect again. Tells the user that the strobe stays armed until the end of the arm time. A `stop` that failed goes again when the link is ready (section 9.1). |
 | Protocol version less than 2 | Does not connect. Tells the user to load the firmware again. |
-| Camera disconnected | Shows it. Tries to connect again. The user can also tell the app to connect again immediately. The shots continue: the check "frame" fails for that camera. |
+| Camera disconnected | Shows it. Tries to connect again. The user can also tell the app to connect again immediately. If the camera is connected, the app tells the user and does not open it again. The shots continue: the check "frame" fails for that camera. |
 | No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
 | `radar` records lost | The record has `status` `"incomplete"`. The check fails. |
 | `shot` or `shot_end` record lost | Section 7.2 |
 | Controller restart | Section 7.2 |
 | Clock relation older than 60 s | Shows a warning. The frame matching continues with the old relation. |
 | Free disk space less than 10 GB | Shows a warning |
-| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. Tells the user. |
+| Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. If no record is open, sends `stop` immediately. Tells the user. |
 | `fault` record, or `state` with `fault` `true` | Section 9 |
+| Controller setting: no answer to `set` | Reads the settings again with `get` and shows them. If `get` shows the new value, the app keeps it as the session value. |
+| Controller setting: `set` done, `get` failed | Keeps the sent value as the session value (section 7.2, step 4) and records it in `events.jsonl`. |
+| Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
 | Error in the app | Writes it to the app log and to `events.jsonl`. Shows it. The capture continues if possible. |
 
 ## 13. Checks (first set)
