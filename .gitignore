@@ -17,3 +17,5 @@ Thumbs.db
 .venv/
 .pytest_cache/
 .ruff_cache/
+# Camera probe output folders (software/host)
+camera-probe_*/
