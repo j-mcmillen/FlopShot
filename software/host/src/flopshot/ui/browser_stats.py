@@ -1,0 +1,155 @@
+"""The statistics panel of the shot browser (``flopshot.dataset.stats.SessionStats``).
+
+The table has one row for each field of ``SessionStats`` and one column for each selected
+session, plus a first column for all the selected sessions together. The panel reads the
+fields generically (dataclass fields), so a new field of the dataset package shows without a
+change here. The buttons ask the window to write the CSV file and the HTML report.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QPushButton,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from flopshot.ui.browser_model import local_text
+
+#: The main counts of the summary line: (text, candidate field names).
+SUMMARY: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("records", ("records",)),
+    ("shots", ("shots",)),
+    ("missed", ("missed",)),
+    ("attempts", ("attempts",)),
+    ("pass", ("passed", "pass_count", "pass_", "verdict_pass")),
+    ("fail", ("failed", "fail_count", "fail", "verdict_fail")),
+    ("detection rate", ("detection_rate",)),
+    ("real shots", ("real_shots", "real_shot", "real_shot_count")),
+    ("false triggers", ("false_triggers", "false_trigger")),
+    ("bad captures", ("bad_captures", "bad_capture")),
+)
+
+
+def stats_fields(stats: Any) -> list[tuple[str, Any]]:
+    """(name, value) of each field of a statistics object."""
+    if dataclasses.is_dataclass(stats) and not isinstance(stats, type):
+        return [(f.name, getattr(stats, f.name)) for f in dataclasses.fields(stats)]
+    values = getattr(stats, "__dict__", None) or {}
+    return [(k, v) for k, v in values.items() if not k.startswith("_")]
+
+
+def field_title(name: str) -> str:
+    return name.replace("_", " ").strip().capitalize()
+
+
+def value_text(name: str, value: Any) -> str:
+    """A short text of a value: a rate in %, a dict as "a 3, b 1", a UTC time in local time."""
+    if value is None:
+        return "-"
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if isinstance(value, float):
+        if "rate" in name and 0.0 <= value <= 1.0:
+            return f"{value * 100:.1f} %"
+        return f"{value:.3g}"
+    if isinstance(value, Mapping):
+        if not value:
+            return "-"
+        return ", ".join(f"{k} {value_text(name, v)}" for k, v in value.items())
+    if isinstance(value, str) and name.endswith(("_utc", "time")) and "T" in value:
+        return local_text(value) or value
+    if isinstance(value, Path):
+        return value.name
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return ", ".join(f"{field_title(k)} {value_text(k, v)}" for k, v in stats_fields(value))
+    if isinstance(value, tuple | list):
+        return ", ".join(str(v) for v in value) or "-"
+    return str(value)
+
+
+def summary_text(stats: Any) -> str:
+    """The main counts in one line."""
+    fields = dict(stats_fields(stats))
+    parts = []
+    for text, names in SUMMARY:
+        for name in names:
+            if name in fields:
+                parts.append(f"{text} {value_text(name, fields[name])}")
+                break
+    return "   ".join(parts)
+
+
+class StatsPanel(QWidget):
+    save_csv_requested = Signal()
+    save_report_requested = Signal()
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        self.summary = QLabel("Select one or more sessions.")
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.table = QTableWidget(0, 0)
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        layout.addWidget(self.table, 1)
+        buttons = QHBoxLayout()
+        self.result = QLabel("")
+        self.result.setWordWrap(True)
+        self.csv_button = QPushButton("Save CSV...")
+        self.csv_button.setToolTip("One row for each selected session")
+        self.report_button = QPushButton("Save report...")
+        self.report_button.setToolTip("An HTML page with charts, next to the data")
+        self.csv_button.clicked.connect(self.save_csv_requested.emit)
+        self.report_button.clicked.connect(self.save_report_requested.emit)
+        buttons.addWidget(self.result, 1)
+        buttons.addWidget(self.csv_button)
+        buttons.addWidget(self.report_button)
+        layout.addLayout(buttons)
+        self.set_buttons_enabled(False)
+
+    def set_buttons_enabled(self, enabled: bool) -> None:
+        self.csv_button.setEnabled(enabled)
+        self.report_button.setEnabled(enabled)
+
+    def show_text(self, text: str) -> None:
+        self.summary.setText(text)
+        self.table.clear()
+        self.table.setRowCount(0)
+        self.table.setColumnCount(0)
+        self.set_buttons_enabled(False)
+
+    def show_stats(self, columns: Sequence[tuple[str, Any]], total: Any) -> None:
+        """``columns``: (session name, SessionStats) of each session. ``total``: all."""
+        shown = [("All selected", total), *columns] if len(columns) > 1 else list(columns)
+        self.summary.setText(summary_text(total) or "No statistics")
+        names = [name for name, _ in stats_fields(total)]
+        self.table.clear()
+        self.table.setColumnCount(len(shown))
+        self.table.setRowCount(len(names))
+        self.table.setHorizontalHeaderLabels([title for title, _ in shown])
+        self.table.setVerticalHeaderLabels([field_title(n) for n in names])
+        for column, (_title, stats) in enumerate(shown):
+            values = dict(stats_fields(stats))
+            for row, name in enumerate(names):
+                text = value_text(name, values.get(name))
+                item = QTableWidgetItem(text)
+                item.setToolTip(text)
+                self.table.setItem(row, column, item)
+        self.set_buttons_enabled(True)
+
+    def show_result(self, text: str, error: bool = False) -> None:
+        self.result.setStyleSheet("color: #ff5a52;" if error else "")
+        self.result.setText(text)
