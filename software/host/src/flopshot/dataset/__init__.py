@@ -7,6 +7,7 @@
 """
 
 from flopshot.dataset.edit import EditError, Editor, EditResult, LabelEdit, RunningSession
+from flopshot.dataset.export import ExportError, ExportResult, SkippedRecord, export_manifest
 from flopshot.dataset.index import (
     DataIndex,
     Filter,
@@ -28,6 +29,8 @@ __all__ = [
     "EditError",
     "EditResult",
     "Editor",
+    "ExportError",
+    "ExportResult",
     "Filter",
     "IndexProblem",
     "LabelEdit",
@@ -35,7 +38,9 @@ __all__ = [
     "RunningSession",
     "SessionStats",
     "SessionSummary",
+    "SkippedRecord",
     "apply",
+    "export_manifest",
     "session_stats",
     "stats_by_session",
     "write_csv",

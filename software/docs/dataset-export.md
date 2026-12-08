@@ -1,0 +1,144 @@
+# FlopShot data set export, version 1
+
+## 1. About this document
+
+This document tells how the capture app exports a data set of shot records. The model work uses the export.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+
+Issue #40 is the record of this specification. [The shot record format](shot-record-format.md) gives the files of each record.
+
+## 2. Status
+
+**Status: draft.** The package `flopshot.dataset` (function `export_manifest`) writes this format. The shot browser (issue #39) starts the export.
+
+## 3. Rules
+
+- **The export does not change the data.** The app only reads the session folders. It does not write into a session folder. The export folder must not be in a session folder.
+- **The export takes the records of the browser.** The export contains the records that the filter of the shot browser shows, in the sequence of the list. The export does not divide the records into training, validation and test sets.
+- **Two modes.** The user selects one mode in the export window:
+  - **Manifest only.** The app writes the manifest. The manifest gives the absolute paths of the original files in the data root.
+  - **Manifest and copy.** The app copies each record folder into the export folder, then writes the manifest. The manifest gives the paths relative to the export folder.
+- **The copy does not change the files.** The app copies each file of a record folder without change. It does not encode an image again. It does not copy the temporary files (`*.tmp`) that a stopped label change can leave.
+- **A new folder.** For a copy, the export folder must not exist. For the manifest only, the export folder must not exist or it must be empty.
+- **Free space.** Before a copy, the app adds the sizes of all files. If the free space after the copy is less than 256 MiB, the app does not start the copy.
+- **The manifest is written last.** The app writes `manifest.jsonl` after all the other files, first with a temporary name. Then it renames the file. Thus an export folder without `manifest.jsonl` is not complete. Do not use it.
+- **An error stops the export.** If the export stops because of an error or because the user cancels it, the app removes the files of the export. If the app made the export folder, it removes the folder.
+- **A damaged record.** If the app cannot read a record during the export, it does not add the record to the manifest. `export.json` gives the record and the reason (`skipped`).
+
+## 4. Folders
+
+Manifest and copy:
+
+    <export folder>\
+        export.json                                 the export
+        manifest.jsonl                              one line for each record
+        2026-12-20_143005_driver-tests\             a session folder (same name as in the data root)
+            session.json                            copy of the session file
+            records\
+                0001_shot\                          copy of the record folder, without change
+                0003_missed\
+
+Manifest only:
+
+    <export folder>\
+        export.json
+        manifest.jsonl
+
+## 5. export.json
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | text | `"flopshot-export"` |
+| `format_version` | number | `1` |
+| `created_utc` | time | When the app made the export (UTC, as in the shot record format, section 4.2) |
+| `app` | object | `version`: the version of the app |
+| `filter` | text | The filter of the shot browser in words, for example `verdict pass; club 7i`. `all records` if there is no filter. |
+| `count` | number | The lines in `manifest.jsonl` |
+| `copy_files` | true or false | `true`: manifest and copy. `false`: manifest only. |
+| `skipped` | list | The records that the app could not read: `session` (folder name), `record`, `kind`, `reason` |
+| `manifest` | text | `"manifest.jsonl"` |
+
+## 6. manifest.jsonl
+
+One JSON object on each line (UTF-8, a line feed at the end of each line). The sequence is the sequence of the list in the shot browser.
+
+The paths are text:
+
+- Manifest and copy: relative to the export folder, with `/` between the folder names. Example: `2026-12-20_143005_driver-tests/records/0001_shot/cam_a_0.png`.
+- Manifest only: absolute paths of the computer that made the export. Example: `C:\Users\Justin\FlopShot\data\2026-12-20_143005_driver-tests\records\0001_shot\cam_a_0.png`.
+
+A value that is not in the record is `null`.
+
+### 6.1 Identification
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `session` | object | `folder` (the name of the session folder), `name`, `session_id`, `start_utc` |
+| `record` | number | The record number in the session |
+| `kind` | text | `"shot"` or `"missed"` |
+| `created_utc` | time | `created_utc` of the record |
+
+The session folder name, the record number and the kind together identify a record.
+
+### 6.2 files
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `folder` | path | The record folder |
+| `record_json` | path | `shot.json` or `missed.json` |
+| `labels_json` | path | `labels.json` |
+| `link_txt` | path | `link.txt`, or `null` |
+| `radar_npy` | path | `radar.npy`, or `null` |
+| `detector_npy` | path | `detector.npy` of a missed-shot record, or `null` |
+| `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`. Empty for a missed-shot record. A frame without a file is not in the list. |
+
+### 6.3 labels
+
+The values of `labels.json` at the time of the export: `club`, `ball`, `player`, `note` (text, empty if none), `false_trigger` and `bad_capture` (`true` or `false`). The manifest does not contain the history of the labels.
+
+### 6.4 capture
+
+Shot records:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `verdict` | text | `"pass"` or `"fail"` (`checks.verdict`) |
+| `checks_version` | number | The version of the check set |
+| `failed_checks` | list | The names of all checks that did not pass, also the checks that the verdict does not need |
+| `real_shot` | true or false | The checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (capture app design, section 9) |
+| `trigger` | text | `"radar"`, `"mic"`, `"manual"`, or `null` |
+| `camera_status` | object | `a` and `b`: `cameras.<x>.status` |
+| `flash_us` | list | All flashes of the shot, in controller time (`flash_us` of the controller record) |
+| `flash_error` | text | `flash_error` of the controller record |
+| `frames` | list | One object for each frame: `camera`, `frame`, `status`, `trigger_us`, `flash_us` (the flashes in the exposure of this frame), `frame_delay_ms` |
+| `settings` | object | `controller` and `cameras`: the `settings` of `shot.json` |
+| `clock_offset_us` | number | `clock.offset_us`: add it to a controller time to get the computer time (shot record format, section 5.3) |
+
+Missed-shot records: `verdict` `null`, `failed_checks` empty, `real_shot` `false`, `trigger` `null`, `missed_status` (`status` of `missed.json`), `press_utc`, `detector` (`block_us`, `first_us`, `n`) and `clock_offset_us`.
+
+### 6.5 radar
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `status`, `fs`, `first_us`, `n`, `missing` | | As `radar` in `shot.json` or `missed.json` |
+| `chunks_expected`, `chunks_received` | number | Shot records only |
+| `trigger_us` | number | The trigger time of the shot (`trigger_us` of the controller record), in controller time (microseconds) |
+| `radar_us` | number | The radar detection (`radar_us` of the controller record), or `null` |
+| `impact_us` | number | The microphone time (`mic_us`), if the microphone heard the impact. The sound delay from the ball to the microphone is not removed. |
+| `detection_lead_us` | number | The value of the check `detection_before_impact`: the impact time (with the sound delay removed) minus the radar detection, in microseconds. Positive: the radar detected the shot before the impact. `null` if the check has no value. |
+
+For a missed-shot record, `trigger_us`, `radar_us`, `impact_us` and `detection_lead_us` are `null`.
+
+The row of a controller time `t` in `radar.npy` is `(t - first_us) x fs / 1000000`.
+
+## 7. Changes to the format
+
+- A new field does not change `format_version`. A reader ignores the fields that it does not know.
+- A change that an old reader cannot read correctly increases `format_version`.
+
+## 8. Versions
+
+| Version | Date | Change |
+| --- | --- | --- |
+| 1 | 2026-12 | First version (draft) |
