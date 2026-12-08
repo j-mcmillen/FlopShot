@@ -8,7 +8,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import time
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Any
 
 import cv2
@@ -23,13 +22,6 @@ from flopshot.cameras.interface import Frame
 from flopshot.core import commands
 from flopshot.core.outputs import CameraStatus, SessionEnded
 from flopshot.ui import preview_window as pw
-
-
-@dataclass(frozen=True, slots=True)
-class SetPreviewStandIn:
-    """Stand-in for commands.SetPreview until the m4-core branch is merged."""
-
-    open: bool
 
 
 class FakeEvents(QObject):
@@ -63,12 +55,6 @@ def qapp() -> QApplication:
     app = QApplication.instance() or QApplication([])
     assert isinstance(app, QApplication)
     return app
-
-
-@pytest.fixture(autouse=True)
-def contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    if not hasattr(commands, "SetPreview"):
-        monkeypatch.setattr(commands, "SetPreview", SetPreviewStandIn, raising=False)
 
 
 @pytest.fixture

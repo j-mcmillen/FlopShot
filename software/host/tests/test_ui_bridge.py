@@ -70,9 +70,9 @@ def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
         out.LinkStatus(1, True, True, "ok"),
         SomethingNew(2),
         out.Message(3, "info", "core", "hello"),
-        fake.FaultRaised(4, "FAULT", False),
-        fake.SessionCountsEvent(5, 1, 100.0, 0, 1, 0),
-        fake.ArmState(6, False, "idle"),
+        out.FaultRaised(4, "FAULT", False),
+        out.SessionCountsEvent(5, 1, 100.0, 0, 1, 0),
+        out.ArmState(6, False, "idle"),
     ]
     for event in events:
         factory.app.emit(event)
@@ -188,3 +188,20 @@ def test_accessors_only_while_running() -> None:
     assert proxy.camera_settings("b")["width"] == 1280
     factory.clock.value = 123
     assert proxy.now_ns() == 123
+
+
+def test_proxy_keeps_params_session_and_the_last_arm_state() -> None:
+    proxy, factory = make_proxy()
+    assert proxy.params is None and proxy.session is None and proxy.arm_state is None
+    proxy.start_session(SessionParams("t"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    assert proxy.params.name == "t" and proxy.session is factory.app.session
+    state = out.ArmState(1, False, "Not armed.", "idle", can_arm=True, arm_time_s=300)
+    factory.app.emit(state)
+    proxy.drain()
+    assert proxy.arm_state is state
+    proxy.end_session()
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    assert proxy.arm_state is None and proxy.params is None

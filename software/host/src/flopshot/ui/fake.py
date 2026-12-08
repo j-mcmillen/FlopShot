@@ -1,14 +1,8 @@
-"""A fake ``CaptureApp`` for the UI tests, and stand-ins for the milestone 4 contract names.
+"""A fake ``CaptureApp`` for the UI tests, and synthetic records.
 
-The UI code uses the names of the milestone 4 contract between the UI and the core directly,
-for example ``commands.Ready()``. Until the core branch (m4-core) is merged, some of these
-names do not exist in ``flopshot.core.commands`` and ``flopshot.core.outputs``.
-``install_stand_ins()`` adds the missing names to these modules, with the fields of the
-contract. It never replaces a name that exists. Only the tests call it; the app never does.
-
-``ArmState`` of this module has all the fields of the contract. The core has an older
-``ArmState`` until the merge; the UI dispatches the outputs by their class name, so the fake
-app can emit this one.
+The UI code and the tests use the real commands and outputs of the core
+(``flopshot.core.commands``, ``flopshot.core.outputs``). The fake app only records the
+commands, and the test emits the outputs with ``FakeApp.emit``.
 """
 
 from __future__ import annotations
@@ -18,155 +12,10 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
-from typing import Any, Literal
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
-
-# ---------------------------------------------------------------- command stand-ins
-
-
-@dataclass(frozen=True, slots=True)
-class Ready:
-    """Key R or the Ready button."""
-
-
-@dataclass(frozen=True, slots=True)
-class UserActivity:
-    """Before each key and button of the main window."""
-
-
-@dataclass(frozen=True, slots=True)
-class Stop:
-    """Key Esc or the Stop button."""
-
-
-@dataclass(frozen=True, slots=True)
-class SetArmTime:
-    seconds: int
-
-
-@dataclass(frozen=True, slots=True)
-class BenchArm:
-    seconds: int
-    confirmed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class AcknowledgeFault:
-    """The user closed the fault window."""
-
-
-@dataclass(frozen=True, slots=True)
-class SetPreview:
-    open: bool
-
-
-@dataclass(frozen=True, slots=True)
-class ReadSettings:
-    """``get``."""
-
-
-@dataclass(frozen=True, slots=True)
-class ChangeSetting:
-    name: str
-    value: int | float | str
-
-
-@dataclass(frozen=True, slots=True)
-class SetCameraControls:
-    camera: Literal["a", "b"]
-    controls: dict[str, float]
-
-
-@dataclass(frozen=True, slots=True)
-class Reconnect:
-    target: Literal["controller", "a", "b"]
-
-
-# ---------------------------------------------------------------- output stand-ins
-
-
-@dataclass(frozen=True, slots=True)
-class ArmState:
-    """``ArmState`` with the fields of the contract (section 3)."""
-
-    t_ns: int
-    armed: bool
-    text: str
-    state: str = "idle"
-    arm_end_ns: int | None = None
-    auto_end_ns: int | None = None
-    can_arm: bool = False
-    reason: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class FaultRaised:
-    t_ns: int
-    text: str
-    power_off: bool
-
-
-@dataclass(frozen=True, slots=True)
-class FaultCleared:
-    t_ns: int
-
-
-@dataclass(frozen=True, slots=True)
-class ControllerSettings:
-    t_ns: int
-    values: dict[str, object]
-    ranges: dict[str, Any]
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class SessionCountsEvent:
-    t_ns: int
-    passes_in_a_row: int
-    radar_start_percent: float | None
-    false_trigger_count: int
-    shots: int
-    missed: int
-
-
-COMMAND_STAND_INS: tuple[type, ...] = (
-    Ready,
-    UserActivity,
-    Stop,
-    SetArmTime,
-    BenchArm,
-    AcknowledgeFault,
-    SetPreview,
-    ReadSettings,
-    ChangeSetting,
-    SetCameraControls,
-    Reconnect,
-)
-OUTPUT_STAND_INS: tuple[type, ...] = (
-    FaultRaised,
-    FaultCleared,
-    ControllerSettings,
-    SessionCountsEvent,
-)
-
-
-def _install(module: ModuleType, classes: Sequence[type]) -> list[str]:
-    added = []
-    for cls in classes:
-        if not hasattr(module, cls.__name__):
-            setattr(module, cls.__name__, cls)
-            added.append(cls.__name__)
-    return added
-
-
-def install_stand_ins() -> list[str]:
-    """Add the missing contract names to the core modules. Returns the names it added."""
-    from flopshot.core import commands, outputs
-
-    return _install(commands, COMMAND_STAND_INS) + _install(outputs, OUTPUT_STAND_INS)
-
 
 # ---------------------------------------------------------------- the fake app
 

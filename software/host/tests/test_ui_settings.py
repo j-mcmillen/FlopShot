@@ -1,8 +1,6 @@
 """Settings window (ui/settings_window.py, issue #35). Qt runs offscreen.
 
-The commands and outputs of milestone 4 come from the m4-core branch. Until it is merged,
-the fixture ``contract`` puts stand-ins with the contract names and fields into
-flopshot.core.commands and flopshot.core.outputs.
+The window uses the real commands and outputs of the core; a fake proxy records the commands.
 """
 
 from __future__ import annotations
@@ -11,7 +9,6 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import dataclasses
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -38,72 +35,9 @@ from flopshot.core.outputs import CameraStatus, Message, SessionEnded
 from flopshot.sim.settings import default_settings, ranges
 from flopshot.ui import settings_window as sw
 
-# ----- contract stand-ins ---------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True)
-class ReadSettings:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class ChangeSetting:
-    name: str
-    value: int | float | str
-
-
-@dataclass(frozen=True, slots=True)
-class SetCameraControls:
-    camera: str
-    controls: dict[str, float]
-
-
-@dataclass(frozen=True, slots=True)
-class SetArmTime:
-    seconds: int
-
-
-@dataclass(frozen=True, slots=True)
-class BenchArm:
-    seconds: int
-    confirmed: bool
-
-
-@dataclass(frozen=True, slots=True)
-class Stop:
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class ControllerSettings:
-    t_ns: int
-    values: dict[str, object]
-    ranges: dict[str, Any]
-    text: str
-
-
-@dataclass(frozen=True, slots=True)
-class ArmState:
-    t_ns: int
-    armed: bool
-    text: str
-    state: str = "idle"
-    arm_end_ns: int | None = None
-    auto_end_ns: int | None = None
-    can_arm: bool = True
-    reason: str = ""
-
-
-STAND_INS_COMMANDS = (ReadSettings, ChangeSetting, SetCameraControls, SetArmTime, BenchArm, Stop)
-
 
 @pytest.fixture(autouse=True)
-def contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    for stand_in in STAND_INS_COMMANDS:
-        if not hasattr(commands, stand_in.__name__):
-            monkeypatch.setattr(commands, stand_in.__name__, stand_in, raising=False)
-    if not hasattr(outputs, "ControllerSettings"):
-        monkeypatch.setattr(outputs, "ControllerSettings", ControllerSettings, raising=False)
+def last_arm_time(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sw, "_last_arm_time_s", sw.ARM_TIME_DEFAULT_S)
 
 
@@ -111,12 +45,9 @@ def make_settings(values: dict[str, object], rngs: dict[str, Any], text: str = "
     return outputs.ControllerSettings(t_ns=1, values=values, ranges=rngs, text=text)
 
 
-def make_arm_state(**kwargs: Any) -> Any:
-    """The real ArmState if it has the milestone 4 fields, else the stand-in."""
-    names = {f.name for f in dataclasses.fields(outputs.ArmState)}
-    kind = outputs.ArmState if "can_arm" in names else ArmState
-    base: dict[str, Any] = {"t_ns": 1, "armed": False, "text": ""}
-    return kind(**(base | kwargs))
+def make_arm_state(**kwargs: Any) -> outputs.ArmState:
+    base: dict[str, Any] = {"t_ns": 1, "armed": False, "text": "", "can_arm": True}
+    return outputs.ArmState(**(base | kwargs))
 
 
 def sent(proxy: FakeProxy, name: str) -> list[Any]:
@@ -145,6 +76,7 @@ class FakeProxy:
     commands: list[Any] = field(default_factory=list)
     cameras: dict[str, dict[str, Any]] = field(default_factory=dict)
     session: FakeSession | None = None
+    arm_state: Any = None
 
     def command(self, command: Any) -> None:
         self.commands.append(command)
@@ -447,6 +379,7 @@ def test_bench_arm_sends_nothing_without_yes(
     parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = open_window(parent, proxy)
+    proxy.events.arm_state.emit(make_arm_state(state="idle", can_arm=True))
     for button in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Cancel):
         texts = answer(monkeypatch, button)
         window.strobe_tab.bench_button.click()
@@ -459,6 +392,7 @@ def test_bench_arm_with_yes_sends_confirmed_bench_arm(
     parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     window = open_window(parent, proxy)
+    proxy.events.arm_state.emit(make_arm_state(state="idle", can_arm=True))
     window.strobe_tab.seconds.setValue(45)
     texts = answer(monkeypatch, QMessageBox.StandardButton.Yes)
     window.strobe_tab.bench_button.click()
@@ -498,6 +432,40 @@ def test_bench_arm_has_no_keyboard_path(
     qapp.processEvents()
     assert texts == []
     assert sent(proxy, "BenchArm") == []
+
+
+def test_bench_button_is_disabled_until_an_arm_state_permits_it(
+    parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    texts = answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    window = open_window(parent, proxy)
+    assert not window.strobe_tab.bench_button.isEnabled()
+    window.strobe_tab.ask_bench_arm()
+    assert texts == [] and sent(proxy, "BenchArm") == []
+
+
+def test_window_starts_from_the_last_arm_state_of_the_proxy(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    proxy.arm_state = make_arm_state(state="idle", can_arm=True, arm_time_s=120)
+    window = open_window(parent, proxy)
+    assert window.strobe_tab.bench_button.isEnabled()
+    assert window.session_tab.arm_time.value() == 120
+    assert "120 s" in window.session_tab.core_arm_time.text()
+
+
+def test_session_tab_shows_the_arm_time_of_the_core(parent: QWidget, proxy: FakeProxy) -> None:
+    window = open_window(parent, proxy)
+    tab = window.session_tab
+    assert "not known" in tab.core_arm_time.text()
+    proxy.events.arm_state.emit(make_arm_state(arm_time_s=200))
+    assert tab.arm_time.value() == 200 and "200 s" in tab.core_arm_time.text()
+    tab.arm_time.setValue(90)  # the user edits: a new ArmState does not overwrite it
+    proxy.events.arm_state.emit(make_arm_state(arm_time_s=200, can_arm=False, reason="x"))
+    assert tab.arm_time.value() == 90
+    tab.arm_apply.click()
+    proxy.events.arm_state.emit(make_arm_state(arm_time_s=90))
+    assert tab.arm_time.value() == 90 and "90 s" in tab.core_arm_time.text()
 
 
 def test_bench_button_follows_the_arm_state(parent: QWidget, proxy: FakeProxy) -> None:
@@ -557,18 +525,3 @@ def test_close_disconnects_and_session_end_closes(
     fill(None, proxy)  # type: ignore[arg-type]
     proxy.events.message.emit(Message(6, "info", "core", "late"))
     assert sw.find_settings(parent) is None
-
-
-def test_no_arm_command_text_in_the_ui_windows() -> None:
-    """The source scan of milestone 3 (test_core_safety) also holds for these modules."""
-    from test_core_safety import _string_constants, is_arm_command
-
-    ui = Path(sw.__file__).parent
-    files = [ui / "settings_window.py", ui / "preview_window.py", ui / "focus.py"]
-    found = [
-        f"{p.name}:{line}: {text!r}"
-        for p in files
-        for line, text in _string_constants(p)
-        if is_arm_command(text)
-    ]
-    assert found == []

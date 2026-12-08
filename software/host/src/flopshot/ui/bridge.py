@@ -9,8 +9,8 @@
   ``AppEnded``).
 
 The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
-``command``, ``latest_frame``, ``camera_settings`` and the signals of ``events``. Keep these
-names stable.
+``command``, ``latest_frame``, ``camera_settings``, ``now_ns``, the read-only ``params``,
+``session`` and ``arm_state``, and the signals of ``events``. Keep these names stable.
 """
 
 from __future__ import annotations
@@ -151,6 +151,7 @@ class AppProxy(QObject):
         self._factory = factory
         self._app: CaptureAppLike | None = None
         self._state = "none"
+        self._arm_state: Any = None
         self._worker: threading.Thread | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(drain_interval_ms)
@@ -174,11 +175,19 @@ class AppProxy(QObject):
 
     @property
     def params(self) -> Any:
+        """``CaptureApp.params`` (read only), or None without a session."""
         return None if self._app is None else self._app.params
 
     @property
     def session(self) -> Any:
+        """``CaptureApp.session`` (read only), or None without a session."""
         return None if self._app is None else self._app.session
+
+    @property
+    def arm_state(self) -> Any:
+        """The last ``ArmState`` of the session, or None. A window that opens later (the
+        settings window) starts from it: the core sends an ``ArmState`` only on a change."""
+        return self._arm_state
 
     def now_ns(self) -> int:
         """The app clock (design 5.1): the clock of the times in ArmState."""
@@ -300,9 +309,13 @@ class AppProxy(QObject):
             else:
                 self._state = "none"
                 self._app = None
+                self._arm_state = None
         elif isinstance(item, AppEnded):
             self._state = "none"
             self._app = None
+            self._arm_state = None
+        elif type(item).__name__ == "ArmState":
+            self._arm_state = item
 
     def dispatch(self, item: object) -> None:
         name = SIGNAL_FOR_TYPE.get(type(item).__name__)

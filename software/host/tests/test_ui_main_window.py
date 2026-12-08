@@ -3,8 +3,6 @@ labels, fault window, session start and end, other windows (issues #32, #33, #34
 
 from __future__ import annotations
 
-import sys
-import types
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -41,8 +39,8 @@ def rig(tmp_path: Path) -> Iterator[UiRig]:
         yield r
 
 
-def arm(now: int, state: str = "armed", **kw: object) -> fake.ArmState:
-    return fake.ArmState(now, state in ("armed", "bench"), kw.pop("text", state), state, **kw)  # type: ignore[arg-type]
+def arm(now: int, state: str = "armed", **kw: object) -> out.ArmState:
+    return out.ArmState(now, state in ("armed", "bench"), kw.pop("text", state), state, **kw)  # type: ignore[arg-type]
 
 
 # ---------------------------------------------------------------- status row (#32)
@@ -118,7 +116,7 @@ def test_link_lost_while_armed_says_the_strobe_stays_armed(rig: UiRig) -> None:
 
 def test_session_row_counts(rig: UiRig) -> None:
     rig.start("driver-tests")
-    rig.emit(fake.SessionCountsEvent(1, 37, 94.4, 2, 40, 1))
+    rig.emit(out.SessionCountsEvent(1, 37, 94.4, 2, 40, 1))
     row = rig.window.session_row
     texts = [
         row.name_label.text(),
@@ -353,14 +351,14 @@ def test_write_error_is_shown_in_red(rig: UiRig) -> None:
 def test_fault_window_power_off_first_and_acknowledge(rig: UiRig) -> None:
     app = rig.start()
     text = "FAULT: The bank voltage is 16.02 V. Disconnect the power supply and examine it."
-    rig.emit(fake.FaultRaised(1, text, True))
+    rig.emit(out.FaultRaised(1, text, True))
     window = rig.window.fault_window
     assert window is not None and window.isVisible()
     assert window.power_label.isVisible()
     layout = window.layout()
     assert layout.indexOf(window.power_label) < layout.indexOf(window.text_label)
     assert window.text_label.text() == text
-    rig.emit(fake.FaultRaised(2, text, True))  # the same fault again: one text
+    rig.emit(out.FaultRaised(2, text, True))  # the same fault again: one text
     assert window.texts == [text]
     QTest.keyClick(window, Qt.Key.Key_Escape)  # Esc stops, it does not acknowledge
     process_events()
@@ -374,17 +372,17 @@ def test_fault_window_power_off_first_and_acknowledge(rig: UiRig) -> None:
 
 def test_fault_window_without_power_off_and_closed_by_the_core(rig: UiRig) -> None:
     app = rig.start()
-    rig.emit(fake.FaultRaised(1, "FAULT: the flash current is too low.", False))
+    rig.emit(out.FaultRaised(1, "FAULT: the flash current is too low.", False))
     window = rig.window.fault_window
     assert window is not None and not window.power_label.isVisible()
-    rig.emit(fake.FaultCleared(2))
+    rig.emit(out.FaultCleared(2))
     assert not window.isVisible()
     assert app.command_names() == []
 
 
 def test_fault_window_close_button_of_the_title_bar_acknowledges(rig: UiRig) -> None:
     app = rig.start()
-    rig.emit(fake.FaultRaised(1, "FAULT", False))
+    rig.emit(out.FaultRaised(1, "FAULT", False))
     window = rig.window.fault_window
     assert window is not None
     window.close()
@@ -454,36 +452,18 @@ def test_start_with_sets_the_lists_and_saves_the_preferences(rig: UiRig) -> None
 # ---------------------------------------------------------------- other windows
 
 
-def test_settings_and_preview_not_available(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "flopshot.ui.settings_window", None)
-    monkeypatch.setitem(sys.modules, "flopshot.ui.preview_window", None)
-    rig.window.settings_action.trigger()
-    assert "settings window is not available" in rig.window.messages.line.text()
-    rig.window.preview_action.trigger()
-    assert "setup preview is not available" in rig.window.messages.line.text()
-
-
 def test_settings_and_preview_open_with_the_proxy(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import flopshot.ui as ui_package
+    from flopshot.ui import preview_window, settings_window
 
     calls: list[tuple[str, object, object]] = []
-    for module_name, function in (
-        ("settings_window", "open_settings"),
-        ("preview_window", "open_preview"),
-    ):
-        stub = types.ModuleType(f"flopshot.ui.{module_name}")
-        setattr(
-            stub,
-            function,
-            lambda parent, proxy, f=function: calls.append((f, parent, proxy)),
-        )
-        monkeypatch.setitem(sys.modules, f"flopshot.ui.{module_name}", stub)
-        monkeypatch.setattr(ui_package, module_name, stub, raising=False)
+    monkeypatch.setattr(
+        settings_window, "open_settings", lambda p, x: calls.append(("settings", p, x))
+    )
+    monkeypatch.setattr(
+        preview_window, "open_preview", lambda p, x: calls.append(("preview", p, x))
+    )
     rig.window.settings_action.trigger()
     rig.window.preview_action.trigger()
-    assert calls == [
-        ("open_settings", rig.window, rig.proxy),
-        ("open_preview", rig.window, rig.proxy),
-    ]
+    assert calls == [("settings", rig.window, rig.proxy), ("preview", rig.window, rig.proxy)]

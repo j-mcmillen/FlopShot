@@ -1,7 +1,7 @@
 """Helpers of the Qt tests (test_ui_*): the QApplication, the fake app and the main window.
 
-The tests use ``flopshot.ui.fake``: the stand-ins of the milestone 4 contract names are
-installed in the core modules if the core does not have them yet.
+The tests use ``flopshot.ui.fake`` (a fake ``CaptureApp``) with the real commands and outputs
+of the core.
 """
 
 from __future__ import annotations
@@ -20,8 +20,6 @@ from flopshot.ui import fake  # noqa: E402
 from flopshot.ui.bridge import AppProxy  # noqa: E402
 from flopshot.ui.main_window import MainWindow  # noqa: E402
 from flopshot.ui.preferences import Preferences  # noqa: E402
-
-STAND_INS = fake.install_stand_ins()
 
 
 def qapp() -> QApplication:

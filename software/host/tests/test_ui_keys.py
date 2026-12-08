@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QVBoxLayout
 from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
-from flopshot.ui import fake
+from flopshot.ui import fake, preview_window, settings_window
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.main_window import BUTTONS
 
@@ -263,11 +263,67 @@ def fake_current(club: str, ball: str, player: str) -> object:
     return CurrentValues(1, club, ball, player)
 
 
-def test_stand_ins_are_only_for_missing_names() -> None:
+def test_the_core_has_all_contract_names() -> None:
+    """The UI uses the real commands and outputs of the contract (no stand-ins)."""
     from flopshot.core import commands, outputs
 
-    for cls in fake.COMMAND_STAND_INS:
-        assert hasattr(commands, cls.__name__)
-    for cls in fake.OUTPUT_STAND_INS:
-        assert hasattr(outputs, cls.__name__)
-    assert commands.StopController is not fake.Stop  # an existing name stays
+    for name in (
+        "Ready",
+        "UserActivity",
+        "Stop",
+        "SetArmTime",
+        "BenchArm",
+        "AcknowledgeFault",
+        "SetPreview",
+        "ReadSettings",
+        "ChangeSetting",
+        "SetCameraControls",
+        "Reconnect",
+    ):
+        assert hasattr(commands, name), name
+    for name in ("FaultRaised", "FaultCleared", "ControllerSettings", "SessionCountsEvent"):
+        assert hasattr(outputs, name), name
+    fields = outputs.ArmState.__dataclass_fields__
+    for name in ("state", "arm_end_ns", "auto_end_ns", "can_arm", "reason", "arm_time_s"):
+        assert name in fields, name
+    assert not hasattr(fake, "install_stand_ins")
+
+
+def test_esc_in_the_settings_window_sends_one_stop_and_keeps_it_open(rig: UiRig) -> None:
+    app = rig.start()
+    rig.window.settings_action.trigger()
+    process_events()
+    window = settings_window.find_settings(rig.window)
+    assert window is not None and window.isVisible()
+    app.commands.clear()
+    QTest.keyClick(window, K.Key_Escape)
+    process_events()
+    assert app.commands == [cmd.Stop()]  # the main window sends no second Stop
+    assert window.isVisible()
+    window.close()
+
+
+def test_esc_in_the_preview_stops_and_closes_it(rig: UiRig) -> None:
+    app = rig.start()
+    rig.window.preview_action.trigger()
+    process_events()
+    window = preview_window.find_preview(rig.window)
+    assert window is not None and window.isVisible()
+    assert app.commands == [cmd.SetPreview(open=True)]
+    QTest.keyClick(window, K.Key_Escape)
+    process_events()
+    assert app.commands == [cmd.SetPreview(open=True), cmd.Stop(), cmd.SetPreview(open=False)]
+    assert preview_window.find_preview(rig.window) is None  # closed (and deleted)
+
+
+def test_the_stop_path_never_raises(rig: UiRig, monkeypatch: pytest.MonkeyPatch) -> None:
+    rig.start()
+
+    def broken(command: object) -> bool:
+        raise ValueError("broken core")
+
+    monkeypatch.setattr(rig.proxy, "command", broken)
+    QTest.keyClick(rig.window.centralWidget(), K.Key_Escape)
+    rig.window.buttons[Action.STOP].click()
+    process_events()
+    assert "Stop was not sent: broken core" in rig.window.messages.line.text()

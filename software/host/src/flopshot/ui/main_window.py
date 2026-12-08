@@ -6,7 +6,9 @@ work. All core events arrive through ``AppProxy.events`` in the UI thread.
 Keys (design 11): they operate when the main window has the focus and no text field is
 active. Exception (safety): Esc always sends ``Stop()`` in the main window, also from a text
 field. Esc in a dialog of the main window also sends ``Stop()``; the dialog then gets the key
-as usual. The Stop button always operates.
+as usual (the setup preview closes, the fault window stays open). A window that sends
+``Stop()`` for Esc itself (the settings window, ``SENDS_STOP_ON_ESC``) gets no second one. The
+Stop button always operates. The Stop path never raises: a failure is shown as a message.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
-from flopshot.ui import style
+from flopshot.ui import preview_window, settings_window, style
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.history import HistoryStrip, RecordSummary
@@ -245,7 +247,11 @@ class MainWindow(QMainWindow):
                     focus.clearFocus()
                     self.centralWidget().setFocus()
                 return True
-            if obj is window and self._is_my_window(window):
+            if (
+                obj is window
+                and self._is_my_window(window)
+                and not getattr(window, "SENDS_STOP_ON_ESC", False)
+            ):
                 self.send_stop()  # the dialog gets the key too (for example to close)
             return False
         if window is not self:
@@ -270,8 +276,15 @@ class MainWindow(QMainWindow):
         self.centralWidget().setFocus()
 
     def send_stop(self) -> None:
-        """Stop: only ``Stop()``, never an activity before it (keys.py)."""
-        if not self.proxy.command(cmd.Stop()):
+        """Stop: only ``Stop()``, never an activity before it (keys.py). Never raises: Esc
+        and the Stop button must always operate, also after an error elsewhere."""
+        try:
+            sent = self.proxy.command(cmd.Stop())
+        except Exception as exc:
+            log.exception("Stop")
+            self.messages.add("error", "app", f"Stop was not sent: {exc}")
+            return
+        if not sent:
             self.messages.add("info", "", "No session: nothing to stop.")
 
     def do_action(self, key_action: KeyAction) -> None:
@@ -417,19 +430,9 @@ class MainWindow(QMainWindow):
     # ================================================================== other windows
 
     def open_settings(self) -> None:
-        try:
-            from flopshot.ui import settings_window
-        except ImportError:
-            self.messages.add("warning", "", "The settings window is not available.")
-            return
         settings_window.open_settings(self, self.proxy)
 
     def open_preview(self) -> None:
-        try:
-            from flopshot.ui import preview_window
-        except ImportError:
-            self.messages.add("warning", "", "The setup preview is not available.")
-            return
         preview_window.open_preview(self, self.proxy)
 
     # ================================================================== core events

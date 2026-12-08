@@ -7,14 +7,17 @@ A non-modal dialog with four tabs:
   ``ControllerSettings`` from the core sets the editors to the controller values again.
 - Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
   sends ``SetCameraControls`` with the changed controls. The image format is read-only.
-- Session: the arm time (10 s to 600 s) and the data root (read-only).
+- Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``)
+  and the data root (read-only).
 - Strobe: the bench arm for the first-power procedure (design 9), with the warning. Only the
   "Yes" answer of the confirmation dialog sends ``BenchArm(seconds, confirmed=True)``. No key
   starts the bench arm.
 
 The window only sends commands to the core through the app proxy. It never sends link
-commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window); the Close
-button closes the window.
+commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window) and does not
+close it; the Close button closes the window. The window starts from the last ``ArmState`` of
+the proxy (``arm_state``): the bench arm button stays disabled until an ``ArmState`` says
+that the core can arm and the strobe is in IDLE.
 """
 
 from __future__ import annotations
@@ -117,13 +120,14 @@ class SettingsEvents(Protocol):
 class SettingsProxy(Protocol):
     """The part of the app proxy (ui/bridge.py) that this window uses.
 
-    The window also reads ``params`` and ``session`` (CaptureApp, read only) if the proxy has
-    them, for the data root display.
+    The window also reads these attributes if the proxy has them: ``params`` and ``session``
+    (CaptureApp, read only) for the data root display, ``arm_state`` (the last ``ArmState``)
+    and ``now_ns`` (the app clock of ``ArmState.arm_end_ns``).
     """
 
     events: SettingsEvents
 
-    def command(self, command: object) -> None: ...
+    def command(self, command: object) -> object: ...
 
     def camera_settings(self, camera: str) -> dict[str, Any]: ...
 
@@ -594,6 +598,9 @@ class SessionTab(QWidget):
         self.arm_time.setRange(ARM_TIME_MIN_S, ARM_TIME_MAX_S)
         self.arm_time.setSuffix(" s")
         self.arm_time.setValue(_last_arm_time_s)
+        self._core_arm_time_s: int | None = None
+        self.core_arm_time = QLabel("Arm time of the session: not known.", self)
+        self.core_arm_time.setObjectName("core_arm_time")
         self.arm_apply = QPushButton("Apply", self)
         self.arm_apply.clicked.connect(self.apply_arm_time)
         row = QHBoxLayout()
@@ -608,6 +615,7 @@ class SessionTab(QWidget):
         self.status.setWordWrap(True)
         form = QFormLayout()
         form.addRow("Arm time", row)
+        form.addRow("", self.core_arm_time)
         form.addRow(
             "",
             QLabel(
@@ -639,6 +647,19 @@ class SessionTab(QWidget):
         _last_arm_time_s = seconds
         self.window_.send(cmd.SetArmTime(seconds=seconds))
         self.status.setText(f"Arm time sent: {seconds} s.")
+
+    def on_arm_state(self, state: ArmState) -> None:
+        """Show the arm time of the core. The editor follows it unless the user changed it."""
+        seconds = getattr(state, "arm_time_s", None)
+        if not isinstance(seconds, int) or isinstance(seconds, bool):
+            return
+        edited = self._core_arm_time_s is not None and self.arm_time.value() != (
+            self._core_arm_time_s
+        )
+        self._core_arm_time_s = seconds
+        self.core_arm_time.setText(f"Arm time of the session: {seconds} s.")
+        if not edited:
+            self.arm_time.setValue(seconds)
 
 
 def data_root_texts(proxy: object) -> tuple[str, str]:
@@ -689,6 +710,7 @@ class StrobeTab(QWidget):
         # A click only: no shortcut, and no keyboard focus (Space cannot push it).
         self.bench_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.bench_button.clicked.connect(self.ask_bench_arm)
+        self.bench_button.setEnabled(False)  # until an ArmState says IDLE and can arm
         self.stop_button = QPushButton("Stop (Esc)", self)
         self.stop_button.setObjectName("stop_button")
         self.stop_button.setStyleSheet("font-weight: bold;")
@@ -734,6 +756,8 @@ class StrobeTab(QWidget):
         self._show_limits()
 
     def ask_bench_arm(self) -> None:
+        if not self.bench_button.isEnabled():
+            return
         seconds = int(self.seconds.value())
         lo, hi = self.seconds.minimum(), self.seconds.maximum()
         if not lo <= seconds <= hi:  # the spin box prevents this
@@ -786,14 +810,19 @@ class StrobeTab(QWidget):
 class SettingsWindow(QDialog):
     """The settings window. Use open_settings() to open it."""
 
+    #: This window sends ``Stop()`` for Esc itself: the main window sends no second one.
+    SENDS_STOP_ON_ESC = True
+
     def __init__(
         self,
         parent: QWidget | None,
         proxy: SettingsProxy,
         *,
-        clock: Callable[[], int] = time.perf_counter_ns,
+        clock: Callable[[], int] | None = None,
     ) -> None:
         super().__init__(parent)
+        if clock is None:
+            clock = getattr(proxy, "now_ns", None) or time.perf_counter_ns
         self.proxy = proxy
         self._closed = False
         self.setWindowTitle("FlopShot: settings")
@@ -837,6 +866,9 @@ class SettingsWindow(QDialog):
 
         for box in self.cameras_tab.boxes.values():
             box.refresh()
+        last = getattr(proxy, "arm_state", None)
+        if last is not None:
+            self.on_arm_state(last)
         self.controller_tab.read()
 
     # ----- commands -------------------------------------------------------------------------
@@ -845,7 +877,15 @@ class SettingsWindow(QDialog):
         self.proxy.command(command)
 
     def stop(self) -> None:
-        self.send(cmd.Stop())
+        """Esc and the Stop button: only ``Stop()``. Never raises."""
+        try:
+            sent = self.proxy.command(cmd.Stop())
+        except Exception as exc:
+            self.show_message("error", f"Stop was not sent: {exc}")
+            return
+        if sent is False:  # AppProxy: no session
+            self.show_message("info", "No session: nothing to stop.")
+            return
         self.show_message("info", "Stop sent.")
 
     # ----- events ---------------------------------------------------------------------------
@@ -861,6 +901,7 @@ class SettingsWindow(QDialog):
 
     def on_arm_state(self, state: ArmState) -> None:
         self.strobe_tab.on_arm_state(state)
+        self.session_tab.on_arm_state(state)
 
     def on_camera_status(self, status: CameraStatus) -> None:
         box = self.cameras_tab.boxes.get(status.camera)
