@@ -1,0 +1,862 @@
+"""The core of the capture app: one thread, one input queue (design sections 5, 6, 7, 8, 12).
+
+Inputs (all through ``put``): the items of the link client, the items of the camera
+services, the user commands (commands.py), the results of the storage writer
+(``WriteResult``) and of the job runners (``JobDone``). A timer tick runs in the same thread.
+All state lives in the core thread; there are no locks on it. ``handle`` and ``tick`` are
+public so that the tests can drive the core without its thread.
+
+Outputs: core events (outputs.py) to the listeners and to ``events``; each completed record
+to the record consumers (design section 16): first the storage writer, then the others.
+
+The core writes no files (design section 6). events.jsonl lines, labels.json changes and
+session.json changes go to the storage writer as tasks (``submit_task``), in order with the
+records. The free disk space is read in a job thread. Only ``Session.allocate_record`` runs
+here: the record number and its ``.partial`` folder exist from the first line (format 4.1).
+
+The core never arms the strobe (milestone 3). It talks to the controller only through
+``SafeLink`` (safety.py), in the link job thread, so it never waits for an ack.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from flopshot.cameras.interface import CameraId, CameraMode, Frame
+from flopshot.cameras.service import CameraEvent, FrameExpired
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.assembly import ShotAssembly
+from flopshot.core.clock import AppClock
+from flopshot.core.config import CoreConfig
+from flopshot.core.frames import FrameSource, FrameStore, keep_times_ns
+from flopshot.core.jobs import JobDone, JobRunner, Jobs
+from flopshot.core.labelling import Change, LabelBook
+from flopshot.core.safety import Requester, SafeLink
+from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
+from flopshot.link.client import (
+    ClockMeasured,
+    ControllerRestart,
+    LineReceived,
+    LinkConnected,
+    LinkDisconnected,
+    LinkError,
+    LinkProblem,
+    LinkReady,
+    LinkRefused,
+    Reply,
+)
+from flopshot.link.clock import ClockRelation
+from flopshot.link.protocol import (
+    Fault,
+    Hello,
+    Radar,
+    Shot,
+    ShotDet,
+    ShotEnd,
+    State,
+)
+from flopshot.storage import labels as lab
+from flopshot.storage import names
+from flopshot.storage.disk import DiskLevel, DiskStatus, UsageFunction, check_free_space
+from flopshot.storage.model import (
+    BALL_TYPES,
+    AppInfo,
+    CameraDevice,
+    MissedRecord,
+    SessionInfo,
+    ShotRecord,
+)
+from flopshot.storage.session import Session
+from flopshot.storage.writer import WriteResult
+
+log = logging.getLogger(__name__)
+
+Record = ShotRecord | MissedRecord
+RecordConsumer = Callable[[Record], None]
+Listener = Callable[[out.CoreEvent], None]
+
+RESTART_TEXT = (
+    "The controller restarted. The strobe is not armed. It uses its default settings until "
+    "the app sends the session settings again. Push Ready again."
+)
+DISCONNECT_TEXT = (
+    "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
+    "was armed, it stays armed until the end of its arm time."
+)
+
+
+class RecordSink(Protocol):
+    """The storage writer as the core uses it (``StorageWriter`` has these methods)."""
+
+    def submit(self, item: Any) -> None: ...
+
+    def submit_task(self, fn: Callable[[], object], *, name: str) -> None: ...
+
+    def close(self, timeout: float | None = None) -> bool: ...
+
+
+@dataclass(slots=True)
+class Current:
+    """The current club, ball type and player of the session (design 8.3)."""
+
+    club: str | None = None
+    ball: str | None = None
+    player: str | None = None
+
+
+class Core:
+    def __init__(
+        self,
+        *,
+        session: Session,
+        clock: AppClock,
+        link: Requester | None,
+        frames: FrameSource,
+        writer: RecordSink,
+        config: CoreConfig | None = None,
+        camera_modes: dict[CameraId, CameraMode] | None = None,
+        current: Current | None = None,
+        consumers: Sequence[RecordConsumer] = (),
+        listeners: Sequence[Listener] = (),
+        link_jobs: Jobs | None = None,
+        disk_jobs: Jobs | None = None,
+        disk_usage: UsageFunction | None = None,
+        data_root: Path | None = None,
+        app: AppInfo | None = None,
+        keep_events: bool = True,
+    ) -> None:
+        self.session = session
+        self.clock = clock
+        self.config = config or CoreConfig()
+        self.frames = frames
+        self.store = FrameStore()
+        self.session_id = session.session_id
+        self.app = app or session.info.app
+        self.inbox: queue.Queue[object] = queue.Queue()
+        self.events: queue.Queue[out.CoreEvent] | None = queue.Queue() if keep_events else None
+        self._link = SafeLink(link) if link is not None else None
+        self._writer = writer
+        self._consumers = list(consumers)
+        self._listeners = list(listeners)
+        self._link_jobs: Jobs = link_jobs or JobRunner(self.put, "core-link-jobs")
+        self._disk_jobs: Jobs = disk_jobs or JobRunner(self.put, "core-disk-jobs")
+        self._disk_usage = disk_usage
+        self._data_root = Path(data_root) if data_root is not None else session.folder
+        self._keep_ns = keep_times_ns(
+            self.config.stream_frame_keep_s, self.config.trigger_frame_keep_s
+        )
+
+        self.camera_modes: dict[CameraId, CameraMode] = dict(
+            camera_modes or {"a": "trigger", "b": "trigger"}
+        )
+        self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
+        self._camera_devices: dict[str, CameraDevice | None] = {}
+        self._camera_settings: dict[str, dict[str, Any] | None] = {}
+        self.current = current or Current()
+
+        # Controller state
+        self.hello: Hello | None = None
+        self.boot = 0  # start-up number in the session (0: no hello yet)
+        self.boot_id: int | None = None
+        self.link_ready = False
+        self.armed = False
+        self.session_settings: dict[str, Any] | None = None
+        self.controller_settings: dict[str, Any] | None = None
+        self._relations: dict[int | None, ClockRelation] = {}
+        self._stale_warned = False
+
+        # Disk
+        self.disk_level: DiskLevel | None = None
+        self.no_arm = False  # design 9 and 12: less than 2 GB free
+
+        self.assembly = ShotAssembly(self)
+        self.labels = LabelBook()
+
+        self._thread: threading.Thread | None = None
+        self._next_tick_ns = 0
+        self.ended = False
+        self._ending = False
+
+    # ================================================================== thread
+
+    def put(self, item: object) -> None:
+        """Give an input to the core (any thread)."""
+        self.inbox.put(item)
+
+    def start(self) -> None:
+        self.check_disk()
+        self._thread = threading.Thread(target=self.run, name="core", daemon=True)
+        self._thread.start()
+
+    def join(self, timeout: float | None = None) -> bool:
+        if self._thread is not None:
+            self._thread.join(timeout)
+            return not self._thread.is_alive()
+        return True
+
+    def run(self) -> None:
+        tick_ns = round(self.config.tick_s * 1e9)
+        self._next_tick_ns = self.clock.now_ns() + tick_ns
+        while not self.ended:
+            wait = max(0.0, (self._next_tick_ns - self.clock.now_ns()) / 1e9)
+            try:
+                item = self.inbox.get(timeout=wait)
+            except queue.Empty:
+                item = None
+            if item is not None:
+                self.handle(item)
+            if self.clock.now_ns() >= self._next_tick_ns:
+                self._next_tick_ns = self.clock.now_ns() + tick_ns
+                self.tick()
+
+    # ================================================================== dispatch
+
+    def handle(self, item: object) -> None:
+        """One input. Errors are reported (event and events.jsonl); the core continues."""
+        try:
+            self._dispatch(item)
+        except Exception as exc:
+            log.exception("core: error with %s", type(item).__name__)
+            self.error("core", f"error with {type(item).__name__}: {type(exc).__name__}: {exc}")
+
+    def _dispatch(self, item: object) -> None:
+        if self.ended:
+            return
+        if isinstance(item, LineReceived):
+            self._on_line(item)
+        elif isinstance(item, Frame):
+            self.store.add(item, self.camera_modes[item.camera])
+            self.assembly.try_complete()
+        elif isinstance(item, FrameExpired):
+            self._on_expired(item.frame)
+        elif isinstance(item, CameraEvent):
+            self._on_camera_event(item)
+        elif isinstance(item, WriteResult):
+            self._on_written(item)
+        elif isinstance(item, JobDone):
+            self._on_job(item)
+        elif isinstance(item, LinkReady):
+            self._on_ready(item)
+        elif isinstance(item, ClockMeasured):
+            self._set_relation(item.relation)
+        elif isinstance(item, ControllerRestart):
+            self._on_restart(item)
+        elif isinstance(item, LinkConnected):
+            self.emit(out.LinkStatus(item.t_ns, True, False, f"Port {item.port} is open."))
+        elif isinstance(item, LinkDisconnected):
+            self._on_disconnect(item)
+        elif isinstance(item, LinkRefused):
+            self.link_ready = False
+            self.error("link", item.message)
+        elif isinstance(item, LinkProblem):
+            self.warn("link", item.text)
+        elif isinstance(item, cmd.EndSession):
+            self.end_session()
+        elif isinstance(item, cmd.Command):
+            self._on_command(item)
+        else:
+            log.warning("core: unknown input %r", type(item).__name__)
+
+    def tick(self) -> None:
+        """The timer: the time limits of design 7 and 7.2, the frame store, the clock age."""
+        if self.ended:
+            return
+        try:
+            now = self.clock.now_ns()
+            self.assembly.on_tick(now)
+            self.store.prune(now, self._keep_ns)
+            self._check_stale(now)
+        except Exception as exc:
+            log.exception("core: error in the timer tick")
+            self.error("core", f"error in the timer tick: {type(exc).__name__}: {exc}")
+
+    # ================================================================== outputs
+
+    def add_listener(self, listener: Listener) -> None:
+        self._listeners.append(listener)
+
+    def emit(self, event: out.CoreEvent) -> None:
+        if self.events is not None:
+            self.events.put(event)
+        for listener in self._listeners:
+            try:
+                listener(event)
+            except Exception:
+                log.exception("core: a listener failed")
+
+    def _write_task(self, name: str, fn: Callable[[], object]) -> None:
+        """A file write in the storage writer thread, in order with the records."""
+        try:
+            self._writer.submit_task(fn, name=name)
+        except Exception as exc:  # the writer is closed: only a message
+            log.error("core: %s not written: %s", name, exc)
+            self.emit(out.Message(self.clock.now_ns(), "error", "storage", f"{name}: {exc}"))
+
+    def _jsonl(self, method: str, *args: Any) -> None:
+        """An events.jsonl line with the time of now, written by the storage writer."""
+        write = getattr(self.session.events, method)
+        utc = self.utc_text()
+        self._write_task(f"events.jsonl {method}", lambda: write(*args, utc=utc))
+
+    def message(self, level: out.Level, source: str, text: str) -> None:
+        self.emit(out.Message(self.clock.now_ns(), level, source, text))
+
+    def info(self, source: str, text: str) -> None:
+        self.message("info", source, text)
+
+    def warn(self, source: str, text: str) -> None:
+        log.warning("%s: %s", source, text)
+        self.message("warning", source, text)
+
+    def error(self, source: str, text: str) -> None:
+        """An error for the user and for events.jsonl (design section 12)."""
+        log.error("%s: %s", source, text)
+        self._jsonl("error", source, text)
+        self.message("error", source, text)
+
+    # ================================================================== host functions
+
+    def now_ns(self) -> int:
+        return self.clock.now_ns()
+
+    def clock_for_records(self) -> AppClock:
+        return self.clock
+
+    def utc_text(self, app_ns: int | None = None) -> str:
+        return self.clock.utc_text(self.clock.now_ns() if app_ns is None else app_ns)
+
+    def relation(self, boot_id: int | None) -> ClockRelation | None:
+        return self._relations.get(boot_id)
+
+    def camera_mode(self, camera: CameraId) -> CameraMode:
+        return self.camera_modes[camera]
+
+    def radar_pre_ms(self) -> int:
+        for settings in (self.controller_settings, self.session_settings):
+            value = (settings or {}).get("radar_pre_ms")
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+        return self.config.default_radar_pre_ms
+
+    def new_context(self, kind: str) -> ShotContext | None:
+        """A new record number (its ``.partial`` folder exists at once, format 4.1) and the
+        labels with the current values of the session."""
+        try:
+            number = self.session.allocate_record(kind)
+        except (OSError, RuntimeError) as exc:
+            self.error("storage", f"no record number for a new {kind} record: {exc}")
+            return None
+        c = self.current
+        labels = lab.new_labels(c.club, c.ball, c.player, self.utc_text())
+        hello = self.hello
+        return ShotContext(
+            number,
+            labels,
+            max(self.boot, 1),
+            self.boot_id,
+            None if hello is None else hello.fw,
+            None if hello is None else hello.proto,
+        )
+
+    def shot_started(self, number: int, shot_id: int | None) -> None:
+        self.emit(out.ShotStarted(self.clock.now_ns(), number, shot_id))
+
+    def shot_finished(self, record: ShotRecord, problems: list[str], reason: str) -> None:
+        if problems:
+            self.error("core", f"record {record.number}: " + "; ".join(problems) + ".")
+        relation = self.relation(record.controller.boot_id)
+        if relation is not None:
+            self._warn_if_stale(relation)
+        checks = record.checks or {}
+        failed = tuple(
+            r.get("name", "")
+            for r in checks.get("results", [])
+            if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
+        )
+        self.emit(
+            out.RecordCompleted(
+                self.clock.now_ns(),
+                record.number,
+                record.kind,
+                record.verdict,
+                failed,
+                checks,
+                None,
+                record,
+            )
+        )
+        self._deliver(record)
+
+    def _deliver(self, record: Record) -> None:
+        """Give a completed record to the record consumers: the writer first (design 16)."""
+        self.labels.add(record.number, record.kind, record.labels)
+        try:
+            self._writer.submit(record)
+        except Exception as exc:
+            self.labels.written(record.number, False, None)
+            self.error("storage", f"record {record.number} not given to the writer: {exc}")
+        for consumer in self._consumers:
+            try:
+                consumer(record)
+            except Exception as exc:
+                log.exception("core: a record consumer failed")
+                self.warn("core", f"a record consumer failed with record {record.number}: {exc}")
+
+    # ================================================================== link
+
+    def _link_job(self, tag: str, command: str, **data: Any) -> None:
+        link = self._link
+        if link is None:
+            self.put(JobDone(tag, None, LinkError("no link"), {"command": command, **data}))
+            return
+
+        def run() -> Reply:
+            return link.request(command)
+
+        self._link_jobs.submit(tag, run, command=command, **data)
+
+    def _on_line(self, item: LineReceived) -> None:
+        rec = item.item
+        if isinstance(rec, Shot | Radar | ShotDet | ShotEnd):
+            self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
+        elif isinstance(rec, State):
+            self._jsonl("state", dict(rec.raw))
+            armed = rec.state == "ready"
+            if rec.state in ("ready", "idle"):
+                self._set_armed(armed, f"controller state: {rec.state}")
+            if rec.state == "idle" and rec.fault is True:
+                self._on_fault(rec.reason or "fault (no text)")
+        elif isinstance(rec, Fault):
+            self._jsonl("fault", dict(rec.raw))
+            self._on_fault(rec.text)
+
+    def _set_armed(self, armed: bool, text: str) -> None:
+        if armed != self.armed:
+            self.armed = armed
+        self.emit(out.ArmState(self.clock.now_ns(), armed, text))
+
+    def _on_fault(self, text: str) -> None:
+        """Design 9: show the text of the firmware; the app goes to "stopped"."""
+        self._set_armed(False, "fault")
+        self.error("controller", text)
+        self._link_job("stop", "stop")
+
+    def _set_relation(self, relation: ClockRelation | None) -> None:
+        if relation is None:
+            return
+        self._relations[relation.boot] = relation
+        if relation.boot == self.boot_id:
+            self._stale_warned = False
+        self.assembly.try_complete()
+
+    def _on_ready(self, item: LinkReady) -> None:
+        hello = item.hello
+        first = self.hello is None
+        self.hello = hello
+        if self.boot == 0:
+            self.boot = 1
+        self.boot_id = hello.boot
+        self.link_ready = True
+        self._set_relation(item.relation)
+        self._jsonl("controller", "connect", self.boot, dict(hello.raw))
+        self.emit(
+            out.LinkStatus(
+                item.t_ns, True, True, f"Controller ready: firmware {hello.fw}.", dict(hello.raw)
+            )
+        )
+        if first:
+            raw = dict(hello.raw)
+            session = self.session
+            self._write_task("session.json controller", lambda: session.set_controller(raw))
+        if self.session_settings is None:
+            self._link_job("get_initial", "get")
+
+    def _on_disconnect(self, item: LinkDisconnected) -> None:
+        self.link_ready = False
+        self._jsonl("controller", "disconnect", max(self.boot, 1), None)
+        self.emit(out.LinkStatus(item.t_ns, False, False, f"{DISCONNECT_TEXT} ({item.reason})"))
+        self.warn("link", DISCONNECT_TEXT)
+
+    def _on_restart(self, item: ControllerRestart) -> None:
+        """Design 7.2, steps 1 to 6."""
+        old_boot_id = self.boot_id
+        # 1. Not armed: the controller is disarmed after a restart.
+        self._set_armed(False, "the controller restarted")
+        # 2. Complete the open shots as incomplete (with the old start-up).
+        self.assembly.close_all("restart")
+        # 3. The relation of the old start-up stays with its shots; the new start-up has none
+        #    until the link measures it. Frames before that become orphan frames.
+        self._relations = {k: v for k, v in self._relations.items() if k == old_boot_id}
+        # 5. The start-up count and the controller event.
+        self.boot = max(self.boot, 1) + 1
+        self.boot_id = item.new_boot
+        self.hello = item.hello
+        self._jsonl("controller", "restart", self.boot, dict(item.hello.raw))
+        # 4. The settings again, and the session settings back if they differ.
+        if self.session_settings is not None:
+            wanted = dict(self.session_settings)
+            link = self._link
+            if link is not None:
+                self._link_jobs.submit("restore", lambda: restore_settings(link, wanted))
+        else:
+            self._link_job("get_initial", "get")
+        # 6. Tell the user.
+        self.emit(out.ControllerRestarted(item.t_ns, self.boot, item.new_boot, RESTART_TEXT))
+        self.warn("controller", RESTART_TEXT)
+
+    # ================================================================== jobs
+
+    def _on_job(self, done: JobDone) -> None:
+        tag = done.tag
+        if tag == "get_initial":
+            self._on_get(done)
+        elif tag == "restore":
+            self._on_restore(done)
+        elif tag in ("trig", "stop"):
+            if done.error is not None:
+                self.warn("link", f"'{tag}' was not done: {done.error}")
+            elif isinstance(done.result, Reply) and not done.result.ok:
+                self.warn("controller", f"'{tag}' refused: {done.result.text}")
+            else:
+                self.info("controller", f"'{tag}' done")
+        elif tag == "disk":
+            if done.error is not None:
+                self.warn("storage", f"free disk space not known: {done.error}")
+            else:
+                self._on_disk(done.result)
+
+    def _on_get(self, done: JobDone) -> None:
+        reply = done.result
+        if done.error is not None or not isinstance(reply, Reply):
+            self.warn("link", f"the controller settings are not known: {done.error}")
+            return
+        settings = reply.ack.settings
+        if not reply.ok or settings is None:
+            self.warn("controller", f"'get' gave no settings: {reply.text}")
+            return
+        self.controller_settings = dict(settings)
+        if self.session_settings is None:
+            self.session_settings = dict(settings)
+
+    def _on_restore(self, done: JobDone) -> None:
+        if done.error is not None:
+            self.error("controller", f"the session settings were not sent again: {done.error}")
+            return
+        result: RestoreResult = done.result
+        self.controller_settings = result.after
+        for name, old, new, ok, text in result.changes:
+            if ok:
+                self._jsonl("settings", "controller", name, old, new)
+                self.info("controller", f"setting {name}: {old} -> {new} (session value)")
+            else:
+                self.error("controller", f"setting {name} not set again to {new}: {text}")
+
+    # ================================================================== cameras and frames
+
+    def _on_expired(self, frame: Frame) -> None:
+        """A trigger-mode frame that nobody took: an orphan frame (design 7, format 6.4)."""
+        if self.store.expired(frame):
+            self._submit_orphan(frame)
+
+    def _submit_orphan(self, frame: Frame) -> None:
+        from flopshot.storage.model import OrphanFrame
+
+        try:
+            self._writer.submit(
+                OrphanFrame(
+                    frame.camera, self.clock.utc_text(frame.t_ns), frame.encoding, frame.payload
+                )
+            )
+        except Exception as exc:
+            self.warn("storage", f"orphan frame of camera {frame.camera} not written: {exc}")
+
+    def _on_camera_event(self, ev: CameraEvent) -> None:
+        camera = ev.camera
+        mode = ev.detail.get("mode")
+        if mode in ("stream", "trigger"):
+            self.camera_modes[camera] = mode
+        if ev.kind == "connected":
+            self.camera_connected[camera] = True
+            self._camera_known(camera, ev.detail)
+        elif ev.kind in ("disconnected", "stopped"):
+            self.camera_connected[camera] = False
+        self.emit(
+            out.CameraStatus(
+                ev.t_ns, camera, self.camera_connected[camera], self.camera_modes[camera], ev.text
+            )
+        )
+        if ev.kind in ("disconnected", "open_failed", "error"):
+            self.error(f"camera_{camera}", ev.text)
+
+    def _camera_known(self, camera: CameraId, detail: dict[str, Any]) -> None:
+        """session.json ``cameras``: the identity and the settings at the first connect."""
+        if camera in self._camera_devices:
+            return
+        device = detail.get("device")
+        self._camera_devices[camera] = (
+            CameraDevice(device.get("name"), device.get("path"), device.get("serial"))
+            if isinstance(device, dict)
+            else None
+        )
+        settings = detail.get("settings")
+        self._camera_settings[camera] = dict(settings) if isinstance(settings, dict) else None
+        devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
+        session = self.session
+        self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
+
+    # ================================================================== storage results
+
+    def _on_written(self, result: WriteResult) -> None:
+        if result.kind == "task":
+            if not result.ok:  # a message only: an events.jsonl line could fail again
+                self.message("error", "storage", f"not written: {result.error}")
+            return
+        if result.kind == "orphan":
+            return  # the writer wrote the orphan_frame or error event
+        if result.number is not None:
+            lost = self.labels.written(result.number, result.ok)
+            if lost is not None:
+                self.warn("labels", lost)
+        text = (
+            f"record {result.number} written ({result.seconds:.2f} s)"
+            if result.ok
+            else f"record {result.number} NOT written: {result.error}"
+        )
+        self.emit(
+            out.RecordWritten(self.clock.now_ns(), result.number, result.kind, result.ok, text)
+        )
+        if not result.ok:
+            self.message("error", "storage", text)
+        self.check_disk()
+
+    def check_disk(self) -> None:
+        root, usage = self._data_root, self._disk_usage
+        self._disk_jobs.submit("disk", lambda: check_free_space(root, usage))
+
+    def _on_disk(self, status: DiskStatus) -> None:
+        """Design 12: less than 10 GB: warning; less than 2 GB: do not arm (and stop)."""
+        before = self.disk_level
+        self.disk_level = status.level
+        self.no_arm = not status.can_arm
+        if status.level == before:
+            return
+        gb = f"{status.free_gb:.1f} GB"
+        if status.level is DiskLevel.CRITICAL:
+            text = f"Free disk space {gb}: less than 2 GB. The app does not arm the strobe."
+            self.error("disk", text)
+            if self.armed:
+                self._link_job("stop", "stop")
+        elif status.level is DiskLevel.LOW:
+            text = f"Free disk space {gb}: less than 10 GB."
+            self.warn("disk", text)
+        else:
+            text = f"Free disk space {gb}."
+        self.emit(
+            out.DiskStatusEvent(
+                self.clock.now_ns(), status.free_gb, status.level.value, status.can_arm, text
+            )
+        )
+
+    # ================================================================== clock
+
+    def _check_stale(self, now_ns: int) -> None:
+        relation = self._relations.get(self.boot_id)
+        if relation is not None:
+            self._warn_if_stale(relation, now_ns)
+
+    def _warn_if_stale(self, relation: ClockRelation, now_ns: int | None = None) -> None:
+        now = self.clock.now_ns() if now_ns is None else now_ns
+        age = relation.age_s(now)
+        stale = age > self.config.clock_stale_s and relation.boot == self.boot_id
+        if stale and not self._stale_warned:
+            self._stale_warned = True
+            self.warn(
+                "clock",
+                f"The clock relation is {age:.0f} s old. The frame matching continues with it.",
+            )
+
+    # ================================================================== commands
+
+    def _on_command(self, c: cmd.Command) -> None:
+        utc = self.utc_text()
+        if isinstance(c, cmd.ToggleReport):
+            change = self.labels.change(
+                lambda labels: lab.toggle_report(labels, c.report, lab.KEY, utc), c.report
+            )
+            if change.number is not None and change.action != "refused":
+                self._jsonl("report", change.number, c.report)
+            self._apply_change(change)
+        elif isinstance(c, cmd.UndoLabel):
+            self._apply_change(self.labels.change(lambda labels: lab.undo(labels, utc), "undo"))
+        elif isinstance(c, cmd.ApplyCurrent):
+            cur = self.current
+            self._apply_change(
+                self.labels.change(
+                    lambda labels: lab.apply_current(
+                        labels, cur.club, cur.ball, cur.player, lab.KEY, utc
+                    ),
+                    "apply the current values",
+                )
+            )
+        elif isinstance(c, cmd.SetNote):
+            self._apply_change(
+                self.labels.change(
+                    lambda labels: lab.set_field(labels, "note", c.text, lab.KEY, utc), "note"
+                )
+            )
+        elif isinstance(c, cmd.SetCurrent):
+            self._set_current(c.field, c.value)
+        elif isinstance(c, cmd.ManualTrigger):
+            self._link_job("trig", "trig")
+        elif isinstance(c, cmd.StopController):
+            self._link_job("stop", "stop")
+
+    def _apply_change(self, change: Change) -> None:
+        now = self.clock.now_ns()
+        if change.action == "write" and change.labels is not None and change.number is not None:
+            labels, number = change.labels, change.number
+            # The finished folder: the writer runs this task after the record and its rename.
+            path = names.record_path(self.session.folder, number, change.kind or names.SHOT)
+            self._write_task(
+                f"labels.json of record {number}", lambda: lab.rewrite_labels(path, labels)
+            )
+            self.emit(out.LabelsChanged(now, number, labels, change.queued, change.text))
+        elif change.action == "none":
+            self.info("labels", change.text)
+        else:
+            self.warn("labels", change.text)
+
+    def _set_current(self, field: str, value: str | None) -> None:
+        if field not in ("club", "ball", "player"):
+            self.warn("labels", f"unknown current value {field!r}")
+            return
+        if field == "ball" and value is not None and value not in BALL_TYPES:
+            self.warn("labels", f"ball must be one of {', '.join(BALL_TYPES)}")
+            return
+        setattr(self.current, field, value)
+        c = self.current
+        self.emit(out.CurrentValues(self.clock.now_ns(), c.club, c.ball, c.player))
+        session = self.session
+        if field == "ball":
+            self._write_task("session.json ball", lambda: _set_session_ball(session, value))
+        elif field == "player" and value is not None:
+            self._write_task("session.json players", lambda: _add_player(session, value))
+
+    # ================================================================== session end
+
+    def end_session(self) -> None:
+        """Stop the capture: the open records, ``stop``, the cameras (in the core thread)."""
+        if self.ended or self._ending:
+            return
+        self._ending = True
+        # Design 9: the end of a session sends stop. It never arms. A shot that the stop ends
+        # still sends its records: take them during a short grace time.
+        if self._link is not None and self.link_ready:
+            try:
+                reply = self._link.request("stop")
+                if not reply.ok:
+                    self.warn("controller", f"'stop' refused: {reply.text}")
+            except LinkError as exc:
+                self.warn("link", f"'stop' at the session end was not done: {exc}")
+            self._grace(self.config.end_grace_s)
+        # The open shots: complete them now with the data that arrived.
+        self.assembly.close_all(CLOSED_SESSION_END, force=True)
+        # The cameras: the trigger-mode frames that nobody took are orphan frames.
+        leftovers = self.frames.stop()
+        for item in self._drain():
+            if isinstance(item, FrameExpired):
+                self._on_expired(item.frame)
+        for frame in leftovers:
+            if not self.store.was_used(frame):
+                self._submit_orphan(frame)
+        self.store.clear()
+        self._disk_jobs.close(5.0)
+        self._link_jobs.close(5.0)
+        # The caller closes the storage writer and then ends the Session, outside the core
+        # thread (finish_session): the counts come from the finished records on the disk.
+        self.ended = True
+
+    def _grace(self, seconds: float) -> None:
+        """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""
+        end = time.monotonic() + seconds
+        while (left := end - time.monotonic()) > 0:
+            try:
+                item = self.inbox.get(timeout=left)
+            except queue.Empty:
+                return
+            if not isinstance(item, cmd.EndSession):
+                self.handle(item)
+
+    def _drain(self) -> list[object]:
+        items: list[object] = []
+        while True:
+            try:
+                items.append(self.inbox.get_nowait())
+            except queue.Empty:
+                return items
+
+
+# ====================================================================== helpers
+
+
+@dataclass(frozen=True, slots=True)
+class RestoreResult:
+    before: dict[str, Any]
+    after: dict[str, Any]
+    changes: list[tuple[str, Any, Any, bool, str]]  # name, old, new, ok, text
+
+
+def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
+    """Design 7.2 step 4: read the settings with ``get``; send the session values that differ.
+
+    Runs in the link job thread.
+    """
+    reply = link.request("get")
+    if not reply.ok or reply.ack.settings is None:
+        raise LinkError(f"'get' gave no settings: {reply.text}")
+    before = dict(reply.ack.settings)
+    after = dict(before)
+    changes: list[tuple[str, Any, Any, bool, str]] = []
+    for name, value in wanted.items():
+        if before.get(name) == value:
+            continue
+        set_reply = link.request(f"set {name} {value}")
+        changes.append((name, before.get(name), value, set_reply.ok, set_reply.text))
+        if set_reply.ok:
+            after[name] = value
+    return RestoreResult(before, after, changes)
+
+
+def _set_session_ball(session: Session, ball: str | None) -> None:
+    notes = session.info.notes
+    notes.ball = ball
+    session.set_notes(notes)
+
+
+def _add_player(session: Session, player: str) -> None:
+    players = session.info.players
+    if player not in players:
+        session.set_players([*players, player])
+
+
+def finish_session(
+    writer: RecordSink, session: Session, timeout: float = 60.0
+) -> tuple[SessionInfo, str | None]:
+    """After the core has ended: close the storage writer (its queued records and tasks are
+    written), then end the Session (``end_utc``, the counts from the disk, ``session_end``).
+    Not in the core thread. Returns session.json and an error text (or None)."""
+    error = None
+    if not writer.close(timeout):
+        error = f"the storage writer did not stop in {timeout:g} s"
+    try:
+        return session.end(), error
+    except Exception as exc:
+        return session.info, f"the session end was not written: {exc}"

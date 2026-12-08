@@ -54,6 +54,7 @@ RADAR_DTYPE = np.dtype("<i4")
 DETECTOR_DTYPE = np.dtype("<f4")
 EVENT_SOURCE = "storage"
 ORPHAN = "orphan"
+TASK = "task"
 
 Item = ShotRecord | MissedRecord | OrphanFrame
 
@@ -116,7 +117,7 @@ class StorageWriter:
         self.results: queue.SimpleQueue[WriteResult] = queue.SimpleQueue()
         self._on_result = on_result
         self._png_compression = png_compression
-        self._queue: queue.SimpleQueue[Item | None] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[Item | _Task | None] = queue.SimpleQueue()
         self._thread = threading.Thread(target=self._run, name="storage-writer", daemon=True)
         self._pending = 0
         self._idle = threading.Condition()
@@ -135,6 +136,20 @@ class StorageWriter:
                 raise RuntimeError("the storage writer is closed")
             self._pending += 1
         self._queue.put(item)
+
+    def submit_task(self, fn: Callable[[], object], *, name: str) -> None:
+        """Run ``fn`` in the writer thread, in queue order with the records. Never blocks.
+
+        For the small writes of the core (labels.json, session.json, events.jsonl), so that
+        the core thread never writes files, and a change of a record that is still in the
+        queue is done after its rename. The result is a ``WriteResult`` with the kind
+        ``"task"`` (``error``: the name and the exception).
+        """
+        with self._idle:
+            if self._closed:
+                raise RuntimeError("the storage writer is closed")
+            self._pending += 1
+        self._queue.put(_Task(fn, name))
 
     @property
     def pending(self) -> int:
@@ -172,7 +187,7 @@ class StorageWriter:
             if item is None:
                 return
             try:
-                result = self.write_now(item)
+                result = _run_task(item) if isinstance(item, _Task) else self.write_now(item)
             except BaseException as exc:  # never stop the thread
                 log.exception("storage writer: unexpected error")
                 result = WriteResult(
@@ -368,5 +383,24 @@ def link_text(lines: list[str]) -> str:
     return "".join(line + "\n" for line in lines)
 
 
-def _kind(item: Item) -> str:
+def _kind(item: Item | _Task) -> str:
+    if isinstance(item, _Task):
+        return TASK
     return ORPHAN if isinstance(item, OrphanFrame) else item.kind
+
+
+@dataclass(frozen=True, slots=True)
+class _Task:
+    fn: Callable[[], object]
+    name: str
+
+
+def _run_task(task: _Task) -> WriteResult:
+    t0 = time.perf_counter()
+    try:
+        task.fn()
+    except Exception as exc:
+        text = f"task {task.name}: {type(exc).__name__}: {exc}"
+        log.error("storage writer: %s", text)
+        return WriteResult(TASK, None, False, None, text, time.perf_counter() - t0)
+    return WriteResult(TASK, None, True, None, None, time.perf_counter() - t0)

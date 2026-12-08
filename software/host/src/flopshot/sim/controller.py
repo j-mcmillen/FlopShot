@@ -14,12 +14,13 @@ What it has:
   detector values and times that agree with the settings, the missed-shot dump in a
   separate thread, and ``fault`` records on request.
 
-The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``) are
-not commands of the firmware.
+The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
+``test_ready``) and the hook ``on_camera_trigger`` are not functions of the firmware.
 """
 
 from __future__ import annotations
 
+import contextlib
 import math
 import random
 import threading
@@ -34,6 +35,7 @@ from flopshot.sim import settings as cfg
 from flopshot.sim.output import SimOutput
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
 from flopshot.sim.records import (
+    CAMERA_DELAY_US,
     CHUNK,
     DET_CHUNK,
     ShotRun,
@@ -76,6 +78,10 @@ class SimClock:
     def now_us(self) -> int:
         return BOOT_START_US + (time.perf_counter_ns() - self._base_ns) // 1000
 
+    def to_perf_ns(self, controller_us: int) -> int:
+        """A controller time as ``time.perf_counter_ns()`` time (the inverse of ``now_us``)."""
+        return self._base_ns + (controller_us - BOOT_START_US) * 1000
+
 
 @dataclass
 class _Result:
@@ -98,13 +104,18 @@ class SimController:
         cameras: bool = True,
         shot_every_s: float | None = None,
         tick_s: float = 0.002,
+        on_camera_trigger: Callable[[int], None] | None = None,
     ) -> None:
+        """``on_camera_trigger``: a test hook, called with the controller time (us) of each
+        camera trigger, at the moment of the trigger (with ``cameras`` only). Use
+        ``clock.to_perf_ns`` to get the app time, for example to trigger test cameras."""
         self.output = output
         self._rng = random.Random(seed)
         self._seed = self._rng.randrange(2**31)
         self.bank_mv = bank_mv
         self.ring_s = ring_s
         self.cameras = cameras
+        self.on_camera_trigger = on_camera_trigger
         self.shot_every_s = shot_every_s
         self._tick_s = tick_s
         self._lock = threading.RLock()
@@ -461,6 +472,11 @@ class SimController:
         self._shot = run
         self._shot_times.append((run.id, now))
         self.seq = "shot"
+        hook = self.on_camera_trigger
+        if hook is not None and self.cameras:
+            # A test hook must not stop the simulated sequencer.
+            with contextlib.suppress(Exception):
+                hook(now + CAMERA_DELAY_US)  # the camera_us of the shot record
         return run
 
     def _trigger(self, source: str, swing: bool) -> bool:
@@ -645,6 +661,26 @@ class SimController:
                 self._dump_abort = "A fault of the strobe monitor stopped the dump."
             if self.armed or self.seq != "idle":
                 self._go_idle(text, fault=True, aborted=True)
+
+    def test_ready(self, seconds: int = 10**6) -> None:
+        """Put the sequencer in READY (normal arm) without a command. NOT A FIRMWARE FUNCTION.
+
+        The capture core and the headless runner never send ``ready`` (milestone 3 safety
+        rule). In-process tests and ``flopshot-record --sim`` call this method so that
+        ``trig`` and the automatic shots operate. The limit of 600 s of the command does not
+        apply. The simulator has no strobe.
+        """
+        with self._lock:
+            if self.armed:
+                return
+            now = self.clock.now_us()
+            self.mode = "normal"
+            self._arm_end_us = now + seconds * 1_000_000
+            self._last_user_us = now
+            self._disarm_after_shot = False
+            self.seq = "ready"
+            self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
+            self._send_state_ready(seconds)
 
     def restart(self, send_hello: bool = True) -> None:
         """A restart: new ``boot`` value, the clock starts again near 0, default settings.
