@@ -536,6 +536,12 @@ class Core:
 
     # ================================================================== link
 
+    def drop_queued_trig(self) -> None:
+        """Each ``stop`` (arm manager): a ``trig`` that waits must not follow a new arm."""
+        dropped = self._link_jobs.drop_queued({"trig"})
+        if dropped:
+            log.info("stop: %d queued 'trig' not sent", len(dropped))
+
     def _link_job(self, tag: str, command: str, **data: Any) -> None:
         link = self._link
         if link is None:
@@ -926,7 +932,9 @@ class Core:
         elif isinstance(c, cmd.Ready):
             self.arm.ready()
         elif isinstance(c, cmd.UserActivity):
-            self.arm.user_activity()
+            # Owner decision 1: no effect on the arm until firmware issue #50 (an
+            # extend-only command). Only Ready extends a normal arm.
+            return
         elif isinstance(c, cmd.BenchArm):
             self.arm.bench(c.seconds, c.confirmed)
         elif isinstance(c, cmd.AcknowledgeFault):

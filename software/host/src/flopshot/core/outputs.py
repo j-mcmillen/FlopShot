@@ -55,6 +55,9 @@ class ArmState:
     not, in words (empty when ``can_arm``).
     ``arm_time_s``: the arm time setting of the app (``SetArmTime``, 10 s to 600 s), for the
     settings window. None only from code that does not know it.
+    ``unconfirmed``: the app assumes this state; the controller did not confirm it. True after
+    an arm command without an answer (the arm is "possibly done") and while a ``stop`` is not
+    confirmed. ``armed`` stays True then: the UI never shows "not armed" for it.
     """
 
     t_ns: int
@@ -66,6 +69,7 @@ class ArmState:
     can_arm: bool = False
     reason: str = ""
     arm_time_s: int | None = None
+    unconfirmed: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -77,8 +77,10 @@ class Ready:
 @dataclass(frozen=True, slots=True)
 class UserActivity:
     """The UI sends it BEFORE the command of each key or button of the main window (design 9).
-    While the app's arm is on: one user extension. In IDLE: nothing. A ``Ready`` within 100 ms
-    after it gives no second extension."""
+
+    Owner decision (milestone 4): no effect on the arm until firmware issue #50 (an
+    extend-only command). The core ignores it: no extension, no change of the arm time or of
+    the time of the last user extension. Only ``Ready`` extends a normal arm."""
 
 
 @dataclass(frozen=True, slots=True)

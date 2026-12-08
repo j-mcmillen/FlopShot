@@ -67,12 +67,11 @@ def test_arm_extend_auto_stop_and_end(tmp_path: Path, arm_sim_setup: SimSetup) -
         assert ctl.armed and ctl.mode == "normal"
         assert state.arm_end_ns is not None and state.auto_end_ns is not None
         assert arm_lines(s) == ["ready 300"]
-        push_ready(app)  # R while armed: one user extension (not two)
+        push_ready(app)  # R while armed: one user extension
         wait_for(lambda: len(arm_lines(s)) == 2)
-        app.command(cmd.UserActivity())  # another key: one more extension
-        wait_for(lambda: len(arm_lines(s)) == 3)
-        time.sleep(0.2)
-        assert arm_lines(s) == ["ready 300"] * 3
+        app.command(cmd.UserActivity())  # another key: no extension (owner decision 1)
+        time.sleep(0.3)
+        assert arm_lines(s) == ["ready 300"] * 2
         rec = shot(s, events, 1)
         names = {r["name"]: r["pass"] for r in rec.checks["results"]}
         assert names["ball_seen_a"] and names["ball_seen_b"]
@@ -239,3 +238,26 @@ def test_runner_never_arms(tmp_path: Path) -> None:
     sent_lines = [line.split("\t")[2] for line in log_lines if line.split("\t")[1] == ">"]
     assert any(line.endswith(" stop") for line in sent_lines)
     assert [line for line in sent_lines if is_arm_command(line)] == []
+
+
+def test_ready_then_preview_open_at_once_does_not_arm(
+    tmp_path: Path, arm_sim_setup: SimSetup
+) -> None:
+    """core-arm F1 (simulator, threads): Ready, then the setup preview opens at once. The
+    arm is dropped or checked at the send; if it went out, the stop follows it."""
+    s, ctl = arm_sim_setup, arm_sim_setup.server.controller
+    app, events = start_app(tmp_path, s)
+    try:
+        time.sleep(0.3)
+        push_ready(app)
+        app.command(cmd.SetPreview(True))
+        wait_for(lambda: "stop" in sent(s))
+        time.sleep(1.0)
+        assert not ctl.armed
+        assert arm_lines(s) in ([], ["ready 300"])
+        if arm_lines(s):
+            assert sent(s).index("stop") > sent(s).index("ready 300")
+        assert not events.of(out.ArmState)[-1].armed
+    finally:
+        app.end()
+    assert sent(s)[-1] == "stop" and not ctl.armed

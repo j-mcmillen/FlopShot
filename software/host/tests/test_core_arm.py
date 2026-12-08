@@ -15,7 +15,6 @@ from test_core_safety import is_arm_command
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import (
-    ACTIVITY_MARGIN_NS,
     ARM_END_GRACE_NS,
     granted_seconds,
     needs_power_off,
@@ -174,23 +173,26 @@ def test_ready_arms_with_the_arm_time(tmp_path: Path) -> None:
     assert state.auto_end_ns == 2 * S + 3600 * S  # last user extension + auto_limit_s
 
 
-def test_user_extension_dedupe_and_coalesce(tmp_path: Path) -> None:
+def test_only_ready_extends_and_a_queued_extension_absorbs_the_next(tmp_path: Path) -> None:
+    """Owner decision 1: until firmware issue #50 only R (Ready) extends a normal arm."""
     rig, ctl = armed_rig(tmp_path)
     rig.at(10.0)
-    rig.core.handle(cmd.UserActivity())  # a key of the main window: one extension
-    rig.core.handle(cmd.UserActivity())  # the first one is still in the queue
+    rig.core.handle(cmd.UserActivity())  # a key of the main window: no extension
+    rig.core.handle(cmd.UserActivity())
+    rig.run_jobs()
+    assert arm_commands(rig) == ["ready 300"]
+    rig.core.handle(cmd.UserActivity())  # R: UserActivity, then Ready
+    rig.core.handle(cmd.Ready())
+    rig.core.handle(cmd.Ready())  # the first extension is still in the queue: absorbed
+    rig.at(10.3)  # the runner sends it now: its arm time starts now
     rig.run_jobs()
     assert arm_commands(rig) == ["ready 300", "ready 300"]
-    rig.at(10.05)
-    rig.core.handle(cmd.Ready())  # R: UserActivity + Ready of one key, 50 ms apart
-    rig.run_jobs()
-    assert len(arm_commands(rig)) == 2
-    rig.at(10.3)
-    rig.core.handle(cmd.Ready())  # a later Ready is a new extension
-    rig.run_jobs()
-    assert len(arm_commands(rig)) == 3
     assert last_arm(rig).arm_end_ns == round(10.3 * S) + 300 * S
     assert last_arm(rig).auto_end_ns == round(10.3 * S) + 3600 * S
+    rig.at(11.0)
+    rig.core.handle(cmd.Ready())  # a later Ready is a new extension
+    rig.run_jobs()
+    assert arm_commands(rig) == ["ready 300"] * 3
 
 
 def test_ready_and_activity_with_a_different_arm_time(tmp_path: Path) -> None:
@@ -208,33 +210,43 @@ def test_ready_and_activity_with_a_different_arm_time(tmp_path: Path) -> None:
     assert data["settings"] == {"arm_time_s": 120}
 
 
-def test_activity_gives_no_extension_near_the_arm_end(tmp_path: Path) -> None:
-    """The extension is the arm command: a key other than R must not race the arm end."""
+def test_user_activity_is_a_strict_no_op(tmp_path: Path) -> None:
+    """Owner decision 1: UserActivity changes nothing: no command, no end, no auto end."""
     rig, ctl = make(tmp_path)
-    rig.core.handle(cmd.SetArmTime(10))
+    rig.core.handle(cmd.UserActivity())  # IDLE
+    rig.run_jobs()
+    assert arm_commands(rig) == []
     rig.core.handle(cmd.Ready())
     rig.run_jobs()
-    end = last_arm(rig).arm_end_ns
-    rig.at((end - ACTIVITY_MARGIN_NS) / S + 0.01)
-    rig.core.handle(cmd.UserActivity())
-    rig.run_jobs()
-    assert arm_commands(rig) == ["ready 10"]
-    rig.core.handle(cmd.Ready())  # R is permitted: it means "arm"
-    rig.run_jobs()
-    assert arm_commands(rig) == ["ready 10", "ready 10"]
+    before = last_arm(rig)
+    arm = rig.core.arm
+    seen = (arm.arm_end_ns, arm.last_user_ns, arm.auto_end_ns, arm.owned)
+    n = len(rig.of(out.ArmState))
+    for t in (20.0, 150.0, before.arm_end_ns / S - 0.5):
+        rig.at(t)
+        rig.core.handle(cmd.UserActivity())
+        rig.run_jobs()
+    assert arm_commands(rig) == ["ready 300"]
+    assert (arm.arm_end_ns, arm.last_user_ns, arm.auto_end_ns, arm.owned) == seen
+    assert len(rig.of(out.ArmState)) == n
 
 
-def test_activity_extension_that_arms_is_stopped(tmp_path: Path) -> None:
-    """The idle record was lost: the controller is IDLE, the app thinks it is armed. The
-    extension of a key other than R arms the controller: the app stops it at once."""
+def test_auto_extension_ack_that_shows_a_new_arm_is_stopped(tmp_path: Path) -> None:
+    """The firmware refuses 'ready auto' in IDLE. If an ack shows a new arm all the same, the
+    app stops it (only R arms)."""
     rig, ctl = armed_rig(tmp_path)
-    ctl.mode = None  # the arm ended; its state record is lost
-    rig.at(20.0)
-    rig.core.handle(cmd.UserActivity())
-    rig.run_jobs()
-    assert rig.link.commands[-2:] == ["ready 300", "stop"]
-    assert not ctl.armed and last_arm(rig).state == "idle"
-    assert any("Only R arms" in m or "Push Ready" in m for m in rig.messages("warning"))
+    inner = ctl.request
+
+    def fresh(command: str, timeout: float | None = None) -> Reply:
+        if command.startswith("ready auto"):
+            rig.link.commands.append(command)
+            return reply("ready", text="ARMED (normal arm) for 300 s.")
+        return inner(command, timeout)
+
+    rig.link.request = fresh  # type: ignore[method-assign]
+    real_shot(rig, 1, 4.0)
+    assert rig.link.commands[-2:] == ["ready auto 300", "stop"]
+    assert any("Push Ready" in m for m in rig.messages("warning"))
 
 
 def test_arm_ack_gives_the_end_when_the_state_record_is_lost(tmp_path: Path) -> None:
@@ -364,9 +376,10 @@ def test_no_timer_extension(tmp_path: Path) -> None:
 def test_stop_drops_the_queued_arm_commands(tmp_path: Path) -> None:
     rig, ctl = armed_rig(tmp_path)
     rig.at(10.0)
-    rig.core.handle(cmd.UserActivity())  # queued, not sent
+    rig.core.handle(cmd.Ready())  # an extension: queued, not sent
     rig.core.handle(cmd.Stop())
     assert last_arm(rig).state == "stopped" and last_arm(rig).armed
+    assert last_arm(rig).unconfirmed
     rig.run_jobs()
     assert rig.link.commands[-1] == "stop" and arm_commands(rig) == ["ready 300"]
     state = last_arm(rig)
@@ -376,7 +389,7 @@ def test_stop_drops_the_queued_arm_commands(tmp_path: Path) -> None:
     assert rig.link.commands.count("stop") == 2
 
 
-def test_stop_that_fails_keeps_the_armed_state(tmp_path: Path) -> None:
+def test_stop_that_fails_keeps_the_armed_state_and_the_stop_intention(tmp_path: Path) -> None:
     from flopshot.link.client import LinkNotConnected
 
     rig, ctl = armed_rig(tmp_path)
@@ -385,8 +398,16 @@ def test_stop_that_fails_keeps_the_armed_state(tmp_path: Path) -> None:
     rig.core.handle(cmd.Stop())
     rig.run_jobs()
     state = last_arm(rig)
-    assert state.armed and state.state == "armed" and state.arm_end_ns == end
+    # The first failure: one more stop at once (the link is ready). Then the intention waits.
+    assert rig.arm_jobs.tags.count("arm_stop") == 2
+    assert state.armed and state.state == "stopped" and state.unconfirmed
+    assert state.arm_end_ns == end
     assert any("stays armed" in m for m in rig.messages("warning"))
+    ctl.stop_error = None
+    rig.ready()  # the link is ready again: stop again
+    assert rig.link.commands[-1] == "stop" and not ctl.armed
+    state = last_arm(rig)
+    assert (state.state, state.armed, state.unconfirmed) == ("idle", False, False)
 
 
 # ====================================================================== fault
@@ -410,7 +431,7 @@ def test_power_off_wording(text: str, power_off: bool) -> None:
 def test_fault_episode_one_window_one_stop_and_acknowledge(tmp_path: Path) -> None:
     rig, ctl = armed_rig(tmp_path)
     rig.at(20.0)
-    rig.core.handle(cmd.UserActivity())  # queued when the fault comes: dropped
+    rig.core.handle(cmd.Ready())  # an extension, queued when the fault comes: dropped
     ctl.mode = None  # the firmware disarmed
     rig.feed([dumps_record({"t": "fault", "text": FW_HIGH_FAULT})])
     state = {"t": "state", "state": "idle", "reason": FW_HIGH_FAULT, "fault": True}
@@ -558,7 +579,7 @@ def test_restart_disarms_and_needs_ready(tmp_path: Path) -> None:
 def test_session_end_sends_stop_last(tmp_path: Path) -> None:
     rig, ctl = armed_rig(tmp_path)
     rig.at(10.0)
-    rig.core.handle(cmd.UserActivity())  # queued, never sent
+    rig.core.handle(cmd.Ready())  # an extension: queued, never sent
     rig.core.handle(cmd.EndSession())
     assert rig.link.commands[-1] == "stop"
     assert arm_commands(rig) == ["ready 300"]
