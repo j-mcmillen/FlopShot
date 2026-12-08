@@ -10,7 +10,15 @@ Method:
 3. Threshold at background + BALL_THRESHOLD_ABOVE_BACKGROUND (and not below BALL_MIN_LEVEL).
 4. Connected components (8-connected) with their area and bounding box.
 5. Keep the blobs with a ball-like area and a round shape (bounding-box aspect and fill).
-6. Merge blob centres that are closer than BALL_MIN_SEPARATION_PX: they are one position.
+6. For the kept blobs only (largest first): the second moments of the blob must be almost
+   equal in all directions (eigenvalue ratio). This also finds an ellipse at 45 degrees, which
+   has a square bounding box.
+7. Merge blob centres that are closer than BALL_MIN_SEPARATION_PX: they are one position.
+
+Known limit (owner decision, capture-app-design.md section 13): the method counts bright round
+objects. It cannot tell the images of a moving ball from objects that do not move (a second
+ball, a lamp). Slow balls (overlapping images) and a frame that is more than half bright give
+no positions.
 
 All thresholds are FIRST VALUES. Milestone 5 tunes them with real images of real shots.
 No I/O, no threads. Pure numpy and OpenCV.
@@ -19,6 +27,7 @@ No I/O, no threads. Pure numpy and OpenCV.
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 
 import cv2
@@ -45,7 +54,14 @@ BALL_MIN_ASPECT = 0.7
 # a ring or a diagonal line much less.
 BALL_MIN_FILL = 0.6
 BALL_MAX_FILL = 0.9
-# Two blob centres closer than this are one position (the same place on the image).
+# Roundness: smallest / largest eigenvalue of the second moments of the blob region. A disc
+# gives 1.0, a 2:1 ellipse 0.25 at all angles. Applied to the blobs that pass the limits above.
+BALL_MIN_MOMENT_RATIO = 0.6
+# Two separate blobs with centres closer than this are one position. This merges only small
+# pieces near the same centre (for example a bright dot in a bright ring). It does not merge the
+# pieces of one ball image that a dark mark cuts: those centres are more than 10 px apart.
+# The images of a ball that does not move overlap: they are one blob, thus one position, without
+# this rule.
 BALL_MIN_SEPARATION_PX = 10.0
 # More positions than this is not a ball: the firmware gives a maximum of 16 flashes for each
 # shot (strobe rules), so more round objects come from the scene (lamps, reflections, noise).
@@ -60,7 +76,9 @@ class BallFindResult:
     # BALL_MAX_POSITIONS + 1 entries: the search stops there.
     positions: tuple[tuple[float, float], ...]
     bright_blobs: int  # all bright connected regions, round or not (diagnostics)
-    round_blobs: int  # the regions that pass the area and roundness limits
+    # The regions that pass the area and bounding-box limits (diagnostics). The moment test is
+    # applied after this count, and only until the search stops.
+    round_blobs: int
     threshold: int  # grey level used
 
     @property
@@ -81,7 +99,7 @@ def decode_image(data: np.ndarray | bytes | bytearray | memoryview) -> np.ndarra
         if img is None:
             return None
         return img
-    if not isinstance(data, np.ndarray) or data.dtype != np.uint8:
+    if not isinstance(data, np.ndarray) or data.dtype != np.uint8 or data.size == 0:
         return None
     if data.ndim == 2:
         return data
@@ -92,11 +110,12 @@ def decode_image(data: np.ndarray | bytes | bytearray | memoryview) -> np.ndarra
     return None
 
 
-def _distinct(points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+def _distinct(points: Iterable[tuple[float, float]]) -> list[tuple[float, float]]:
     """Greedy merge: keep a point only if it is far enough from all kept points.
 
     Stops after BALL_MAX_POSITIONS + 1 points: more is "too many" in all cases, and the stop
-    keeps the time short for an image of noise.
+    keeps the time short for an image of noise. ``points`` can be lazy: the points after the
+    stop are not made.
     """
     kept: list[tuple[float, float]] = []
     for p in points:
@@ -122,7 +141,7 @@ def find_balls(image: np.ndarray) -> BallFindResult:
     smooth = cv2.blur(image, (BALL_BLUR_PX, BALL_BLUR_PX))
     # THRESH_BINARY sets pixels > thresh; use threshold - 1 so that ">= threshold" is bright.
     _, mask = cv2.threshold(smooth, threshold - 1, 255, cv2.THRESH_BINARY)
-    n, _labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    n, labels, stats, centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
     # Vectorised filter: an image of noise can give very many regions. Row 0 is the background.
     area = stats[1:, cv2.CC_STAT_AREA].astype(np.int64)
     w = stats[1:, cv2.CC_STAT_WIDTH].astype(np.float64)
@@ -139,5 +158,28 @@ def find_balls(image: np.ndarray) -> BallFindResult:
     idx = np.flatnonzero(keep)
     # Largest first, so the merge keeps the main blob of a position.
     idx = idx[np.argsort(-area[idx], kind="stable")]
-    points = [(float(centroids[i + 1, 0]), float(centroids[i + 1, 1])) for i in idx]
-    return BallFindResult(tuple(_distinct(points)), n - 1, len(idx), threshold)
+
+    def round_points() -> Iterator[tuple[float, float]]:
+        for i in idx:
+            if _moment_ratio(labels, stats[i + 1], i + 1) >= BALL_MIN_MOMENT_RATIO:
+                yield (float(centroids[i + 1, 0]), float(centroids[i + 1, 1]))
+
+    return BallFindResult(tuple(_distinct(round_points())), n - 1, len(idx), threshold)
+
+
+def _moment_ratio(labels: np.ndarray, stat: np.ndarray, label: int) -> float:
+    """Smallest / largest eigenvalue of the second central moments of one labelled region.
+
+    1.0 for a disc (the same spread in all directions), 0.0 for a line.
+    """
+    x, y = int(stat[cv2.CC_STAT_LEFT]), int(stat[cv2.CC_STAT_TOP])
+    w, h = int(stat[cv2.CC_STAT_WIDTH]), int(stat[cv2.CC_STAT_HEIGHT])
+    region = (labels[y : y + h, x : x + w] == label).astype(np.uint8)
+    m = cv2.moments(region, binaryImage=True)
+    a, b, c = m["mu20"], m["mu11"], m["mu02"]
+    mean = (a + c) / 2.0
+    spread = math.hypot((a - c) / 2.0, b)
+    largest = mean + spread
+    if largest <= 0.0:
+        return 0.0
+    return max(0.0, mean - spread) / largest

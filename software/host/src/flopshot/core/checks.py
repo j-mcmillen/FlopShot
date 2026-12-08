@@ -5,7 +5,8 @@ section 5.6 (the ``checks`` object of ``shot.json``). The field names of the con
 record are from controller-link.md sections 4.3 and 7.7.
 
 ``run_checks`` is a pure function: no I/O, no threads, no clock. It never raises for missing
-or damaged input data: a check without its data fails with a text that says why.
+or damaged input data: a check without its data fails with a text that says why. A controller
+record that is not a mapping is treated as lost.
 """
 
 from __future__ import annotations
@@ -122,6 +123,12 @@ def _mapping(v: object) -> Mapping[str, Any]:
     return v if isinstance(v, Mapping) else {}
 
 
+def _record(inp: ChecksInput) -> Mapping[str, Any] | None:
+    """The controller record, or ``None`` if it is lost or is not a mapping (damaged)."""
+    record = inp.controller_record
+    return record if isinstance(record, Mapping) else None
+
+
 def _camera_triggers(record: Mapping[str, Any] | None) -> int | None:
     """Number of camera triggers of the shot, from the controller record. ``None`` if unknown."""
     if record is None:
@@ -170,7 +177,7 @@ def check_flash_count(record: Mapping[str, Any] | None) -> CheckResult:
     expected = count * (_camera_triggers(record) or 1)
     n = len(flash_us)
     error = record.get("flash_error")
-    text = f"{n} flashes of {expected}."
+    text = f"{n} {'flash' if n == 1 else 'flashes'} of {expected}."
     if error is not None:
         return _result(name, False, n, f"{text} Firmware: {error}")
     return _result(name, n == expected, n, text)
@@ -208,8 +215,9 @@ def check_radar_data(inp: ChecksInput) -> CheckResult:
     if expected is not None and received is not None:
         counts = f"{received} of {expected} radar records."
     missing = inp.radar_missing
-    if missing is None and inp.controller_record is not None:
-        missing = _int_or_none(_mapping(inp.controller_record.get("radar")).get("missing"))
+    record = _record(inp)
+    if missing is None and record is not None:
+        missing = _int_or_none(_mapping(record.get("radar")).get("missing"))
     status = inp.radar_status
     if status == "none":
         return _result(name, False, value, "The controller sent no radar data.")
@@ -220,6 +228,8 @@ def check_radar_data(inp: ChecksInput) -> CheckResult:
         return _result(name, False, value, text)
     if status != "ok":
         return _result(name, False, value, f"Unknown radar status {status!r}.")
+    if counts and received != expected:
+        return _result(name, False, value, counts)
     if missing is None:
         return _result(name, False, value, "The number of missing radar samples is not known.")
     if missing != 0:
@@ -235,12 +245,11 @@ TRIGGER_TEXT = {
 
 
 def check_trigger_source(record: Mapping[str, Any] | None) -> CheckResult:
+    """Gives the source. It does not fail (design section 13)."""
     name = "trigger_source"
-    if record is None:
-        return _result(name, False, None, f"{RECORD_LOST} The trigger source is not known.")
-    trigger = record.get("trigger")
+    trigger = None if record is None else record.get("trigger")
     if not isinstance(trigger, str):
-        return _result(name, False, None, "The controller record has no trigger source.")
+        return _result(name, True, None, "The trigger source is not known.")
     return _result(name, True, trigger, TRIGGER_TEXT.get(trigger, f"Trigger source: {trigger}."))
 
 
@@ -255,13 +264,23 @@ def check_ball_seen(camera: Camera, frames: Sequence[FrameInput]) -> CheckResult
     if not with_image:
         return _result(name, False, None, f"No image data from camera {cam}.")
     counts: list[tuple[int, int]] = []  # (frame, positions)
+    reasons: list[str] = []  # why a frame could not be decoded, if known
     for k, raw in with_image:
-        img = decode_image(raw)
-        if img is None or img.size == 0:
+        if isinstance(raw, np.ndarray) and raw.dtype != np.uint8:
+            reasons.append(f"unsupported image format ({raw.dtype})")
             continue
-        counts.append((k, find_balls(img).count))
+        try:
+            img = decode_image(raw)
+            if img is None or img.size == 0:
+                continue
+            counts.append((k, find_balls(img).count))
+        except Exception:  # damaged image data must not stop the checks
+            continue
     if not counts:
-        return _result(name, False, None, f"The image of camera {cam} could not be decoded.")
+        text = f"The image of camera {cam} could not be decoded"
+        if reasons:
+            text += f": {reasons[0]}"
+        return _result(name, False, None, text + ".")
 
     def where(k: int) -> str:
         return f" (frame {k})" if len(frames) > 1 else ""
@@ -272,11 +291,13 @@ def check_ball_seen(camera: Camera, frames: Sequence[FrameInput]) -> CheckResult
         return _result(name, True, n, f"{n} bright objects in camera {cam}{where(k)}.")
     k, n = max(counts, key=lambda kn: kn[1])
     if n > BALL_MAX_POSITIONS:
+        # The search stops after BALL_MAX_POSITIONS + 1: the true number is not known.
         text = (
             f"More than {BALL_MAX_POSITIONS} bright round objects in camera {cam}{where(k)}: "
             "this is not the ball."
         )
-    elif n == 1:
+        return _result(name, False, None, text)
+    if n == 1:
         text = f"1 bright object in camera {cam}{where(k)}: one position only (no moving ball)."
     else:
         text = f"No bright round object in camera {cam}."
@@ -328,8 +349,11 @@ def check_detection_before_impact(
 
 
 def run_checks(inp: ChecksInput) -> Checks:
-    """All checks of section 13, in the sequence of the table, and the verdict."""
-    record = inp.controller_record
+    """All checks of section 13, in the sequence of the table, and the verdict.
+
+    Never raises: a check that raises an unexpected exception fails with a text that names it.
+    """
+    record = _record(inp)
     triggers = _camera_triggers(record)
     makers: tuple[Callable[[], CheckResult], ...] = (
         lambda: check_frame("a", inp.frames_a, triggers),
@@ -343,15 +367,34 @@ def run_checks(inp: ChecksInput) -> Checks:
         lambda: check_impact_time(record),
         lambda: check_detection_before_impact(record, inp.mic_distance_m),
     )
-    results = [make() for make in makers]
-    assert [r["name"] for r in results] == [n for n, _ in CHECKS]
+    results = [_safe(name, make) for (name, _), make in zip(CHECKS, makers, strict=True)]
     return {"version": CHECKS_VERSION, "verdict": verdict(results), "results": results}
 
 
+def _safe(name: str, make: Callable[[], CheckResult]) -> CheckResult:
+    """Run one check. An unexpected exception is a fail of that check, not of run_checks."""
+    try:
+        result = make()
+    except Exception as e:  # the checks must never stop the record
+        return _result(name, False, None, f"The check could not be done ({type(e).__name__}).")
+    if result["name"] != name:  # a programming error: the table and the makers disagree
+        return _result(name, False, None, "The check could not be done (wrong check name).")
+    return result
+
+
 def verdict(results: Sequence[Mapping[str, Any]]) -> Literal["pass", "fail"]:
-    """``"pass"`` if all required checks pass (shot-record-format.md section 5.6)."""
-    ok = all(r.get("pass") is True for r in results if r.get("required") is True)
-    return "pass" if ok else "fail"
+    """``"pass"`` if all required checks pass (shot-record-format.md section 5.6).
+
+    A required check of CHECKS that is not in ``results`` is a fail.
+    """
+    required = {n for n, req in CHECKS if req}
+    rows = [r for r in results if isinstance(r, Mapping)]
+    names = [r.get("name") if isinstance(r.get("name"), str) else None for r in rows]
+    must_pass = [
+        r for r, n in zip(rows, names, strict=True) if r.get("required") is True or n in required
+    ]
+    ok = all(r.get("pass") is True for r in must_pass)
+    return "pass" if ok and required <= set(names) else "fail"
 
 
 def is_real_shot(checks: Mapping[str, Any]) -> bool:
