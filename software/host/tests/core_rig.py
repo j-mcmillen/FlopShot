@@ -155,6 +155,13 @@ class FakeWriter:
         self.task_names.append(name)
         self.queue.append((name, fn))
 
+    def submit_labels(self, number: int, kind: str, labels: Any) -> None:
+        if self.closed:
+            raise RuntimeError("the storage writer is closed")
+        name = f"labels.json of record {number}"
+        self.task_names.append(name)
+        self.queue.append((name, lambda: self.real._apply_labels(number, kind, labels)))
+
     def close(self, timeout: float | None = None) -> bool:
         self.flush()
         self.closed = True
@@ -167,8 +174,11 @@ class FakeWriter:
             if isinstance(item, tuple):
                 name, fn = item
                 try:
-                    fn()
-                    results.append(WriteResult("task", None, True, None, None, 0.0))
+                    value = fn()
+                    if isinstance(value, WriteResult):  # submit_labels gives its own result
+                        results.append(value)
+                        continue
+                    results.append(WriteResult("task", None, True, None, None, 0.0, name=name))
                 except Exception as exc:
                     results.append(
                         WriteResult("task", None, False, None, f"task {name}: {exc}", 0.0)

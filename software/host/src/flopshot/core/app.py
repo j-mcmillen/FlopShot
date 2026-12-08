@@ -158,6 +158,8 @@ class CaptureApp:
             data_root=p.data_root,
         )
         core_box.append(core)
+        for warning in session.warnings:  # for example a data root path that is too long
+            core.warn("storage", warning)
         self.writer.start()
         core.start()
         for service in self.services.values():

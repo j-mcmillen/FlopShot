@@ -9,10 +9,11 @@ public so that the tests can drive the core without its thread.
 Outputs: core events (outputs.py) to the listeners and to ``events``; each completed record
 to the record consumers (design section 16): first the storage writer, then the others.
 
-The core writes no files (design section 6). events.jsonl lines, labels.json changes and
-session.json changes go to the storage writer as tasks (``submit_task``), in order with the
-records. The free disk space is read in a job thread. Only ``Session.allocate_record`` runs
-here: the record number and its ``.partial`` folder exist from the first line (format 4.1).
+The core writes no files (design section 6). events.jsonl lines and session.json changes go
+to the storage writer as tasks (``submit_task``), labels.json changes as ``submit_labels``,
+in order with the records. The free disk space is read in a job thread. Only
+``Session.allocate_record`` runs here: the record number and its ``.partial`` folder exist
+from the first line (format 4.1).
 
 The core never arms the strobe (milestone 3). It talks to the controller only through
 ``SafeLink`` (safety.py), in the link job thread, so it never waits for an ack.
@@ -77,12 +78,13 @@ from flopshot.storage.model import (
     BALL_TYPES,
     AppInfo,
     CameraDevice,
+    Labels,
     MissedRecord,
     SessionInfo,
     ShotRecord,
 )
 from flopshot.storage.session import Session
-from flopshot.storage.writer import WriteResult
+from flopshot.storage.writer import WriteResult, WriteState
 
 log = logging.getLogger(__name__)
 
@@ -106,6 +108,8 @@ class RecordSink(Protocol):
     def submit(self, item: Any) -> None: ...
 
     def submit_task(self, fn: Callable[[], object], *, name: str) -> None: ...
+
+    def submit_labels(self, number: int, kind: str, labels: Labels) -> None: ...
 
     def close(self, timeout: float | None = None) -> bool: ...
 
@@ -163,6 +167,9 @@ class Core:
         self.camera_connected: dict[CameraId, bool] = {"a": False, "b": False}
         self._camera_devices: dict[str, CameraDevice | None] = {}
         self._camera_settings: dict[str, dict[str, Any] | None] = {}
+        # Cameras whose settings in session.json wait for the first frame (pixels, format).
+        self._settings_after_frame: set[CameraId] = set()
+        self._shown_warnings: set[tuple[int | None, str]] = set()
         self.current = current or Current()
 
         # Controller state
@@ -279,6 +286,7 @@ class Core:
             now = self.clock.now_ns()
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
+            self._camera_settings_after_first_frame()
             self._check_stale(now)
         except Exception as exc:
             log.exception("core: error in the timer tick")
@@ -455,7 +463,7 @@ class Core:
         try:
             self._writer.submit(record)
         except Exception as exc:
-            self.labels.written(record.number, False, None)
+            self.labels.written(record.number, False)
             self.error("storage", f"record {record.number} not given to the writer: {exc}")
         for consumer in self._consumers:
             try:
@@ -679,19 +687,49 @@ class Core:
         )
         settings = detail.get("settings")
         self._camera_settings[camera] = dict(settings) if isinstance(settings, dict) else None
+        self._settings_after_frame.add(camera)
+        self._write_session_cameras()
+
+    def _write_session_cameras(self) -> None:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
 
+    def _camera_settings_after_first_frame(self) -> None:
+        """session.json ``cameras.<x>.settings`` again after the first frame of the camera:
+        the service knows ``pixels``, ``format`` and ``frame_note`` only then."""
+        if not self._settings_after_frame:
+            return
+        for camera in sorted(self._settings_after_frame):
+            settings = self.frames.settings(camera)
+            if not settings or settings.get("pixels") is None:
+                continue
+            self._settings_after_frame.discard(camera)
+            self._camera_settings[camera] = dict(settings)
+            self._write_session_cameras()
+
     # ================================================================== storage results
 
     def _on_written(self, result: WriteResult) -> None:
+        """A result of the storage writer. A record can give two results: ``RENAME_PENDING``
+        (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
+        ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
+        self._show_warnings(result)
         if result.kind == "task":
             if not result.ok:  # a message only: an events.jsonl line could fail again
                 self.message("error", "storage", f"not written: {result.error}")
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
+        if result.state is WriteState.RENAME_PENDING:
+            if not result.warnings:
+                self.warn(
+                    "storage",
+                    f"record {result.number} is complete in its .partial folder; the rename "
+                    "waits (the writer tries again)",
+                )
+            self.check_disk()
+            return
         if result.number is not None:
             lost = self.labels.written(result.number, result.ok)
             if lost is not None:
@@ -707,6 +745,18 @@ class Core:
         if not result.ok:
             self.message("error", "storage", text)
         self.check_disk()
+
+    def _show_warnings(self, result: WriteResult) -> None:
+        """The problems of a record that was written all the same (each one once)."""
+        for warning in result.warnings:
+            key = (result.number, warning)
+            if key in self._shown_warnings:
+                continue
+            if len(self._shown_warnings) > 1000:
+                self._shown_warnings.clear()
+            self._shown_warnings.add(key)
+            where = "" if result.number is None else f"record {result.number}: "
+            self.warn("storage", where + warning)
 
     def check_disk(self) -> None:
         root, usage = self._data_root, self._disk_usage
@@ -796,11 +846,11 @@ class Core:
         now = self.clock.now_ns()
         if change.action == "write" and change.labels is not None and change.number is not None:
             labels, number = change.labels, change.number
-            # The finished folder: the writer runs this task after the record and its rename.
-            path = names.record_path(self.session.folder, number, change.kind or names.SHOT)
-            self._write_task(
-                f"labels.json of record {number}", lambda: lab.rewrite_labels(path, labels)
-            )
+            # The writer does it after the record (and after a pending rename).
+            try:
+                self._writer.submit_labels(number, change.kind or names.SHOT, labels)
+            except Exception as exc:  # the writer is closed
+                self.error("storage", f"labels.json of record {number} not written: {exc}")
             self.emit(out.LabelsChanged(now, number, labels, change.queued, change.text))
         elif change.action == "none":
             self.info("labels", change.text)
