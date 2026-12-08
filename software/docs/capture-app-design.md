@@ -73,7 +73,7 @@ flowchart LR
 | Part | Function |
 | --- | --- |
 | Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Finds a restart of the controller (section 7.2). Connects again if the port disappears. Writes all received and sent lines to `link.log`. |
-| Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the frames of the last 5 s. |
+| Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the recent frames: 5 s in trigger mode, 2.5 s in stream mode. The maximum memory for the frames is 256 MiB for each camera. |
 | Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). |
 | Storage writer | Writes the records to the disk in the shot record format. It encodes the images. It writes each record into a `.partial` folder, then renames it. |
 | User interface | The windows (section 10). It shows the events of the core and sends the user commands to the core. It does no capture work. |
@@ -120,11 +120,20 @@ sequenceDiagram
 1. The controller triggers the two cameras. Each camera trigger gives one frame from each camera. The default is one camera trigger for each shot (shot record format, section 5.7). The camera service gives each frame a computer time when it arrives.
 2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
 3. When the `shot_end` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
-4. For each camera trigger and each camera, the core selects the first frame that arrived from 20 ms before to 1000 ms after the trigger (first values). The window ends earlier at the next camera trigger. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+4. For each camera trigger and each camera, the core selects the first frame that arrived in the time window of the camera mode (table below). The window ends earlier at the next camera trigger. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
 5. The core does the checks (section 13) and sends the verdict to the user interface.
 6. The core gives the record to the storage writer.
 
-Frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
+Time window for the frame, from the camera trigger (first values; milestone 5 and the camera probe, issue #26, tune them):
+
+| Camera mode | Window | Reason |
+| --- | --- | --- |
+| Trigger | 20 ms before to 1000 ms after the trigger | The camera trigger starts the frame. |
+| Stream | 0 ms to 1000 ms after the trigger | The frame that contains the flashes arrives after the trigger. |
+
+In trigger mode, the frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
+
+In stream mode, the camera service keeps the frames for 2.5 s. The core does not keep the frames that it does not select. Thus stream mode gives no orphan frames.
 
 ### 7.1 Time budget
 
@@ -151,6 +160,7 @@ The controller drops a line if the computer does not read the port, and it does 
 | `radar` or `shot_det` records arrived for a shot number with no `shot` record | Waits 3 s, then writes a record with `controller_record` `null` and `radar.status` `"incomplete"`. The frames in the time window go into this record. |
 | `shot_end` says more records than arrived | `radar.status` is `"incomplete"`. The lost rows are 0. |
 | A `dump` with no `dump_end` in 30 s | Completes the missed-shot record with `status` `"incomplete"`. |
+| The controller refused the `dump`, or the link stopped before the dump data arrived | Writes the missed-shot record with `status` `"failed"`. The record has no radar data. |
 
 Each of these conditions also gives an `error` event in `events.jsonl`.
 
@@ -352,4 +362,5 @@ These later parts do not change the capture, the record format or the link.
 | A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
 | Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
-| The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s) | #28, then milestone 5 |
+| The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 2.5 s) | #28, then milestone 5 |
+| The time window in stream mode (0 ms to 1000 ms after the camera trigger) | Milestone 5, camera probe (#26) |

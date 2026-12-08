@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 2 (in progress).** The link to the controller, the simulated controller and the link check tool exist. The app has no windows at this time.
+**Status: milestone 3 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app has no windows at this time.
 
 | Document | Contents |
 | --- | --- |
@@ -103,6 +103,64 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py
+
+## Record a session without windows (flopshot-record)
+
+The tool `flopshot-record` records a session without the user interface. It starts a session in the data root, receives the shots, matches the camera frames, does the checks and writes the records. It shows one line for each event: the record number, the verdict, the checks that failed, the progress of a missed-shot transfer, the warnings and the errors.
+
+**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, arm the controller in a different way. Milestone 4 adds the arm functions to the app.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
+
+### Run it with the simulated controller
+
+The option `--sim` starts the simulated controller and two test cameras in the same program. The test cameras give synthetic images. The tool sends `trig` to the simulated controller each 15 s, so that records appear.
+
+1. Open a terminal in the folder `software\host`.
+2. Do the command:
+
+        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Justin
+
+3. Push the keys of the table below. Push `q` to end the session.
+
+### Run it with the controller board
+
+1. Connect the controller and the two cameras to the computer.
+2. Close all other programs that use the port or the cameras.
+3. Do the command (use your port name):
+
+        uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
+
+The tool uses the cameras in stream mode. Without `--camera-a` and `--camera-b`, camera A is the first USB camera and camera B is the second. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
+
+### Keys
+
+| Key | Function |
+| --- | --- |
+| `m` | Missed shot: the controller sends the last 10 s of radar data. Wait until the tool shows the result. |
+| `f` | False trigger (toggle) on the last record |
+| `b` | Bad capture (toggle) on the last record |
+| `u` | Undo the last label change of the last record |
+| `q` | End the session and stop the tool |
+
+On Windows in a console window, each key operates immediately. In other terminals, push Enter after the key.
+
+### Options
+
+| Option | Function |
+| --- | --- |
+| `--sim` | The simulated controller and two test cameras |
+| `--port COM5` | The serial port of the controller |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
+| `--every 15` | With `--sim`: the time in seconds between two `trig` commands |
+| `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
+| `--name NAME` | The session name (default `record`) |
+| `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
+| `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
+| `--no-cameras` | Do not open the cameras |
+| `--seconds S` | End the session after S seconds |
+
+The end of the session writes `session.json` with the counts. The last line in the terminal gives the counts too.
 
 ## Simulated controller
 
