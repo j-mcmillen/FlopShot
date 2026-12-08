@@ -1,0 +1,560 @@
+"""The main window (design 10.1 and 11; issues #32, #33, #34).
+
+The window shows the events of the core and sends the user commands. It does no capture
+work. All core events arrive through ``AppProxy.events`` in the UI thread.
+
+Keys (design 11): they operate when the main window has the focus and no text field is
+active. Exception (safety): Esc always sends ``Stop()`` in the main window, also from a text
+field. Esc in a dialog of the main window also sends ``Stop()``; the dialog then gets the key
+as usual. The Stop button always operates.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections import OrderedDict
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QKeyEvent
+from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLineEdit,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from flopshot.core import commands as cmd
+from flopshot.ui import style
+from flopshot.ui.bridge import AppProxy
+from flopshot.ui.fault_window import FaultWindow
+from flopshot.ui.history import HistoryStrip, RecordSummary
+from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
+from flopshot.ui.labels_bar import LabelsBar
+from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
+from flopshot.ui.messages import MessagePanel
+from flopshot.ui.preferences import Preferences
+from flopshot.ui.radar_plot import RadarPlot
+from flopshot.ui.session_dialog import SessionDialog
+from flopshot.ui.status import SessionRow, StatusRow
+
+log = logging.getLogger(__name__)
+
+#: Records kept in memory with their images and radar data (the history keeps 10 summaries).
+RECORDS_IN_MEMORY = 3
+COUNTDOWN_INTERVAL_MS = 250
+
+#: The button bar of design 10.1: (action, text, tooltip). The key is first in the text.
+BUTTONS: tuple[tuple[Action, str, str], ...] = (
+    (Action.READY, "R  Ready", "Arm the strobe, or extend the arm time (key R)"),
+    (Action.STOP, "Esc  Stop", "Disarm the strobe now (key Esc)"),
+    (Action.MISSED, "M  Missed shot", "The controller did not see a shot (key M)"),
+    (Action.FALSE_TRIGGER, "F  False trigger", "Toggle the false-trigger report (key F)"),
+    (Action.BAD_CAPTURE, "B  Bad capture", "Toggle the bad-capture report (key B)"),
+    (Action.UNDO, "Ctrl+Z  Undo", "Undo the last label change of the last record"),
+)
+
+
+def is_text_field(widget: QObject | None) -> bool:
+    """True for a widget that takes typed text."""
+    if isinstance(widget, QLineEdit | QTextEdit | QPlainTextEdit | QAbstractSpinBox):
+        return not (isinstance(widget, QLineEdit) and widget.isReadOnly())
+    return isinstance(widget, QComboBox) and widget.isEditable()
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        proxy: AppProxy,
+        prefs: Preferences | None = None,
+        *,
+        store: QSettings | None = None,
+        data_root: Path | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.proxy = proxy
+        self.prefs = prefs or Preferences()
+        self.store = store
+        self.data_root = data_root
+        self.mapper = ActionMapper(proxy.now_ns, self.prefs.clubs, self.prefs.players)
+        self.records: OrderedDict[int, Any] = OrderedDict()  # newest last
+        self.checks_of: dict[int, dict[str, Any] | None] = {}
+        self.shown_number: int | None = None
+        self.fault_window: FaultWindow | None = None
+        self.close_after_end = False
+        self.setWindowTitle("FlopShot capture")
+        self.resize(1500, 1000)
+        self._build()
+        self._build_menus()
+        self._connect_events()
+        self.countdown = QTimer(self)
+        self.countdown.setInterval(COUNTDOWN_INTERVAL_MS)
+        self.countdown.timeout.connect(self.tick)
+        self.countdown.start()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self.update_session_state()
+
+    # ================================================================== layout
+
+    def _build(self) -> None:
+        central = QWidget()
+        central.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCentralWidget(central)
+        layout = QVBoxLayout(central)
+        layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(4)
+        self.status_row = StatusRow()
+        self.session_row = SessionRow()
+        self.verdict_bar = VerdictBar()
+        self.labels_bar = LabelsBar()
+        self.labels_bar.set_lists(self.prefs.clubs, self.prefs.players)
+        self.image_pair = ImagePair()
+        self.checks_list = ChecksList()
+        self.radar_plot = RadarPlot()
+        self.history = HistoryStrip()
+        self.messages = MessagePanel()
+        top = QSplitter(Qt.Orientation.Horizontal)
+        top.addWidget(self.image_pair)
+        top.addWidget(self.checks_list)
+        top.setStretchFactor(0, 3)
+        top.setStretchFactor(1, 1)
+        top.setSizes([1000, 420])
+        middle = QSplitter(Qt.Orientation.Vertical)
+        middle.addWidget(top)
+        middle.addWidget(self.radar_plot)
+        middle.setStretchFactor(0, 3)
+        middle.setStretchFactor(1, 2)
+        layout.addWidget(self.status_row)
+        layout.addWidget(self.session_row)
+        layout.addWidget(self.verdict_bar)
+        layout.addWidget(self.labels_bar)
+        layout.addWidget(middle, 1)
+        layout.addWidget(self.history)
+        layout.addLayout(self._build_buttons())
+        layout.addWidget(self.messages)
+        self.messages.setMaximumHeight(140)
+
+    def _build_buttons(self) -> QHBoxLayout:
+        row = QHBoxLayout()
+        self.buttons: dict[Action, QPushButton] = {}
+        for action, text, tip in BUTTONS:
+            button = QPushButton(text)
+            button.setToolTip(tip)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
+            button.setMinimumHeight(56)
+            style.set_font(button, 16, bold=True)
+            if action is Action.STOP:
+                button.setStyleSheet(style.button_css(style.FAIL))
+            elif action is Action.MISSED:
+                button.setStyleSheet(style.button_css(style.MISSED))
+            button.clicked.connect(lambda _=False, a=action: self.on_button(a))
+            self.buttons[action] = button
+            row.addWidget(button, 2 if action in (Action.STOP, Action.MISSED) else 1)
+        return row
+
+    def _build_menus(self) -> None:
+        bar = self.menuBar()
+        session = bar.addMenu("&Session")
+        self.start_action = QAction("Start a session...", self)
+        self.start_action.triggered.connect(self.start_session_dialog)
+        self.end_action = QAction("End the session", self)
+        self.end_action.triggered.connect(self.end_session_from_menu)
+        self.note_action = QAction("Note for the last record (N)", self)
+        self.note_action.triggered.connect(lambda: self.do_action(KeyAction(Action.NOTE)))
+        quit_action = QAction("Quit", self)
+        quit_action.triggered.connect(self.close)
+        for action in (self.start_action, self.end_action, self.note_action):
+            session.addAction(action)
+        session.addSeparator()
+        session.addAction(quit_action)
+        tools = bar.addMenu("&Tools")
+        self.settings_action = QAction("Settings...", self)
+        self.settings_action.triggered.connect(self.open_settings)
+        self.preview_action = QAction("Setup preview...", self)
+        self.preview_action.triggered.connect(self.open_preview)
+        tools.addAction(self.settings_action)
+        tools.addAction(self.preview_action)
+        connection = bar.addMenu("&Connection")
+        for target, text in (
+            ("controller", "Connect the controller again"),
+            ("a", "Connect camera A again"),
+            ("b", "Connect camera B again"),
+        ):
+            action = QAction(text, self)
+            action.triggered.connect(lambda _=False, t=target: self.reconnect(t))
+            connection.addAction(action)
+
+    def _connect_events(self) -> None:
+        ev = self.proxy.events
+        ev.link_status.connect(self.on_link_status)
+        ev.arm_state.connect(self.on_arm_state)
+        ev.camera_status.connect(self.on_camera_status)
+        ev.record_completed.connect(self.on_record_completed)
+        ev.record_written.connect(self.on_record_written)
+        ev.dump_progress.connect(self.verdict_bar.show_dump)
+        ev.labels_changed.connect(self.on_labels_changed)
+        ev.current_values.connect(self.on_current_values)
+        ev.disk_status.connect(self.status_row.set_disk)
+        ev.message.connect(self.on_message)
+        ev.session_counts.connect(self.session_row.set_counts)
+        ev.fault_raised.connect(self.on_fault_raised)
+        ev.fault_cleared.connect(self.on_fault_cleared)
+        ev.session_ended.connect(self.on_session_ended)
+        ev.controller_restarted.connect(self.on_controller_restarted)
+        ev.shot_started.connect(self.on_shot_started)
+        ev.app_started.connect(self.on_app_started)
+        ev.app_ended.connect(self.on_app_ended)
+        self.status_row.reconnect.connect(self.reconnect)
+        self.labels_bar.current_changed.connect(self.on_current_selected)
+        self.labels_bar.apply_requested.connect(
+            lambda: self.on_button(Action.APPLY)  # same as key L
+        )
+        self.labels_bar.note_entered.connect(self.on_note_entered)
+        self.history.selected.connect(self.show_record)
+
+    # ================================================================== keys and buttons
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        if event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
+            return False
+        assert isinstance(event, QKeyEvent)
+        key_action = action_for_key(event.key(), event.modifiers())
+        if key_action is None:
+            return False
+        window = obj.window()
+        if key_action.action is Action.STOP:
+            if window is self:
+                self.do_action(key_action)
+                focus = QApplication.focusWidget()
+                if is_text_field(focus) and focus is not None and focus.window() is self:
+                    focus.clearFocus()
+                    self.centralWidget().setFocus()
+                return True
+            if obj is window and self._is_my_window(window):
+                self.send_stop()  # the dialog gets the key too (for example to close)
+            return False
+        if window is not self:
+            return False
+        if is_text_field(QApplication.focusWidget()) or is_text_field(obj):
+            return False
+        if event.isAutoRepeat():
+            return True  # a held key sends its command one time
+        self.do_action(key_action)
+        return True
+
+    def _is_my_window(self, window: QWidget) -> bool:
+        parent = window.parentWidget()
+        while parent is not None:
+            if parent is self:
+                return True
+            parent = parent.parentWidget()
+        return False
+
+    def on_button(self, action: Action) -> None:
+        self.do_action(KeyAction(action))
+        self.centralWidget().setFocus()
+
+    def send_stop(self) -> None:
+        """Stop: only ``Stop()``, never an activity before it (keys.py)."""
+        if not self.proxy.command(cmd.Stop()):
+            self.messages.add("info", "", "No session: nothing to stop.")
+
+    def do_action(self, key_action: KeyAction) -> None:
+        """The commands of a key or a button (UserActivity first, except Stop)."""
+        if key_action.action is Action.STOP:
+            self.send_stop()
+            return
+        try:
+            commands = self.mapper.commands_for(key_action)
+        except Exception as exc:  # for example a contract name that the core does not have
+            log.exception("key action %s", key_action)
+            self.messages.add("error", "app", f"The key did not operate: {exc}")
+            return
+        sent = [self.proxy.command(c) for c in commands]
+        if commands and not all(sent):
+            self.messages.add("info", "", "No session. Start a session first (menu Session).")
+        if key_action.action is Action.NOTE:
+            summary = None if self.shown_number is None else self.history.summary(self.shown_number)
+            self.labels_bar.open_note(summary.note if summary else "")
+
+    def send_with_activity(self, make: Callable[[], Any]) -> None:
+        """A button or a selector of the main window: ``UserActivity()``, then the command."""
+        try:
+            ok = self.proxy.command(cmd.UserActivity()) and self.proxy.command(make())
+        except Exception as exc:  # for example a contract name that the core does not have
+            log.exception("command of a button")
+            self.messages.add("error", "app", f"The command did not operate: {exc}")
+            return
+        if not ok:
+            self.messages.add("info", "", "No session. Start a session first (menu Session).")
+
+    def reconnect(self, target: str) -> None:
+        self.send_with_activity(lambda: cmd.Reconnect(target))
+
+    def on_current_selected(self, field: str, value: str | None) -> None:
+        self.send_with_activity(lambda: cmd.SetCurrent(field, value))  # type: ignore[arg-type]
+
+    def on_note_entered(self, text: str) -> None:
+        self.send_with_activity(lambda: cmd.SetNote(text))
+        self.centralWidget().setFocus()
+
+    # ================================================================== session
+
+    def update_session_state(self) -> None:
+        state = self.proxy.state
+        self.start_action.setEnabled(state == "none")
+        self.end_action.setEnabled(state == "running")
+
+    def start_session_dialog(self) -> None:
+        if self.proxy.state != "none":
+            self.messages.add("info", "", "A session is open. End it first.")
+            return
+        dialog = SessionDialog(self.prefs, self.data_root, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        self.start_with(dialog.session_params(), dialog.preferences())
+
+    def start_with(self, params: Any, prefs: Preferences) -> bool:
+        """Start a session with these values (the start-session window gives them)."""
+        self.prefs = prefs
+        self.prefs.save(self.store)
+        players = list(params.players)
+        if params.player is not None and params.player not in players:
+            players.append(params.player)
+        self.mapper.clubs = list(prefs.clubs)
+        self.mapper.players = players
+        self.mapper.current = {"club": params.club, "ball": params.ball, "player": params.player}
+        self.labels_bar.set_lists(prefs.clubs, players)
+        self.labels_bar.set_current(params.club, params.ball, params.player)
+        if not self.proxy.start_session(params):
+            self.messages.add("warning", "", "A session is open. End it first.")
+            return False
+        self.session_row.set_name(params.name)
+        self.messages.add("info", "", f"The session '{params.name}' starts. Wait.")
+        self.update_session_state()
+        return True
+
+    def confirm(self, text: str) -> bool:
+        """A yes/no question. Tests replace this method."""
+        answer = QMessageBox.question(self, "FlopShot", text)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def end_session_from_menu(self) -> None:
+        if self.proxy.state != "running":
+            return
+        if self.confirm("End the session? The app sends stop to the controller."):
+            self.end_session()
+
+    def end_session(self) -> bool:
+        if self.proxy.state != "running":
+            return False
+        self.send_stop()  # disarm at once; the end of the session also sends stop last
+        ok = self.proxy.end_session()
+        if ok:
+            self.messages.add("info", "", "The session ends. Wait: the records are written.")
+        self.update_session_state()
+        return ok
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        state = self.proxy.state
+        if state == "none":
+            self.countdown.stop()
+            app = QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+            event.accept()
+            return
+        event.ignore()
+        if state in ("starting", "ending"):
+            self.close_after_end = state == "ending" or self.close_after_end
+            text = "The session starts. Wait, then close again."
+            if state == "ending":
+                text = "The session ends. The app closes when the end is complete."
+            self.messages.add("info", "", text)
+            return
+        if self.confirm("End the session and close the app?"):
+            self.close_after_end = True
+            self.end_session()
+
+    def on_app_started(self, event: Any) -> None:
+        self.update_session_state()
+        if event.ok:
+            folder = f" Folder: {event.folder}." if event.folder else ""
+            self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
+        else:
+            self.messages.add("error", "app", event.text)
+            self.session_row.set_name("")
+            self.status_row.clear()
+
+    def on_app_ended(self, event: Any) -> None:
+        self.update_session_state()
+        level = "info" if event.ok else "error"
+        counts = f" Counts: {event.counts}" if event.counts else ""
+        self.messages.add(level, "app", f"{event.text}{counts}")
+        for text in event.errors:
+            self.messages.add("error", "app", text)
+        self.session_row.set_name("")
+        self.status_row.clear()
+        self.verdict_bar.clear_dump()
+        if self.close_after_end:
+            QTimer.singleShot(0, self.close)
+
+    # ================================================================== other windows
+
+    def open_settings(self) -> None:
+        try:
+            from flopshot.ui import settings_window
+        except ImportError:
+            self.messages.add("warning", "", "The settings window is not available.")
+            return
+        settings_window.open_settings(self, self.proxy)
+
+    def open_preview(self) -> None:
+        try:
+            from flopshot.ui import preview_window
+        except ImportError:
+            self.messages.add("warning", "", "The setup preview is not available.")
+            return
+        preview_window.open_preview(self, self.proxy)
+
+    # ================================================================== core events
+
+    def tick(self) -> None:
+        now = self.proxy.now_ns()
+        self.status_row.tick(now)
+        self.session_row.tick(now)
+
+    def on_link_status(self, status: Any) -> None:
+        old = self.status_row.link
+        self.status_row.set_link(status)
+        if old is None or (old.connected, old.ready) != (status.connected, status.ready):
+            level = "info" if status.connected else "warning"
+            self.messages.add(level, "controller", status.text)
+
+    def on_camera_status(self, status: Any) -> None:
+        old = self.status_row.cameras.get(status.camera)
+        self.status_row.set_camera(status)
+        if old is None or old.connected != status.connected:
+            level = "info" if status.connected else "warning"
+            self.messages.add(level, f"camera {status.camera.upper()}", status.text)
+
+    def on_arm_state(self, arm: Any) -> None:
+        self.status_row.set_arm(arm)
+        self.session_row.set_arm(arm)
+        self.tick()
+
+    def on_message(self, message: Any) -> None:
+        self.messages.add(message.level, message.source, message.text)
+
+    def on_controller_restarted(self, event: Any) -> None:
+        self.messages.add("warning", "controller", event.text)
+
+    def on_shot_started(self, event: Any) -> None:
+        self.verdict_bar.set_activity(f"Shot #{event.number:04d}: receiving the data")
+
+    def on_session_ended(self, event: Any) -> None:
+        self.messages.add("info", "app", f"Session folder: {event.folder}")
+
+    def on_current_values(self, values: Any) -> None:
+        self.mapper.current = {"club": values.club, "ball": values.ball, "player": values.player}
+        self.labels_bar.set_current(values.club, values.ball, values.player)
+
+    def on_record_completed(self, event: Any) -> None:
+        summary = RecordSummary.from_completed(event)
+        self.history.add(summary)
+        self.records[event.number] = event.record
+        self.checks_of[event.number] = event.checks
+        while len(self.records) > RECORDS_IN_MEMORY:
+            old, _ = self.records.popitem(last=False)
+            self.checks_of.pop(old, None)
+        if event.kind == "missed" and self.verdict_bar.dump_number == event.number:
+            self.verdict_bar.clear_dump()
+        self.verdict_bar.set_activity("")
+        self.show_record(event.number)
+
+    def show_record(self, number: int) -> None:
+        """Show a record of the history: complete if it is in memory, else its summary."""
+        summary = self.history.summary(number)
+        if summary is None:
+            return
+        self.shown_number = number
+        record = self.records.get(number)
+        self.verdict_bar.show_summary(summary, in_memory=record is not None)
+        if record is None:
+            self.image_pair.show_text("the record is not in memory")
+            failed = [
+                {"name": n, "pass": False, "required": True, "text": "failed"}
+                for n in summary.failed
+            ]
+            self.checks_list.show_checks({"results": failed}, "No failed check")
+            self.radar_plot.clear_plot("The record is not in memory.")
+            return
+        if summary.kind == "missed":
+            self.image_pair.show_text("a missed-shot record has no images")
+            self.checks_list.show_checks(
+                None, f"Missed-shot record: status {summary.status or '-'}"
+            )
+        else:
+            self.image_pair.show_record(record)
+            self.checks_list.show_checks(self.checks_of.get(number))
+        self.radar_plot.show_record(record)
+
+    def on_labels_changed(self, event: Any) -> None:
+        summary = self.history.update_labels(event.number, event.labels, bool(event.queued))
+        if summary is not None and self.shown_number == event.number:
+            self.verdict_bar.show_labels(summary)
+        if event.text:
+            self.messages.add("info", "labels", event.text)
+
+    def on_record_written(self, event: Any) -> None:
+        if not event.ok:
+            self.messages.add("error", "storage", event.text)
+        if event.number is None:
+            return
+        summary = self.history.summary(event.number)
+        if summary is not None and summary.pending:
+            # The writer has the record on the disk: the queued label changes follow it.
+            summary = self.history.set_pending(event.number, False)
+            if summary is not None and self.shown_number == event.number:
+                self.verdict_bar.show_labels(summary)
+
+    def on_fault_raised(self, event: Any) -> None:
+        window = self.fault_window
+        if window is None or not window.isVisible():
+            window = FaultWindow(self)
+            window.acknowledged.connect(self.on_fault_acknowledged)
+            self.fault_window = window
+        window.add_fault(event.text, bool(event.power_off))
+        window.open()
+        window.raise_()
+        self.messages.add("error", "controller", event.text)
+
+    def on_fault_acknowledged(self) -> None:
+        try:
+            self.proxy.command(cmd.AcknowledgeFault())
+        except Exception as exc:
+            log.exception("AcknowledgeFault")
+            self.messages.add("error", "app", f"The acknowledgement did not operate: {exc}")
+        self.fault_window = None
+        self.messages.add("info", "", "Fault window closed. Push R to arm again.")
+
+    def on_fault_cleared(self, event: Any) -> None:
+        window = self.fault_window
+        if window is not None and window.isVisible():
+            window.close_without_acknowledge()
+        self.fault_window = None

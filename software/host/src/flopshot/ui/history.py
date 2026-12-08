@@ -1,0 +1,195 @@
+"""The summaries of the records and the history strip (design 10.1: the last 10 records).
+
+A click on an entry asks the main window to show that record. The main window keeps only
+the newest records in memory (with images and radar data); for an older record it shows the
+summary.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+
+from flopshot.ui import style
+
+HISTORY_LENGTH = 10
+
+
+def local_time_text(utc_text: str | None) -> str:
+    """``HH:MM:SS`` in local time of an ISO 8601 UTC time, or ``""``."""
+    if not utc_text:
+        return ""
+    try:
+        moment = datetime.fromisoformat(utc_text)
+    except ValueError:
+        return ""
+    return moment.astimezone().strftime("%H:%M:%S")
+
+
+def failed_check_text(name: str) -> str:
+    """Short text of a failed check: ``frame_b`` gives ``no frame B``."""
+    if name in ("frame_a", "frame_b"):
+        return f"no frame {name[-1].upper()}"
+    return name
+
+
+@dataclass(frozen=True, slots=True)
+class RecordSummary:
+    """What the UI keeps of each record after the record itself leaves the memory."""
+
+    number: int
+    kind: str  # "shot" or "missed"
+    verdict: str | None  # "pass", "fail" or None (missed)
+    status: str | None  # missed records: "ok", "incomplete", "failed"
+    failed: tuple[str, ...]
+    trigger: str | None
+    time_text: str
+    club: str | None
+    ball: str | None
+    player: str | None
+    false_trigger: bool = False
+    bad_capture: bool = False
+    note: str = ""
+    pending: bool = False  # a label change waits for the writer
+
+    @classmethod
+    def from_completed(cls, event: Any) -> RecordSummary:
+        record = event.record
+        labels = getattr(record, "labels", None)
+        if event.kind == "missed":
+            when = getattr(record, "press_utc", None)
+            trigger = None
+        else:
+            when = getattr(record, "created_utc", None)
+            trigger = getattr(record, "trigger", None)
+        return cls(
+            number=event.number,
+            kind=event.kind,
+            verdict=event.verdict,
+            status=event.status,
+            failed=tuple(event.failed),
+            trigger=trigger,
+            time_text=local_time_text(when),
+            club=None if labels is None else labels.club,
+            ball=None if labels is None else labels.ball,
+            player=None if labels is None else labels.player,
+            false_trigger=bool(labels and labels.false_trigger),
+            bad_capture=bool(labels and labels.bad_capture),
+            note="" if labels is None else labels.note,
+        )
+
+    def with_labels(self, labels: Any, pending: bool) -> RecordSummary:
+        return replace(
+            self,
+            club=labels.club,
+            ball=labels.ball,
+            player=labels.player,
+            false_trigger=bool(labels.false_trigger),
+            bad_capture=bool(labels.bad_capture),
+            note=labels.note,
+            pending=pending,
+        )
+
+    @property
+    def verdict_text(self) -> str:
+        if self.kind == "missed":
+            return "MISSED" if self.status in (None, "ok") else f"MISSED ({self.status})"
+        return (self.verdict or "?").upper()
+
+    @property
+    def colour(self) -> str:
+        if self.kind == "missed":
+            return style.MISSED
+        return style.PASS if self.verdict == "pass" else style.FAIL
+
+    def strip_text(self) -> str:
+        """``#0042 PASS 7i``, ``#0041 FAIL no frame_b``, ``#0040 MISSED``."""
+        parts = [f"#{self.number:04d}", self.verdict_text]
+        if self.kind == "shot" and self.verdict != "pass" and self.failed:
+            parts.append(failed_check_text(self.failed[0]))
+        elif self.club:
+            parts.append(self.club)
+        if self.false_trigger:
+            parts.append("FT")
+        if self.bad_capture:
+            parts.append("BAD")
+        return " ".join(parts)
+
+
+class HistoryStrip(QFrame):
+    """The last 10 records, the newest first. ``selected`` gives the record number."""
+
+    selected = Signal(int)
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.summaries: list[RecordSummary] = []  # newest first
+        self._layout = QHBoxLayout(self)
+        self._layout.setContentsMargins(4, 2, 4, 2)
+        self._buttons: list[QPushButton] = []
+        self._empty = QLabel("No records yet")
+        self._empty.setStyleSheet(f"color: {style.MUTED};")
+        self._layout.addWidget(self._empty)
+        self._layout.addStretch(1)
+
+    def add(self, summary: RecordSummary) -> None:
+        self.summaries = [s for s in self.summaries if s.number != summary.number]
+        self.summaries.insert(0, summary)
+        del self.summaries[HISTORY_LENGTH:]
+        self._rebuild()
+
+    def update_labels(self, number: int, labels: Any, pending: bool) -> RecordSummary | None:
+        for index, summary in enumerate(self.summaries):
+            if summary.number == number:
+                self.summaries[index] = summary.with_labels(labels, pending)
+                self._rebuild()
+                return self.summaries[index]
+        return None
+
+    def set_pending(self, number: int, pending: bool) -> RecordSummary | None:
+        for index, summary in enumerate(self.summaries):
+            if summary.number == number:
+                self.summaries[index] = replace(summary, pending=pending)
+                self._rebuild()
+                return self.summaries[index]
+        return None
+
+    def summary(self, number: int) -> RecordSummary | None:
+        return next((s for s in self.summaries if s.number == number), None)
+
+    def clear(self) -> None:
+        self.summaries = []
+        self._rebuild()
+
+    def button_texts(self) -> list[str]:
+        return [b.text() for b in self._buttons]
+
+    def click(self, index: int) -> None:
+        """For tests: a click on an entry (0 = newest)."""
+        self._buttons[index].click()
+
+    def _rebuild(self) -> None:
+        for button in self._buttons:
+            self._layout.removeWidget(button)
+            button.hide()
+            button.deleteLater()
+        self._buttons = []
+        self._empty.setVisible(not self.summaries)
+        for index, summary in enumerate(self.summaries):
+            button = QPushButton(summary.strip_text() + (" *" if summary.pending else ""))
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setStyleSheet(
+                f"QPushButton {{ border-left: 6px solid {summary.colour}; padding: 4px 8px; "
+                "text-align: left; }"
+            )
+            tip = f"Record {summary.number}: {summary.verdict_text} {summary.time_text}"
+            if summary.failed:
+                tip += "\nFailed: " + ", ".join(summary.failed)
+            button.setToolTip(tip)
+            button.clicked.connect(lambda _=False, n=summary.number: self.selected.emit(n))
+            self._layout.insertWidget(index, button)
+            self._buttons.append(button)

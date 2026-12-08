@@ -1,0 +1,69 @@
+"""Colours, fonts and the dark style of the windows (readable from the mat, design 10.1)."""
+
+from __future__ import annotations
+
+from PySide6.QtGui import QColor, QFont, QPalette
+from PySide6.QtWidgets import QApplication, QWidget
+
+PASS = "#1e9e48"
+FAIL = "#d0312d"
+MISSED = "#e67e22"
+ARMED = "#d0312d"
+WARNING = "#e6a118"
+OK = "#2fb35a"
+MUTED = "#8a8f98"
+NEUTRAL = "#3a3f47"
+BACKGROUND = "#16181c"
+PANEL = "#20232a"
+TEXT = "#e8e8e8"
+
+LEVEL_COLOURS = {"info": TEXT, "warning": WARNING, "error": "#ff5a52"}
+
+
+def apply_dark_style(app: QApplication) -> None:
+    """The Fusion style with a dark palette and a larger base font."""
+    app.setStyle("Fusion")
+    palette = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: BACKGROUND,
+        QPalette.ColorRole.WindowText: TEXT,
+        QPalette.ColorRole.Base: PANEL,
+        QPalette.ColorRole.AlternateBase: BACKGROUND,
+        QPalette.ColorRole.Text: TEXT,
+        QPalette.ColorRole.Button: NEUTRAL,
+        QPalette.ColorRole.ButtonText: TEXT,
+        QPalette.ColorRole.ToolTipBase: PANEL,
+        QPalette.ColorRole.ToolTipText: TEXT,
+        QPalette.ColorRole.Highlight: "#2d6cdf",
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.PlaceholderText: MUTED,
+    }
+    for role, colour in roles.items():
+        palette.setColor(role, QColor(colour))
+    app.setPalette(palette)
+    font = app.font()
+    font.setPointSize(max(font.pointSize(), 11))
+    app.setFont(font)
+
+
+def set_font(widget: QWidget, point_size: int, bold: bool = False) -> None:
+    font = QFont(widget.font())
+    font.setPointSize(point_size)
+    font.setBold(bold)
+    widget.setFont(font)
+
+
+def badge_css(background: str, foreground: str = "#ffffff") -> str:
+    return (
+        f"background-color: {background}; color: {foreground}; border-radius: 4px; "
+        "padding: 2px 8px;"
+    )
+
+
+def button_css(background: str, foreground: str = "#ffffff") -> str:
+    """A flat push button with a strong colour (Stop, Missed shot)."""
+    return (
+        f"QPushButton {{ background-color: {background}; color: {foreground}; "
+        "border: 1px solid #000000; border-radius: 4px; padding: 6px; }"
+        "QPushButton:pressed { background-color: #555555; }"
+    )
