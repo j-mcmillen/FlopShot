@@ -19,7 +19,6 @@ whose header gives a size other than the size of the frame is not decoded.
 from __future__ import annotations
 
 import contextlib
-import struct
 import time
 from collections import deque
 from collections.abc import Callable
@@ -40,6 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from flopshot.cameras.payload import jpeg_info
 from flopshot.core import commands as cmd
 from flopshot.ui.focus import BestFocus, focus_value
 
@@ -86,40 +86,10 @@ class PreviewProxy(Protocol):
 # ----- frame data (no Qt) ---------------------------------------------------------------------
 
 
-#: The JPEG start-of-frame markers (the frame header gives the image size).
-_SOF_MARKERS = frozenset(
-    {0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF}
-)
-
-
 def jpeg_size(data: bytes | bytearray | memoryview) -> tuple[int, int] | None:
     """(width, height) from the frame header of a JPEG, or None if there is no valid one."""
-    view = memoryview(data).cast("B")
-    if len(view) < 4 or view[0] != 0xFF or view[1] != 0xD8:
-        return None
-    i = 2
-    while i + 4 <= len(view):
-        if view[i] != 0xFF:
-            return None
-        marker = view[i + 1]
-        if marker == 0xFF:  # fill byte
-            i += 1
-            continue
-        if marker in (0x01, *range(0xD0, 0xD8)):  # markers without a length
-            i += 2
-            continue
-        if marker in (0xD9, 0xDA):  # end of image, start of scan: no frame header before
-            return None
-        (length,) = struct.unpack_from(">H", view, i + 2)
-        if length < 2:
-            return None
-        if marker in _SOF_MARKERS:
-            if i + 9 > len(view):
-                return None
-            height, width = struct.unpack_from(">HH", view, i + 5)
-            return width, height
-        i += 2 + length
-    return None
+    info = jpeg_info(memoryview(data))
+    return None if info is None else (info.width, info.height)
 
 
 def decode_payload(
