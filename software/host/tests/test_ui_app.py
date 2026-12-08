@@ -1,5 +1,5 @@
-"""The entry point ``flopshot``, the app wiring, the real core with the simulated controller,
-and the safety rule of the UI (it never contains an arm command)."""
+"""The entry point ``flopshot``, the app wiring and the real core with the simulated
+controller. The safety scan of the UI source is in test_core_safety.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
-from test_core_safety import _string_constants, is_arm_command
 from ui_rig import process_events, qapp
 
 from flopshot.__main__ import build_parser, main
@@ -21,28 +20,6 @@ from flopshot.ui import app as ui_app
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
-
-UI = Path(__file__).resolve().parents[1] / "src" / "flopshot" / "ui"
-
-
-def test_no_arm_command_text_in_the_ui() -> None:
-    files = sorted(UI.rglob("*.py"))
-    assert len(files) > 10
-    found = [
-        f"{p.name}:{line}: {text!r}"
-        for p in files
-        for line, text in _string_constants(p)
-        if is_arm_command(text)
-    ]
-    assert found == []
-
-
-def test_the_ui_sends_no_link_command_itself() -> None:
-    """The UI talks to the core only: no link, no transport request in its code."""
-    for path in UI.rglob("*.py"):
-        text = path.read_text(encoding="utf-8")
-        assert ".request(" not in text, path.name
-        assert "LinkClient" not in text, path.name
 
 
 def test_main_needs_a_controller_option(capsys: pytest.CaptureFixture[str]) -> None:

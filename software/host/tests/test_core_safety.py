@@ -223,6 +223,83 @@ def test_arm_link_close_refuses_and_waits() -> None:
         ArmLink(Slow()).request("stop")  # stop goes through SafeLink
 
 
+#: The UI (flopshot.ui) talks to the core only through ``CaptureApp.command`` and the
+#: read-only accessors (contract sections 1 and 4). These names give a way around the arm
+#: manager: the UI must not use them.
+UI_FORBIDDEN_NAMES = frozenset(
+    {"ArmLink", "SafeLink", "LinkClient", "ArmManager", "Requester", "Core", "Jobs"}
+)
+#: Calls and attributes that reach the link, the transport or the core object of CaptureApp.
+UI_FORBIDDEN_CALLS = frozenset({"request", "write_line", "check_arm_command", "check_command"})
+UI_FORBIDDEN_ATTRIBUTES = frozenset({"core", "transport", "link_log", "services", "writer"})
+#: Modules of the core and the link that the UI must not import. ui/app.py makes the
+#: transport of the session (contract section 6): only it imports flopshot.link.transport.
+UI_FORBIDDEN_MODULES = ("flopshot.core.safety", "flopshot.core.arm", "flopshot.core.core")
+UI_LINK_IMPORTS = {"app.py": {"flopshot.link.transport"}}
+
+
+def _ui_violations(path: Path) -> list[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found: list[str] = []
+    allowed_link = UI_LINK_IMPORTS.get(path.name, set())
+    for node in ast.walk(tree):
+        where = f"{path.name}:{getattr(node, 'lineno', 0)}"
+        if isinstance(node, ast.ImportFrom | ast.Import):
+            modules = (
+                [node.module or ""]
+                if isinstance(node, ast.ImportFrom)
+                else [a.name for a in node.names]
+            )
+            names = [a.name for a in node.names]
+            for module in modules:
+                full = [module] + [f"{module}.{n}" for n in names]
+                if any(m.startswith(UI_FORBIDDEN_MODULES) for m in full):
+                    found.append(f"{where}: import {module}")
+                if module.startswith("flopshot.link") and module not in allowed_link:
+                    found.append(f"{where}: import {module}")
+            found += [f"{where}: import {n}" for n in names if n in UI_FORBIDDEN_NAMES]
+        elif isinstance(node, ast.Name) and node.id in UI_FORBIDDEN_NAMES:
+            found.append(f"{where}: {node.id}")
+        elif isinstance(node, ast.Call) and _name(node.func) in UI_FORBIDDEN_CALLS:
+            found.append(f"{where}: call {_name(node.func)}()")
+        elif isinstance(node, ast.Attribute) and node.attr in UI_FORBIDDEN_ATTRIBUTES:
+            found.append(f"{where}: .{node.attr}")
+    return found
+
+
+def test_the_ui_is_in_the_scan_and_never_reaches_the_link() -> None:
+    """flopshot.ui (milestone 4): no arm command text (the scan above covers it), no request
+    to the link, no ArmLink or SafeLink, no way around the arm manager."""
+    ui = sorted((SRC / "ui").rglob("*.py"))
+    assert len(ui) > 15
+    assert set(ui) <= set(_scanned_files())
+    arm_text = [
+        f"{p.name}:{n}: {t!r}" for p in ui for n, t in _string_constants(p) if is_arm_command(t)
+    ]
+    assert arm_text == []
+    assert [v for p in ui for v in _ui_violations(p)] == []
+
+
+def test_the_ui_scan_finds_a_way_around_the_arm_manager(tmp_path: Path) -> None:
+    module = tmp_path / "w.py"
+    module.write_text(
+        "from flopshot.core.safety import ArmLink\n"
+        "from flopshot.link.client import LinkClient\n"
+        "import flopshot.core.arm\n"
+        "proxy.app.core.handle(x)\n"
+        "proxy.app.link.request('stop')\n"
+        "ArmLink(link)\n",
+        "utf-8",
+    )
+    found = _ui_violations(module)
+    assert any("flopshot.core.safety" in v for v in found)
+    assert any("flopshot.link.client" in v for v in found)
+    assert any("flopshot.core.arm" in v for v in found)
+    assert any(".core" in v for v in found)
+    assert any("call request()" in v for v in found)
+    assert any(v.endswith(": ArmLink") for v in found)
+
+
 def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
     module = tmp_path / "m.py"
     module.write_text('link.request("ready 300")\nif state == "ready":\n    pass\n', "utf-8")
