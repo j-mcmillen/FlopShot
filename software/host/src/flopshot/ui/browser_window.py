@@ -1,0 +1,880 @@
+"""The shot browser window (issues #39 and #40, milestone 6).
+
+``open_browser(parent, app_proxy, data_root)`` opens one non-modal window. The main window
+opens it from the menu "Tools", "Shot browser", also without a session and while a session
+records.
+
+- Left: the sessions (several at a time) and the filters, with the count of the records.
+- Middle: the records table (sortable, several rows at a time).
+- Bottom, tab "Record": the selected record with the widgets of the last-shot view (images,
+  checks, radar plot), read from the disk in a worker thread, and the label editor.
+- Bottom, tab "Statistics": the statistics of the selected sessions, "Save CSV" and "Save
+  report".
+- "Export...": the export window for the records that the filter shows.
+
+The data work runs in worker threads (``browser_jobs``): the index, the edits, the statistics,
+the record files, the export. The capture never waits for the browser. Qt objects stay in the
+UI thread. The records of the session that this app records go to the core as
+``EditRecordLabels`` (contract RULE, ``browser_api.ProxyRunningSession``). The window reads
+that session again after ``record_written`` and ``labels_changed``.
+
+Keys (design 11): the keys of the main window do not operate in this window. Esc is Stop, as
+in the other windows of the app: the window sends ``Stop()`` and stays open.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import logging
+from collections.abc import Callable, Iterable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QObject, Qt, QTimer
+from PySide6.QtGui import QCloseEvent, QKeyEvent
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSplitter,
+    QTableView,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from flopshot.core import commands as cmd
+from flopshot.ui.browser_api import DatasetApi, ProxyRunningSession, load_api
+from flopshot.ui.browser_detail import DetailPanel, read_detail
+from flopshot.ui.browser_edit import EditPanel
+from flopshot.ui.browser_export import ExportDialog, default_export_folder
+from flopshot.ui.browser_filters import FilterPanel, describe_filter
+from flopshot.ui.browser_jobs import JobRunner
+from flopshot.ui.browser_model import (
+    COL_TIME,
+    COL_VERDICT,
+    RecordKey,
+    RecordsModel,
+    VerdictDelegate,
+    record_key,
+    session_text,
+)
+from flopshot.ui.browser_stats import StatsPanel
+from flopshot.ui.keys import DEFAULT_CLUBS, Action, action_for_key
+
+log = logging.getLogger(__name__)
+
+TITLE = "FlopShot: shot browser"
+DEFAULT_SIZE = (1360, 840)
+#: Wait after a record or a label change of the running session before the index reads it
+#: again (several events in a row give one read; the writer completes the file first).
+REFRESH_DELAY_MS = 400
+NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
+IN_USE_HINT = "The session is in use by another FlopShot app. Close that app, then try again."
+
+
+def edit_result_text(result: Any, what: str) -> tuple[str, bool]:
+    """(text, error) of an ``EditResult`` (the fields that it has)."""
+    errors = getattr(result, "errors", None) or ()
+    if isinstance(errors, str):
+        errors = (errors,)
+    ok = getattr(result, "ok", None)
+    error = bool(errors) or ok is False
+    text = getattr(result, "text", None)
+    if isinstance(text, str) and text:
+        return f"{what}: {text}", error  # the text of the result tells the errors too
+    changed = None
+    for name in ("changed", "written", "count", "records"):
+        value = getattr(result, name, None)
+        if isinstance(value, int) and not isinstance(value, bool):
+            changed = value
+            break
+        if isinstance(value, Sequence) and not isinstance(value, str):
+            changed = len(value)
+            break
+    text = f"{what}: done" if changed is None else f"{what}: {changed} records changed"
+    if errors:
+        text += ". " + " ".join(str(getattr(e, "text", e)) for e in errors)
+    return text, error
+
+
+def error_text(exc: BaseException) -> str:
+    text = str(exc) or type(exc).__name__
+    if type(exc).__name__ == "SessionInUseError" or "in use" in text:
+        return f"{text} ({IN_USE_HINT})" if IN_USE_HINT not in text else text
+    return text
+
+
+def default_report_path(data_root: Path, sessions: Sequence[Any], suffix: str) -> Path:
+    """``<data root>/reports/<date>_<name><suffix>``: the date and the name of the session,
+    or today and the number of the sessions."""
+    if len(sessions) == 1:
+        folder = Path(sessions[0].folder).name
+        date = folder[:10] if len(folder) >= 10 else datetime.now().strftime("%Y-%m-%d")
+        name = sessions[0].name
+    else:
+        date = datetime.now().strftime("%Y-%m-%d")
+        name = f"{len(sessions)}-sessions"
+    safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(name)) or "sessions"
+    return Path(data_root) / "reports" / f"{date}_{safe}{suffix}"
+
+
+class BrowserWindow(QWidget):
+    """The shot browser. Use ``open_browser``."""
+
+    #: This window sends ``Stop()`` for Esc itself: the main window sends no second one.
+    SENDS_STOP_ON_ESC = True
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        app_proxy: Any,
+        data_root: Path,
+        api: DatasetApi | None = None,
+    ) -> None:
+        super().__init__(parent, Qt.WindowType.Window)
+        self.proxy = app_proxy
+        self.data_root = Path(data_root)
+        self.api = api or load_api()
+        self.setWindowTitle(TITLE)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.runner = JobRunner(self)
+        self._closed = False
+        self.index: Any = None  # the DataIndex; used only in the index lane
+        self.sessions: list[Any] = []
+        self.selected_sessions: list[Path] = []
+        self.all_records: list[Any] = []
+        self.stats: list[tuple[Any, Any]] = []  # (SessionSummary, SessionStats)
+        self.stats_total: Any = None
+        self.own_folder: Path | None = self._running_folder()
+        self.export_dialog: ExportDialog | None = None
+        self._not_sent: list[str] = []
+        self._records_generation = 0
+        self._detail_generation = 0
+        self._detail_key: RecordKey | None = None
+        self._detail_state = ""
+        self._sessions_loaded = False
+        self._build()
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(REFRESH_DELAY_MS)
+        self._refresh_timer.timeout.connect(self.refresh_running)
+        self._connections: list[tuple[Any, Callable[..., None]]] = []
+        events = getattr(app_proxy, "events", None)
+        for name, slot in (
+            ("record_written", self.on_record_written),
+            ("labels_changed", self.on_labels_changed),
+            ("app_started", self.on_app_started),
+            ("app_ended", self.on_app_ended),
+        ):
+            signal = getattr(events, name, None)
+            if signal is not None:
+                signal.connect(slot)
+                self._connections.append((signal, slot))
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self._fit_to_screen()
+        self.load_sessions()
+
+    # ================================================================== layout
+
+    def _fit_to_screen(self) -> None:
+        width, height = DEFAULT_SIZE
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            width, height = min(width, area.width()), min(height, area.height())
+        self.resize(width, height)
+
+    def _build(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(6, 6, 6, 6)
+        main = QSplitter(Qt.Orientation.Horizontal)
+        main.addWidget(self._build_left())
+        right = QSplitter(Qt.Orientation.Vertical)
+        right.addWidget(self._build_table())
+        self.tabs = QTabWidget()
+        record_tab = QWidget()
+        record_layout = QHBoxLayout(record_tab)
+        record_layout.setContentsMargins(0, 0, 0, 0)
+        self.detail = DetailPanel()
+        self.edit_panel = EditPanel()
+        self.edit_panel.setFixedWidth(330)
+        self.edit_panel.confirm = self.confirm
+        self.edit_panel.edit_requested.connect(self.on_edit_requested)
+        self.edit_panel.undo_requested.connect(self.on_undo_requested)
+        self.edit_panel.mark_requested.connect(self.on_mark_requested)
+        record_layout.addWidget(self.detail, 1)
+        record_layout.addWidget(self.edit_panel)
+        self.stats_panel = StatsPanel()
+        self.stats_panel.save_csv_requested.connect(self.save_csv)
+        self.stats_panel.save_report_requested.connect(self.save_report)
+        self.tabs.addTab(record_tab, "Record")
+        self.tabs.addTab(self.stats_panel, "Statistics")
+        right.addWidget(self.tabs)
+        right.setStretchFactor(0, 2)
+        right.setStretchFactor(1, 3)
+        right.setSizes([290, 470])
+        main.addWidget(right)
+        main.setStretchFactor(0, 0)
+        main.setStretchFactor(1, 1)
+        main.setSizes([350, 1010])
+        layout.addWidget(main, 1)
+        bottom = QHBoxLayout()
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        self.stop_hint = QLabel("Esc: Stop")
+        self.stop_hint.setToolTip("Esc sends stop to the controller, as in all windows of the app")
+        bottom.addWidget(self.message, 1)
+        bottom.addWidget(self.stop_hint)
+        layout.addLayout(bottom)
+        self._set_edit_lists()
+
+    def _build_left(self) -> QWidget:
+        left = QWidget()
+        layout = QVBoxLayout(left)
+        layout.setContentsMargins(0, 0, 0, 0)
+        header = QHBoxLayout()
+        header.addWidget(QLabel("Sessions"))
+        self.reload_button = QPushButton("Read again")
+        self.reload_button.setToolTip("Read the sessions in the data root again")
+        self.reload_button.clicked.connect(self.load_sessions)
+        header.addStretch(1)
+        header.addWidget(self.reload_button)
+        layout.addLayout(header)
+        self.session_find = QLineEdit()
+        self.session_find.setPlaceholderText("Find a session by name")
+        self.session_find.setClearButtonEnabled(True)
+        self.session_find.textChanged.connect(self._filter_session_list)
+        layout.addWidget(self.session_find)
+        self.session_list = QListWidget()
+        self.session_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.session_list.itemSelectionChanged.connect(self.on_sessions_selected)
+        self.session_list.setMinimumHeight(80)
+        layout.addWidget(self.session_list, 1)
+        self.filters = FilterPanel()
+        self.filters.changed.connect(self.apply_filter)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setWidget(self.filters)
+        layout.addWidget(scroll, 3)
+        layout.addWidget(self.filters.footer)
+        self.export_button = QPushButton("Export the shown records...")
+        self.export_button.clicked.connect(self.open_export)
+        layout.addWidget(self.export_button)
+        left.setMinimumWidth(320)
+        return left
+
+    def _build_table(self) -> QWidget:
+        self.model = RecordsModel(self)
+        self.table = QTableView()
+        self.table.setModel(self.model)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(24)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setStretchLastSection(True)
+        header.setSortIndicator(COL_TIME, Qt.SortOrder.DescendingOrder)
+        self.table.setItemDelegateForColumn(COL_VERDICT, VerdictDelegate(self.table))
+        self.table.setSortingEnabled(True)
+        for column, width in enumerate((140, 50, 80, 80, 70, 60, 70, 90, 150, 170)):
+            self.table.setColumnWidth(column, width)
+        selection = self.table.selectionModel()
+        selection.selectionChanged.connect(self.on_table_selection)
+        selection.currentRowChanged.connect(lambda *_: self.load_detail())
+        return self.table
+
+    def _set_edit_lists(self) -> None:
+        """The club and player choices: the lists of the main window and the loaded values."""
+        prefs = getattr(self.parentWidget(), "prefs", None)
+        clubs = list(getattr(prefs, "clubs", None) or DEFAULT_CLUBS)
+        players = list(getattr(prefs, "players", None) or [])
+        clubs += sorted({r.club for r in self.all_records if r.club} - set(clubs))
+        players += sorted({r.player for r in self.all_records if r.player} - set(players))
+        self.edit_panel.set_lists(clubs, players)
+
+    # ================================================================== messages and keys
+
+    def show_message(self, text: str, error: bool = False) -> None:
+        self.message.setStyleSheet("color: #ff5a52;" if error else "")
+        self.message.setText(text)
+
+    def confirm(self, text: str) -> bool:
+        """A yes/no question. Tests replace this method."""
+        answer = QMessageBox.question(self, "FlopShot", text)
+        return answer == QMessageBox.StandardButton.Yes
+
+    def stop(self) -> None:
+        """Esc: only ``Stop()`` (design 11). Never raises."""
+        try:
+            sent = self.proxy.command(cmd.Stop())
+        except Exception as exc:
+            log.exception("Stop")
+            self.show_message(f"Stop was not sent: {exc}", error=True)
+            return
+        if sent is False:
+            self.show_message(NO_SESSION_STOP_TEXT, error=True)
+            return
+        self.show_message("Stop sent.")
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt name)
+        """Esc in this window sends ``Stop()``. The other keys of the main window do nothing
+        here (the main window takes only the keys of its own window)."""
+        if self._closed or event.type() != QEvent.Type.KeyPress or not isinstance(obj, QWidget):
+            return False
+        assert isinstance(event, QKeyEvent)
+        key_action = action_for_key(event.key(), event.modifiers())
+        if key_action is None or key_action.action is not Action.STOP:
+            return False
+        window = obj.window()
+        if window is self:
+            self.stop()
+            return True  # the window stays open; no widget gets the key
+        if (
+            self.parentWidget() is None  # with a parent, the main window does this
+            and obj is window
+            and self._is_my_window(window)
+            and not getattr(window, "SENDS_STOP_ON_ESC", False)
+        ):
+            self.stop()  # a dialog of this window: it gets the key too (for example to close)
+        return False
+
+    def _is_my_window(self, window: QWidget) -> bool:
+        parent = window.parentWidget()
+        while parent is not None:
+            if parent is self:
+                return True
+            parent = parent.parentWidget()
+        return False
+
+    # ================================================================== sessions
+
+    def _running_folder(self) -> Path | None:
+        if getattr(self.proxy, "state", "none") not in ("running", "ending"):
+            return None
+        session = getattr(self.proxy, "session", None)
+        folder = getattr(session, "folder", session)
+        return None if folder is None else Path(folder)
+
+    def _index(self) -> Any:
+        """Index lane: the DataIndex (made at the first job)."""
+        if self.index is None:
+            self.index = self.api.DataIndex(self.data_root)
+        return self.index
+
+    def load_sessions(self, refresh: Iterable[Path] = ()) -> None:
+        """Read the list of the sessions (index lane). ``refresh``: read these sessions again
+        first."""
+        folders = list(refresh)
+
+        def job() -> tuple[list[Any], Any]:
+            index = self._index()
+            for folder in folders:
+                index.refresh(folder)
+            return list(index.sessions()), getattr(index, "problems", None)
+
+        self.runner.submit("index", job, self.on_sessions, self.on_index_error)
+
+    def on_index_error(self, exc: BaseException) -> None:
+        self.show_message(f"The data root cannot be read: {error_text(exc)}", error=True)
+
+    def on_sessions(self, result: tuple[list[Any], Any]) -> None:
+        sessions, problems = result
+        self.sessions = sorted(sessions, key=lambda s: str(s.start_utc or ""), reverse=True)
+        keep = set(self.selected_sessions)
+        if not self._sessions_loaded:
+            self._sessions_loaded = True
+            keep = self._default_selection()
+        self.session_list.blockSignals(True)
+        self.session_list.clear()
+        for session in self.sessions:
+            item = QListWidgetItem(session_text(session, self.own_folder))
+            item.setData(Qt.ItemDataRole.UserRole, str(session.folder))
+            item.setToolTip(str(session.folder))
+            self.session_list.addItem(item)
+            item.setSelected(Path(session.folder) in keep)
+        self.session_list.blockSignals(False)
+        self._filter_session_list(self.session_find.text())
+        count = problems if isinstance(problems, int) else len(problems or ())
+        if not self.sessions:
+            self.show_message(f"No session in {self.data_root}.")
+        elif count:
+            self.show_message(f"{count} damaged records were skipped (the index lists them).")
+        self.on_sessions_selected()
+
+    def _default_selection(self) -> set[Path]:
+        if self.own_folder is not None:
+            return {self.own_folder}
+        return {Path(self.sessions[0].folder)} if self.sessions else set()
+
+    def _filter_session_list(self, text: str) -> None:
+        text = text.strip().lower()
+        for row in range(self.session_list.count()):
+            item = self.session_list.item(row)
+            item.setHidden(bool(text) and text not in item.text().lower())
+
+    def selected_session_summaries(self) -> list[Any]:
+        chosen = set(self.selected_sessions)
+        return [s for s in self.sessions if Path(s.folder) in chosen]
+
+    def select_sessions(self, folders: Iterable[Path]) -> None:
+        """Select these sessions in the list (as the user)."""
+        wanted = {Path(f) for f in folders}
+        self.session_list.blockSignals(True)
+        for row in range(self.session_list.count()):
+            item = self.session_list.item(row)
+            item.setSelected(Path(item.data(Qt.ItemDataRole.UserRole)) in wanted)
+        self.session_list.blockSignals(False)
+        self.on_sessions_selected()
+
+    def on_sessions_selected(self) -> None:
+        folders = [
+            Path(item.data(Qt.ItemDataRole.UserRole)) for item in self.session_list.selectedItems()
+        ]
+        if folders == self.selected_sessions and self.all_records:
+            return
+        self.selected_sessions = folders
+        self.load_records()
+
+    # ================================================================== records
+
+    def load_records(self) -> None:
+        """Read the records of the selected sessions (index lane), then the statistics."""
+        self._records_generation += 1
+        generation = self._records_generation
+        folders = list(self.selected_sessions)
+        if not folders:
+            self._set_records(generation, [])
+            return
+
+        def job() -> list[Any]:
+            return list(self._index().records(folders))
+
+        def done(records: list[Any]) -> None:
+            self._set_records(generation, records)
+
+        self.runner.submit("index", job, done, self.on_index_error)
+
+    def _set_records(self, generation: int, records: list[Any]) -> None:
+        if generation != self._records_generation:
+            return  # an older read: a newer one follows
+        self.all_records = records
+        self.filters.set_values(records)
+        self._set_edit_lists()
+        self.apply_filter()
+        self.load_stats(generation)
+
+    def current_filter(self) -> Any:
+        return self.api.Filter(sessions=set(self.selected_sessions), **self.filters.filter_fields())
+
+    def filter_description(self) -> str:
+        names = [s.name for s in self.selected_session_summaries()]
+        return describe_filter(self.filters.filter_fields(), names)
+
+    def apply_filter(self) -> None:
+        """Show the records that the filter lets through; keep the selection."""
+        keys = {record_key(r) for r in self.selected_records()}
+        current = self.current_record()
+        current_key = None if current is None else record_key(current)
+        shown = self.api.apply(self.all_records, self.current_filter()) if self.all_records else []
+        self.model.set_records(shown)
+        self.filters.set_count(len(shown), len(self.all_records))
+        self.export_button.setEnabled(bool(shown))
+        self._select_keys(keys, current_key)
+        if not self.selected_sessions:
+            self.detail.show_none("Select one or more sessions")
+        self.on_table_selection()
+
+    def _select_keys(self, keys: set[RecordKey], current: RecordKey | None) -> None:
+        selection_model = self.table.selectionModel()
+        selection = QItemSelection()
+        last = self.model.columnCount() - 1
+        for row in self.model.rows_of(keys):
+            selection.select(self.model.index(row, 0), self.model.index(row, last))
+        selection_model.blockSignals(True)
+        flags = QItemSelectionModel.SelectionFlag
+        selection_model.select(selection, flags.ClearAndSelect | flags.Rows)
+        row = None if current is None else self.model.row_of(current)
+        if row is not None:
+            selection_model.setCurrentIndex(self.model.index(row, 0), flags.NoUpdate)
+        else:
+            selection_model.clearCurrentIndex()
+        selection_model.blockSignals(False)
+        self.table.viewport().update()
+
+    def selected_records(self) -> list[Any]:
+        rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+        return [r for r in (self.model.record_at(row) for row in rows) if r is not None]
+
+    def current_record(self) -> Any:
+        index = self.table.selectionModel().currentIndex()
+        record = self.model.record_at(index.row()) if index.isValid() else None
+        if record is not None and record in self.selected_records():
+            return record
+        selected = self.selected_records()
+        return selected[0] if len(selected) == 1 else record
+
+    def select_rows(self, rows: Iterable[int]) -> None:
+        """Select these rows of the table (as the user); the first one is the current row."""
+        rows = list(rows)
+        selection_model = self.table.selectionModel()
+        flags = QItemSelectionModel.SelectionFlag
+        selection_model.clearSelection()
+        for n, row in enumerate(rows):
+            index = self.model.index(row, 0)
+            if n == 0:
+                selection_model.setCurrentIndex(index, flags.Select | flags.Rows)
+            else:
+                selection_model.select(index, flags.Select | flags.Rows)
+
+    def on_table_selection(self, *_args: Any) -> None:
+        self.edit_panel.show_records(self.selected_records())
+        self.load_detail()
+
+    # ================================================================== detail
+
+    def load_detail(self) -> None:
+        """Read the shown record from the disk (detail lane). Only the newest request counts.
+        The files of a record do not change (format section 3), except labels.json: for the
+        record that the panel shows already, only the labels change."""
+        summary = self.current_record()
+        if summary is None:
+            self._detail_generation += 1
+            self._detail_key = None
+            selected = len(self.selected_records())
+            text = f"{selected} records selected" if selected else "No record selected"
+            self.detail.show_none(text)
+            return
+        key = record_key(summary)
+        if key == self._detail_key and self._detail_state in ("loading", "shown"):
+            self.detail.summary = summary
+            self.detail.show_labels(summary)
+            return
+        self._detail_generation += 1
+        generation = self._detail_generation
+        self._detail_key, self._detail_state = key, "loading"
+        self.detail.show_loading(summary)
+        folder = Path(summary.folder)
+
+        def done(detail: Any) -> None:
+            if generation == self._detail_generation:
+                self._detail_state = "shown"
+                self.detail.show_record(self.detail.summary or summary, detail)
+
+        def failed(exc: BaseException) -> None:
+            if generation == self._detail_generation:
+                self._detail_state = "error"
+                self.detail.show_error(self.detail.summary or summary, error_text(exc))
+
+        self.runner.submit("detail", lambda: read_detail(folder), done, failed)
+
+    # ================================================================== edits
+
+    def _running(self) -> ProxyRunningSession | None:
+        if self.own_folder is None:
+            return None
+        return ProxyRunningSession(
+            self.own_folder, self.runner.post, self.proxy.command, self.on_not_sent
+        )
+
+    def on_not_sent(self, number: int, why: str) -> None:
+        """UI thread: the core did not get the change of a record of the running session."""
+        text = f"The label change of record #{number:04d} was not sent: {why}."
+        self._not_sent.append(text)
+        self.show_message(text, True)
+
+    def _edit(self, what: str, records: Sequence[Any], work: Callable[[Any], Any]) -> None:
+        """Run an edit in the index lane, then read the changed sessions again."""
+        if not records:
+            return
+        running = self._running()
+        records = list(records)
+        folders = list(dict.fromkeys(Path(r.session_folder) for r in records))
+
+        def job() -> Any:
+            index = self._index()
+            editor = self.api.Editor(index, running)
+            try:
+                return work(editor)
+            finally:
+                for folder in folders:
+                    index.refresh(folder)
+
+        def done(result: Any) -> None:
+            # The commands to the core of this edit went before this result (one queue).
+            text, error = edit_result_text(result, what)
+            if self._not_sent:
+                text, error = " ".join([text + ".", *self._not_sent]), True
+                self._not_sent.clear()
+            self.show_message(text, error)
+            self.load_sessions()
+            self.load_records()
+
+        def failed(exc: BaseException) -> None:
+            self.show_message(f"{what}: not done. {error_text(exc)}", error=True)
+            self.load_records()
+
+        self.show_message(f"{what}: wait.")
+        self.runner.submit("index", job, done, failed)
+
+    def on_edit_requested(self, name: str, value: Any) -> None:
+        records = self.selected_records()
+        edit = self.api.LabelEdit(name, value)
+        what = f"{name} = {'-' if value is None else value}"
+        if len(records) > 1:
+            what += f" for {len(records)} records"
+        self._edit(what, records, lambda editor: editor.apply(records, edit))
+
+    def on_undo_requested(self) -> None:
+        records = self.selected_records()
+        if len(records) != 1:
+            return
+        record = records[0]
+        self._edit(f"Undo #{record.number:04d}", records, lambda editor: editor.undo(record))
+
+    def on_mark_requested(self, bad: bool) -> None:
+        records = self.selected_records()
+        what = f"Mark {'bad' if bad else 'good'} ({len(records)} records)"
+        self._edit(what, records, lambda editor: editor.mark_bad(records, bad))
+
+    # ================================================================== statistics
+
+    def load_stats(self, generation: int) -> None:
+        sessions = self.selected_session_summaries()
+        records = list(self.all_records)
+        if not sessions:
+            self.stats, self.stats_total = [], None
+            self.stats_panel.show_text("Select one or more sessions.")
+            return
+        stats_of = self.api.session_stats
+
+        def job() -> tuple[list[tuple[Any, Any]], Any]:
+            per_session = []
+            for session in sessions:
+                folder = Path(session.folder)
+                own = [r for r in records if Path(r.session_folder) == folder]
+                per_session.append((session, stats_of(own)))
+            return per_session, stats_of(records)
+
+        def done(result: tuple[list[tuple[Any, Any]], Any]) -> None:
+            if generation != self._records_generation:
+                return
+            self.stats, self.stats_total = result
+            columns = [(s.name, st) for s, st in self.stats]
+            self.stats_panel.show_stats(columns, self.stats_total)
+
+        def failed(exc: BaseException) -> None:
+            self.stats_panel.show_text(f"No statistics: {error_text(exc)}")
+
+        self.stats_panel.show_text("Statistics: wait.")
+        self.runner.submit("index", job, done, failed)
+
+    def ask_save_path(self, title: str, default: Path, pattern: str) -> Path | None:
+        """A file name to write (tests replace this method). The Qt dialog: Esc in it stops
+        (design 11); a native dialog would not give the key to the app."""
+        path, _ = QFileDialog.getSaveFileName(
+            self, title, str(default), pattern, "", QFileDialog.Option.DontUseNativeDialog
+        )
+        return Path(path) if path else None
+
+    def _save(self, what: str, default: Path, pattern: str, write: Callable[[Path], Any]) -> None:
+        if not self.stats:
+            return
+        path = self.ask_save_path(f"Save the {what}", default, pattern)
+        if path is None:
+            return
+
+        def job() -> Any:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            return write(path)
+
+        def done(result: Any) -> None:
+            written = result if isinstance(result, str | Path) else path
+            self.stats_panel.show_result(f"The {what} is saved: {written}")
+
+        def failed(exc: BaseException) -> None:
+            self.stats_panel.show_result(f"The {what} was not saved: {error_text(exc)}", True)
+
+        self.stats_panel.show_result(f"The {what} is written: wait.")
+        self.runner.submit("files", job, done, failed)
+
+    def save_csv(self) -> None:
+        stats = [st for _s, st in self.stats]
+        default = default_report_path(self.data_root, [s for s, _ in self.stats], ".csv")
+        write_csv = self.api.write_csv
+        self._save("CSV file", default, "CSV files (*.csv)", lambda p: write_csv(stats, p))
+
+    def save_report(self) -> None:
+        stats = [st for _s, st in self.stats]
+        records = list(self.all_records)
+        default = default_report_path(self.data_root, [s for s, _ in self.stats], ".html")
+        write_report = self.api.write_report
+        self._save(
+            "report", default, "HTML pages (*.html)", lambda p: write_report(stats, records, p)
+        )
+
+    # ================================================================== export
+
+    def open_export(self) -> ExportDialog | None:
+        dialog = self.export_dialog
+        if dialog is not None and dialog.running:
+            dialog.show()
+            dialog.raise_()
+            return dialog
+        records = list(self.model.records)
+        dialog = ExportDialog(
+            self,
+            self.runner,
+            self.api,
+            records,
+            self.filter_description(),
+            default_export_folder(self.data_root),
+        )
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.export_dialog = dialog
+        dialog.destroyed.connect(lambda *_: self._forget_export(dialog))
+        dialog.show()
+        dialog.raise_()
+        return dialog
+
+    def _forget_export(self, dialog: ExportDialog) -> None:
+        if self.export_dialog is dialog:
+            self.export_dialog = None
+
+    # ================================================================== core events
+
+    def on_app_started(self, event: Any) -> None:
+        self.own_folder = self._running_folder()
+        if self.own_folder is not None and not self.selected_sessions:
+            self._sessions_loaded = False  # select the new session
+        self.load_sessions()
+
+    def on_app_ended(self, _event: Any) -> None:
+        ended = self.own_folder
+        self.own_folder = None
+        self._refresh_timer.stop()
+        self.load_sessions([ended] if ended is not None else [])
+        if ended is not None and ended in self.selected_sessions:
+            self.load_records()
+
+    def on_record_written(self, event: Any) -> None:
+        if getattr(event, "number", None) is not None and self.own_folder is not None:
+            self._refresh_timer.start()
+
+    def on_labels_changed(self, event: Any) -> None:
+        """Show the new labels at once; read the session again a little later (the writer
+        writes labels.json after this event)."""
+        if self.own_folder is None:
+            return
+        labels = getattr(event, "labels", None)
+        number = getattr(event, "number", None)
+        if labels is not None and number is not None:
+            self._patch_labels(self.own_folder, number, labels)
+        self._refresh_timer.start()
+
+    def _patch_labels(self, folder: Path, number: int, labels: Any) -> None:
+        changed = False
+        new_records = []
+        for record in self.all_records:
+            if record.number == number and Path(record.session_folder) == folder:
+                with contextlib.suppress(TypeError, ValueError):
+                    record = dataclasses.replace(
+                        record,
+                        club=labels.club,
+                        ball=labels.ball,
+                        player=labels.player,
+                        note=labels.note,
+                        false_trigger=bool(labels.false_trigger),
+                        bad_capture=bool(labels.bad_capture),
+                    )
+                    changed = True
+            new_records.append(record)
+        if changed:
+            self.all_records = new_records
+            self.apply_filter()
+
+    def refresh_running(self) -> None:
+        """Read the running session again (index lane), then the shown records."""
+        folder = self.own_folder
+        if folder is None or self._closed:
+            return
+        self.load_sessions([folder])
+        if folder in self.selected_sessions:
+            self.load_records()
+
+    # ================================================================== close
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        dialog = self.export_dialog
+        if dialog is not None and dialog.running:
+            self.show_message("The export runs. Wait until it is complete, then close.", True)
+            event.ignore()
+            return
+        self._shutdown()
+        super().closeEvent(event)
+
+    def _shutdown(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._refresh_timer.stop()
+        for signal, slot in self._connections:
+            with contextlib.suppress(RuntimeError, TypeError):
+                signal.disconnect(slot)
+        self._connections.clear()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+        self.runner.close()
+        _open_windows.discard(self)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+
+# Windows without a parent stay referenced here until they close.
+_open_windows: set[BrowserWindow] = set()
+
+
+def find_browser(parent: QWidget | None) -> BrowserWindow | None:
+    candidates: list[BrowserWindow] = list(_open_windows)
+    if parent is not None:
+        candidates += parent.findChildren(BrowserWindow)
+    for window in candidates:
+        if not window.closed:
+            return window
+    return None
+
+
+def open_browser(
+    parent: QWidget | None, app_proxy: Any, data_root: Path, *, api: DatasetApi | None = None
+) -> None:
+    """Open the shot browser, or bring the open one to the front (one window only).
+
+    ``api``: the dataset functions (default: ``flopshot.dataset``; tests give a fake)."""
+    window = find_browser(parent)
+    if window is None:
+        window = BrowserWindow(parent, app_proxy, Path(data_root), api)
+        if parent is None:
+            _open_windows.add(window)
+    window.show()
+    window.raise_()
+    window.activateWindow()
