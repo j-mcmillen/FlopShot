@@ -47,6 +47,22 @@ class FrameSource(Protocol):
 
     def connected(self, camera: CameraId) -> bool: ...
 
+    def set_mode(self, camera: CameraId, mode: CameraMode) -> None:
+        """Ask the service for a mode (the setup preview). Does not wait."""
+        ...
+
+    def set_controls(self, camera: CameraId, controls: Mapping[str, float]) -> None:
+        """Ask the service for new controls. Does not wait; a ``controls`` event follows."""
+        ...
+
+    def reconnect(self, camera: CameraId) -> None:
+        """Ask the service to open the camera now (design 12). Does not wait."""
+        ...
+
+    def latest(self, camera: CameraId) -> Frame | None:
+        """The newest frame in the ring (the setup preview). It stays in the ring."""
+        ...
+
     def stop(self) -> list[Frame]:
         """Stop the cameras. Returns the trigger-mode frames that nobody took."""
         ...
@@ -92,6 +108,27 @@ class ServiceFrames:
         service = self._services.get(camera)
         return bool(service is not None and service.connected)
 
+    def set_mode(self, camera: CameraId, mode: CameraMode) -> None:
+        service = self._services.get(camera)
+        if service is not None:
+            service.set_mode(mode)
+
+    def set_controls(self, camera: CameraId, controls: Mapping[str, float]) -> None:
+        service = self._services.get(camera)
+        if service is None:
+            raise ValueError(f"camera {camera.upper()} has no camera service")
+        service.set_controls(controls)
+
+    def reconnect(self, camera: CameraId) -> None:
+        service = self._services.get(camera)
+        if service is None:
+            raise ValueError(f"camera {camera.upper()} has no camera service")
+        service.reconnect_now()
+
+    def latest(self, camera: CameraId) -> Frame | None:
+        service = self._services.get(camera)
+        return None if service is None else service.latest()
+
     def stop(self) -> list[Frame]:
         out: list[Frame] = []
         for service in self._services.values():
@@ -121,6 +158,18 @@ class NoCameras:
 
     def connected(self, camera: CameraId) -> bool:
         return False
+
+    def set_mode(self, camera: CameraId, mode: CameraMode) -> None:
+        return None
+
+    def set_controls(self, camera: CameraId, controls: Mapping[str, float]) -> None:
+        raise ValueError("no cameras in this session")
+
+    def reconnect(self, camera: CameraId) -> None:
+        raise ValueError("no cameras in this session")
+
+    def latest(self, camera: CameraId) -> Frame | None:
+        return None
 
     def stop(self) -> list[Frame]:
         return []

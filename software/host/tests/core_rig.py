@@ -54,6 +54,15 @@ def reply(command: str, ok: bool = True, text: str = "", **extra: Any) -> Reply:
     return Reply(ack, 0, 1)
 
 
+def ball_image(width: int = 240, height: int = 120) -> np.ndarray:
+    """An image with three bright discs at different positions: ``ball_seen`` passes."""
+    image = np.full((height, width), 12, dtype=np.uint8)
+    yy, xx = np.mgrid[0:height, 0:width]
+    for cx in (50, 120, 190):
+        image[(xx - cx) ** 2 + (yy - 60) ** 2 <= 12**2] = 240
+    return image
+
+
 class FakeLink:
     """Records each command. ``replies``: command (first word) -> Reply or exception."""
 
@@ -71,7 +80,7 @@ class FakeLink:
         if answer is not None:
             return answer
         if word == "get":
-            return reply("get", settings=dict(self.settings), ranges={})
+            return reply("get", settings=dict(self.settings), ranges=sim_settings.ranges())
         if word == "set":
             _, name, value = command.split()
             self.settings[name] = type(self.settings[name])(value)
@@ -91,6 +100,13 @@ class FakeFrames:
         self.is_connected = {"a": True, "b": True}
         self.stopped = False
         self.pixels: dict[CameraId, str | None] = {"a": "8-bit grey", "b": "8-bit grey"}
+        self.mode_requests: list[tuple[str, str]] = []
+        self.control_requests: list[tuple[str, dict[str, float]]] = []
+        self.controls: dict[CameraId, dict[str, float]] = {
+            "a": {"exposure": -8.0, "gain": 0.0},
+            "b": {"exposure": -8.0, "gain": 0.0},
+        }
+        self.reconnects: list[str] = []
 
     def push(self, frame: Frame) -> list[Frame]:
         """The camera thread: a new frame. Returns the frames that the memory limit expired."""
@@ -116,8 +132,7 @@ class FakeFrames:
             "mode": self.modes.get(camera),
             "width": 16,
             "height": 8,
-            "exposure": -8.0,
-            "gain": 0.0,
+            **self.controls[camera],
             "pixels": self.pixels[camera],
             "format": "GREY",
             "frame_note": None,
@@ -128,6 +143,21 @@ class FakeFrames:
 
     def connected(self, camera: CameraId) -> bool:
         return self.is_connected[camera]
+
+    def set_mode(self, camera: CameraId, mode: CameraMode) -> None:
+        self.mode_requests.append((camera, mode))
+        self.modes[camera] = mode  # the fake service takes it at once
+
+    def set_controls(self, camera: CameraId, controls: dict[str, float]) -> None:
+        self.control_requests.append((camera, dict(controls)))
+        if self.is_connected[camera]:
+            self.controls[camera].update(controls)
+
+    def reconnect(self, camera: CameraId) -> None:
+        self.reconnects.append(camera)
+
+    def latest(self, camera: CameraId) -> Frame | None:
+        return self.rings[camera].latest()
 
     def stop(self) -> list[Frame]:
         self.stopped = True
@@ -214,6 +244,7 @@ class Rig:
         self.writer = FakeWriter(self.session)
         self.link_jobs = ManualJobs()
         self.disk_jobs = ManualJobs()
+        self.arm_jobs = ManualJobs()
         self.events: list[Any] = []
         self.core = Core(
             session=self.session,
@@ -227,6 +258,7 @@ class Rig:
             listeners=[self.events.append],
             link_jobs=self.link_jobs,
             disk_jobs=self.disk_jobs,
+            arm_jobs=self.arm_jobs,
             disk_usage=self._usage,
             keep_events=False,
         )
@@ -248,7 +280,7 @@ class Rig:
 
     def run_jobs(self) -> None:
         for _ in range(20):
-            done = self.link_jobs.run() + self.disk_jobs.run()
+            done = self.link_jobs.run() + self.disk_jobs.run() + self.arm_jobs.run()
             if not done:
                 return
             for d in done:
@@ -265,6 +297,11 @@ class Rig:
         self.run_jobs()
 
     # ------------------------------------------------------------------ inputs
+
+    def state_ready(self, seconds: int = 300, mode: str = "normal") -> None:
+        """The controller reports an arm (a ``state`` record with ``ready``)."""
+        record = {"t": "state", "state": "ready", "mode": mode, "seconds": seconds}
+        self.feed([dumps_record(record)])
 
     def lines(
         self,
@@ -297,11 +334,16 @@ class Rig:
         for line in lines:
             self.core.handle(LineReceived(self.clock.now_ns(), line, parse_line(line)))
 
-    def frame(self, camera: CameraId, t_s: float, mark: int = 0) -> Frame:
+    def frame(
+        self, camera: CameraId, t_s: float, mark: int = 0, image: np.ndarray | None = None
+    ) -> Frame:
         """A frame of the camera service: into its ring. A trigger-mode frame also goes to the
-        core queue (a wake-up of the matching); a stream-mode frame stays in the ring only."""
-        image = np.full((8, 16), 10 + mark, dtype=np.uint8)
-        f = Frame(camera, self._seq[camera], round(t_s * S), image, "png-gray8", 16, 8)
+        core queue (a wake-up of the matching); a stream-mode frame stays in the ring only.
+        ``image``: the pixels (default: a flat 16 x 8 image, no ball)."""
+        if image is None:
+            image = np.full((8, 16), 10 + mark, dtype=np.uint8)
+        h, w = image.shape
+        f = Frame(camera, self._seq[camera], round(t_s * S), image, "png-gray8", w, h)
         self._seq[camera] += 1
         pushed_out = self.frames.push(f)
         if self.frames.modes[camera] == "trigger":

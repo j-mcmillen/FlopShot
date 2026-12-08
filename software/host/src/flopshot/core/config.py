@@ -61,6 +61,11 @@ DUMP_PROGRESS_S = 0.25
 #: sends (a shot that the stop ended sends its records at once).
 END_GRACE_S = 0.4
 
+# --- Arm (design section 9) -------------------------------------------------------------------
+
+#: The arm time of ``ready`` and of each extension: default 300 s, 10 s to 600 s (a setting).
+ARM_TIME_S = 300
+
 #: Distance from the ball to the microphone, for the sound delay of the check
 #: ``detection_before_impact`` (design section 13). A session setting; first value, milestone 5
 #: measures it (design section 17).
@@ -83,6 +88,7 @@ class CoreConfig:
     mic_distance_m: float = MIC_DISTANCE_M
     default_radar_pre_ms: int = DEFAULT_RADAR_PRE_MS
     end_grace_s: float = END_GRACE_S
+    arm_time_s: int = ARM_TIME_S
 
     def window_ms(self, mode: CameraMode) -> tuple[float, float]:
         return self.trigger_window_ms if mode == "trigger" else self.stream_window_ms

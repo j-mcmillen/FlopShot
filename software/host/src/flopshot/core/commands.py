@@ -1,5 +1,11 @@
-"""User commands to the core (design sections 8, 9 and 11). The UI or the runner puts them in
-the core queue. None of them arms the strobe: milestone 3 has no arm manager."""
+"""User commands to the core (design sections 8, 9, 10 and 11). The UI or the runner puts them
+in the core queue (``CaptureApp.command``).
+
+Only ``Ready`` and ``BenchArm`` can arm the strobe, and only through the arm manager
+(core/arm.py), which checks the arm rules of design section 9 first. ``UserActivity`` and a
+real shot only extend an arm that the app started. The runner (flopshot-record) never sends
+``Ready``, ``UserActivity`` or ``BenchArm``.
+"""
 
 from __future__ import annotations
 
@@ -8,6 +14,8 @@ from typing import Literal
 
 Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
+CameraName = Literal["a", "b"]
+ReconnectTarget = Literal["controller", "a", "b"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +64,85 @@ class ManualTrigger:
 
 @dataclass(frozen=True, slots=True)
 class StopController:
-    """Esc: ``stop``. Allowed at all times."""
+    """Esc: ``stop``. Allowed at all times. The same as ``Stop`` (milestone 3 name)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Ready:
+    """Key R or the Ready button (design 9). In IDLE: arm with ``ready <arm time>``. While the
+    strobe is armed: a user extension. The arm manager refuses it (with the reason) when the
+    arm rules do not permit it."""
+
+
+@dataclass(frozen=True, slots=True)
+class UserActivity:
+    """The UI sends it BEFORE the command of each key or button of the main window (design 9).
+    While the app's arm is on: one user extension. In IDLE: nothing. A ``Ready`` within 100 ms
+    after it gives no second extension."""
+
+
+@dataclass(frozen=True, slots=True)
+class Stop:
+    """Key Esc or the Stop button: ``stop`` at once (the queued arm commands are dropped)."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetArmTime:
+    """The arm time setting: 10 s to 600 s (default 300 s). Saved in session.json."""
+
+    seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class BenchArm:
+    """Bench arm, only from the settings window after the warning (design 9). ``confirmed``
+    must be True, or the core refuses. ``seconds``: 1 s to 600 s (firmware rule R5)."""
+
+    seconds: int
+    confirmed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class AcknowledgeFault:
+    """The user closed the fault window. Only after this can the strobe be armed again."""
+
+
+@dataclass(frozen=True, slots=True)
+class SetPreview:
+    """The setup preview window opened (True) or closed (False). While it is open the cameras
+    stream, the strobe is not armed (``stop`` if it was) and the arm manager refuses to arm."""
+
+    open: bool
+
+
+@dataclass(frozen=True, slots=True)
+class ReadSettings:
+    """``get``: the core answers with ``ControllerSettings``."""
+
+
+@dataclass(frozen=True, slots=True)
+class ChangeSetting:
+    """``set <name> <value>``, then ``get``: the core answers with ``ControllerSettings`` (and
+    a ``Message`` with the firmware text if the controller refuses)."""
+
+    name: str
+    value: int | float | str
+
+
+@dataclass(frozen=True, slots=True)
+class SetCameraControls:
+    """Exposure, gain and the other controls of one camera. The core answers with
+    ``CameraStatus`` and writes the settings to session.json ``cameras.<x>.settings``."""
+
+    camera: CameraName
+    controls: dict[str, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Reconnect:
+    """Connect again now, without a restart of the app (design 12)."""
+
+    target: ReconnectTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,4 +162,15 @@ Command = (
     | ManualTrigger
     | StopController
     | EndSession
+    | Ready
+    | UserActivity
+    | Stop
+    | SetArmTime
+    | BenchArm
+    | AcknowledgeFault
+    | SetPreview
+    | ReadSettings
+    | ChangeSetting
+    | SetCameraControls
+    | Reconnect
 )
