@@ -76,14 +76,17 @@ class SessionStats:
     in_a_row_series: tuple[int, ...] = ()
 
 
-def _stand_in(r: RecordSummary) -> ShotRecord | MissedRecord:
+def _stand_in(r: RecordSummary, number: int) -> ShotRecord | MissedRecord:
     """A minimal record for ``SessionCounter.add``: number, kind, trigger, verdict, real shot
-    and the reports. ``checks`` holds only what ``is_real_shot`` and the verdict read."""
+    and the reports. ``checks`` holds only what ``is_real_shot`` and the verdict read.
+
+    ``number``: the position of the record in the list. The counter keeps the reports by
+    record number, and the records of several sessions have the same numbers."""
     labels = Labels(false_trigger=r.false_trigger, bad_capture=r.bad_capture)
     controller = ControllerInfo(None, None, None, None)
     if r.kind == names.MISSED:
         return MissedRecord(
-            number=r.number,
+            number=number,
             session_id=r.session_id,
             created_utc=r.created_utc,
             app=AppInfo(""),
@@ -97,7 +100,7 @@ def _stand_in(r: RecordSummary) -> ShotRecord | MissedRecord:
         "results": [{"name": n, "pass": r.real_shot} for n in REAL_SHOT_CHECKS],
     }
     return ShotRecord(
-        number=r.number,
+        number=number,
         session_id=r.session_id,
         created_utc=r.created_utc,
         app=AppInfo(""),
@@ -113,8 +116,8 @@ def session_stats(records: Sequence[RecordSummary]) -> SessionStats:
     """The statistics of these records (normally all records of one session)."""
     ordered = sorted(records, key=lambda r: (r.created_utc, r.number))
     counter = SessionCounter()
-    for r in ordered:
-        counter.add(_stand_in(r))
+    for position, r in enumerate(ordered, 1):
+        counter.add(_stand_in(r, position))
     event = counter.event(0)
     # The value of "ball images in a row" after each attempt (the same rule as counts.py).
     series: list[int] = []

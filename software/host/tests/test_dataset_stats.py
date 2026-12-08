@@ -182,3 +182,21 @@ def test_dataset_package_does_not_import_qt() -> None:
         "sys.exit(1 if bad else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_total_of_two_sessions_keeps_the_reports_of_each_record(tmp_path: Path) -> None:
+    """Review data-read F1: record 1 of session b did not overwrite the false-trigger report
+    of record 1 of session a in the total (the counter keeps the reports by number)."""
+    a = make_session(tmp_path, "a", "2026-12-20_143005")
+    b = make_session(tmp_path, "b", "2026-12-21_143005", start_utc="2026-12-21T19:30:05.000000Z")
+    add_shot(a, 1, false_trigger=True, created_utc="2026-12-20T19:31:00.000000Z")
+    add_shot(a, 2, bad_capture=True, created_utc="2026-12-20T19:32:00.000000Z")
+    add_shot(b, 1, created_utc="2026-12-21T19:31:00.000000Z")
+    add_shot(b, 2, created_utc="2026-12-21T19:32:00.000000Z")
+    index = DataIndex(tmp_path)
+    total = session_stats(index.records([a, b]))
+    assert total.false_triggers == 1
+    assert total.attempts == 3  # a#1 is a false trigger: not an attempt
+    assert total.bad_captures == 1
+    assert total.ball_images_in_a_row == 2
+    assert total.in_a_row_series == (0, 1, 2)  # a#2 (bad capture) ends the row
