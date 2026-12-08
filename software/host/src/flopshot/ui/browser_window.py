@@ -28,6 +28,7 @@ import contextlib
 import dataclasses
 import inspect
 import logging
+import os
 import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
@@ -156,6 +157,11 @@ def _parameters(function: Any) -> set[str]:
         return set()
 
 
+def folder_key(path: Any) -> str:
+    """A key that compares two paths of one folder as equal (Windows: no case)."""
+    return os.path.normcase(os.path.abspath(path))
+
+
 def labels_match(record: Any, labels: Any) -> bool:
     """True if the summary shows these labels."""
     return (
@@ -195,10 +201,13 @@ def overlay_labels(
     changed); the same list if nothing changed."""
     if folder is None or not known:
         return records, False
+    own = folder_key(folder)
     out: list[Any] | None = None
     for row, record in enumerate(records):
         labels = known.get(record.number)
-        if labels is None or labels_match(record, labels) or record.session_folder != folder:
+        if labels is None or labels_match(record, labels):
+            continue
+        if folder_key(record.session_folder) != own:
             continue
         if out is None:
             out = list(records)
@@ -597,7 +606,7 @@ class BrowserWindow(QWidget):
             self.session_list.addItem(item)
             item.setSelected(Path(session.folder) in keep)
         self.session_list.blockSignals(False)
-        self._filter_session_list(self.session_find.text())
+        self._apply_find(self.session_find.text())
         if not self.sessions:
             self.show_message(f"No session in {self.data_root}.")
         self.on_sessions_selected()
@@ -611,12 +620,15 @@ class BrowserWindow(QWidget):
         """The Find box: show only the sessions with the text. A session that the box hides
         is not selected (its records leave the table, the statistics and the export); it
         is selected again when the box shows it again."""
+        self._apply_find(text)
+        if self._sessions_loaded:
+            self.on_sessions_selected()
+
+    def _apply_find(self, text: str) -> None:
         text = text.strip().lower()
         for row in range(self.session_list.count()):
             item = self.session_list.item(row)
             item.setHidden(bool(text) and text not in item.text().lower())
-        if self._sessions_loaded:
-            self.on_sessions_selected()
 
     def selected_session_summaries(self) -> list[Any]:
         chosen = set(self.selected_sessions)
@@ -848,6 +860,8 @@ class BrowserWindow(QWidget):
 
     def on_sent(self, request: int, number: int) -> None:
         """UI thread: the core got a command; its answer follows."""
+        if self._closed:
+            return  # sent at the close: the core has it; no answer is needed
         self._pending[request] = number
         if self._batch is not None:
             self._batch["sent"] += 1
@@ -868,9 +882,10 @@ class BrowserWindow(QWidget):
 
     def _touches_running(self, records: Sequence[Any]) -> bool:
         running = self._running()
-        return running is not None and any(
-            Path(r.session_folder) == running.folder for r in records
-        )
+        if running is None:
+            return False
+        own = folder_key(running.folder)
+        return any(folder_key(r.session_folder) == own for r in records)
 
     def _edit(
         self,

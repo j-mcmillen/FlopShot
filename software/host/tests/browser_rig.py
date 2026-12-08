@@ -58,6 +58,7 @@ class FakeEditRecordLabels:
     number: int
     kind: str
     labels: Any
+    request: int = 0
 
 
 def make_data(root: Path) -> FakeData:
