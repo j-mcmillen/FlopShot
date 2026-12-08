@@ -51,7 +51,7 @@ With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while 
 | History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
 | Messages | The warnings and the errors of the app. Errors are red. |
 
-The menu "Tools" opens the settings window and the setup preview. The menu "Connection" connects the controller or a camera again.
+The menu "Tools" opens the settings window, the setup preview and the shot browser. The menu "Connection" connects the controller or a camera again.
 
 The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
 
@@ -105,6 +105,25 @@ The menu "Tools" opens these windows.
 
 - Settings: the controller settings (with their ranges), the camera controls, the arm time and the bench arm. The bench arm is only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on the bench arm button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm: Enter, Space, Esc and Y give "No". Without a session, the window shows "No session: not sent." for each change. It reads the controller settings when the next session starts.
 - Setup preview: the live image of each camera, with a centre cross and a focus value. It opens only while a session runs. The app disarms the strobe when the preview opens, and it does not arm while the preview is open. Close the preview before you push R. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames.
+
+### Shot browser
+
+The shot browser shows the recorded sessions and records. Use it to examine the records, to change the labels, to see the statistics and to export a data set. Select "Shot browser" in the menu "Tools". The browser opens also without a session and while a session records.
+
+1. Select one or more sessions in the list at the left. To find a session, type a part of its name.
+2. Set the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range, and a text of the note. "Clear filters" removes all the filters. The count shows the number of records that the filters let through.
+3. Click a record in the table. The tab "Record" shows its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
+4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
+5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
+
+The tab "Statistics" shows the statistics of the selected sessions. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
+
+"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result.
+
+- A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window.
+- A session that a different FlopShot app has open is locked. The browser shows an error and does not change its records. Close the other app, then try again.
+- The browser does its file work in its own threads. Thus the capture does not wait for the browser. It reads the session that the app records again after each record.
+- The keys of the main window do not operate in the browser. Esc in the browser sends stop to the controller, as in the other windows of the app. The browser stays open.
 
 ### Fault
 
