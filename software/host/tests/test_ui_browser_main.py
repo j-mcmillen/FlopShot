@@ -185,3 +185,30 @@ def test_other_sessions_are_not_sent_to_the_core(
     assert browser.runner.wait_idle(10.0)
     assert not [c for c in app.commands if isinstance(c, cmd.EditRecordLabels)]
     browser.close()
+
+
+def test_the_app_does_not_close_while_the_browser_exports(
+    rig: UiRig, data: FakeData, tmp_path: Path
+) -> None:
+    """browser-runtime F4: the main window asks the browser first. Before the fix the main
+    window closed (hidden) while the browser refused, and the app kept running without a
+    visible window."""
+    import threading
+
+    rig.window.open_browser()
+    browser = browser_of(rig)
+    data.export_gate = threading.Event()
+    dialog = browser.open_export()
+    assert dialog is not None
+    dialog.dest.setText(str(tmp_path / "export"))
+    assert dialog.start()
+    rig.window.close()
+    process_events()
+    assert rig.window.isVisible() and browser.isVisible()
+    assert "export runs" in rig.window.messages.line.text()
+    data.export_gate.set()
+    assert browser.runner.wait_idle(10.0)
+    process_events()
+    rig.window.close()
+    process_events()
+    assert not rig.window.isVisible() and browser.closed

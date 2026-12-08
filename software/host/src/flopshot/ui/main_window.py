@@ -450,8 +450,21 @@ class MainWindow(QMainWindow):
         return ok
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        # The shot browser first: it refuses while an export runs or a label change is not
+        # complete. Then the app does not close (no hidden window keeps the app running).
+        browser = browser_window.find_browser(self)
+        reason = None if browser is None else browser.close_refusal()
+        if browser is not None and reason is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", f"Shot browser: {reason}")
+            browser.show()
+            browser.raise_()
+            return
         state = self.proxy.state
         if state == "none":
+            if browser is not None:
+                browser.close()
             self.countdown.stop()
             app = QApplication.instance()
             if app is not None:

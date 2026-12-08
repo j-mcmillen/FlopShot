@@ -1236,7 +1236,8 @@ class BrowserWindow(QWidget):
 
     @property
     def closed(self) -> bool:
-        return self._closed
+        """True after the close (also for a window whose construction failed)."""
+        return getattr(self, "_closed", True)
 
 
 # Windows without a parent stay referenced here until they close.
