@@ -14,6 +14,12 @@ answer counts as done; a stop intention stays until the controller confirms the 
 The rules (design 9 and 9.1):
 
 - No arm at the session start. ``Ready`` arms with ``ready <arm_time_s>``.
+- Session start: the arm state of the controller is not known (a crashed app or an earlier
+  session can leave the strobe armed). The session starts with a stop intention: at the
+  first link ready the runner sends ``stop``. Until the controller confirms the arm state
+  (``_start_unknown``) the state is "stopped" and ``unconfirmed`` is True, also when
+  ``armed`` is False. After 600 s (firmware rule R5: the longest arm time) an arm from
+  before the session start has ended.
 - While the strobe is armed, ``Ready`` gives a user extension (``ready <arm_time_s>``). A user
   extension that waits in the queue absorbs the next one. Until firmware issue #50 (an
   extend-only command) only ``Ready`` (key R, the Ready button) extends: ``UserActivity``
@@ -80,7 +86,12 @@ from flopshot.core.safety import (
     SafeLink,
     SafetyError,
 )
-from flopshot.link.client import CommandRefused, ProtocolVersionError, Reply
+from flopshot.link.client import (
+    CommandRefused,
+    NotConnectedNotSent,
+    ProtocolVersionError,
+    Reply,
+)
 from flopshot.link.protocol import Hello
 from flopshot.storage import names
 
@@ -132,13 +143,16 @@ class ArmNotSent(RuntimeError):
     """The rules did not permit the arm command at the time of the send: nothing was sent."""
 
 
-#: The errors of an arm job that show that the command did not go to the controller. Any
-#: other error (a time-out, a lost link) leaves the outcome unknown: "possibly done".
+#: The errors of an arm job that show that the command did not go to the controller (also
+#: ``NotConnectedNotSent``: the link was not connected before the write). Any other error (a
+#: time-out, a link lost during the write or the wait) leaves the outcome unknown: "possibly
+#: done".
 NOT_SENT_ERRORS: tuple[type[BaseException], ...] = (
     ArmNotSent,
     SafetyError,
     CommandRefused,
     ProtocolVersionError,
+    NotConnectedNotSent,
 )
 
 
@@ -211,10 +225,16 @@ class ArmManager:
         self.arm_time_s = check_arm_time(arm_time_s)
 
         self.controller: ControllerArm = "idle"
+        # The session start (design 9.1): the arm state of the controller is not known until
+        # the controller confirms it. A stop intention from the start: ``on_link`` sends
+        # ``stop`` at the first link ready.
+        self._start_unknown = link is not None
+        self._start_ns = host.now_ns()
         self.arm_end_ns: int | None = None
         self.last_user_ns: int | None = None  # the arm or the last user extension of the app
         self.owned = False  # the app started this arm session (or extended it with Ready)
-        self.stop_pending = False  # a stop intention that the controller did not confirm yet
+        # A stop intention that the controller did not confirm yet.
+        self.stop_pending = self._start_unknown
         self.fault_active = False
         self.preview_open = False
         self.stop_after_record = False
@@ -239,16 +259,22 @@ class ArmManager:
         return self.controller != "idle"
 
     @property
+    def start_unknown(self) -> bool:
+        """The controller did not confirm its arm state since the session start."""
+        return self._start_unknown
+
+    @property
     def unconfirmed(self) -> bool:
         """The app assumes the arm: an arm command without an answer, or a stop that the
-        controller did not confirm. ``armed`` stays True."""
-        return self.armed and (self._assumed or self.stop_pending)
+        controller did not confirm (``armed`` stays True). Also from the session start until
+        the controller confirms its arm state (``armed`` can be False then: not known)."""
+        return (self.armed and (self._assumed or self.stop_pending)) or self._start_unknown
 
     @property
     def state(self) -> out.ArmStateName:
         if self.fault_active:
             return "fault"
-        if self.stop_pending:
+        if self.stop_pending or (self._start_unknown and self.controller == "idle"):
             return "stopped"
         return self.controller
 
@@ -324,6 +350,12 @@ class ArmManager:
     def _text(self) -> str:
         if self.fault_active:
             text = "FAULT. Close the fault window before you arm again."
+        elif self._start_unknown and self.controller == "idle":
+            text = (
+                "Arm state not known: a crashed app or an earlier session can leave the strobe "
+                "armed. The app sends 'stop' at the session start. The controller did not "
+                "confirm it yet."
+            )
         elif self.stop_pending:
             text = "Stop sent. The controller did not confirm it yet."
         elif self.controller == "armed":
@@ -396,6 +428,8 @@ class ArmManager:
         """
         self.owned = False
         self.stop_after_record = False
+        # A user extension on its way must not absorb the next Ready (R after Esc).
+        self._user_pending = False
         if self.ended or self._stop_link is None:
             return  # the session end sends its own stop
         self._drop_queued(ARM_COMMAND_TAGS, f"stop ({why})")
@@ -447,6 +481,7 @@ class ArmManager:
         if state == "ready":
             self.controller = "bench" if mode == "bench" else "armed"
             self._assumed = False
+            self._start_unknown = False  # the controller tells its arm state
             self._ready_state_ns = t_ns
             if isinstance(seconds, int) and not isinstance(seconds, bool):
                 self.arm_end_ns = t_ns + seconds * S_NS
@@ -501,7 +536,8 @@ class ArmManager:
         else:
             if self.stop_pending and self._stops_out == 0 and not self.ended:
                 self._stop_failures = 0
-                self._submit_stop("the link is ready again")
+                why = "session start" if self._start_unknown else "the link is ready again"
+                self._submit_stop(why)
             self._enforce()
         self.publish()
 
@@ -564,11 +600,24 @@ class ArmManager:
         if self.armed and end is not None and now_ns > end + ARM_END_GRACE_NS:
             # No state record told it (for example the link is lost): the firmware disarms
             # at the end of the arm time (rule R5).
-            self._set_idle()
+            self._set_idle(confirmed=False)
             self.publish("The arm time ended.")
+        start_end = self._start_ns + FIRMWARE_ARM_MAX_S * S_NS + ARM_END_GRACE_NS
+        if self._start_unknown and now_ns > start_end:
+            # No confirmation from the controller: an arm from before the session start
+            # ended at the latest 600 s after the start (rule R5).
+            self._start_unknown = False
+            if not self.armed:
+                self._set_idle(confirmed=False)
+            self.publish("An arm from before the session start ended (600 s maximum).")
 
-    def _set_idle(self) -> None:
-        """The controller is disarmed (confirmed): a new arm session starts at the next arm."""
+    def _set_idle(self, confirmed: bool = True) -> None:
+        """The controller is disarmed: a new arm session starts at the next arm.
+
+        ``confirmed`` False: the end of the arm time without a word of the controller. It does
+        not confirm the arm state of the session start."""
+        if confirmed:
+            self._start_unknown = False
         self.controller = "idle"
         self.arm_end_ns = None
         self.owned = False
@@ -683,8 +732,10 @@ class ArmManager:
             return
         self.controller = "bench" if done.tag == TAG_BENCH else "armed"
         self._assumed = False
+        self._start_unknown = False  # the ack of an arm command tells the arm state
         if done.tag in (TAG_ARM, TAG_USER, TAG_BENCH):
-            self.owned = True
+            if not self.stop_pending:  # as on_state: an arm during a stop is not the app's arm
+                self.owned = True
             self.last_user_ns = sent.sent_ns
         seconds = granted_seconds(reply.text)
         if seconds is not None:

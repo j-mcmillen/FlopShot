@@ -52,7 +52,7 @@ def test_read_settings_gives_the_values_and_the_ranges(tmp_path: Path) -> None:
     assert answer.ranges["radar_threshold"] == {"min": 1.5, "max": 1000.0}
     assert answer.ranges["camera_sync"] == {"values": ["strobe", "delay"]}
     assert answer.text == ""
-    assert rig.link.commands == ["get", "get"]
+    assert rig.link.commands == ["get", "stop", "get"]  # the stop of the session start
 
 
 def test_setting_ranges_shapes() -> None:
@@ -113,7 +113,7 @@ def test_change_setting_with_a_bad_value_sends_nothing(tmp_path: Path, value: An
     rig.ready()
     rig.core.handle(cmd.ChangeSetting("flash_count", value))
     rig.run_jobs()
-    assert rig.link.commands == ["get"]
+    assert rig.link.commands == ["get", "stop"]  # the stop of the session start only
     assert rig.messages("error")
 
 
@@ -123,7 +123,7 @@ def test_change_setting_with_a_bad_name_sends_nothing(tmp_path: Path, name: str)
     rig.ready()
     rig.core.handle(cmd.ChangeSetting(name, 4))
     rig.run_jobs()
-    assert rig.link.commands == ["get"]
+    assert rig.link.commands == ["get", "stop"]  # the stop of the session start only
 
 
 def test_setting_text() -> None:

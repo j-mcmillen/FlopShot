@@ -57,7 +57,10 @@ class ArmState:
     settings window. None only from code that does not know it.
     ``unconfirmed``: the app assumes this state; the controller did not confirm it. True after
     an arm command without an answer (the arm is "possibly done") and while a ``stop`` is not
-    confirmed. ``armed`` stays True then: the UI never shows "not armed" for it.
+    confirmed. ``armed`` stays True then: the UI never shows "not armed" for it. Also True at
+    the session start until the controller confirms its arm state (the ``stop`` of the session
+    start): then ``armed`` can be False (no arm reported) with the state "stopped". The arm
+    state is not known: the UI shows "maybe armed".
     """
 
     t_ns: int

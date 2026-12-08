@@ -126,8 +126,17 @@ def last_arm(rig: Rig) -> out.ArmState:
 def make(tmp_path: Path, auto_limit_s: int = 3600) -> tuple[Rig, Controller]:
     rig = Rig(tmp_path)
     ctl = Controller(rig, auto_limit_s)
-    rig.ready()  # the handshake and the first get
+    rig.ready()  # the handshake, the first get and the stop of the session start
+    assert rig.link.commands == ["get", "stop"]
+    state = last_arm(rig)
+    assert (state.state, state.armed, state.unconfirmed) == ("idle", False, False)
     return rig, ctl
+
+
+def after_start(rig: Rig) -> list[str]:
+    """The commands after the stop of the session start (design 9.1)."""
+    commands = rig.link.commands
+    return commands[commands.index("stop") + 1 :]
 
 
 def armed_rig(tmp_path: Path, auto_limit_s: int = 3600) -> tuple[Rig, Controller]:
@@ -386,7 +395,7 @@ def test_stop_drops_the_queued_arm_commands(tmp_path: Path) -> None:
     assert (state.state, state.armed, state.arm_end_ns) == ("idle", False, None)
     rig.core.handle(cmd.StopController())  # the milestone 3 name: the same stop
     rig.run_jobs()
-    assert rig.link.commands.count("stop") == 2
+    assert after_start(rig).count("stop") == 2
 
 
 def test_stop_that_fails_keeps_the_armed_state_and_the_stop_intention(tmp_path: Path) -> None:
@@ -399,7 +408,7 @@ def test_stop_that_fails_keeps_the_armed_state_and_the_stop_intention(tmp_path: 
     rig.run_jobs()
     state = last_arm(rig)
     # The first failure: one more stop at once (the link is ready). Then the intention waits.
-    assert rig.arm_jobs.tags.count("arm_stop") == 2
+    assert rig.arm_jobs.tags.count("arm_stop") == 1 + 2  # 1: the stop of the session start
     assert state.armed and state.state == "stopped" and state.unconfirmed
     assert state.arm_end_ns == end
     assert any("stays armed" in m for m in rig.messages("warning"))
@@ -439,7 +448,7 @@ def test_fault_episode_one_window_one_stop_and_acknowledge(tmp_path: Path) -> No
     rig.run_jobs()
     (raised,) = rig.of(out.FaultRaised)
     assert raised.power_off and raised.text == FW_HIGH_FAULT
-    assert rig.link.commands.count("stop") == 1 and arm_commands(rig) == ["ready 300"]
+    assert after_start(rig).count("stop") == 1 and arm_commands(rig) == ["ready 300"]
     assert last_arm(rig).state == "fault" and not last_arm(rig).can_arm
     assert [m for m in rig.messages("error") if "FAULT" in m] == [FW_HIGH_FAULT]
     rig.core.handle(cmd.Ready())
@@ -464,7 +473,7 @@ def test_fault_reported_only_by_the_state_record(tmp_path: Path) -> None:
     rig.feed([dumps_record({"t": "state", "state": "idle", "reason": FW_LOW_FAULT, "fault": True})])
     rig.run_jobs()
     assert len(rig.of(out.FaultRaised)) == 1
-    assert rig.link.commands.count("stop") == 1
+    assert after_start(rig).count("stop") == 1
 
 
 def test_fault_without_power_off_text_and_restart(tmp_path: Path) -> None:
@@ -524,7 +533,7 @@ def test_disk_below_2_gb_while_armed_stops_after_the_current_record(tmp_path: Pa
     rig.free_gb = 1.0
     rig.core.check_disk()
     rig.run_jobs()
-    assert "stop" not in rig.link.commands
+    assert "stop" not in after_start(rig)
     assert any("after the current record" in m for m in rig.messages("warning"))
     rig.feed(lines[3:], at_s=5.3)  # the record completes (a real shot): stop, no extension
     rig.run_jobs()

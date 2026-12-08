@@ -12,7 +12,16 @@ from pathlib import Path
 from typing import Any
 
 from core_rig import S, ball_image, make_hello, reply
-from test_core_arm import CAM, Controller, arm_commands, armed_rig, last_arm, make, real_shot
+from test_core_arm import (
+    CAM,
+    Controller,
+    after_start,
+    arm_commands,
+    armed_rig,
+    last_arm,
+    make,
+    real_shot,
+)
 
 from flopshot.core import commands as cmd
 from flopshot.core.arm import TAG_ARM, ArmNotSent, Sent
@@ -192,7 +201,8 @@ def test_stop_timeout_then_other_keys_do_not_rearm(tmp_path: Path) -> None:
     rig.core.handle(cmd.UserActivity())  # for example a label key after Stop
     real_shot(rig, 1, 12.0)  # a real shot: no automatic extension either
     rig.run_jobs()
-    assert "ready" not in " ".join(rig.link.commands[rig.link.commands.index("stop") :])
+    later = after_start(rig)
+    assert "ready" not in " ".join(later[later.index("stop") :])
     assert not ctl.armed
 
 
@@ -332,7 +342,7 @@ def test_r_after_user_activity_counts_as_ready(tmp_path: Path) -> None:
     rig.core.handle(cmd.Ready())
     rig.run_jobs()
     assert ctl.armed and arm_commands(rig) == ["ready 300", "ready 300"]
-    assert "stop" not in rig.link.commands
+    assert "stop" not in after_start(rig)
     assert last_arm(rig).state == "armed" and rig.core.arm.owned
 
 
@@ -448,7 +458,7 @@ def test_repeated_stop_sends_one_stop(tmp_path: Path) -> None:
     for _ in range(3):
         rig.core.handle(cmd.Stop())
     rig.run_jobs()
-    assert rig.link.commands.count("stop") == 1 and not ctl.armed
+    assert after_start(rig).count("stop") == 1 and not ctl.armed
 
 
 def test_preview_stop_while_idle_and_link_lost_is_sent_when_the_link_is_back(
@@ -460,7 +470,7 @@ def test_preview_stop_while_idle_and_link_lost_is_sent_when_the_link_is_back(
     inner = lose_link(rig, ctl)
     rig.core.handle(cmd.SetPreview(True))
     rig.run_jobs()
-    assert "stop" not in rig.link.commands and rig.core.arm.stop_pending
+    assert "stop" not in after_start(rig) and rig.core.arm.stop_pending
     rig.link.request = inner  # type: ignore[method-assign]
     rig.ready()
     assert rig.link.commands[-1] == "stop" and not rig.core.arm.stop_pending
