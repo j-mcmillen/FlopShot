@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from collections import namedtuple
 from pathlib import Path
@@ -221,3 +222,100 @@ def test_filter_then_export(tmp_path: Path, data: tuple[Path, list[RecordSummary
     result = export_manifest(chosen, tmp_path / "x", False, description=f.describe())
     assert result.count == 1
     assert json.loads(result.export_json.read_text("utf-8"))["filter"] == "verdict pass; club DR"
+
+
+# ----- review of milestone 6 (data-write 3, 4, 5): destinations, free space, skips -------------
+
+
+def test_a_link_into_an_exported_session_is_refused(
+    tmp_path: Path, data: tuple[Path, list[RecordSummary]]
+) -> None:
+    """data-write 3: a symbolic link (a junction on Windows) to a session folder."""
+    _root, records = data
+    session = records[0].session_folder
+    link = tmp_path / "link"
+    try:
+        os.symlink(session, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    with pytest.raises(ExportError, match="inside a session"):
+        export_manifest(records, link / "export", True)
+    assert not (session / "export").exists()
+
+
+def test_a_destination_in_another_session_of_the_data_root_is_refused(
+    tmp_path: Path, data: tuple[Path, list[RecordSummary]]
+) -> None:
+    _root, records = data
+    a, b = sorted({r.session_folder for r in records})[:2]
+    only_a = [r for r in records if r.session_folder == a]
+    for dest in (b / "records" / "9999_shot", b / "new" / "deep"):
+        with pytest.raises(ExportError, match="inside a session"):
+            export_manifest(only_a, dest, True)
+        with pytest.raises(ExportError, match="inside a session"):
+            export_manifest(only_a, dest, False)
+    assert not (b / "records" / "9999_shot").exists() and not (b / "new").exists()
+
+
+def test_the_copy_keeps_the_warning_level_free_on_the_data_disk(
+    tmp_path: Path, data: tuple[Path, list[RecordSummary]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """data-write 4: a copy on the disk of the data root must leave 10 GB free (the warning
+    level), so that the running session can still arm (2 GB). The default export folder
+    (<data root>/exports/...) does not exist yet: its nearest existing folder counts."""
+    root, records = data
+    usage = namedtuple("usage", "total used free")
+    free = 5 * 2**30  # 5 GB: more than 256 MiB + the copy, less than 10 GB
+    monkeypatch.setattr(export_mod.shutil, "disk_usage", lambda p: usage(10**12, 0, free))
+    with pytest.raises(ExportError, match="10.00 GB must stay free"):
+        export_manifest(records, root / "exports" / "2026-12-22_100000_export", True)
+    # Another disk (another device number): 256 MiB is enough.
+    real_stat = Path.stat
+    other = tmp_path / "other"
+    other.mkdir()
+
+    def stat(self: Path, *args: Any, **kwargs: Any) -> Any:
+        st = real_stat(self, *args, **kwargs)
+        if self == other:
+            return os.stat_result((*st[:2], st.st_dev + 1, *st[3:]))
+        return st
+
+    monkeypatch.setattr(Path, "stat", stat)
+    result = export_manifest(records, other / "export", True)
+    assert result.count == len(records)
+
+
+def test_one_unreadable_file_skips_only_its_record(
+    tmp_path: Path, data: tuple[Path, list[RecordSummary]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """data-write 5: a file that another program has open (antivirus) does not stop the copy
+    of the other records."""
+    _root, records = data
+    bad = records[0]
+    real = shutil.copy2
+
+    def copy2(src: Any, dst: Any, *args: Any, **kwargs: Any) -> Any:
+        if Path(src).parent == bad.folder and Path(src).name == "labels.json":
+            raise PermissionError(13, "locked by another program", str(src))
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(export_mod.shutil, "copy2", copy2)
+    dest = tmp_path / "exp"
+    result = export_manifest(records, dest, True)
+    assert result.count == len(records) - 1
+    assert [s.record for s in result.skipped] == [bad]
+    assert "not copied" in result.skipped[0].text
+    copy = dest / bad.session_folder.name / "records" / bad.folder.name
+    assert not copy.exists()  # no part of the record stays
+
+
+def test_the_files_of_a_damaged_record_are_not_copied(
+    tmp_path: Path, data: tuple[Path, list[RecordSummary]]
+) -> None:
+    _root, records = data
+    (records[1].folder / "labels.json").write_text("{", encoding="utf-8")
+    dest = tmp_path / "exp"
+    result = export_manifest(records, dest, True)
+    assert [s.record for s in result.skipped] == [records[1]]
+    copy = dest / records[1].session_folder.name / "records" / records[1].folder.name
+    assert not copy.exists()

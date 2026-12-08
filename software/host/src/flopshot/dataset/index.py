@@ -137,6 +137,11 @@ def same_folder(a: Path, b: Path) -> bool:
     return folder_key(a) == folder_key(b)
 
 
+def is_session_folder_name(name: str) -> bool:
+    """True for the name of a session folder (``<date>_<time>_<name>``)."""
+    return _SESSION_FOLDER_RE.match(name) is not None
+
+
 class _Damaged(Exception):
     pass
 

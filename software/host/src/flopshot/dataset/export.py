@@ -2,14 +2,20 @@
 
 Specification: software/docs/dataset-export.md.
 
-- The export never writes into the data root's sessions: ``dest`` must not be inside a
-  session folder of the records. The record files are only read.
+- The export never writes into the data root's sessions: ``dest`` (with its links and
+  junctions resolved) must not be inside a session folder (a folder with session.json, or a
+  session folder name with a ``records`` folder). The record files are only read.
 - Copy mode: ``dest`` must not exist. Each record folder is copied without change (no new
   encoding) to ``<dest>/<session folder>/records/<record folder>/``, with the session.json
   of its session. Temporary files (``*.tmp``) of an interrupted labels.json write are not
   copied. The manifest then reads the copied files, so it agrees with them.
 - Manifest only: ``dest`` must not exist, or must be an empty folder. The paths in the
   manifest are the absolute paths of the original files.
+- Free space: on the volume of the data root, ``WARN_FREE_BYTES`` (10 GB) must stay free
+  after a copy, so that a running session can still arm; on another volume, 256 MiB.
+- A record that cannot be read, or whose files cannot be copied, is skipped (``skipped``,
+  with the reason): its files are not copied (a copy that failed is removed) and the export
+  continues.
 - The manifest (``manifest.jsonl``) is written last: first to a temporary name, then
   renamed. ``export.json`` is renamed just before it. Thus an export without
   ``manifest.jsonl`` is not complete. If the export fails (or ``progress`` raises, which
@@ -28,8 +34,14 @@ from pathlib import Path
 from typing import Any
 
 from flopshot import __version__
-from flopshot.dataset.index import RecordSummary, failed_check_names, folder_key
+from flopshot.dataset.index import (
+    RecordSummary,
+    failed_check_names,
+    folder_key,
+    is_session_folder_name,
+)
 from flopshot.storage import names
+from flopshot.storage.disk import WARN_FREE_BYTES
 from flopshot.storage.events import utc_now
 from flopshot.storage.fileio import json_line, json_text, rename_with_retry, write_text_durable
 
@@ -37,8 +49,11 @@ EXPORT_FORMAT = "flopshot-export"
 EXPORT_FORMAT_VERSION = 1
 MANIFEST = "manifest.jsonl"
 EXPORT_JSON = "export.json"
-#: Free space that must stay on the disk after a copy.
+#: Free space that must stay on the disk after a copy (a volume without the data root).
 FREE_MARGIN_BYTES = 256 * 1024 * 1024
+#: Free space that must stay on the volume of the data root after a copy: the warning level
+#: of the app (design 12), well above the level at which a running session cannot arm.
+DATA_FREE_BYTES = WARN_FREE_BYTES
 
 Progress = Callable[[int, int], None]
 
@@ -73,15 +88,68 @@ def _inside(path: Path, folder: Path) -> bool:
     return p == f or p.startswith(f.rstrip(os.sep) + os.sep)
 
 
+def nearest_existing(path: Path) -> Path:
+    """The path, or its nearest parent folder that exists."""
+    for candidate in (path, *path.parents):
+        if candidate.exists():
+            return candidate
+    return Path(path.anchor or ".")
+
+
+def resolved(path: Path) -> Path:
+    """``path`` with the links and junctions of its existing part resolved."""
+    path = Path(os.path.abspath(path))
+    base = nearest_existing(path)
+    try:
+        real = base.resolve(strict=True)
+    except (OSError, RuntimeError):
+        real = base
+    return real.joinpath(*path.parts[len(base.parts) :])
+
+
+def is_session_folder(folder: Path) -> bool:
+    """True for a session folder: it has session.json, or it has the name of a session
+    folder and a ``records`` folder."""
+    try:
+        if (folder / names.SESSION_JSON).is_file():
+            return True
+        return is_session_folder_name(folder.name) and (folder / names.RECORDS_DIR).is_dir()
+    except OSError:
+        return False
+
+
 def _check_dest(dest: Path, records: Sequence[RecordSummary], copy_files: bool) -> None:
+    real = resolved(dest)
     for folder in {folder_key(r.session_folder): r.session_folder for r in records}.values():
-        if _inside(dest, folder):
+        if _inside(dest, folder) or _inside(real, resolved(folder)):
             raise ExportError(f"the export folder must not be inside a session: {folder}")
+    for parent in (real, *real.parents):
+        if parent.exists() and is_session_folder(parent):
+            raise ExportError(f"the export folder must not be inside a session: {parent}")
     if dest.exists():
         if copy_files:
             raise ExportError(f"the export folder exists: {dest}. Give a new folder.")
         if not dest.is_dir() or any(dest.iterdir()):
             raise ExportError(f"the export folder must be new or empty: {dest}")
+
+
+def _check_free_space(dest: Path, records: Sequence[RecordSummary], size: int) -> None:
+    """Enough free space for a copy of ``size`` bytes (see the module text)."""
+    target = nearest_existing(Path(os.path.abspath(dest)))
+    keep = FREE_MARGIN_BYTES
+    try:
+        device = target.stat().st_dev
+        roots = {r.session_folder.parent for r in records}
+        if any(root.exists() and root.stat().st_dev == device for root in roots):
+            keep = DATA_FREE_BYTES  # the volume of the data root: the capture needs it
+    except OSError:
+        keep = DATA_FREE_BYTES
+    free = shutil.disk_usage(target).free
+    if size + keep > free:
+        raise ExportError(
+            f"not enough free space: the copy needs {size / 2**30:.2f} GB and "
+            f"{keep / 2**30:.2f} GB must stay free on this disk; {free / 2**30:.2f} GB free"
+        )
 
 
 def _copy_list(record: RecordSummary) -> list[Path]:
@@ -299,16 +367,13 @@ def export_manifest(
     plan: list[list[Path]] = []
     if copy_files:
         plan = [_copy_list(r) for r in records]
-        size = sum(p.stat().st_size for files in plan for p in files)
-        free_root = dest.parent if dest.parent.exists() else Path(dest.anchor or ".")
-        free = shutil.disk_usage(free_root).free
-        if size + FREE_MARGIN_BYTES > free:
-            raise ExportError(
-                f"not enough free space: the copy needs {size / 2**30:.2f} GB and "
-                f"{FREE_MARGIN_BYTES / 2**30:.2f} GB must stay free; {free / 2**30:.2f} GB free"
-            )
+        size = sum(_size(p) for files in plan for p in files)
+        _check_free_space(dest, records, size)
     created = not dest.exists()
-    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        dest.mkdir(parents=True, exist_ok=not created)
+    except FileExistsError as exc:  # made at this moment by another program
+        raise ExportError(f"the export folder exists: {dest}. Give a new folder.") from exc
     tag = uuid.uuid4().hex[:8]
     manifest_tmp = dest / f"{MANIFEST}.{tag}.tmp"
     export_tmp = dest / f"{EXPORT_JSON}.{tag}.tmp"
@@ -320,37 +385,31 @@ def export_manifest(
         skipped: list[SkippedRecord] = []
         n_files = n_bytes = 0
         copied_sessions: set[str] = set()
+        path_text = _path_text(dest, copy_files)
         for k, record in enumerate(records):
-            folder = record.folder
-            if copy_files:
-                session_dest = dest / record.session_folder.name
-                target = session_dest / names.RECORDS_DIR / record.folder.name
-                if target.exists():
-                    skipped.append(SkippedRecord(record, "the record is twice in the list"))
-                    if progress is not None:
-                        progress(k + 1, total)
-                    continue
-                for src in plan[k]:
-                    out = target / src.relative_to(record.folder)
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, out)
-                    n_files += 1
-                    n_bytes += out.stat().st_size
-                key = folder_key(record.session_folder)
-                if key not in copied_sessions:
-                    copied_sessions.add(key)
-                    src = record.session_folder / names.SESSION_JSON
-                    if src.is_file():
-                        session_dest.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(src, session_dest / names.SESSION_JSON)
-                        n_files += 1
-                        n_bytes += src.stat().st_size
-                folder = target
             try:
-                entry = manifest_entry(record, folder, _path_text(dest, copy_files))
+                # First from the original files: a record that cannot be read is skipped
+                # before any of its files is copied.
+                entry = manifest_entry(record, record.folder, path_text if not copy_files else str)
             except (OSError, ValueError) as exc:
                 skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
-            else:
+                entry = None
+            if entry is not None and copy_files:
+                copied = _copy_record(record, plan[k], dest, copied_sessions)
+                if isinstance(copied, str):
+                    skipped.append(SkippedRecord(record, copied))
+                    entry = None
+                else:
+                    n_files, n_bytes = n_files + copied[0], n_bytes + copied[1]
+                    target = dest / record.session_folder.name / names.RECORDS_DIR
+                    target = target / record.folder.name
+                    try:
+                        entry = manifest_entry(record, target, path_text)  # the copied files
+                    except (OSError, ValueError) as exc:
+                        shutil.rmtree(target, ignore_errors=True)
+                        skipped.append(SkippedRecord(record, f"{type(exc).__name__}: {exc}"))
+                        entry = None
+            if entry is not None:
                 lines.append(json_line(entry) + "\n")
             if progress is not None:
                 progress(k + 1, total)
@@ -396,6 +455,48 @@ def export_manifest(
         n_files,
         tuple(skipped),
     )
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0  # the copy of the record fails later and skips it
+
+
+def _copy_record(
+    record: RecordSummary, files: Sequence[Path], dest: Path, copied_sessions: set[str]
+) -> tuple[int, int] | str:
+    """Copy the files of one record (and session.json of its session, once). Returns (files,
+    bytes), or the reason of a skip: then nothing of the record stays in the export."""
+    session_dest = dest / record.session_folder.name
+    target = session_dest / names.RECORDS_DIR / record.folder.name
+    if target.exists():
+        return "the record is twice in the list"
+    n_files = n_bytes = 0
+    try:
+        for src in files:
+            out = target / src.relative_to(record.folder)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, out)
+            n_files += 1
+            n_bytes += out.stat().st_size
+    except OSError as exc:  # for example a file that another program has open
+        shutil.rmtree(target, ignore_errors=True)
+        return f"the files were not copied: {type(exc).__name__}: {exc}"
+    key = folder_key(record.session_folder)
+    if key not in copied_sessions:
+        src = record.session_folder / names.SESSION_JSON
+        try:
+            if src.is_file():
+                session_dest.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, session_dest / names.SESSION_JSON)
+                n_files += 1
+                n_bytes += src.stat().st_size
+            copied_sessions.add(key)
+        except OSError:
+            pass  # the record is complete; the next record of the session tries again
+    return n_files, n_bytes
 
 
 def _path_text(dest: Path, copy_files: bool) -> Callable[[Path], str]:

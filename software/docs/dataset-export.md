@@ -14,17 +14,18 @@ Issue #40 is the record of this specification. [The shot record format](shot-rec
 
 ## 3. Rules
 
-- **The export does not change the data.** The app only reads the session folders. It does not write into a session folder. The export folder must not be in a session folder.
+- **The export does not change the data.** The app only reads the session folders. It does not write into a session folder. The export folder must not be in a session folder. A session folder is a folder with `session.json`, or a folder with the name of a session folder and a `records` folder. The app examines the real path of the export folder: a link or a junction to a session folder does not get through.
 - **The export takes the records of the browser.** The export contains the records that the filter of the shot browser shows, in the sequence of the list. The export does not divide the records into training, validation and test sets.
 - **Two modes.** The user selects one mode in the export window:
   - **Manifest only.** The app writes the manifest. The manifest gives the absolute paths of the original files in the data root.
   - **Manifest and copy.** The app copies each record folder into the export folder, then writes the manifest. The manifest gives the paths relative to the export folder.
 - **The copy does not change the files.** The app copies each file of a record folder without change. It does not encode an image again. It does not copy the temporary files (`*.tmp`) that a stopped label change can leave.
 - **A new folder.** For a copy, the export folder must not exist. For the manifest only, the export folder must not exist or it must be empty.
-- **Free space.** Before a copy, the app adds the sizes of all files. If the free space after the copy is less than 256 MiB, the app does not start the copy.
+- **Free space.** Before a copy, the app adds the sizes of all files. It finds the disk of the export folder (the nearest folder of the path that exists). If this is the disk of the data root, 10 GB must stay free after the copy (the warning level of the capture app). Thus a session that records at the same time can continue to arm. On a different disk, 256 MiB must stay free. If there is not sufficient free space, the app does not start the copy.
 - **The manifest is written last.** The app writes `manifest.jsonl` after all the other files, first with a temporary name. Then it renames the file. Thus an export folder without `manifest.jsonl` is not complete. Do not use it.
-- **An error stops the export.** If the export stops because of an error or because the user cancels it, the app removes the files of the export. If the app made the export folder, it removes the folder.
-- **A damaged record.** If the app cannot read a record during the export, it does not add the record to the manifest. `export.json` gives the record and the reason (`skipped`).
+- **A damaged record.** If the app cannot read a record during the export, it does not add the record to the manifest. It does not copy the files of the record. `export.json` gives the record and the reason (`skipped`).
+- **A file that the app cannot copy.** If the app cannot copy a file of a record (for example, a different program has the file open), it removes the copy of that record. It does not add the record to the manifest. `export.json` gives the record and the reason (`skipped`). The export continues with the next record.
+- **Other errors stop the export.** If the export stops because of a different error (for example, the app cannot write the manifest) or because the user cancels it, the app removes the files of the export. If the app made the export folder, it removes the folder.
 
 ## 4. Folders
 
