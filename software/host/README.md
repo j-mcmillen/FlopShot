@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 3 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app has no windows at this time.
+**Status: milestone 4 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window.
 
 | Document | Contents |
 | --- | --- |
@@ -16,9 +16,89 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 
-## Run
+## The capture app (flopshot)
 
-    uv run flopshot --env
+The command `flopshot` opens the main window of the capture app. The window shows the state of the controller and the cameras, the verdict of each record, the images, the checks and the radar data. The design is in [the capture app design](../docs/capture-app-design.md), sections 8 to 12.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
+
+### Start the app
+
+With the simulated controller and two test cameras (no hardware):
+
+    uv run flopshot --sim
+
+With the controller board (use your port name):
+
+    uv run flopshot --port COM5
+
+1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
+2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R Ready").
+
+With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
+
+### Main window
+
+| Part | Contents |
+| --- | --- |
+| Status row | The controller (with the firmware version), camera A and camera B (with the mode), ARMED or NOT ARMED (with the time that remains), the time that remains for automatic extensions, the free disk space. Each "Connect" button connects the controller or a camera again. |
+| Session row | The session name, the passes in a row, the part of the shots that the radar started, the false triggers, the shots and the missed shots. If the app cannot arm, the reason. |
+| Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
+| Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
+| Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
+| Checks | The result of each check. The checks that the verdict needs are in bold. |
+| Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
+| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
+| Messages | The warnings and the errors of the app. Errors are red. |
+
+The menu "Tools" opens the settings window and the setup preview. The menu "Connection" connects the controller or a camera again.
+
+### Keys
+
+The keys operate when the main window has the focus and no text field is active. Esc is different: in the main window, Esc always stops the strobe, also when a text field is active.
+
+| Key | Function |
+| --- | --- |
+| R | Arm the strobe, or extend the arm time |
+| Esc | Stop: disarm the strobe now |
+| M | Missed shot |
+| F | False trigger (toggle) on the last record |
+| B | Bad capture (toggle) on the last record |
+| Ctrl+Z | Undo the last label change |
+| 1 to 9, 0 | Select a club from the first 10 clubs of the club list |
+| C, Shift+C | Next club, previous club |
+| T | Ball type: normal or radar |
+| P | Next player |
+| L | Apply the current club, ball type and player to the last record |
+| N | Type a note for the last record (the note field) |
+| Ctrl+T | Manual trigger (`trig`) |
+
+While the strobe is armed, each key and each button of the main window extends the arm time. Esc and the Stop button do not extend it.
+
+### Fault
+
+If the firmware reports a fault of the strobe, a red window opens over the main window. It shows the text of the firmware. If the text tells you to disconnect the power supply, the window shows this instruction first. Do it immediately. The app does not arm the strobe until you close the window. Esc does not close this window.
+
+### End the session
+
+Select "End the session" in the menu "Session", or close the main window. The app sends `stop` to the controller, writes the open records and ends the session. Wait until the window closes.
+
+### Options
+
+| Option | Function |
+| --- | --- |
+| `--sim` | The simulated controller and two test cameras |
+| `--port COM5` | The serial port of the controller |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
+| `--every 15` | With `--sim`: the time in seconds between two shots while the simulated controller is armed |
+| `--seed 1` | With `--sim`: the random seed of the simulated controller |
+| `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
+| `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
+| `--no-cameras` | Do not open the cameras |
+| `--env` | Show the versions and the clock resolution, then stop |
+
+The app keeps the club list, the players and the last values of the start-session window for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ## Camera probe (issue #26)
 
