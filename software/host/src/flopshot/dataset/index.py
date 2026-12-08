@@ -141,13 +141,18 @@ class _Damaged(Exception):
     pass
 
 
+class _Transient(_Damaged):
+    """The file exists but cannot be read now (Windows: a sharing violation, a pending delete,
+    a backup or antivirus program). Not cached: the index reads the record again."""
+
+
 def _load_json(path: Path) -> dict[str, Any]:
     try:
         data = json.loads(path.read_bytes())
     except FileNotFoundError as exc:
         raise _Damaged(f"{path.name} is missing") from exc
     except OSError as exc:
-        raise _Damaged(f"{path.name} cannot be read: {exc}") from exc
+        raise _Transient(f"{path.name} cannot be read now: {exc}") from exc
     except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
         raise _Damaged(f"{path.name} is not valid JSON") from exc
     if not isinstance(data, dict):
@@ -326,6 +331,7 @@ class _CachedRecord:
     main_sig: _Sig
     labels_sig: _Sig
     problem: str | None = None
+    transient: bool = False  # not read now; no signatures, so the next read tries again
 
 
 @dataclass(slots=True)
@@ -335,6 +341,7 @@ class _CachedSession:
     records: dict[str, _CachedRecord] = field(default_factory=dict)  # folder name -> record
     partial: int = 0
     loaded: bool = False
+    transient: bool = False  # a record could not be read now: read the session again
 
 
 class DataIndex:
@@ -430,8 +437,9 @@ class DataIndex:
     def records(self, sessions: Iterable[Path]) -> list[RecordSummary]:
         """The finished, readable records of these sessions, by session start and number.
 
-        A session that the index has not read yet is read now; the others come from the
-        cache (call ``refresh`` to read a session again).
+        A session that the index has not read yet is read now (also a session with a record
+        that could not be read now, for example a file that another program has open); the
+        others come from the cache (call ``refresh`` to read a session again).
         """
         out: list[RecordSummary] = []
         with self._lock:
@@ -439,7 +447,7 @@ class DataIndex:
                 cached = self._session(folder)
                 if cached is None:
                     continue
-                if not cached.loaded:
+                if not cached.loaded or cached.transient:
                     self._load(cached)
                 out.extend(r.summary for r in cached.records.values() if r.summary is not None)
         out.sort(key=lambda r: (r.session_start_utc, r.session_folder.name, r.number))
@@ -516,6 +524,8 @@ class DataIndex:
             _, rec_folder, number, kind, main_sig, labels_sig = item
             try:
                 summary = _summarise(meta, rec_folder, number, kind)
+            except _Transient as exc:
+                return _CachedRecord(None, None, None, str(exc), transient=True)
             except _Damaged as exc:
                 return _CachedRecord(None, main_sig, labels_sig, str(exc))
             return _CachedRecord(summary, main_sig, labels_sig)
@@ -531,6 +541,7 @@ class DataIndex:
         cached.records = new
         cached.partial = partial
         cached.loaded = True
+        cached.transient = any(r.transient for r in new.values())
 
 
 def _with_meta(summary: RecordSummary, meta: _SessionMeta) -> RecordSummary:

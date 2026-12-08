@@ -286,3 +286,31 @@ def test_filter_description(filter_records: list) -> None:
     assert "sessions 2026-12-20_100000_a" in text
     assert "verdict fail or pass" in text and "club (not known) or 7i" in text
     assert "bad capture no" in text and "from 2026-12-20" in text and "'ball'" in text
+
+
+def test_a_transient_read_error_is_not_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review data-read F2: a sharing violation (Windows) when the index reads labels.json
+    hides the record only until the next read, not until the file changes."""
+    s = make_session(tmp_path)
+    add_shot(s, 1)
+    add_shot(s, 2)
+    index = DataIndex(tmp_path)
+    real = Path.read_bytes
+    calls = {"n": 0}
+
+    def flaky(self: Path) -> bytes:
+        if self.name == "labels.json" and self.parent.name == "0002_shot" and calls["n"] == 0:
+            calls["n"] += 1
+            raise PermissionError(32, "The process cannot access the file (sharing violation)")
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", flaky)
+    assert [r.number for r in index.records([s])] == [1]  # not readable now: skipped
+    assert "cannot be read" in index.problems[0].text
+    monkeypatch.setattr(Path, "read_bytes", real)
+    assert [r.number for r in index.records([s])] == [1, 2]  # the next read has it
+    index.refresh(s)
+    assert [r.number for r in index.records([s])] == [1, 2]
+    assert index.problems == []
