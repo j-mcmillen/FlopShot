@@ -130,6 +130,52 @@ def default_report_path(data_root: Path, sessions: Sequence[Any], suffix: str) -
     return Path(data_root) / "reports" / f"{date}_{safe}{suffix}"
 
 
+#: The cache key of the total in the statistics cache.
+_TOTAL = ""
+
+
+def stats_job(
+    sessions: Sequence[Any],
+    records: Sequence[Any],
+    stats_of: Callable[[Any], Any],
+    cache: dict[str, tuple[tuple[Any, ...], Any]],
+) -> tuple[list[tuple[Any, Any]], Any]:
+    """Worker thread: (session summary, statistics) of each session, and the total.
+
+    One pass groups the records by session. ``cache`` (session folder -> (records,
+    statistics)) keeps the statistics of a session whose records did not change: equal
+    tuples of the same summary objects compare by identity, so the test is cheap. The total
+    is calculated again only if a session changed."""
+    groups: dict[str, list[Any]] = {}
+    for r in records:
+        groups.setdefault(str(Path(r.session_folder)), []).append(r)
+    fresh: dict[str, tuple[tuple[Any, ...], Any]] = {}
+    per_session: list[tuple[Any, Any]] = []
+    changed = False
+    for session in sessions:
+        key = str(Path(session.folder))
+        own = tuple(groups.get(key, ()))
+        hit = cache.get(key)
+        if hit is not None and hit[0] == own:
+            stats = hit[1]
+        else:
+            stats, changed = stats_of(own), True
+        fresh[key] = (own, stats)
+        per_session.append((session, stats))
+    keys = tuple(str(Path(s.folder)) for s in sessions)
+    hit = cache.get(_TOTAL)
+    if len(per_session) == 1:
+        total = per_session[0][1]
+    elif not changed and hit is not None and hit[0] == keys:
+        total = hit[1]
+    else:
+        total = stats_of(records)
+    fresh[_TOTAL] = (keys, total)
+    cache.clear()
+    cache.update(fresh)
+    return per_session, total
+
+
 class BrowserWindow(QWidget):
     """The shot browser. Use ``open_browser``."""
 
@@ -157,6 +203,7 @@ class BrowserWindow(QWidget):
         self.all_records: list[Any] = []
         self.stats: list[tuple[Any, Any]] = []  # (SessionSummary, SessionStats)
         self.stats_total: Any = None
+        self._stats_cache: dict[str, tuple[tuple[Any, ...], Any]] = {}  # index lane only
         self.own_folder: Path | None = self._running_folder()
         self.export_dialog: ExportDialog | None = None
         self._not_sent: list[str] = []
@@ -657,6 +704,11 @@ class BrowserWindow(QWidget):
     # ================================================================== statistics
 
     def load_stats(self, generation: int) -> None:
+        """The statistics of the selected sessions (index lane).
+
+        The job groups the records by session in one pass. A session whose records did not
+        change keeps its statistics (cache of the index lane): after a record of the running
+        session, only that session and the total are calculated again."""
         sessions = self.selected_session_summaries()
         records = list(self.all_records)
         if not sessions:
@@ -664,14 +716,10 @@ class BrowserWindow(QWidget):
             self.stats_panel.show_text("Select one or more sessions.")
             return
         stats_of = self.api.session_stats
+        cache = self._stats_cache
 
         def job() -> tuple[list[tuple[Any, Any]], Any]:
-            per_session = []
-            for session in sessions:
-                folder = Path(session.folder)
-                own = [r for r in records if Path(r.session_folder) == folder]
-                per_session.append((session, stats_of(own)))
-            return per_session, stats_of(records)
+            return stats_job(sessions, records, stats_of, cache)
 
         def done(result: tuple[list[tuple[Any, Any]], Any]) -> None:
             if generation != self._records_generation:
@@ -683,7 +731,8 @@ class BrowserWindow(QWidget):
         def failed(exc: BaseException) -> None:
             self.stats_panel.show_text(f"No statistics: {error_text(exc)}")
 
-        self.stats_panel.show_text("Statistics: wait.")
+        if not self.stats:
+            self.stats_panel.show_text("Statistics: wait.")
         self.runner.submit("index", job, done, failed)
 
     def ask_save_path(self, title: str, default: Path, pattern: str) -> Path | None:
