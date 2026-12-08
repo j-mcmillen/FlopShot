@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from browser_rig import FakeProxy, FakeSession
 from dataset_rig import add_shot, make_session
+from PySide6.QtTest import QTest
 from ui_rig import UiRig, process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401
 
 from flopshot.core.outputs import LabelsChanged
@@ -80,7 +81,7 @@ def live(tmp_path: Path) -> Iterator[Live]:
     lock = SessionLock.acquire(session)
     proxy = FakeProxy(state="running", session=FakeSession(session))
     window = BrowserWindow(None, proxy, root, load_api())
-    window.edit_panel.ask = lambda _text, answer: answer(True)
+    window.edit_panel.confirm = lambda _text: True
     window.show()
     settle(window)
     yield Live(window, proxy, session, lock)
@@ -166,3 +167,153 @@ def test_labels_changed_stays_until_labels_json_has_it(live: Live) -> None:
 def test_contiguous_rows_are_one_selection_range() -> None:
     assert bw.row_ranges([5, 1, 2, 3, 7, 8]) == [(1, 3), (5, 5), (7, 8)]
     assert bw.row_ranges([]) == []
+
+
+# ----- B3 (M2 = F2): a refresh never erases what the user types --------------------------------
+
+
+def test_a_record_of_the_running_session_keeps_the_typed_note(live: Live) -> None:
+    window = live.window
+    window.select_rows([0])
+    settle(window)
+    window.edit_panel.note.setFocus()
+    QTest.keyClicks(window.edit_panel.note, "ball hit the net fr")
+    add_shot(live.session, 4)  # the core writes the next record
+    live.proxy.events.record_written.emit(Ev(4))
+    pump(window, REFRESH_DELAY_MS / 1000 + 0.3)
+    settle(window)
+    assert len(window.model.records) == 4  # the refresh happened
+    assert window.edit_panel.note.text() == "ball hit the net fr"
+
+
+def test_a_record_of_the_running_session_keeps_the_typed_club(live: Live) -> None:
+    window = live.window
+    window.select_rows([0])
+    settle(window)
+    line = window.edit_panel.club.lineEdit()
+    line.setFocus()
+    line.selectAll()
+    QTest.keyClicks(line, "Hybr")
+    add_shot(live.session, 4)
+    live.proxy.events.record_written.emit(Ev(4))
+    pump(window, REFRESH_DELAY_MS / 1000 + 0.3)
+    settle(window)
+    assert len(window.model.records) == 4
+    assert window.edit_panel.club.currentText() == "Hybr"
+
+
+def test_the_typed_note_stays_after_a_report_click(live: Live) -> None:
+    """browser-ui M2: type a note, then click "Bad capture": the edit and its new read of
+    the records keep the typed note."""
+    window = live.window
+    window.select_rows([0])
+    settle(window)
+    QTest.keyClicks(window.edit_panel.note, "toe strike")
+    window.edit_panel.bad_capture.click()
+    settle(window)
+    assert window.edit_panel.note.text() == "toe strike"
+
+
+# ----- B4 (m4 = F3): closing the browser never drops a label change -----------------------------
+
+
+def test_close_during_a_bulk_change_of_the_running_session_sends_all(live: Live) -> None:
+    window = live.window
+    for n in range(4, 201):
+        add_shot(live.session, n)
+    window.refresh_running()
+    settle(window)
+    assert len(window.model.records) == 200
+    window.select_rows(range(200))
+    settle(window)
+    window.edit_panel.mark_bad.click()
+    window.close()  # at once: the edit job waits or runs
+    assert not window.closed and "not complete" in window.message.text()
+    settle(window)
+    window._refresh_timer.stop()
+    window.close()
+    assert window.closed
+    edits = [c for c in live.proxy.commands if type(c).__name__ == "EditRecordLabels"]
+    assert len(edits) == 200  # 0 of 200 before the fix
+
+
+def test_close_with_a_queued_edit_of_an_old_session_writes_it(tmp_path: Path) -> None:
+    qapp()
+    root = tmp_path / "data"
+    root.mkdir()
+    session = make_session(root, "old")
+    add_shot(session, 1)
+    window = BrowserWindow(None, FakeProxy(), root, load_api())
+    window.show()
+    settle(window)
+    window.select_rows([0])
+    settle(window)
+    window.runner.submit("index", lambda: time.sleep(0.5))  # a long job (a first read)
+    window.edit_panel.club.textActivated.emit("PW")
+    pump(window, 0.1)
+    window.close()
+    assert not window.closed  # refused: the edit waits in the index lane
+    settle(window)
+    window.close()
+    assert window.closed
+    assert read_labels(session / "records" / "0001_shot").club == "PW"
+
+
+def test_close_right_after_a_running_session_edit_sends_it(tmp_path: Path) -> None:
+    """browser-ui m4: the edit job runs when the user closes the window."""
+    import dataclasses
+    import threading
+
+    qapp()
+    root = tmp_path / "data"
+    root.mkdir()
+    session = make_session(root, "live", end_utc=None)
+    add_shot(session, 1)
+    lock = SessionLock.acquire(session)
+    proxy = FakeProxy(state="running", session=FakeSession(session))
+    api = load_api()
+    started = threading.Event()
+
+    class SlowEditor(api.Editor):  # type: ignore[misc,name-defined]
+        def mark_bad(self, records: Any, bad: bool) -> Any:
+            result = super().mark_bad(records, bad)
+            started.set()
+            time.sleep(0.3)
+            return result
+
+    window = BrowserWindow(None, proxy, root, dataclasses.replace(api, Editor=SlowEditor))
+    try:
+        window.show()
+        settle(window)
+        window.select_rows([0])
+        settle(window)
+        window.edit_panel.mark_bad.click()
+        assert started.wait(5)
+        window.close()  # the user closes the browser while the job runs
+        process_events()
+        time.sleep(0.5)
+        if not window.closed:  # refused while the job ran: close now
+            settle(window)
+            window._refresh_timer.stop()
+            window.close()
+        edits = [c for c in proxy.commands if type(c).__name__ == "EditRecordLabels"]
+        assert len(edits) == 1  # 0 before the fix
+    finally:
+        if not window.closed:
+            window.close()
+        lock.release()
+        process_events()
+
+
+def test_a_send_posted_after_the_close_still_goes_to_the_core(live: Live) -> None:
+    window = live.window
+    proxy = window._running()
+    assert proxy is not None
+    window.select_rows([0])
+    settle(window)
+    labels = read_labels(live.session / "records" / "0001_shot")
+    proxy.submit_labels(1, "shot", labels)  # a worker posted it; the window closes now
+    window._refresh_timer.stop()
+    window.close()
+    edits = [c for c in live.proxy.commands if type(c).__name__ == "EditRecordLabels"]
+    assert len(edits) == 1

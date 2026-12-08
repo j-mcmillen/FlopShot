@@ -14,6 +14,8 @@ the command into a queue. The browser window sends it from the UI thread (``post
 from __future__ import annotations
 
 import inspect
+import itertools
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,15 +69,25 @@ def description_keyword(function: Callable[..., Any]) -> str | None:
     return None
 
 
-Post = Callable[[Callable[[], None]], None]
+Post = Callable[..., None]
+
+#: The request numbers of ``EditRecordLabels`` (unique in the app).
+_requests = itertools.count(1)
 
 
 class ProxyRunningSession:
     """``RunningSession`` of the contract for the session that this app records.
 
-    ``folder``: the session folder. ``submit_labels`` can run in any thread: it gives the
-    command to ``post`` (a queue that the UI thread empties) and returns True. ``send`` gives
-    the command to the core: the UI thread calls it.
+    One object for each running session. ``folder``: the session folder. ``submit_labels``
+    can run in any thread: it gives the command to ``post`` (a queue that the UI thread
+    empties, also when the window closes) and returns True. ``send`` gives the command to the
+    core with a new request number: the UI thread calls it. ``on_sent(request, number)``: the
+    core got the command (its ``LabelEditResult`` follows); ``on_not_sent(number, why)``: it
+    did not.
+
+    The object keeps the labels that the core announced (``LabelsChanged``) for each record:
+    ``known_labels`` gives them to the editor (a worker thread), and the window shows them
+    until labels.json has them. A lock protects them.
     """
 
     def __init__(
@@ -84,24 +96,60 @@ class ProxyRunningSession:
         post: Post,
         command: Callable[[Any], bool],
         on_not_sent: Callable[[int, str], None],
+        on_sent: Callable[[int, int], None] | None = None,
     ) -> None:
         self.folder = Path(folder)
         self._post = post
         self._command = command
         self._on_not_sent = on_not_sent
+        self._on_sent = on_sent
+        self._lock = threading.Lock()
+        self._labels: dict[int, Any] = {}
+
+    # ----- the labels that the core announced ---------------------------------------------------
+
+    def known_labels(self, number: int) -> Any:
+        """The labels of the last ``LabelsChanged`` of the record, or None (any thread)."""
+        with self._lock:
+            return self._labels.get(number)
+
+    def remember(self, number: int, labels: Any) -> None:
+        with self._lock:
+            self._labels[number] = labels
+
+    def forget(self, number: int) -> None:
+        """labels.json of the record was not written: read it from the disk again."""
+        with self._lock:
+            self._labels.pop(number, None)
+
+    def known(self) -> dict[int, Any]:
+        """A copy of all the announced labels (number -> labels)."""
+        with self._lock:
+            return dict(self._labels)
+
+    # ----- commands -----------------------------------------------------------------------------
 
     def submit_labels(self, number: int, kind: str, labels: Any) -> bool:
-        self._post(lambda: self.send(number, kind, labels))
+        self._post(lambda: self.send(number, kind, labels), keep=True)
         return True
 
     def send(self, number: int, kind: str, labels: Any) -> bool:
         """UI thread: ``EditRecordLabels`` to the core. False if the core did not get it."""
+        request = next(_requests)
         try:
-            make = cmd.EditRecordLabels  # type: ignore[attr-defined] (branch m6-dataset)
-            sent = self._command(make(number=number, kind=kind, labels=labels)) is not False
+            make = cmd.EditRecordLabels
+            command = make(number=number, kind=kind, labels=labels, request=request)
+            sent = self._command(command) is not False
         except Exception as exc:
             self._on_not_sent(number, f"{type(exc).__name__}: {exc}")
             return False
         if not sent:
-            self._on_not_sent(number, "the session is not running")
+            self._on_not_sent(number, ENDED_TEXT)
+            return False
+        if self._on_sent is not None:
+            self._on_sent(request, number)
         return sent
+
+
+#: The reason of a change that the app did not send: the session ended (or ends now).
+ENDED_TEXT = "The session ended. Do the change again."

@@ -22,6 +22,8 @@ NEW = "2026-12-21_090000_wedges"
 class FakeEvents(QObject):
     record_written = Signal(object)
     labels_changed = Signal(object)
+    label_edit_result = Signal(object)
+    labels_not_written = Signal(object)
     app_started = Signal(object)
     app_ended = Signal(object)
 

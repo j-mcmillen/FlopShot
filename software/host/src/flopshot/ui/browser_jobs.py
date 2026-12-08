@@ -5,7 +5,8 @@ one lane run in order: the index lane (the index, the edits, the statistics), th
 (the record that the window shows) and the file lane (export, CSV, report). A job is a plain
 function: it must not touch a Qt object. Its result goes into a queue; a ``QTimer`` in the UI
 thread empties the queue and calls ``on_done`` or ``on_error`` there. ``post`` puts any
-function into the same queue (from any thread).
+function into the same queue (from any thread). A function posted with ``keep=True`` (a
+command to the core) runs also when the runner closes: ``close`` calls it.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ class JobRunner(QObject):
 
     def __init__(self, parent: QObject | None = None, interval_ms: int = DRAIN_INTERVAL_MS) -> None:
         super().__init__(parent)
-        self._queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._queue: queue.SimpleQueue[tuple[Callable[[], None], bool]] = queue.SimpleQueue()
         self._pools = {
             lane: ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"browser-{lane}")
             for lane in LANES
@@ -67,10 +68,10 @@ class JobRunner(QObject):
                 log.debug("browser job failed", exc_info=True)
                 if on_error is not None:
                     error = exc  # the name ``exc`` ends with the except block
-                    self._queue.put(lambda: on_error(error))
+                    self._queue.put((lambda: on_error(error), False))
                 return
             if on_done is not None:
-                self._queue.put(lambda: on_done(result))
+                self._queue.put((lambda: on_done(result), False))
 
         future = self._pools[lane].submit(run)
         with self._lock:
@@ -82,9 +83,10 @@ class JobRunner(QObject):
         with self._lock:
             self._futures.discard(future)
 
-    def post(self, function: Callable[[], None]) -> None:
-        """Call ``function`` in the UI thread at the next drain. Any thread can call this."""
-        self._queue.put(function)
+    def post(self, function: Callable[[], None], *, keep: bool = False) -> None:
+        """Call ``function`` in the UI thread at the next drain. Any thread can call this.
+        ``keep``: call it also if the runner closes before the next drain."""
+        self._queue.put((function, keep))
 
     def busy(self) -> bool:
         with self._lock:
@@ -95,11 +97,11 @@ class JobRunner(QObject):
         count = 0
         while True:
             try:
-                function = self._queue.get_nowait()
+                function, keep = self._queue.get_nowait()
             except queue.Empty:
                 return count
             count += 1
-            if self._closed:
+            if self._closed and not keep:
                 continue
             try:
                 function()
@@ -118,8 +120,11 @@ class JobRunner(QObject):
             time.sleep(0.005)
 
     def close(self) -> None:
-        """Stop the drain and the waiting jobs. A job that runs completes; its result is lost."""
+        """Stop the drain and the waiting jobs. A job that runs completes; its result is lost.
+        The functions posted with ``keep=True`` run now. The window closes the runner only
+        when no edit job waits or runs (``BrowserWindow.close_refusal``)."""
         self._closed = True
         self._timer.stop()
         for pool in self._pools.values():
             pool.shutdown(wait=False, cancel_futures=True)
+        self.drain()

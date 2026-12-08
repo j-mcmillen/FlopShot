@@ -87,6 +87,12 @@ REFRESH_MAX_WAIT_MS = 2000
 #: Wait after a label change of the running session before the table shows it: the core
 #: sends one ``LabelsChanged`` for each record of a bulk change, and the table is drawn once.
 PATCH_DELAY_MS = 50
+#: The longest wait for the answer of the core (``LabelEditResult``) after the last command or
+#: answer. The core answers in its thread at once; the storage writer is not involved.
+ANSWER_TIMEOUT_MS = 5000
+NO_ANSWER_TEXT = "No answer from the session for {n} label changes. Look at the labels."
+CLOSE_EDIT_TEXT = "Label changes are not complete. Wait, then close."
+CLOSE_EXPORT_TEXT = "The export runs. Wait until it is complete, then close."
 #: The history sources of a change of the user (undo can revert them).
 USER_SOURCES = ("key", "browser")
 NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
@@ -275,16 +281,24 @@ class BrowserWindow(QWidget):
         self.stats_total: Any = None
         self._stats_cache: dict[str, tuple[tuple[Any, ...], Any]] = {}  # index lane only
         self.own_folder: Path | None = self._running_folder()
+        self._session_proxy: ProxyRunningSession | None = None  # made in _set_own_folder
         self.export_dialog: ExportDialog | None = None
         self._not_sent: list[str] = []
+        # Edits (each one a job of the index lane). An edit with records of the running
+        # session waits until the core answered all commands of the edit before it (it starts
+        # from the labels of their LabelsChanged): ``_deferred``.
+        self._edit_jobs = 0
+        self._running_job = False
+        self._deferred: list[tuple[str, list[Any], Callable[[Any], Any], tuple[str, ...]]] = []
+        self._pending: dict[int, int] = {}  # request -> record number
+        self._edit_fields: tuple[str, ...] = ()  # the fields of the running-session edit
+        self._batch: dict[str, Any] | None = None  # the running-session edit that waits
+        self._reset_after_read: set[str] = set()
         self._records_generation = 0
         self._detail_generation = 0
         self._detail_key: RecordKey | None = None
         self._detail_state = ""
         self._sessions_loaded = False
-        # The labels that the core announced for records of the running session (number ->
-        # Labels): shown until labels.json on the disk has them.
-        self._live_labels: dict[int, Any] = {}
         self._selection: list[Any] | None = None  # the selected records (cache)
         self._build()
         self._refresh_timer = QTimer(self)
@@ -296,11 +310,18 @@ class BrowserWindow(QWidget):
         self._patch_timer.setSingleShot(True)
         self._patch_timer.setInterval(PATCH_DELAY_MS)
         self._patch_timer.timeout.connect(self._show_live_labels)
+        self._answer_timer = QTimer(self)
+        self._answer_timer.setSingleShot(True)
+        self._answer_timer.setInterval(ANSWER_TIMEOUT_MS)
+        self._answer_timer.timeout.connect(self.on_no_answer)
+        self._set_own_folder(self.own_folder)
         self._connections: list[tuple[Any, Callable[..., None]]] = []
         events = getattr(app_proxy, "events", None)
         for name, slot in (
             ("record_written", self.on_record_written),
             ("labels_changed", self.on_labels_changed),
+            ("label_edit_result", self.on_label_edit_result),
+            ("labels_not_written", self.on_labels_not_written),
             ("app_started", self.on_app_started),
             ("app_ended", self.on_app_ended),
         ):
@@ -602,11 +623,14 @@ class BrowserWindow(QWidget):
     def _set_records(self, generation: int, records: list[Any]) -> None:
         if generation != self._records_generation:
             return  # an older read: a newer one follows
-        records, _changed = overlay_labels(records, self.own_folder, self._live_labels)
+        records, _changed = overlay_labels(records, self.own_folder, self._known_labels())
         self.all_records = records
         self.filters.set_values(records)
         self._set_edit_lists()
         self.apply_filter()
+        if self._reset_after_read:
+            self.edit_panel.reset_fields(sorted(self._reset_after_read))
+            self._reset_after_read.clear()
         self.load_stats(generation)
 
     def current_filter(self) -> Any:
@@ -726,26 +750,79 @@ class BrowserWindow(QWidget):
 
     # ================================================================== edits
 
+    def _set_own_folder(self, folder: Path | None) -> None:
+        """The session that this app records (None: no session). One ``ProxyRunningSession``
+        for each session: it keeps the labels that the core announced."""
+        self.own_folder = folder
+        proxy = self._session_proxy
+        if folder is None:
+            self._session_proxy = None
+        elif proxy is None or proxy.folder != folder:
+            self._session_proxy = ProxyRunningSession(
+                folder, self.runner.post, self.proxy.command, self.on_not_sent, self.on_sent
+            )
+
     def _running(self) -> ProxyRunningSession | None:
-        if self.own_folder is None:
-            return None
-        return ProxyRunningSession(
-            self.own_folder, self.runner.post, self.proxy.command, self.on_not_sent
-        )
+        return self._session_proxy if self.own_folder is not None else None
+
+    def _known_labels(self) -> dict[int, Any]:
+        proxy = self._running()
+        return {} if proxy is None else proxy.known()
+
+    def on_sent(self, request: int, number: int) -> None:
+        """UI thread: the core got a command; its answer follows."""
+        self._pending[request] = number
+        if self._batch is not None:
+            self._batch["sent"] += 1
+        self._answer_timer.start()
 
     def on_not_sent(self, number: int, why: str) -> None:
         """UI thread: the core did not get the change of a record of the running session."""
-        text = f"The label change of record #{number:04d} was not sent: {why}."
+        if self._closed:
+            return
+        text = f"The label change of record #{number:04d} was not sent. {why}"
         self._not_sent.append(text)
+        self._reset_after_read.update(self._edit_fields)
         self.show_message(text, True)
 
-    def _edit(self, what: str, records: Sequence[Any], work: Callable[[Any], Any]) -> None:
-        """Run an edit in the index lane, then read the changed sessions again."""
+    def edit_busy(self) -> bool:
+        """An edit job waits or runs, or an edit waits for the answer to an edit before it."""
+        return bool(self._edit_jobs or self._deferred)
+
+    def _touches_running(self, records: Sequence[Any]) -> bool:
+        running = self._running()
+        return running is not None and any(
+            Path(r.session_folder) == running.folder for r in records
+        )
+
+    def _edit(
+        self,
+        what: str,
+        records: Sequence[Any],
+        work: Callable[[Any], Any],
+        fields: Sequence[str] = (),
+    ) -> None:
+        """Run an edit in the index lane, then read the changed sessions again. An edit with
+        records of the running session waits for the answers to the edit before it."""
         if not records:
             return
-        running = self._running()
         records = list(records)
+        if self._touches_running(records) and (self._running_job or self._pending):
+            self._deferred.append((what, records, work, tuple(fields)))
+            self.show_message(f"{what}: waits for the answer to the change before it.")
+            return
+        self._start_edit(what, records, work, tuple(fields))
+
+    def _start_edit(
+        self, what: str, records: list[Any], work: Callable[[Any], Any], fields: tuple[str, ...]
+    ) -> None:
+        running = self._running()
+        touches = self._touches_running(records)
         folders = list(dict.fromkeys(Path(r.session_folder) for r in records))
+        if touches:
+            self._running_job = True
+            self._edit_fields = fields
+            self._batch = {"what": what, "sent": 0, "refused": [], "text": ""}
 
         def job() -> Any:
             index = self._index()
@@ -756,22 +833,124 @@ class BrowserWindow(QWidget):
                 for folder in folders:
                     index.refresh(folder)
 
+        def finish() -> None:
+            self._edit_jobs -= 1
+            if touches:
+                self._running_job = False
+
         def done(result: Any) -> None:
             # The commands to the core of this edit went before this result (one queue).
+            finish()
             text, error = edit_result_text(result, what)
+            if error:
+                self._reset_after_read.update(fields)
             if self._not_sent:
                 text, error = " ".join([text + ".", *self._not_sent]), True
                 self._not_sent.clear()
-            self.show_message(text, error)
+            batch = self._batch if touches else None
+            if batch is None:
+                self.show_message(text, error)
+            else:
+                batch["text"], batch["error"] = text, error
+                if self._pending:
+                    self.show_message(f"{text}. Wait for the answer of the session.", error)
+                else:
+                    self._finish_batch()
             self.load_sessions()
             self.load_records()
+            self._next_edit()
 
         def failed(exc: BaseException) -> None:
+            finish()
+            if touches and not self._pending:
+                self._batch = None
+            self._reset_after_read.update(fields)
             self.show_message(f"{what}: not done. {error_text(exc)}", error=True)
             self.load_records()
+            self._next_edit()
 
+        self._edit_jobs += 1
         self.show_message(f"{what}: wait.")
         self.runner.submit("index", job, done, failed)
+
+    def _next_edit(self) -> None:
+        """Start the edits that waited, while no edit of the running session waits for an
+        answer."""
+        while self._deferred and not self._closed:
+            what, records, work, fields = self._deferred[0]
+            if self._touches_running(records) and (self._running_job or self._pending):
+                return
+            self._deferred.pop(0)
+            self._start_edit(what, records, work, fields)
+
+    def on_label_edit_result(self, event: Any) -> None:
+        """The answer of the core to one ``EditRecordLabels`` of this window."""
+        request = getattr(event, "request", None)
+        if request not in self._pending:
+            return
+        del self._pending[request]
+        batch = self._batch
+        if not getattr(event, "ok", True):
+            text = str(getattr(event, "text", "") or "")
+            self._reset_after_read.update(self._edit_fields)
+            if batch is not None:
+                batch["refused"].append(text)
+            else:
+                self.show_message(text, True)
+        if self._pending:
+            self._answer_timer.start()
+            return
+        self._answer_timer.stop()
+        self._answers_complete()
+
+    def _answers_complete(self) -> None:
+        if self._batch is not None and not self._running_job:
+            self._finish_batch()  # else the job is not done: its result shows the text
+        if self._reset_after_read:
+            self.load_records()
+        self._next_edit()
+
+    def _finish_batch(self) -> None:
+        """All answers of the running-session edit are in, and its job is done: the text."""
+        batch, self._batch = self._batch, None
+        if batch is None:
+            return
+        refused: list[str] = batch["refused"]
+        text = batch["text"] or batch["what"]
+        if refused:
+            text = (
+                f"{text}. The session refused {len(refused)} of {batch['sent']} changes: "
+                f"{refused[0]}"
+            )
+        elif batch["sent"]:
+            text = f"{text}. The session took the changes."
+        self.show_message(text, bool(refused) or bool(batch.get("error")))
+
+    def on_no_answer(self) -> None:
+        """No answer of the core for ``ANSWER_TIMEOUT_MS``: show it; do not wait more."""
+        if not self._pending or self._closed:
+            return
+        count = len(self._pending)
+        self._pending.clear()
+        self._batch = None
+        self._reset_after_read.update(self._edit_fields)
+        self.show_message(NO_ANSWER_TEXT.format(n=count), True)
+        self.load_records()
+        self._next_edit()
+
+    def on_labels_not_written(self, event: Any) -> None:
+        """labels.json of a record of the running session was not written."""
+        number = getattr(event, "number", None)
+        proxy = self._running()
+        if proxy is None or number is None:
+            return
+        if getattr(event, "forgotten", True):
+            proxy.forget(number)  # the disk has the labels; read them again
+        self.show_message(
+            f"labels.json of record #{number:04d} was not written: {getattr(event, 'text', '')}",
+            True,
+        )
+        self._schedule_refresh()
 
     def on_edit_requested(self, name: str, value: Any) -> None:
         records = self.selected_records()
@@ -779,19 +958,29 @@ class BrowserWindow(QWidget):
         what = f"{name} = {'-' if value is None else value}"
         if len(records) > 1:
             what += f" for {len(records)} records"
-        self._edit(what, records, lambda editor: editor.apply(records, edit))
+        self._edit(what, records, lambda editor: editor.apply(records, edit), (name,))
 
     def on_undo_requested(self) -> None:
         records = self.selected_records()
         if len(records) != 1:
             return
         record = records[0]
-        self._edit(f"Undo #{record.number:04d}", records, lambda editor: editor.undo(record))
+        self._edit(
+            f"Undo #{record.number:04d}",
+            records,
+            lambda editor: editor.undo(record),
+            ("club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture"),
+        )
 
     def on_mark_requested(self, bad: bool) -> None:
         records = self.selected_records()
         what = f"Mark {'bad' if bad else 'good'} ({len(records)} records)"
-        self._edit(what, records, lambda editor: editor.mark_bad(records, bad))
+        self._edit(
+            what,
+            records,
+            lambda editor: editor.mark_bad(records, bad),
+            ("reports.bad_capture",),
+        )
 
     # ================================================================== statistics
 
@@ -902,20 +1091,24 @@ class BrowserWindow(QWidget):
     # ================================================================== core events
 
     def on_app_started(self, event: Any) -> None:
-        self._live_labels = {}
-        self.own_folder = self._running_folder()
+        self._set_own_folder(self._running_folder())
         if self.own_folder is not None and not self.selected_sessions:
             self._sessions_loaded = False  # select the new session
         self.load_sessions()
 
     def on_app_ended(self, _event: Any) -> None:
         ended = self.own_folder
-        self.own_folder = None
-        self._live_labels = {}
+        self._set_own_folder(None)
+        if self._pending:  # the core answered all commands before its end; this is a guard
+            self.show_message(NO_ANSWER_TEXT.format(n=len(self._pending)), True)
+            self._pending.clear()
+        self._batch = None
+        self._answer_timer.stop()
         self._refresh_timer.stop()
         self.load_sessions([ended] if ended is not None else [])
         if ended is not None and ended in self.selected_sessions:
             self.load_records()
+        self._next_edit()  # the edits that waited: the browser writes them itself now
 
     def on_record_written(self, event: Any) -> None:
         if getattr(event, "number", None) is not None and self.own_folder is not None:
@@ -940,8 +1133,9 @@ class BrowserWindow(QWidget):
             return
         labels = getattr(event, "labels", None)
         number = getattr(event, "number", None)
-        if labels is not None and number is not None:
-            self._live_labels[number] = labels
+        proxy = self._running()
+        if labels is not None and number is not None and proxy is not None:
+            proxy.remember(number, labels)
             if not self._patch_timer.isActive():
                 self._patch_timer.start()
         self._schedule_refresh()
@@ -949,7 +1143,7 @@ class BrowserWindow(QWidget):
     def _show_live_labels(self) -> None:
         if self._closed:
             return
-        records, changed = overlay_labels(self.all_records, self.own_folder, self._live_labels)
+        records, changed = overlay_labels(self.all_records, self.own_folder, self._known_labels())
         if changed:
             self.all_records = records
             self.apply_filter()
@@ -965,10 +1159,20 @@ class BrowserWindow(QWidget):
 
     # ================================================================== close
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+    def close_refusal(self) -> str | None:
+        """The reason why the window cannot close now, or None. The export must complete,
+        and no label change may be lost (an edit job that waits or runs)."""
         dialog = self.export_dialog
         if dialog is not None and dialog.running:
-            self.show_message("The export runs. Wait until it is complete, then close.", True)
+            return CLOSE_EXPORT_TEXT
+        if self.edit_busy():
+            return CLOSE_EDIT_TEXT
+        return None
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        reason = self.close_refusal()
+        if reason is not None:
+            self.show_message(reason, True)
             event.ignore()
             return
         self._shutdown()
@@ -977,9 +1181,14 @@ class BrowserWindow(QWidget):
     def _shutdown(self) -> None:
         if self._closed:
             return
+        # The commands to the core that the edits posted go now (the runner calls them also
+        # after it closed). The answers are not needed: the core has the commands.
+        self.runner.drain()
         self._closed = True
         self._refresh_timer.stop()
         self._patch_timer.stop()
+        self._answer_timer.stop()
+        self._pending.clear()
         for signal, slot in self._connections:
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)

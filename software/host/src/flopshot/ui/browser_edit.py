@@ -8,6 +8,11 @@ good" (``reports.bad_capture``). Nothing is ever deleted.
 
 The panel only emits requests. The window does the edits in a worker thread and shows the
 result.
+
+The window shows the records again after each refresh (a new record of the running session,
+a label change). For the same selected records the panel never changes a field that the user
+edits: a field with the keyboard focus, a text that the user changed and did not send, or a
+value that waits for the change (until the records show it, or ``reset_fields``).
 """
 
 from __future__ import annotations
@@ -35,6 +40,12 @@ from flopshot.ui.keys import BALL_TYPES
 NONE_TEXT = "-"
 #: The value of a field that differs between the selected records.
 SEVERAL = object()
+#: The fields of the panel (the names of ``LabelEdit``).
+FIELDS = ("club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture")
+
+
+def record_identity(record: Any) -> tuple[str, int, str]:
+    return (str(record.session_folder), int(record.number), str(record.kind))
 
 
 def value_of(text: str) -> str | None:
@@ -61,6 +72,8 @@ class EditPanel(QGroupBox):
         super().__init__("Labels", parent)
         self.records: list[Any] = []
         self.current: dict[str, Any] = {}
+        # The values that the user asked for and that the records do not show yet.
+        self.requested: dict[str, Any] = {}
         self.confirm: Callable[[str], bool] = lambda _text: True
         self._updating = False
         layout = QVBoxLayout(self)
@@ -135,14 +148,24 @@ class EditPanel(QGroupBox):
         return combo
 
     def set_lists(self, clubs: Iterable[str], players: Iterable[str]) -> None:
-        """The choices of the club and player lists (the text field takes other values)."""
+        """The choices of the club and player lists (the text field takes other values).
+        The text in the field, its cursor and its "changed by the user" flag stay."""
         self._updating = True
         try:
             for combo, values in ((self.club, clubs), (self.player, players)):
-                text = combo.currentText()
+                items = [NONE_TEXT, *dict.fromkeys(v for v in values if v)]
+                if items == [combo.itemText(i) for i in range(combo.count())]:
+                    continue
+                line = combo.lineEdit()
+                assert line is not None
+                text, cursor, modified = line.text(), line.cursorPosition(), line.isModified()
+                combo.blockSignals(True)
                 combo.clear()
-                combo.addItems([NONE_TEXT, *dict.fromkeys(v for v in values if v)])
-                combo.setCurrentText(text)
+                combo.addItems(items)
+                combo.setEditText(text)
+                combo.blockSignals(False)
+                line.setCursorPosition(cursor)
+                line.setModified(modified)
         finally:
             self._updating = False
 
@@ -153,8 +176,15 @@ class EditPanel(QGroupBox):
         return len(self.records) > 1
 
     def show_records(self, records: Sequence[Any]) -> None:
-        """The selected records: none, one or several."""
+        """The selected records: none, one or several. For the same records as before (a
+        refresh), only the fields that the user does not edit change (``update_values``)."""
+        same = [record_identity(r) for r in records] == [record_identity(r) for r in self.records]
+        if same and self.records:
+            self.records = list(records)
+            self.update_values()
+            return
         self.records = list(records)
+        self.requested = {}
         self._updating = True
         try:
             count = len(self.records)
@@ -168,31 +198,109 @@ class EditPanel(QGroupBox):
                     f"{count} records selected: club, ball and player change for all of them"
                 )
             self.current = {}
-            for name, combo in (("club", self.club), ("ball", self.ball), ("player", self.player)):
-                value = common_value(self.records, name) if count else SEVERAL
-                self.current[name] = value
-                if value is SEVERAL:
-                    combo.setCurrentIndex(-1)
-                    if combo.isEditable():
-                        combo.setEditText("")
-                else:
-                    combo.setCurrentText(NONE_TEXT if value is None else str(value))
-                combo.setEnabled(count > 0)
+            for name in FIELDS:
+                self._show_field(name)
             single = count == 1
-            note = (self.records[0].note or "") if single else ""
-            self.current["note"] = note if single else SEVERAL
-            self.note.setText(note)
-            for widget in (self.note, self.save_note, self.undo_button):
+            for combo in (self.club, self.ball, self.player):
+                combo.setEnabled(count > 0)
+            for widget in (self.note, self.save_note, self.false_trigger, self.bad_capture):
                 widget.setEnabled(single)
-            for box, name in (
-                (self.false_trigger, "false_trigger"),
-                (self.bad_capture, "bad_capture"),
-            ):
-                box.setChecked(single and bool(getattr(self.records[0], name)))
-                box.setEnabled(single)
-                self.current[f"reports.{name}"] = box.isChecked() if single else SEVERAL
+            self.undo_button.setEnabled(single and bool(getattr(self.records[0], "can_undo", True)))
             self.mark_bad.setEnabled(count > 0)
             self.mark_good.setEnabled(count > 0)
+        finally:
+            self._updating = False
+
+    # ----- values of the fields ---------------------------------------------------------------
+
+    def stored_value(self, name: str) -> Any:
+        """The value of a field in the selected records (``SEVERAL`` if they differ)."""
+        if not self.records:
+            return SEVERAL
+        if name == "note":
+            return (self.records[0].note or "") if len(self.records) == 1 else SEVERAL
+        if name.startswith("reports."):
+            if len(self.records) != 1:
+                return SEVERAL
+            return bool(getattr(self.records[0], name.removeprefix("reports.")))
+        return common_value(self.records, name)
+
+    def _editor_of(self, name: str) -> QWidget:
+        return {
+            "club": self.club,
+            "ball": self.ball,
+            "player": self.player,
+            "note": self.note,
+            "reports.false_trigger": self.false_trigger,
+            "reports.bad_capture": self.bad_capture,
+        }[name]
+
+    def is_busy(self, name: str) -> bool:
+        """The user edits the field: it waits for a requested value, it has the keyboard
+        focus, its text was changed and not sent, or its list is open."""
+        if name in self.requested:
+            return True
+        widget = self._editor_of(name)
+        if isinstance(widget, QComboBox):
+            line = widget.lineEdit()
+            if widget.view().isVisible():
+                return True
+            if line is not None and (line.hasFocus() or line.isModified()):
+                return True
+            return widget.hasFocus() and widget.isEditable()
+        if isinstance(widget, QLineEdit):
+            return widget.hasFocus() or widget.isModified()
+        return False
+
+    def _show_field(self, name: str) -> None:
+        """Show the stored value of a field (``_updating`` must be set)."""
+        value = self.stored_value(name)
+        self.current[name] = value
+        widget = self._editor_of(name)
+        if isinstance(widget, QComboBox):
+            if value is SEVERAL:
+                widget.setCurrentIndex(-1)
+                if widget.isEditable():
+                    widget.setEditText("")
+            else:
+                widget.setCurrentText(NONE_TEXT if value is None else str(value))
+            line = widget.lineEdit()
+            if line is not None:
+                line.setModified(False)
+        elif isinstance(widget, QLineEdit):
+            widget.setText("" if value is SEVERAL else str(value))
+            widget.setModified(False)
+        elif isinstance(widget, QCheckBox):
+            widget.setChecked(value is True)
+
+    def update_values(self) -> None:
+        """A refresh of the same records: show the stored values, except in the fields that
+        the user edits (``is_busy``). A requested value that the records show now is done."""
+        self._updating = True
+        try:
+            for name in FIELDS:
+                if name in self.requested and self.stored_value(name) == self.requested[name]:
+                    del self.requested[name]  # the change is in the records now
+                if self.is_busy(name):
+                    stored = self.stored_value(name)
+                    if name not in self.requested:
+                        self.current[name] = stored  # "no change" compares with the records
+                    continue
+                self._show_field(name)
+            single = len(self.records) == 1
+            can_undo = single and bool(getattr(self.records[0], "can_undo", True))
+            self.undo_button.setEnabled(can_undo)
+        finally:
+            self._updating = False
+
+    def reset_fields(self, names: Iterable[str]) -> None:
+        """Show the stored values of these fields also if the user edits them (the change was
+        refused or not done)."""
+        self._updating = True
+        try:
+            for name in names:
+                self.requested.pop(name, None)
+                self._show_field(name)
         finally:
             self._updating = False
 
@@ -209,9 +317,10 @@ class EditPanel(QGroupBox):
         if self.multi:
             shown = NONE_TEXT if value is None else value
             if not self.confirm(f"Set {name} = {shown} for {len(self.records)} records?"):
-                self.show_records(self.records)
+                self.reset_fields([name])
                 return
         self.current[name] = value
+        self.requested[name] = value
         self.edit_requested.emit(name, value)
 
     def _mark(self, bad: bool) -> None:

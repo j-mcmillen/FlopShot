@@ -261,11 +261,15 @@ class FakeData:
 
             def _write(self, record: RecordSummary, change: Callable[[Labels], Labels]) -> None:
                 key = (Path(record.session_folder), record.number, record.kind)
-                new = change(data.labels[key])
                 running = self.running
                 if running is not None and Path(running.folder) == key[0]:
+                    # As the real editor: the labels that the core announced, else the disk.
+                    known = getattr(running, "known_labels", None)
+                    base = known(record.number) if known is not None else None
+                    new = change(data.labels[key] if base is None else base)
                     running.submit_labels(record.number, record.kind, new)
                     return
+                new = change(data.labels[key])
                 if key[0] in data.locked:
                     raise SessionInUseError(f"the session {key[0].name} is in use")
                 data.set_labels(key, new)

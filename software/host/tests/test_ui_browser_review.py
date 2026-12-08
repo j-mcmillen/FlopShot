@@ -9,6 +9,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,8 @@ from browser_rig import (
 from ui_rig import process_events, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.core import commands as cmd
-from flopshot.core.outputs import RecordWritten
+from flopshot.core.outputs import LabelEditResult, LabelsChanged, LabelsNotWritten, RecordWritten
+from flopshot.storage.model import Labels
 from flopshot.ui import browser_window as bw
 
 
@@ -102,3 +104,113 @@ def test_statistics_group_the_records_in_one_pass() -> None:
     per_session, total = bw.stats_job(sessions, records, stats_of, cache)
     assert seen == [] and total == 30  # nothing changed: all from the cache
     process_events()
+
+
+# ----- dataset-verify fix 1 (data-write 1 and 2, browser m3 = F7): the browser waits ------------
+
+
+@dataclass
+class CoreProxy(FakeProxy):
+    """A proxy whose core answers when the test says so (``answer``)."""
+
+    answered: int = 0
+
+    def edits(self) -> list[Any]:
+        return [c for c in self.commands if isinstance(c, cmd.EditRecordLabels)]
+
+    def answer(self, ok: bool = True, text: str = "") -> None:
+        for c in self.edits()[self.answered :]:
+            if ok:
+                self.events.labels_changed.emit(LabelsChanged(0, c.number, c.labels, False, ""))
+            self.events.label_edit_result.emit(LabelEditResult(0, c.number, c.request, ok, text))
+        self.answered = len(self.edits())
+
+
+def core_rig(tmp_path: Path) -> BrowserRig:
+    proxy = CoreProxy(state="running", session=FakeSession(tmp_path / OLD))
+    return BrowserRig(tmp_path, make_data(tmp_path), proxy)
+
+
+@pytest.fixture
+def core(tmp_path: Path) -> Iterator[BrowserRig]:
+    r = core_rig(tmp_path)
+    yield r
+    r.close()
+
+
+def test_a_second_quick_change_starts_from_the_first(core: BrowserRig) -> None:
+    """data-write 2: the second change waits for the answer to the first one and starts from
+    its labels (before the fix both were sent at once, and the core refused the second)."""
+    proxy = core.proxy
+    assert isinstance(proxy, CoreProxy)
+    core.select(2)
+    core.window.edit_panel.club.textActivated.emit("PW")
+    core.wait()
+    assert "Wait for the answer" in core.window.message.text()
+    core.window.edit_panel.player.textActivated.emit("Ann")
+    core.wait()
+    assert len(proxy.edits()) == 1 and "waits for the answer" in core.window.message.text()
+    proxy.answer()
+    core.wait()
+    first, second = proxy.edits()
+    assert (second.labels.club, second.labels.player) == ("PW", "Ann")
+    assert second.labels.history[: len(first.labels.history)] == first.labels.history
+    proxy.answer()
+    core.wait()
+    assert core.window.message.text().endswith("The session took the changes.")
+    assert not core.window.edit_busy()
+
+
+def test_a_refused_change_is_shown_and_its_field_shows_the_record(core: BrowserRig) -> None:
+    proxy = core.proxy
+    assert isinstance(proxy, CoreProxy)
+    core.select(2)
+    core.window.edit_panel.club.textActivated.emit("PW")
+    core.wait()
+    proxy.answer(ok=False, text="shot browser: record 2: the labels changed. Do it again.")
+    core.wait()
+    text = core.window.message.text()
+    assert "refused 1 of 1" in text and "Do it again" in text
+    assert "ff5a52" in core.window.message.styleSheet()
+    assert core.window.edit_panel.club.currentText() == "DR"  # the stored value
+
+
+def test_no_answer_of_the_session_is_shown(core: BrowserRig) -> None:
+    core.select(2)
+    core.window.edit_panel.club.textActivated.emit("PW")
+    core.wait()
+    assert core.window._answer_timer.isActive()
+    core.window._answer_timer.stop()
+    core.window.on_no_answer()  # the timeout
+    core.wait()
+    assert "No answer from the session" in core.window.message.text()
+    assert not core.window._pending
+
+
+def test_answers_to_other_commands_are_ignored(core: BrowserRig) -> None:
+    core.select(2)
+    core.proxy.events.label_edit_result.emit(LabelEditResult(0, 2, 999_999, False, "other"))
+    assert "other" not in core.window.message.text()
+
+
+def test_labels_not_written_shows_the_disk_again(live: BrowserRig) -> None:
+    live.select(2)
+    labels = Labels(club="5W", ball="normal", player="Pete")
+    live.proxy.events.labels_changed.emit(LabelsChanged(0, 2, labels, False, ""))
+    live.window._patch_timer.timeout.emit()
+    assert [r.club for r in live.window.selected_records()] == ["5W"]
+    live.proxy.events.labels_not_written.emit(LabelsNotWritten(0, 2, True, "disk error"))
+    assert "#0002 was not written" in live.window.message.text()
+    fire_refresh(live)
+    assert [r.club for r in live.window.selected_records()] == ["DR"]  # labels.json
+
+
+def test_a_change_after_the_session_end_tells_the_user(tmp_path: Path) -> None:
+    r = running_rig(tmp_path, result=False)
+    try:
+        r.select(5)
+        r.window.edit_panel.mark_good.click()
+        r.wait()
+        assert "The session ended. Do the change again." in r.window.message.text()
+    finally:
+        r.close()
