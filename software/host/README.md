@@ -135,7 +135,13 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 
         uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
 
-The tool uses the cameras in stream mode. Without `--camera-a` and `--camera-b`, camera A is the first USB camera and camera B is the second. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
+The tool uses the cameras in stream mode, with the default camera settings: the Media Foundation backend (MSMF), the raw output of the camera, 1280 x 800 pixels, 10 fps. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode.
+
+Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
+
+The tool keeps the serial port open during the session. Another program cannot use the port at the same time.
+
+With `--tcp`, the tool also opens the real cameras. Add `--no-cameras` if you do not want this.
 
 ### Keys
 
@@ -148,6 +154,10 @@ The tool uses the cameras in stream mode. Without `--camera-a` and `--camera-b`,
 | `q` | End the session and stop the tool |
 
 On Windows in a console window, each key operates immediately. In other terminals, push Enter after the key.
+
+Do not select text in the console window while the tool records. In a Windows console with QuickEdit mode, a selection stops the output of the tool until you push Enter or Esc. The capture continues during this time, but the lines appear later. To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
+
+To end the session, push `q` or Ctrl+C. Then wait until the tool shows the counts: it writes the open records and ends the session. Ctrl+C does not stop this step. If the session did not start or its end had an error, the exit code of the tool is 1.
 
 ### Options
 
