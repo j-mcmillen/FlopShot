@@ -195,3 +195,34 @@ def test_damaged_labels_give_an_error(two_sessions: tuple[DataIndex, Path, Path]
     result = Editor(index).apply(records, LabelEdit("club", "SW"))
     assert len(result.written) == 2 and len(result.errors) == 1
     assert result.errors[0].record.number == 2
+
+
+def test_running_session_edit_starts_from_the_known_labels(tmp_path: Path) -> None:
+    """Review fix 1: the editor starts from ``known_labels`` of the running session (the
+    labels of the last LabelsChanged), not from an old labels.json."""
+    from flopshot.storage import labels as lab
+
+    root = tmp_path
+    session = make_session(root, "live", end_utc=None)
+    add_shot(session, 1)
+    index = DataIndex(root)
+    (rec,) = index.records([session])
+    known = lab.set_field(
+        read_labels(rec.folder), "club", "DR", lab.BROWSER, "2026-12-20T19:40:00.000000Z"
+    )
+
+    class Running:
+        folder = session
+        sent: list[Labels] = []
+
+        def submit_labels(self, number: int, kind: str, labels: Labels) -> None:
+            self.sent.append(labels)
+
+        def known_labels(self, number: int) -> Labels | None:
+            return known if number == 1 else None
+
+    running = Running()
+    Editor(index, running).apply([rec], LabelEdit("player", "Ann"))
+    (sent,) = running.sent
+    assert (sent.club, sent.player) == ("DR", "Ann")
+    assert sent.history[: len(known.history)] == known.history

@@ -105,6 +105,8 @@ class UiEvents(QObject):
     record_written = Signal(object)
     dump_progress = Signal(object)
     labels_changed = Signal(object)
+    label_edit_result = Signal(object)
+    labels_not_written = Signal(object)
     current_values = Signal(object)
     disk_status = Signal(object)
     message = Signal(object)
@@ -130,6 +132,8 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "RecordWritten": "record_written",
     "DumpProgress": "dump_progress",
     "LabelsChanged": "labels_changed",
+    "LabelEditResult": "label_edit_result",
+    "LabelsNotWritten": "labels_not_written",
     "CurrentValues": "current_values",
     "DiskStatusEvent": "disk_status",
     "Message": "message",

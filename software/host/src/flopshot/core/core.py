@@ -217,6 +217,10 @@ class Core:
         self.assembly = ShotAssembly(self)
         self.dumps = DumpManager(self)
         self.labels = LabelBook()
+        # The labels that the shot browser changed in this run for records outside the label
+        # book (record number -> labels given to the writer). The stale check of a second
+        # change needs them: the writer can still have the first one in its queue.
+        self._browser_labels: dict[int, Labels] = {}
         self.counts = SessionCounter()
         # The arm manager (design 9): the only part that sends the arm commands. A session
         # that the app opens again keeps its arm time (session.json settings.arm_time_s).
@@ -827,6 +831,8 @@ class Core:
         if result.kind == "task":
             if not result.ok:  # a message only: an events.jsonl line could fail again
                 self.message("error", "storage", f"not written: {result.error}")
+                if result.number is not None:  # labels.json of a record
+                    self._labels_not_written(result.number, result.error or "")
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
@@ -1004,49 +1010,84 @@ class Core:
         """The shot browser changed the labels of a record of this session (milestone 6).
 
         The browser never writes a record of the running session: the change goes to the
-        storage writer here, in order with the label changes of the keys. A record in the label
-        book must not have changed after the browser read it (its history must continue the
-        history of the book), else the change is refused: the browser reads it again.
+        storage writer here, in order with the label changes of the keys. The history of the
+        new labels must continue the history that the core knows (the label book, or the
+        labels that the browser gave before for a record outside the book), else the change
+        is refused: the browser reads the labels again. Each command gets exactly one
+        ``LabelEditResult``.
         """
+        ok, text = False, f"shot browser: record {c.number}: the change was not done"
+        try:
+            ok, text = self._apply_record_labels(c)
+        except Exception as exc:
+            text = f"shot browser: record {c.number}: error: {type(exc).__name__}: {exc}"
+            raise
+        finally:
+            self.emit(out.LabelEditResult(self.clock.now_ns(), c.number, c.request, ok, text))
+
+    def _refuse_labels(self, text: str) -> tuple[bool, str]:
+        self.warn("labels", text)
+        return False, text
+
+    def _apply_record_labels(self, c: cmd.EditRecordLabels) -> tuple[bool, str]:
         n, kind, labels = c.number, c.kind, c.labels
         what = f"shot browser: record {n}"
+        stale = (
+            f"{what}: the labels changed after the shot browser read them. The change was not "
+            "written. Do it again."
+        )
         if kind not in names.RECORD_KINDS or not isinstance(labels, Labels):
-            self.warn("labels", f"{what}: bad label change (kind {kind!r})")
-            return
+            return self._refuse_labels(f"{what}: bad label change (kind {kind!r})")
         entry = self.labels.get(n)
         queued = False
         if entry is not None:
             if entry.kind != kind:
-                self.warn("labels", f"{what} is a {entry.kind} record, not {kind}")
-                return
+                return self._refuse_labels(f"{what} is a {entry.kind} record, not {kind}")
             if entry.state == FAILED:
-                self.warn("labels", f"{what} was not written; its labels cannot change")
-                return
-            known = entry.labels.history
-            if labels.history[: len(known)] != known:
-                self.warn(
-                    "labels",
-                    f"{what}: the labels changed after the shot browser read them. The change "
-                    "was not written. Do it again.",
-                )
-                return
+                return self._refuse_labels(f"{what} was not written; its labels cannot change")
+            if not _continues(labels, entry.labels):
+                return self._refuse_labels(stale)
             if labels == entry.labels:
                 self.info("labels", f"{what}: no change")
-                return
+                return True, f"{what}: no change"
             entry.labels = labels
             if entry.state == OPEN:  # not built yet: the labels go into the record
-                self._browser_labels_changed(n, labels, True, f"{what} (the change goes into it)")
-                return
+                text = f"{what} (the change goes into it)"
+                self._browser_labels_changed(n, labels, True, text)
+                return True, text
             if entry.state == WRITING:
                 entry.changed_while_writing = True
                 queued = True
+        else:
+            # A record outside the label book (an older record): the labels that this run
+            # accepted for it before, if any. The writer can still have them in its queue.
+            known = self._browser_labels.get(n)
+            if known is not None:
+                if not _continues(labels, known):
+                    return self._refuse_labels(stale)
+                if labels == known:
+                    self.info("labels", f"{what}: no change")
+                    return True, f"{what}: no change"
         try:
             self._writer.submit_labels(n, kind, labels)
         except Exception as exc:  # the writer is closed
-            self.error("storage", f"labels.json of record {n} not written: {exc}")
-            return
+            text = f"labels.json of record {n} not written: {exc}"
+            self.error("storage", text)
+            return False, f"{what}: {text}"
+        if entry is None:
+            self._browser_labels[n] = labels
         text = f"{what} is being written; the change follows it" if queued else what
         self._browser_labels_changed(n, labels, queued, text)
+        return True, text
+
+    def _labels_not_written(self, number: int, error: str) -> None:
+        """labels.json of a record was not written: the labels of the core are ahead of the
+        disk. For a record outside the label book the core forgets them (the browser reads
+        the disk again and the next change has no stale check against labels that the disk
+        does not have)."""
+        forgotten = self._browser_labels.pop(number, None) is not None
+        forgotten = forgotten or self.labels.get(number) is None
+        self.emit(out.LabelsNotWritten(self.clock.now_ns(), number, forgotten, error))
 
     def _browser_labels_changed(self, number: int, labels: Labels, queued: bool, text: str) -> None:
         now = self.clock.now_ns()
@@ -1392,6 +1433,12 @@ class Core:
 
 
 # ====================================================================== helpers
+
+
+def _continues(new: Labels, known: Labels) -> bool:
+    """The history of ``new`` starts with the history of ``known`` (the browser read the
+    labels that the core knows, or newer ones)."""
+    return new.history[: len(known.history)] == known.history
 
 
 @dataclass(frozen=True, slots=True)

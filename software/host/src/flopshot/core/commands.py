@@ -68,11 +68,15 @@ class EditRecordLabels:
     changes of the keys, and answers with ``LabelsChanged``. It refuses the change (a warning)
     if the labels of the record changed after the browser read them: the history of the new
     labels must start with the history that the core knows.
+
+    ``request``: a number of the browser. The core answers each command with exactly one
+    ``LabelEditResult`` with this number (accepted, no change, or refused).
     """
 
     number: int
     kind: str
     labels: Labels
+    request: int = 0
 
 
 @dataclass(frozen=True, slots=True)

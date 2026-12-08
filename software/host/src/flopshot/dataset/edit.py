@@ -11,10 +11,12 @@ with ``storage.labels.rewrite_labels`` (atomic), while the editor holds the sess
 If another app holds the lock, the edit is refused for the records of that session.
 
 Each change reads labels.json again just before it applies the change, so it starts from the
-newest labels on the disk. One ``apply`` gives one history entry for each record that
-changes, all with one ``utc`` and the source "browser". ``undo`` is the undo of format
-section 5.2 (``storage.labels.undo``: the entries that it adds have the source "key", as the
-format says).
+newest labels on the disk. For a record of the running session it starts from the labels
+that the core announced last (``RunningSession.known_labels``), if the session gives them:
+the storage writer can still have the last change in its queue. One ``apply`` gives one
+history entry for each record that changes, all with one ``utc`` and the source "browser".
+``undo`` is the undo of format section 5.2 (``storage.labels.undo``: the entries that it
+adds have the source "key", as the format says).
 """
 
 from __future__ import annotations
@@ -48,7 +50,12 @@ class LabelEdit:
 
 class RunningSession(Protocol):
     """The session that this app records now. ``submit_labels`` sends the new labels of one
-    of its records to the core (``EditRecordLabels``)."""
+    of its records to the core (``EditRecordLabels``).
+
+    Optional: ``known_labels(number) -> Labels | None``, the newest labels that the core
+    announced for the record (``LabelsChanged``). The storage writer writes labels.json after
+    the announcement; the editor starts from these labels, so a second change does not start
+    from an old labels.json. None: the editor reads labels.json."""
 
     @property
     def folder(self) -> Path: ...
@@ -175,9 +182,12 @@ class Editor:
         unchanged: list[RecordSummary],
         errors: list[EditError],
     ) -> None:
+        known = getattr(running, "known_labels", None)
         for r in group:
             try:
-                labels = read_labels(r.folder)
+                labels = known(r.number) if known is not None else None
+                if labels is None:
+                    labels = read_labels(r.folder)
                 new = update(labels)
                 if new == labels:
                     unchanged.append(r)
