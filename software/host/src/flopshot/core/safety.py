@@ -10,6 +10,9 @@ Two paths to the controller:
   ``ready auto <s>`` and ``ready bench <s>`` with 1 to 600 s (firmware rule R5), nothing
   else. After ``close()`` (session end) it refuses all commands. ``close()`` waits for a
   request that is in progress, so no arm command can reach the controller after it.
+- The runtime guard (link/client.py, ``arm_guard``): the ``LinkClient`` of the capture app
+  refuses the arm and flash words unless the request carries the private arm key, which only
+  the ArmLink holds.
 
 The source-scan test (tests/test_core_safety.py) checks that only core/arm.py has the text of
 an arm command. This module recognises the arm commands with comparisons only, so it has no
@@ -86,12 +89,18 @@ class SafeLink:
 
 
 class ArmLink:
-    """The arm-only path (see the module text). Only the arm manager makes one."""
+    """The arm-only path (see the module text). Only the arm manager makes one.
+
+    With a ``LinkClient`` that has the arm guard, the ArmLink takes the only arm key of the
+    client and gives it with each request: no other code can send an arm command.
+    """
 
     def __init__(self, link: Requester) -> None:
         self._link = link
         self._lock = threading.Lock()
         self._closed = False
+        claim = getattr(link, "arm_key", None)
+        self._key: object | None = claim() if callable(claim) else None
 
     @property
     def closed(self) -> bool:
@@ -104,7 +113,9 @@ class ArmLink:
         with self._lock:
             if self._closed:
                 raise SafetyError("the arm link is closed (the session ends)")
-            return self._link.request(text, timeout)
+            if self._key is None:
+                return self._link.request(text, timeout)
+            return self._link.request(text, timeout, arm_key=self._key)  # type: ignore[call-arg]
 
     def close(self) -> None:
         """Refuse all arm commands from now. Waits for a request that is in progress."""

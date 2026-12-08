@@ -89,6 +89,26 @@ class ProtocolVersionError(LinkError):
     """The controller has a protocol version that the app does not accept."""
 
 
+class CommandRefused(LinkError):
+    """The client refused the command before it sent it (the arm guard)."""
+
+
+# --- The arm guard (capture app design 9.1) -----------------------------------------------
+#: The first words of the firmware commands that arm the strobe or fire the emitters
+#: (controller link 7.4; the firmware console: arm, flash, flashtest, hold, selftest).
+ARM_WORDS = frozenset({"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest"})
+#: The arm words that the holder of the arm key may send (the ArmLink of the arm manager).
+KEY_WORDS = frozenset({"ready"})
+
+
+def first_word(command: str) -> str:
+    """The command word of a line, in lower case, without a request number ``@<n>``."""
+    words = command.split()
+    if words and words[0].startswith("@"):
+        words = words[1:]
+    return words[0].lower() if words else ""
+
+
 # --- Items on the output queue -------------------------------------------------------------
 
 
@@ -226,6 +246,7 @@ class LinkClient:
         clock_interval_s: float | None = CLOCK_INTERVAL_S,
         hello_timeout_s: float = HELLO_TIMEOUT_S,
         timeout_margin_s: float = TIMEOUT_MARGIN_S,
+        arm_guard: bool = False,
     ) -> None:
         """
         ``min_proto``: the client refuses a controller with a lower protocol version.
@@ -239,6 +260,10 @@ class LinkClient:
 
         ``reconnect_s``: the time between two opens of the port, after a failed open and
         after a lost connection. Also the time before a failed handshake is tried again.
+
+        ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
+        ``ARM_WORDS`` unless the call gives the arm key (``arm_key()``, one holder only), and
+        then only ``ready``. ``send_console`` refuses them always.
         """
         self.transport = transport
         self.clock = clock or AppClock()
@@ -250,6 +275,8 @@ class LinkClient:
         self._clock_interval_s = clock_interval_s
         self._hello_timeout_s = hello_timeout_s
         self._margin_s = timeout_margin_s
+        self._arm_guard = arm_guard
+        self._arm_key: object | None = None
 
         self._lock = threading.Lock()  # short sections only: the pending table, the counters
         self._write_lock = threading.Lock()
@@ -340,12 +367,34 @@ class LinkClient:
 
     # --- requests -------------------------------------------------------------------------
 
-    def request(self, command: str, timeout: float | None = None) -> Reply:
+    def arm_key(self) -> object:
+        """The private key for the arm commands. Only the first caller gets it: the
+        ``ArmLink`` of the arm manager (core/safety.py). Raises ``CommandRefused`` after."""
+        with self._lock:
+            if self._arm_key is not None:
+                raise CommandRefused("the arm key was given already")
+            self._arm_key = key = object()
+        return key
+
+    def _check_arm_guard(self, command: str, key: object | None) -> None:
+        if not self._arm_guard:
+            return
+        word = first_word(command)
+        if word not in ARM_WORDS:
+            return
+        if key is None or key is not self._arm_key or word not in KEY_WORDS:
+            raise CommandRefused(f"the arm guard refused '{word}': only the arm manager arms")
+
+    def request(
+        self, command: str, timeout: float | None = None, *, arm_key: object | None = None
+    ) -> Reply:
         """Send ``@<n> <command>`` and wait for its ack.
 
         Returns the reply also if ``ok`` is false (the firmware refused the command).
-        Raises ``RequestTimeout``, ``LinkNotConnected`` or ``ProtocolVersionError``.
+        Raises ``RequestTimeout``, ``LinkNotConnected``, ``ProtocolVersionError`` or
+        ``CommandRefused`` (the arm guard; nothing was sent).
         """
+        self._check_arm_guard(command, arm_key)
         if self._refused:
             raise ProtocolVersionError("the controller protocol version is not accepted")
         hello = self._hello
@@ -382,9 +431,12 @@ class LinkClient:
         return self._last_number
 
     def send_console(self, text: str) -> None:
-        """Send a console command without a request number. The firmware sends no ack."""
+        """Send a console command without a request number. The firmware sends no ack.
+        With the arm guard, the arm words are refused (``CommandRefused``)."""
         if any(c in text for c in "\r\n"):
             raise ValueError("a command must be one line")
+        if self._arm_guard and first_word(text) in ARM_WORDS:
+            raise CommandRefused(f"the arm guard refused '{first_word(text)}' on the console")
         self._send_line(text)
 
     def _send_line(self, line: str) -> int:

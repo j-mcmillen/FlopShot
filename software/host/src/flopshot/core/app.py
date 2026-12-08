@@ -139,11 +139,14 @@ class CaptureApp:
             now=lambda: self.clock.utc_text(self.clock.now_ns()),
         )
         self.link_log = session.open_link_log(self.clock)
+        # The arm guard is always on in the app: only the ArmLink of the arm manager can
+        # send an arm command (it takes the only arm key of the client).
+        options = {**self._link_options, "arm_guard": True}
         self.link = LinkClient(
             self.transport,
             clock=self.clock,
             link_log=self.link_log,
-            **self._link_options,  # type: ignore[arg-type]
+            **options,  # type: ignore[arg-type]
         )
         core_box: list[Core] = []
 
