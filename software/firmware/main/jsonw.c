@@ -143,6 +143,77 @@ void jsonw_time(jsonw_t *w, int64_t t_us)
     }
 }
 
+void jsonw_str_cap(jsonw_t *w, const char *text, size_t max_chars)
+{
+    sep(w);
+    put_char(w, '"');
+    size_t used = 0;
+    for (const char *p = text; p != NULL && *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        char e[8];
+        size_t n;
+        if (c == '"' || c == '\\') {
+            e[0] = '\\';
+            e[1] = (char)c;
+            n = 2;
+        } else if (c < 0x20) {
+            n = (size_t)snprintf(e, sizeof(e), "\\u%04x", c);
+        } else {
+            e[0] = (char)c;
+            n = 1;
+        }
+        if (used + n > max_chars) {
+            break;
+        }
+        put(w, e, n);
+        used += n;
+    }
+    put_char(w, '"');
+}
+
+/* Writes centi / 100 with two decimals, then removes one trailing zero: 600 -> "6.0", 125 -> "1.25". */
+static void put_centi(jsonw_t *w, bool negative, uint32_t centi)
+{
+    char t[24];
+    int n = snprintf(t, sizeof(t), "%s%" PRIu32 ".%02" PRIu32, negative ? "-" : "", centi / 100u, centi % 100u);
+    if (n > 0 && t[n - 1] == '0') {
+        n--;
+    }
+    sep(w);
+    put(w, t, (size_t)n);
+}
+
+void jsonw_fixed2(jsonw_t *w, float v)
+{
+    double d = (double)v;
+    bool neg = d < 0.0;
+    if (neg) {
+        d = -d;
+    }
+    if (!(d < 4.2e7)) {
+        d = 4.2e7;   /* NaN or too large: the limit of the format (not used by the firmware) */
+    }
+    put_centi(w, neg, (uint32_t)(d * 100.0 + 0.5));
+}
+
+uint32_t jsonw_det_centi(float v)
+{
+    double d = (double)v;
+    if (!(d > 0.0)) {
+        return 0;   /* NaN, negative or zero */
+    }
+    if (d >= (double)JSONW_DET_MAX_CENTI / 100.0) {
+        return JSONW_DET_MAX_CENTI;
+    }
+    uint32_t c = (uint32_t)(d * 100.0 + 0.5);
+    return c > JSONW_DET_MAX_CENTI ? JSONW_DET_MAX_CENTI : c;
+}
+
+void jsonw_det(jsonw_t *w, float v)
+{
+    put_centi(w, false, jsonw_det_centi(v));
+}
+
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
 void jsonw_s24_b64(jsonw_t *w, const int32_t *samples, size_t n)

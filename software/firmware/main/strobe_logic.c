@@ -36,6 +36,73 @@ const char *strobe_check_arm_time(uint32_t seconds)
     return NULL;
 }
 
+strobe_ready_action_t strobe_ready_decide(bool seq_idle, strobe_mode_t session_mode, strobe_ready_kind_t kind,
+                                          const char **why)
+{
+    *why = NULL;
+    if (seq_idle) {
+        if (kind == STROBE_READY_AUTO) {
+            *why = "An automatic extension cannot start an arm. Use 'ready [seconds]'.";
+            return STROBE_READY_DO_REFUSE;
+        }
+        return STROBE_READY_DO_ARM;   /* normal arm or bench arm: a new arm session */
+    }
+    /* A session runs (READY, a shot or the lock-out). The bench rule comes first: any 'ready' is refused. */
+    if (session_mode == STROBE_MODE_BENCH) {
+        *why = "A bench arm cannot be extended.";
+        return STROBE_READY_DO_REFUSE;
+    }
+    if (session_mode != STROBE_MODE_NORMAL) {
+        *why = "The arm mode of the session is not known.";
+        return STROBE_READY_DO_REFUSE;
+    }
+    if (kind == STROBE_READY_BENCH) {
+        *why = "The arm mode cannot change. Type 'stop' first.";
+        return STROBE_READY_DO_REFUSE;
+    }
+    return STROBE_READY_DO_EXTEND;
+}
+
+const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint32_t seconds, int64_t now_us,
+                                int64_t last_user_us, uint32_t auto_limit_s)
+{
+    /* An extension never starts an arm: only a running arm gets a new end time. */
+    if (!armed) {
+        return "The strobe is not armed.";
+    }
+    if (mode == STROBE_MODE_BENCH) {
+        return "A bench arm cannot be extended.";
+    }
+    if (mode != STROBE_MODE_NORMAL) {
+        return "The arm mode is not known.";
+    }
+    /* R5: the new arm time is 1 s to 600 s from now. */
+    const char *why = strobe_check_arm_time(seconds);
+    if (why != NULL) {
+        return why;
+    }
+    if (user) {
+        return NULL;
+    }
+    if (auto_limit_s == 0) {
+        return "The automatic extension is off (auto_limit_s is 0).";
+    }
+    if (auto_limit_s > STROBE_AUTO_LIMIT_MAX_S) {
+        return "auto_limit_s is more than 3600 s.";
+    }
+    /* Refused if the last user extension (or the start of the session) is more than auto_limit_s ago. */
+    if (now_us < last_user_us || now_us - last_user_us > (int64_t)auto_limit_s * 1000000) {
+        return "The last user extension is more than auto_limit_s ago. Push a key, or type 'ready [seconds]'.";
+    }
+    /* Review F6: the automatic extension ends at last_user_us + auto_limit_s. If less than 1 s (the shortest arm
+     * time, R5) remains to that end, refuse: an accepted extension must give at least 1 s. */
+    if (last_user_us + (int64_t)auto_limit_s * 1000000 - now_us < (int64_t)STROBE_ARM_MIN_S * 1000000) {
+        return "The automatic extension ends less than 1 s from now (auto_limit_s after the last user "
+               "extension). Push a key, or type 'ready [seconds]'.";
+    }
+    return NULL;
+}
+
 const char *strobe_check_arm(strobe_mode_t mode, int bank_mv)
 {
     /* R6, R7: above 15.8 V arming is refused in every mode. */
@@ -140,4 +207,26 @@ size_t strobe_build_sequence(uint32_t count, uint32_t width_us, uint32_t period_
         n += put;
     }
     return n;
+}
+
+uint32_t strobe_granted_s(int64_t left_us)
+{
+    if (left_us <= 0) {
+        return 0;
+    }
+    /* Rounded up, as 'status' (seconds left): the strobe never stays armed longer than the value says. */
+    return (uint32_t)((left_us + 999999) / 1000000);
+}
+
+int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
+                                  uint32_t auto_limit_s)
+{
+    int64_t end = now_us + (int64_t)seconds * 1000000;
+    if (!user) {
+        int64_t cap = last_user_us + (int64_t)auto_limit_s * 1000000;
+        if (end > cap) {
+            end = cap;
+        }
+    }
+    return end;
 }

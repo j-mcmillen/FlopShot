@@ -3,6 +3,7 @@
 This folder is for the hardware portion of FlopShot.
 The hardware portion is the timing and strobe board.
 The board controls the cameras and the strobe and holds the trigger sensors and the side radar.
+The folder also contains the print files for the filter cap of the camera lens.
 
 ![Front of the timing and strobe board, revision N](timing-strobe-board/docs/preview-front.png)
 
@@ -37,6 +38,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
 | [timing-strobe-board/archive/](timing-strobe-board/archive/) | Revision F (2 layers) to revision M, for reference only |
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
+| [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
 
 The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
 

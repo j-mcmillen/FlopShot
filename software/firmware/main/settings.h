@@ -8,7 +8,9 @@
  */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include "jsonw.h"
 
 typedef enum { CAMERA_SYNC_STROBE = 0, CAMERA_SYNC_DELAY = 1 } camera_sync_t;
 
@@ -30,9 +32,10 @@ typedef struct {
     uint32_t radar_pre_ms;        /* radar samples sent before the trigger */
     uint32_t radar_post_ms;       /* radar samples sent after the trigger */
     uint32_t lockout_ms;          /* after a shot: triggers are ignored */
+    uint32_t auto_limit_s;        /* 0.4.0: 'ready auto' is refused this long after the last user extension */
 } settings_t;
 
-/* Pure functions (no hardware, no lock). */
+/* Pure functions (no hardware, no lock): settings_logic.c. */
 void settings_defaults(settings_t *s);
 /* Checks every value and the combinations. Returns NULL or the reason. */
 const char *settings_check(const settings_t *s);
@@ -42,6 +45,22 @@ const char *settings_apply(settings_t *s, const char *name, const char *value);
 bool settings_format(const settings_t *s, const char *name, char *buf, unsigned len);
 /* Digits only, no sign, at most 9 digits, min <= value <= max. */
 bool settings_parse_u32(const char *text, uint32_t min, uint32_t max, uint32_t *out);
+/* Number of settings, and the name of setting k (NULL if k is too large). */
+size_t settings_count(void);
+const char *settings_name(size_t k);
+/* Index of a setting, or -1 if the name is not known. */
+int settings_index(const char *name);
+/* One line for persons: name, value, unit, range, help. Returns false if k is too large. */
+bool settings_line(const settings_t *s, size_t k, char *buf, size_t len);
+/*
+ * 0.4.0, controller-link.md section 7.3: all settings as one JSON object value, and the range of each setting as
+ * one JSON object value ([minimum, maximum], or the list of the permitted values). The caller writes the key.
+ */
+void settings_json(jsonw_t *w, const settings_t *s);
+void settings_ranges_json(jsonw_t *w);
+/* Upper limits of the two JSON values in characters. test/run_host_tests.sh checks them with the worst values. */
+#define SETTINGS_JSON_MAX         600u
+#define SETTINGS_RANGES_JSON_MAX  800u
 
 /* Run-time store. */
 void settings_init(void);
