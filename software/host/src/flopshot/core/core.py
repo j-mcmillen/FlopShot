@@ -41,7 +41,7 @@ from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.arm import TAGS as ARM_TAGS
-from flopshot.core.arm import ArmManager
+from flopshot.core.arm import ArmManager, check_arm_time
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
@@ -105,6 +105,11 @@ RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
     "the app sends the session settings again. Push Ready again."
 )
+#: The setup preview changes the camera mode only this time after the last trigger-mode frame:
+#: the ``shot`` record of that frame arrives approximately 0.2 s to 0.5 s after the trigger
+#: (design 7), and its frame matching uses the mode of the camera service (first value).
+PREVIEW_MODE_WAIT_NS = 2_000_000_000
+
 DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
@@ -184,8 +189,11 @@ class Core:
         self._camera_settings: dict[str, dict[str, Any] | None] = {}
         # Cameras whose settings in session.json wait for the first frame (pixels, format).
         self._settings_after_frame: set[CameraId] = set()
-        # SetCameraControls: the settings before the change, until the camera applies it.
-        self._controls_wanted: dict[CameraId, tuple[dict[str, Any], dict[str, float]]] = {}
+        # SetCameraControls: for each camera, in order, the settings before the change and the
+        # wanted controls, until the camera service applies them (one event each).
+        self._controls_wanted: dict[CameraId, list[tuple[dict[str, Any], dict[str, float]]]] = {}
+        # Cameras that got controls while not connected: session.json again at the connect.
+        self._controls_at_connect: set[CameraId] = set()
         self._shown_warnings: set[tuple[int | None, str]] = set()
         self.current = current or Current()
 
@@ -210,13 +218,18 @@ class Core:
         self.dumps = DumpManager(self)
         self.labels = LabelBook()
         self.counts = SessionCounter()
-        # The arm manager (design 9): the only part that sends the arm commands.
+        # The arm manager (design 9): the only part that sends the arm commands. A session
+        # that the app opens again keeps its arm time (session.json settings.arm_time_s).
         self.arm = ArmManager(
             self,
             link,
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
-            self.config.arm_time_s,
+            _stored_arm_time(session) or self.config.arm_time_s,
         )
+        # SetPreview(True) while a shot record is open (or its trigger-mode frames wait for
+        # the shot record): the stream mode waits for the end of the record.
+        self._preview_mode_pending = False
+        self._last_trigger_frame_ns: int | None = None
 
         self._thread: threading.Thread | None = None
         self._next_tick_ns = 0
@@ -230,7 +243,8 @@ class Core:
         self.inbox.put(item)
 
     def start(self) -> None:
-        self._write_arm_time()
+        if _stored_arm_time(self.session) != self.arm.arm_time_s:
+            self._write_arm_time()
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
         self.check_disk()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
@@ -292,6 +306,7 @@ class Core:
         elif isinstance(item, Frame):
             # Only a wake-up: the frame stays in the ring of the camera service, and the
             # matching takes it from there (frames.py).
+            self._last_trigger_frame_ns = self.clock.now_ns()
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -335,6 +350,7 @@ class Core:
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
+            self._preview_mode_after_record()
             self._camera_settings_after_first_frame()
             self._check_stale(now)
         except Exception as exc:
@@ -748,12 +764,18 @@ class Core:
         if ev.kind == "connected":
             self.camera_connected[camera] = True
             self._camera_known(camera, ev.detail)
-            if camera in self._controls_wanted:  # set at the connect (service._wait_and_open)
+            # The service set all its controls at the connect (service._wait_and_open).
+            while self._controls_wanted.get(camera):
                 self._controls_applied(camera)
+            if camera in self._controls_at_connect:
+                self._controls_at_connect.discard(camera)
+                self._settings_after_frame.add(camera)  # the settings of the camera again
         elif ev.kind in ("disconnected", "stopped"):
             self.camera_connected[camera] = False
         elif ev.kind == "controls":
             self._controls_applied(camera)
+        elif ev.kind == "error" and ev.detail.get("what") == "controls":
+            self._controls_failed(camera)
         self.emit(
             out.CameraStatus(
                 ev.t_ns, camera, self.camera_connected[camera], self.camera_modes[camera], ev.text
@@ -984,16 +1006,49 @@ class Core:
         self._write_task("session.json arm time", lambda: _set_app_setting(session, seconds))
 
     def _set_preview(self, open_: bool) -> None:
-        """The setup preview (design 10.2): stream mode while it is open, no arm."""
+        """The setup preview (design 10.2): stream mode while it is open, no arm.
+
+        The stop goes at once. The mode change waits for the end of an open shot record (and
+        for ``PREVIEW_MODE_WAIT_NS`` after a trigger-mode frame): the frame matching of that
+        shot uses the mode of the camera service (design 7, step 4).
+        """
         self.preview_open = open_
-        for camera, mode in self.session_camera_modes.items():
-            wanted: CameraMode = "stream" if open_ else mode
+        self.arm.set_preview(open_)
+        if open_ and self._shot_needs_its_mode():
+            self._preview_mode_pending = True
+            self.info(
+                "preview",
+                "The setup preview is open. The cameras go to stream mode after the current "
+                "record.",
+            )
+            return
+        was_pending, self._preview_mode_pending = self._preview_mode_pending, False
+        if open_ or not was_pending:
+            self._set_camera_modes("stream" if open_ else None)
+        self.info("preview", "The setup preview is open." if open_ else "The preview closed.")
+
+    def _shot_needs_its_mode(self) -> bool:
+        """A shot record is open, or a trigger-mode frame arrived a short time ago (its
+        ``shot`` record can still come)."""
+        if self.record_in_progress():
+            return True
+        last = self._last_trigger_frame_ns
+        return last is not None and self.clock.now_ns() - last < PREVIEW_MODE_WAIT_NS
+
+    def _preview_mode_after_record(self) -> None:
+        if self._preview_mode_pending and not self._shot_needs_its_mode():
+            self._preview_mode_pending = False
+            if self.preview_open:
+                self._set_camera_modes("stream")
+
+    def _set_camera_modes(self, mode: CameraMode | None) -> None:
+        """All cameras to ``mode``, or back to the modes of the session (None)."""
+        for camera, session_mode in self.session_camera_modes.items():
+            wanted: CameraMode = mode or session_mode
             try:
                 self.frames.set_mode(camera, wanted)
             except Exception as exc:
                 self.warn(f"camera_{camera}", f"mode {wanted} not requested: {exc}")
-        self.arm.set_preview(open_)
-        self.info("preview", "The setup preview is open." if open_ else "The preview closed.")
 
     def _change_setting(self, name: str, value: object) -> None:
         text = setting_text(value)
@@ -1012,6 +1067,7 @@ class Core:
             lambda: change_setting(link, name, text),
             name=name,
             old=old,
+            value=value,
         )
 
     def _on_settings_read(self, done: JobDone) -> None:
@@ -1034,25 +1090,48 @@ class Core:
             self.message("error", "link", f"setting {name} not changed: {done.error}")
             return
         change: SettingChange = done.result
-        if not change.set_reply.ok:
-            refused = f"setting {name}: the controller refused: {change.set_reply.text}"
+        set_reply, get = change.set_reply, change.get_reply
+        if set_reply is None:
+            self.message(
+                "error",
+                "link",
+                f"setting {name}: no answer to 'set' ({change.set_error}). The controller "
+                "possibly took the value: the app reads the settings again.",
+            )
+        elif not set_reply.ok:
+            text = set_reply.text
+            refused = (
+                f"setting {name}: {text}"
+                if text.lstrip().lower().startswith("refused")
+                else f"setting {name}: the controller refused: {text}"
+            )
             self.message("error", "controller", refused)
-        get = change.get_reply
-        if get is None or not get.ok or get.ack.settings is None:
+        got = get is not None and get.ok and get.ack.settings is not None
+        settings = dict(get.ack.settings or {}) if got and get is not None else None
+        if settings is not None:
+            self.controller_settings = settings
+        if set_reply is not None and set_reply.ok:
+            # The controller took it. Without 'get', the sent value is the new value.
+            new = settings.get(name) if settings is not None else done.data.get("value")
+            self._session_setting(name, new, done.data.get("old"))
+        elif set_reply is None and settings is not None:
+            # No ack: 'get' tells if the controller took the value.
+            new = settings.get(name)
+            if new != done.data.get("old"):
+                self._session_setting(name, new, done.data.get("old"))
+        if get is None or settings is None:
             why = change.get_error or (get.text if get is not None else "no answer")
             self.warn("controller", f"the settings were not read after 'set': {why}")
             return
-        settings = dict(get.ack.settings)
-        self.controller_settings = settings
-        if change.set_reply.ok:
-            new = settings.get(name)
-            if self.session_settings is None:
-                self.session_settings = dict(settings)
-            else:
-                self.session_settings[name] = new  # design 7.2 step 4 restores it
-            self._jsonl("settings", "controller", name, done.data.get("old"), new)
-        self._emit_settings(get, change.set_reply.text)
+        self._emit_settings(get, set_reply.text if set_reply is not None else "")
         self.arm.publish()  # auto_limit_s can change auto_end_ns
+
+    def _session_setting(self, name: str, new: object, old: object) -> None:
+        """A controller setting of the session changed: design 7.2 step 4 restores it."""
+        if self.session_settings is None:
+            self.session_settings = dict(self.controller_settings or {})
+        self.session_settings[name] = new
+        self._jsonl("settings", "controller", name, old, new)
 
     def _emit_settings(self, reply: Reply, text: str) -> None:
         self.emit(
@@ -1074,12 +1153,15 @@ class Core:
             return
         cam: CameraId = "a" if camera == "a" else "b"
         before = dict(self.frames.settings(cam) or {})
+        queued = self._controls_wanted.setdefault(cam, [])
+        for _, earlier in queued:  # the changes that the service did not apply yet
+            before.update(earlier)
         try:
             self.frames.set_controls(cam, clean)
         except Exception as exc:
             self.message("error", f"camera_{camera}", f"camera controls not set: {exc}")
             return
-        self._controls_wanted[cam] = (before, clean)
+        queued.append((before, clean))
         if not self.frames.connected(cam):
             # The service keeps the controls and sets them when the camera connects.
             self._controls_applied(cam)
@@ -1100,17 +1182,31 @@ class Core:
         A connected camera: the settings that the camera service read back. A camera that is
         not connected: the last settings with the wanted controls (set at the connect).
         """
-        before, wanted = self._controls_wanted.pop(camera, ({}, {}))
+        queued = self._controls_wanted.get(camera)
+        before, wanted = queued.pop(0) if queued else ({}, {})
         settings = dict(self.frames.settings(camera) or {})
-        if not self.frames.connected(camera):
+        connected = self.frames.connected(camera)
+        if not connected:
             settings.update(wanted)
         for name, value in wanted.items():
-            new = settings.get(name, value)
+            new = value if not connected else settings.get(name, value)
             if before.get(name) != new:
                 self._jsonl("settings", f"camera_{camera}", name, before.get(name), new)
         self._camera_settings[camera] = settings
         self._write_session_cameras()
-        self._settings_after_frame.add(camera)  # again with the next frame (pixels)
+        if connected:
+            self._settings_after_frame.add(camera)  # again with the next frame (pixels)
+        else:
+            # The service of a camera that is not connected has old settings: no rewrite
+            # from them. The settings are read again after the next connect.
+            self._settings_after_frame.discard(camera)
+            self._controls_at_connect.add(camera)
+
+    def _controls_failed(self, camera: CameraId) -> None:
+        """The camera service could not set the oldest change: no settings event for it."""
+        queued = self._controls_wanted.get(camera)
+        if queued:
+            queued.pop(0)
 
     def _reconnect(self, target: str) -> None:
         """Design 12: connect again now, without a restart of the app."""
@@ -1119,10 +1215,19 @@ class Core:
             if fn is None:
                 self.warn("link", "This link cannot connect again on request.")
                 return
+            if self.link_ready:
+                self.info("link", "The controller is connected. The app does not connect again.")
+                return
             fn()
             self.info("link", "The app tries to connect to the controller now.")
         elif target in ("a", "b"):
             cam: CameraId = "a" if target == "a" else "b"
+            if self.frames.connected(cam):
+                self.info(
+                    f"camera_{cam}",
+                    f"Camera {cam.upper()} is connected. The app does not open it again.",
+                )
+                return
             try:
                 self.frames.reconnect(cam)
             except Exception as exc:
@@ -1259,18 +1364,28 @@ def restore_settings(link: SafeLink, wanted: dict[str, Any]) -> RestoreResult:
 
 @dataclass(frozen=True, slots=True)
 class SettingChange:
-    set_reply: Reply
+    """``set_reply`` None: no answer to ``set`` (``set_error``); the controller possibly
+    took the value."""
+
+    set_reply: Reply | None
     get_reply: Reply | None
     get_error: str | None = None
+    set_error: str | None = None
 
 
 def change_setting(link: SafeLink, name: str, value_text: str) -> SettingChange:
-    """``set <name> <value>``, then ``get`` (also after a refusal). Link job thread."""
-    set_reply = link.request(f"set {name} {value_text}")
+    """``set <name> <value>``, then ``get`` (also after a refusal or a failed ``set``: the
+    controller can have taken the value). Link job thread."""
+    set_reply: Reply | None = None
+    set_error: str | None = None
     try:
-        return SettingChange(set_reply, link.request("get"))
+        set_reply = link.request(f"set {name} {value_text}")
     except LinkError as exc:
-        return SettingChange(set_reply, None, str(exc))
+        set_error = str(exc)
+    try:
+        return SettingChange(set_reply, link.request("get"), None, set_error)
+    except LinkError as exc:
+        return SettingChange(set_reply, None, str(exc), set_error)
 
 
 _SETTING_NAME = re.compile(r"[a-z][a-z0-9_]{0,31}")
@@ -1284,14 +1399,33 @@ def setting_text(value: object) -> str | None:
     if isinstance(value, int):
         text = str(value)
     elif isinstance(value, float):
-        if not math.isfinite(value):
-            return None
-        text = str(int(value)) if value.is_integer() else repr(value)
+        return _float_text(value)
     elif isinstance(value, str):
         text = value.strip()
     else:
         return None
     return text if _SETTING_TEXT.fullmatch(text) else None
+
+
+#: The firmware parse_float (settings_logic.c): digits and one '.', at most 12 characters.
+FLOAT_TEXT_MAX = 12
+_FLOAT_TEXT = re.compile(r"[0-9]+(\.[0-9]+)?")
+
+
+def _float_text(value: float) -> str | None:
+    """A float with fixed decimals (at most 6) that the firmware accepts, or None."""
+    if not math.isfinite(value) or value < 0:
+        return None
+    if value.is_integer():
+        text = str(int(value))
+        return text if len(text) <= FLOAT_TEXT_MAX else None
+    for decimals in range(6, 0, -1):
+        text = f"{value:.{decimals}f}".rstrip("0").rstrip(".")
+        if len(text) <= FLOAT_TEXT_MAX and _FLOAT_TEXT.fullmatch(text):
+            if float(text) == 0.0:
+                return None  # too small for the decimals: not the value that the user gave
+            return text
+    return None
 
 
 def setting_ranges(ranges: dict[str, Any] | None) -> dict[str, dict]:
@@ -1327,6 +1461,16 @@ def camera_controls(controls: object) -> dict[str, float] | None:
             return None
         clean[name] = float(value)
     return clean
+
+
+def _stored_arm_time(session: Session) -> int | None:
+    """``settings.arm_time_s`` of session.json if it is valid (a session opened again)."""
+    settings = session.info.extra.get("settings")
+    value = settings.get("arm_time_s") if isinstance(settings, dict) else None
+    try:
+        return check_arm_time(value)  # type: ignore[arg-type]
+    except ValueError:
+        return None
 
 
 def _set_app_setting(session: Session, arm_time_s: int) -> None:

@@ -135,6 +135,83 @@ def test_setting_text() -> None:
     assert setting_text(False) is None
 
 
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (0.1 + 0.2, "0.3"),
+        (1e-05, "0.00001"),
+        (6.300000000000001, "6.3"),
+        (12.25, "12.25"),
+        (1000.0, "1000"),
+        (123456.123456, "123456.12346"),
+        (1e-9, None),  # rounds to 0: not the value of the user
+        (-1.5, None),  # the firmware parse_float has no sign
+        (1e13, None),  # more than 12 characters
+    ],
+)
+def test_float_setting_text_is_what_the_firmware_parses(value: float, text: str | None) -> None:
+    """core-controls F7: firmware parse_float (settings_logic.c): digits and one '.', at
+    most 12 characters. repr() gave '0.30000000000000004' and '1e-05'."""
+    got = setting_text(value)
+    assert got == text
+    if got is not None:
+        assert len(got) <= 12 and got.count(".") <= 1
+        assert all(c.isdigit() or c == "." for c in got)
+
+
+def test_refusal_message_has_one_refused(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.ready()
+    rig.link.replies["set flash_count 99"] = reply("set", ok=False, text="Refused: too big.")
+    rig.core.handle(cmd.ChangeSetting("flash_count", 99))
+    rig.run_jobs()
+    (message,) = [m for m in rig.messages("error") if "flash_count" in m]
+    assert message.lower().count("refused") == 1
+
+
+def test_set_ok_but_get_fails_keeps_the_sent_value_for_the_session(tmp_path: Path) -> None:
+    """core-controls F1: the controller took the value; 'get' failed. The session value
+    (restored after a restart) is the new value, and events.jsonl has the change."""
+    from flopshot.link.client import RequestTimeout
+
+    rig = Rig(tmp_path)
+    rig.ready()
+    rig.link.replies["get"] = RequestTimeout("no ack (test)")
+    rig.core.handle(cmd.ChangeSetting("flash_count", 4))
+    rig.run_jobs()
+    assert rig.link.settings["flash_count"] == 4
+    assert rig.core.session_settings["flash_count"] == 4
+    (event,) = jsonl(rig, "settings")
+    assert (event["name"], event["old"], event["new"]) == ("flash_count", 3, 4)
+    assert any("not read after 'set'" in m for m in rig.messages("warning"))
+
+
+def test_set_without_ack_reads_the_settings_again(tmp_path: Path) -> None:
+    """core-controls F2: no answer to 'set': the app sends 'get' and shows what the
+    controller has."""
+    from flopshot.link.client import RequestTimeout
+
+    rig = Rig(tmp_path)
+    rig.ready()
+    n = len(rig.link.commands)
+    inner = rig.link.request
+
+    def took_it_but_no_ack(command: str, timeout: float | None = None) -> Any:
+        r = inner(command, timeout)
+        if command.startswith("set"):
+            raise RequestTimeout("no ack (test)")
+        return r
+
+    rig.link.request = took_it_but_no_ack  # type: ignore[method-assign]
+    rig.core.handle(cmd.ChangeSetting("flash_count", 4))
+    rig.run_jobs()
+    assert rig.link.commands[n:] == ["set flash_count 4", "get"]
+    (answer,) = rig.of(out.ControllerSettings)
+    assert answer.values["flash_count"] == 4
+    assert rig.core.session_settings["flash_count"] == 4
+    assert any("no answer to 'set'" in m for m in rig.messages("error"))
+
+
 def test_change_auto_limit_changes_the_auto_end(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.ready()
@@ -198,12 +275,29 @@ def test_reconnect(tmp_path: Path) -> None:
     rig = Rig(tmp_path)
     rig.core.handle(cmd.Reconnect("controller"))  # the fake link cannot
     assert any("cannot connect again" in m for m in rig.messages("warning"))
+    rig.frames.is_connected["b"] = False
     rig.core.handle(cmd.Reconnect("b"))
     assert rig.frames.reconnects == ["b"]
     calls: list[int] = []
     rig.core._reconnect_link = lambda: calls.append(1)
     rig.core.handle(cmd.Reconnect("controller"))
     assert calls == [1]
+    assert any("tries to connect to the controller now" in m for m in rig.messages("info"))
+
+
+def test_reconnect_when_already_connected_says_so(tmp_path: Path) -> None:
+    """core-controls F7: no "tries to connect now" for a link or camera that is connected."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    calls: list[int] = []
+    rig.core._reconnect_link = lambda: calls.append(1)
+    rig.core.handle(cmd.Reconnect("controller"))
+    rig.core.handle(cmd.Reconnect("a"))
+    assert calls == [] and rig.frames.reconnects == []
+    info = rig.messages("info")
+    assert any("The controller is connected" in m for m in info)
+    assert any("Camera A is connected" in m for m in info)
+    assert not any("tries to" in m for m in info)
 
 
 # ====================================================================== session counts
@@ -329,3 +423,206 @@ def test_arm_time_in_session_json_at_the_start(tmp_path: Path) -> None:
     rig.written()
     data = json.loads((rig.session.folder / "session.json").read_text("utf-8"))
     assert data["settings"] == {"arm_time_s": 300}
+
+
+def test_resumed_session_keeps_its_arm_time(tmp_path: Path) -> None:
+    """core-controls F7: a session that the app opens again keeps settings.arm_time_s."""
+    from flopshot.core.core import Core, _set_app_setting
+    from flopshot.storage.session import Session
+
+    rig = Rig(tmp_path)
+    _set_app_setting(rig.session, 120)
+    folder = rig.session.folder
+    rig.session.close()
+    session = Session.open(folder)
+    try:
+        core = Core(
+            session=session,
+            clock=rig.clock,
+            link=None,
+            frames=rig.frames,
+            writer=rig.writer,
+            link_jobs=rig.link_jobs,
+            disk_jobs=rig.disk_jobs,
+            arm_jobs=rig.arm_jobs,
+        )
+        assert core.arm.arm_time_s == 120
+        core.start()
+        core.put(cmd.EndSession())
+        assert core.join(10.0)
+        assert "session.json arm time" not in rig.writer.task_names
+    finally:
+        session.close()
+    data = json.loads((folder / "session.json").read_text("utf-8"))
+    assert data["settings"] == {"arm_time_s": 120}
+
+
+# ====================================================================== preview and controls
+
+
+def _shot_with_preview(tmp_path: Path, preview: str | None) -> tuple[Any, Any, Rig]:
+    """``preview``: None, "frames" (after the frames, before the shot record: the review
+    proof) or "record" (while the shot record is open)."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    t = 5.0
+    rig.frame("a", t + CAM + 0.002)  # trigger-mode frames, 2 ms after the camera trigger
+    rig.frame("b", t + CAM + 0.002)
+    lines = rig.lines(1, t)
+    if preview == "frames":
+        rig.core.handle(cmd.SetPreview(True))
+    rig.feed(lines[:1], at_s=t + 0.15)  # the shot record is open
+    if preview == "record":
+        rig.core.handle(cmd.SetPreview(True))
+    rig.feed(lines[1:], at_s=t + 0.2)
+    rig.at(t + 3.0)
+    rig.run_jobs()
+    rec = rig.writer.records[-1]
+    return rec.verdict, {c: (r.status, r.error) for c, r in rec.cameras.items()}, rig
+
+
+@pytest.mark.parametrize("when", ["frames", "record"])
+def test_preview_opened_during_a_shot_waits_for_the_record(tmp_path: Path, when: str) -> None:
+    """core-controls F3: the mode change waits for the end of the shot record."""
+    base = _shot_with_preview(tmp_path / "x", None)
+    verdict, cameras, rig = _shot_with_preview(tmp_path / "y", when)
+    assert base[0] == "pass" and (verdict, cameras) == base[:2]
+    assert rig.frames.mode_requests == [("a", "stream"), ("b", "stream")]
+    assert rig.core.preview_open and rig.link.commands[-1] == "stop"
+
+
+def test_preview_without_a_shot_changes_the_mode_at_once(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetPreview(True))
+    assert rig.frames.mode_requests == [("a", "stream"), ("b", "stream")]
+
+
+def test_preview_closed_before_the_record_ends_changes_no_mode(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.ready()
+    rig.feed(rig.lines(1, 5.0)[:1], at_s=5.15)
+    rig.core.handle(cmd.SetPreview(True))
+    rig.core.handle(cmd.SetPreview(False))
+    rig.feed(rig.lines(1, 5.0)[1:], at_s=5.2)
+    rig.at(8.0)
+    assert rig.frames.mode_requests == []
+
+
+def test_two_quick_camera_controls_give_both_settings_events(tmp_path: Path) -> None:
+    """core-controls F4a: the second command arrives before the first 'controls' event."""
+    rig = Rig(tmp_path)
+    pending: list[dict[str, float]] = []
+    rig.frames.set_controls = lambda cam, c: pending.append(dict(c))  # type: ignore[method-assign]
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -6}))
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -5}))
+    for c in pending:  # the camera thread applies them in order, one event each
+        rig.frames.controls["a"].update(c)
+        rig.core.handle(CameraEvent("a", "controls", 5, "Camera A: controls set."))
+    events = [(e["name"], e["old"], e["new"]) for e in jsonl(rig, "settings")]
+    assert events == [("exposure", -8.0, -6.0), ("exposure", -6.0, -5.0)]
+    assert read_session_info(rig.session.folder).camera_settings["a"]["exposure"] == -5.0
+
+
+def test_controls_that_the_camera_refuses_give_no_settings_event(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.frames.set_controls = lambda cam, c: None  # type: ignore[method-assign]
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -6}))
+    rig.core.handle(cmd.SetCameraControls("a", {"exposure": -5}))
+    rig.core.handle(
+        CameraEvent("a", "error", 5, "controls not set", {"what": "controls", "error": "x"})
+    )
+    rig.frames.controls["a"]["exposure"] = -5.0
+    rig.core.handle(CameraEvent("a", "controls", 6, "Camera A: controls set."))
+    events = [(e["name"], e["old"], e["new"]) for e in jsonl(rig, "settings")]
+    assert events == [("exposure", -6.0, -5.0)]
+
+
+def test_controls_of_a_disconnected_camera_are_not_overwritten_by_old_settings(
+    tmp_path: Path,
+) -> None:
+    """core-controls F4b: the service of a camera that is not connected has old settings."""
+    rig = Rig(tmp_path)
+    detail = {
+        "device": {"name": "cam b", "path": "p", "serial": None},
+        "settings": rig.frames.settings("b"),
+        "mode": "trigger",
+    }
+    rig.core.handle(CameraEvent("b", "connected", 5, "Camera B is connected.", detail))
+    rig.at(1.5)  # first-frame settings written
+    rig.frames.is_connected["b"] = False
+    rig.core.handle(CameraEvent("b", "disconnected", 6, "Camera B is disconnected."))
+    rig.core.handle(cmd.SetCameraControls("b", {"exposure": -5.0}))
+    rig.at(2.0)  # a core tick: the service still has its old settings
+    rig.written()
+    assert read_session_info(rig.session.folder).camera_settings["b"]["exposure"] == -5.0
+    rig.frames.is_connected["b"] = True
+    rig.frames.controls["b"]["exposure"] = -5.0  # the service set its kept controls
+    rig.core.handle(CameraEvent("b", "connected", 7, "Camera B is connected.", detail))
+    rig.at(3.0)
+    rig.written()
+    assert read_session_info(rig.session.folder).camera_settings["b"]["exposure"] == -5.0
+
+
+def test_unknown_control_name_does_not_stop_the_camera_from_opening() -> None:
+    """core-controls F5: the layer refuses an unknown name; the service does not keep it."""
+    import queue
+    import time
+
+    from conftest import wait_item
+
+    from flopshot.cameras.service import CameraService, ServiceConfig
+    from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
+
+    class StrictLayer(TestCameraLayer):
+        def set_controls(self, controls: Any) -> dict[str, Any]:
+            unknown = sorted(set(controls) - {"exposure", "gain"})
+            if unknown:
+                raise ValueError(f"unknown camera controls: {', '.join(unknown)}")
+            return super().set_controls(controls)
+
+    layer = StrictLayer(SyntheticImages(64, 32))
+    items: queue.Queue[Any] = queue.Queue()
+    service = CameraService("a", layer, items.put, ServiceConfig(mode="stream", reconnect_s=0.2))
+    service.start()
+    try:
+        wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "connected")
+        service.set_controls({"Exposure": -6.0})
+        error = wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "error")
+        assert error.detail.get("what") == "controls"
+        service.set_controls({"exposure": -6.0})  # a good one is kept
+        wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "controls")
+        layer.unplug()
+        wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "disconnected")
+        layer.plug()
+        wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "connected")
+        assert service.connected
+        assert layer.settings()["exposure"] == -6.0
+        time.sleep(0.05)
+    finally:
+        service.stop()
+
+
+def test_controls_kept_while_closed_that_the_layer_refuses_are_forgotten() -> None:
+    import queue
+
+    from conftest import wait_item
+
+    from flopshot.cameras.service import CameraService, ServiceConfig
+    from flopshot.cameras.test_layer import SyntheticImages, TestCameraLayer
+
+    class StrictLayer(TestCameraLayer):
+        def set_controls(self, controls: Any) -> dict[str, Any]:
+            if set(controls) - {"exposure", "gain"}:
+                raise ValueError("unknown camera controls")
+            return super().set_controls(controls)
+
+    layer = StrictLayer(SyntheticImages(64, 32))
+    items: queue.Queue[Any] = queue.Queue()
+    config = ServiceConfig(mode="stream", reconnect_s=0.2, controls={"Exposure": -6.0})
+    service = CameraService("a", layer, items.put, config)
+    service.start()
+    try:
+        wait_item(items, lambda it: isinstance(it, CameraEvent) and it.kind == "connected")
+        assert service.connected
+    finally:
+        service.stop()

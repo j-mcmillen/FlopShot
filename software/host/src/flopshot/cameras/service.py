@@ -298,7 +298,7 @@ class CameraService:
         try:
             self.layer.open()
             mode_result = self.layer.set_mode(wanted)
-            controls_result = self.layer.set_controls(self._controls) if self._controls else None
+            controls_result = self._open_controls()
             settings = self.layer.settings()
             identity = self.layer.identity()
         except Exception as exc:
@@ -476,14 +476,16 @@ class CameraService:
             elif isinstance(command, _Reconnect):
                 self._next_open_ns = 0
                 self._open_failure = None  # report the result of this try again
-            else:
+            elif not self.layer.is_open:
+                self._controls.update(command.controls)  # the next open sets them
+            elif self._apply(
+                "controls",
+                lambda c=command: self.layer.set_controls(c.controls),
+                controls=command.controls,
+            ):
+                # Keep only controls that the layer took (an unknown name must not stop
+                # the next open). A lost camera keeps them: the next open sets them.
                 self._controls.update(command.controls)
-                if self.layer.is_open:
-                    self._apply(
-                        "controls",
-                        lambda c=command: self.layer.set_controls(c.controls),
-                        controls=command.controls,
-                    )
 
     def _change_mode(self, mode: CameraMode) -> None:
         with self._lock:
@@ -533,18 +535,47 @@ class CameraService:
             with self._lock:
                 self._mode = reported
 
-    def _apply(self, kind: EventKind, action: Callable[[], dict[str, Any]], **detail: Any) -> None:
+    def _open_controls(self) -> dict[str, Any] | None:
+        """Set the kept controls at the open. Controls that the layer refuses (ValueError:
+        for example an unknown name) are forgotten: they must not stop each open."""
+        if not self._controls:
+            return None
+        try:
+            return self.layer.set_controls(self._controls)
+        except ValueError as exc:
+            text = f"{type(exc).__name__}: {exc}"
+            self._controls = {}
+            self._emit(
+                "error",
+                f"Camera {self.camera.upper()}: controls not set: {text}. The service forgets "
+                "them.",
+                error=text,
+                what="controls",
+            )
+            return None
+
+    def _apply(self, kind: EventKind, action: Callable[[], dict[str, Any]], **detail: Any) -> bool:
+        """Do ``action``; an event of ``kind`` or an ``error`` event (``what``: kind).
+        Returns True if it was done. A lost camera also counts as done: the next open does
+        it again."""
         try:
             result = action()
         except CameraDisconnected as exc:
             self._lost(str(exc))
-            return
+            return True
         except Exception as exc:
             text = f"{type(exc).__name__}: {exc}"
-            self._emit("error", f"Camera {self.camera.upper()}: {kind} not set: {text}", error=text)
-            return
+            self._emit(
+                "error",
+                f"Camera {self.camera.upper()}: {kind} not set: {text}",
+                error=text,
+                what=kind,
+                **detail,
+            )
+            return False
         self._refresh_settings()
         self._emit(kind, f"Camera {self.camera.upper()}: {kind} set.", result=result, **detail)
+        return True
 
     def _check_mode(self, result: Any) -> None:
         """An error event if the layer read the mode back and it is not the requested one."""
