@@ -81,6 +81,10 @@ class LinkNotConnected(LinkError):
     """The port is not open, or it closed during the request."""
 
 
+class NotConnectedNotSent(LinkNotConnected):
+    """The port was not open before the write: the line did not go to the controller."""
+
+
 class RequestTimeout(LinkError):
     """No ack arrived in the time-out."""
 
@@ -99,6 +103,29 @@ class CommandRefused(LinkError):
 ARM_WORDS = frozenset({"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest"})
 #: The arm words that the holder of the arm key may send (the ArmLink of the arm manager).
 KEY_WORDS = frozenset({"ready"})
+#: With the arm guard, a line may contain only these characters: printable ASCII (0x21 to
+#: 0x7E) and the space, but no double quote and no backslash. The firmware can turn a line
+#: with other characters into an arm word that the guard does not see:
+#: - the line reader (firmware cmdline.c feed()) ignores control bytes and non-ASCII bytes,
+#:   deletes a character for each backspace (0x08, 0x7F), forgets the line at Ctrl-C (0x03)
+#:   and skips escape sequences (ESC, 0x1B);
+#: - the argv split of esp_console removes double quotes and backslashes ("re""ady" and
+#:   re\ady give the word ready).
+GUARD_CHARS = (frozenset(chr(c) for c in range(0x21, 0x7F)) - {'"', "\\"}) | {" "}
+
+
+def unsafe_chars(line: str) -> str:
+    """The characters of ``line`` that the arm guard does not accept (empty if none)."""
+    return "".join(sorted({c for c in line if c not in GUARD_CHARS}))
+
+
+def _check_guard_chars(line: str) -> None:
+    bad = unsafe_chars(line)
+    if bad:
+        raise CommandRefused(
+            f"the arm guard refused a line with the characters {bad!r}: only printable ASCII "
+            "and the space, without '\"' and '\\', can go to the controller"
+        )
 
 
 def first_word(command: str) -> str:
@@ -379,6 +406,7 @@ class LinkClient:
     def _check_arm_guard(self, command: str, key: object | None) -> None:
         if not self._arm_guard:
             return
+        _check_guard_chars(command)
         word = first_word(command)
         if word not in ARM_WORDS:
             return
@@ -435,14 +463,16 @@ class LinkClient:
         With the arm guard, the arm words are refused (``CommandRefused``)."""
         if any(c in text for c in "\r\n"):
             raise ValueError("a command must be one line")
-        if self._arm_guard and first_word(text) in ARM_WORDS:
-            raise CommandRefused(f"the arm guard refused '{first_word(text)}' on the console")
+        if self._arm_guard:
+            _check_guard_chars(text)
+            if first_word(text) in ARM_WORDS:
+                raise CommandRefused(f"the arm guard refused '{first_word(text)}' on the console")
         self._send_line(text)
 
     def _send_line(self, line: str) -> int:
         with self._write_lock:
             if not self._connected:
-                raise LinkNotConnected("the link is not connected")
+                raise NotConnectedNotSent("the link is not connected")
             sent_ns = self.clock.now_ns()
             if self.link_log is not None:
                 self.link_log.write(sent_ns, SENT, line)
