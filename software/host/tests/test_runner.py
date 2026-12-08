@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from integration_rig import session_folder
@@ -177,3 +178,55 @@ def test_runner_ctrl_c_twice_still_ends_the_session(tmp_path: Path) -> None:
     assert "Traceback" not in out
     data = read_session(session_folder(tmp_path))
     assert data.info.end_utc is not None and data.partial == []
+
+
+def test_blocked_console_does_not_stop_the_core(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review core-runtime 2 (reviewer script stream_load.py block): a console that waits
+    (QuickEdit) blocked the listener and so the core thread. Now the main thread prints:
+    while it waits, the core still completes and writes records."""
+    from flopshot.core import app as app_mod
+    from flopshot.core import commands as cmd
+    from flopshot.runner import cli, simulate
+
+    made: dict[str, Any] = {}
+    real_app, real_sim = app_mod.CaptureApp, simulate.make_sim_setup
+
+    class SpyApp(real_app):  # type: ignore[misc, valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            made["app"] = self
+
+    def spy_sim(*args: Any, **kwargs: Any) -> Any:
+        made["sim"] = real_sim(*args, **kwargs)
+        made["sim"].server.controller.settings["lockout_ms"] = 100
+        return made["sim"]
+
+    monkeypatch.setattr(app_mod, "CaptureApp", SpyApp)
+    monkeypatch.setattr(simulate, "make_sim_setup", spy_sim)
+    original = cli.print_event
+    written_while_blocked: list[int] = []
+
+    def finished() -> int:
+        return len([p for p in tmp_path.glob("*/records/*") if not p.name.endswith(".partial")])
+
+    def blocking(event: object) -> None:
+        if not written_while_blocked and " PASS " in (cli.describe(event) or ""):
+            # The console waits for 4 s; shots continue (the simulator and the trigger here).
+            before = finished()
+            end = time.monotonic() + 4.0
+            while time.monotonic() < end:
+                made["sim"].server.controller.test_ready()
+                made["app"].command(cmd.ManualTrigger())
+                time.sleep(0.5)
+            written_while_blocked.append(finished() - before)
+        original(event)
+
+    monkeypatch.setattr(cli, "print_event", blocking)
+    code = cli.main(
+        ["--sim", "--every", "0.5", "--seconds", "2", "--data-root", str(tmp_path)],
+        keys=NoKeys(),
+    )
+    assert code == 0
+    assert written_while_blocked and written_while_blocked[0] >= 3
