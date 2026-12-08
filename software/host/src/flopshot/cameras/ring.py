@@ -8,7 +8,9 @@ is dropped without a report.
 
 In stream mode, 120 fps at about 1 MB for each frame would need more than 1 GB for two
 cameras and 5 s. Thus the stream mode keeps a shorter time, and a memory limit applies to
-the two modes.
+the two modes. The memory limit can make the time shorter than the keep time: see
+RING_MAX_BYTES. In stream mode the core must take its frames when the shot record arrives
+(it has camera_trigger_us), not at the end of the shot.
 
 The ring has a lock: the camera thread adds frames, the core thread queries and takes them.
 """
@@ -24,10 +26,12 @@ from flopshot.cameras.interface import Frame
 # Trigger mode: the time that a frame stays in the ring (design section 7, first value).
 TRIGGER_KEEP_S = 5.0
 # Stream mode: the time that a frame stays in the ring (shorter: see the module text).
-STREAM_KEEP_S = 2.5
-# Memory limit of the ring of ONE camera (the payloads only). 256 MiB holds 2.5 s of
-# 1280x800 MJPG frames at 120 fps (about 0.1 to 0.3 MB each) with a large margin, and
-# about 2 s of uncompressed 1280x800 frames (1 MB each) at 120 fps.
+STREAM_KEEP_S = 4.0
+# Memory limit of the ring of ONE camera (the payloads only). It bounds the memory also
+# when the keep time would need more. Effective keep time of the stream mode:
+# - 1280x800 MJPG at 120 fps (about 0.1 to 0.3 MB each): the full 4 s (at most 144 MB);
+# - 1280x800 8-bit grey (1,024,000 bytes each) at 120 fps: 262 frames = 2.18 s only;
+# - 1280x800 8-bit grey at 10 fps (the default mode): the full 4 s (41 MB).
 RING_MAX_BYTES = 256 * 1024 * 1024
 
 
@@ -89,6 +93,20 @@ class FrameRing:
                     keep.append(entry)
             self._entries = keep
         return out
+
+    def stop_reports(self, since_ns: int) -> int:
+        """Frames with t_ns >= since_ns leave the ring without a report (as stream frames).
+
+        For a camera that streams in trigger mode: its frames are not orphans. Returns the
+        number of frames changed.
+        """
+        changed = 0
+        with self._lock:
+            for i, entry in enumerate(self._entries):
+                if entry.report and entry.frame.t_ns >= since_ns:
+                    self._entries[i] = _Entry(entry.frame, entry.until_ns, False)
+                    changed += 1
+        return changed
 
     def remove_all(self) -> list[Frame]:
         """Empty the ring. Returns the trigger-mode frames that no one took."""

@@ -103,7 +103,7 @@ def test_the_test_layer_is_a_camera_layer() -> None:
 def test_stream_frames_in_order_with_the_set_rate(services: Callable[..., CameraService]) -> None:
     layer = TestCameraLayer(SMALL, fps=100.0)
     sink = Collector()
-    services(layer, sink, mode="stream")
+    services(layer, sink, mode="stream", stream_frames_to_sink=True)
     connected = sink.wait(event("connected"))
     assert connected.detail["mode"] == "stream"
     assert connected.detail["device"]["name"] == "FlopShot test camera"
@@ -121,7 +121,7 @@ def test_stream_frames_in_order_with_the_set_rate(services: Callable[..., Camera
 def test_frame_time_is_taken_when_the_frame_arrives(services: Callable[..., CameraService]) -> None:
     layer = TestCameraLayer(SMALL, fps=50.0)
     sink = Collector()
-    services(layer, sink, mode="stream")
+    services(layer, sink, mode="stream", stream_frames_to_sink=True)
     before = time.perf_counter_ns()
     item = sink.wait(lambda i: is_frame(i) and i.t_ns >= before)
     after = time.perf_counter_ns()
@@ -131,7 +131,7 @@ def test_frame_time_is_taken_when_the_frame_arrives(services: Callable[..., Came
 def test_ring_queries_by_time_window(services: Callable[..., CameraService]) -> None:
     layer = TestCameraLayer(SMALL, fps=100.0)
     sink = Collector()
-    service = services(layer, sink, mode="stream")
+    service = services(layer, sink, mode="stream", stream_frames_to_sink=True)
     sink.wait(event("connected"))
     frames = sink.frames(sink.drain(0.4))
     assert len(frames) >= 20
@@ -235,7 +235,11 @@ def test_memory_limit_of_the_ring(services: Callable[..., CameraService]) -> Non
     frame_bytes = 64 * 48
     sink = Collector()
     service = services(
-        layer, sink, mode="stream", ring=RingLimits(stream_keep_s=10.0, max_bytes=5 * frame_bytes)
+        layer,
+        sink,
+        mode="stream",
+        ring=RingLimits(stream_keep_s=10.0, max_bytes=5 * frame_bytes),
+        stream_frames_to_sink=True,
     )
     sink.wait(event("connected"))
     for _ in range(10):
@@ -341,7 +345,9 @@ def test_a_change_to_stream_mode_gives_the_camera_time_for_its_first_frame(
 ) -> None:
     layer = SlowStartLayer(SMALL, fps=20.0)
     sink = Collector()
-    service = services(layer, sink, mode="trigger", stream_silence_s=0.3)
+    service = services(
+        layer, sink, mode="trigger", stream_silence_s=0.3, stream_frames_to_sink=True
+    )
     sink.wait(event("connected"))
     time.sleep(0.5)  # longer than the silence limit, without frames (trigger mode)
     service.set_mode("stream")
@@ -374,7 +380,9 @@ def test_a_read_error_is_reported_once_and_the_service_continues(
 def test_commands_change_the_mode_and_the_controls(services: Callable[..., CameraService]) -> None:
     layer = TestCameraLayer(SMALL, fps=100.0)
     sink = Collector()
-    service = services(layer, sink, mode="trigger", controls={"exposure": -9})
+    service = services(
+        layer, sink, mode="trigger", controls={"exposure": -9}, stream_frames_to_sink=True
+    )
     connected = sink.wait(event("connected"))
     assert connected.detail["settings"]["exposure"] == -9.0
     assert sink.frames(sink.drain(0.2)) == []
@@ -438,7 +446,7 @@ def test_a_failing_sink_does_not_stop_the_service(services: Callable[..., Camera
             super().__call__(item)
 
     sink = Flaky()
-    service = services(layer, sink, mode="stream")
+    service = services(layer, sink, mode="stream", stream_frames_to_sink=True)
     time.sleep(0.3)
     assert service.running
     assert len(received) > 10
@@ -475,3 +483,283 @@ def test_stop_while_the_camera_is_disconnected() -> None:
     start = time.monotonic()
     assert service.stop(2.0)
     assert time.monotonic() - start < 1.0
+
+
+# ----- review fixes: stream frames, mode changes, trigger-mode guard, liveness, sink -------
+
+
+def is_expired(item: ServiceItem) -> bool:
+    return isinstance(item, FrameExpired)
+
+
+def test_stream_frames_go_to_the_ring_only_by_default(
+    services: Callable[..., CameraService],
+) -> None:
+    layer = TestCameraLayer(SMALL, fps=100.0)
+    sink = Collector()
+    service = services(layer, sink, mode="stream")
+    sink.wait(event("connected"))
+    items = sink.drain(0.4)
+    assert sink.frames(items) == []  # the core pulls stream frames from the ring
+    assert len(service.ring) >= 20
+    latest = service.latest()
+    assert latest is not None
+    assert service.take(latest.sequence) is latest
+
+
+class FailTrigger(TestCameraLayer):
+    """set_mode("trigger") raises (scripts/exp_orphans.py of the review, case 1)."""
+
+    __test__ = False
+
+    def set_mode(self, mode: Any) -> dict[str, Any]:
+        if mode == "trigger":
+            raise CameraError("Focus control not supported")
+        return super().set_mode(mode)
+
+
+class IgnoresTrigger(TestCameraLayer):
+    """Says "not confirmed" and keeps streaming (scripts/exp_orphans.py, case 2)."""
+
+    __test__ = False
+
+    def set_mode(self, mode: Any) -> dict[str, Any]:
+        super().set_mode("stream")
+        return {"mode": mode, "verified": False}
+
+
+def test_a_failed_change_to_trigger_mode_keeps_the_stream_mode(
+    services: Callable[..., CameraService],
+) -> None:
+    layer = FailTrigger(SMALL, fps=100.0)
+    sink = Collector()
+    service = services(layer, sink, mode="stream", ring=RingLimits(trigger_keep_s=0.2))
+    sink.wait(event("connected"))
+    service.set_mode("trigger")
+    error = sink.wait(event("error"))
+    assert "not set" in error.text and "stays in stream mode" in error.text
+    items = sink.drain(0.6)
+    assert service.mode == "stream" and service.wanted_mode == "trigger"
+    assert not [i for i in items if is_expired(i)]  # before the fix: about 50 orphans
+    assert sink.frames(items) == []
+    assert service.remove_all() == []
+
+
+def test_a_trigger_mode_that_is_not_confirmed_keeps_the_mode_of_the_layer(
+    services: Callable[..., CameraService],
+) -> None:
+    layer = IgnoresTrigger(SMALL, fps=100.0)
+    sink = Collector()
+    service = services(layer, sink, mode="trigger", ring=RingLimits(trigger_keep_s=0.2))
+    connected = sink.wait(event("connected"))
+    assert connected.detail["mode"] == "stream"
+    error = sink.wait(event("error"))
+    assert "not confirmed" in error.text
+    items = sink.drain(0.6)
+    assert service.mode == "stream"
+    assert not [i for i in items if is_expired(i)]
+    assert service.remove_all() == []
+
+
+class StreamsInTrigger(TestCameraLayer):
+    """Confirms the trigger mode (or cannot tell: verified None) but streams."""
+
+    __test__ = False
+
+    def __init__(self, *args: Any, verified: bool | None = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.verified = verified
+        self.streams = True
+
+    def set_mode(self, mode: Any) -> dict[str, Any]:
+        super().set_mode("stream" if self.streams else mode)
+        self._mode_wanted = mode
+        return {"mode": mode, "verified": self.verified}
+
+    def settings(self) -> dict[str, Any]:
+        return {**super().settings(), "mode": self._mode_wanted}
+
+    def really_enter_trigger_mode(self) -> None:
+        self.streams = False
+        TestCameraLayer.set_mode(self, "trigger")
+
+
+@pytest.mark.parametrize("verified", [None, True])
+def test_a_camera_that_streams_in_trigger_mode_gives_one_error_and_no_orphans(
+    services: Callable[..., CameraService], verified: bool | None
+) -> None:
+    layer = StreamsInTrigger(SMALL, fps=100.0, trigger_delay_s=0.0, verified=verified)
+    sink = Collector()
+    service = services(layer, sink, mode="trigger", ring=RingLimits(trigger_keep_s=0.3))
+    sink.wait(event("connected"))
+    error = sink.wait(event("error"))
+    assert "streams in trigger mode" in error.text
+    items = sink.drain(1.0)
+    assert service.mode == "trigger"
+    assert not [i for i in items if is_expired(i)]  # the first frames too
+    assert len(sink.frames(items)) <= 1  # filed as stream frames: ring only
+    assert not [i for i in items if isinstance(i, CameraEvent) and i.kind == "error"]
+    assert len(service.ring) > 50  # in the ring, with the keep time of the stream mode
+    # The camera takes the trigger mode at last: its frames are trigger frames again.
+    layer.really_enter_trigger_mode()
+    sink.drain(1.2)  # the guard looks at the last second
+    assert layer.trigger()
+    frame = sink.wait(is_frame)
+    expired = sink.wait(is_expired)
+    assert expired.frame is frame
+
+
+class FlakyAlive(TestCameraLayer):
+    __test__ = False
+
+    def __init__(self) -> None:
+        super().__init__(SMALL)
+        self.answers: list[Any] = []
+
+    def is_alive(self) -> bool | None:
+        if not self.answers:
+            return True
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def test_one_failed_liveness_check_is_not_a_disconnect(
+    services: Callable[..., CameraService],
+) -> None:
+    layer = FlakyAlive()
+    layer.answers = [False, True, False, None, OSError("busy"), False, True]
+    sink = Collector()
+    services(layer, sink, mode="trigger", liveness_s=0.05)
+    sink.wait(event("connected"))
+    deadline = time.monotonic() + 3.0
+    while layer.answers:
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+    items = sink.drain(0.2)
+    assert not [i for i in items if isinstance(i, CameraEvent) and i.kind == "disconnected"]
+    layer.answers = [False, False]
+    lost = sink.wait(event("disconnected"))
+    assert lost.detail["reason"] == "the camera does not answer"
+
+
+class ConvertedLayer(TestCameraLayer):
+    """A layer that asked for raw frames and got converted ones (as CAP_DSHOW)."""
+
+    __test__ = False
+
+    def __init__(self) -> None:
+        super().__init__(SMALL, trigger_delay_s=0.0)
+        self.frames_read = 0
+
+    def read(self, timeout_s: float) -> Any:
+        raw = super().read(timeout_s)
+        if raw is not None:
+            self.frames_read += 1
+        return raw
+
+    def settings(self) -> dict[str, Any]:
+        settings = super().settings()
+        if self.frames_read:
+            settings.update(
+                output="raw",
+                output_ok=False,
+                pixels="converted from YUY2 to BGR by DirectShow, green channel",
+            )
+        return settings
+
+
+def test_raw_output_with_changed_pixels_gives_one_error_event(
+    services: Callable[..., CameraService],
+) -> None:
+    layer = ConvertedLayer()
+    sink = Collector()
+    service = services(layer, sink, mode="trigger")
+    sink.wait(event("connected"))
+    layer.trigger()
+    error = sink.wait(event("error"))
+    assert "'raw' was requested" in error.text and "DirectShow" in error.text
+    assert error.detail["pixels"].startswith("converted")
+    layer.trigger()
+    sink.wait(is_frame)
+    layer.unplug()  # a new connection: the same reason is not reported again
+    sink.wait(event("disconnected"))
+    layer.plug()
+    sink.wait(event("connected"))
+    layer.trigger()
+    sink.wait(is_frame)
+    items = sink.drain(0.2)
+    assert not [i for i in items if isinstance(i, CameraEvent) and i.kind == "error"]
+    assert service.settings()["output_ok"] is False
+
+
+class OrderFallbackLayer(TestCameraLayer):
+    __test__ = False
+
+    def settings(self) -> dict[str, Any]:
+        return {**super().settings(), "device_source": "order"}
+
+
+def test_the_connected_event_says_when_the_camera_came_from_the_order_fallback(
+    services: Callable[..., CameraService],
+) -> None:
+    sink = Collector()
+    services(OrderFallbackLayer(SMALL), sink, mode="trigger")
+    connected = sink.wait(event("connected"))
+    assert connected.detail["device_source"] == "order"
+    assert "order of the USB cameras" in connected.text
+    other = Collector()
+    services(TestCameraLayer(SMALL), other, camera="b", mode="trigger")
+    connected = other.wait(event("connected"))
+    assert connected.detail["device_source"] is None
+    assert "order" not in connected.text
+
+
+def test_a_failing_sink_is_logged_once_each_second(
+    services: Callable[..., CameraService], caplog: pytest.LogCaptureFixture
+) -> None:
+    layer = TestCameraLayer(SMALL, fps=200.0)
+
+    def broken(item: ServiceItem) -> None:
+        raise RuntimeError("queue full")
+
+    with caplog.at_level("ERROR", logger="flopshot.cameras.service"):
+        service = services(layer, broken, mode="stream", stream_frames_to_sink=True)
+        time.sleep(0.8)
+        assert service.running
+    lines = [r for r in caplog.records if "sink failed" in r.getMessage()]
+    assert 1 <= len(lines) <= 2  # about 160 failures
+
+
+class FrozenClock:
+    def __init__(self) -> None:
+        self.t = 10**12
+
+    def __call__(self) -> int:
+        return self.t
+
+
+def test_a_test_clock_that_does_not_advance_does_not_block_stop() -> None:
+    """scripts/exp_fakeclock.py of the review: stop(1.0) gave False, the layer stayed open."""
+    clock = FrozenClock()
+    layer = TestCameraLayer(SMALL, clock=clock)
+    sink = Collector()
+    service = CameraService("a", layer, sink, ServiceConfig(mode="trigger"), clock=clock)
+    service.start()
+    sink.wait(event("connected"))
+    start = time.monotonic()
+    assert service.stop(1.0)
+    assert time.monotonic() - start < 0.5
+    assert not layer.is_open
+
+
+def test_frame_payloads_are_read_only(services: Callable[..., CameraService]) -> None:
+    layer = TestCameraLayer(SMALL, trigger_delay_s=0.0)
+    sink = Collector()
+    services(layer, sink, mode="trigger")
+    sink.wait(event("connected"))
+    layer.trigger()
+    frame = sink.wait(is_frame)
+    with pytest.raises(ValueError):
+        frame.payload[0, 0] = 1

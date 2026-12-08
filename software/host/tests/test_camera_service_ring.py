@@ -33,10 +33,29 @@ def filled(n: int, trigger_mode: bool, limits: RingLimits | None = None) -> Fram
 def test_defaults() -> None:
     limits = RingLimits()
     assert (limits.trigger_keep_s, TRIGGER_KEEP_S) == (5.0, 5.0)
-    assert (limits.stream_keep_s, STREAM_KEEP_S) == (2.5, 2.5)
+    assert (limits.stream_keep_s, STREAM_KEEP_S) == (4.0, 4.0)
     assert limits.max_bytes == RING_MAX_BYTES == 256 * 1024 * 1024
     with pytest.raises(ValueError):
         RingLimits(max_bytes=0)
+
+
+def test_effective_stream_keep_time_of_the_memory_limit() -> None:
+    # The values in the text of ring.py: 1280x800 grey frames (1,024,000 bytes).
+    frame_bytes = 1280 * 800
+    frames_120 = RING_MAX_BYTES // frame_bytes
+    assert frames_120 == 262
+    assert round(frames_120 / 120, 2) == 2.18  # less than STREAM_KEEP_S at 120 fps
+    assert STREAM_KEEP_S * 10 * frame_bytes < RING_MAX_BYTES  # 10 fps: the full keep time
+
+
+def test_stop_reports_files_trigger_frames_as_stream_frames() -> None:
+    ring = filled(6, trigger_mode=True)
+    t = 1000 * MS
+    assert ring.stop_reports(t + 30 * MS) == 3  # frames 3, 4, 5
+    assert ring.stop_reports(t + 30 * MS) == 0
+    expired = ring.remove_all()
+    assert [f.sequence for f in expired] == [0, 1, 2]
+    assert (ring.expired, ring.dropped) == (3, 3)
 
 
 def test_window_queries_are_inclusive_and_ordered() -> None:

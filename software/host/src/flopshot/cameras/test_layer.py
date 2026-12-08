@@ -7,13 +7,25 @@ Images come from a source:
 In stream mode the layer gives frames at a set rate. In trigger mode it gives one frame for
 each call of `trigger()`, a set delay after the trigger time. `trigger()` is the hook for
 a test or for the simulated controller at the camera trigger time; it can be called from
-any thread. `make_trigger_hook()` gives one hook for two cameras.
+any thread. `make_trigger_hook()` gives one hook for two cameras. Options simulate a
+camera that loses frames (`trigger_drop`) and a delay that is not constant
+(`trigger_jitter_s`).
+
+The time of a frame (`t_ns`) is the time when the frame is due: the trigger time plus the
+delay, or the time of the next frame of the stream. The layer takes it before it makes the
+image, so the time of the image work does not change it.
+
+The clock: by default time.perf_counter_ns. A test can give its own clock (for example a
+clock of the simulator). That clock must advance: the frames are due by that clock. read()
+also ends after its time limit in real time, so a clock that does not advance makes no
+frames but never blocks the camera service.
 
 `unplug()`, `plug()` and `fail_opens` simulate a camera that disconnects and comes back.
 """
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 from collections import deque
@@ -42,12 +54,13 @@ Clock = Callable[[], int]
 
 
 class ImageSource(Protocol):
-    """Gives image number `index` (from 0): payload, encoding, width, height."""
+    """Gives image number `index` (from 0) for the frame time `t_ns`: payload, encoding,
+    width, height."""
 
     @property
     def description(self) -> str: ...
 
-    def image(self, index: int) -> tuple[Payload, Encoding, int, int]: ...
+    def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]: ...
 
 
 def synthetic_image(
@@ -76,6 +89,8 @@ def synthetic_image(
 class SyntheticImages:
     """Synthetic images. `blobs` is a list of positions, or a function of the image number.
 
+    `blobs_at` is a function of the frame time t_ns (time.perf_counter_ns, or the clock of
+    the layer) instead: for a ball that moves at a set speed, also when frames are lost.
     With encoding "jpeg" the layer gives JPEG bytes, as a camera that sends MJPEG only.
     """
 
@@ -90,11 +105,15 @@ class SyntheticImages:
         noise: int = 0,
         encoding: Encoding = "png-gray8",
         jpeg_quality: int = 95,
+        blobs_at: Callable[[int], Sequence[Point]] | None = None,
     ) -> None:
         if encoding not in ("png-gray8", "jpeg"):
             raise ValueError(f"unknown encoding {encoding!r}")
+        if blobs_at is not None and blobs:
+            raise ValueError("give blobs or blobs_at, not both")
         self.width, self.height = width, height
         self.blobs = blobs
+        self.blobs_at = blobs_at
         self.radius, self.background, self.level, self.noise = radius, background, level, noise
         self.encoding: Encoding = encoding
         self.jpeg_quality = jpeg_quality
@@ -103,15 +122,18 @@ class SyntheticImages:
     def description(self) -> str:
         return "synthetic"
 
-    def positions(self, index: int) -> list[Point]:
-        blobs = self.blobs(index) if callable(self.blobs) else self.blobs
+    def positions(self, index: int, t_ns: int = 0) -> list[Point]:
+        if self.blobs_at is not None:
+            blobs = self.blobs_at(t_ns)
+        else:
+            blobs = self.blobs(index) if callable(self.blobs) else self.blobs
         return [(float(x), float(y)) for x, y in blobs]
 
-    def image(self, index: int) -> tuple[Payload, Encoding, int, int]:
+    def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]:
         grey = synthetic_image(
             self.width,
             self.height,
-            self.positions(index),
+            self.positions(index, t_ns),
             self.radius,
             self.background,
             self.level,
@@ -153,7 +175,7 @@ class ImageFiles:
     def description(self) -> str:
         return "files"
 
-    def image(self, index: int) -> tuple[Payload, Encoding, int, int]:
+    def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]:
         return self._images[index % len(self._images)]
 
 
@@ -170,12 +192,23 @@ class TestCameraLayer:
         trigger_delay_s: float = 0.03,
         identity: DeviceIdentity | None = None,
         clock: Clock = time.perf_counter_ns,
+        trigger_drop: float = 0.0,
+        trigger_jitter_s: float = 0.0,
+        seed: int = 0,
     ) -> None:
+        """trigger_drop: the probability that a trigger gives no frame (0 to 1).
+        trigger_jitter_s: each trigger delay is trigger_delay_s plus a random time from 0 to
+        trigger_jitter_s. seed: the seed of these random values."""
         if fps <= 0 or trigger_delay_s < 0:
             raise ValueError("fps must be more than 0 and the trigger delay 0 or more")
+        if not 0.0 <= trigger_drop <= 1.0 or trigger_jitter_s < 0:
+            raise ValueError("trigger_drop must be 0 to 1 and trigger_jitter_s 0 or more")
         self.source: ImageSource = source or SyntheticImages(blobs=[(400, 400)])
         self.fps = fps
         self.trigger_delay_s = trigger_delay_s
+        self.trigger_drop = trigger_drop
+        self.trigger_jitter_s = trigger_jitter_s
+        self._rng = random.Random(seed)
         self._identity = identity or DeviceIdentity("FlopShot test camera", "test://camera", None)
         self._clock = clock
         self._cond = threading.Condition()
@@ -192,22 +225,32 @@ class TestCameraLayer:
         self.closes = 0
         self.triggers = 0
         self.ignored_triggers = 0
+        self.dropped_triggers = 0  # triggers that gave no frame (trigger_drop)
         self.modes: list[CameraMode] = []
 
     # ----- simulation hooks (any thread) ----------------------------------------------------
 
     def trigger(self, at_ns: int | None = None) -> bool:
-        """A camera trigger at `at_ns` (default: now). The frame arrives after the delay.
+        """A camera trigger at `at_ns` (default: now, by the clock of the layer). The frame
+        arrives after the delay.
 
         Returns False if the camera ignores the trigger: not open, unplugged or stream mode.
+        A trigger that `trigger_drop` loses returns True (the camera took it) but gives no
+        frame.
         """
         with self._cond:
             if not self._open or self._unplugged or self._mode != "trigger":
                 self.ignored_triggers += 1
                 return False
-            start = self._clock() if at_ns is None else at_ns
-            self._due.append(start + round(self.trigger_delay_s * 1e9))
             self.triggers += 1
+            if self.trigger_drop and self._rng.random() < self.trigger_drop:
+                self.dropped_triggers += 1
+                return True
+            start = self._clock() if at_ns is None else at_ns
+            delay_s = self.trigger_delay_s
+            if self.trigger_jitter_s:
+                delay_s += self._rng.uniform(0.0, self.trigger_jitter_s)
+            self._due.append(start + round(delay_s * 1e9))
             self._cond.notify_all()
             return True
 
@@ -225,6 +268,10 @@ class TestCameraLayer:
     @property
     def mode(self) -> CameraMode:
         return self._mode
+
+    @property
+    def clock(self) -> Clock:
+        return self._clock
 
     # ----- CameraLayer ----------------------------------------------------------------------
 
@@ -263,7 +310,11 @@ class TestCameraLayer:
         return {name: {"set": float(v), "verified": True} for name, v in controls.items()}
 
     def read(self, timeout_s: float) -> RawFrame | None:
-        deadline = self._clock() + round(max(timeout_s, 0.0) * 1e9)
+        timeout_s = max(timeout_s, 0.0)
+        deadline = self._clock() + round(timeout_s * 1e9)
+        # Also a limit in real time: an injected clock that does not advance must not
+        # block the caller.
+        real_deadline = time.monotonic() + timeout_s
         while True:
             with self._cond:
                 if self._unplugged:
@@ -273,10 +324,13 @@ class TestCameraLayer:
                 due = self._next_due(now)
                 if due is not None and due <= now:
                     self._consume(now)
+                    t_ns = due  # the frame time: when the frame is due
                     break
-                if now >= deadline:
+                real_left = real_deadline - time.monotonic()
+                if now >= deadline or real_left <= 0:
                     return None
                 wait_s = ((deadline if due is None else min(due, deadline)) - now) / 1e9
+                wait_s = min(wait_s, real_left)
                 if wait_s > COARSE_WAIT_S:
                     # A trigger, a mode change or unplug() can end this wait.
                     self._cond.wait(wait_s - COARSE_WAIT_S / 2)
@@ -284,9 +338,9 @@ class TestCameraLayer:
             # The last part of the wait: time.sleep has a high resolution on Windows
             # (Python 3.11 and later). A Condition wait can take up to 15.6 ms more there.
             time.sleep(wait_s)
-        payload, encoding, width, height = self.source.image(self._index)
+        payload, encoding, width, height = self.source.image(self._index, t_ns)
         self._index += 1
-        return RawFrame(self._clock(), payload, encoding, width, height)
+        return RawFrame(t_ns, payload, encoding, width, height)
 
     def settings(self) -> dict[str, Any]:
         payload, encoding, width, height = self.source.image(0)
@@ -295,9 +349,13 @@ class TestCameraLayer:
             "width": width,
             "height": height,
             "format": f"test-{self.source.description}",
+            "pixels": "unchanged",
+            "frame_note": None,
             "encoding": encoding,
             "fps": self.fps,
             "trigger_delay_s": self.trigger_delay_s,
+            "trigger_drop": self.trigger_drop,
+            "trigger_jitter_s": self.trigger_jitter_s,
         }
         settings.update(self._controls)
         return settings
@@ -338,10 +396,17 @@ class TestCameraLayer:
 
 
 def make_trigger_hook(*layers: TestCameraLayer) -> Callable[[int | None], None]:
-    """One hook that triggers all the layers at the same time (one trigger line, design 7)."""
+    """One hook that triggers all the layers at the same time (one trigger line, design 7).
+
+    Without `at_ns` the trigger time is now by the clock of the first layer. The layers
+    must use the same clock.
+    """
+    if not layers:
+        raise ValueError("no layers")
+    clock = layers[0].clock
 
     def hook(at_ns: int | None = None) -> None:
-        at = time.perf_counter_ns() if at_ns is None else at_ns
+        at = clock() if at_ns is None else at_ns
         for layer in layers:
             layer.trigger(at)
 
