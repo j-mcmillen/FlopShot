@@ -652,3 +652,15 @@ def test_arm_state_is_published_only_on_change(tmp_path: Path) -> None:
     assert len(rig.of(out.ArmState)) == n
     assert isinstance(rig.of(out.ArmState)[-1], out.ArmState)
     assert all(isinstance(e.t_ns, int) for e in rig.of(out.ArmState))
+
+
+def test_arm_state_gives_the_arm_time_setting(tmp_path: Path) -> None:
+    """``ArmState.arm_time_s`` (appended for the settings window): the arm time of the app."""
+    rig, _ = make(tmp_path)
+    assert last_arm(rig).arm_time_s == 300
+    n = len(rig.of(out.ArmState))
+    rig.core.handle(cmd.SetArmTime(120))
+    assert len(rig.of(out.ArmState)) == n + 1  # a change of the setting is published at once
+    assert last_arm(rig).arm_time_s == 120 and not last_arm(rig).armed
+    rig.core.handle(cmd.SetArmTime(601))  # refused: no change, nothing new
+    assert len(rig.of(out.ArmState)) == n + 1 and last_arm(rig).arm_time_s == 120

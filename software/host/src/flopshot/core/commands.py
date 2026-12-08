@@ -117,13 +117,14 @@ class SetPreview:
 
 @dataclass(frozen=True, slots=True)
 class ReadSettings:
-    """``get``: the core answers with ``ControllerSettings``."""
+    """``get`` (controller link 7.3): the core answers with ``ControllerSettings``."""
 
 
 @dataclass(frozen=True, slots=True)
 class ChangeSetting:
-    """``set <name> <value>``, then ``get``: the core answers with ``ControllerSettings`` (and
-    a ``Message`` with the firmware text if the controller refuses)."""
+    """``set <name> <value>``, then ``get`` (controller link 7.3): the core answers with
+    ``ControllerSettings`` (and a ``Message`` with the firmware text if the controller
+    refuses)."""
 
     name: str
     value: int | float | str

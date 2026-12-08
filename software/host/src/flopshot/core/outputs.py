@@ -53,6 +53,8 @@ class ArmState:
     ``auto_limit_s``), for an arm that the app started; else None.
     ``can_arm``: the Ready key would arm (in IDLE) or extend (while armed). ``reason``: why
     not, in words (empty when ``can_arm``).
+    ``arm_time_s``: the arm time setting of the app (``SetArmTime``, 10 s to 600 s), for the
+    settings window. None only from code that does not know it.
     """
 
     t_ns: int
@@ -63,6 +65,7 @@ class ArmState:
     auto_end_ns: int | None = None
     can_arm: bool = False
     reason: str = ""
+    arm_time_s: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

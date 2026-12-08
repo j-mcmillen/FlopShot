@@ -236,6 +236,7 @@ class ArmManager:
             self.auto_end_ns,
             not reason,
             reason,
+            self.arm_time_s,
         )
         if key == self._published:
             return
@@ -250,6 +251,7 @@ class ArmManager:
                 self.auto_end_ns,
                 not reason,
                 reason,
+                self.arm_time_s,
             )
         )
 
@@ -351,6 +353,7 @@ class ArmManager:
             self._host.warn("arm", str(exc))
             return False
         self._host.info("arm", f"Arm time: {self.arm_time_s} s.")
+        self.publish()  # the settings window shows the arm time of the core
         return True
 
     def acknowledge_fault(self) -> None:
