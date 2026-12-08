@@ -407,3 +407,140 @@ def test_the_stop_button_operates_while_the_save_dialog_is_open(tmp_path: Path) 
         dialog.reject()
         process_events()
         window.close()
+
+
+# ----- m2, m5 to m10 -----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def two(tmp_path: Path) -> Iterator[tuple[BrowserWindow, Path, Path]]:
+    """Two old sessions: alpha (5 shots, 1 missed; shots 2 and 4 without a club) and bravo
+    (3 shots)."""
+    from dataset_rig import add_missed
+
+    qapp()
+    a = make_session(tmp_path, "alpha", "2026-12-20_143005", start_utc="2026-12-20T19:30:05.0Z")
+    b = make_session(tmp_path, "bravo", "2026-12-21_090000", start_utc="2026-12-21T14:00:00.0Z")
+    for n in range(1, 6):
+        add_shot(a, n, payload=(n == 1), club="7i" if n % 2 else None)
+    add_missed(a, 6)
+    for n in range(1, 4):
+        add_shot(b, n, club="DR")
+    window = BrowserWindow(None, FakeProxy(), tmp_path, load_api())
+    window.edit_panel.ask = lambda _text, answer: answer(True)
+    window.show()
+    settle(window)
+    yield window, a, b
+    window.close()
+    process_events()
+
+
+def test_the_find_box_leaves_out_the_hidden_sessions(two: Any) -> None:
+    window, a, b = two
+    window.select_sessions([a, b])
+    settle(window)
+    assert len(window.model.records) == 9
+    window.session_find.setText("bravo")
+    settle(window)
+    assert {r.session_name for r in window.model.records} == {"bravo"}  # 9 before the fix
+    assert window.filters.count_label.text() == "3 of 3 records"
+    window.session_find.setText("")
+    settle(window)
+    assert len(window.model.records) == 9  # the hidden session comes back
+
+
+def test_a_filter_for_records_without_a_club(two: Any) -> None:
+    window, a, _b = two
+    window.select_sessions([a])
+    settle(window)
+    assert None in window.filters.clubs.values()  # the entry "(none)"
+    window.filters.clubs.set_checked([None])
+    process_events()
+    assert sorted(r.number for r in window.model.records) == [2, 4]
+    assert "club: (none)" in window.filter_description()
+
+
+def test_the_detail_never_shows_a_record_that_is_not_selected(two: Any) -> None:
+    from PySide6.QtCore import Qt as QtNs
+
+    window, a, _b = two
+    window.select_sessions([a])
+    settle(window)
+    window.select_rows([0, 1, 2])
+    settle(window)
+    current = window.model.record_at(0)
+    rect = window.table.visualRect(window.model.index(0, 1))
+    QTest.mouseClick(
+        window.table.viewport(),
+        QtNs.MouseButton.LeftButton,
+        QtNs.KeyboardModifier.ControlModifier,
+        rect.center(),
+    )
+    settle(window)
+    selected = window.selected_records()
+    assert current not in selected and len(selected) == 2
+    assert window.current_record() is None
+    assert window.detail.info.text() == "2 records selected"
+
+
+def test_damaged_records_are_reported_with_their_paths_at_the_first_open(tmp_path: Path) -> None:
+    qapp()
+    a = make_session(tmp_path, "alpha")
+    add_shot(a, 1)
+    bad = add_shot(a, 2)
+    (bad / "shot.json").write_text("{ not json", encoding="utf-8")
+    window = BrowserWindow(None, FakeProxy(), tmp_path, load_api())
+    try:
+        window.show()
+        settle(window)
+        assert len(window.all_records) == 1
+        assert "1 damaged records were skipped: 0002_shot" in window.message.text()
+        assert str(bad) in window.message.toolTip()
+    finally:
+        window.close()
+        process_events()
+
+
+def test_the_statistics_show_titled_rows_only(two: Any) -> None:
+    window, a, b = two
+    window.select_sessions([a, b])
+    settle(window)
+    table = window.stats_panel.table
+    rows = [table.verticalHeaderItem(r).text() for r in range(table.rowCount())]
+    assert rows[:5] == ["Records", "Shots", "Missed", "Attempts", "Detection rate"]
+    for internal in ("In a row series", "Session folder", "Session start utc", "Session name"):
+        assert internal not in rows
+    assert all(table.columnWidth(c) <= 280 for c in range(table.columnCount()))
+
+
+def test_disabled_controls_look_disabled_in_the_dark_style() -> None:
+    from PySide6.QtGui import QPalette
+    from PySide6.QtWidgets import QApplication
+
+    from flopshot.ui.style import apply_dark_style
+
+    app = qapp()
+    old = QApplication.palette()
+    try:
+        apply_dark_style(app)
+        palette = QApplication.palette()
+        for role in (QPalette.ColorRole.ButtonText, QPalette.ColorRole.Text):
+            enabled = palette.color(QPalette.ColorGroup.Active, role)
+            disabled = palette.color(QPalette.ColorGroup.Disabled, role)
+            assert disabled != enabled
+    finally:
+        app.setPalette(old)
+
+
+def test_undo_is_disabled_without_a_change_of_the_user(two: Any) -> None:
+    window, a, _b = two
+    window.select_sessions([a])
+    settle(window)
+    window.select_rows([0])
+    settle(window)
+    assert not window.selected_records()[0].can_undo
+    assert not window.edit_panel.undo_button.isEnabled()
+    window.edit_panel.club.textActivated.emit("PW")
+    settle(window)
+    assert window.selected_records()[0].can_undo
+    assert window.edit_panel.undo_button.isEnabled()

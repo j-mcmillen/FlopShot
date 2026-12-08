@@ -170,7 +170,9 @@ class ChecksList(QTreeWidget):
         self.clear()
         results = (checks or {}).get("results") or []
         if not results:
-            self.addTopLevelItem(QTreeWidgetItem(["", empty_text, ""]))
+            item = QTreeWidgetItem(["", empty_text, ""])
+            item.setToolTip(1, empty_text)  # a long text (missed-shot status) is cut
+            self.addTopLevelItem(item)
             return
         for result in results:
             if not isinstance(result, dict):

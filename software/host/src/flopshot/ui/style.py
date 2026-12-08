@@ -16,6 +16,9 @@ NEUTRAL = "#3a3f47"
 BACKGROUND = "#16181c"
 PANEL = "#20232a"
 TEXT = "#e8e8e8"
+#: A control that is not enabled (dark style): dim text on a darker button.
+DISABLED_TEXT = "#6b6f76"
+DISABLED_BUTTON = "#2a2d33"
 
 LEVEL_COLOURS = {"info": TEXT, "warning": WARNING, "error": "#ff5a52"}
 
@@ -40,6 +43,17 @@ def apply_dark_style(app: QApplication) -> None:
     }
     for role, colour in roles.items():
         palette.setColor(role, QColor(colour))
+    disabled = {
+        QPalette.ColorRole.WindowText: DISABLED_TEXT,
+        QPalette.ColorRole.Text: DISABLED_TEXT,
+        QPalette.ColorRole.ButtonText: DISABLED_TEXT,
+        QPalette.ColorRole.Button: DISABLED_BUTTON,
+        QPalette.ColorRole.Base: BACKGROUND,
+        QPalette.ColorRole.Highlight: NEUTRAL,
+        QPalette.ColorRole.HighlightedText: DISABLED_TEXT,
+    }
+    for role, colour in disabled.items():  # a disabled control must look disabled
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor(colour))
     app.setPalette(palette)
     font = app.font()
     font.setPointSize(max(font.pointSize(), 11))

@@ -26,7 +26,7 @@ Index = QModelIndex | QPersistentModelIndex
 COLUMNS: tuple[tuple[str, str], ...] = (
     ("Session", "The session name"),
     ("#", "The record number in the session"),
-    ("Time", "The time of the record (local time)"),
+    ("Time", "The date and time of the record (local time)"),
     ("Verdict", "PASS, FAIL or MISSED (missed-shot record)"),
     ("Trigger", "The trigger source"),
     ("Club", "The club label"),
@@ -92,7 +92,7 @@ def cell_text(record: Any, column: int) -> str:
     if column == COL_NUMBER:
         return f"{record.number:04d}"
     if column == COL_TIME:
-        return local_text(record.created_utc, "%H:%M:%S")
+        return local_text(record.created_utc, "%Y-%m-%d %H:%M:%S")
     if column == COL_VERDICT:
         return verdict_text(record)
     if column == COL_TRIGGER:

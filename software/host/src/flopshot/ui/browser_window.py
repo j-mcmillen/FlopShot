@@ -295,6 +295,7 @@ class BrowserWindow(QWidget):
         self._edit_fields: tuple[str, ...] = ()  # the fields of the running-session edit
         self._batch: dict[str, Any] | None = None  # the running-session edit that waits
         self._reset_after_read: set[str] = set()
+        self._problems_shown: tuple[str, ...] = ()
         self._records_generation = 0
         self._detail_generation = 0
         self._detail_key: RecordKey | None = None
@@ -442,7 +443,7 @@ class BrowserWindow(QWidget):
         header.setSortIndicator(COL_TIME, Qt.SortOrder.DescendingOrder)
         self.table.setItemDelegateForColumn(COL_VERDICT, VerdictDelegate(self.table))
         self.table.setSortingEnabled(True)
-        for column, width in enumerate((140, 50, 80, 80, 70, 60, 70, 90, 150, 170)):
+        for column, width in enumerate((140, 50, 150, 80, 70, 60, 70, 90, 150, 170)):
             self.table.setColumnWidth(column, width)
         selection = self.table.selectionModel()
         selection.selectionChanged.connect(self.on_table_selection)
@@ -464,6 +465,7 @@ class BrowserWindow(QWidget):
     def show_message(self, text: str, error: bool = False) -> None:
         self.message.setStyleSheet("color: #ff5a52;" if error else "")
         self.message.setText(text)
+        self.message.setToolTip("")
 
     def ask(self, text: str, answer: Callable[[bool], None]) -> None:
         """A yes/no question that is not modal: the Stop button of the main window and Esc
@@ -581,11 +583,8 @@ class BrowserWindow(QWidget):
             item.setSelected(Path(session.folder) in keep)
         self.session_list.blockSignals(False)
         self._filter_session_list(self.session_find.text())
-        count = problems if isinstance(problems, int) else len(problems or ())
         if not self.sessions:
             self.show_message(f"No session in {self.data_root}.")
-        elif count:
-            self.show_message(f"{count} damaged records were skipped (the index lists them).")
         self.on_sessions_selected()
 
     def _default_selection(self) -> set[Path]:
@@ -594,10 +593,15 @@ class BrowserWindow(QWidget):
         return {Path(self.sessions[0].folder)} if self.sessions else set()
 
     def _filter_session_list(self, text: str) -> None:
+        """The Find box: show only the sessions with the text. A session that the box hides
+        is not selected (its records leave the table, the statistics and the export); it
+        is selected again when the box shows it again."""
         text = text.strip().lower()
         for row in range(self.session_list.count()):
             item = self.session_list.item(row)
             item.setHidden(bool(text) and text not in item.text().lower())
+        if self._sessions_loaded:
+            self.on_sessions_selected()
 
     def selected_session_summaries(self) -> list[Any]:
         chosen = set(self.selected_sessions)
@@ -615,7 +619,9 @@ class BrowserWindow(QWidget):
 
     def on_sessions_selected(self) -> None:
         folders = [
-            Path(item.data(Qt.ItemDataRole.UserRole)) for item in self.session_list.selectedItems()
+            Path(item.data(Qt.ItemDataRole.UserRole))
+            for item in self.session_list.selectedItems()
+            if not item.isHidden()
         ]
         if folders == self.selected_sessions and self.all_records:
             return
@@ -633,13 +639,48 @@ class BrowserWindow(QWidget):
             self._set_records(generation, [])
             return
 
-        def job() -> list[Any]:
-            return list(self._index().records(folders))
+        def job() -> tuple[list[Any], Any]:
+            index = self._index()
+            records = list(index.records(folders))
+            return records, getattr(index, "problems", None)
 
-        def done(records: list[Any]) -> None:
+        def done(result: tuple[list[Any], Any]) -> None:
+            records, problems = result
+            if generation == self._records_generation:
+                self._show_problems(folders, problems)
             self._set_records(generation, records)
 
         self.runner.submit("index", job, done, self.on_index_error)
+
+    def _show_problems(self, folders: Sequence[Path], problems: Any) -> None:
+        """The damaged records of the selected sessions (once for each new set): the number
+        and the paths in the message line, each path and its reason in the tooltip."""
+        if isinstance(problems, int):
+            found = [f"{problems} records"] if problems else []
+        else:
+            chosen = {str(Path(f)) for f in folders}
+            found = []
+            for p in problems or ():
+                where = getattr(p, "path", None)
+                if where is None:  # only a text: it cannot be given to a session
+                    found.append(str(p))
+                    continue
+                path = Path(where)
+                if any(str(parent) in chosen for parent in path.parents) or str(path) in chosen:
+                    found.append(f"{path}: {getattr(p, 'text', '')}".rstrip(": "))
+        key = tuple(found)
+        if not found or key == self._problems_shown:
+            self._problems_shown = key if found else ()
+            return
+        self._problems_shown = key
+        names = ", ".join(Path(f.split(": ")[0]).name for f in found[:3])
+        more = f" and {len(found) - 3} more" if len(found) > 3 else ""
+        self.show_message(
+            f"{len(found)} damaged records were skipped: {names}{more}. "
+            "Hold the pointer on this text for the paths.",
+            True,
+        )
+        self.message.setToolTip("\n".join(found))
 
     def _set_records(self, generation: int, records: list[Any]) -> None:
         if generation != self._records_generation:
@@ -712,7 +753,7 @@ class BrowserWindow(QWidget):
         selected = self.selected_records()
         if record is not None and any(r is record for r in selected):
             return record
-        return selected[0] if len(selected) == 1 else record
+        return selected[0] if len(selected) == 1 else None  # never a record not selected
 
     def select_rows(self, rows: Iterable[int]) -> None:
         """Select these rows of the table (as the user); the first one is the current row."""

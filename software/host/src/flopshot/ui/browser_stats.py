@@ -1,9 +1,10 @@
 """The statistics panel of the shot browser (``flopshot.dataset.stats.SessionStats``).
 
-The table has one row for each field of ``SessionStats`` and one column for each selected
-session, plus a first column for all the selected sessions together. The panel reads the
-fields generically (dataclass fields), so a new field of the dataset package shows without a
-change here. The buttons ask the window to write the CSV file and the HTML report.
+The table has one row for each value of ``ROWS`` that the statistics have (a title for the
+user, not the field name), and one column for each selected session, plus a first column
+for all the selected sessions together. The series of the report chart, the folder and the
+UTC times of the session are not rows. The buttons ask the window to write the CSV file and
+the HTML report.
 """
 
 from __future__ import annotations
@@ -26,6 +27,31 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.ui.browser_model import local_text
+
+#: The rows of the table: (title, candidate field names). The first name that the statistics
+#: have gives the value.
+ROWS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Records", ("records",)),
+    ("Shots", ("shots",)),
+    ("Missed", ("missed",)),
+    ("Attempts", ("attempts",)),
+    ("Detection rate", ("detection_rate",)),
+    ("Pass", ("passed",)),
+    ("Fail", ("failed",)),
+    ("No verdict", ("no_verdict",)),
+    ("Real shots", ("real_shots",)),
+    ("Ball images in a row", ("ball_images_in_a_row",)),
+    ("First-trigger complete", ("first_trigger_complete",)),
+    ("Of the last attempts", ("first_trigger_window",)),
+    ("False triggers", ("false_triggers",)),
+    ("Bad captures", ("bad_captures",)),
+    ("Trigger sources", ("trigger_counts", "trigger_sources")),
+    ("Failed checks", ("failed_check_counts",)),
+    ("First record", ("first_utc",)),
+    ("Last record", ("last_utc",)),
+)
+#: The widest column of the table (the full text is in the tooltip).
+MAX_COLUMN_WIDTH = 280
 
 #: The main counts of the summary line: (text, candidate field names).
 SUMMARY: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -103,7 +129,7 @@ class StatsPanel(QWidget):
         layout.addWidget(self.summary)
         self.table = QTableWidget(0, 0)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         layout.addWidget(self.table, 1)
         buttons = QHBoxLayout()
         self.result = QLabel("")
@@ -135,19 +161,28 @@ class StatsPanel(QWidget):
         """``columns``: (session name, SessionStats) of each session. ``total``: all."""
         shown = [("All selected", total), *columns] if len(columns) > 1 else list(columns)
         self.summary.setText(summary_text(total) or "No statistics")
-        names = [name for name, _ in stats_fields(total)]
+        fields = dict(stats_fields(total))
+        rows: list[tuple[str, str]] = []
+        for title, names in ROWS:
+            name = next((n for n in names if n in fields), None)
+            if name is not None:
+                rows.append((title, name))
         self.table.clear()
         self.table.setColumnCount(len(shown))
-        self.table.setRowCount(len(names))
+        self.table.setRowCount(len(rows))
         self.table.setHorizontalHeaderLabels([title for title, _ in shown])
-        self.table.setVerticalHeaderLabels([field_title(n) for n in names])
+        self.table.setVerticalHeaderLabels([title for title, _ in rows])
         for column, (_title, stats) in enumerate(shown):
             values = dict(stats_fields(stats))
-            for row, name in enumerate(names):
+            for row, (_row_title, name) in enumerate(rows):
                 text = value_text(name, values.get(name))
                 item = QTableWidgetItem(text)
                 item.setToolTip(text)
                 self.table.setItem(row, column, item)
+        self.table.resizeColumnsToContents()
+        for column in range(self.table.columnCount()):
+            if self.table.columnWidth(column) > MAX_COLUMN_WIDTH:
+                self.table.setColumnWidth(column, MAX_COLUMN_WIDTH)
         self.set_buttons_enabled(True)
 
     def show_result(self, text: str, error: bool = False) -> None:

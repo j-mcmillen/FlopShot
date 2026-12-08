@@ -33,10 +33,21 @@ VERDICTS: tuple[tuple[str, str], ...] = (("pass", "Pass"), ("fail", "Fail"), ("m
 #: The choices of a report filter: (text, value of the Filter field).
 REPORT_CHOICES: tuple[tuple[str, bool | None], ...] = (("Any", None), ("Yes", True), ("No", False))
 LIST_HEIGHT = 74
+#: The text of the records without a value (club, ball or player not known).
+NONE_TEXT = "(none)"
+
+
+def value_text(value: Any) -> str:
+    return NONE_TEXT if value is None else str(value)
+
+
+def _order(value: Any) -> tuple[int, str]:
+    return (0, "") if value is None else (1, str(value).lower())
 
 
 class CheckList(QListWidget):
-    """A short list of values with check boxes (several values: OR)."""
+    """A short list of values with check boxes (several values: OR). The value None is the
+    entry "(none)": the records without a value."""
 
     changed = Signal()
 
@@ -45,13 +56,16 @@ class CheckList(QListWidget):
         self.setMaximumHeight(LIST_HEIGHT)
         self.itemChanged.connect(lambda _item: self.changed.emit())
 
-    def set_values(self, values: Iterable[str], text_of: Any = str) -> None:
+    def set_values(self, values: Iterable[str | None], text_of: Any = value_text) -> None:
         """Show these values. A checked value stays (also if no record has it now)."""
         checked = self.checked()
         self.blockSignals(True)
         self.clear()
-        for value in sorted(set(values) | checked, key=str.lower):
-            item = QListWidgetItem(text_of(value))
+        self._values: list[str | None] = sorted(set(values) | checked, key=_order)
+        for value in self._values:
+            text = NONE_TEXT if value is None else text_of(value)
+            item = QListWidgetItem(text)
+            item.setToolTip(text)
             item.setData(Qt.ItemDataRole.UserRole, value)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
             state = Qt.CheckState.Checked if value in checked else Qt.CheckState.Unchecked
@@ -59,26 +73,29 @@ class CheckList(QListWidget):
             self.addItem(item)
         self.blockSignals(False)
 
-    def checked(self) -> set[str]:
-        out = set()
+    def _value(self, row: int) -> str | None:
+        values = getattr(self, "_values", [])
+        return values[row] if row < len(values) else None
+
+    def checked(self) -> set[str | None]:
+        out: set[str | None] = set()
         for row in range(self.count()):
-            item = self.item(row)
-            if item.checkState() == Qt.CheckState.Checked:
-                out.add(str(item.data(Qt.ItemDataRole.UserRole)))
+            if self.item(row).checkState() == Qt.CheckState.Checked:
+                out.add(self._value(row))
         return out
 
-    def set_checked(self, values: Iterable[str]) -> None:
+    def set_checked(self, values: Iterable[str | None]) -> None:
         wanted = set(values)
         self.blockSignals(True)
         for row in range(self.count()):
-            item = self.item(row)
-            on = item.data(Qt.ItemDataRole.UserRole) in wanted
-            item.setCheckState(Qt.CheckState.Checked if on else Qt.CheckState.Unchecked)
+            on = self._value(row) in wanted
+            state = Qt.CheckState.Checked if on else Qt.CheckState.Unchecked
+            self.item(row).setCheckState(state)
         self.blockSignals(False)
         self.changed.emit()
 
-    def values(self) -> list[str]:
-        return [str(self.item(row).data(Qt.ItemDataRole.UserRole)) for row in range(self.count())]
+    def values(self) -> list[str | None]:
+        return [self._value(row) for row in range(self.count())]
 
 
 class FilterPanel(QWidget):
@@ -102,6 +119,7 @@ class FilterPanel(QWidget):
             verdicts.addWidget(box)
         verdicts.addStretch(1)
         form.addRow("Verdict", verdicts)
+        self._add_date_and_note_rows(form)  # short rows first: visible without a scroll
         self.clubs = CheckList()
         self.balls = CheckList()
         self.players = CheckList()
@@ -120,6 +138,19 @@ class FilterPanel(QWidget):
         form.addRow("False trigger", self.false_trigger)
         form.addRow("Bad capture", self.bad_capture)
         form.addRow("Failed check", self.failed)
+        layout.addLayout(form)
+        layout.addStretch(1)
+        # The count and the clear button: the window shows them below the (scrolled) panel.
+        self.footer = QWidget()
+        bottom = QHBoxLayout(self.footer)
+        bottom.setContentsMargins(0, 0, 0, 0)
+        self.count_label = QLabel("")
+        self.clear_button = QPushButton("Clear filters")
+        self.clear_button.clicked.connect(self.clear)
+        bottom.addWidget(self.count_label, 1)
+        bottom.addWidget(self.clear_button)
+
+    def _add_date_and_note_rows(self, form: QFormLayout) -> None:
         today = QDate.currentDate()
         self.from_box, self.date_from = QCheckBox("From"), QDateEdit(today)
         self.to_box, self.date_to = QCheckBox("To"), QDateEdit(today)
@@ -140,17 +171,6 @@ class FilterPanel(QWidget):
         self.text.setClearButtonEnabled(True)
         self.text.textChanged.connect(self._emit)
         form.addRow("Note", self.text)
-        layout.addLayout(form)
-        layout.addStretch(1)
-        # The count and the clear button: the window shows them below the (scrolled) panel.
-        self.footer = QWidget()
-        bottom = QHBoxLayout(self.footer)
-        bottom.setContentsMargins(0, 0, 0, 0)
-        self.count_label = QLabel("")
-        self.clear_button = QPushButton("Clear filters")
-        self.clear_button.clicked.connect(self.clear)
-        bottom.addWidget(self.count_label, 1)
-        bottom.addWidget(self.clear_button)
 
     def _emit(self, *_args: Any) -> None:
         if not self._building:
@@ -161,9 +181,9 @@ class FilterPanel(QWidget):
         records = list(records)
         self._building = True
         try:
-            self.clubs.set_values({r.club for r in records if r.club})
-            self.balls.set_values({r.ball for r in records if r.ball})
-            self.players.set_values({r.player for r in records if r.player})
+            self.clubs.set_values({r.club or None for r in records})
+            self.balls.set_values({r.ball or None for r in records})
+            self.players.set_values({r.player or None for r in records})
             names = {name for r in records for name in r.failed_checks}
             self.failed.set_values(names, lambda n: f"{n} ({failed_check_text(n)})")
         finally:
@@ -224,7 +244,7 @@ def _to_date(value: QDate) -> date:
 
 
 def _set_text(values: Iterable[Any]) -> str:
-    return ", ".join(sorted(str(v) for v in values))
+    return ", ".join(value_text(v) for v in sorted(values, key=_order))
 
 
 def describe_filter(fields: Mapping[str, Any], session_names: Iterable[str]) -> str:
