@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -14,9 +15,16 @@ from flopshot.link.clock import AppClock
 from flopshot.link.linklog import read_link_log
 from flopshot.storage import labels as lb
 from flopshot.storage import names
+from flopshot.storage import session as session_mod
 from flopshot.storage.model import CameraDevice, SessionCounts, SessionNotes
 from flopshot.storage.reader import read_events, read_session_info
-from flopshot.storage.session import Session, default_data_root, last_record_number
+from flopshot.storage.session import (
+    Session,
+    SessionInUseError,
+    data_root_warning,
+    default_data_root,
+    last_record_number,
+)
 from flopshot.storage.writer import StorageWriter
 
 START = datetime(2026, 12, 20, 19, 30, 5, 123456, tzinfo=UTC)
@@ -243,8 +251,8 @@ def test_update_rewrites_session_json_atomically(tmp_path: Path) -> None:
 def test_failed_rewrite_keeps_the_old_file(tmp_path: Path) -> None:
     s = make(tmp_path, players=["Justin"])
     before = (s.folder / "session.json").read_bytes()
-    with pytest.raises(ValueError):
-        s.update(players=[float("nan")])  # not valid JSON: refused before the replace
+    with pytest.raises(TypeError):
+        s.update(players=[object()])  # not valid JSON: refused before the replace
     assert (s.folder / "session.json").read_bytes() == before
     assert s.info.players == ["Justin"]
     assert not list(s.folder.glob("*.tmp"))
@@ -298,4 +306,193 @@ def test_link_log_uses_the_link_package_writer(tmp_path: Path) -> None:
     assert [(r.utc, r.direction, r.line) for r in rows] == [
         ("2026-12-20T19:30:05.123456Z", "<", '@{"t":"hello"}')
     ]
+    s.close()
+
+
+# ------------------------------------------------------------ lock and reopen (review fixes)
+
+
+def test_a_session_in_use_cannot_be_opened_again(tmp_path: Path) -> None:
+    """D4 / proof P4: a second Session on the same folder gets SessionInUseError."""
+    s = make(tmp_path)
+    with pytest.raises(SessionInUseError, match="in use"):
+        Session.open(s.folder, now=lambda: NOW)
+    assert (s.folder / "session.lock").exists()
+    s.close()
+    again = Session.open(s.folder, now=lambda: NOW)
+    with pytest.raises(SessionInUseError):
+        Session.open(s.folder, now=lambda: NOW)
+    again.end(SessionCounts())  # the end releases the lock too
+    Session.open(s.folder, now=lambda: NOW).close()
+
+
+def test_allocate_skips_a_number_with_a_folder_of_another_kind(tmp_path: Path) -> None:
+    s = make(tmp_path)
+    (s.records_dir / "0001_missed").mkdir()  # for example from a second app before the lock
+    (s.records_dir / "0002_shot.partial").mkdir()
+    s._last_number = 0  # as if the folders came after the start
+    assert s.allocate_record("shot") == 3
+    s.close()
+
+
+def test_open_after_a_torn_last_event_line_keeps_the_resume_event(tmp_path: Path) -> None:
+    """D3 / proof P2: the stop of the app in the middle of a line."""
+    s = make(tmp_path)
+    s.events.append("state", record={"t": "state"})
+    s.close()
+    with s.events_path.open("ab") as f:
+        f.write(b'{"utc": "2026-12-20T19:31:00.000000Z", "type": "st')
+    again = Session.open(s.folder, now=lambda: NOW)
+    again.close()
+    events, bad = read_events(s.events_path)
+    assert bad == 1
+    assert events[-1] == {"utc": NOW, "type": "session_start", "resume": True}
+
+
+def test_open_completes_a_partial_record_with_a_valid_main_json(tmp_path: Path) -> None:
+    s = make(tmp_path)
+    good = shot_record(s.allocate_record("shot"))
+    torn = shot_record(s.allocate_record("shot"))
+    empty = s.allocate_record("missed")
+    w = StorageWriter(s.folder, s.events)
+    for rec in (good, torn):
+        assert w.write_now(rec).ok
+    s.close()
+    # As if the app stopped before the renames: 0001 complete, 0002 with a torn shot.json.
+    for n in (1, 2):
+        (s.records_dir / f"000{n}_shot").rename(s.records_dir / f"000{n}_shot.partial")
+    main = s.records_dir / "0002_shot.partial" / "shot.json"
+    main.write_bytes(main.read_bytes()[:100])
+    again = Session.open(s.folder, now=lambda: NOW)
+    assert sorted(p.name for p in again.records_dir.iterdir()) == [
+        "0001_shot",
+        "0002_shot.partial",
+        f"000{empty}_missed.partial",
+    ]
+    events, _ = read_events(again.events_path)
+    assert events[-1] == {
+        "utc": NOW,
+        "type": "record",
+        "record": 1,
+        "kind": "shot",
+        "verdict": "pass",
+        "recovered": True,
+    }
+    assert again.allocate_record("shot") == 4
+    again.close()
+
+
+def test_end_completes_a_pending_partial_record_before_the_counts(tmp_path: Path) -> None:
+    s = make(tmp_path)
+    rec = shot_record(s.allocate_record("shot"))
+    assert StorageWriter(s.folder, s.events).write_now(rec).ok
+    (s.records_dir / "0001_shot").rename(s.records_dir / "0001_shot.partial")
+    info = s.end()
+    assert info.counts.shots == 1 and info.counts.passed == 1
+    assert (s.records_dir / "0001_shot").is_dir()
+
+
+def test_end_with_a_damaged_record_still_ends(tmp_path: Path) -> None:
+    """F3: one damaged labels.json must not stop the end of the session."""
+    s = make(tmp_path)
+    recs = [shot_record(s.allocate_record("shot")) for _ in range(2)]
+    w = StorageWriter(s.folder, s.events)
+    for rec in recs:
+        assert w.write_now(rec).ok
+    labels = s.records_dir / "0001_shot" / "labels.json"
+    data = json.loads(labels.read_text(encoding="utf-8"))
+    del data["history"][0]["source"]
+    labels.write_text(json.dumps(data), encoding="utf-8")
+    info = s.end()
+    assert info.end_utc == NOW and info.counts.shots == 1
+    events, _ = read_events(s.events_path)
+    assert events[-1]["type"] == "session_end"
+
+
+def test_failed_end_write_keeps_memory_and_disk_equal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D8: the end changes the data only after session.json is written."""
+    s = make(tmp_path)
+
+    def refuse(path: Path, obj: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(session_mod, "write_json_atomic", refuse)
+    with pytest.raises(OSError):
+        s.end(SessionCounts(shots=5))
+    assert s.info.end_utc is None and s.info.counts.shots == 0
+    assert not s.ended
+    monkeypatch.undo()
+    assert s.end(SessionCounts(shots=5)).counts.shots == 5
+
+
+def test_failed_open_releases_the_lock_and_the_event_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D8: Session.open closes the event log and releases the lock if session.json fails."""
+    s = make(tmp_path)
+    s.close()
+    real = session_mod.write_json_atomic
+
+    def refuse(path: Path, obj: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(session_mod, "write_json_atomic", refuse)
+    with pytest.raises(OSError):
+        Session.open(s.folder, now=lambda: NOW)
+    monkeypatch.setattr(session_mod, "write_json_atomic", real)
+    Session.open(s.folder, now=lambda: NOW).close()  # the lock is free again
+
+
+def test_open_removes_stale_temporary_files(tmp_path: Path) -> None:
+    """D8: temporary files of atomic rewrites are removed; orphan .tmp files are kept."""
+    s = make(tmp_path)
+    rec = shot_record(s.allocate_record("shot"))
+    res = StorageWriter(s.folder, s.events).write_now(rec)
+    s.close()
+    stale = [s.folder / "session.json.1234abcd.tmp", res.path / "labels.json.deadbeef.tmp"]
+    for path in stale:
+        path.write_text("{", encoding="utf-8")
+    orphan_tmp = s.orphans_dir / "2026-12-20T19-30-05-123456Z_a.png.tmp"
+    orphan_tmp.write_bytes(b"png")
+    Session.open(s.folder, now=lambda: NOW).close()
+    assert not any(p.exists() for p in stale)
+    assert orphan_tmp.exists()
+
+
+def test_a_slow_session_json_write_does_not_stop_allocate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D5 / proof P8: the record numbers have their own lock."""
+    s = make(tmp_path)
+    started = threading.Event()
+    real = session_mod.write_json_atomic
+
+    def slow(path: Path, obj: object) -> None:
+        started.set()
+        threading.Event().wait(1.0)
+        real(path, obj)
+
+    monkeypatch.setattr(session_mod, "write_json_atomic", slow)
+    t = threading.Thread(target=s.set_players, args=(["A", "B"],))
+    t.start()
+    assert started.wait(2)
+    t0 = time.perf_counter()
+    assert s.allocate_record("shot") == 1
+    assert time.perf_counter() - t0 < 0.5
+    t.join()
+    assert s.info.players == ["A", "B"]
+    s.close()
+
+
+def test_long_data_root_gives_a_warning(tmp_path: Path) -> None:
+    """D9: a data root path of more than 150 characters."""
+    short = make(tmp_path / "short")
+    assert short.warnings == [] and data_root_warning(tmp_path) is None
+    deep = tmp_path / ("x" * max(10, 156 - len(str(tmp_path.absolute()))))  # 156 characters
+    s = make(deep)
+    assert len(s.warnings) == 1 and "characters" in s.warnings[0]
+    assert data_root_warning(deep) == s.warnings[0]
+    short.close()
     s.close()

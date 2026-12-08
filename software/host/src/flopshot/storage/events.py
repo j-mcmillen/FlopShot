@@ -2,12 +2,15 @@
 
 One JSON object on each line: ``utc``, ``type``, then the fields of the type. The file is
 only appended to. Each line is flushed at once. ``append`` is thread-safe: the core and the
-storage writer use the same object.
+storage writer use the same object. A float that is not finite is written as null.
+
+If the last line of an existing file has no line end (a stop of the app in the middle of a
+line), the log first adds a line end. Thus the damaged line stays one bad line and the next
+event is not joined to it.
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from collections.abc import Callable
@@ -15,7 +18,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from flopshot.link.clock import format_utc_us
-from flopshot.storage.fileio import json_default
+from flopshot.storage.fileio import json_line
 
 SESSION_START = "session_start"
 SESSION_END = "session_end"
@@ -58,7 +61,11 @@ class EventLog:
         self.path = Path(path)
         self._now = now
         self._lock = threading.Lock()
+        torn = _ends_without_newline(self.path)
         self._file: TextIO | None = self.path.open("a", encoding="utf-8", newline="\n")
+        if torn:
+            self._file.write("\n")
+            self._file.flush()
 
     def now(self) -> str:
         """The current time from the time source of the log."""
@@ -72,7 +79,7 @@ class EventLog:
             raise ValueError("'utc' and 'type' are set by the event log")
         obj: dict[str, Any] = {"utc": utc if utc is not None else self._now(), "type": type_}
         obj.update(fields)
-        line = json.dumps(obj, ensure_ascii=False, allow_nan=False, default=json_default)
+        line = json_line(obj)
         with self._lock:
             if self._file is None:
                 raise ValueError("the event log is closed")
@@ -102,9 +109,10 @@ class EventLog:
         return self.append(FAULT, utc, record=record)
 
     def record(
-        self, number: int, kind: str, verdict: str | None, utc: str | None = None
+        self, number: int, kind: str, verdict: str | None, utc: str | None = None, **extra: Any
     ) -> dict[str, Any]:
-        return self.append(RECORD, utc, record=number, kind=kind, verdict=verdict)
+        """``extra``: for example ``recovered=True`` for a record that Session.open completed."""
+        return self.append(RECORD, utc, record=number, kind=kind, verdict=verdict, **extra)
 
     def report(self, number: int, report: str, utc: str | None = None) -> dict[str, Any]:
         return self.append(REPORT, utc, record=number, report=report)
@@ -137,3 +145,16 @@ class EventLog:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def _ends_without_newline(path: Path) -> bool:
+    """True if the file exists, is not empty and its last byte is not a line end."""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            if f.tell() == 0:
+                return False
+            f.seek(-1, 2)
+            return f.read(1) != b"\n"
+    except FileNotFoundError:
+        return False

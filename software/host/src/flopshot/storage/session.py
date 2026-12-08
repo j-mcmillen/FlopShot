@@ -3,12 +3,20 @@
 - ``Session.create`` makes the folder ``YYYY-MM-DD_hhmmss_<name>`` (local start time; a new
   name with ``-2``, ``-3`` ... if the folder exists), ``records/``, ``orphans/``, writes
   session.json and the ``session_start`` event.
-- ``Session.open`` opens an existing session again (a restart of the app).
+- ``Session.open`` opens an existing session again (a restart of the app). It completes each
+  ``.partial`` record whose main JSON file exists and is valid (the writer writes that file
+  last, after all the other files), and removes old temporary files.
+- An open session holds the lock of ``session.lock`` (``lock.py``). A second ``Session`` on the
+  same folder gets ``SessionInUseError``.
 - ``allocate_record`` gives the next record number and makes its ``.partial`` folder at once.
   Thus the number is on the disk from the start of the record: it is never used again, also
-  if the record stays ``.partial`` or the app stops before the writer starts it.
-- Each change of the session data rewrites session.json atomically.
+  if the record stays ``.partial`` or the app stops before the writer starts it. A number that
+  has a folder of any kind (``<n>_*``) is not used.
+- Each change of the session data rewrites session.json atomically. The record numbers have
+  their own lock, so a slow session.json write does not stop ``allocate_record``.
 - ``end`` writes ``end_utc`` and the counts, and the ``session_end`` event.
+- A data root path longer than ``MAX_DATA_ROOT_CHARS`` gives a warning (``warnings`` and the
+  log): Windows can refuse long paths.
 
 The link.log file of the session is ``link_log_path``; ``open_link_log`` gives the writer of
 the link package (``flopshot.link.linklog.LinkLog``).
@@ -18,6 +26,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import logging
 import os
 import platform
 import threading
@@ -31,8 +40,11 @@ from flopshot.link.clock import AppClock, format_utc_us, parse_utc
 from flopshot.link.linklog import LinkLog
 from flopshot.storage import names
 from flopshot.storage.events import EventLog, utc_now
-from flopshot.storage.fileio import fsync_dir, write_json_atomic
+from flopshot.storage.fileio import fsync_dir, rename_with_retry, write_json_atomic
+from flopshot.storage.lock import SessionInUseError as SessionInUseError
+from flopshot.storage.lock import SessionLock
 from flopshot.storage.model import (
+    FORMAT_RECORD,
     AppInfo,
     CameraDevice,
     SessionCounts,
@@ -40,12 +52,29 @@ from flopshot.storage.model import (
     SessionNotes,
 )
 
+log = logging.getLogger(__name__)
+
 MAX_NAME_SUFFIX = 999
+MAX_DATA_ROOT_CHARS = 150
+"""Longer data root paths give a warning. The longest path below the data root has about
+104 characters; Windows refuses paths of 260 characters or more without LongPathsEnabled."""
+EVENT_SOURCE = "storage"
 
 
 def default_data_root() -> Path:
     """``%USERPROFILE%\\FlopShot\\data`` (format section 4). The settings can give another."""
     return Path.home() / "FlopShot" / "data"
+
+
+def data_root_warning(data_root: Path) -> str | None:
+    """A warning text if the data root path is too long for Windows without long paths."""
+    text = str(Path(data_root).absolute())
+    if len(text) <= MAX_DATA_ROOT_CHARS:
+        return None
+    return (
+        f"The data root path has {len(text)} characters (more than {MAX_DATA_ROOT_CHARS}). "
+        "Windows can refuse the longest file paths of a record. Use a shorter data root."
+    )
 
 
 def computer_name() -> str:
@@ -62,16 +91,30 @@ def _utc_text(dt: datetime) -> str:
 class Session:
     """One open session. Use ``Session.create`` or ``Session.open``.
 
-    Thread-safe. The core uses it; the storage writer uses only ``folder`` and ``events``.
+    Thread-safe. The storage writer does the file writes of the core
+    (``StorageWriter.submit_session_update``); the other methods are for the start and the end.
     """
 
-    def __init__(self, folder: Path, info: SessionInfo, events: EventLog) -> None:
+    def __init__(
+        self,
+        folder: Path,
+        info: SessionInfo,
+        events: EventLog,
+        lock: SessionLock | None = None,
+    ) -> None:
         self.folder = Path(folder)
         self._info = info
         self.events = events
-        self._lock = threading.Lock()
+        self._file_lock = lock
+        self._info_lock = threading.Lock()  # _info and session.json
+        self._number_lock = threading.Lock()  # _last_number and the record folders
         self._last_number = last_record_number(self.folder)
         self._ended = False
+        self.warnings: list[str] = []
+        warning = data_root_warning(self.folder.parent)
+        if warning:
+            log.warning("%s", warning)
+            self.warnings.append(warning)
 
     # ------------------------------------------------------------ create and open
 
@@ -113,6 +156,45 @@ class Session:
             break
         if folder is None:
             raise FileExistsError(f"no free session folder name for {name!r} in {root}")
+        lock = SessionLock.acquire(folder)
+        try:
+            return cls._create_in(
+                folder,
+                lock,
+                name=name,
+                start_utc=start_utc,
+                players=players,
+                notes=notes,
+                controller=controller,
+                cameras=cameras,
+                camera_settings=camera_settings,
+                app=app,
+                computer=computer,
+                session_id=session_id,
+                now=now,
+            )
+        except BaseException:
+            lock.release()
+            raise
+
+    @classmethod
+    def _create_in(
+        cls,
+        folder: Path,
+        lock: SessionLock,
+        *,
+        name: str,
+        start_utc: str,
+        players: Iterable[str],
+        notes: SessionNotes | None,
+        controller: dict[str, Any] | None,
+        cameras: dict[str, CameraDevice | None] | None,
+        camera_settings: dict[str, dict[str, Any] | None] | None,
+        app: AppInfo | None,
+        computer: str | None,
+        session_id: str | None,
+        now: Callable[[], str],
+    ) -> Session:
         (folder / names.RECORDS_DIR).mkdir()
         (folder / names.ORPHANS_DIR).mkdir()
         info = SessionInfo(
@@ -128,32 +210,48 @@ class Session:
             notes=notes or SessionNotes(),
         )
         write_json_atomic(folder / names.SESSION_JSON, info.to_json())
-        fsync_dir(root)
+        fsync_dir(folder.parent)
         events = EventLog(folder / names.EVENTS_JSONL, now=now)
-        events.session_start(start_utc)
-        return cls(folder, info, events)
+        try:
+            events.session_start(start_utc)
+        except BaseException:
+            events.close()
+            raise
+        return cls(folder, info, events, lock)
 
     @classmethod
     def open(cls, folder: Path, *, now: Callable[[], str] = utc_now) -> Session:
         """Open an existing session again, for example after a restart of the app.
 
-        ``end_utc`` becomes null again (the session is open) and a ``session_start`` event
-        with ``"resume": true`` is added. The next record number follows the highest number in
+        ``SessionInUseError`` if another app (or Session object) has it open. ``end_utc``
+        becomes null again (the session is open) and a ``session_start`` event with
+        ``"resume": true`` is added. Then each complete ``.partial`` record is completed
+        (``complete_partial_records``). The next record number follows the highest number in
         ``records/``, ``.partial`` folders included.
         """
         from flopshot.storage.reader import read_session_info
 
         folder = Path(folder)
-        info = read_session_info(folder)
-        (folder / names.RECORDS_DIR).mkdir(exist_ok=True)
-        (folder / names.ORPHANS_DIR).mkdir(exist_ok=True)
-        events = EventLog(folder / names.EVENTS_JSONL, now=now)
-        session = cls(folder, info, events)
-        utc = now()
-        with session._lock:
-            session._info.end_utc = None
-            session._write()
-        events.session_start(utc, resume=True)
+        if not (folder / names.SESSION_JSON).is_file():
+            raise FileNotFoundError(f"no {names.SESSION_JSON} in {folder}")
+        lock = SessionLock.acquire(folder)
+        events: EventLog | None = None
+        try:
+            info = read_session_info(folder)
+            (folder / names.RECORDS_DIR).mkdir(exist_ok=True)
+            (folder / names.ORPHANS_DIR).mkdir(exist_ok=True)
+            remove_stale_temp_files(folder)
+            events = EventLog(folder / names.EVENTS_JSONL, now=now)
+            session = cls(folder, info, events, lock)
+            utc = now()
+            session._set_info(dataclasses.replace(info, end_utc=None))
+            events.session_start(utc, resume=True)
+        except BaseException:
+            if events is not None:
+                events.close()
+            lock.release()
+            raise
+        session.complete_partial_records()
         return session
 
     # ------------------------------------------------------------ properties
@@ -161,7 +259,7 @@ class Session:
     @property
     def info(self) -> SessionInfo:
         """A copy of the session data."""
-        with self._lock:
+        with self._info_lock:
             return copy.deepcopy(self._info)
 
     @property
@@ -196,17 +294,23 @@ class Session:
 
     @property
     def last_record_number(self) -> int:
-        with self._lock:
+        with self._number_lock:
             return self._last_number
 
     def allocate_record(self, kind: str) -> int:
-        """The next record number. Makes ``<number>_<kind>.partial/`` at once (format 4.1)."""
+        """The next record number. Makes ``<number>_<kind>.partial/`` at once (format 4.1).
+
+        A number that has a record folder of any kind, finished or ``.partial``, is skipped.
+        """
         if kind not in names.RECORD_KINDS:
             raise ValueError(f"bad record kind {kind!r}")
-        with self._lock:
+        with self._number_lock:
             self._check_open()
             number = self._last_number + 1
             while True:
+                if self._number_used(number):
+                    number += 1
+                    continue
                 path = names.record_path(self.folder, number, kind, partial=True)
                 try:
                     path.mkdir()
@@ -218,18 +322,68 @@ class Session:
         fsync_dir(self.records_dir)
         return number
 
+    def _number_used(self, number: int) -> bool:
+        return any(
+            names.record_path(self.folder, number, kind, partial).exists()
+            for kind in names.RECORD_KINDS
+            for partial in (False, True)
+        )
+
+    def complete_partial_records(self) -> list[int]:
+        """Rename each ``.partial`` record whose main JSON file exists and is valid.
+
+        The writer writes shot.json or missed.json last, after it wrote and fsynced all other
+        files. Thus such a folder is complete; only its rename did not occur (a stop of the app,
+        or a rename that Windows refused). For each completed record a ``record`` event with
+        ``"recovered": true`` is added. Returns the numbers. Call it only while no storage
+        writer of this session runs (``open`` and ``end`` call it).
+        """
+        from flopshot.storage.reader import list_records
+
+        done: list[int] = []
+        for ref in list_records(self.folder, partial=True):
+            verdict = _complete_record_verdict(ref.path, ref.number, ref.kind)
+            if verdict is False:
+                continue
+            final = names.record_path(self.folder, ref.number, ref.kind)
+            if final.exists():
+                log.warning("%s: %s exists; the .partial folder stays", ref.path, final.name)
+                continue
+            try:
+                rename_with_retry(ref.path, final)
+            except OSError as exc:
+                text = f"record {ref.number} ({ref.kind}) stays .partial: {exc}"
+                log.warning("%s", text)
+                self._event_error(text)
+                continue
+            fsync_dir(self.records_dir)
+            done.append(ref.number)
+            try:
+                self.events.record(ref.number, ref.kind, verdict, recovered=True)
+            except (OSError, ValueError):
+                log.exception("could not write the record event of %s", final.name)
+        return done
+
+    def _event_error(self, text: str) -> None:
+        try:
+            self.events.error(EVENT_SOURCE, text)
+        except (OSError, ValueError):
+            log.exception("could not write an error event")
+
     # ------------------------------------------------------------ session data
 
     def update(self, **changes: Any) -> SessionInfo:
-        """Change fields of session.json (for example ``players=[...]``) and rewrite it."""
+        """Change fields of session.json (for example ``players=[...]``) and rewrite it.
+
+        The core gives these writes to the storage writer (``submit_session_update``).
+        """
         forbidden = {"session_id", "start_utc", "end_utc"} & changes.keys()
         if forbidden:
             raise ValueError(f"cannot change {sorted(forbidden)}")
-        with self._lock:
+        with self._info_lock:
             self._check_open()
             new = dataclasses.replace(self._info, **changes)
-            write_json_atomic(self.folder / names.SESSION_JSON, new.to_json())
-            self._info = new
+            self._set_info(new)
             return copy.deepcopy(new)
 
     def set_players(self, players: Iterable[str]) -> SessionInfo:
@@ -255,31 +409,40 @@ class Session:
     def end(self, counts: SessionCounts | None = None, utc: str | None = None) -> SessionInfo:
         """End the session: ``end_utc``, the counts, the ``session_end`` event.
 
-        ``counts``: None counts the finished records on the disk and the ``restart`` events.
-        Stop the storage writer before the end, so that its records are counted.
+        Close the storage writer first (not in its result callback, and not in the core
+        thread: this reads all records). The end completes the ``.partial`` records whose
+        rename did not occur (``complete_partial_records``). ``counts``: None counts the
+        finished records on the disk and the ``restart`` events. The lock is released.
         """
         from flopshot.storage.reader import compute_counts
 
+        with self._info_lock:
+            self._check_open()
+        self.complete_partial_records()
         if counts is None:
             counts = compute_counts(self.folder)
-        with self._lock:
+        with self._info_lock:
             self._check_open()
             utc = utc or self.events.now()
             parse_utc(utc)
-            self._info.end_utc = utc
-            self._info.counts = counts
-            self._write()
+            if not counts.extra:  # keep the counts of a later version (unknown fields)
+                counts = dataclasses.replace(counts, extra=dict(self._info.counts.extra))
+            self._set_info(dataclasses.replace(self._info, end_utc=utc, counts=counts))
             self._ended = True
         self.events.session_end(utc)
-        self.events.close()
+        self.close()
         return self.info
 
     def close(self) -> None:
-        """Close the files without an end (the session stays open, ``end_utc`` null)."""
+        """Close the files and release the lock without an end (``end_utc`` stays null)."""
         self.events.close()
+        if self._file_lock is not None:
+            self._file_lock.release()
 
-    def _write(self) -> None:
-        write_json_atomic(self.folder / names.SESSION_JSON, self._info.to_json())
+    def _set_info(self, new: SessionInfo) -> None:
+        """Write session.json, then keep ``new``. On an error the memory keeps the old data."""
+        write_json_atomic(self.folder / names.SESSION_JSON, new.to_json())
+        self._info = new
 
     def _check_open(self) -> None:
         if self._ended:
@@ -296,3 +459,52 @@ def last_record_number(session_folder: Path) -> int:
             if parsed is not None and entry.is_dir():
                 best = max(best, parsed.number)
     return best
+
+
+def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None | bool:
+    """The verdict of a ``.partial`` record whose main JSON is complete; False if not complete.
+
+    Complete: shot.json or missed.json exists, is a JSON object of this format, kind and
+    record number.
+    """
+    from flopshot.storage.reader import FormatError, _check_format, _read_json
+
+    main = path / (names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON)
+    if not main.is_file():
+        return False
+    try:
+        data = _read_json(main)
+        _check_format(data, FORMAT_RECORD, main)
+    except (OSError, FormatError) as exc:
+        log.warning("%s is not complete: %s", path.name, exc)
+        return False
+    if data.get("kind") != kind or data.get("record") != number:
+        log.warning("%s: kind or record number of %s does not agree", path.name, main.name)
+        return False
+    checks = data.get("checks")
+    verdict = checks.get("verdict") if isinstance(checks, dict) else None
+    return verdict if isinstance(verdict, str) else None
+
+
+def remove_stale_temp_files(session_folder: Path) -> list[Path]:
+    """Remove the temporary files of atomic rewrites that a stop of the app left.
+
+    ``session.json.<id>.tmp`` and ``records/*/labels.json.<id>.tmp``. The old file is complete
+    in that case, so nothing is lost. Orphan ``.tmp`` files are kept (they can contain the only
+    copy of a frame). Call it only while the session lock is held.
+    """
+    folder = Path(session_folder)
+    removed: list[Path] = []
+    patterns = (
+        f"{names.SESSION_JSON}.*.tmp",
+        f"{names.RECORDS_DIR}/*/{names.LABELS_JSON}.*.tmp",
+    )
+    for pattern in patterns:
+        for path in folder.glob(pattern):
+            try:
+                path.unlink()
+            except OSError:
+                log.warning("could not remove %s", path)
+                continue
+            removed.append(path)
+    return removed

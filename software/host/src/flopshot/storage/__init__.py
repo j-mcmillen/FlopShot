@@ -3,9 +3,10 @@
 Specification: software/docs/shot-record-format.md. This package must not import Qt.
 
 - ``model``: the records as dataclasses, with the JSON of the format.
-- ``session``: session folder, session.json, record numbers.
+- ``session``: session folder, session.json, record numbers; ``lock``: the session lock file.
 - ``events``: the events.jsonl appender.
-- ``writer``: the storage writer thread.
+- ``writer``: the storage writer thread, the one ordered I/O path of a session; ``payload``:
+  the encoding of the payload files.
 - ``labels``: pure functions for labels.json (undo and redo).
 - ``reader``: read a session and its records.
 - ``disk``: free disk space limits.
@@ -46,7 +47,12 @@ from flopshot.storage.reader import (
     read_session,
     read_shot,
 )
-from flopshot.storage.session import Session, default_data_root
+from flopshot.storage.session import (
+    Session,
+    SessionInUseError,
+    data_root_warning,
+    default_data_root,
+)
 from flopshot.storage.writer import StorageWriter, WriteResult
 
 __all__ = [
@@ -71,12 +77,14 @@ __all__ = [
     "RadarInfo",
     "Session",
     "SessionCounts",
+    "SessionInUseError",
     "SessionInfo",
     "SessionNotes",
     "ShotRecord",
     "StorageWriter",
     "WriteResult",
     "check_free_space",
+    "data_root_warning",
     "default_data_root",
     "read_events",
     "read_missed",

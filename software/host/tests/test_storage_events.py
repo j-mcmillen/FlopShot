@@ -131,3 +131,27 @@ def test_reader_skips_a_damaged_last_line(tmp_path: Path) -> None:
     events, bad = read_events(path)
     assert events == [{"utc": T, "type": "session_start"}] and bad == 2
     assert read_events(tmp_path / "none.jsonl") == ([], 0)
+
+
+def test_not_finite_floats_are_written_as_null(tmp_path: Path) -> None:
+    path = tmp_path / "events.jsonl"
+    with EventLog(path, now=lambda: T) as ev:
+        ev.fault({"t": "fault", "v": float("nan"), "w": [np.float32("inf"), 1.5]})
+    (event,), bad = read_events(path)
+    assert bad == 0 and event["record"] == {"t": "fault", "v": None, "w": [None, 1.5]}
+
+
+def test_a_torn_last_line_gets_a_line_end_first(tmp_path: Path) -> None:
+    """D3: a new event is never joined to a damaged last line."""
+    path = tmp_path / "events.jsonl"
+    path.write_bytes(b'{"utc": "x", "type": "session_start"}\n{"utc": "y", "ty\x00\x00')
+    with EventLog(path, now=lambda: T) as ev:
+        ev.session_start(resume=True)
+    events, bad = read_events(path)
+    assert bad == 1
+    assert events[-1] == {"utc": T, "type": "session_start", "resume": True}
+    empty = tmp_path / "empty.jsonl"
+    empty.write_bytes(b"")
+    with EventLog(empty, now=lambda: T) as ev:
+        ev.session_end()
+    assert empty.read_bytes().startswith(b'{"utc"')

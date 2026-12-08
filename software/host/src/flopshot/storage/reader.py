@@ -6,13 +6,17 @@
   and detector arrays and the link lines are read at once; the images only on request
   (``load_images`` or ``load_frame_image``).
 - Unknown JSON fields are kept in ``extra`` (format section 3). A file of another format or of
-  a later format version gives ``FormatError`` (format section 10).
+  a later format version gives ``FormatError`` (format section 10). A damaged file (not JSON,
+  a required field missing, a value of a bad type) also gives ``FormatError``.
+- ``radar.npy`` must be ``<i4`` with the shape (n, 2) and ``detector.npy`` ``<f4`` with the
+  shape (n,), with the ``n`` of the record; else ``FormatError``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +42,9 @@ from flopshot.storage.model import (
 
 log = logging.getLogger(__name__)
 
+RADAR_DTYPE = np.dtype("<i4")
+DETECTOR_DTYPE = np.dtype("<f4")
+
 
 class FormatError(ValueError):
     """The file is not of the expected format, or of a format version this app cannot read."""
@@ -62,8 +69,12 @@ class SessionData:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
+    """The JSON object of a file. ``OSError`` if it cannot be read; ``FormatError`` if damaged."""
     with Path(path).open(encoding="utf-8") as f:
-        data = json.load(f)
+        try:
+            data = json.load(f)
+        except ValueError as exc:  # JSONDecodeError, UnicodeDecodeError
+            raise FormatError(f"{path}: not valid JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise FormatError(f"{path}: not a JSON object")
     return data
@@ -73,8 +84,21 @@ def _check_format(data: dict[str, Any], expected: str, path: Path) -> None:
     if data.get("format") != expected:
         raise FormatError(f"{path}: format is {data.get('format')!r}, not {expected!r}")
     version = data.get("format_version")
-    if not isinstance(version, int) or version < 1 or version > FORMAT_VERSION:
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version < 1
+        or version > FORMAT_VERSION
+    ):
         raise FormatError(f"{path}: format_version {version!r} cannot be read by this version")
+
+
+def _parse[T](path: Path, build: Callable[[dict[str, Any]], T], data: dict[str, Any]) -> T:
+    """``build(data)``; a missing field or a bad value type gives ``FormatError``."""
+    try:
+        return build(data)
+    except (KeyError, TypeError, ValueError, AttributeError) as exc:
+        raise FormatError(f"{path}: bad or missing field: {type(exc).__name__}: {exc}") from exc
 
 
 # ---------------------------------------------------------------- session
@@ -84,7 +108,7 @@ def read_session_info(folder: Path) -> SessionInfo:
     path = Path(folder) / names.SESSION_JSON
     data = _read_json(path)
     _check_format(data, FORMAT_SESSION, path)
-    return SessionInfo.from_json(data)
+    return _parse(path, SessionInfo.from_json, data)
 
 
 def read_events(path: Path) -> tuple[list[dict[str, Any]], int]:
@@ -157,7 +181,7 @@ def read_labels(record_dir: Path) -> Labels:
     path = Path(record_dir) / names.LABELS_JSON
     data = _read_json(path)
     _check_format(data, FORMAT_LABELS, path)
-    return Labels.from_json(data)
+    return _parse(path, Labels.from_json, data)
 
 
 def read_link_lines(record_dir: Path) -> list[str]:
@@ -172,7 +196,35 @@ def read_link_lines(record_dir: Path) -> list[str]:
 
 
 def _load_npy(path: Path) -> np.ndarray:
-    return np.load(path, allow_pickle=False)
+    try:
+        array = np.load(path, allow_pickle=False)
+    except (ValueError, EOFError) as exc:
+        raise FormatError(f"{path}: not a valid .npy file: {exc}") from exc
+    if not isinstance(array, np.ndarray):
+        raise FormatError(f"{path}: not one array")
+    return array
+
+
+def load_radar(path: Path, n: int | None) -> np.ndarray:
+    """radar.npy: ``<i4``, shape (n, 2) (format section 5.5). ``FormatError`` if not."""
+    array = _load_npy(path)
+    if array.dtype != RADAR_DTYPE or array.ndim != 2 or array.shape[1] != 2:
+        raise FormatError(f"{path}: radar data must be <i4 (n, 2), not {array.dtype} {array.shape}")
+    if n is not None and array.shape[0] != n:
+        raise FormatError(f"{path}: {array.shape[0]} rows, the record says n = {n}")
+    return array
+
+
+def load_detector(path: Path, n: int | None) -> np.ndarray:
+    """detector.npy: ``<f4``, shape (n,) (format section 8). ``FormatError`` if not."""
+    array = _load_npy(path)
+    if array.dtype != DETECTOR_DTYPE or array.ndim != 1:
+        raise FormatError(
+            f"{path}: detector data must be <f4 (n,), not {array.dtype} {array.shape}"
+        )
+    if n is not None and array.shape[0] != n:
+        raise FormatError(f"{path}: {array.shape[0]} values, the record says n = {n}")
+    return array
 
 
 def _check_record_dir(record_dir: Path) -> names.RecordName:
@@ -192,11 +244,11 @@ def read_shot(record_dir: Path, load_images: bool = False) -> ShotRecord:
     _check_format(data, FORMAT_RECORD, path)
     if data.get("kind") != names.SHOT:
         raise FormatError(f"{path}: kind is {data.get('kind')!r}")
-    record = ShotRecord.from_json(data)
+    record = _parse(path, ShotRecord.from_json, data)
     record.labels = read_labels(record_dir)
     record.link_lines = read_link_lines(record_dir)
     if record.radar.file:
-        record.radar.samples = _load_npy(record_dir / record.radar.file)
+        record.radar.samples = load_radar(record_dir / record.radar.file, record.radar.n)
     if load_images:
         load_images_of(record, record_dir)
     return record
@@ -210,13 +262,13 @@ def read_missed(record_dir: Path) -> MissedRecord:
     _check_format(data, FORMAT_RECORD, path)
     if data.get("kind") != names.MISSED:
         raise FormatError(f"{path}: kind is {data.get('kind')!r}")
-    record = MissedRecord.from_json(data)
+    record = _parse(path, MissedRecord.from_json, data)
     record.labels = read_labels(record_dir)
     record.link_lines = read_link_lines(record_dir)
     if record.radar.file:
-        record.radar.samples = _load_npy(record_dir / record.radar.file)
+        record.radar.samples = load_radar(record_dir / record.radar.file, record.radar.n)
     if record.detector.file:
-        record.detector.values = _load_npy(record_dir / record.detector.file)
+        record.detector.values = load_detector(record_dir / record.detector.file, record.detector.n)
     return record
 
 
@@ -257,6 +309,7 @@ def load_images_of(record: ShotRecord, record_dir: Path) -> None:
 def compute_counts(folder: Path) -> SessionCounts:
     """The ``counts`` of session.json from the finished records and the events.
 
+    A record that cannot be read is not counted (a warning in the log).
     ``restarts``: the ``controller`` events with ``event`` "restart".
     """
     counts = SessionCounts()
@@ -273,8 +326,8 @@ def compute_counts(folder: Path) -> SessionCounts:
                     counts.failed += 1
             else:
                 counts.missed += 1
-        except (OSError, ValueError) as exc:
-            log.warning("cannot count the record %s: %s", ref.path, exc)
+        except Exception as exc:  # one damaged record must not stop the end of the session
+            log.warning("cannot count the record %s: %s: %s", ref.path, type(exc).__name__, exc)
             continue
         counts.false_trigger += int(labels.false_trigger)
         counts.bad_capture += int(labels.bad_capture)

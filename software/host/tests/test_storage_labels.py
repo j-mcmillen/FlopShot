@@ -154,3 +154,34 @@ def test_rewrite_labels_refuses_partial_and_other_folders(tmp_path: Path) -> Non
         lb.rewrite_labels(tmp_path, Labels())
     with pytest.raises(FileNotFoundError):
         lb.rewrite_labels(tmp_path / "0002_shot", Labels())
+
+
+def test_undo_of_key_l_restores_all_its_fields() -> None:
+    """F5: the entries that one key L wrote (same utc and source) are one change."""
+    labels = lb.new_labels("7i", "normal", "Ann", T[0])
+    applied = lb.apply_current(labels, "8i", "radar", "Bob", "key", T[1])
+    assert len(applied.history) == 6
+    undone = lb.undo(applied, T[2])
+    assert (undone.club, undone.ball, undone.player) == ("7i", "normal", "Ann")
+    assert entries(undone)[6:] == [
+        ("player", "Bob", "Ann", "key"),
+        ("ball", "radar", "normal", "key"),
+        ("club", "8i", "7i", "key"),
+    ]
+    assert {h.utc for h in undone.history[6:]} == {T[2]}
+    redone = lb.undo(undone, T[3])
+    assert (redone.club, redone.ball, redone.player) == ("8i", "radar", "Bob")
+    again = lb.undo(redone, T[4])
+    assert (again.club, again.ball, again.player) == ("7i", "normal", "Ann")
+
+
+def test_undo_groups_only_the_same_time_and_source() -> None:
+    labels = lb.new_labels("7i", "normal", "Ann", T[0])
+    labels = lb.set_field(labels, "club", "8i", "key", T[1])
+    labels = lb.set_field(labels, "player", "Bob", "browser", T[1])  # same time, other source
+    labels = lb.set_field(labels, "ball", "radar", "browser", T[2])
+    u1 = lb.undo(labels, T[3])
+    assert (u1.club, u1.player, u1.ball) == ("8i", "Bob", "normal")
+    assert lb.last_user_group(labels) == labels.history[-1:]
+    two = lb.apply_current(labels, "9i", "radar", "Bob", "browser", T[4])
+    assert [h.field for h in lb.last_user_group(two)] == ["club"]  # only club changed

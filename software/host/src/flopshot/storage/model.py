@@ -6,8 +6,12 @@ with the keys in the order of the example session. The payloads (images, radar s
 detector values, link lines, labels) are fields of the objects but never part of that JSON.
 
 ``extra`` keeps the JSON fields that this version does not know (format section 3: "ignore
-unknown fields"). ``to_json`` writes them back after the known fields, so a rewrite by this
-version does not remove the data of a later version.
+unknown fields"). ``to_json`` writes them back after the known fields. The app rewrites only
+labels.json and session.json; their objects keep unknown fields at each level (``Labels``,
+``reports`` as ``Labels.reports_extra``, each ``LabelChange`` of ``history``; ``SessionInfo``,
+``app``, ``cameras.<x>``, ``notes``, ``counts``). ``controller`` of session.json is kept as a
+whole. Thus a rewrite by this version does not remove the data of a later version.
+shot.json and missed.json are never rewritten: their nested objects keep only the top level.
 """
 
 from __future__ import annotations
@@ -60,6 +64,7 @@ class AppInfo:
 
     version: str
     commit: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @classmethod
     def current(cls, commit: str | None = None) -> AppInfo:
@@ -68,25 +73,26 @@ class AppInfo:
         return cls(__version__, commit)
 
     def to_json(self) -> Json:
-        return {"version": self.version, "commit": self.commit}
+        return _with_extra({"version": self.version, "commit": self.commit}, self.extra)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any] | None) -> AppInfo:
         d = d or {}
-        return cls(str(d.get("version", "")), d.get("commit"))
+        return cls(str(d.get("version", "")), d.get("commit"), _unknown(d, ("version", "commit")))
 
 
 @dataclass(slots=True)
 class ControllerInfo:
     """``controller`` of shot.json and missed.json (section 5.1).
 
-    ``boot``: restart count of the session, from 1. ``boot_id``: the ``boot`` value of the
-    ``hello`` record. ``shot_id``: the shot number of the firmware (None for a missed record).
+    ``boot``: restart count of the session, from 1 (None stays None when read). ``boot_id``:
+    the ``boot`` value of the ``hello`` record. ``shot_id``: the shot number of the firmware
+    (None for a missed record).
     """
 
     fw: str | None
     proto: int | None
-    boot: int
+    boot: int | None
     boot_id: int | None
     shot_id: int | None = None
 
@@ -102,8 +108,13 @@ class ControllerInfo:
     @classmethod
     def from_json(cls, d: Mapping[str, Any] | None) -> ControllerInfo:
         d = d or {}
+        boot = d.get("boot")
         return cls(
-            d.get("fw"), d.get("proto"), int(d.get("boot") or 0), d.get("boot_id"), d.get("shot_id")
+            d.get("fw"),
+            d.get("proto"),
+            None if boot is None else int(boot),
+            d.get("boot_id"),
+            d.get("shot_id"),
         )
 
 
@@ -160,15 +171,28 @@ class CameraDevice:
     name: str | None
     path: str | None
     serial: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    _KNOWN: ClassVar[tuple[str, ...]] = ("name", "path", "serial")
 
     def to_json(self) -> Json:
-        return {"name": self.name, "path": self.path, "serial": self.serial}
+        return _with_extra(
+            {"name": self.name, "path": self.path, "serial": self.serial}, self.extra
+        )
 
     @classmethod
-    def from_json(cls, d: Mapping[str, Any] | None) -> CameraDevice | None:
+    def from_json(
+        cls, d: Mapping[str, Any] | None, also_known: tuple[str, ...] = ()
+    ) -> CameraDevice | None:
+        """``also_known``: more keys that are not kept in ``extra`` (``settings``)."""
         if not isinstance(d, Mapping):
             return None
-        return cls(d.get("name"), d.get("path"), d.get("serial"))
+        return cls(
+            d.get("name"),
+            d.get("path"),
+            d.get("serial"),
+            _unknown(d, cls._KNOWN + also_known),
+        )
 
 
 # ---------------------------------------------------------------- cameras
@@ -374,19 +398,32 @@ class LabelChange:
     old: Any
     new: Any
     source: str  # "capture", "key", "browser"
+    extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    _KNOWN: ClassVar[tuple[str, ...]] = ("utc", "field", "old", "new", "source")
 
     def to_json(self) -> Json:
-        return {
-            "utc": self.utc,
-            "field": self.field,
-            "old": self.old,
-            "new": self.new,
-            "source": self.source,
-        }
+        return _with_extra(
+            {
+                "utc": self.utc,
+                "field": self.field,
+                "old": self.old,
+                "new": self.new,
+                "source": self.source,
+            },
+            self.extra,
+        )
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> LabelChange:
-        return cls(str(d["utc"]), str(d["field"]), d.get("old"), d.get("new"), str(d["source"]))
+        return cls(
+            str(d["utc"]),
+            str(d["field"]),
+            d.get("old"),
+            d.get("new"),
+            str(d["source"]),
+            _unknown(d, cls._KNOWN),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -401,6 +438,7 @@ class Labels:
     note: str = ""
     history: tuple[LabelChange, ...] = ()
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    reports_extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     def get(self, name: str) -> Any:
         """The value of a field by its history name, e.g. ``reports.false_trigger``."""
@@ -416,7 +454,10 @@ class Labels:
                 "club": self.club,
                 "ball": self.ball,
                 "player": self.player,
-                "reports": {"false_trigger": self.false_trigger, "bad_capture": self.bad_capture},
+                "reports": _with_extra(
+                    {"false_trigger": self.false_trigger, "bad_capture": self.bad_capture},
+                    self.reports_extra,
+                ),
                 "note": self.note,
                 "history": [h.to_json() for h in self.history],
             },
@@ -439,6 +480,7 @@ class Labels:
             note=str(d.get("note") or ""),
             history=tuple(LabelChange.from_json(h) for h in d.get("history") or []),
             extra=_unknown(d, cls._KNOWN),
+            reports_extra=_unknown(reports, ("false_trigger", "bad_capture")),
         )
 
 
@@ -651,6 +693,9 @@ class SessionNotes:
     setup: str = ""
     text: str = ""
     ball: str | None = None
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    _KNOWN: ClassVar[tuple[str, ...]] = ("location", "light", "setup", "text", "ball")
 
     def to_json(self) -> Json:
         out: Json = {
@@ -661,7 +706,7 @@ class SessionNotes:
         }
         if self.ball is not None:
             out["ball"] = self.ball
-        return out
+        return _with_extra(out, self.extra)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any] | None) -> SessionNotes:
@@ -672,6 +717,7 @@ class SessionNotes:
             str(d.get("setup") or ""),
             str(d.get("text") or ""),
             d.get("ball"),
+            _unknown(d, cls._KNOWN),
         )
 
 
@@ -686,35 +732,30 @@ class SessionCounts:
     false_trigger: int = 0
     bad_capture: int = 0
     restarts: int = 0
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    _KNOWN: ClassVar[tuple[str, ...]] = _keys(
+        "shots missed pass fail false_trigger bad_capture restarts"
+    )
 
     def to_json(self) -> Json:
-        return {
-            "shots": self.shots,
-            "missed": self.missed,
-            "pass": self.passed,
-            "fail": self.failed,
-            "false_trigger": self.false_trigger,
-            "bad_capture": self.bad_capture,
-            "restarts": self.restarts,
-        }
+        return _with_extra(
+            {
+                "shots": self.shots,
+                "missed": self.missed,
+                "pass": self.passed,
+                "fail": self.failed,
+                "false_trigger": self.false_trigger,
+                "bad_capture": self.bad_capture,
+                "restarts": self.restarts,
+            },
+            self.extra,
+        )
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any] | None) -> SessionCounts:
         d = d or {}
-        return cls(
-            *(
-                int(d.get(k) or 0)
-                for k in (
-                    "shots",
-                    "missed",
-                    "pass",
-                    "fail",
-                    "false_trigger",
-                    "bad_capture",
-                    "restarts",
-                )
-            )
-        )
+        return cls(*(int(d.get(k) or 0) for k in cls._KNOWN), extra=_unknown(d, cls._KNOWN))
 
 
 @dataclass(kw_only=True, slots=True)
@@ -747,10 +788,11 @@ class SessionInfo:
         settings = self.camera_settings.get(c)
         if dev is None and settings is None:
             return None
-        out = dev.to_json() if dev else CameraDevice(None, None, None).to_json()
+        dev = dev or CameraDevice(None, None, None)
+        out: Json = {"name": dev.name, "path": dev.path, "serial": dev.serial}
         if settings is not None:
             out["settings"] = settings
-        return out
+        return _with_extra(out, dev.extra)
 
     def to_json(self) -> Json:
         return _with_extra(
@@ -788,7 +830,10 @@ class SessionInfo:
             computer=str(d.get("computer") or ""),
             app=AppInfo.from_json(d.get("app")),
             controller=_opt_dict(d.get("controller")),
-            cameras={c: CameraDevice.from_json(cams.get(c)) for c in names.CAMERAS},
+            cameras={
+                c: CameraDevice.from_json(cams.get(c), also_known=("settings",))
+                for c in names.CAMERAS
+            },
             camera_settings={
                 c: _opt_dict((cams.get(c) or {}).get("settings")) for c in names.CAMERAS
             },
