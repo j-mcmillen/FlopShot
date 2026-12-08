@@ -299,12 +299,42 @@ def test_an_arm_that_can_still_be_on_after_the_session_end_is_kept() -> None:
     end_with(proxy, factory, armed)
     assert proxy.arm_state is None
     assert proxy.maybe_armed_until_s == 5120.0
-    # The first ArmState of the next session replaces it.
+    # Review arm-recheck finding 1: the next session starts with "stop" (design 9.1). Its
+    # ArmStates before the confirmation of the controller ("stopped", unconfirmed, also with
+    # armed False) keep the time; a confirmed state replaces it.
     proxy.start_session(SessionParams("t2"))
     proxy.wait_worker(5.0)
     proxy.drain()
     assert proxy.maybe_armed_until_s == 5120.0
+    unknown = out.ArmState(now, False, "start", "stopped", None, None, False, "", 300, True)
+    stop_sent = out.ArmState(now, False, "start", "stopped", None, None, True, "", 300, False)
+    fault = out.ArmState(now, False, "fault", "fault", None, None, False, "f", 300, True)
+    for state in (unknown, stop_sent, fault):
+        factory.app.emit(state)
+        proxy.drain()
+        assert proxy.maybe_armed_until_s == 5120.0, state
     factory.app.emit(out.ArmState(now, False, "idle"))
+    proxy.drain()
+    assert proxy.maybe_armed_until_s is None
+
+
+@pytest.mark.parametrize("state", ["idle", "armed", "bench", "fault"])
+def test_a_confirmed_arm_state_of_the_next_session_clears_the_time(state: str) -> None:
+    wall = [5000.0]
+    qapp()
+    factory = fake.FakeFactory()
+    proxy = AppProxy(factory, autostart_timer=False, wall_clock=lambda: wall[0])
+    proxy.start_session(SessionParams("t"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    now = factory.clock.value
+    end_with(proxy, factory, out.ArmState(now, True, "armed", "armed", now + 120 * 10**9))
+    proxy.start_session(SessionParams("t2"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    armed = state in ("armed", "bench")
+    arm = out.ArmState(now, armed, "x", state, None, None, False, "", 300, False)
+    factory.app.emit(arm)
     proxy.drain()
     assert proxy.maybe_armed_until_s is None
 

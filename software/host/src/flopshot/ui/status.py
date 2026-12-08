@@ -9,6 +9,10 @@ The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10
 - ``ArmState.armed`` True: "ARMED", "STOP SENT - STILL ARMED" (state "stopped"), "FAULT -
   STOP NOT CONFIRMED" (state "fault") or "MAYBE ARMED until hh:mm:ss (not confirmed)"
   (``ArmState.unconfirmed``).
+- ``ArmState.armed`` False and ``unconfirmed`` True: a new session before the controller
+  confirmed the ``stop`` of the session start (design 9.1). "MAYBE ARMED until hh:mm:ss
+  (stop not confirmed)" while the arm of the last session can still be on, else "MAYBE
+  ARMED (stop not confirmed)". The arm state is not known.
 - No session: "Arm state not known (no session)". If the last session ended while its last
   ``ArmState`` said armed, "MAYBE ARMED until hh:mm:ss (stop not confirmed)" until 2 s
   after the end of that arm time.
@@ -103,6 +107,11 @@ MAYBE_DETAIL = (
     "The controller did not confirm the arm state. The strobe can be armed until this time. "
     "Keep away from the emitters. Push Stop (Esc) to send stop again."
 )
+START_DETAIL = (
+    "The app sends 'stop' at the start of each session: a crashed app or an earlier session "
+    "can leave the strobe armed. The controller did not confirm the stop yet. Keep away from "
+    "the emitters."
+)
 AFTER_SESSION_DETAIL = (
     "The session ended while the strobe was armed, and the controller did not confirm a stop. "
     "The firmware disarms the strobe at the end of the arm time. Keep away from the emitters "
@@ -125,8 +134,9 @@ def arm_view(
     wall clock now (default ``time.time()``), for the times of day.
     """
     wall = time.time() if wall_now_s is None else wall_now_s
+    last_on = maybe_armed_until_s is not None and wall < maybe_armed_until_s + ARM_END_GRACE_S
     if arm is None:
-        if maybe_armed_until_s is not None and wall < maybe_armed_until_s + ARM_END_GRACE_S:
+        if last_on and maybe_armed_until_s is not None:
             until = clock_text(maybe_armed_until_s)
             text = f"MAYBE ARMED until {until} (stop not confirmed)"
             return ArmView(text, style.ARMED, AFTER_SESSION_DETAIL)
@@ -146,15 +156,28 @@ def arm_view(
         details.append(LINK_LOST_DETAIL)
     detail = "\n".join(details)
     if state == "fault":
-        if armed:
+        if armed or is_unconfirmed(arm):
             return ArmView(f"FAULT - STOP NOT CONFIRMED{lost}", style.FAIL, detail)
         return ArmView("FAULT - NOT ARMED", style.FAIL, detail)
     if state == "stopped" and armed:
         return ArmView(f"STOP SENT - STILL ARMED {left}{lost}", style.ARMED, detail)
+    if state == "stopped" and not armed and is_unconfirmed(arm):
+        # The session start: the arm state is not known until the controller confirms the
+        # stop. The arm of the last session can still be on.
+        detail = "\n".join([*details, START_DETAIL])
+        if last_on and maybe_armed_until_s is not None:
+            until = clock_text(maybe_armed_until_s)
+            return ArmView(
+                f"MAYBE ARMED until {until} (stop not confirmed){lost}", style.ARMED, detail
+            )
+        return ArmView(f"MAYBE ARMED (stop not confirmed){lost}", style.ARMED, detail)
     if is_unconfirmed(arm):
         until = ""
-        if arm.arm_end_ns is not None:
-            until = f" until {clock_text(wall + (arm.arm_end_ns - now_ns) / 1e9)}"
+        end_s = None if arm.arm_end_ns is None else wall + (arm.arm_end_ns - now_ns) / 1e9
+        if last_on and maybe_armed_until_s is not None:
+            end_s = maybe_armed_until_s if end_s is None else max(end_s, maybe_armed_until_s)
+        if end_s is not None:
+            until = f" until {clock_text(end_s)}"
         detail = "\n".join([*details, MAYBE_DETAIL])
         return ArmView(f"MAYBE ARMED{until} (not confirmed){lost}", style.ARMED, detail)
     if state in ("armed", "bench") or armed:
@@ -292,9 +315,12 @@ class StatusRow(QFrame):
             self.cameras[status.camera] = status
         self.refresh()
 
-    def set_arm(self, arm: Any) -> None:
+    def set_arm(self, arm: Any, maybe_armed_until_s: float | None = None) -> None:
+        """The arm state of the session. ``maybe_armed_until_s``: the arm of the last session
+        that can still be on (``AppProxy.maybe_armed_until_s``), until the controller confirms
+        the stop of the session start."""
         self.arm = arm
-        self.maybe_armed_until_s = None
+        self.maybe_armed_until_s = maybe_armed_until_s
         self.refresh()
 
     def set_disk(self, status: Any) -> None:

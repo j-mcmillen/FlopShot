@@ -543,7 +543,7 @@ class MainWindow(QMainWindow):
             self.messages.add(level, f"camera {status.camera.upper()}", status.text)
 
     def on_arm_state(self, arm: Any) -> None:
-        self.status_row.set_arm(arm)
+        self.status_row.set_arm(arm, self.proxy.maybe_armed_until_s)
         self.session_row.set_arm(arm)
         self.tick()
 

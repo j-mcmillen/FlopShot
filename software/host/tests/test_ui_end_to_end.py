@@ -461,3 +461,22 @@ def test_close_the_window_while_armed_with_the_real_core(e2e: EndToEnd) -> None:
     e2e.wait(lambda: e2e.proxy.state == "none", 60.0, "session end")
     e2e.wait(lambda: not e2e.window.isVisible(), 5.0, "window closed")
     assert e2e.sent()[-1] == "stop" and not e2e.ctl.armed
+
+
+# ---------------------------------------------------------------- the session start (arm-recheck)
+
+
+def test_a_new_session_stops_an_arm_that_a_crashed_app_left(e2e: EndToEnd) -> None:
+    """Review arm-recheck finding 1: a crashed app (or an earlier session) can leave the
+    strobe armed. The session sends stop first, and the window never shows "NOT ARMED" while
+    the simulator is armed."""
+    e2e.ctl.test_ready(300)  # armed before the session: no app sent this arm
+    assert e2e.ctl.armed
+    seen: list[tuple[str, bool]] = []
+    e2e.proxy.events.arm_state.connect(lambda arm: seen.append((e2e.arm_text(), e2e.ctl.armed)))
+    e2e.start_from_the_dialog()  # waits until the state is "idle" and the app can arm
+    assert not e2e.ctl.armed
+    assert e2e.arm_lines() == [] and "stop" in e2e.sent()
+    assert e2e.arm_text() == "NOT ARMED"
+    assert seen and seen[0][0].startswith("MAYBE ARMED")
+    assert not [text for text, armed in seen if armed and text.startswith("NOT ARMED")], seen

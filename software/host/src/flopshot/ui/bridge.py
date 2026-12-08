@@ -212,7 +212,10 @@ class AppProxy(QObject):
     def maybe_armed_until_s(self) -> float | None:
         """Wall clock time (``time.time()``) until which the strobe can still be armed after
         the end of the last session: the last ``ArmState`` of that session said armed and no
-        confirmation of the stop came. None when there is no such arm."""
+        confirmation of the stop came. None when there is no such arm. It stays in the next
+        session until the controller confirms the arm state there (the ``stop`` of the session
+        start): an ``ArmState`` with a state other than "stopped" that is not
+        ``unconfirmed``. The time can be in the past: compare it with ``wall_clock()``."""
         return self._maybe_armed_until_s
 
     def wall_clock(self) -> float:
@@ -354,7 +357,8 @@ class AppProxy(QObject):
             self._forget_session()
         elif type(item).__name__ == "ArmState":
             self._arm_state = item
-            self._maybe_armed_until_s = None  # the new session knows the arm state
+            if _arm_state_known(item):
+                self._maybe_armed_until_s = None  # the controller confirmed the arm state
         elif type(item).__name__ == "CameraStatus":
             camera = getattr(item, "camera", None)
             if isinstance(camera, str):
@@ -384,6 +388,16 @@ class AppProxy(QObject):
             getattr(self.events, name).emit(item)
         except Exception:  # a slot error must not stop the drain
             log.exception("UI slot error for %s", type(item).__name__)
+
+
+def _arm_state_known(arm: Any) -> bool:
+    """True for an ``ArmState`` that the controller confirmed.
+
+    A new session starts with ``stop`` (design 9.1): until the controller confirms it, the
+    state is "stopped" and ``unconfirmed`` is True. The arm of the last session can still be
+    on then, so ``maybe_armed_until_s`` stays until a confirmed state or the end of its time.
+    """
+    return getattr(arm, "state", "") != "stopped" and not getattr(arm, "unconfirmed", False)
 
 
 def _maybe_armed(arm: Any) -> bool:

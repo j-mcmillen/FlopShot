@@ -180,6 +180,9 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
                 window.status_row.link_status is not None and window.status_row.link_status.ready
             ),
         )
+        # The stop of the session start is confirmed (design 9.1): it cannot disarm the
+        # simulator after test_ready().
+        _wait(proxy, lambda: proxy.arm_state is not None and proxy.arm_state.state == "idle")
         sim_setup.server.controller.test_ready()  # simulator only: no arm command
         proxy.command(cmd.ManualTrigger())
         _wait(proxy, lambda: window.shown_number is not None, 15.0)
