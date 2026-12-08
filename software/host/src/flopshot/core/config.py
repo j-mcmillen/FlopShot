@@ -18,7 +18,13 @@ from flopshot.cameras.interface import CameraMode
 TRIGGER_WINDOW_MS: tuple[float, float] = (-20.0, 1000.0)
 #: Stream mode: the frame that contains the flashes arrives after the trigger, so the window
 #: starts at the trigger. First value: milestone 5 and the camera probe tune it.
+#: The core takes stream frames from the ring of the camera service when the shot record
+#: arrives (the ring keeps them 4 s, or 2.18 s for 1 MB frames at 120 fps).
 STREAM_WINDOW_MS: tuple[float, float] = (0.0, 1000.0)
+# Each window also ends at the earliest time of the next shot: the trigger of the shot plus
+# ``radar_post_ms`` plus ``lockout_ms`` (shot.settings). The controller cannot trigger again
+# before that time, so a frame before it belongs to this shot (shots.window_cap_us).
+
 #: Wait for a missing frame, after the ``shot_end`` record (design section 7, step 4).
 FRAME_WAIT_S = 2.0
 #: A frame reaches the core queue a short time after its camera time. A window is closed
@@ -51,12 +57,6 @@ CLOCK_STALE_S = 60.0
 TICK_S = 0.05
 #: Minimum time between two dump progress events.
 DUMP_PROGRESS_S = 0.25
-#: Frames that the core keeps for the matching. Stream mode: the ring of the camera service
-#: keeps 2.5 s (cameras/ring.py). Trigger mode: the ring reports each frame that nobody took
-#: after 5 s (FrameExpired); the core forgets a frame a little later in all cases.
-STREAM_FRAME_KEEP_S = 2.5
-TRIGGER_FRAME_KEEP_S = 6.0
-
 #: At the session end, after ``stop``: the time to take the records that the controller still
 #: sends (a shot that the stop ended sends its records at once).
 END_GRACE_S = 0.4
@@ -80,8 +80,6 @@ class CoreConfig:
     clock_stale_s: float = CLOCK_STALE_S
     tick_s: float = TICK_S
     dump_progress_s: float = DUMP_PROGRESS_S
-    stream_frame_keep_s: float = STREAM_FRAME_KEEP_S
-    trigger_frame_keep_s: float = TRIGGER_FRAME_KEEP_S
     mic_distance_m: float = MIC_DISTANCE_M
     default_radar_pre_ms: int = DEFAULT_RADAR_PRE_MS
     end_grace_s: float = END_GRACE_S

@@ -65,9 +65,11 @@ def test_reports_undo_apply_and_note_on_the_last_record(tmp_path: Any) -> None:
     rig.written()
     assert labels_on_disk(rig, 2).bad_capture is True
     assert labels_on_disk(rig, 1).bad_capture is False  # the last record only
+    rig.clock.advance(0.001)  # a new key press: undo sees one change at a time
     rig.core.handle(cmd.ToggleReport("bad_capture"))  # a toggle
     rig.written()
     assert labels_on_disk(rig, 2).bad_capture is False
+    rig.clock.advance(0.001)
     rig.core.handle(cmd.UndoLabel())  # sets the old value again
     rig.written()
     assert labels_on_disk(rig, 2).bad_capture is True
@@ -178,6 +180,7 @@ def test_controller_events_state_fault_and_disconnect(tmp_path: Any) -> None:
 
 def test_camera_events_and_session_cameras(tmp_path: Any) -> None:
     rig = Rig(tmp_path)
+    rig.frames.modes["a"] = "stream"  # the service of camera A is in stream mode
     detail = {
         "mode": "stream",
         "settings": {"mode": "stream", "exposure": -7.0},

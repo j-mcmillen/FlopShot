@@ -1,20 +1,22 @@
 """Shot assembly in the core thread (design sections 7 and 7.2).
 
-``ShotAssembly`` keeps the open shots, closes them (``shot_end``, the 3 s time limits, a
-restart, the session end), matches the frames and gives the finished records to the core.
-It uses the core through the small ``Host`` protocol, so the tests can drive it alone.
+``ShotAssembly`` keeps the open shots, takes their frames from the camera rings from the
+first line of each shot, closes them (``shot_end``, the 3 s time limits, a restart, the
+session end) and gives the finished records to the core. It uses the core through the small
+``Host`` protocol, so the tests can drive it alone.
 """
 
 from __future__ import annotations
 
+import logging
 from collections import deque
-from collections.abc import Callable
-from typing import Protocol
+from collections.abc import Mapping
+from typing import Any, Protocol
 
-from flopshot.cameras.interface import CameraId, CameraMode, Frame
+from flopshot.cameras.interface import CameraId, CameraMode
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
-from flopshot.core.frames import FrameSource, FrameStore
+from flopshot.core.frames import FrameSource
 from flopshot.core.radar import DetChunk
 from flopshot.core.shots import (
     CLOSED_END,
@@ -27,13 +29,15 @@ from flopshot.core.shots import (
     ShotContext,
     ShotKey,
     build_shot_record,
-    camera_triggers,
     fill_slots,
     make_slots,
+    window_cap_us,
 )
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Radar, Shot, ShotDet, ShotEnd
 from flopshot.storage.model import AppInfo, ShotRecord
+
+log = logging.getLogger(__name__)
 
 DONE_MEMORY = 256  # finished shot keys that the assembly remembers (late lines)
 
@@ -49,7 +53,6 @@ class Host(Protocol):
     """What the assembly needs from the core."""
 
     config: CoreConfig
-    store: FrameStore
     frames: FrameSource
     session_id: str
     app: AppInfo
@@ -65,6 +68,8 @@ class Host(Protocol):
     def new_context(self, kind: str) -> ShotContext | None: ...
 
     def radar_pre_ms(self) -> int: ...
+
+    def known_settings(self) -> Mapping[str, Any] | None: ...
 
     def shot_started(self, number: int, shot_id: int | None) -> None: ...
 
@@ -115,6 +120,10 @@ class ShotAssembly:
             if open_shot.shot is not None:
                 open_shot.errors.append("a second shot record with the same number")
             else:
+                if open_shot.slots:  # the slots use the estimated trigger time
+                    open_shot.errors.append(
+                        "the shot record arrived after other records of the shot"
+                    )
                 open_shot.shot = item
         elif isinstance(item, Radar):
             if item.seq is None:
@@ -132,6 +141,9 @@ class ShotAssembly:
             # Design 7.2: with no shot record, the core waits the full time (on_tick).
             if open_shot.shot is not None:
                 self.close(open_shot, CLOSED_END, t_ns)
+        # The frames are taken from the first line on: a stream-mode frame stays in the
+        # ring of the camera service for a short time only.
+        make_slots(open_shot, self.host.radar_pre_ms())
         self.try_complete()
 
     # ------------------------------------------------------------------ closing
@@ -173,43 +185,45 @@ class ShotAssembly:
     # ------------------------------------------------------------------ matching
 
     def _first_trigger_ns(self, open_shot: OpenShot) -> int | None:
-        if open_shot.shot is None:
-            return None
         relation = self.host.relation(open_shot.key[0])
-        triggers, _ = camera_triggers(open_shot.shot)
-        if relation is None or not triggers:
+        first = open_shot.first_trigger_us()
+        if relation is None or first is None:
             return None
-        return relation.to_app_ns(min(triggers))
+        return relation.to_app_ns(first)
+
+    def _cap_ns(self, open_shot: OpenShot) -> int | None:
+        relation = self.host.relation(open_shot.key[0])
+        cap = window_cap_us(open_shot, self.host.known_settings())
+        if relation is None or cap is None:
+            return None
+        return relation.to_app_ns(cap)
 
     def try_complete(self, now_ns: int | None = None) -> None:
-        """Match frames to the closed shots, oldest first; finish the complete ones."""
-        if not any(s.closed for s in self.shots.values()):
+        """Take frames for the open shots, oldest first; finish the closed, complete ones."""
+        if not self.shots:
             return
         now = self.host.now_ns() if now_ns is None else now_ns
         cfg = self.host.config
         ordered = sorted(self.shots.values(), key=lambda s: s.ctx.number)
         starts = [(s.ctx.number, self._first_trigger_ns(s)) for s in ordered]
-        take: Callable[[Frame], None] = self._take
+        margin = round(cfg.frame_delivery_margin_s * 1e9)
         for open_shot in ordered:
-            if not open_shot.closed:
-                continue
-            later = [t for n, t in starts if n > open_shot.ctx.number and t is not None]
+            limits = [t for n, t in starts if n > open_shot.ctx.number and t is not None]
+            cap = self._cap_ns(open_shot)
+            if cap is not None:
+                limits.append(cap)
             done = fill_slots(
                 open_shot,
-                self.host.store,
+                self.host.frames,
                 self.host.relation(open_shot.key[0]),
                 now,
-                lambda camera: cfg.window_ms(self.host.camera_mode(camera)),
-                min(later) if later else None,
-                round(cfg.frame_delivery_margin_s * 1e9),
-                take,
+                self.host.camera_mode,
+                cfg.window_ms,
+                limits,
+                margin,
             )
             if done:
                 self._finish(open_shot)
-
-    def _take(self, frame: Frame) -> None:
-        self.host.store.use(frame)
-        self.host.frames.take(frame.camera, frame.sequence)
 
     def _finish(self, open_shot: OpenShot) -> None:
         host = self.host

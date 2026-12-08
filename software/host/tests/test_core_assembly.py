@@ -82,7 +82,8 @@ def test_missing_frame_waits_2_s_after_shot_end(tmp_path: Any) -> None:
     rig = Rig(tmp_path, CoreConfig(trigger_window_ms=(-20.0, 10_000.0)))
     rig.ready()
     rig.frame("a", cam_s(5.0) + 0.03)
-    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    # A long lockout: the earliest time of the next shot does not end the window first.
+    rig.feed(rig.lines(1, 5.0, settings={"lockout_ms": 5000}), at_s=5.2)
     rig.at(7.19)
     assert not records(rig)
     rig.at(7.2)
@@ -99,11 +100,46 @@ def test_missing_frame_ends_when_the_window_has_passed(tmp_path: Any) -> None:
     rig = Rig(tmp_path)
     rig.ready()
     rig.frame("a", cam_s(5.0) + 0.03)
-    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    rig.feed(rig.lines(1, 5.0, settings={"lockout_ms": 5000}), at_s=5.2)
     rig.at(cam_s(5.0) + 1.0 + 0.049)
     assert not records(rig)
     rig.at(cam_s(5.0) + 1.0 + 0.051)
     assert records(rig)[0].cameras["b"].status == "missing"
+
+
+def test_window_ends_at_the_earliest_time_of_the_next_shot(tmp_path: Any) -> None:
+    """Review L3: the window ends at trigger + radar_post_ms + lockout_ms (100 + 500 ms)."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    rig.frame("a", cam_s(5.0) + 0.03)
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    rig.at(5.6 + 0.049)
+    assert not records(rig)
+    late = rig.frame("b", 5.6 + 0.001)  # after the cap: a frame of the next shot
+    rig.at(5.6 + 0.051)
+    (rec,) = records(rig)
+    assert rec.cameras["b"].status == "missing"
+    assert late.sequence not in [seq for cam, seq in rig.frames.taken if cam == "b"]
+
+
+def test_missing_frame_does_not_take_the_frame_of_the_next_shot(tmp_path: Any) -> None:
+    """Review L3 (reviewer test test_missing_frame_takes_next_shot_frame): shot 1 has no
+    frame of camera B; shot 2 triggers 0.7 s later and its frames arrive before its shot
+    line. Shot 2 keeps its own frame."""
+    rig = Rig(tmp_path)
+    rig.ready()
+    t1, t2 = 5.0, 5.7
+    rig.frame("a", cam_s(t1) + 0.03)
+    rig.feed(rig.lines(1, t1), at_s=5.2)
+    rig.at(5.6)
+    a2 = rig.frame("a", cam_s(t2) + 0.03)
+    b2 = rig.frame("b", cam_s(t2) + 0.03)
+    rig.feed(rig.lines(2, t2), at_s=5.9)
+    rig.at(8.0)
+    r1, r2 = records(rig)
+    assert r1.cameras["b"].status == "missing"
+    assert r2.cameras["b"].frames[0].image is b2.payload
+    assert r2.cameras["a"].frames[0].image is a2.payload
 
 
 def test_frame_that_arrives_while_the_core_waits_is_used(tmp_path: Any) -> None:
@@ -135,10 +171,13 @@ def test_used_frame_never_becomes_an_orphan(tmp_path: Any) -> None:
     rig = Rig(tmp_path)
     rig.ready()
     fa = rig.frame("a", cam_s(5.0) + 0.03)
-    rig.frame("b", cam_s(5.0) + 0.03)
+    fb = rig.frame("b", cam_s(5.0) + 0.03)
     rig.feed(rig.lines(1, 5.0), at_s=5.2)
     assert records(rig)
-    rig.core.handle(FrameExpired(fa))  # a late report of the service: ignored
+    # The core took the frames from the rings: they cannot expire.
+    assert ("a", fa.sequence) in rig.frames.taken and ("b", fb.sequence) in rig.frames.taken
+    assert len(rig.frames.rings["a"]) == 0 and len(rig.frames.rings["b"]) == 0
+    rig.at(12.0)
     assert not rig.writer.orphans
 
 
@@ -148,11 +187,13 @@ def test_frame_with_no_shot_trigger_mode_orphan_stream_mode_dropped(tmp_path: An
     fa = rig.frame("a", 3.0)
     for k in range(5):
         rig.frame("b", 3.0 + k * 0.1)
-    rig.at(3.5)
-    rig.core.handle(FrameExpired(fa))  # the service sends this for trigger-mode frames only
+    rig.at(7.9)
+    assert not rig.writer.orphans
+    rig.at(8.1)  # 5 s: the ring reports the trigger-mode frame (FrameExpired)
     assert [o.camera for o in rig.writer.orphans] == ["a"]
-    rig.at(9.0)  # stream frames leave the store without a report
-    assert rig.core.store.frames("b") == []
+    assert rig.writer.orphans[0].frame_utc == rig.clock.utc_text(fa.t_ns)
+    rig.at(9.0)  # stream frames leave the ring without a report
+    assert len(rig.frames.rings["b"]) == 0
     assert [o.camera for o in rig.writer.orphans] == ["a"]
 
 

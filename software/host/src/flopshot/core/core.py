@@ -37,7 +37,7 @@ from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.dumping import DumpManager
-from flopshot.core.frames import FrameSource, FrameStore, keep_times_ns
+from flopshot.core.frames import FrameSource
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import Change, LabelBook
 from flopshot.core.missed import OpenDump
@@ -144,7 +144,6 @@ class Core:
         self.clock = clock
         self.config = config or CoreConfig()
         self.frames = frames
-        self.store = FrameStore()
         self.session_id = session.session_id
         self.app = app or session.info.app
         self.inbox: queue.Queue[object] = queue.Queue()
@@ -157,9 +156,6 @@ class Core:
         self._disk_jobs: Jobs = disk_jobs or JobRunner(self.put, "core-disk-jobs")
         self._disk_usage = disk_usage
         self._data_root = Path(data_root) if data_root is not None else session.folder
-        self._keep_ns = keep_times_ns(
-            self.config.stream_frame_keep_s, self.config.trigger_frame_keep_s
-        )
 
         self.camera_modes: dict[CameraId, CameraMode] = dict(
             camera_modes or {"a": "trigger", "b": "trigger"}
@@ -241,7 +237,8 @@ class Core:
         if isinstance(item, LineReceived):
             self._on_line(item)
         elif isinstance(item, Frame):
-            self.store.add(item, self.camera_modes[item.camera])
+            # Only a wake-up: the frame stays in the ring of the camera service, and the
+            # matching takes it from there (frames.py).
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -274,14 +271,14 @@ class Core:
             log.warning("core: unknown input %r", type(item).__name__)
 
     def tick(self) -> None:
-        """The timer: the time limits of design 7 and 7.2, the frame store, the clock age."""
+        """The timer: the frame matching (stream mode), the time limits of design 7 and 7.2,
+        the clock age."""
         if self.ended:
             return
         try:
             now = self.clock.now_ns()
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
-            self.store.prune(now, self._keep_ns)
             self._check_stale(now)
         except Exception as exc:
             log.exception("core: error in the timer tick")
@@ -346,7 +343,19 @@ class Core:
         return self._relations.get(boot_id)
 
     def camera_mode(self, camera: CameraId) -> CameraMode:
+        """The mode that the camera service files its frames with now (design 7, step 4).
+
+        Not the mode of a camera event: a failed mode change keeps the old mode.
+        """
+        mode = self.frames.mode(camera)
+        if mode in ("stream", "trigger"):
+            self.camera_modes[camera] = mode
+            return mode
         return self.camera_modes[camera]
+
+    def known_settings(self) -> dict[str, Any] | None:
+        """The controller settings that the core read with ``get`` (or the session values)."""
+        return self.controller_settings or self.session_settings
 
     def radar_pre_ms(self) -> int:
         for settings in (self.controller_settings, self.session_settings):
@@ -616,9 +625,11 @@ class Core:
     # ================================================================== cameras and frames
 
     def _on_expired(self, frame: Frame) -> None:
-        """A trigger-mode frame that nobody took: an orphan frame (design 7, format 6.4)."""
-        if self.store.expired(frame):
-            self._submit_orphan(frame)
+        """A trigger-mode frame that nobody took: an orphan frame (design 7, format 6.4).
+
+        The core takes each frame that it uses from the ring, so such a frame never expires.
+        """
+        self._submit_orphan(frame)
 
     def _submit_orphan(self, frame: Frame) -> None:
         from flopshot.storage.model import OrphanFrame
@@ -634,7 +645,13 @@ class Core:
 
     def _on_camera_event(self, ev: CameraEvent) -> None:
         camera = ev.camera
-        mode = ev.detail.get("mode")
+        # The mode of the service, not the requested mode (a "mode" or "error" event has the
+        # requested mode in detail["mode"]).
+        mode = self.frames.mode(camera)
+        if mode is None:
+            mode = ev.detail.get("service_mode")
+            if mode is None and ev.kind == "connected":
+                mode = ev.detail.get("mode")
         if mode in ("stream", "trigger"):
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
@@ -832,10 +849,8 @@ class Core:
         for item in self._drain():
             if isinstance(item, FrameExpired):
                 self._on_expired(item.frame)
-        for frame in leftovers:
-            if not self.store.was_used(frame):
-                self._submit_orphan(frame)
-        self.store.clear()
+        for frame in leftovers:  # the frames that the core took are not in the rings
+            self._submit_orphan(frame)
         self._disk_jobs.close(5.0)
         self._link_jobs.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core

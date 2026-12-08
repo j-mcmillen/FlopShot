@@ -1,33 +1,45 @@
-"""The frames that the core can still match to a shot (design section 7, step 4).
+"""The frames as the core sees them: the rings of the camera services (design section 7).
 
-Each camera service gives each frame to the core queue and keeps it in its ring. The core
-keeps its own short list of the frames (in the core thread, no lock): it selects frames
-from this list and then ``take``s them from the ring of the service, so the ring does not
-report them as orphan frames later.
+The core keeps no frames of its own. Each camera service keeps its recent frames in a ring
+(cameras/ring.py): trigger-mode frames for 5 s, stream-mode frames for 4 s (the memory
+limit can make this shorter: 2.18 s for 1 MB frames at 120 fps). The core finds the frame
+of a camera trigger in the ring and takes it in one step (``take_first_between``), in both
+modes. A ``Frame`` that a service gives to the core queue (trigger mode) only tells the core
+to try the matching again; stream-mode frames stay in the ring and the timer tick of the core
+drives their matching.
 
 Rules:
-- Each frame is used for one shot only.
-- A trigger-mode frame that the core does not use becomes an orphan frame when the service
-  reports it (``FrameExpired``).
-- A stream-mode frame that the core does not use is dropped. It never becomes an orphan.
+- Each frame is used for one shot only: ``take_first_between`` removes it from the ring.
+- A trigger-mode frame that the core does not take leaves the ring as ``FrameExpired``: an
+  orphan frame. A frame that the core took never expires.
+- A stream-mode frame that the core does not take is dropped. It never becomes an orphan.
 """
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Protocol
 
 from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
 
-USED_MEMORY = 512  # sequence numbers of used frames that the store remembers, per camera
+#: The start of "all time" for a ring query: older than any frame.
+EARLIEST_NS = -(2**62)
 
 
 class FrameSource(Protocol):
     """The camera services as the core sees them (thread-safe calls)."""
 
-    def take(self, camera: CameraId, sequence: int) -> Frame | None: ...
+    def take_first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        """Take the first frame with ``start_ns <= t_ns <= end_ns`` (bounds inclusive)."""
+        ...
+
+    def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        """The first frame with ``start_ns <= t_ns <= end_ns``; it stays in the ring."""
+        ...
+
+    def mode(self, camera: CameraId) -> CameraMode | None:
+        """The mode that the camera service files its frames with (None: no service)."""
+        ...
 
     def settings(self, camera: CameraId) -> dict[str, Any] | None: ...
 
@@ -40,81 +52,14 @@ class FrameSource(Protocol):
         ...
 
 
-@dataclass(slots=True)
-class _Held:
-    frame: Frame
-    mode: CameraMode  # the camera mode when the frame arrived
+def holds_older_frame(frames: FrameSource, camera: CameraId, start_ns: int) -> bool:
+    """True if the ring still holds a frame older than ``start_ns``.
 
-
-class FrameStore:
-    """The recent frames of camera A and camera B, oldest first."""
-
-    def __init__(self) -> None:
-        self._held: dict[CameraId, deque[_Held]] = {"a": deque(), "b": deque()}
-        self._used: dict[CameraId, deque[int]] = {"a": deque(), "b": deque()}
-        self._used_set: dict[CameraId, set[int]] = {"a": set(), "b": set()}
-
-    def add(self, frame: Frame, mode: CameraMode) -> None:
-        self._held[frame.camera].append(_Held(frame, mode))
-
-    def frames(self, camera: CameraId) -> list[Frame]:
-        return [h.frame for h in self._held[camera]]
-
-    def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
-        """The first frame with ``start_ns <= t_ns < end_ns`` that is not used."""
-        for held in self._held[camera]:
-            t = held.frame.t_ns
-            if t >= end_ns:
-                return None
-            if t >= start_ns:
-                return held.frame
-        return None
-
-    def use(self, frame: Frame) -> None:
-        """Mark the frame as used and forget it."""
-        camera = frame.camera
-        held = self._held[camera]
-        for i, h in enumerate(held):
-            if h.frame is frame or h.frame.sequence == frame.sequence:
-                del held[i]
-                break
-        self._remember_used(camera, frame.sequence)
-
-    def was_used(self, frame: Frame) -> bool:
-        return frame.sequence in self._used_set[frame.camera]
-
-    def expired(self, frame: Frame) -> bool:
-        """The service reports a trigger-mode frame that left its ring without a take.
-
-        Forgets the frame. True if it is an orphan frame (the core did not use it).
-        """
-        held = self._held[frame.camera]
-        for i, h in enumerate(held):
-            if h.frame.sequence == frame.sequence:
-                del held[i]
-                break
-        return not self.was_used(frame)
-
-    def prune(self, now_ns: int, keep_ns: Mapping[CameraMode, int]) -> list[Frame]:
-        """Forget the frames older than the keep time of their mode. Returns them."""
-        out: list[Frame] = []
-        for held in self._held.values():
-            while held and now_ns - held[0].frame.t_ns > keep_ns[held[0].mode]:
-                out.append(held.popleft().frame)
-        return out
-
-    def clear(self) -> list[Frame]:
-        out = [h.frame for held in self._held.values() for h in held]
-        for held in self._held.values():
-            held.clear()
-        return out
-
-    def _remember_used(self, camera: CameraId, sequence: int) -> None:
-        used, used_set = self._used[camera], self._used_set[camera]
-        used.append(sequence)
-        used_set.add(sequence)
-        while len(used) > USED_MEMORY:
-            used_set.discard(used.popleft())
+    The coverage guard of the stream mode: the ring drops its oldest frames first. If it
+    still holds a frame from before the window, it holds all frames of the window, and the
+    first frame in the window is the true first frame.
+    """
+    return frames.first_between(camera, EARLIEST_NS, start_ns - 1) is not None
 
 
 class ServiceFrames:
@@ -123,9 +68,17 @@ class ServiceFrames:
     def __init__(self, services: Mapping[CameraId, Any]) -> None:
         self._services = dict(services)
 
-    def take(self, camera: CameraId, sequence: int) -> Frame | None:
+    def take_first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
         service = self._services.get(camera)
-        return None if service is None else service.take(sequence)
+        return None if service is None else service.take_first_between(start_ns, end_ns)
+
+    def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        service = self._services.get(camera)
+        return None if service is None else service.first_between(start_ns, end_ns)
+
+    def mode(self, camera: CameraId) -> CameraMode | None:
+        service = self._services.get(camera)
+        return None if service is None else service.mode
 
     def settings(self, camera: CameraId) -> dict[str, Any] | None:
         service = self._services.get(camera)
@@ -151,7 +104,13 @@ class ServiceFrames:
 class NoCameras:
     """``FrameSource`` without cameras (for tests of the link part only)."""
 
-    def take(self, camera: CameraId, sequence: int) -> Frame | None:
+    def take_first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        return None
+
+    def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        return None
+
+    def mode(self, camera: CameraId) -> CameraMode | None:
         return None
 
     def settings(self, camera: CameraId) -> dict[str, Any] | None:
@@ -165,11 +124,3 @@ class NoCameras:
 
     def stop(self) -> list[Frame]:
         return []
-
-
-def keep_times_ns(stream_s: float, trigger_s: float) -> dict[CameraMode, int]:
-    return {"stream": round(stream_s * 1e9), "trigger": round(trigger_s * 1e9)}
-
-
-def sequences(frames: Iterable[Frame]) -> list[tuple[str, int]]:
-    return [(f.camera, f.sequence) for f in frames]

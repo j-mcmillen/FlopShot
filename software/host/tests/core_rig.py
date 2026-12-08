@@ -1,5 +1,6 @@
-"""A test rig for the core without threads: a manual clock, fake link, fake cameras, a fake
-writer (with the real writer's ``write_now`` on request) and manual job runners."""
+"""A test rig for the core without threads: a manual clock, fake link, fake cameras (the real
+frame rings of the camera service), a fake writer (with the real writer's ``write_now`` on
+request) and manual job runners."""
 
 from __future__ import annotations
 
@@ -10,7 +11,9 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.cameras.interface import CameraId, DeviceIdentity, Frame
+from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Frame
+from flopshot.cameras.ring import FrameRing, RingLimits
+from flopshot.cameras.service import FrameExpired
 from flopshot.core import outputs as out
 from flopshot.core.clock import ManualClock
 from flopshot.core.config import CoreConfig
@@ -76,18 +79,49 @@ class FakeLink:
 
 
 class FakeFrames:
-    def __init__(self) -> None:
+    """The camera services as the core sees them: one real ``FrameRing`` for each camera.
+
+    ``modes``: the mode of each service (the mode that the frames are filed with).
+    """
+
+    def __init__(self, modes: dict[CameraId, CameraMode], limits: RingLimits | None = None):
+        self.modes = modes
+        self.rings: dict[CameraId, FrameRing] = {c: FrameRing(limits) for c in ("a", "b")}
         self.taken: list[tuple[str, int]] = []
-        self.leftovers: list[Frame] = []
         self.is_connected = {"a": True, "b": True}
         self.stopped = False
+        self.pixels: dict[CameraId, str | None] = {"a": "8-bit grey", "b": "8-bit grey"}
 
-    def take(self, camera: CameraId, sequence: int) -> Frame | None:
-        self.taken.append((camera, sequence))
-        return None
+    def push(self, frame: Frame) -> list[Frame]:
+        """The camera thread: a new frame. Returns the frames that the memory limit expired."""
+        return self.rings[frame.camera].push(frame, self.modes[frame.camera] == "trigger")
+
+    def expire(self, now_ns: int) -> list[Frame]:
+        return [f for ring in self.rings.values() for f in ring.expire(now_ns)]
+
+    def take_first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        frame = self.rings[camera].take_first_between(start_ns, end_ns)
+        if frame is not None:
+            self.taken.append((camera, frame.sequence))
+        return frame
+
+    def first_between(self, camera: CameraId, start_ns: int, end_ns: int) -> Frame | None:
+        return self.rings[camera].first_between(start_ns, end_ns)
+
+    def mode(self, camera: CameraId) -> CameraMode | None:
+        return self.modes.get(camera)
 
     def settings(self, camera: CameraId) -> dict[str, Any] | None:
-        return {"mode": "trigger", "width": 16, "height": 8, "exposure": -8.0, "gain": 0.0}
+        return {
+            "mode": self.modes.get(camera),
+            "width": 16,
+            "height": 8,
+            "exposure": -8.0,
+            "gain": 0.0,
+            "pixels": self.pixels[camera],
+            "format": "GREY",
+            "frame_note": None,
+        }
 
     def identity(self, camera: CameraId) -> DeviceIdentity | None:
         return DeviceIdentity(f"test camera {camera}", f"test://{camera}", None)
@@ -97,7 +131,7 @@ class FakeFrames:
 
     def stop(self) -> list[Frame]:
         self.stopped = True
-        return list(self.leftovers)
+        return [f for ring in self.rings.values() for f in ring.remove_all()]
 
 
 class FakeWriter:
@@ -158,6 +192,7 @@ class Rig:
     config: CoreConfig = field(default_factory=CoreConfig)
     modes: dict[CameraId, str] = field(default_factory=lambda: {"a": "trigger", "b": "trigger"})
     free_gb: float = 100.0
+    ring: RingLimits | None = None
 
     def __post_init__(self) -> None:
         self.clock = ManualClock(start_ns=S)
@@ -165,7 +200,7 @@ class Rig:
             self.tmp_path, "test", now=lambda: self.clock.utc_text(self.clock.now_ns())
         )
         self.link = FakeLink()
-        self.frames = FakeFrames()
+        self.frames = FakeFrames(dict(self.modes), self.ring)  # type: ignore[arg-type]
         self.writer = FakeWriter(self.session)
         self.link_jobs = ManualJobs()
         self.disk_jobs = ManualJobs()
@@ -195,8 +230,10 @@ class Rig:
     # ------------------------------------------------------------------ time and jobs
 
     def at(self, seconds: float) -> None:
-        """Set the app clock to ``seconds`` and run a tick."""
+        """Set the app clock to ``seconds``, expire the rings (as the services do), run a tick."""
         self.clock.set_ns(round(seconds * S))
+        for frame in self.frames.expire(self.clock.now_ns()):
+            self.core.handle(FrameExpired(frame))
         self.core.tick()
 
     def run_jobs(self) -> None:
@@ -251,10 +288,16 @@ class Rig:
             self.core.handle(LineReceived(self.clock.now_ns(), line, parse_line(line)))
 
     def frame(self, camera: CameraId, t_s: float, mark: int = 0) -> Frame:
+        """A frame of the camera service: into its ring. A trigger-mode frame also goes to the
+        core queue (a wake-up of the matching); a stream-mode frame stays in the ring only."""
         image = np.full((8, 16), 10 + mark, dtype=np.uint8)
         f = Frame(camera, self._seq[camera], round(t_s * S), image, "png-gray8", 16, 8)
         self._seq[camera] += 1
-        self.core.handle(f)
+        pushed_out = self.frames.push(f)
+        if self.frames.modes[camera] == "trigger":
+            self.core.handle(f)
+        for old in pushed_out:
+            self.core.handle(FrameExpired(old))
         return f
 
     # ------------------------------------------------------------------ outputs

@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from flopshot.core import outputs as out
-from flopshot.core.app import CaptureApp, SessionParams
+from flopshot.core.app import CameraSetup, CaptureApp, SessionParams
 from flopshot.core.config import CoreConfig
 from flopshot.link.transport import TcpTransport
 from flopshot.runner.simulate import SimSetup
@@ -50,7 +50,10 @@ class Events:
 
 
 def start_app(
-    tmp_path: Path, s: SimSetup, config: CoreConfig | None = None
+    tmp_path: Path,
+    s: SimSetup,
+    config: CoreConfig | None = None,
+    cameras: dict[str, CameraSetup] | None = None,
 ) -> tuple[CaptureApp, Events]:
     events = Events()
     app = CaptureApp(
@@ -58,7 +61,7 @@ def start_app(
             "integration", tmp_path, players=["Justin"], club="7i", ball="normal", player="Justin"
         ),
         TcpTransport("127.0.0.1", s.server.port),
-        s.cameras,
+        s.cameras if cameras is None else cameras,  # type: ignore[arg-type]
         config=config or CoreConfig(),
         listeners=[events],
         link_options={"reconnect_s": 0.2},
