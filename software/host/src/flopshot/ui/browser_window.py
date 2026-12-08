@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import logging
+import time
 from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -80,6 +81,14 @@ DEFAULT_SIZE = (1360, 840)
 #: Wait after a record or a label change of the running session before the index reads it
 #: again (several events in a row give one read; the writer completes the file first).
 REFRESH_DELAY_MS = 400
+#: The longest time from the first event to the read: a steady flow of events (a record each
+#: 300 ms) must not hold the read back for ever.
+REFRESH_MAX_WAIT_MS = 2000
+#: Wait after a label change of the running session before the table shows it: the core
+#: sends one ``LabelsChanged`` for each record of a bulk change, and the table is drawn once.
+PATCH_DELAY_MS = 50
+#: The history sources of a change of the user (undo can revert them).
+USER_SOURCES = ("key", "browser")
 NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
 IN_USE_HINT = "The session is in use by another FlopShot app. Close that app, then try again."
 
@@ -128,6 +137,67 @@ def default_report_path(data_root: Path, sessions: Sequence[Any], suffix: str) -
         name = f"{len(sessions)}-sessions"
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(name)) or "sessions"
     return Path(data_root) / "reports" / f"{date}_{safe}{suffix}"
+
+
+def labels_match(record: Any, labels: Any) -> bool:
+    """True if the summary shows these labels."""
+    return (
+        record.club == labels.club
+        and record.ball == labels.ball
+        and record.player == labels.player
+        and (record.note or "") == (labels.note or "")
+        and bool(record.false_trigger) == bool(labels.false_trigger)
+        and bool(record.bad_capture) == bool(labels.bad_capture)
+    )
+
+
+def with_labels(record: Any, labels: Any) -> Any:
+    """The summary with these labels (the record unchanged if it cannot take them)."""
+    values: dict[str, Any] = {
+        "club": labels.club,
+        "ball": labels.ball,
+        "player": labels.player,
+        "note": labels.note,
+        "false_trigger": bool(labels.false_trigger),
+        "bad_capture": bool(labels.bad_capture),
+    }
+    if hasattr(record, "can_undo"):
+        values["can_undo"] = any(h.source in USER_SOURCES for h in labels.history)
+    try:
+        return dataclasses.replace(record, **values)
+    except (TypeError, ValueError):
+        return record
+
+
+def overlay_labels(
+    records: list[Any], folder: Path | None, known: dict[int, Any]
+) -> tuple[list[Any], bool]:
+    """The records with the labels that the core announced (``LabelsChanged``) for the
+    records of the running session ``folder``. The storage writer writes labels.json after
+    the event, so the index can read the old labels for a short time. Returns (records,
+    changed); the same list if nothing changed."""
+    if folder is None or not known:
+        return records, False
+    out: list[Any] | None = None
+    for row, record in enumerate(records):
+        labels = known.get(record.number)
+        if labels is None or labels_match(record, labels) or record.session_folder != folder:
+            continue
+        if out is None:
+            out = list(records)
+        out[row] = with_labels(record, labels)
+    return (records, False) if out is None else (out, True)
+
+
+def row_ranges(rows: Iterable[int]) -> list[tuple[int, int]]:
+    """(first, last) of each run of consecutive rows (sorted)."""
+    ranges: list[tuple[int, int]] = []
+    for row in sorted(rows):
+        if ranges and ranges[-1][1] == row - 1:
+            ranges[-1] = (ranges[-1][0], row)
+        else:
+            ranges.append((row, row))
+    return ranges
 
 
 #: The cache key of the total in the statistics cache.
@@ -212,11 +282,20 @@ class BrowserWindow(QWidget):
         self._detail_key: RecordKey | None = None
         self._detail_state = ""
         self._sessions_loaded = False
+        # The labels that the core announced for records of the running session (number ->
+        # Labels): shown until labels.json on the disk has them.
+        self._live_labels: dict[int, Any] = {}
+        self._selection: list[Any] | None = None  # the selected records (cache)
         self._build()
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(REFRESH_DELAY_MS)
         self._refresh_timer.timeout.connect(self.refresh_running)
+        self._refresh_since = 0.0
+        self._patch_timer = QTimer(self)
+        self._patch_timer.setSingleShot(True)
+        self._patch_timer.setInterval(PATCH_DELAY_MS)
+        self._patch_timer.timeout.connect(self._show_live_labels)
         self._connections: list[tuple[Any, Callable[..., None]]] = []
         events = getattr(app_proxy, "events", None)
         for name, slot in (
@@ -345,6 +424,7 @@ class BrowserWindow(QWidget):
             self.table.setColumnWidth(column, width)
         selection = self.table.selectionModel()
         selection.selectionChanged.connect(self.on_table_selection)
+        self.model.layoutChanged.connect(self._forget_selection)
         selection.currentRowChanged.connect(lambda *_: self.load_detail())
         return self.table
 
@@ -522,6 +602,7 @@ class BrowserWindow(QWidget):
     def _set_records(self, generation: int, records: list[Any]) -> None:
         if generation != self._records_generation:
             return  # an older read: a newer one follows
+        records, _changed = overlay_labels(records, self.own_folder, self._live_labels)
         self.all_records = records
         self.filters.set_values(records)
         self._set_edit_lists()
@@ -545,6 +626,7 @@ class BrowserWindow(QWidget):
         self.filters.set_count(len(shown), len(self.all_records))
         self.export_button.setEnabled(bool(shown))
         self._select_keys(keys, current_key)
+        self._selection = None
         if not self.selected_sessions:
             self.detail.show_none("Select one or more sessions")
         self.on_table_selection()
@@ -553,8 +635,8 @@ class BrowserWindow(QWidget):
         selection_model = self.table.selectionModel()
         selection = QItemSelection()
         last = self.model.columnCount() - 1
-        for row in self.model.rows_of(keys):
-            selection.select(self.model.index(row, 0), self.model.index(row, last))
+        for first, end in row_ranges(self.model.rows_of(keys)):  # one range for each run
+            selection.select(self.model.index(first, 0), self.model.index(end, last))
         selection_model.blockSignals(True)
         flags = QItemSelectionModel.SelectionFlag
         selection_model.select(selection, flags.ClearAndSelect | flags.Rows)
@@ -567,15 +649,24 @@ class BrowserWindow(QWidget):
         self.table.viewport().update()
 
     def selected_records(self) -> list[Any]:
-        rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
-        return [r for r in (self.model.record_at(row) for row in rows) if r is not None]
+        """The selected records, in the order of the rows. Read from the selection model once
+        for each change of the selection or of the rows."""
+        if self._selection is None:
+            rows = sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+            self._selection = [
+                r for r in (self.model.record_at(row) for row in rows) if r is not None
+            ]
+        return list(self._selection)
+
+    def _forget_selection(self, *_args: Any) -> None:
+        self._selection = None
 
     def current_record(self) -> Any:
         index = self.table.selectionModel().currentIndex()
         record = self.model.record_at(index.row()) if index.isValid() else None
-        if record is not None and record in self.selected_records():
-            return record
         selected = self.selected_records()
+        if record is not None and any(r is record for r in selected):
+            return record
         return selected[0] if len(selected) == 1 else record
 
     def select_rows(self, rows: Iterable[int]) -> None:
@@ -592,6 +683,7 @@ class BrowserWindow(QWidget):
                 selection_model.select(index, flags.Select | flags.Rows)
 
     def on_table_selection(self, *_args: Any) -> None:
+        self._selection = None
         self.edit_panel.show_records(self.selected_records())
         self.load_detail()
 
@@ -810,6 +902,7 @@ class BrowserWindow(QWidget):
     # ================================================================== core events
 
     def on_app_started(self, event: Any) -> None:
+        self._live_labels = {}
         self.own_folder = self._running_folder()
         if self.own_folder is not None and not self.selected_sessions:
             self._sessions_loaded = False  # select the new session
@@ -818,6 +911,7 @@ class BrowserWindow(QWidget):
     def on_app_ended(self, _event: Any) -> None:
         ended = self.own_folder
         self.own_folder = None
+        self._live_labels = {}
         self._refresh_timer.stop()
         self.load_sessions([ended] if ended is not None else [])
         if ended is not None and ended in self.selected_sessions:
@@ -825,38 +919,39 @@ class BrowserWindow(QWidget):
 
     def on_record_written(self, event: Any) -> None:
         if getattr(event, "number", None) is not None and self.own_folder is not None:
-            self._refresh_timer.start()
+            self._schedule_refresh()
+
+    def _schedule_refresh(self) -> None:
+        """Read the running session ``REFRESH_DELAY_MS`` after the last event, but not later
+        than ``REFRESH_MAX_WAIT_MS`` after the first one."""
+        now = time.monotonic()
+        if not self._refresh_timer.isActive():
+            self._refresh_since = now
+            self._refresh_timer.start(REFRESH_DELAY_MS)
+            return
+        left_ms = int((self._refresh_since - now) * 1000) + REFRESH_MAX_WAIT_MS
+        self._refresh_timer.start(max(0, min(REFRESH_DELAY_MS, left_ms)))
 
     def on_labels_changed(self, event: Any) -> None:
-        """Show the new labels at once; read the session again a little later (the writer
-        writes labels.json after this event)."""
+        """Keep the new labels; show them a little later in one update of the table (a bulk
+        change gives one event for each record), and read the session again later (the
+        writer writes labels.json after this event)."""
         if self.own_folder is None:
             return
         labels = getattr(event, "labels", None)
         number = getattr(event, "number", None)
         if labels is not None and number is not None:
-            self._patch_labels(self.own_folder, number, labels)
-        self._refresh_timer.start()
+            self._live_labels[number] = labels
+            if not self._patch_timer.isActive():
+                self._patch_timer.start()
+        self._schedule_refresh()
 
-    def _patch_labels(self, folder: Path, number: int, labels: Any) -> None:
-        changed = False
-        new_records = []
-        for record in self.all_records:
-            if record.number == number and Path(record.session_folder) == folder:
-                with contextlib.suppress(TypeError, ValueError):
-                    record = dataclasses.replace(
-                        record,
-                        club=labels.club,
-                        ball=labels.ball,
-                        player=labels.player,
-                        note=labels.note,
-                        false_trigger=bool(labels.false_trigger),
-                        bad_capture=bool(labels.bad_capture),
-                    )
-                    changed = True
-            new_records.append(record)
+    def _show_live_labels(self) -> None:
+        if self._closed:
+            return
+        records, changed = overlay_labels(self.all_records, self.own_folder, self._live_labels)
         if changed:
-            self.all_records = new_records
+            self.all_records = records
             self.apply_filter()
 
     def refresh_running(self) -> None:
@@ -884,6 +979,7 @@ class BrowserWindow(QWidget):
             return
         self._closed = True
         self._refresh_timer.stop()
+        self._patch_timer.stop()
         for signal, slot in self._connections:
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)

@@ -486,6 +486,9 @@ def test_labels_changed_shows_the_new_labels_at_once(tmp_path: Path) -> None:
         r.select(2)
         labels = Labels(club="5W", ball="radar", player="Pete", bad_capture=True, note="new")
         r.proxy.events.labels_changed.emit(LabelsChanged(1, 2, labels, False, ""))
+        assert r.window._patch_timer.isActive()  # one update of the table for a burst
+        r.window._patch_timer.timeout.emit()
+        r.window._patch_timer.stop()
         process_events()
         (record,) = r.window.selected_records()
         assert (record.club, record.ball, record.bad_capture, record.note) == (
@@ -496,10 +499,11 @@ def test_labels_changed_shows_the_new_labels_at_once(tmp_path: Path) -> None:
         )
         assert r.window.edit_panel.club.currentText() == "5W"
         assert r.window._refresh_timer.isActive()
-        # A change of another session of the same number does not change this row.
+        # A change of another session of the same number does not change that row. The
+        # new read of labels.json (still old) does not hide the announced labels.
         r.window.select_sessions([tmp_path / OLD, tmp_path / NEW])
         r.wait()
-        assert [x.club for x in r.window.all_records if x.number == 2] == ["DR", "SW"]
+        assert [x.club for x in r.window.all_records if x.number == 2] == ["5W", "SW"]
     finally:
         r.close()
 
