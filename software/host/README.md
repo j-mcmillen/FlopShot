@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 4 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window.
+**Status: milestone 4 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window, the setup preview and the arm functions.
 
 | Document | Contents |
 | --- | --- |
@@ -16,25 +16,24 @@ The program on the capture computer. It records the shots of FlopShot and shows 
 2. Open a terminal in this folder (`software\host`).
 3. Do the command `uv sync`. uv installs Python 3.13 and the packages of `uv.lock` in the folder `.venv`.
 
-## The capture app (flopshot)
-
-The command `flopshot` opens the main window of the capture app. The window shows the state of the controller and the cameras, the verdict of each record, the images, the checks and the radar data. The design is in [the capture app design](../docs/capture-app-design.md), sections 8 to 12.
+## Run the app
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
-### Start the app
+The command `flopshot` opens the main window of the capture app. The window shows the state of the controller and the cameras, the verdict of each record, the images, the checks and the radar data. The design is in [the capture app design](../docs/capture-app-design.md), sections 8 to 12.
 
-With the simulated controller and two test cameras (no hardware):
+Open a terminal in the folder `software\host`. With the simulated controller and two test cameras (no hardware), do the command:
 
     uv run flopshot --sim
 
-With the controller board (use your port name):
+With the controller board, do the command (use your port name):
 
     uv run flopshot --port COM5
 
 1. The window "Start a session" opens. Type the session name, the players and the notes. Select the current player, the current club and the ball type. The club list is a setting: keys 1 to 9 and 0 select the first 10 clubs of the list.
 2. Push "Start the session". The app connects to the controller and the cameras. The status row shows the result.
-3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R Ready").
+3. The app does not arm the strobe at the start. To arm the strobe, push R (or the button "R  Ready"). The strobe stays armed for the arm time (default 300 s). Each key and each button of the main window starts the arm time again. After each real shot, the app extends the arm time, for a maximum of `auto_limit_s` after the last key (controller setting, default 3600 s).
+4. To disarm the strobe, push Esc (or the button "Esc  Stop").
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
 
@@ -56,7 +55,15 @@ The menu "Tools" opens the settings window and the setup preview. The menu "Conn
 
 ### Keys
 
-The keys operate when the main window has the focus and no text field is active. Esc is different: in the main window, Esc always stops the strobe, also when a text field is active.
+The keys operate when the main window has the focus and no text field is active. The label of each button shows its key first, for example "M  Missed shot".
+
+Esc is different. Esc always stops the strobe:
+
+- In the main window, also when a text field is active.
+- In a dialog of the main window. The setup preview also closes. The settings window stays open.
+- The fault window does not close with Esc.
+
+The Stop button always operates.
 
 | Key | Function |
 | --- | --- |
@@ -74,7 +81,14 @@ The keys operate when the main window has the focus and no text field is active.
 | N | Type a note for the last record (the note field) |
 | Ctrl+T | Manual trigger (`trig`) |
 
-While the strobe is armed, each key and each button of the main window extends the arm time. Esc and the Stop button do not extend it.
+While the strobe is armed, each key and each button of the main window extends the arm time. Esc and the Stop button do not extend it. In the last 1 s of the arm time, only R extends it.
+
+### Settings and setup preview
+
+The menu "Tools" opens these windows.
+
+- Settings: the controller settings (with their ranges), the camera controls, the arm time and the bench arm. The bench arm is only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on the bench arm button opens a warning. Only the answer "Yes" arms the strobe. No key starts the bench arm.
+- Setup preview: the live image of each camera, with a centre cross and a focus value. The app disarms the strobe when the preview opens, and it does not arm while the preview is open.
 
 ### Fault
 
@@ -192,7 +206,7 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 
 The tool `flopshot-record` records a session without the user interface. It starts a session in the data root, receives the shots, matches the camera frames, does the checks and writes the records. It shows one line for each event: the record number, the verdict, the checks that failed, the progress of a missed-shot transfer, the warnings and the errors.
 
-**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, arm the controller in a different way. Milestone 4 adds the arm functions to the app.
+**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, use the app `flopshot` (section "Run the app").
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
 

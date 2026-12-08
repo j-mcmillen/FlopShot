@@ -221,8 +221,9 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 - After a record that the app judges to be a real shot, the app sends `ready auto <seconds>` (automatic extension). A real shot: the checks `frame_a`, `frame_b`, `ball_seen_a` and `ball_seen_b` pass (section 13). A record without a moving ball does not extend the arm time.
 - The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
+- A user extension is the same command as a normal arm. Thus the arm manager has an extra guard. A key other than Ready gives no extension in the last 1 s of the arm time. If an extension of such a key arms the controller again (the controller was in IDLE), the app sends `stop` at once. Section 9.1 gives the details.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
-- The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
+- The Stop key (Esc) and the Stop button send `stop` immediately. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
 - When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
 - The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
@@ -313,21 +314,43 @@ The session row gives the counts for critical path stage 3: the passes in a row,
     +----------------------------------------------------------------------------+
     |  #0042 PASS 7i | #0041 FAIL no frame B | #0040 MISSED | #0039 PASS 7i      |
     +----------------------------------------------------------------------------+
-    | [Ready R] [Stop Esc] [Missed M] [False F] [Bad B] [Undo Ctrl+Z]           |
+    | [R Ready] [Esc Stop] [M Missed shot] [F False trigger] [B Bad capture]     |
+    | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
+
+The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
 
 ### 10.2 Other windows
 
 | Window | Contents |
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
-| Settings | Controller settings (from `get`, with the ranges), camera exposure and gain, arm time, data root, club list. Bench arm, with a warning. |
-| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. It sets the cameras back to trigger mode when it closes. The strobe is not armed while this window is open. |
+| Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
+| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. It sets the cameras back to the camera mode of the session when it closes. The strobe is not armed while this window is open. |
 | Fault | Section 9 |
+
+The tabs of the settings window:
+
+- Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller.
+- Cameras: the exposure, the gain and the other controls of camera A and camera B. The image format is for information only.
+- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window.
+- Strobe: the bench arm for the first-power procedure, with the warning in red. The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. The default answer of the confirmation window is "No". Only the answer "Yes" sends the bench arm. The tab also has a Stop button.
+
+Esc in the settings window sends `stop`. The window does not close. Use the Close button to close it.
+
+Esc in the setup preview sends `stop` and closes the preview.
 
 ## 11. Keyboard
 
-The keys operate when the main window has the focus and no text field is active.
+The keys operate when the main window has the focus and no text field is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
+
+Rules for Esc (safety):
+
+- Esc in the main window always sends `stop`. This is also true when a text field has the focus.
+- Esc in a dialog of the main window also sends `stop`. Then the dialog gets the key as usual. Example: the setup preview closes.
+- The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
+- The Stop button always operates.
+- Stop sends no user extension.
 
 | Key | Function |
 | --- | --- |
