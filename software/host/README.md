@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 1.** The project structure exists. The app has no functions at this time.
+**Status: milestone 2 (in progress).** The link to the controller, the simulated controller and the link check tool exist. The app has no windows at this time.
 
 | Document | Contents |
 | --- | --- |
@@ -94,6 +94,85 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 
     uv run python ../docs/examples/shot-record/make_example.py
 
+## Simulated controller
+
+**The simulated controller is not the firmware.** It follows section 7 of [the controller link document](../docs/controller-link.md) (protocol version 2). A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+
+The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
+
+Start it in a terminal:
+
+    uv run flopshot-sim
+
+It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
+
+| Option | Function |
+| --- | --- |
+| `--port 7878` | The TCP port |
+| `--shot-every 15` | A radar shot each 15 s while the controller is in READY |
+| `--seed 1` | The same boot value and the same noise at each start |
+| `--bank-mv 14980` | The bank voltage in mV. Normal arm needs 13000 to 15800. |
+| `--no-cameras` | No shutter signals. With `camera_sync strobe`, the shots have no flash. |
+| `--reset-on-connect` | The controller restarts at each connection, as a reset by DTR or RTS |
+| `--drop radar:3,7` | Do not send the 3rd and the 7th `radar` line. Use `text` for console text. |
+| `--corrupt radar:5` | Cut the 5th `radar` line in the middle (broken JSON) |
+| `--drop-probability 0.01` | Drop each line with a probability of 1 % |
+| `--rate 250000` | Send a maximum of 250 000 bytes per second |
+| `--line-delay-ms 5` | Wait 5 ms after each line |
+| `--ack-delay get:300` | Send the `ack` of `get` 300 ms late |
+| `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
+| `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |
+| `--fault-after 30` | Send a `fault` record 30 s after the start |
+
+Do the command `uv run flopshot-sim --help` for all the options.
+
+### Replay of a link.log file
+
+The simulated controller can send the received lines of a `link.log` file again, with the original times:
+
+    uv run flopshot-sim --replay ..\docs\examples\shot-record\2026-12-20_143005_example\link.log --speed 1
+
+In replay mode, the simulated controller ignores the commands.
+
+## Link check (controller board on the desk)
+
+The tool `flopshot-link-check` examines the link to the controller. It sends only these commands: `info`, `clock`, `get`, `dump` and `stop`. **It does not arm the strobe and it does not give flashes.**
+
+1. Connect the USB port of the ESP32-S3 to the computer.
+2. Find the port in the Windows Device Manager, under "Ports (COM & LPT)". The name is "USB JTAG/serial debug unit" or "USB Serial Device".
+3. Close all other programs that use the port, for example the esptool-js page or a serial terminal.
+4. Open a terminal in the folder `software\host`.
+5. Do the command (use your port name):
+
+        uv run flopshot-link-check --port COM5
+
+6. Read the summary. The tool also writes two files in the current folder: `link-check_<time>.json` (all numbers) and `link-check_<time>.log` (all lines, in the `link.log` format).
+
+The tool reports:
+
+- If opening the port resets the controller. The tool opens the port two times and compares the `boot` and `now_us` values of the `hello` records.
+- The `hello` record.
+- The round-trip time of 50 `clock` requests: minimum, median and maximum.
+- The result of `get`.
+- A dump of 10 s: the transfer time, the bytes of text per second, and the seconds of radar data per second. The tool sends `stop` when half of the dump has arrived, and reports the time to the `ack` of `stop`.
+- On Windows: the result of the request for a larger receive buffer (1 MiB) of the port driver. "requested" means that Windows accepted the request. The driver can ignore it.
+
+The firmware 0.3.0 has protocol version 1. With it, the tool reports only the reset check and the `hello` record. The other checks need firmware 0.4.0 (protocol version 2).
+
+The tool opens the port with DTR and RTS off (not asserted). If the controller resets when the port opens, try the other states and compare the results:
+
+    uv run flopshot-link-check --port COM5 --dtr 1 --rts 0
+    uv run flopshot-link-check --port COM5 --dtr 0 --rts 1
+    uv run flopshot-link-check --port COM5 --dtr 1 --rts 1
+
+If the controller does not answer after a test with other DTR and RTS states, disconnect the USB cable and connect it again. Some combinations of DTR and RTS can put the chip in the ROM download mode.
+
+Send the JSON files to the developers (issue #24).
+
+To do the check with the simulated controller, start `uv run flopshot-sim` in a different terminal, then do the command:
+
+    uv run flopshot-link-check --tcp 127.0.0.1:7878
+
 ## Tests and checks
 
     uv run pytest
@@ -105,5 +184,5 @@ GitHub Actions does the same checks on Windows for each pull request that change
 ## Rules for the code
 
 - Read the design before you change the code.
-- The parts `link`, `core` and `storage` must not import Qt.
+- The parts `link`, `core`, `storage`, `sim` and `cameras` must not import Qt.
 - Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.
