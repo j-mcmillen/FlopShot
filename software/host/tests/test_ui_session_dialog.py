@@ -6,7 +6,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog
-from ui_rig import qapp
+from ui_rig import (
+    qapp,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core.app import SessionParams
 from flopshot.ui.keys import DEFAULT_CLUBS

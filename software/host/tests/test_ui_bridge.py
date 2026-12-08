@@ -8,7 +8,11 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QThread
-from ui_rig import process_events, qapp
+from ui_rig import (
+    process_events,
+    qapp,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out

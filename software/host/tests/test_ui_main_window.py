@@ -11,7 +11,11 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from ui_rig import UiRig, process_events
+from ui_rig import (
+    UiRig,
+    process_events,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core import outputs as out
 from flopshot.storage.model import Labels

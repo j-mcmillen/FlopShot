@@ -10,7 +10,11 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QVBoxLayout
-from ui_rig import UiRig, process_events
+from ui_rig import (
+    UiRig,
+    process_events,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core import commands as cmd
 from flopshot.ui import fake, preview_window, settings_window

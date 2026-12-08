@@ -17,6 +17,7 @@ import shiboken6
 from PySide6.QtCore import QObject, QRectF, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
+from ui_rig import qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.cameras.interface import Frame
 from flopshot.core import commands

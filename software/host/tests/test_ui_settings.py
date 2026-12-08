@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QWidget,
 )
+from ui_rig import qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.core import commands, outputs
 from flopshot.core.outputs import CameraStatus, Message, SessionEnded

@@ -19,7 +19,11 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 from test_core_safety import is_arm_command
-from ui_rig import process_events, qapp
+from ui_rig import (
+    process_events,
+    qapp,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp
