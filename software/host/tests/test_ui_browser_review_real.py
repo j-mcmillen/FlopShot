@@ -544,3 +544,9 @@ def test_undo_is_disabled_without_a_change_of_the_user(two: Any) -> None:
     settle(window)
     assert window.selected_records()[0].can_undo
     assert window.edit_panel.undo_button.isEnabled()
+
+
+def test_the_browser_reads_the_index_with_4_threads(two: Any) -> None:
+    """Review data-read F3 (dataset R3)."""
+    window, _a, _b = two
+    assert window.index is not None and window.index.read_threads == 4

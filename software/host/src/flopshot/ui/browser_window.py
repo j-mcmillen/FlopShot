@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import inspect
 import logging
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -97,6 +98,9 @@ CLOSE_EXPORT_TEXT = "The export runs. Wait until it is complete, then close."
 USER_SOURCES = ("key", "browser")
 NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
 IN_USE_HINT = "The session is in use by another FlopShot app. Close that app, then try again."
+#: Read threads of the index (data-read F3: 1 thread on a slow disk 6.7 s, 4 threads 1.8 s for
+#: 5000 records). Measure on the capture computer with tests/bench_dataset_index.py.
+READ_THREADS = 4
 
 
 def edit_result_text(result: Any, what: str) -> tuple[str, bool]:
@@ -143,6 +147,13 @@ def default_report_path(data_root: Path, sessions: Sequence[Any], suffix: str) -
         name = f"{len(sessions)}-sessions"
     safe = "".join(c if c.isalnum() or c in "-_" else "-" for c in str(name)) or "sessions"
     return Path(data_root) / "reports" / f"{date}_{safe}{suffix}"
+
+
+def _parameters(function: Any) -> set[str]:
+    try:
+        return set(inspect.signature(function).parameters)
+    except (TypeError, ValueError):
+        return set()
 
 
 def labels_match(record: Any, labels: Any) -> bool:
@@ -545,9 +556,13 @@ class BrowserWindow(QWidget):
         return None if folder is None else Path(folder)
 
     def _index(self) -> Any:
-        """Index lane: the DataIndex (made at the first job)."""
+        """Index lane: the DataIndex (made at the first job), with ``READ_THREADS``."""
         if self.index is None:
-            self.index = self.api.DataIndex(self.data_root)
+            make = self.api.DataIndex
+            if "read_threads" in _parameters(make):
+                self.index = make(self.data_root, read_threads=READ_THREADS)
+            else:  # the contract signature only
+                self.index = make(self.data_root)
         return self.index
 
     def load_sessions(self, refresh: Iterable[Path] = ()) -> None:

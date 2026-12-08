@@ -357,9 +357,10 @@ class DataIndex:
     """
 
     def __init__(self, root: Path, *, read_threads: int = 1) -> None:
-        """``read_threads`` > 1: read the records of a session in parallel threads. On Linux
-        (2 cores) this is slower than one thread; measure on Windows with
-        tests/bench_dataset_index.py before you change the default."""
+        """``read_threads`` > 1: read the records of a session in parallel threads. On a
+        fast Linux disk (2 cores) this is a little slower than one thread; on a slow disk
+        (antivirus, network) 4 threads are approximately 4 times faster. The shot browser
+        uses 4. Measure on Windows with tests/bench_dataset_index.py."""
         self.root = Path(root)
         self.read_threads = max(1, int(read_threads))
         self._lock = threading.RLock()
