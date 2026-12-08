@@ -209,43 +209,118 @@ def test_reconnect(tmp_path: Path) -> None:
 # ====================================================================== session counts
 
 
-def test_session_counts_after_records_and_reports(tmp_path: Path) -> None:
+def _counter_records(tmp_path: Path) -> tuple[Any, Any]:
+    """A real shot record (balls: is_real_shot) and a missed record from the rig."""
+    from core_rig import ball_image
+
     rig = Rig(tmp_path)
     rig.ready()
-    shot(rig, 1, 5.0)
-    shot(rig, 2, 8.0)
+    rig.frame("a", 5.0 + CAM + 0.03, image=ball_image())
+    rig.frame("b", 5.0 + CAM + 0.03, image=ball_image())
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    rig.run_jobs()
+    press(rig, 7.0)
+    rig.run_jobs()
+    rig.feed([ack_line(), *dump_lines()], at_s=7.5)
+    shot_rec, missed_rec = rig.writer.records[:2]
+    assert shot_rec.kind == "shot" and shot_rec.verdict == "pass" and shot_rec.trigger == "radar"
+    assert missed_rec.kind == "missed"
+    return shot_rec, missed_rec
+
+
+def _counts(counter: Any) -> tuple[int, ...]:
+    e = counter.event(0)
+    return (
+        e.ball_images_in_a_row,
+        e.first_trigger_complete,
+        e.attempts_in_window,
+        e.false_trigger_count,
+        e.attempts,
+        e.missed,
+    )
+
+
+def test_session_counts_decision_2(tmp_path: Path) -> None:
+    from flopshot.core.counts import SessionCounter
+    from flopshot.storage.labels import toggle_report
+
+    good, missed = _counter_records(tmp_path)
+    fail = dataclasses.replace(good, checks={"verdict": "fail", "results": []})
+
+    def shot(number: int, base: Any = good, **changes: Any) -> Any:
+        return dataclasses.replace(base, number=number, **changes)
+
+    c = SessionCounter()
+    assert _counts(c) == (0, 0, 0, 0, 0, 0)
+    c.add(shot(1))
+    c.add(shot(2, trigger="mic"))  # an attempt; not a first-trigger complete set
+    assert _counts(c) == (2, 1, 2, 0, 2, 0)
+    c.add(shot(3, trigger="manual"))  # not an attempt: no count, no break
+    c.add(shot(4, trigger=None, controller_record=None))  # no trigger source: the same
+    assert _counts(c) == (2, 1, 2, 0, 2, 0)
+    ft = toggle_report(good.labels, "false_trigger", "key", "2026-12-08T00:00:00Z")
+    c.add(shot(5, fail, labels=ft))  # a false trigger: no attempt, no break, counted
+    assert _counts(c) == (2, 1, 2, 1, 2, 0)
+    c.add(dataclasses.replace(missed, number=6))  # a missed record breaks the row
+    assert _counts(c) == (0, 1, 3, 1, 3, 1)
+    c.add(shot(7))
+    c.add(shot(8, fail))  # a shot that is not real breaks the row
+    c.add(shot(9))
+    assert _counts(c) == (1, 3, 6, 1, 6, 1)
+    bad = toggle_report(good.labels, "bad_capture", "key", "2026-12-08T00:00:00Z")
+    c.labels(9, bad)  # a bad-capture report breaks the row
+    assert _counts(c)[0] == 0
+    c.labels(9, good.labels)  # the user removes the report
+    c.labels(5, good.labels)  # record 5 is now an attempt (radar, fail): it breaks the row
+    assert _counts(c) == (1, 3, 7, 0, 7, 1)
+
+
+def test_first_trigger_complete_uses_the_last_100_attempts(tmp_path: Path) -> None:
+    from flopshot.core.counts import SessionCounter
+
+    good, missed = _counter_records(tmp_path)
+    c = SessionCounter()
+    for n in range(1, 21):
+        c.add(dataclasses.replace(missed, number=n))
+    for n in range(21, 121):
+        c.add(dataclasses.replace(good, number=n))
+    e = c.event(0)
+    assert (e.first_trigger_complete, e.attempts_in_window, e.attempts) == (100, 100, 120)
+    assert (e.ball_images_in_a_row, e.missed) == (100, 20)
+
+
+def test_session_counts_events_from_the_core(tmp_path: Path) -> None:
+    rig = Rig(tmp_path)
+    rig.ready()
+    shot(rig, 1, 5.0)  # flat frames: a pass, but not a real shot (no ball seen)
     counts = rig.of(out.SessionCountsEvent)[-1]
-    assert (counts.passes_in_a_row, counts.shots, counts.missed) == (2, 2, 0)
-    assert counts.radar_start_percent == 100.0 and counts.false_trigger_count == 0
-    shot(rig, 3, 11.0, frames=False)  # no frames: fail
-    counts = rig.of(out.SessionCountsEvent)[-1]
-    assert (counts.passes_in_a_row, counts.shots) == (0, 3)
+    assert (counts.attempts, counts.ball_images_in_a_row, counts.first_trigger_complete) == (
+        1,
+        0,
+        1,
+    )
     rig.core.handle(cmd.ToggleReport("false_trigger"))
-    assert rig.of(out.SessionCountsEvent)[-1].false_trigger_count == 1
+    counts = rig.of(out.SessionCountsEvent)[-1]
+    assert (counts.false_trigger_count, counts.attempts) == (1, 0)
     rig.core.handle(cmd.UndoLabel())
     assert rig.of(out.SessionCountsEvent)[-1].false_trigger_count == 0
-    shot(rig, 4, 14.0)
     press(rig, 16.0)
     rig.run_jobs()
     rig.feed([ack_line(), *dump_lines()], at_s=16.5)
     counts = rig.of(out.SessionCountsEvent)[-1]
-    assert (counts.passes_in_a_row, counts.shots, counts.missed) == (1, 4, 1)
+    assert (counts.attempts, counts.missed) == (2, 1)
 
 
-def test_radar_start_percent_counts_only_shots_with_a_controller_record(tmp_path: Path) -> None:
-    from flopshot.core.counts import SessionCounter
-
-    counter = SessionCounter()
-    assert counter.event(0).radar_start_percent is None
+def test_session_counts_start_at_zero(tmp_path: Path) -> None:
+    """The core sends the counts at the session start: the UI shows zero (a new session)."""
     rig = Rig(tmp_path)
-    rig.ready()
-    shot(rig, 1, 5.0)
-    rec = rig.writer.records[0]
-    counter.add(rec)
-    counter.add(dataclasses.replace(rec, number=2, trigger="mic"))
-    counter.add(dataclasses.replace(rec, number=3, trigger=None, controller_record=None))
-    assert counter.radar_start_percent == 50.0
-    assert len(counter.verdicts) == 3
+    rig.core.start()
+    try:
+        first = rig.of(out.SessionCountsEvent)[0]
+        assert (first.attempts, first.ball_images_in_a_row, first.missed) == (0, 0, 0)
+    finally:
+        rig.core.put(cmd.EndSession())
+        assert rig.core.join(10.0)
 
 
 def test_arm_time_in_session_json_at_the_start(tmp_path: Path) -> None:

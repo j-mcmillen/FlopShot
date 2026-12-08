@@ -109,18 +109,26 @@ class ControllerSettings:
 
 @dataclass(frozen=True, slots=True)
 class SessionCountsEvent:
-    """The session row of design 10.1, after each record and each report change.
+    """The session row of design 10.1 (critical path stage 3), at the session start (all
+    zero), after each record and after each report change.
 
-    ``passes_in_a_row``: shot records with the verdict "pass" since the last other shot.
-    ``radar_start_percent``: shots with the trigger "radar" / shots with a controller record
-    x 100 (None: no such shot). ``false_trigger_count``: records with the false-trigger report.
+    An attempt: a shot record with the trigger "radar" or "mic" and no false-trigger report,
+    or a missed-shot record. Manual-trigger and false-trigger records are not attempts.
+    ``ball_images_in_a_row``: attempts back from the newest that are real shots
+    (``checks.is_real_shot``); a missed record, a shot that is not real or a bad-capture
+    report ends the row (target 100). ``first_trigger_complete``: of the last
+    ``attempts_in_window`` attempts (at most 100), those with the trigger "radar" and the
+    verdict "pass" (target 95 of 100). ``false_trigger_count``: records with the
+    false-trigger report. ``attempts``, ``missed``: all attempts and the missed records of the
+    session (this run of the app).
     """
 
     t_ns: int
-    passes_in_a_row: int
-    radar_start_percent: float | None
+    ball_images_in_a_row: int
+    first_trigger_complete: int
+    attempts_in_window: int
     false_trigger_count: int
-    shots: int
+    attempts: int
     missed: int
 
 

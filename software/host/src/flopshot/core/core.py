@@ -231,6 +231,7 @@ class Core:
 
     def start(self) -> None:
         self._write_arm_time()
+        self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
         self.check_disk()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()

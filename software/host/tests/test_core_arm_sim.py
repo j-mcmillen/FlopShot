@@ -81,8 +81,11 @@ def test_arm_extend_auto_stop_and_end(tmp_path: Path, arm_sim_setup: SimSetup) -
         arm_state(events, "idle", 2)
         wait_for(lambda: not ctl.armed)
         assert sent(s)[-1] == "stop"
-        counts = events.wait(out.SessionCountsEvent)[-1]
-        assert counts.shots == 1 and counts.passes_in_a_row == 1
+        first = events.of(out.SessionCountsEvent)[0]
+        assert (first.attempts, first.ball_images_in_a_row, first.missed) == (0, 0, 0)
+        counts = events.wait(out.SessionCountsEvent, 2)[-1]
+        assert counts.attempts == 1 and counts.ball_images_in_a_row == 1
+        assert counts.attempts_in_window == 1
     finally:
         app.end()
     assert sent(s)[-1] == "stop"
