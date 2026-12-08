@@ -17,6 +17,43 @@ from typing import Any
 
 import numpy as np
 
+# ---------------------------------------------------------------- outputs of m4-fix-core
+#
+# The two outputs below have the shape of the interface change of milestone 4 (fixes): the
+# core branch m4-fix-core makes them. The bridge sends an output to its signal by the class
+# name, thus the UI tests can use these classes until the merge. After the merge, the tests
+# can use flopshot.core.outputs; these classes stay valid test doubles.
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCountsEvent:
+    """The counts of critical path stage 3 (the session row, design 10.1)."""
+
+    t_ns: int
+    ball_images_in_a_row: int
+    first_trigger_complete: int
+    attempts_in_window: int
+    false_trigger_count: int
+    attempts: int
+    missed: int
+
+
+@dataclass(frozen=True, slots=True)
+class ArmState:
+    """``flopshot.core.outputs.ArmState`` with the appended field ``unconfirmed``."""
+
+    t_ns: int
+    armed: bool
+    text: str
+    state: str = "idle"
+    arm_end_ns: int | None = None
+    auto_end_ns: int | None = None
+    can_arm: bool = False
+    reason: str = ""
+    arm_time_s: int | None = None
+    unconfirmed: bool = False
+
+
 # ---------------------------------------------------------------- the fake app
 
 
