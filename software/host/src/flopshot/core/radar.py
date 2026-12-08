@@ -155,7 +155,8 @@ def shot_det_values(
         if not seqs or len(ofs) != 1:
             return None, None
         expected = ofs.pop()
-    if expected is None or seqs != list(range(expected)):
+    # len() first: a bad count (for example 2**40) must not build a huge list.
+    if expected is None or len(seqs) != expected or seqs != list(range(expected)):
         return None, None
     if expected == 0:
         return None, []

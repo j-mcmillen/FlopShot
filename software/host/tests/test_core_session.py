@@ -214,7 +214,7 @@ def test_session_end(tmp_path: Any) -> None:
     rig.frame("a", 7.03)
     rig.feed(lines[:3], at_s=7.2)  # an open shot at the end
     rig.frames.leftovers = [rig.frame("b", 1.5)]  # a trigger-mode frame that nobody took
-    rig.core.handle(cmd.ToggleReport("bad_capture"))  # record 1 is the last given to the writer
+    rig.core.handle(cmd.ToggleReport("bad_capture"))  # record 2: the newest record (open)
     rig.core.handle(cmd.EndSession())
     assert rig.core.ended and rig.frames.stopped
     assert not rig.writer.closed  # the core never closes the writer nor ends the Session
@@ -229,6 +229,7 @@ def test_session_end(tmp_path: Any) -> None:
     assert error is None and rig.writer.closed
     assert info.end_utc is not None
     assert (info.counts.shots, info.counts.bad_capture) == (2, 1)
+    assert rig.writer.records[1].labels.bad_capture is True
     assert read_session_info(rig.session.folder).end_utc is not None
 
 

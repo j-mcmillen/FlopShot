@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from collections import deque
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, Protocol
 
 from flopshot.cameras.interface import CameraId, CameraMode
@@ -76,6 +77,8 @@ class Host(Protocol):
     def shot_finished(self, record: ShotRecord, problems: list[str], reason: str) -> None: ...
 
     def warn(self, source: str, text: str) -> None: ...
+
+    def error(self, source: str, text: str) -> None: ...
 
 
 ShotLine = Shot | Radar | ShotDet | ShotEnd
@@ -235,21 +238,56 @@ class ShotAssembly:
             )
             for c in ("a", "b")
         }
-        record, problems = build_shot_record(
-            open_shot,
-            session_id=host.session_id,
-            app=host.app,
-            clock=host.clock_for_records(),
-            relation=host.relation(open_shot.key[0]),
-            cameras=cameras,
-            created_ns=host.now_ns(),
-            mic_distance_m=host.config.mic_distance_m,
-        )
+        built = self._build(open_shot, cameras)
+        if built is None:
+            return
+        record, problems = built
         problems = list(open_shot.errors) + problems
         reason = open_shot.close_reason or CLOSED_END
         if reason != CLOSED_END:
             problems.insert(0, CLOSE_TEXT.get(reason, reason))
         host.shot_finished(record, problems, reason)
+
+    def _build(
+        self, open_shot: OpenShot, cameras: dict[CameraId, CameraContext]
+    ) -> tuple[ShotRecord, list[str]] | None:
+        """The record, also when the data makes the build fail: then a record without the
+        radar data (the link lines keep all lines), then also without the frames. A record
+        is never lost for bad data."""
+        host = self.host
+        attempts = (
+            open_shot,
+            replace(open_shot, shot=None, radar={}, det={}, end=None),
+            replace(open_shot, shot=None, radar={}, det={}, end=None, slots=[]),
+        )
+        first_error: str | None = None
+        for k, attempt in enumerate(attempts):
+            try:
+                record, problems = build_shot_record(
+                    attempt,
+                    session_id=host.session_id,
+                    app=host.app,
+                    clock=host.clock_for_records(),
+                    relation=host.relation(open_shot.key[0]),
+                    cameras=cameras,
+                    created_ns=host.now_ns(),
+                    mic_distance_m=host.config.mic_distance_m,
+                )
+            except Exception as exc:  # MemoryError too: bad numbers in a record
+                log.exception("shot record %s: build failed", open_shot.ctx.number)
+                if first_error is None:
+                    first_error = f"{type(exc).__name__}: {exc}"
+                continue
+            if k > 0:
+                what = "the radar data" if k == 1 else "the radar data and the frames"
+                problems.insert(
+                    0,
+                    f"the record could not be built ({first_error}); it is written without "
+                    f"{what} (link.txt has all lines)",
+                )
+            return record, problems
+        host.error("core", f"shot record {open_shot.ctx.number} could not be built: {first_error}")
+        return None
 
     def _remember_done(self, key: ShotKey) -> None:
         self._done.append(key)

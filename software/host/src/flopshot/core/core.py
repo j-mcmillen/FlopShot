@@ -184,6 +184,13 @@ class Core:
         self.controller_settings: dict[str, Any] | None = None
         self._relations: dict[int | None, ClockRelation] = {}
         self._stale_warned = False
+        # Design 7.2 step 4 after a failed first try: the settings to send at the next clock
+        # measurement or handshake (one more try).
+        self._restore_retry: dict[str, Any] | None = None
+        # A fault: one stop until the controller is ready again (a fault record and a state
+        # record with fault true report the same fault).
+        self._fault_active = False
+        self._fault_texts: set[str] = set()
 
         # Disk
         self.disk_level: DiskLevel | None = None
@@ -265,6 +272,7 @@ class Core:
             self._on_ready(item)
         elif isinstance(item, ClockMeasured):
             self._set_relation(item.relation)
+            self._retry_restore()
         elif isinstance(item, ControllerRestart):
             self._on_restart(item)
         elif isinstance(item, LinkConnected):
@@ -388,6 +396,7 @@ class Core:
             return None
         c = self.current
         labels = lab.new_labels(c.club, c.ball, c.player, self.utc_text())
+        self.labels.open(number, kind, labels)  # the report keys apply to it from now
         hello = self.hello
         return ShotContext(
             number,
@@ -464,8 +473,12 @@ class Core:
         )
 
     def _deliver(self, record: Record) -> None:
-        """Give a completed record to the record consumers: the writer first (design 16)."""
-        self.labels.add(record.number, record.kind, record.labels)
+        """Give a completed record to the record consumers: the writer first (design 16).
+
+        The labels are those of the label book: the user can change them while the record is
+        open (design 8.2).
+        """
+        record.labels = self.labels.add(record.number, record.kind, record.labels)
         try:
             self._writer.submit(record)
         except Exception as exc:
@@ -513,13 +526,25 @@ class Core:
     def _set_armed(self, armed: bool, text: str) -> None:
         if armed != self.armed:
             self.armed = armed
+        if armed:  # ready again: a new fault is a new fault
+            self._fault_active = False
+            self._fault_texts.clear()
         self.emit(out.ArmState(self.clock.now_ns(), armed, text))
 
     def _on_fault(self, text: str) -> None:
-        """Design 9: show the text of the firmware; the app goes to "stopped"."""
+        """Design 9: show the text of the firmware; the app goes to "stopped".
+
+        The firmware can report one fault twice (a ``fault`` record and a ``state`` record
+        with ``fault`` true): one stop, and each text once, until the controller is ready
+        again or restarts.
+        """
         self._set_armed(False, "fault")
-        self.error("controller", text)
-        self._link_job("stop", "stop")
+        if text not in self._fault_texts:
+            self._fault_texts.add(text)
+            self.error("controller", text)
+        if not self._fault_active:
+            self._fault_active = True
+            self._link_job("stop", "stop")
 
     def _set_relation(self, relation: ClockRelation | None) -> None:
         if relation is None:
@@ -550,6 +575,7 @@ class Core:
             self._write_task("session.json controller", lambda: session.set_controller(raw))
         if self.session_settings is None:
             self._link_job("get_initial", "get")
+        self._retry_restore()
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -563,6 +589,9 @@ class Core:
         old_boot_id = self.boot_id
         # 1. Not armed: the controller is disarmed after a restart.
         self._set_armed(False, "the controller restarted")
+        self._fault_active = False  # the controller restarted: a new fault is a new fault
+        self._fault_texts.clear()
+        self._restore_retry = None
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
         if self.dumps.active:
@@ -577,10 +606,7 @@ class Core:
         self._jsonl("controller", "restart", self.boot, dict(item.hello.raw))
         # 4. The settings again, and the session settings back if they differ.
         if self.session_settings is not None:
-            wanted = dict(self.session_settings)
-            link = self._link
-            if link is not None:
-                self._link_jobs.submit("restore", lambda: restore_settings(link, wanted))
+            self._submit_restore(dict(self.session_settings), attempt=1)
         else:
             self._link_job("get_initial", "get")
         # 6. Tell the user.
@@ -623,8 +649,30 @@ class Core:
         if self.session_settings is None:
             self.session_settings = dict(settings)
 
+    def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
+        link = self._link
+        if link is not None:
+            self._link_jobs.submit(
+                "restore", lambda: restore_settings(link, wanted), wanted=wanted, attempt=attempt
+            )
+
+    def _retry_restore(self) -> None:
+        """Design 7.2 step 4, second try: at the next clock measurement or handshake."""
+        wanted, self._restore_retry = self._restore_retry, None
+        if wanted is not None:
+            self._submit_restore(wanted, attempt=2)
+
     def _on_restore(self, done: JobDone) -> None:
         if done.error is not None:
+            wanted = done.data.get("wanted")
+            if done.data.get("attempt") == 1 and isinstance(wanted, dict):
+                self._restore_retry = wanted
+                self.warn(
+                    "controller",
+                    f"the session settings were not sent again: {done.error}. The app tries "
+                    "again at the next clock measurement.",
+                )
+                return
             self.error("controller", f"the session settings were not sent again: {done.error}")
             return
         result: RestoreResult = done.result
@@ -850,7 +898,10 @@ class Core:
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
-        if change.action == "write" and change.labels is not None and change.number is not None:
+        if change.action == "open" and change.labels is not None and change.number is not None:
+            # The record is not built yet: the core puts these labels into it (_deliver).
+            self.emit(out.LabelsChanged(now, change.number, change.labels, True, change.text))
+        elif change.action == "write" and change.labels is not None and change.number is not None:
             labels, number = change.labels, change.number
             # The writer does it after the record (and after a pending rename).
             try:

@@ -10,6 +10,8 @@ empty ``.partial`` folder.
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
 from typing import Protocol
 
 from flopshot.core.clock import AppClock
@@ -22,7 +24,10 @@ from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Ack, Dump, DumpDet, DumpEnd, DumpRadar
 from flopshot.storage.model import AppInfo, MissedRecord
 
+log = logging.getLogger(__name__)
+
 DumpLine = Dump | DumpRadar | DumpDet | DumpEnd
+LOST_HEADER_TEXT = "the dump record is lost; the dump number comes from the first dump_radar record"
 
 WAIT_TEXT = "A missed-shot transfer is in progress. Wait until it ends, then push the key again."
 
@@ -49,6 +54,8 @@ class Host(Protocol):
     ) -> None: ...
 
     def info(self, source: str, text: str) -> None: ...
+
+    def error(self, source: str, text: str) -> None: ...
 
 
 class DumpManager:
@@ -118,6 +125,11 @@ class DumpManager:
             d.dump_no, d.head = item.dump, item
             d.lines.append(line)
             return
+        if d.dump_no is None and isinstance(item, DumpRadar) and item.dump is not None:
+            # The dump record is lost: the first dump_radar after the key press gives the dump
+            # number (the firmware does one dump at a time). The record is "incomplete".
+            d.dump_no = item.dump
+            d.errors.append(LOST_HEADER_TEXT)
         if not d.owns(item.dump):
             return
         d.lines.append(line)
@@ -153,16 +165,42 @@ class DumpManager:
         if d is None:
             return
         self.current = None
-        record, problems = build_missed_record(
-            d,
-            session_id=self.host.session_id,
-            app=self.host.app,
-            clock=self.host.clock_for_records(),
-            relation=self.host.relation(d.ctx.boot_id),
-            created_ns=self.host.now_ns(),
-        )
+        built = self._build(d)
+        if built is None:
+            return
+        record, problems = built
         if reason is not None:
             problems.insert(0, reason)
         if record.status != OK and not problems:
             problems.append(f"the dump is {record.status}")
         self.host.dump_finished(record, problems, reason)
+
+    def _build(self, d: OpenDump) -> tuple[MissedRecord, list[str]] | None:
+        """The missed record, also when the data makes the build fail: then a record without
+        the dump data (status "failed"; link.txt has all lines). Never lost for bad data."""
+        host = self.host
+        first_error: str | None = None
+        for k, attempt in enumerate((d, replace(d, head=None, radar={}, det={}, end=None))):
+            try:
+                record, problems = build_missed_record(
+                    attempt,
+                    session_id=host.session_id,
+                    app=host.app,
+                    clock=host.clock_for_records(),
+                    relation=host.relation(d.ctx.boot_id),
+                    created_ns=host.now_ns(),
+                )
+            except Exception as exc:  # MemoryError too: bad numbers in a record
+                log.exception("missed record %s: build failed", d.number)
+                if first_error is None:
+                    first_error = f"{type(exc).__name__}: {exc}"
+                continue
+            if k > 0:
+                problems.insert(
+                    0,
+                    f"the record could not be built ({first_error}); it is written without the "
+                    "dump data (link.txt has all lines)",
+                )
+            return record, problems
+        host.error("core", f"missed record {d.number} could not be built: {first_error}")
+        return None
