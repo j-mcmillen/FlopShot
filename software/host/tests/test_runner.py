@@ -79,3 +79,101 @@ def test_runner_in_sim_mode_quits_cleanly(tmp_path: Path) -> None:
     data = read_session(session_folder(tmp_path))
     assert data.info.end_utc is not None and data.partial == []
     assert data.info.counts.missed == 1 and data.info.counts.shots >= 1
+
+
+class NoKeys:
+    def get(self, timeout: float) -> str | None:
+        time.sleep(timeout)
+        return None
+
+
+def test_runner_prints_in_the_main_thread_and_ends_after_seconds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review core-runtime 2: the core only puts its events in a queue; the main thread
+    prints them. A console that waits cannot stop the core."""
+    from flopshot.runner import cli
+
+    threads: set[str] = set()
+    original = cli.print_event
+
+    def spy(event: object) -> None:
+        threads.add(threading.current_thread().name)
+        original(event)
+
+    monkeypatch.setattr(cli, "print_event", spy)
+    code = cli.main(
+        ["--sim", "--every", "0.4", "--seconds", "1.5", "--data-root", str(tmp_path)],
+        keys=NoKeys(),
+    )
+    assert code == 0
+    assert threads == {threading.main_thread().name}
+    text = capsys.readouterr().out
+    assert " PASS " in text and "Counts:" in text and "session ended" in text
+    assert read_session(session_folder(tmp_path)).info.end_utc is not None
+
+
+def test_runner_exits_with_1_after_an_end_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review core-runtime 7."""
+    from flopshot.core import app as app_mod
+    from flopshot.runner import cli
+
+    real = app_mod.finish_session
+
+    def failing(*args: object, **kwargs: object) -> object:
+        info, _ = real(*args, **kwargs)  # type: ignore[arg-type]
+        return info, "the storage writer did not stop in 60 s"
+
+    monkeypatch.setattr(app_mod, "finish_session", failing)
+    code = cli.main(["--sim", "--seconds", "0.3", "--data-root", str(tmp_path)], keys=NoKeys())
+    assert code == 1
+    assert "ERROR   the storage writer did not stop" in capsys.readouterr().out
+
+
+def test_runner_session_in_use_gives_a_clear_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from flopshot.core.app import CaptureApp
+    from flopshot.runner import cli
+    from flopshot.storage.session import SessionInUseError
+
+    def in_use(self: object) -> None:
+        raise SessionInUseError("session.lock is held")
+
+    monkeypatch.setattr(CaptureApp, "start", in_use)
+    code = cli.main(["--sim", "--seconds", "0.3", "--data-root", str(tmp_path)], keys=NoKeys())
+    assert code == 1
+    assert cli.IN_USE_TEXT in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGINT to a child process: POSIX only")
+def test_runner_ctrl_c_twice_still_ends_the_session(tmp_path: Path) -> None:
+    """Review core-runtime 4 (reviewer script sigint.py): the second Ctrl+C came during
+    app.end() and left the session without its end."""
+    import signal
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "flopshot.runner.cli", "--sim", "--every", "0.5"]
+        + ["--data-root", str(tmp_path)],
+        cwd=HOST_DIR,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+    )
+    try:
+        time.sleep(3.0)
+        proc.send_signal(signal.SIGINT)
+        time.sleep(0.15)
+        proc.send_signal(signal.SIGINT)
+        out, _ = proc.communicate(timeout=60)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    assert proc.returncode == 0, out
+    assert "Traceback" not in out
+    data = read_session(session_folder(tmp_path))
+    assert data.info.end_utc is not None and data.partial == []

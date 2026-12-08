@@ -35,6 +35,10 @@ class JobDone:
 class Jobs(Protocol):
     def submit(self, tag: str, fn: Callable[[], Any], **data: Any) -> None: ...
 
+    def drop_queued(self) -> list[str]:
+        """Remove the jobs that did not start. Returns their tags."""
+        ...
+
     def close(self, timeout: float | None = None) -> None: ...
 
 
@@ -61,6 +65,23 @@ class JobRunner:
         if self._closed:
             raise RuntimeError("the job runner is closed")
         self._queue.put((tag, fn, data))
+
+    def drop_queued(self) -> list[str]:
+        """Remove the jobs that did not start (the job in work continues). Their tags."""
+        dropped: list[str] = []
+        stop_marker = False
+        while True:
+            try:
+                item = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if item is None:
+                stop_marker = True
+            else:
+                dropped.append(item[0])
+        if stop_marker:
+            self._queue.put(None)
+        return dropped
 
     def close(self, timeout: float | None = None) -> None:
         """Run the queued jobs, then stop the thread."""
@@ -101,6 +122,11 @@ class ManualJobs:
             tag, fn, data = self.queued.pop(0)
             out.append(run_job(tag, fn, data))
         return out
+
+    def drop_queued(self) -> list[str]:
+        dropped = [tag for tag, _, _ in self.queued]
+        self.queued.clear()
+        return dropped
 
     def close(self, timeout: float | None = None) -> None:
         """As ``JobRunner.close``: the queued jobs run; nobody gets their results."""

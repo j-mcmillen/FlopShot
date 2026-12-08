@@ -6,8 +6,10 @@ services, the user commands (commands.py), the results of the storage writer
 All state lives in the core thread; there are no locks on it. ``handle`` and ``tick`` are
 public so that the tests can drive the core without its thread.
 
-Outputs: core events (outputs.py) to the listeners and to ``events``; each completed record
-to the record consumers (design section 16): first the storage writer, then the others.
+Outputs: core events (outputs.py) to the listeners (and to ``events`` if ``keep_events``);
+each completed record to the record consumers (design section 16): first the storage writer,
+then the others, then the ``RecordCompleted`` event. A listener runs in the core thread: it
+must only put the event in a queue (a console that waits must not stop the core).
 
 The core writes no files (design section 6). events.jsonl lines and session.json changes go
 to the storage writer as tasks (``submit_task``), labels.json changes as ``submit_labels``,
@@ -142,7 +144,7 @@ class Core:
         disk_usage: UsageFunction | None = None,
         data_root: Path | None = None,
         app: AppInfo | None = None,
-        keep_events: bool = True,
+        keep_events: bool = False,
     ) -> None:
         self.session = session
         self.clock = clock
@@ -206,6 +208,10 @@ class Core:
         self.check_disk()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
 
     def join(self, timeout: float | None = None) -> bool:
         if self._thread is not None:
@@ -407,6 +413,7 @@ class Core:
             for r in checks.get("results", [])
             if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
         )
+        self._deliver(record)  # design 16: the writer first
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -419,7 +426,6 @@ class Core:
                 record,
             )
         )
-        self._deliver(record)
 
     def request_dump(self, seconds: int) -> None:
         self._link_job("dump", f"dump {seconds}")
@@ -443,6 +449,7 @@ class Core:
                 "core",
                 f"missed record {record.number} ({record.status}): " + "; ".join(problems) + ".",
             )
+        self._deliver(record)  # design 16: the writer first
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -455,7 +462,6 @@ class Core:
                 record,
             )
         )
-        self._deliver(record)
 
     def _deliver(self, record: Record) -> None:
         """Give a completed record to the record consumers: the writer first (design 16)."""
@@ -876,12 +882,24 @@ class Core:
     # ================================================================== session end
 
     def end_session(self) -> None:
-        """Stop the capture: the open records, ``stop``, the cameras (in the core thread)."""
+        """Stop the capture: the open records, ``stop``, the cameras (in the core thread).
+
+        ``ended`` is True at the end also after an error, so the thread and ``join`` end.
+        """
         if self.ended or self._ending:
             return
         self._ending = True
-        # Design 9: the end of a session sends stop. It never arms. A shot that the stop ends
-        # still sends its records: take them during a short grace time.
+        try:
+            self._end_capture()
+        finally:
+            self.ended = True
+
+    def _end_capture(self) -> None:
+        # Design 9: the end of a session sends stop. It never arms. stop is the last command:
+        # the link jobs that still wait are dropped (before and after the grace time).
+        self._drop_link_jobs()
+        # A shot that the stop ends still sends its records: take them during a short grace
+        # time.
         if self._link is not None and self.link_ready:
             try:
                 reply = self._link.request("stop")
@@ -890,6 +908,7 @@ class Core:
             except LinkError as exc:
                 self.warn("link", f"'stop' at the session end was not done: {exc}")
             self._grace(self.config.end_grace_s)
+        self._drop_link_jobs()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
         if self.dumps.active:
@@ -905,7 +924,11 @@ class Core:
         self._link_jobs.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
-        self.ended = True
+
+    def _drop_link_jobs(self) -> None:
+        dropped = self._link_jobs.drop_queued()
+        if dropped:
+            log.info("session end: link jobs not sent: %s", ", ".join(dropped))
 
     def _grace(self, seconds: float) -> None:
         """Handle the inputs that arrive in the next ``seconds`` (not a second session end)."""
@@ -982,4 +1005,9 @@ def finish_session(
     try:
         return session.end(), error
     except Exception as exc:
-        return session.info, f"the session end was not written: {exc}"
+        text = f"the session end was not written: {type(exc).__name__}: {exc}"
+        try:
+            session.close()  # release the lock; end_utc stays null
+        except Exception as close_exc:
+            text += f"; the session close failed too: {close_exc}"
+        return session.info, text if error is None else f"{error}; {text}"

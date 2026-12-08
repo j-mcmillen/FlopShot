@@ -9,21 +9,37 @@ THIS PROGRAM NEVER ARMS THE STROBE. It sends only the commands of core/safety.py
 - Real mode: ``--port COM5`` and the OpenCV cameras in stream mode.
 
 Keys: m missed shot, f false trigger, b bad capture, u undo, q quit (ends the session).
+
+The core gives its events to a queue; the main thread prints them. Thus a console that waits
+(for example a QuickEdit selection in a Windows console) never stops the core. Ctrl+C ends
+the session; a second Ctrl+C during the end does not stop the end. The exit code is 1 if the
+session did not start or its end had an error.
 """
 
 from __future__ import annotations
 
 import argparse
+import queue
+import signal
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from flopshot.core.startup import set_opencv_environment
+# No OpenCV import: prepare_environment() must run before anything loads cv2.
+from flopshot.cameras import prepare_environment
 
 KEYS_TEXT = "Keys: m missed shot, f false trigger, b bad capture, u undo, q quit."
 NO_ARM_TEXT = "This program does not arm the strobe."
+ENDING_TEXT = "The session ends. Wait: the records are written. Ctrl+C does not stop this."
+OPENCV_LATE_TEXT = (
+    "WARNING OpenCV was loaded before the app set its environment: the cameras can open slowly."
+)
+IN_USE_TEXT = (
+    "ERROR   The session folder is in use by another FlopShot program. Close it, then try again."
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -104,6 +120,16 @@ def print_event(event: Any) -> None:
         print(f"{_clock_text()} {text}", flush=True)
 
 
+def print_queued(events: queue.SimpleQueue[Any]) -> None:
+    """Print the events that the core put in the queue (in the main thread)."""
+    while True:
+        try:
+            event = events.get_nowait()
+        except queue.Empty:
+            return
+        print_event(event)
+
+
 def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     if args.no_cameras:
         return {}
@@ -116,13 +142,17 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str] | None = None, keys: Any = None) -> int:
+    # First: the OpenCV environment, before anything imports cv2 (camera probe, issue #26).
+    environment_ok = prepare_environment()
     args = build_parser().parse_args(argv)
-    set_opencv_environment()  # before the first OpenCV call (camera probe, issue #26)
+    if not environment_ok:
+        print(OPENCV_LATE_TEXT, flush=True)
 
     from flopshot.core import commands as cmd
     from flopshot.core.app import CaptureApp, SessionParams
     from flopshot.link.transport import SerialTransport, TcpTransport
     from flopshot.runner.keys import KeyReader
+    from flopshot.storage.session import SessionInUseError
 
     sim = None
     if args.sim:
@@ -147,8 +177,23 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         ball=args.ball,
         player=args.player,
     )
-    app = CaptureApp(params, transport, cameras, listeners=[print_event])
-    app.start()
+    # The listener runs in the core thread: it only puts the event in the queue.
+    events: queue.SimpleQueue[Any] = queue.SimpleQueue()
+    app = CaptureApp(params, transport, cameras, listeners=[events.put])
+    try:
+        app.start()
+    except SessionInUseError:
+        print_queued(events)
+        print(IN_USE_TEXT, flush=True)
+        if sim is not None:
+            sim.close()
+        return 1
+    except Exception as exc:
+        print_queued(events)
+        print(f"ERROR   The session did not start: {type(exc).__name__}: {exc}", flush=True)
+        if sim is not None:
+            sim.close()
+        return 1
     assert app.session is not None
     print(f"Session folder: {app.session.folder}", flush=True)
     print(NO_ARM_TEXT, flush=True)
@@ -162,8 +207,10 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         "b": lambda: cmd.ToggleReport("bad_capture"),
         "u": cmd.UndoLabel,
     }
+    info = None
     try:
         while True:
+            print_queued(events)
             key = reader.get(0.1)
             if key == "q" or (key == "\x04" and args.seconds is None):
                 break
@@ -179,12 +226,40 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     except KeyboardInterrupt:
         print("Ctrl+C: the session ends.", flush=True)
     finally:
-        info = app.end()
-        if sim is not None:
-            sim.close()
+        with sigint_ignored(lambda: print(ENDING_TEXT, flush=True)):
+            print(ENDING_TEXT, flush=True)
+            info = app.end()
+            print_queued(events)
+            if sim is not None:
+                sim.close()
     if info is not None:
         print(f"Counts: {info.counts.to_json()}", flush=True)
+    if info is None or app.end_errors:
+        for text in app.end_errors:
+            print(f"ERROR   {text}", flush=True)
+        return 1
     return 0
+
+
+class sigint_ignored:  # noqa: N801 (a context manager used as a statement)
+    """During the session end, Ctrl+C only prints a text: a second Ctrl+C must not leave the
+    session without its end (review core-runtime 4)."""
+
+    def __init__(self, on_sigint: Callable[[], None]) -> None:
+        self._on_sigint = on_sigint
+        self._old: Any = None
+        self._set = False
+
+    def __enter__(self) -> None:
+        try:
+            self._old = signal.signal(signal.SIGINT, lambda signum, frame: self._on_sigint())
+            self._set = True
+        except ValueError:  # not the main thread: no signal handler possible
+            self._set = False
+
+    def __exit__(self, *exc: object) -> None:
+        if self._set:
+            signal.signal(signal.SIGINT, self._old)
 
 
 if __name__ == "__main__":
