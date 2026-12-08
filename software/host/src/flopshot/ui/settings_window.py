@@ -1,0 +1,940 @@
+"""Settings window (design 10.2, issue #35).
+
+A non-modal dialog with four tabs:
+
+- Controller: the controller settings from ``get`` with their ranges (controller-link 7.3).
+  Apply sends ``ChangeSetting`` for each value that the user changed. Each
+  ``ControllerSettings`` from the core sets the editors to the controller values again.
+- Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
+  sends ``SetCameraControls`` with the changed controls. The image format is read-only.
+- Session: the arm time (10 s to 600 s) and the data root (read-only).
+- Strobe: the bench arm for the first-power procedure (design 9), with the warning. Only the
+  "Yes" answer of the confirmation dialog sends ``BenchArm(seconds, confirmed=True)``. No key
+  starts the bench arm.
+
+The window only sends commands to the core through the app proxy. It never sends link
+commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window); the Close
+button closes the window.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Protocol
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeyEvent
+from PySide6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDoubleSpinBox,
+    QFormLayout,
+    QGridLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QPushButton,
+    QScrollArea,
+    QSpinBox,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
+from flopshot.core import commands as cmd
+
+if TYPE_CHECKING:
+    from flopshot.core.outputs import ArmState, CameraStatus, Message
+
+CAMERAS: tuple[str, ...] = ("a", "b")
+
+# The arm time setting (design 9, contract SetArmTime).
+ARM_TIME_MIN_S = 10
+ARM_TIME_MAX_S = 600
+ARM_TIME_DEFAULT_S = 300
+
+# Bench arm limits: firmware README rule R5 (each arm 600 s maximum). The firmware default
+# arm time (30 s) is the first value of the field.
+BENCH_MIN_S = 1
+BENCH_MAX_S = 600
+BENCH_DEFAULT_S = 30
+# Names in ControllerSettings.ranges that can give the bench arm limits (if the core sends
+# one). The firmware limit above is never exceeded.
+BENCH_RANGE_NAMES: tuple[str, ...] = ("bench_s", "arm_s")
+
+SAFETY_DOCUMENT = "docs/safety.md"
+WARNING_TEXT = (
+    "WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ THE SAFETY "
+    f"DOCUMENT ({SAFETY_DOCUMENT}) BEFORE YOU OPERATE THE STROBE FROM THE APP."
+)
+BENCH_INFO_TEXT = (
+    "Use the bench arm only for the first-power procedure. The bank voltage can be 15.8 V or "
+    "less. The bench arm has no extension. Keep the eyes of persons and animals away from the "
+    "emitters. Push Stop (or Esc) to disarm the strobe immediately."
+)
+
+# Camera controls that are not set through SetCameraControls but are shown as information.
+CAMERA_INFO_FIELDS: tuple[tuple[str, str], ...] = (
+    ("mode", "Mode"),
+    ("format", "Format"),
+    ("encoding", "Encoding"),
+    ("pixels", "Pixels"),
+    ("fps", "Frames per second"),
+    ("exposure_unit", "Exposure unit"),
+    ("exposure_auto", "Exposure automatic"),
+    ("backend", "Backend"),
+    ("controls_source", "Controls read from"),
+)
+# The controls in this order first. Exposure and gain are always shown.
+FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
+# A control without a known range.
+CONTROL_LIMIT = 1_000_000.0
+
+INT_LIMIT = 2_147_483_647  # QSpinBox
+
+_last_arm_time_s = ARM_TIME_DEFAULT_S
+
+
+class SettingsEvents(Protocol):
+    """The signals of the UI event hub (ui/bridge.py UiEvents) that this window uses.
+
+    Each signal carries the core output object (Signal(object)).
+    """
+
+    controller_settings: Any  # ControllerSettings
+    arm_state: Any  # ArmState
+    camera_status: Any  # CameraStatus
+    message: Any  # Message
+    session_ended: Any  # SessionEnded
+
+
+class SettingsProxy(Protocol):
+    """The part of the app proxy (ui/bridge.py) that this window uses.
+
+    The window also reads ``params`` and ``session`` (CaptureApp, read only) if the proxy has
+    them, for the data root display.
+    """
+
+    events: SettingsEvents
+
+    def command(self, command: object) -> None: ...
+
+    def camera_settings(self, camera: str) -> dict[str, Any]: ...
+
+
+# ----- ranges (no Qt) -------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Range:
+    """The range of one setting: numbers from minimum to maximum, or a list of choices."""
+
+    minimum: float | None = None
+    maximum: float | None = None
+    choices: tuple[object, ...] | None = None
+    is_float: bool = False
+
+    def text(self) -> str:
+        if self.choices is not None:
+            return ", ".join(str(c) for c in self.choices)
+        if self.minimum is None or self.maximum is None:
+            return "range not known"
+        return f"{_number_text(self.minimum)} to {_number_text(self.maximum)}"
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)
+
+
+def _number_text(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else f"{value:g}"
+
+
+def parse_range(raw: object, value: object = None) -> Range | None:
+    """The range of a setting from ControllerSettings.ranges.
+
+    Controller-link 7.3 gives ``[minimum, maximum]`` for a number and the list of the
+    permitted values for a choice. A dict with ``min``/``max`` (or ``minimum``/``maximum``)
+    or ``choices``/``values`` is also accepted. Returns None if the range is not usable.
+    """
+    lo: object = None
+    hi: object = None
+    choices: object = None
+    if isinstance(raw, Mapping):
+        lo = raw.get("min", raw.get("minimum"))
+        hi = raw.get("max", raw.get("maximum"))
+        choices = raw.get("choices", raw.get("values"))
+    elif isinstance(raw, list | tuple):
+        if len(raw) == 2 and _is_number(raw[0]) and _is_number(raw[1]):
+            lo, hi = raw
+        elif raw:
+            choices = raw
+    if choices is not None:
+        if isinstance(choices, list | tuple) and choices:
+            return Range(choices=tuple(choices))
+        return None
+    if _is_number(lo) and _is_number(hi):
+        assert isinstance(lo, int | float) and isinstance(hi, int | float)
+        if lo > hi:
+            return None
+        is_float = any(isinstance(v, float) for v in (lo, hi, value))
+        return Range(minimum=float(lo), maximum=float(hi), is_float=is_float)
+    return None
+
+
+def bench_limits(ranges: Mapping[str, object] | None) -> tuple[int, int]:
+    """The bench arm seconds: from the controller ranges if given, else firmware rule R5.
+
+    The result is never wider than 1 s to 600 s.
+    """
+    for name in BENCH_RANGE_NAMES:
+        rng = parse_range((ranges or {}).get(name))
+        if rng is not None and rng.minimum is not None and rng.maximum is not None:
+            lo = max(BENCH_MIN_S, int(rng.minimum))
+            hi = min(BENCH_MAX_S, int(rng.maximum))
+            if lo <= hi:
+                return lo, hi
+    return BENCH_MIN_S, BENCH_MAX_S
+
+
+# ----- editors --------------------------------------------------------------------------------
+
+
+class SettingEditor:
+    """One editor widget for one value: a spin box, a float spin box, a choice or a text."""
+
+    def __init__(self, name: str, value: object, rng: Range | None, parent: QWidget) -> None:
+        self.name = name
+        self.range = rng
+        self.kind: type = type(value) if value is not None else str
+        self._setting = True  # no change reports while the widget is built
+        self.baseline: object = None
+        self.on_change: Callable[[SettingEditor], None] | None = None
+        self.out_of_range = False
+        self._choices: list[object] = []
+        self.widget: QWidget
+        if rng is not None and rng.choices is not None:
+            combo = QComboBox(parent)
+            self._choices = list(rng.choices)
+            combo.addItems([str(c) for c in self._choices])
+            combo.currentIndexChanged.connect(self._changed)
+            self.widget = combo
+        elif rng is not None and rng.is_float:
+            spin = QDoubleSpinBox(parent)
+            spin.setDecimals(3)
+            assert rng.minimum is not None and rng.maximum is not None
+            spin.setRange(rng.minimum, rng.maximum)
+            spin.setSingleStep(_step(rng.minimum, rng.maximum))
+            spin.valueChanged.connect(self._changed)
+            self.widget = spin
+        elif rng is not None:
+            ispin = QSpinBox(parent)
+            assert rng.minimum is not None and rng.maximum is not None
+            ispin.setRange(max(-INT_LIMIT, int(rng.minimum)), min(INT_LIMIT, int(rng.maximum)))
+            ispin.valueChanged.connect(self._changed)
+            self.widget = ispin
+        else:
+            edit = QLineEdit(parent)
+            edit.textEdited.connect(self._changed)
+            self.widget = edit
+        self.widget.setObjectName(f"setting_{name}")
+        self.set_value(value)
+
+    def _changed(self, *_args: object) -> None:
+        if not self._setting and self.on_change is not None:
+            self.on_change(self)
+
+    def set_value(self, value: object) -> None:
+        """Show the controller value. This value becomes the baseline (not changed)."""
+        self._setting = True
+        try:
+            w = self.widget
+            self.out_of_range = False
+            if isinstance(w, QComboBox):
+                index = self._choice_index(value)
+                self.out_of_range = index < 0
+                w.setCurrentIndex(max(index, 0))
+            elif isinstance(w, QDoubleSpinBox | QSpinBox):
+                number = float(value) if _is_number(value) else w.minimum()
+                self.out_of_range = not (w.minimum() <= number <= w.maximum())
+                if isinstance(w, QSpinBox):
+                    w.setValue(round(number))
+                else:
+                    w.setValue(number)
+            elif isinstance(w, QLineEdit):
+                w.setText("" if value is None else str(value))
+            if value is not None:
+                self.kind = type(value)
+            self.baseline = self.value()
+        finally:
+            self._setting = False
+
+    def _choice_index(self, value: object) -> int:
+        for i, choice in enumerate(self._choices):
+            if choice == value or str(choice) == str(value):
+                return i
+        return -1
+
+    def value(self) -> object:
+        """The value in the editor (int, float or the choice as the controller gave it).
+
+        Raises ValueError if a text cannot be converted to the type of the controller value.
+        """
+        w = self.widget
+        if isinstance(w, QComboBox):
+            index = w.currentIndex()
+            return self._choices[index] if 0 <= index < len(self._choices) else None
+        if isinstance(w, QSpinBox):
+            return int(w.value())
+        if isinstance(w, QDoubleSpinBox):
+            return round(float(w.value()), w.decimals())
+        assert isinstance(w, QLineEdit)
+        text = w.text().strip()
+        if self.kind is int:
+            return int(text)
+        if self.kind is float:
+            return float(text)
+        return text
+
+    def changed(self) -> bool:
+        try:
+            return self.value() != self.baseline
+        except ValueError:
+            return True
+
+
+def _step(lo: float, hi: float) -> float:
+    span = hi - lo
+    if span <= 10:
+        return 0.1
+    if span <= 1000:
+        return 0.5
+    return 1.0
+
+
+def _mark(label: QLabel, changed: bool) -> None:
+    font = label.font()
+    font.setBold(changed)
+    label.setFont(font)
+
+
+def _no_auto_default(widget: QWidget) -> None:
+    """No button of the window reacts to Enter: only a click operates a button."""
+    for button in widget.findChildren(QPushButton):
+        button.setAutoDefault(False)
+        button.setDefault(False)
+
+
+# ----- tabs -----------------------------------------------------------------------------------
+
+
+class ControllerTab(QWidget):
+    def __init__(self, window: SettingsWindow) -> None:
+        super().__init__(window)
+        self.window_ = window
+        self.editors: dict[str, SettingEditor] = {}
+        self.labels: dict[str, QLabel] = {}
+        self.range_labels: dict[str, QLabel] = {}
+        self.ranges: dict[str, object] = {}
+
+        self.status = QLabel("Waiting for the controller settings.", self)
+        self.status.setWordWrap(True)
+        self.grid_host = QWidget(self)
+        self.grid = QGridLayout(self.grid_host)
+        self.grid.addWidget(QLabel("<b>Setting</b>"), 0, 0)
+        self.grid.addWidget(QLabel("<b>Value</b>"), 0, 1)
+        self.grid.addWidget(QLabel("<b>Range</b>"), 0, 2)
+        self.grid.setColumnStretch(3, 1)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.grid_host)
+
+        self.read_button = QPushButton("Read again", self)
+        self.read_button.clicked.connect(self.read)
+        self.apply_button = QPushButton("Apply", self)
+        self.apply_button.clicked.connect(self.apply)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.read_button)
+        buttons.addStretch(1)
+        buttons.addWidget(self.apply_button)
+
+        layout = QVBoxLayout(self)
+        layout.addWidget(scroll, 1)
+        layout.addWidget(self.status)
+        layout.addLayout(buttons)
+
+    def read(self) -> None:
+        self.status.setText("Waiting for the controller settings.")
+        self.window_.send(cmd.ReadSettings())
+
+    def show_settings(self, values: Mapping[str, object], ranges: Mapping[str, object]) -> None:
+        self.ranges = dict(ranges)
+        for name, value in values.items():
+            editor = self.editors.get(name)
+            rng = parse_range(ranges.get(name), value)
+            if editor is None or editor.range != rng:
+                self._add_row(name, value, rng)
+            else:
+                editor.set_value(value)
+            self._update_row(name)
+
+    def _add_row(self, name: str, value: object, rng: Range | None) -> None:
+        old = self.editors.pop(name, None)
+        if old is not None:
+            row = self._row_of(name)
+            self.grid.removeWidget(old.widget)
+            old.widget.deleteLater()
+        else:
+            row = self.grid.rowCount()
+            label = QLabel(name, self.grid_host)
+            self.labels[name] = label
+            self.range_labels[name] = QLabel("", self.grid_host)
+            self.grid.addWidget(label, row, 0)
+            self.grid.addWidget(self.range_labels[name], row, 2)
+        editor = SettingEditor(name, value, rng, self.grid_host)
+        editor.on_change = lambda e: self._update_row(e.name)
+        self.editors[name] = editor
+        self.grid.addWidget(editor.widget, row, 1)
+        self.range_labels[name].setText(rng.text() if rng else "range not known")
+
+    def _row_of(self, name: str) -> int:
+        index = self.grid.indexOf(self.labels[name])
+        row, _col, _rs, _cs = self.grid.getItemPosition(index)
+        return row
+
+    def _update_row(self, name: str) -> None:
+        editor = self.editors[name]
+        _mark(self.labels[name], editor.changed())
+        rng = editor.range
+        text = rng.text() if rng else "range not known"
+        if editor.out_of_range:
+            text += " (the controller value is outside the range)"
+        self.range_labels[name].setText(text)
+
+    def changes(self) -> dict[str, object]:
+        """The changed values. Raises ValueError with a text for a value that is not valid."""
+        out: dict[str, object] = {}
+        for name, editor in self.editors.items():
+            try:
+                value = editor.value()
+            except ValueError:
+                raise ValueError(f"{name}: the value is not a {editor.kind.__name__}") from None
+            if value != editor.baseline:
+                out[name] = value
+        return out
+
+    def apply(self) -> None:
+        try:
+            changes = self.changes()
+        except ValueError as exc:
+            self.status.setText(f"Not sent: {exc}")
+            return
+        if not changes:
+            self.status.setText("No value is changed.")
+            return
+        for name, value in changes.items():
+            self.window_.send(cmd.ChangeSetting(name=name, value=value))
+        names = ", ".join(changes)
+        self.status.setText(f"Sent: {names}. Waiting for the controller.")
+
+
+class CameraBox(QGroupBox):
+    """The controls and the image format of one camera."""
+
+    def __init__(self, window: SettingsWindow, camera: str, parent: QWidget) -> None:
+        super().__init__(f"Camera {camera.upper()}", parent)
+        self.window_ = window
+        self.camera = camera
+        self.editors: dict[str, QDoubleSpinBox] = {}
+        self.baselines: dict[str, float] = {}
+        self.labels: dict[str, QLabel] = {}
+        self.info: dict[str, QLabel] = {}
+        self.not_read: set[str] = set()
+
+        self.form = QFormLayout()
+        self.info_form = QFormLayout()
+        self.status = QLabel("", self)
+        self.status.setWordWrap(True)
+        self.read_button = QPushButton("Read again", self)
+        self.read_button.clicked.connect(self.refresh)
+        self.apply_button = QPushButton("Apply", self)
+        self.apply_button.clicked.connect(self.apply)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.read_button)
+        buttons.addStretch(1)
+        buttons.addWidget(self.apply_button)
+        layout = QVBoxLayout(self)
+        layout.addLayout(self.form)
+        layout.addWidget(QLabel("<b>Image</b>", self))
+        layout.addLayout(self.info_form)
+        layout.addStretch(1)
+        layout.addWidget(self.status)
+        layout.addLayout(buttons)
+
+    def refresh(self) -> None:
+        """Read camera_settings() and show the values. The shown values become the baseline."""
+        try:
+            settings = dict(self.window_.proxy.camera_settings(self.camera) or {})
+        except Exception as exc:
+            self.status.setText(f"The camera settings are not known: {exc}")
+            settings = {}
+        else:
+            self.status.setText("" if settings else "The camera settings are not known.")
+        ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
+        for name in control_names(settings):
+            value = control_value(settings, name)
+            rng = parse_range((ranges or {}).get(name), value)
+            spin = self.editors.get(name)
+            if spin is None:
+                spin = QDoubleSpinBox(self)
+                spin.setObjectName(f"camera_{self.camera}_{name}")
+                spin.setDecimals(2)
+                label = QLabel(name, self)
+                self.labels[name] = label
+                self.editors[name] = spin
+                self.form.addRow(label, spin)
+                spin.valueChanged.connect(lambda _v, n=name: self._mark(n))
+            lo, hi = -CONTROL_LIMIT, CONTROL_LIMIT
+            if rng is not None and rng.minimum is not None and rng.maximum is not None:
+                lo, hi = rng.minimum, rng.maximum
+            spin.blockSignals(True)
+            spin.setRange(lo, hi)
+            spin.setValue(float(value) if _is_number(value) else max(lo, min(hi, 0.0)))
+            spin.blockSignals(False)
+            spin.setToolTip("" if rng is None else f"Range: {rng.text()}")
+            self.baselines[name] = spin.value()
+            if _is_number(value):
+                self.not_read.discard(name)
+            else:
+                self.not_read.add(name)
+            self._mark(name)
+        for key, title in CAMERA_INFO_FIELDS:
+            label = self.info.get(key)
+            if label is None:
+                label = QLabel("", self)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                self.info[key] = label
+                self.info_form.addRow(title, label)
+            label.setText(_info_text(settings.get(key)))
+        size = self.info.get("size")
+        if size is None:
+            size = QLabel("", self)
+            self.info["size"] = size
+            self.info_form.insertRow(0, "Size", size)
+        width, height = settings.get("width"), settings.get("height")
+        size.setText(f"{width} x {height}" if width and height else "not known")
+
+    def _mark(self, name: str) -> None:
+        label = self.labels[name]
+        changed = self.editors[name].value() != self.baselines.get(name)
+        _mark(label, changed)
+        label.setText(f"{name} (not read)" if name in self.not_read and not changed else name)
+
+    def changes(self) -> dict[str, float]:
+        return {
+            name: float(spin.value())
+            for name, spin in self.editors.items()
+            if spin.value() != self.baselines.get(name)
+        }
+
+    def apply(self) -> None:
+        controls = self.changes()
+        if not controls:
+            self.status.setText("No control is changed.")
+            return
+        self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls))
+        self.status.setText(f"Sent: {', '.join(controls)}. Waiting for the camera.")
+
+
+def control_names(settings: Mapping[str, object]) -> list[str]:
+    """Exposure and gain, then the other settable controls that have a number."""
+    names = list(FIRST_CONTROLS)
+    for name in SETTABLE_CONTROLS:
+        if name not in names and _is_number(control_value(settings, name)):
+            names.append(name)
+    return names
+
+
+def control_value(settings: Mapping[str, object], name: str) -> object:
+    """The value of a control. The device names (DirectShow) are also accepted."""
+    if name in settings:
+        return settings[name]
+    return settings.get(SETTABLE_CONTROLS.get(name, name))
+
+
+def _info_text(value: object) -> str:
+    if value is None:
+        return "not known"
+    if isinstance(value, float):
+        return f"{value:g}"
+    return str(value)
+
+
+class CamerasTab(QWidget):
+    def __init__(self, window: SettingsWindow) -> None:
+        super().__init__(window)
+        self.boxes = {c: CameraBox(window, c, self) for c in CAMERAS}
+        layout = QHBoxLayout(self)
+        for c in CAMERAS:
+            layout.addWidget(self.boxes[c], 1)
+
+
+class SessionTab(QWidget):
+    def __init__(self, window: SettingsWindow) -> None:
+        super().__init__(window)
+        self.window_ = window
+        self.arm_time = QSpinBox(self)
+        self.arm_time.setObjectName("arm_time")
+        self.arm_time.setRange(ARM_TIME_MIN_S, ARM_TIME_MAX_S)
+        self.arm_time.setSuffix(" s")
+        self.arm_time.setValue(_last_arm_time_s)
+        self.arm_apply = QPushButton("Apply", self)
+        self.arm_apply.clicked.connect(self.apply_arm_time)
+        row = QHBoxLayout()
+        row.addWidget(self.arm_time)
+        row.addWidget(self.arm_apply)
+        row.addStretch(1)
+        self.data_root = QLineEdit(self)
+        self.data_root.setReadOnly(True)
+        self.session_folder = QLineEdit(self)
+        self.session_folder.setReadOnly(True)
+        self.status = QLabel("", self)
+        self.status.setWordWrap(True)
+        form = QFormLayout()
+        form.addRow("Arm time", row)
+        form.addRow(
+            "",
+            QLabel(
+                f"The strobe disarms at the end of the arm time ({ARM_TIME_MIN_S} s to "
+                f"{ARM_TIME_MAX_S} s). Each key in the main window starts the arm time again.",
+                self,
+            ),
+        )
+        form.addRow("Data root", self.data_root)
+        form.addRow("Session folder", self.session_folder)
+        form.addRow("", QLabel("Edit the club list in the start-session window.", self))
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.status)
+        layout.addStretch(1)
+        self.refresh()
+
+    def refresh(self) -> None:
+        root, folder = data_root_texts(self.window_.proxy)
+        self.data_root.setText(root)
+        self.session_folder.setText(folder)
+
+    def apply_arm_time(self) -> None:
+        global _last_arm_time_s
+        seconds = int(self.arm_time.value())
+        if not ARM_TIME_MIN_S <= seconds <= ARM_TIME_MAX_S:  # the spin box prevents this
+            self.status.setText(f"The arm time must be {ARM_TIME_MIN_S} s to {ARM_TIME_MAX_S} s.")
+            return
+        _last_arm_time_s = seconds
+        self.window_.send(cmd.SetArmTime(seconds=seconds))
+        self.status.setText(f"Arm time sent: {seconds} s.")
+
+
+def data_root_texts(proxy: object) -> tuple[str, str]:
+    """The data root and the session folder, from the proxy's ``session`` or ``params``."""
+    session = getattr(proxy, "session", None)
+    folder = getattr(session, "folder", None)
+    if folder is not None:
+        return str(folder.parent), str(folder)
+    params = getattr(proxy, "params", None)
+    root = getattr(params, "data_root", None)
+    if root is not None:
+        return str(root), "no session"
+    try:
+        from flopshot.storage import default_data_root
+
+        return f"{default_data_root()} (default)", "no session"
+    except Exception:  # pragma: no cover - only if the storage package changes
+        return "not known", "no session"
+
+
+class StrobeTab(QWidget):
+    """The bench arm (first-power procedure) and the Stop button."""
+
+    def __init__(self, window: SettingsWindow, clock: Callable[[], int]) -> None:
+        super().__init__(window)
+        self.window_ = window
+        self._clock = clock
+        self.arm_state: ArmState | None = None
+
+        warning = QLabel(WARNING_TEXT, self)
+        warning.setObjectName("bench_warning")
+        warning.setWordWrap(True)
+        warning.setStyleSheet("color: #d00000; font-weight: bold; font-size: 14pt;")
+        info = QLabel(BENCH_INFO_TEXT, self)
+        info.setWordWrap(True)
+
+        self.seconds = QSpinBox(self)
+        self.seconds.setObjectName("bench_seconds")
+        self.seconds.setSuffix(" s")
+        self.set_limits(BENCH_MIN_S, BENCH_MAX_S)
+        self.seconds.setValue(BENCH_DEFAULT_S)
+        self.limits_label = QLabel("", self)
+        self._show_limits()
+
+        self.bench_button = QPushButton("Start the bench arm...", self)
+        self.bench_button.setObjectName("bench_button")
+        self.bench_button.setStyleSheet("color: #d00000; font-weight: bold;")
+        # A click only: no shortcut, and no keyboard focus (Space cannot push it).
+        self.bench_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.bench_button.clicked.connect(self.ask_bench_arm)
+        self.stop_button = QPushButton("Stop (Esc)", self)
+        self.stop_button.setObjectName("stop_button")
+        self.stop_button.setStyleSheet("font-weight: bold;")
+        self.stop_button.clicked.connect(window.stop)
+
+        self.state_label = QLabel("Strobe state: not known.", self)
+        self.state_label.setWordWrap(True)
+
+        group = QGroupBox("Strobe: bench arm for the first-power procedure", self)
+        form = QFormLayout()
+        seconds_row = QHBoxLayout()
+        seconds_row.addWidget(self.seconds)
+        seconds_row.addWidget(self.limits_label)
+        seconds_row.addStretch(1)
+        form.addRow("Arm time", seconds_row)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.bench_button)
+        buttons.addStretch(1)
+        buttons.addWidget(self.stop_button)
+        g = QVBoxLayout(group)
+        g.addWidget(warning)
+        g.addWidget(info)
+        g.addLayout(form)
+        g.addWidget(self.state_label)
+        g.addLayout(buttons)
+        layout = QVBoxLayout(self)
+        layout.addWidget(group)
+        layout.addStretch(1)
+
+        self.countdown = QTimer(self)
+        self.countdown.setInterval(500)
+        self.countdown.timeout.connect(self._show_state)
+
+    def set_limits(self, lo: int, hi: int) -> None:
+        self.seconds.setRange(lo, hi)
+
+    def _show_limits(self) -> None:
+        self.limits_label.setText(f"{self.seconds.minimum()} s to {self.seconds.maximum()} s")
+
+    def update_ranges(self, ranges: Mapping[str, object]) -> None:
+        lo, hi = bench_limits(ranges)
+        self.set_limits(lo, hi)
+        self._show_limits()
+
+    def ask_bench_arm(self) -> None:
+        seconds = int(self.seconds.value())
+        lo, hi = self.seconds.minimum(), self.seconds.maximum()
+        if not lo <= seconds <= hi:  # the spin box prevents this
+            return
+        answer = QMessageBox.warning(
+            self,
+            "Confirm the bench arm",
+            f"{WARNING_TEXT}\n\nThe strobe will be armed for {seconds} s in bench arm.\n\n"
+            "Are the eyes of all persons and animals away from the emitters?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            self.window_.show_message("info", "The bench arm is cancelled. Nothing is sent.")
+            return
+        self.window_.send(cmd.BenchArm(seconds=seconds, confirmed=True))
+        self.window_.show_message("info", f"Sent: bench arm for {seconds} s.")
+
+    def on_arm_state(self, state: ArmState) -> None:
+        self.arm_state = state
+        self._show_state()
+
+    def _show_state(self) -> None:
+        state = self.arm_state
+        if state is None:
+            return
+        name = state.state or ("armed" if state.armed else "idle")
+        text = f"Strobe state: {name.upper()}."
+        left = None
+        if state.arm_end_ns is not None and name in ("armed", "bench"):
+            left = max(0.0, (state.arm_end_ns - self._clock()) / 1e9)
+            text += f" Disarms in {left:.0f} s."
+        if not state.can_arm and state.reason:
+            text += f" Cannot arm: {state.reason}"
+        self.state_label.setText(text)
+        armed = name in ("armed", "bench") or state.armed
+        self.state_label.setStyleSheet("color: #d00000; font-weight: bold;" if armed else "")
+        # The firmware accepts the bench arm only in IDLE; the core checks it again.
+        self.bench_button.setEnabled(bool(state.can_arm) and name == "idle")
+        if left is not None and left > 0:
+            if not self.countdown.isActive():
+                self.countdown.start()
+        else:
+            self.countdown.stop()
+
+
+# ----- window ---------------------------------------------------------------------------------
+
+
+class SettingsWindow(QDialog):
+    """The settings window. Use open_settings() to open it."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        proxy: SettingsProxy,
+        *,
+        clock: Callable[[], int] = time.perf_counter_ns,
+    ) -> None:
+        super().__init__(parent)
+        self.proxy = proxy
+        self._closed = False
+        self.setWindowTitle("FlopShot: settings")
+        self.setModal(False)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.resize(820, 640)
+
+        self.tabs = QTabWidget(self)
+        self.controller_tab = ControllerTab(self)
+        self.cameras_tab = CamerasTab(self)
+        self.session_tab = SessionTab(self)
+        self.strobe_tab = StrobeTab(self, clock)
+        self.tabs.addTab(self.controller_tab, "Controller")
+        self.tabs.addTab(self.cameras_tab, "Cameras")
+        self.tabs.addTab(self.session_tab, "Session")
+        self.tabs.addTab(self.strobe_tab, "Strobe")
+
+        self.message_label = QLabel("", self)
+        self.message_label.setObjectName("message_label")
+        self.message_label.setWordWrap(True)
+        self.close_button = QPushButton("Close", self)
+        self.close_button.clicked.connect(self.close)
+        bottom = QHBoxLayout()
+        bottom.addWidget(self.message_label, 1)
+        bottom.addWidget(self.close_button)
+        layout = QVBoxLayout(self)
+        layout.addWidget(self.tabs, 1)
+        layout.addLayout(bottom)
+        _no_auto_default(self)
+
+        events = proxy.events
+        self._connections: list[tuple[Any, Callable[..., None]]] = [
+            (events.controller_settings, self.on_controller_settings),
+            (events.arm_state, self.on_arm_state),
+            (events.camera_status, self.on_camera_status),
+            (events.message, self.on_message),
+            (events.session_ended, self.on_session_ended),
+        ]
+        for signal, slot in self._connections:
+            signal.connect(slot)
+
+        for box in self.cameras_tab.boxes.values():
+            box.refresh()
+        self.controller_tab.read()
+
+    # ----- commands -------------------------------------------------------------------------
+
+    def send(self, command: object) -> None:
+        self.proxy.command(command)
+
+    def stop(self) -> None:
+        self.send(cmd.Stop())
+        self.show_message("info", "Stop sent.")
+
+    # ----- events ---------------------------------------------------------------------------
+
+    def on_controller_settings(self, event: Any) -> None:
+        values = dict(getattr(event, "values", {}) or {})
+        ranges = dict(getattr(event, "ranges", {}) or {})
+        self.controller_tab.show_settings(values, ranges)
+        self.strobe_tab.update_ranges(ranges)
+        text = getattr(event, "text", "") or ""
+        self.controller_tab.status.setText(text or "Values from the controller.")
+        _no_auto_default(self)
+
+    def on_arm_state(self, state: ArmState) -> None:
+        self.strobe_tab.on_arm_state(state)
+
+    def on_camera_status(self, status: CameraStatus) -> None:
+        box = self.cameras_tab.boxes.get(status.camera)
+        if box is not None:
+            box.refresh()
+            if status.text:
+                box.status.setText(status.text)
+
+    def on_message(self, message: Message) -> None:
+        source = f"{message.source}: " if message.source else ""
+        self.show_message(message.level, f"{source}{message.text}")
+
+    def on_session_ended(self, _event: object) -> None:
+        self.close()
+
+    def show_message(self, level: str, text: str) -> None:
+        colour = {"error": "#d00000", "warning": "#b06000"}.get(level, "")
+        self.message_label.setStyleSheet(f"color: {colour};" if colour else "")
+        self.message_label.setText(text)
+
+    # ----- keys and close -------------------------------------------------------------------
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)
+        if event.key() == Qt.Key.Key_Escape:
+            # Esc is Stop in all windows of the app (design 11). It does not close this window.
+            self.stop()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _disconnect(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.strobe_tab.countdown.stop()
+        for signal, slot in self._connections:
+            with contextlib.suppress(RuntimeError, TypeError):
+                signal.disconnect(slot)
+        self._connections.clear()
+        _open_windows.discard(self)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def done(self, result: int) -> None:
+        self._disconnect()
+        super().done(result)
+
+    def closeEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+        self._disconnect()
+        super().closeEvent(event)
+
+
+_open_windows: set[SettingsWindow] = set()
+
+
+def find_settings(parent: QWidget | None) -> SettingsWindow | None:
+    candidates: list[SettingsWindow] = list(_open_windows)
+    if parent is not None:
+        candidates += parent.findChildren(SettingsWindow)
+    for window in candidates:
+        if not window.closed:
+            return window
+    return None
+
+
+def open_settings(parent: QWidget | None, app_proxy: SettingsProxy) -> None:
+    """Open the settings window, or bring the open one to the front (one window only)."""
+    window = find_settings(parent)
+    if window is None:
+        window = SettingsWindow(parent, app_proxy)
+        if parent is None:
+            _open_windows.add(window)
+    window.show()
+    window.raise_()
+    window.activateWindow()
