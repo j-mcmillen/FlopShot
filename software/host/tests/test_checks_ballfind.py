@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 
 import cv2
 import numpy as np
@@ -11,6 +12,8 @@ import pytest
 from flopshot.core import ballfind
 from flopshot.core.ballfind import (
     BALL_MAX_POSITIONS,
+    BALL_MIN_MOMENT_RATIO,
+    BALL_MIN_SEPARATION_PX,
     decode_image,
     find_balls,
 )
@@ -66,6 +69,81 @@ def test_close_blobs_are_one_position(monkeypatch: pytest.MonkeyPatch) -> None:
     result = find_balls(img)
     assert result.round_blobs == 2
     assert result.count == 1
+
+
+def ring_with_dot(dot_offset_px: int) -> np.ndarray:
+    """A bright ring with a bright dot near its centre: two separate round blobs whose centres
+    are nearer than BALL_MIN_SEPARATION_PX (for example a lamp in a round reflector)."""
+    img = np.full((H, W), 6, np.uint8)
+    cv2.circle(img, (600, 400), 30, 200, thickness=-1)
+    cv2.circle(img, (600, 400), 14, 6, thickness=-1)
+    cv2.circle(img, (600 + dot_offset_px, 400), 6, 200, thickness=-1)
+    return img
+
+
+def test_separate_blobs_nearer_than_the_separation_are_one_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # This exercises the merge in _distinct with the real constant: two separate components
+    # (the ring and the dot) with centres 3 px apart.
+    assert BALL_MIN_SEPARATION_PX > 3
+    img = ring_with_dot(3)
+    result = find_balls(img)
+    assert result.bright_blobs == 2
+    assert result.round_blobs == 2
+    assert result.count == 1
+    assert result.positions[0] == pytest.approx((600.0, 400.0), abs=0.5)  # the ring is larger
+    monkeypatch.setattr(ballfind, "BALL_MIN_SEPARATION_PX", 0.0)
+    assert find_balls(img).count == 2
+
+
+def test_distinct_keeps_far_points_and_stops_after_the_limit() -> None:
+    d = BALL_MIN_SEPARATION_PX
+    points = [(0.0, 0.0), (d * 0.9, 0.0), (d * 1.1, 0.0), (0.0, d * 0.5)]
+    assert ballfind._distinct(points) == [(0.0, 0.0), (d * 1.1, 0.0)]
+    made: list[int] = []
+
+    def lazy() -> Iterator[tuple[float, float]]:
+        for k in range(100):
+            made.append(k)
+            yield (k * 2 * d, 0.0)
+
+    assert len(ballfind._distinct(lazy())) == BALL_MAX_POSITIONS + 1
+    assert len(made) == BALL_MAX_POSITIONS + 1  # the points after the stop are not made
+
+
+@pytest.mark.parametrize("angle", [0, 15, 30, 45, 60, 90, 135])
+@pytest.mark.parametrize("axes", [(36, 18), (30, 15), (44, 22)])
+def test_rotated_ellipses_are_not_round(axes: tuple[int, int], angle: int) -> None:
+    # 2:1 ellipses: the eigenvalue ratio of the second moments is 0.25 at all angles. At 45
+    # degrees the bounding box is a square, so only the moment test refuses them (review B4).
+    img = np.full((H, W), 6, np.uint8)
+    for k in range(3):
+        cv2.ellipse(img, (300 + k * 200, 400), axes, angle, 0, 360, 200, thickness=-1)
+    result = find_balls(img)
+    assert result.count == 0
+
+
+def test_moment_test_refuses_an_ellipse_that_the_bounding_box_accepts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    img = np.full((H, W), 6, np.uint8)
+    for k in range(3):
+        cv2.ellipse(img, (300 + k * 200, 400), (36, 18), 45, 0, 360, 200, thickness=-1)
+    assert find_balls(img).round_blobs == 3  # the bounding-box limits accept them
+    assert find_balls(img).count == 0
+    monkeypatch.setattr(ballfind, "BALL_MIN_MOMENT_RATIO", 0.0)
+    assert find_balls(img).count == 3
+
+
+@pytest.mark.parametrize(("ratio", "count"), [(1.0, 1), (1.2, 1), (1.6, 0), (2.0, 0)])
+def test_moment_ratio_limit(ratio: float, count: int) -> None:
+    # Eigenvalue ratio = (short / long axis) squared. BALL_MIN_MOMENT_RATIO 0.6 accepts an axis
+    # ratio down to approximately 0.77.
+    assert BALL_MIN_MOMENT_RATIO == 0.6
+    img = np.full((H, W), 6, np.uint8)
+    cv2.ellipse(img, (600, 400), (round(18 * ratio), 18), 45, 0, 360, 200, thickness=-1)
+    assert find_balls(img).count == count
 
 
 def test_club_bar_is_not_round() -> None:
@@ -156,6 +234,12 @@ def test_decode_image() -> None:
     assert decode_image(np.zeros((2, 2, 2, 2), np.uint8)) is None
 
 
+@pytest.mark.parametrize("shape", [(0, 5, 3), (5, 0, 3), (0, 5, 1), (0, 0)])
+def test_decode_image_of_an_empty_array_is_none(shape: tuple[int, ...]) -> None:
+    # Review B2: an empty 3-channel array made cv2.cvtColor raise.
+    assert decode_image(np.zeros(shape, np.uint8)) is None
+
+
 def test_time_for_one_1280x800_image() -> None:
     """Design section 7.1: all checks in less than 0.1 s. Target for one image: 50 ms."""
     img = frame(THREE, club=(450, 470))
@@ -168,3 +252,23 @@ def test_time_for_one_1280x800_image() -> None:
         find_balls(img)
         best = min(best, time.perf_counter() - t0)
     assert best < 0.050, f"find_balls took {best * 1000:.1f} ms"
+
+
+def test_time_with_very_many_blobs_that_fail_the_moment_test() -> None:
+    """Worst case for the moment test: thousands of rotated ellipses pass the bounding-box
+    limits, and each one gets the moment test (approximately 22 ms on the development PC; a
+    normal image takes approximately 3 ms). Limit: the time budget of all checks, design
+    section 7.1, so that a slow CI machine does not fail the test."""
+    img = np.full((H, W), 6, np.uint8)
+    for y in range(16, H - 16, 16):
+        for x in range(16, W - 16, 16):
+            cv2.ellipse(img, (x, y), (6, 3), 45, 0, 360, 200, thickness=-1)
+    find_balls(img)
+    best = float("inf")
+    for _ in range(3):
+        t0 = time.perf_counter()
+        result = find_balls(img)
+        best = min(best, time.perf_counter() - t0)
+    assert result.round_blobs > 3000
+    assert result.count == 0
+    assert best < 0.100, f"find_balls took {best * 1000:.1f} ms"

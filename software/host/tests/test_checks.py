@@ -13,6 +13,8 @@ import numpy as np
 import pytest
 from conftest import EXAMPLE
 
+from flopshot.core import checks as checks_module
+from flopshot.core.ballfind import find_balls
 from flopshot.core.checks import (
     CHECKS,
     CHECKS_VERSION,
@@ -117,6 +119,10 @@ def make_input(
     )
 
 
+def type_name(v: object) -> str:
+    return type(v).__name__
+
+
 def result(checks: dict[str, Any] | Any, name: str) -> dict[str, Any]:
     (r,) = [r for r in checks["results"] if r["name"] == name]
     return r
@@ -198,9 +204,31 @@ def test_failed_optional_checks_do_not_change_the_verdict() -> None:
 
 
 def test_verdict_of_empty_and_odd_results() -> None:
-    assert verdict([]) == "pass"
-    assert verdict([{"name": "x", "pass": "yes", "required": True}]) == "fail"
-    assert verdict([{"name": "x", "pass": False, "required": False}]) == "pass"
+    full = run_checks(make_input())["results"]
+    assert verdict(full) == "pass"
+    assert verdict([*full, {"name": "x", "pass": "yes", "required": True}]) == "fail"
+    assert verdict([*full, {"name": "x", "pass": False, "required": False}]) == "pass"
+    assert verdict([*full, "not a result"]) == "pass"  # type: ignore[list-item]
+    assert verdict([*full, {"name": ["x"], "pass": True, "required": False}]) == "pass"
+
+
+def test_verdict_fails_when_a_required_check_is_missing() -> None:
+    assert verdict([]) == "fail"
+    full = run_checks(make_input())["results"]
+    for name in REQUIRED_NAMES:
+        assert verdict([r for r in full if r["name"] != name]) == "fail", name
+    # Optional checks can be missing.
+    assert verdict([r for r in full if r["name"] in REQUIRED_NAMES]) == "pass"
+
+
+def test_verdict_uses_the_names_of_the_required_checks() -> None:
+    # A required check of CHECKS fails the verdict also if its "required" flag is damaged.
+    full = run_checks(make_input())["results"]
+    damaged = copy.deepcopy(full)
+    for r in damaged:
+        if r["name"] == "radar_data":
+            r["pass"], r["required"] = False, False
+    assert verdict(damaged) == "fail"
 
 
 def test_is_real_shot() -> None:
@@ -291,6 +319,11 @@ def test_flash_count_wrong_number() -> None:
     record["flash_us"] = record["flash_us"][:2]
     r = one(make_input(record), "flash_count")
     assert not r["pass"] and r["value"] == 2 and r["text"] == "2 flashes of 3."
+    record["flash_us"] = record["flash_us"][:1]
+    r = one(make_input(record), "flash_count")
+    assert not r["pass"] and r["value"] == 1 and r["text"] == "1 flash of 3."
+    r = one(make_input(sim_record(flash_count=1)), "flash_count")
+    assert r["pass"] and r["text"] == "1 flash of 1."
 
 
 def test_flash_count_with_firmware_error() -> None:
@@ -379,6 +412,17 @@ def test_radar_data_incomplete() -> None:
     assert not r["pass"] and r["text"] == "Some radar records are lost."
 
 
+def test_radar_data_ok_status_with_lost_records_fails() -> None:
+    # radar.status "ok", but the counts of the radar records do not agree (review S3).
+    r = one(make_input(chunks=(16, 12)), "radar_data")
+    assert not r["pass"] and r["value"] == 12 and r["text"] == "12 of 16 radar records."
+    r = one(make_input(chunks=(16, 17)), "radar_data")
+    assert not r["pass"] and r["value"] == 17
+    # Only one count given: the status decides.
+    assert one(make_input(chunks=(16, None)), "radar_data")["pass"]
+    assert one(make_input(chunks=(None, 12)), "radar_data")["pass"]
+
+
 def test_radar_data_none_and_unknown_status() -> None:
     r = one(make_input(radar_status="none", chunks=(0, 0)), "radar_data")
     assert not r["pass"] and r["text"] == "The controller sent no radar data."
@@ -422,15 +466,23 @@ def test_trigger_source(trigger: str, text: str) -> None:
 
 
 def test_trigger_source_unknown_and_missing() -> None:
+    # Design section 13: trigger_source gives the source. It does not fail.
     record = sim_record()
     record["trigger"] = "gpio"
     r = one(make_input(record), "trigger_source")
     assert r["pass"] and r["value"] == "gpio"
-    r = one(make_input(lost=True), "trigger_source")
-    assert not r["pass"] and r["value"] is None and "lost" in r["text"]
+    not_known = {
+        "name": "trigger_source",
+        "pass": True,
+        "required": False,
+        "value": None,
+        "text": "The trigger source is not known.",
+    }
+    assert one(make_input(lost=True), "trigger_source") == not_known
+    record["trigger"] = 5
+    assert one(make_input(record), "trigger_source") == not_known
     del record["trigger"]
-    r = one(make_input(record), "trigger_source")
-    assert not r["pass"] and r["value"] is None
+    assert one(make_input(record), "trigger_source") == not_known
 
 
 # --- ball_seen_a, ball_seen_b ------------------------------------------------------------------
@@ -474,7 +526,9 @@ def test_ball_seen_too_many_objects() -> None:
     spots = [(100 + 70 * (k % 15), 100 + 80 * (k // 15)) for k in range(30)]
     r = one(make_input(frames_a=[FrameInput("ok", ball_image(spots))]), "ball_seen_a")
     assert not r["pass"]
-    assert r["text"].startswith("More than 16 bright round objects in camera A")
+    # The search stops after 17 objects: the true number is not known.
+    assert r["value"] is None
+    assert r["text"] == "More than 16 bright round objects in camera A: this is not the ball."
 
 
 def test_ball_seen_without_image() -> None:
@@ -487,6 +541,63 @@ def test_ball_seen_without_image() -> None:
     wrong = MOVING.astype(np.float32)
     r = one(make_input(frames_a=[FrameInput("ok", wrong)]), "ball_seen_a")
     assert not r["pass"] and "could not be decoded" in r["text"]
+
+
+@pytest.mark.parametrize("dtype", [np.uint16, np.float32, np.bool_])
+def test_ball_seen_unsupported_image_format(dtype: type) -> None:
+    wrong = MOVING.astype(dtype)
+    r = one(make_input(frames_a=[FrameInput("ok", wrong)]), "ball_seen_a")
+    assert not r["pass"] and r["value"] is None
+    name = np.dtype(dtype).name
+    assert r["text"] == (
+        f"The image of camera A could not be decoded: unsupported image format ({name})."
+    )
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        np.zeros((0, 5, 3), np.uint8),
+        np.zeros((0, 5, 1), np.uint8),
+        np.zeros((0, 0), np.uint8),
+        np.zeros((10, 10, 4), np.uint8),
+        b"",
+        b"\xff\xd8\xff" + b"\x00" * 100,
+        [[1, 2], [3, 4]],
+    ],
+    ids=["empty-3ch", "empty-1ch", "empty-2d", "bgra", "no-bytes", "garbage", "list"],
+)
+def test_ball_seen_damaged_image_data_does_not_raise(data: Any) -> None:
+    checks = run_checks(make_input(frames_a=[FrameInput("ok", data)]))
+    r = result(checks, "ball_seen_a")
+    assert not r["pass"] and r["value"] is None
+    assert r["text"].startswith("The image of camera A could not be decoded")
+
+
+def test_ball_seen_exception_in_the_ball_finder_is_a_frame_that_cannot_be_decoded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(image: np.ndarray) -> Any:
+        raise cv2.error("test")
+
+    monkeypatch.setattr(checks_module, "find_balls", broken)
+    checks = run_checks(make_input())
+    r = result(checks, "ball_seen_a")
+    assert not r["pass"] and r["text"] == "The image of camera A could not be decoded."
+    # One frame that fails, one frame that is good: the good frame decides.
+    calls = {"n": 0}
+    real = find_balls
+
+    def first_fails(image: np.ndarray) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise MemoryError("test")
+        return real(image)
+
+    monkeypatch.setattr(checks_module, "find_balls", first_fails)
+    frames = [FrameInput("ok", MOVING), FrameInput("ok", MOVING)]
+    r = one(make_input(frames_a=frames), "ball_seen_a")
+    assert r["pass"] and r["value"] == 3 and "(frame 1)" in r["text"]
 
 
 def test_ball_seen_with_more_frames() -> None:
@@ -572,10 +683,12 @@ def test_lost_controller_record() -> None:
     checks = run_checks(make_input(lost=True, radar_status="incomplete", radar_missing=None))
     assert checks["verdict"] == "fail"
     by_name = {r["name"]: r for r in checks["results"]}
-    for name in ("flash_count", "flashes_in_exposure", "trigger_source", "impact_time"):
+    for name in ("flash_count", "flashes_in_exposure", "impact_time"):
         assert by_name[name]["pass"] is False
         assert by_name[name]["value"] is None
         assert "The controller record is lost." in by_name[name]["text"]
+    assert by_name["trigger_source"]["pass"] is True
+    assert by_name["trigger_source"]["value"] is None
     assert by_name["detection_before_impact"]["pass"] is False
     # The frames and the images are still checked.
     for name in ("frame_a", "frame_b", "ball_seen_a", "ball_seen_b"):
@@ -597,6 +710,37 @@ def test_damaged_controller_record_does_not_raise() -> None:
     checks = run_checks(make_input(damaged, radar_missing=None))
     assert checks["verdict"] == "fail"
     assert json.loads(json.dumps(checks)) == checks
+
+
+@pytest.mark.parametrize("record", [["t", "shot"], "shot", 5, b"{}"], ids=type_name)
+def test_controller_record_that_is_not_a_mapping_is_lost(record: Any) -> None:
+    lost = run_checks(make_input(lost=True, radar_missing=None))
+    checks = run_checks(make_input(record, radar_missing=None))
+    assert checks == lost
+
+
+def test_run_checks_does_not_raise_when_a_check_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(record: Any) -> Any:
+        raise KeyError("test")
+
+    monkeypatch.setattr(checks_module, "check_flash_count", broken)
+    checks = run_checks(make_input())
+    r = result(checks, "flash_count")
+    assert r["pass"] is False and r["required"] is True and r["value"] is None
+    assert r["text"] == "The check could not be done (KeyError)."
+    assert checks["verdict"] == "fail"
+    assert [x["name"] for x in checks["results"]] == NAMES
+
+
+def test_run_checks_refuses_a_result_with_the_wrong_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def wrong(record: Any) -> Any:
+        return {"name": "x", "pass": True, "required": True, "value": None, "text": "x."}
+
+    monkeypatch.setattr(checks_module, "check_flash_count", wrong)
+    checks = run_checks(make_input())
+    r = result(checks, "flash_count")
+    assert r["pass"] is False and r["text"] == "The check could not be done (wrong check name)."
+    assert [x["name"] for x in checks["results"]] == NAMES
 
 
 # --- package rules -----------------------------------------------------------------------------

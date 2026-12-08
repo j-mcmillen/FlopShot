@@ -300,13 +300,20 @@ The keys operate when the main window has the focus and no text field is active.
 | Check | Required for "pass" | Pass when |
 | --- | --- | --- |
 | `frame_a`, `frame_b` | Yes | The camera gave a frame for each camera trigger in the time limit |
-| `flash_count` | Yes | The number of values in `flash_us` is `flash.count`, and `flash_error` is `null` |
+| `flash_count` | Yes | The number of values in `flash_us` is `flash.count` for each camera trigger, and `flash_error` is `null` |
 | `flashes_in_exposure` | Yes | The flag `flashes_in_exposure` of the controller record is `true` |
-| `radar_data` | Yes | All `radar` records arrived and `missing` is 0 |
+| `radar_data` | Yes | `radar.status` is `"ok"` and `missing` is 0. If `radar.chunks_expected` and `radar.chunks_received` are known, they are equal. |
 | `trigger_source` | No | Gives the source. It does not fail. |
-| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold and size). A ball that does not move gives one position only. |
+| `ball_seen_a`, `ball_seen_b` | No | The image has at least 2 bright round objects at different positions (simple first method: threshold, size and shape). A ball that does not move gives one position only. |
 | `impact_time` | No | The record has a microphone time (`mic_seen`) |
-| `detection_before_impact` | No | The radar started the shot, and `radar_us` is before `mic_us` minus the sound delay. The sound delay is the distance from the ball to the microphone divided by 343 m/s (a setting of the session). |
+| `detection_before_impact` | No | The radar started the shot, and `radar_us` is before `mic_us` minus the sound delay. The sound delay is the distance from the ball to the microphone divided by 343 m/s (a setting of the session). The value is the lead time in microseconds: `mic_us` minus the sound delay minus `radar_us`. A positive value means that the radar detected the shot before the impact. |
+
+Known limit of `ball_seen_a` and `ball_seen_b` (owner decision): two bright round objects that do not move (for example a second ball or a lamp) also pass `ball_seen_a` and `ball_seen_b`. Thus a false trigger can extend the arm time. The firmware limit `auto_limit_s` still applies.
+
+The thresholds of the ball finder are first values. Milestone 5 tunes them with real images of real shots. The first method does not find these balls (false negatives):
+
+- A slow ball. The images of the ball overlap. With 1500 us between the flashes, the images are separate only at more than approximately 33 m/s (synthetic images). Thus chips, pitches and putts do not pass.
+- A frame that is more than half bright. The threshold then goes above the images of the ball.
 
 The checks `ball_seen_a` and `ball_seen_b` also decide the automatic extension of the arm time (section 9).
 
