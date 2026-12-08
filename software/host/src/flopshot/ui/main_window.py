@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPlainTextEdit,
-    QPushButton,
+    QSizePolicy,
     QSplitter,
     QTextEdit,
     QVBoxLayout,
@@ -42,6 +42,7 @@ from flopshot.core import commands as cmd
 from flopshot.ui import preview_window, settings_window, style
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
+from flopshot.ui.fit import ElidedButton
 from flopshot.ui.history import HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
@@ -184,9 +185,12 @@ class MainWindow(QMainWindow):
 
     def _build_buttons(self) -> QHBoxLayout:
         row = QHBoxLayout()
-        self.buttons: dict[Action, QPushButton] = {}
+        self.buttons: dict[Action, ElidedButton] = {}
         for action, text, tip in BUTTONS:
-            button = QPushButton(text)
+            # A narrow window shows the key and the start of the function ("M  Mis..."); the
+            # Stop button always shows its full text.
+            key = text if action is Action.STOP else text.split("  ")[0]
+            button = ElidedButton(text, min_text=key)
             button.setToolTip(tip)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
             button.setMinimumHeight(44)
@@ -197,7 +201,13 @@ class MainWindow(QMainWindow):
                 button.setStyleSheet(style.button_css(style.MISSED))
             button.clicked.connect(lambda _=False, a=action: self.on_button(a))
             self.buttons[action] = button
-            row.addWidget(button, 2 if action in (Action.STOP, Action.MISSED) else 1)
+            if action in (Action.STOP, Action.MISSED):
+                # Stop and Missed shot get the free width. No stretch factors: they would
+                # make the other buttons narrower than their text when the width is enough.
+                policy = button.sizePolicy()
+                policy.setHorizontalPolicy(QSizePolicy.Policy.Expanding)
+                button.setSizePolicy(policy)
+            row.addWidget(button)
         return row
 
     def _build_menus(self) -> None:

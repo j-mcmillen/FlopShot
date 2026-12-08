@@ -3,12 +3,13 @@ labels, fault window, session start and end, other windows (issues #32, #33, #34
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from ui_rig import (
@@ -23,7 +24,7 @@ from flopshot.storage.reader import read_record
 from flopshot.ui import fake, style
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
-from flopshot.ui.main_window import RECORDS_IN_MEMORY
+from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
 
 S = 1_000_000_000
 EXAMPLE_RECORD = (
@@ -681,14 +682,130 @@ def test_note_key_takes_the_note_of_the_last_record(rig: UiRig) -> None:
     assert "last record" not in rig.window.verdict_bar.info_label.text()
 
 
+# ---------------------------------------------------------------- window size (design 10.1)
+
+#: 1366 x 768 less the task bar (40 px) and the title bar (30 px).
+SCREEN_WIDTH, SCREEN_HEIGHT = 1366, 698
+#: The text that measures the width of a font: a bold 14 pt badge of the status row.
+WIDTH_SAMPLE = "Controller DISCONNECTED"
+#: A normal sans-serif font (Inter, Segoe UI, Arial) gives about 0.58 em for each character of
+#: the sample. The wide-font check uses 1.35 x that, or the default font if it is wider (the
+#: offscreen platform of the Windows runner has no fonts: each character is 1 em).
+WIDE_EM_PER_CHARACTER = 1.35 * 0.58
+
+
+def em_per_character(font: QFont) -> float:
+    badge = QFont(font)
+    badge.setPointSize(14)
+    badge.setBold(True)
+    advance = QFontMetrics(badge).horizontalAdvance(WIDTH_SAMPLE)
+    screen = QApplication.primaryScreen()
+    em = 14 * screen.logicalDotsPerInchY() / 72  # QFontInfo has no pixel size without fonts
+    return advance / len(WIDTH_SAMPLE) / em
+
+
+@pytest.fixture
+def wide_font() -> Iterator[float]:
+    """The application font with wider characters (letter spacing): about 1.35 x the width of
+    a normal font. Gives the width factor against the default font."""
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    default = app.font()
+    normal = em_per_character(default)
+    percent = max(100.0, math.ceil(100 * WIDE_EM_PER_CHARACTER / normal))
+    font = QFont(default)
+    font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, percent)
+    app.setFont(font)
+    try:
+        wide = em_per_character(font)
+        assert wide >= 0.98 * WIDE_EM_PER_CHARACTER, (normal, wide)
+        yield wide / normal
+    finally:
+        app.setFont(default)
+
+
+def fill_with_long_texts(rig: UiRig) -> None:
+    """The widest texts of each row: a long session name, the longest arm text, connections
+    that are not ready, 10 records with labels and a note, an older record on show, a
+    missed-shot transfer and a long message."""
+    rig.start("driver-tests-of-the-twentieth-of-december-with-the-new-mat-and-the-long-name")
+    now = rig.clock.value
+    rig.emit(
+        out.LinkStatus(1, True, False, "connecting", {"fw": "0.4.0-rc12", "proto": 2}),
+        out.CameraStatus(1, "a", True, "trigger", "camera A open"),
+        out.CameraStatus(1, "b", False, None, "camera B lost"),
+        out.DiskStatusEvent(1, 1863.4, "low", True, "1863 GB free: low"),
+        arm(
+            now,
+            "armed",
+            arm_end_ns=now + 599 * S,
+            auto_end_ns=now + 3600 * S,
+            unconfirmed=True,
+            reason="the setup preview is open",
+        ),
+        fake.SessionCountsEvent(1, 100, 100, 100, 1000, 1000, 1000),
+    )
+    rig.emit(out.LinkStatus(2, False, False, "port lost"))
+    for n in range(1, 13):
+        rig.emit(fake.completed(fake.make_shot_record(n, verdict="fail" if n % 2 else "pass")))
+    note = "a long note about the shot " * 5
+    labels = Labels(club="7i", ball="normal", player="Justin", false_trigger=True, note=note)
+    rig.emit(out.LabelsChanged(3, 12, labels, True, ""))
+    rig.emit(out.DumpProgress(4, 13, 500, 1067, 0, 12, "receiving data"))
+    rig.emit(out.Message(5, "error", "core", "a long message of the core " * 20))
+    rig.window.history.click(3)
+    process_events()
+    assert "(link lost)" in rig.window.status_row.arm_label.text()
+    assert "#0012" in rig.window.verdict_bar.info_label.text()  # an older record
+
+
+def assert_fits_the_screen(window: MainWindow) -> QSize:
+    """The minimum size fits the screen; at the minimum size the arm text is complete (two
+    lines at most) and the Stop button shows its full text in the window."""
+    hint = window.minimumSizeHint()
+    assert hint.width() <= SCREEN_WIDTH and hint.height() <= SCREEN_HEIGHT, hint
+    for width, height in ((hint.width(), hint.height()), (SCREEN_WIDTH, SCREEN_HEIGHT)):
+        window.resize(width, height)
+        process_events()
+        assert (window.width(), window.height()) == (width, height)
+        badge = window.status_row.arm_label
+        assert badge.heightForWidth(badge.width()) <= badge.height()
+        assert badge.height() >= badge.minimumSizeHint().height()
+        stop = window.buttons[Action.STOP]
+        assert stop.shown_text() == stop.text() == "Esc  Stop"
+        corner = stop.mapTo(window, QPoint(stop.width(), stop.height()))
+        assert stop.isVisible() and window.rect().contains(corner - QPoint(1, 1))
+        corner = badge.mapTo(window, QPoint(badge.width(), badge.height()))
+        assert window.rect().contains(corner - QPoint(1, 1))
+    return hint
+
+
 def test_the_window_fits_a_1366_x_768_screen(rig: UiRig) -> None:
-    """Review F3: the minimum size was 1084 x 814: the Stop button was off a 768 px screen."""
-    hint = rig.window.minimumSizeHint()
-    # 768 px less the task bar (40 px) and the title bar (30 px).
-    assert hint.height() <= 698 and hint.width() <= 1366
+    """Review F3: the minimum size was 1084 x 814: the Stop button was off a 768 px screen.
+    Windows CI: the minimum width was 1649 px (wide font metrics)."""
+    assert_fits_the_screen(rig.window)
     screen = rig.window.screen().availableGeometry()
+    hint = rig.window.minimumSizeHint()
+    rig.window.fit_to_screen()
     assert rig.window.width() <= max(screen.width(), hint.width())
     assert rig.window.height() <= max(screen.height(), hint.height())
+    fill_with_long_texts(rig)
+    assert_fits_the_screen(rig.window)
+
+
+def test_the_window_fits_a_1366_x_768_screen_with_wide_fonts(
+    wide_font: float, tmp_path: Path
+) -> None:
+    with UiRig(tmp_path) as rig:
+        assert_fits_the_screen(rig.window)
+        fill_with_long_texts(rig)
+        hint = assert_fits_the_screen(rig.window)
+        # The texts elide (start and "..."): the full text stays in text() and the tooltip.
+        label = rig.window.verdict_bar.info_label
+        assert label.text().endswith("(F, B, L, N change the last record #0012)")
+        rig.window.resize(hint.width(), hint.height())
+        process_events()
+        assert label.is_elided() and label.tooltip_text().startswith(label.text())
 
 
 def test_keys_while_the_session_ends(rig: UiRig) -> None:

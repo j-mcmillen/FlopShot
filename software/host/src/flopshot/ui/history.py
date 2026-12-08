@@ -12,9 +12,10 @@ from datetime import datetime
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from flopshot.ui import style
+from flopshot.ui.fit import ElidedButton
 
 HISTORY_LENGTH = 10
 
@@ -130,7 +131,7 @@ class HistoryStrip(QFrame):
         self.summaries: list[RecordSummary] = []  # newest first
         self._layout = QHBoxLayout(self)
         self._layout.setContentsMargins(4, 2, 4, 2)
-        self._buttons: list[QPushButton] = []
+        self._buttons: list[ElidedButton] = []
         self._empty = QLabel("No records yet")
         self._empty.setStyleSheet(f"color: {style.MUTED};")
         self._layout.addWidget(self._empty)
@@ -180,7 +181,9 @@ class HistoryStrip(QFrame):
         self._buttons = []
         self._empty.setVisible(not self.summaries)
         for index, summary in enumerate(self.summaries):
-            button = QPushButton(summary.strip_text() + (" *" if summary.pending else ""))
+            # Ten records fit a narrow window: a narrow entry shows the start of its text (the
+            # tooltip gives the record, the colour gives the verdict).
+            button = ElidedButton(summary.strip_text() + (" *" if summary.pending else ""))
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setStyleSheet(
                 f"QPushButton {{ border-left: 6px solid {summary.colour}; padding: 4px 8px; "

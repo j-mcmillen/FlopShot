@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.ui import style
+from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.history import RecordSummary
 from flopshot.ui.images import ImageView
 
@@ -57,19 +58,25 @@ class VerdictBar(QFrame):
         self.verdict_label.setMinimumWidth(260)
         layout.addWidget(self.verdict_label)
         middle = QVBoxLayout()
-        self.info_label = QLabel()
+        # A long text (a note, an older record) shows its start in a narrow window; the
+        # tooltip gives all of it. It never makes the window wider than the screen.
+        self.info_label = ElidedLabel(min_text="#0000")
         style.set_font(self.info_label, 22, bold=True)
-        self.labels_label = QLabel()
+        self.labels_label = ElidedLabel()
         style.set_font(self.labels_label, 18)
-        self.activity_label = QLabel()
+        self.activity_label = ElidedLabel()
         self.activity_label.setStyleSheet(f"color: {style.MUTED};")
         style.set_font(self.activity_label, 13)
         middle.addWidget(self.info_label)
-        middle.addWidget(self.labels_label)
-        middle.addWidget(self.activity_label)
+        # The activity is on the line of the labels, not on a third line: the bar is two
+        # lines high (the main window fits a 1366 x 768 screen).
+        second = QHBoxLayout()
+        second.addWidget(self.labels_label, 1)
+        second.addWidget(self.activity_label)
+        middle.addLayout(second)
         layout.addLayout(middle, 1)
         right = QVBoxLayout()
-        self.dump_label = QLabel()
+        self.dump_label = ElidedLabel(min_text="#0000")
         style.set_font(self.dump_label, 14, bold=True)
         self.dump_label.setStyleSheet(f"color: {style.MISSED};")
         self.dump_bar = QProgressBar()
@@ -219,7 +226,7 @@ class ImagePair(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.views = {"a": ImageView("Camera A"), "b": ImageView("Camera B")}
-        self.captions = {"a": QLabel(), "b": QLabel()}
+        self.captions = {"a": ElidedLabel(), "b": ElidedLabel()}
         layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         for column, camera in enumerate(("a", "b")):

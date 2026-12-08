@@ -28,16 +28,20 @@ The countdowns use the app clock: ``tick(now_ns)`` updates them.
 
 from __future__ import annotations
 
+import functools
+import itertools
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QWidget
 
+from flopshot.core.outputs import ArmState, ArmStateName
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
+from flopshot.ui.fit import ElidedButton, ElidedLabel, two_line_width
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -188,6 +192,33 @@ def arm_view(
     return ArmView("NOT ARMED", style.NEUTRAL, detail)
 
 
+@functools.cache
+def arm_text_samples() -> tuple[str, ...]:
+    """Each text that the arm indicator can show, with the widest times (``599 s``, ``10
+    min``). The arm badge is wide enough to show each of them in two lines."""
+    s = 1_000_000_000
+    wall = 0.0
+    texts = {arm_view(None, 0, wall_now_s=wall, maybe_armed_until_s=until) for until in (None, 1.0)}
+    for state, armed, unconfirmed, end_s, connected, until in itertools.product(
+        get_args(ArmStateName),
+        (False, True),
+        (False, True),
+        (None, 599, 600),
+        (False, True),
+        (None, 1.0),
+    ):
+        arm = ArmState(
+            0,
+            armed,
+            "",
+            state,
+            arm_end_ns=None if end_s is None else end_s * s,
+            unconfirmed=unconfirmed,
+        )
+        texts.add(arm_view(arm, 0, connected, wall_now_s=wall, maybe_armed_until_s=until))
+    return tuple(sorted(view.text for view in texts))
+
+
 def auto_text(arm: Any | None, now_ns: int) -> str:
     """The time that remains for automatic extensions, or ``-``."""
     if arm is None or arm.state != "armed" or arm.auto_end_ns is None:
@@ -248,12 +279,39 @@ def disk_text(status: Any | None) -> tuple[str, str]:
 # ---------------------------------------------------------------- widgets
 
 
-def _badge(point_size: int = 14) -> QLabel:
-    label = QLabel()
+def _badge(point_size: int = 14, *, elide: bool = True) -> QLabel:
+    """A coloured badge. A narrow window shows the start of the text of a badge that can
+    elide (the tooltip gives all of it)."""
+    label = ElidedLabel() if elide else QLabel()
+    label.setTextFormat(Qt.TextFormat.PlainText)
     style.set_font(label, point_size, bold=True)
     label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    label.setTextFormat(Qt.TextFormat.PlainText)
     return label
+
+
+class ArmBadge(QLabel):
+    """The arm indicator. It can wrap its text to two lines, but it never cuts it: its
+    minimum size shows each text of ``arm_text_samples`` in two lines."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        style.set_font(self, 20, bold=True)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setWordWrap(True)
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        fm = self.fontMetrics()
+        contents = self.contentsRect()
+        width = max(two_line_width(fm, text) for text in arm_text_samples())
+        width += self.width() - contents.width() + 2 * self.margin()
+        height = 2 * fm.lineSpacing() + self.height() - contents.height() + 2 * self.margin()
+        return QSize(width, height)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        # Not wider: the other badges get the free width first (they can elide, this one
+        # cannot).
+        return self.minimumSizeHint()
 
 
 def _set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None:
@@ -276,34 +334,39 @@ class StatusRow(QFrame):
         self.disk: Any | None = None
         self.wall_clock: Callable[[], float] = time.time
         self._now_ns = 0
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        # Two lines: each connection with its button below it, then the arm badge (two lines
+        # high, so that the long texts can wrap), then the automatic extensions over the disk.
+        # The window thus fits a 1366 x 768 screen also with wide fonts.
+        layout = QGridLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        layout.setHorizontalSpacing(6)
+        layout.setVerticalSpacing(2)
         self.controller_label = _badge()
         self.camera_labels = {"a": _badge(), "b": _badge()}
-        self.arm_label = _badge(20)
-        self.arm_label.setMinimumWidth(260)
-        # The long texts ("MAYBE ARMED until ...") take two lines; the window stays narrow.
-        self.arm_label.setWordWrap(True)
-        self.auto_label = _badge()
-        self.disk_label = _badge()
-        self.reconnect_buttons: dict[str, QPushButton] = {}
-        for target, label in (
-            ("controller", self.controller_label),
-            ("a", self.camera_labels["a"]),
-            ("b", self.camera_labels["b"]),
+        self.arm_label = ArmBadge()
+        # The short value texts do not elide; the connections elide first.
+        self.auto_label = _badge(elide=False)
+        self.disk_label = _badge(elide=False)
+        self.reconnect_buttons: dict[str, ElidedButton] = {}
+        for column, (target, label) in enumerate(
+            (
+                ("controller", self.controller_label),
+                ("a", self.camera_labels["a"]),
+                ("b", self.camera_labels["b"]),
+            )
         ):
-            layout.addWidget(label)
-            button = QPushButton("Connect")
+            layout.addWidget(label, 0, column)
+            button = ElidedButton("Connect")
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             what = "the controller" if target == "controller" else f"camera {target.upper()}"
             button.setToolTip(f"Connect {what} again now")
             button.clicked.connect(lambda _=False, t=target: self.reconnect.emit(t))
             self.reconnect_buttons[target] = button
-            layout.addWidget(button)
-        layout.addStretch(1)
-        layout.addWidget(self.arm_label)
-        layout.addWidget(self.auto_label)
-        layout.addWidget(self.disk_label)
+            layout.addWidget(button, 1, column)
+        layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
+        layout.addWidget(self.arm_label, 0, 4, 2, 1)
+        layout.addWidget(self.auto_label, 0, 5)
+        layout.addWidget(self.disk_label, 1, 5)
         self.refresh()
 
     def set_link(self, status: Any) -> None:
@@ -379,15 +442,16 @@ class SessionRow(QFrame):
         self._now_ns = 0
         layout = QHBoxLayout(self)
         layout.setContentsMargins(6, 2, 6, 2)
-        self.name_label = QLabel()
-        self.row_label = QLabel()
-        self.first_trigger_label = QLabel()
-        self.false_label = QLabel()
-        self.attempts_label = QLabel()
-        self.auto_label = QLabel()
-        self.reason_label = QLabel()
+        # One line (design 10.1). A narrow window shows the start of each text; the tooltip
+        # gives all of it.
+        self.name_label = ElidedLabel()
+        self.row_label = ElidedLabel()
+        self.first_trigger_label = ElidedLabel()
+        self.false_label = ElidedLabel()
+        self.attempts_label = ElidedLabel()
+        self.auto_label = ElidedLabel()
+        self.reason_label = ElidedLabel(min_text="Cannot arm")
         self.reason_label.setStyleSheet(f"color: {style.WARNING};")
-        self.reason_label.setWordWrap(True)
         style.set_font(self.reason_label, 13, bold=True)
         self.name_label.setMaximumWidth(320)  # a long session name does not widen the window
         self.row_label.setToolTip(

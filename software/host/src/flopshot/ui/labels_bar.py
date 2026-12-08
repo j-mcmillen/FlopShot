@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.ui import style
+from flopshot.ui.fit import ElidedButton
 from flopshot.ui.keys import BALL_TYPES
 
 NONE_TEXT = "-"
@@ -48,7 +49,7 @@ class LabelsBar(QFrame):
             layout.addWidget(label)
             layout.addWidget(combo)
         self.combos["ball"].addItems([NONE_TEXT, *BALL_TYPES])
-        self.apply_button = QPushButton("L  Apply to the last record")
+        self.apply_button = ElidedButton("L  Apply to the last record", min_text="L")
         self.apply_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.apply_button.setToolTip(
             "Apply the current club, ball type and player to the last record (key L)"
@@ -58,7 +59,7 @@ class LabelsBar(QFrame):
         layout.addSpacing(16)
         self.note_edit = QLineEdit()
         self.note_edit.setPlaceholderText("N: note for the last record, then Enter")
-        self.note_edit.setMinimumWidth(240)
+        self.note_edit.setMinimumWidth(160)
         self.note_edit.returnPressed.connect(self._on_note)
         self.note_button = QPushButton("Save note")
         self.note_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
