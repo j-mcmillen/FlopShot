@@ -84,7 +84,7 @@ def test_csv(tmp_path: Path, stage3: list[RecordSummary]) -> None:
     recs = DataIndex(tmp_path).records([stage3[0].session_folder, other])
     stats = stats_by_session(recs)
     path = write_csv(stats, tmp_path / "out" / "stats.csv")
-    text = path.read_bytes().decode("utf-8")
+    text = path.read_bytes().decode("utf-8-sig")
     assert "\r" not in text
     rows = list(csv.DictReader(text.splitlines()))
     assert [r["session"] for r in rows] == ["stage-3", "other"]
@@ -200,3 +200,32 @@ def test_total_of_two_sessions_keeps_the_reports_of_each_record(tmp_path: Path) 
     assert total.bad_captures == 1
     assert total.ball_images_in_a_row == 2
     assert total.in_a_row_series == (0, 1, 2)  # a#2 (bad capture) ends the row
+
+
+def test_csv_for_excel(tmp_path: Path) -> None:
+    """Review data-read F5: a byte order mark (Excel reads UTF-8), and a name that starts
+    with "=" is not a formula."""
+    from dataset_rig import SESSION_JSON, write_json
+
+    s = make_session(tmp_path, "x")
+    data = dict(SESSION_JSON)
+    data.update(
+        name='=HYPERLINK("http://example.invalid","click")', start_utc="2026-12-20T19:30:05Z"
+    )
+    write_json(s / "session.json", data)
+    add_shot(s, 1)
+    path = write_csv([session_stats(DataIndex(tmp_path).records([s]))], tmp_path / "out.csv")
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    row = next(csv.DictReader(raw.decode("utf-8-sig").splitlines()))
+    assert row["session"].startswith("'=HYPERLINK(")
+    assert row["records"] == "1"
+
+
+def test_series_chart_value_texts_do_not_overlap() -> None:
+    """Review data-read F6: for a top value of 101 to 110 the texts 100 and the top were on
+    each other."""
+    chart = series_chart("t", list(range(1, 104)))
+    assert ">103</text>" not in chart and ">100</text>" in chart
+    chart = series_chart("t", list(range(1, 141)))
+    assert ">140</text>" in chart

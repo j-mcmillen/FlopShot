@@ -109,6 +109,10 @@ def hbar_chart(title: str, items: Sequence[tuple[str, int, str]], unit: str = ""
     return _figure(title, "".join(parts))
 
 
+#: The smallest distance (px) between two value texts of the axis.
+TICK_SPACE = 14
+
+
 def series_chart(title: str, series: Sequence[int], target: int = TARGET_IN_A_ROW) -> str:
     """The value after each attempt: columns (or a step line), a dashed target line."""
     if not series:
@@ -127,7 +131,10 @@ def series_chart(title: str, series: Sequence[int], target: int = TARGET_IN_A_RO
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
         f'viewBox="0 0 {width} {height}" role="img" aria-label="{_e(title)}">',
     ]
-    for tick in sorted({0, target // 2, target, top}):
+    ticks = {0, target // 2, target}
+    if ypos(target) - ypos(top) >= TICK_SPACE:  # the top value only with space for its text
+        ticks.add(top)
+    for tick in sorted(ticks):
         y = ypos(tick)
         parts.append(
             f'<line class="axis" x1="{left}" y1="{y:.1f}" x2="{left + plot_w}" y2="{y:.1f}"/>'

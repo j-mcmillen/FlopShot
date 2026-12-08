@@ -247,15 +247,28 @@ def csv_rows(stats: Sequence[SessionStats]) -> list[dict[str, Any]]:
     return rows
 
 
+#: The first characters of a cell that a spreadsheet program reads as a formula.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(value: Any) -> Any:
+    """A text that a spreadsheet program could read as a formula gets a leading ``'``
+    (a session name such as ``=HYPERLINK(...)``). Numbers stay numbers."""
+    if isinstance(value, str) and value.startswith(FORMULA_START):
+        return "'" + value
+    return value
+
+
 def write_csv(stats: Sequence[SessionStats], path: Path) -> Path:
-    """One row for each session (UTF-8, comma, a header line). Returns the path."""
+    """One row for each session (UTF-8 with a byte order mark, so that Excel reads the
+    characters correctly; comma; a header line). Returns the path."""
     buffer = io.StringIO(newline="")
     writer = csv.DictWriter(buffer, fieldnames=csv_columns(stats), lineterminator="\n")
     writer.writeheader()
-    writer.writerows(csv_rows(stats))
+    writer.writerows({k: csv_cell(v) for k, v in row.items()} for row in csv_rows(stats))
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _write_atomic(path, buffer.getvalue().encode("utf-8"))
+    _write_atomic(path, buffer.getvalue().encode("utf-8-sig"))
     return path
 
 
