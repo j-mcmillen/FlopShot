@@ -214,3 +214,19 @@ def test_a_change_after_the_session_end_tells_the_user(tmp_path: Path) -> None:
         assert "The session ended. Do the change again." in r.window.message.text()
     finally:
         r.close()
+
+
+def test_a_refusal_does_not_reset_the_fields_of_another_record(core: BrowserRig) -> None:
+    proxy = core.proxy
+    assert isinstance(proxy, CoreProxy)
+    core.select(2)
+    core.window.edit_panel.club.textActivated.emit("PW")
+    core.wait()
+    core.select(4)  # the user goes on to the next record and types its club
+    line = core.window.edit_panel.club.lineEdit()
+    line.setText("Hybr")
+    line.setModified(True)
+    proxy.answer(ok=False, text="refused. Do it again.")
+    core.wait()
+    assert "refused" in core.window.message.text()
+    assert core.window.edit_panel.club.currentText() == "Hybr"

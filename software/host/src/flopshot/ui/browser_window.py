@@ -313,8 +313,11 @@ class BrowserWindow(QWidget):
         self._deferred: list[tuple[str, list[Any], Callable[[Any], Any], tuple[str, ...]]] = []
         self._pending: dict[int, int] = {}  # request -> record number
         self._edit_fields: tuple[str, ...] = ()  # the fields of the running-session edit
+        self._edit_keys: frozenset[RecordKey] = frozenset()  # and its records
         self._batch: dict[str, Any] | None = None  # the running-session edit that waits
-        self._reset_after_read: set[str] = set()
+        # The fields to show from the records after the next read (a change that was refused
+        # or failed), with the records of the change: only if the editor still shows them.
+        self._reset_after_read: dict[str, frozenset[RecordKey]] = {}
         self._problems_shown: tuple[str, ...] = ()
         self._records_generation = 0
         self._detail_generation = 0
@@ -718,7 +721,9 @@ class BrowserWindow(QWidget):
         self._set_edit_lists()
         self.apply_filter()
         if self._reset_after_read:
-            self.edit_panel.reset_fields(sorted(self._reset_after_read))
+            shown = {record_key(r) for r in self.edit_panel.records}
+            names = [n for n, keys in self._reset_after_read.items() if shown and shown <= keys]
+            self.edit_panel.reset_fields(sorted(names))
             self._reset_after_read.clear()
         self.load_stats(generation)
 
@@ -873,8 +878,14 @@ class BrowserWindow(QWidget):
             return
         text = f"The label change of record #{number:04d} was not sent. {why}"
         self._not_sent.append(text)
-        self._reset_after_read.update(self._edit_fields)
+        self._reset_fields(self._edit_fields, self._edit_keys)
         self.show_message(text, True)
+
+    def _reset_fields(self, fields: Sequence[str], records: Iterable[Any]) -> None:
+        """Show these fields from the records after the next read (see ``_set_records``)."""
+        keys = frozenset(r if isinstance(r, tuple) else record_key(r) for r in records)
+        for name in fields:
+            self._reset_after_read[name] = self._reset_after_read.get(name, frozenset()) | keys
 
     def edit_busy(self) -> bool:
         """An edit job waits or runs, or an edit waits for the answer to an edit before it."""
@@ -914,6 +925,7 @@ class BrowserWindow(QWidget):
         if touches:
             self._running_job = True
             self._edit_fields = fields
+            self._edit_keys = frozenset(record_key(r) for r in records)
             self._batch = {"what": what, "sent": 0, "refused": [], "text": ""}
 
         def job() -> Any:
@@ -935,7 +947,7 @@ class BrowserWindow(QWidget):
             finish()
             text, error = edit_result_text(result, what)
             if error:
-                self._reset_after_read.update(fields)
+                self._reset_fields(fields, records)
             if self._not_sent:
                 text, error = " ".join([text + ".", *self._not_sent]), True
                 self._not_sent.clear()
@@ -956,7 +968,7 @@ class BrowserWindow(QWidget):
             finish()
             if touches and not self._pending:
                 self._batch = None
-            self._reset_after_read.update(fields)
+            self._reset_fields(fields, records)
             self.show_message(f"{what}: not done. {error_text(exc)}", error=True)
             self.load_records()
             self._next_edit()
@@ -984,7 +996,7 @@ class BrowserWindow(QWidget):
         batch = self._batch
         if not getattr(event, "ok", True):
             text = str(getattr(event, "text", "") or "")
-            self._reset_after_read.update(self._edit_fields)
+            self._reset_fields(self._edit_fields, self._edit_keys)
             if batch is not None:
                 batch["refused"].append(text)
             else:
@@ -1025,7 +1037,7 @@ class BrowserWindow(QWidget):
         count = len(self._pending)
         self._pending.clear()
         self._batch = None
-        self._reset_after_read.update(self._edit_fields)
+        self._reset_fields(self._edit_fields, self._edit_keys)
         self.show_message(NO_ANSWER_TEXT.format(n=count), True)
         self.load_records()
         self._next_edit()
