@@ -345,19 +345,19 @@ def test_bench_arm_from_the_settings_window(e2e: EndToEnd, monkeypatch: pytest.M
     strobe = window.strobe_tab
     assert strobe.bench_button.isEnabled()  # IDLE and can arm, from the last ArmState
     questions: list[str] = []
-    answer = [QMessageBox.StandardButton.No]
+    answer = [False]
 
-    def fake_warning(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
-        questions.append(args[2])
+    def fake_run(box: QMessageBox) -> bool:
+        questions.append(box.text())
         return answer[0]
 
-    monkeypatch.setattr(QMessageBox, "warning", fake_warning)
+    monkeypatch.setattr(settings_window, "run_confirm_box", fake_run)
     strobe.seconds.setValue(20)
     strobe.bench_button.click()
     e2e.settle(0.5)
     assert len(questions) == 1 and e2e.arm_lines() == [] and not e2e.ctl.armed
 
-    answer[0] = QMessageBox.StandardButton.Yes
+    answer[0] = True
     strobe.bench_button.click()
     e2e.wait(lambda: e2e.arm_lines() == ["ready bench 20"], what="ready bench 20 in link.log")
     e2e.wait(lambda: e2e.ctl.armed, what="bench arm")
