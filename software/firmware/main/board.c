@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include "board.h"
+#include "cmdline.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
@@ -51,11 +52,11 @@ void board_print_pins(void)
         { PIN_MIC_TRIG_N, "MIC_TRIG_N", "input" },
         { PIN_DEBUG_12, "IO12", "input" },      { PIN_DEBUG_13, "IO13", "input" }, { PIN_DEBUG_14, "IO14", "input" },
     };
-    printf("pin     signal       direction  level\n");
+    cmd_printf("pin     signal       direction  level\n");
     for (size_t i = 0; i < sizeof(pins) / sizeof(pins[0]); i++) {
-        printf("GPIO%-3d %-12s %-10s %d\n", pins[i].pin, pins[i].name, pins[i].dir, gpio_get_level(pins[i].pin));
+        cmd_printf("GPIO%-3d %-12s %-10s %d\n", pins[i].pin, pins[i].name, pins[i].dir, gpio_get_level(pins[i].pin));
     }
-    printf("An input with no connection can show 0 or 1.\n");
+    cmd_printf("An input with no connection can show 0 or 1.\n");
 }
 
 /*

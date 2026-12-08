@@ -54,3 +54,9 @@ void radar_det_reset(radar_det_t *d);
 void radar_block_stats(const int32_t *q, const int32_t *i, size_t n, radar_block_stats_t *out);
 /* Returns true for a detection (then the count starts again). */
 bool radar_det_step(radar_det_t *d, float power, float threshold, uint32_t blocks, bool blanked);
+/*
+ * 0.4.0, controller-link.md section 7.5: the detector value of a block, power / noise floor. This is the value
+ * that radar_det_step() compares with the threshold. Call it BEFORE radar_det_step() for the same block (the step
+ * changes the floor). Returns 0 before the floor exists (the first block after a reset).
+ */
+float radar_det_value(const radar_det_t *d, float power);

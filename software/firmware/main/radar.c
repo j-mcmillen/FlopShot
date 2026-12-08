@@ -27,13 +27,6 @@ static const char *TAG = "radar";
 #define READER_STACK       4096
 #define READER_PRIO        19          /* below esp_timer (22) and the sequencer (20) */
 
-typedef struct {
-    int64_t t_us;                      /* time of the first sample (filter delay subtracted) */
-    uint64_t n_first;                  /* running sample count of the first sample */
-    int32_t q[RADAR_BLOCK_FRAMES];
-    int32_t i[RADAR_BLOCK_FRAMES];
-} radar_block_t;
-
 /* Ring: written only by the reader task. s_head = number of blocks written since start-up. */
 static radar_block_t *s_ring;
 static atomic_uint s_head;
@@ -77,12 +70,6 @@ static bool IRAM_ATTR ovf_cb(i2s_chan_handle_t h, i2s_event_data_t *e, void *ctx
     return false;
 }
 
-/* Floor division of a signed time difference to samples: n = floor(dt_us x 6 / 125). */
-static int64_t us_to_samples_floor(int64_t dt_us)
-{
-    int64_t a = dt_us * 6;
-    return (a >= 0) ? a / 125 : -((-a + 124) / 125);
-}
 
 static void process_block(int64_t t_read)
 {
@@ -107,12 +94,13 @@ static void process_block(int64_t t_read)
     if (cand < s_off_us) {
         s_off_us = cand;
     }
+    radar_block_stats_t bs;
+    radar_block_stats(b->q, b->i, RADAR_BLOCK_FRAMES, &bs);
+    b->det = radar_det_value(&s_det, bs.power);   /* before radar_det_step(): the floor of the comparison */
     b->n_first = n_first;
     b->t_us = s_off_us + radar_sample_offset_us(n_first) - RADAR_FILTER_DELAY_US;
     atomic_store_explicit(&s_head, h + 1, memory_order_release);
 
-    radar_block_stats_t bs;
-    radar_block_stats(b->q, b->i, RADAR_BLOCK_FRAMES, &bs);
     int64_t t0 = b->t_us, t1 = b->t_us + RADAR_BLOCK_US;
 
     portENTER_CRITICAL(&s_mux);
@@ -162,7 +150,7 @@ static void do_restart(void)
         err = i2s_channel_enable(s_rx);           /* immediately after MCLK */
     }
     int64_t t1 = esp_timer_get_time();
-    s_n_total += (uint64_t)us_to_samples_floor(t1 - t0);   /* keep the count near the time */
+    s_n_total += (uint64_t)rring_us_to_samples_floor(t1 - t0);   /* keep the count near the time */
     s_off_us = INT64_MAX;
     radar_det_reset(&s_det);
     portENTER_CRITICAL(&s_mux);
@@ -334,52 +322,61 @@ int64_t radar_newest_end_us(void)
     return s_ring[(h - 1) % RADAR_RING_BLOCKS].t_us + RADAR_BLOCK_US;
 }
 
-bool radar_copy_window(int64_t from_us, int64_t to_us, const int32_t **q, const int32_t **i,
-                       uint32_t *n, int64_t *first_us, uint32_t *missing)
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Readers of the ring: the logic is in radar_ring.c (pure, tested on a computer).                              */
+
+static unsigned ring_head(void *ctx)
 {
-    *n = 0;
-    *missing = 0;
+    return atomic_load_explicit(&s_head, memory_order_acquire);
+}
+
+static radar_ring_t ring(void)
+{
+    radar_ring_t r = { .blocks = s_ring, .n_blocks = RADAR_RING_BLOCKS, .margin = RING_MARGIN,
+                       .head = ring_head, .ctx = NULL };
+    return r;
+}
+
+bool radar_copy_window(int64_t from_us, int64_t to_us, const int32_t **q, const int32_t **i,
+                       uint32_t *n, int64_t *first_us, uint32_t *missing,
+                       float *det, int64_t *det_t, uint32_t det_max, uint32_t *det_n)
+{
     *q = s_win_q;
     *i = s_win_i;
-    if (s_ring == NULL || to_us <= from_us) {
+    if (s_ring == NULL) {
+        *n = 0;
+        *missing = 0;
+        *det_n = 0;
         return false;
     }
-    unsigned h = atomic_load_explicit(&s_head, memory_order_acquire);
-    if (h == 0) {
+    radar_ring_t r = ring();
+    return rring_copy_window(&r, from_us, to_us, RADAR_WINDOW_MAX, s_win_q, s_win_i, n, first_us, missing,
+                             det, det_t, det_max, det_n);
+}
+
+bool radar_span_open(int64_t from_us, int64_t to_us, uint32_t n_max, radar_span_t *sp,
+                     float *det, int64_t *det_t, uint32_t det_max, uint32_t *det_n)
+{
+    if (s_ring == NULL) {
+        memset(sp, 0, sizeof(*sp));
+        sp->first_us = INT64_MIN;
+        *det_n = 0;
         return false;
     }
-    /* The newest block gives the relation between the sample count and the time. */
-    const radar_block_t *nb = &s_ring[(h - 1) % RADAR_RING_BLOCKS];
-    int64_t ref_t = nb->t_us;
-    int64_t ref_n = (int64_t)nb->n_first;
-    int64_t n_from = ref_n + us_to_samples_floor(from_us - ref_t);
-    int64_t len = us_to_samples_floor(to_us - from_us);
-    if (len > RADAR_WINDOW_MAX) len = RADAR_WINDOW_MAX;
-    if (n_from < 0 || len <= 0) {
-        return false;
+    radar_ring_t r = ring();
+    return rring_span_open(&r, from_us, to_us, n_max, sp, det, det_t, det_max, det_n);
+}
+
+bool radar_span_read(radar_span_t *sp, uint32_t offset, uint32_t cnt, int32_t *q, int32_t *i)
+{
+    radar_ring_t r = ring();
+    return rring_span_read(&r, sp, offset, cnt, q, i);
+}
+
+size_t radar_psram_bytes(void)
+{
+    if (s_ring == NULL || s_win_q == NULL || s_win_i == NULL) {
+        return 0;
     }
-    memset(s_win_q, 0, (size_t)len * sizeof(int32_t));
-    memset(s_win_i, 0, (size_t)len * sizeof(int32_t));
-    unsigned lo = (h > RADAR_RING_BLOCKS - RING_MARGIN) ? h - (RADAR_RING_BLOCKS - RING_MARGIN) : 0;
-    int64_t copied = 0;
-    for (unsigned idx = lo; idx < h; idx++) {
-        const radar_block_t *b = &s_ring[idx % RADAR_RING_BLOCKS];
-        int64_t b0 = (int64_t)b->n_first;
-        int64_t a = b0 > n_from ? b0 : n_from;
-        int64_t e = (b0 + RADAR_BLOCK_FRAMES < n_from + len) ? b0 + RADAR_BLOCK_FRAMES : n_from + len;
-        for (int64_t s = a; s < e; s++) {
-            s_win_q[s - n_from] = b->q[s - b0];
-            s_win_i[s - n_from] = b->i[s - b0];
-            copied++;
-        }
-    }
-    unsigned h2 = atomic_load_explicit(&s_head, memory_order_acquire);
-    if (h2 - h > RING_MARGIN) {
-        return false;   /* the writer reached blocks that were copied */
-    }
-    *n = (uint32_t)len;
-    *missing = (uint32_t)(len - copied);
-    *first_us = (n_from <= ref_n) ? ref_t - radar_sample_offset_us((uint64_t)(ref_n - n_from))
-                                  : ref_t + radar_sample_offset_us((uint64_t)(n_from - ref_n));
-    return true;
+    return (size_t)RADAR_RING_BLOCKS * sizeof(radar_block_t) + 2u * RADAR_WINDOW_MAX * sizeof(int32_t);
 }
