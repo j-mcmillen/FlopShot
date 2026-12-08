@@ -237,6 +237,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
+| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the field is not there, the arm time was 300 s. |
 
 ### 6.2 events.jsonl
 
@@ -346,3 +347,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | First version (draft) |
 | 1 | 2026-12 | New optional fields: `notes.ball` and `cameras.a.settings`, `cameras.b.settings` in `session.json` (section 6.1). New optional event fields: `resume` of `session_start`, `recovered` of `record` (section 6.2). New file `session.lock` in the session folder (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarifications, no change of the data: the empty `.partial` folder at the start of a record and the orphan names with `T` and `Z` (section 4.1); the completion of a `.partial` folder, the data that the app keeps as it is, numbers that are not finite (section 3); undo of key L (section 5.2); `controller.shot_id` and `clock` of a missed-shot record (section 8); the orphan name suffix (section 6.4); GiB (section 9). |
+| 1 | 2026-12 | New optional field: `settings` (`arm_time_s`) in `session.json` (section 6.1). No change of `format_version` (section 10). |

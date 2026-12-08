@@ -229,6 +229,67 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
+### 9.1 Arm manager (milestone 4)
+
+The arm manager is part of the core (`core/arm.py`). It applies the rules above. This section gives the details of the implementation.
+
+The path of the commands:
+
+- The arm manager is the only part of the app that sends `ready`, `ready auto` and `ready bench`. It has its own link object (`ArmLink`). This object accepts only these three commands, with 1 s to 600 s. The other parts of the core use `SafeLink`. `SafeLink` refuses all arm commands.
+- The arm manager sends `stop` in the same queue as the arm commands. Thus the controller gets the commands in the correct order.
+- A test reads the source code. Only `core/arm.py` can contain the text of an arm command.
+- The user interface never sends a link command. It sends commands to the core.
+
+The arm state comes from the controller: the `state` records (with the seconds) and the `ack` records of the arm commands. The app does not guess an arm. The user interface gets these states:
+
+| State | Meaning |
+| --- | --- |
+| `idle` | The strobe is not armed. |
+| `armed` | Normal arm. |
+| `bench` | Bench arm. |
+| `stopped` | The app sent `stop`. The controller did not confirm it yet. |
+| `fault` | A fault occurred. The user did not close the fault window yet. |
+
+Extensions:
+
+- The app extends only an arm that it started. Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it.
+- The user interface sends "user activity" before the command of each key and each button of the main window. While the app's normal arm is on, the arm manager then sends one user extension. If the Ready command follows within 100 ms, the arm manager does not send a second extension. If an extension waits in the queue, the arm manager does not add one more.
+- A user extension is the same command as a normal arm (`ready <seconds>`). If the controller is in IDLE when it arrives, the controller arms. Thus:
+    - A key other than Ready gives no extension when less than 1 s of the arm time remains.
+    - If the `ack` of the extension of such a key shows a new arm (not an extension), the app sends `stop` at once.
+- The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app shows it.
+
+Refusals: the app does not arm, and it tells the user why, in these conditions:
+
+- The session ends.
+- The controller is not connected, or it has protocol version 1.
+- The fault window is open.
+- The setup preview is open.
+- The free disk space is less than 2 GB.
+- The strobe has a bench arm. The firmware does not extend a bench arm.
+
+Stop:
+
+- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager first removes the arm commands that wait in the queue. A command that is on its way completes first (a maximum of its time-out, 0.5 s).
+- If `stop` fails (for example the link is lost), the state stays "armed". The strobe stays armed until the end of its arm time.
+
+Fault:
+
+- One fault gives one fault window and one `stop`. A second report of the same fault (the `fault` record and the `state` record) gives no second window and no second `stop`.
+- A report belongs to the same fault until the controller reports a new arm after the disarm of the fault, or until the controller restarts.
+- The window shows the power-off instruction first when the text tells the user to disconnect the power supply. The app also does this when the text tells that a failure possibly keeps the emitters on (the latched fault of a `state` record).
+- A restart of the controller does not close the fault window.
+
+Free disk space less than 2 GB while the strobe is armed: the arm manager sends `stop` when the open shot record is complete. If no shot record is open, it sends `stop` immediately. The record does not extend the arm time.
+
+Link lost while the strobe is armed: the state stays "armed" until the end of the arm time. The text tells the user that the strobe stays armed. When no `state` record arrives, the app shows "idle" 2 s after the end of the arm time.
+
+Bench arm: only from the settings window, after the user confirmed the warning. The arm time is 1 s to 600 s. The app sends `ready bench <seconds>` only in IDLE.
+
+The arm time setting is 10 s to 600 s (default 300 s). The app writes it in `session.json` (`settings.arm_time_s`, shot record format section 6.1).
+
+End of the session and of the app: the arm manager closes its link object. It waits for an arm command that is on its way. Then the core sends `stop` as the last command.
+
 ## 10. Screens
 
 ### 10.1 Main window
@@ -288,9 +349,9 @@ The keys operate when the main window has the focus and no text field is active.
 
 | Condition | What the app does |
 | --- | --- |
-| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. Tells the user that the strobe stays armed until the end of the arm time. |
+| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. Tells the user that the strobe stays armed until the end of the arm time. |
 | Protocol version less than 2 | Does not connect. Tells the user to load the firmware again. |
-| Camera disconnected | Shows it. Tries to connect again. The shots continue: the check "frame" fails for that camera. |
+| Camera disconnected | Shows it. Tries to connect again. The user can also tell the app to connect again immediately. The shots continue: the check "frame" fails for that camera. |
 | No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
 | `radar` records lost | The record has `status` `"incomplete"`. The check fails. |
 | `shot` or `shot_end` record lost | Section 7.2 |
