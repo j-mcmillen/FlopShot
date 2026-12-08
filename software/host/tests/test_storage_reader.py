@@ -145,3 +145,83 @@ def test_open_a_copy_of_the_example_and_change_a_label(tmp_path: Path) -> None:
     for name in ("shot.json", "radar.npy", "cam_a_0.png", "link.txt"):
         assert (rec_dir / name).read_bytes() == (EXAMPLE / "records/0001_shot" / name).read_bytes()
     s.close()
+
+
+# ------------------------------------------------------------ damaged files (review F3, F4)
+
+
+@pytest.fixture
+def example_copy(tmp_path: Path) -> Path:
+    folder = tmp_path / EXAMPLE.name
+    shutil.copytree(EXAMPLE, folder)
+    return folder / "records" / "0001_shot"
+
+
+def edit_json(path: Path, change) -> None:  # noqa: ANN001
+    data = json.loads(path.read_text(encoding="utf-8"))
+    change(data)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_damaged_json_gives_format_error(example_copy: Path) -> None:
+    labels = example_copy / "labels.json"
+    edit_json(labels, lambda d: d["history"][0].pop("source"))
+    with pytest.raises(FormatError, match="source"):
+        read_record(example_copy)
+    edit_json(labels, lambda d: d["history"][0].update(source="capture"))
+    edit_json(example_copy / "shot.json", lambda d: d["clock"].pop("rtt_us"))
+    with pytest.raises(FormatError, match="rtt_us"):
+        read_record(example_copy)
+    (example_copy / "shot.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(FormatError, match="not valid JSON"):
+        read_record(example_copy)
+    assert compute_counts(example_copy.parents[1]).shots == 0  # skipped, no exception
+
+
+def test_format_version_true_is_refused(example_copy: Path) -> None:
+    edit_json(example_copy / "shot.json", lambda d: d.update(format_version=True))
+    with pytest.raises(FormatError, match="format_version"):
+        read_record(example_copy)
+
+
+def test_boot_null_stays_null(example_copy: Path) -> None:
+    edit_json(example_copy / "shot.json", lambda d: d["controller"].update(boot=None))
+    record = read_record(example_copy)
+    assert record.controller.boot is None
+    assert record.to_json()["controller"]["boot"] is None
+
+
+@pytest.mark.parametrize(
+    "array",
+    [
+        np.zeros((10, 3), dtype=np.float64),
+        np.zeros((7200, 2), dtype=np.float64),
+        np.zeros((7200, 2), dtype=np.int64),
+        np.zeros((7199, 2), dtype="<i4"),
+        np.zeros(7200, dtype="<i4"),
+    ],
+)
+def test_radar_npy_must_agree_with_the_record(example_copy: Path, array: np.ndarray) -> None:
+    """F4: dtype <i4, shape (n, 2), n of shot.json."""
+    assert read_shot(example_copy).radar.n == 7200
+    np.save(example_copy / "radar.npy", array)
+    with pytest.raises(FormatError, match="radar.npy"):
+        read_record(example_copy)
+
+
+def test_detector_npy_must_agree_with_the_record(tmp_path: Path) -> None:
+    from test_storage_factory import missed_record
+
+    from flopshot.storage.writer import StorageWriter
+
+    s = Session.create(tmp_path, "det", computer="PC")
+    res = StorageWriter(s.folder, s.events).write_now(missed_record(s.allocate_record("missed")))
+    s.close()
+    n = read_record(res.path).detector.n
+    for bad in (np.zeros(n, dtype="<f8"), np.zeros(n - 1, dtype="<f4"), np.zeros((n, 1), "<f4")):
+        np.save(res.path / "detector.npy", bad)
+        with pytest.raises(FormatError, match="detector.npy"):
+            read_record(res.path)
+    (res.path / "detector.npy").write_bytes(b"not npy")
+    with pytest.raises(FormatError):
+        read_record(res.path)

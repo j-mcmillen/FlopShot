@@ -6,23 +6,30 @@
 - ``fsync_dir``: make a rename or a new file in a folder durable. Windows cannot open a folder
   for fsync from Python; NTFS journals the folder data, so this is a no-op there.
 - ``rename_with_retry``: Windows refuses a rename while another program (an antivirus or the
-  search indexer) has a file open for a short time. Retry a few times before failing.
+  search indexer) has a file of the folder open. Retry with a capped backoff for about 20 s.
+- ``json_text`` / ``json_line``: the JSON of the format files and of events.jsonl. A number
+  that is not finite (NaN, infinity) becomes ``null``; JSON has no value for it.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-RENAME_TRIES = 8
-"""Tries for a rename on Windows (sharing violation), with RENAME_WAIT_S doubled each time."""
-RENAME_WAIT_S = 0.02
+RENAME_FIRST_WAIT_S = 0.05
+"""The first wait after a refused rename. Each next wait is two times longer, up to the cap."""
+RENAME_MAX_WAIT_S = 0.5
+"""The longest wait between two tries of a rename."""
+RENAME_BUDGET_S = 20.0
+"""The total wait of ``rename_with_retry`` before it gives up (Windows antivirus locks)."""
 
 
 def json_default(obj: object) -> Any:
@@ -30,18 +37,59 @@ def json_default(obj: object) -> Any:
     if isinstance(obj, np.integer):
         return int(obj)
     if isinstance(obj, np.floating):
-        return float(obj)
+        return json_safe(float(obj))
     if isinstance(obj, np.bool_):
         return bool(obj)
     if isinstance(obj, np.ndarray):
-        return obj.tolist()
+        return json_safe(obj.tolist())
     raise TypeError(f"not JSON serialisable: {type(obj).__name__}")
 
 
-def json_text(obj: object) -> str:
-    """The JSON style of the format files: indent 1, UTF-8 text, a line end at the end."""
-    text = json.dumps(obj, indent=1, ensure_ascii=False, allow_nan=False, default=json_default)
-    return text + "\n"
+def _lenient_default(obj: object) -> Any:
+    """``json_default``, and the text of any other object (last resort of the writer)."""
+    try:
+        return json_default(obj)
+    except TypeError:
+        return str(obj)
+
+
+def json_safe(obj: Any) -> Any:
+    """A copy of ``obj`` with each float that is not finite changed to None.
+
+    Goes into dicts, lists and tuples; numpy floats and arrays are converted on the way.
+    Other values are returned as they are.
+    """
+    if isinstance(obj, float | np.floating):
+        value = float(obj)
+        return value if math.isfinite(value) else None
+    if isinstance(obj, Mapping):
+        return {k: json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [json_safe(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return json_safe(obj.tolist())
+    return obj
+
+
+def _dumps(obj: object, indent: int | None, lenient: bool) -> str:
+    default: Callable[[Any], Any] = _lenient_default if lenient else json_default
+    return json.dumps(
+        json_safe(obj), indent=indent, ensure_ascii=False, allow_nan=False, default=default
+    )
+
+
+def json_text(obj: object, *, lenient: bool = False) -> str:
+    """The JSON style of the format files: indent 1, UTF-8 text, a line end at the end.
+
+    Not finite floats become null. ``lenient``: write the text of an object that JSON cannot
+    show (instead of ``TypeError``); the storage writer uses it so as not to lose a record.
+    """
+    return _dumps(obj, 1, lenient) + "\n"
+
+
+def json_line(obj: object) -> str:
+    """One line of JSON (events.jsonl), without the line end. Not finite floats become null."""
+    return _dumps(obj, None, False)
 
 
 def write_bytes_durable(path: Path, data: bytes) -> None:
@@ -71,18 +119,29 @@ def fsync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def rename_with_retry(src: Path, dst: Path, *, replace: bool = False) -> None:
-    """``os.rename`` (or ``os.replace``), retried on PermissionError (Windows sharing)."""
+def rename_with_retry(
+    src: Path, dst: Path, *, replace: bool = False, budget_s: float | None = None
+) -> None:
+    """``os.rename`` (or ``os.replace``), retried on PermissionError (Windows sharing).
+
+    The waits are ``RENAME_FIRST_WAIT_S``, two times longer each time, at most
+    ``RENAME_MAX_WAIT_S``, until their sum gets to ``budget_s`` (default
+    ``RENAME_BUDGET_S``). Then the last PermissionError is raised. ``budget_s`` 0: one try.
+    """
     op = os.replace if replace else os.rename
-    wait = RENAME_WAIT_S
-    for attempt in range(RENAME_TRIES):
+    budget = RENAME_BUDGET_S if budget_s is None else budget_s
+    wait = RENAME_FIRST_WAIT_S
+    waited = 0.0
+    while True:
         try:
             op(src, dst)
             return
         except PermissionError:
-            if attempt == RENAME_TRIES - 1:
+            if waited >= budget:
                 raise
-            time.sleep(wait)
+            step = min(wait, RENAME_MAX_WAIT_S, budget - waited)
+            time.sleep(step)
+            waited += step
             wait *= 2
 
 

@@ -133,10 +133,15 @@ def missed_record(number: int = 2, n: int = 4800) -> MissedRecord:
     )
 
 
-def test_the_built_records_are_valid() -> None:
-    from flopshot.storage.writer import StorageWriter
+def test_the_built_records_are_valid(tmp_path: Path) -> None:
+    from flopshot.storage.session import Session
+    from flopshot.storage.writer import StorageWriter, WriteState
 
-    writer = StorageWriter(Path("unused"))
+    session = Session.create(tmp_path, "factory", computer="PC")
+    writer = StorageWriter(session.folder, session.events)
     for rec in (shot_record(), shot_record(jpeg_b=True, frames=2), missed_record()):
-        files = [name for name, _ in writer._encode(rec)]
-        assert files[-1] in ("shot.json", "missed.json")
+        rec.number = session.allocate_record(rec.kind)
+        res = writer.write_now(rec)
+        assert res.ok and res.state is WriteState.WRITTEN, res.error
+        assert res.warnings == ()  # the builders give records without problems
+    session.close()

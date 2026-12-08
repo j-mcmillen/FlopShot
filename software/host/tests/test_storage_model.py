@@ -171,3 +171,40 @@ def test_storage_does_not_import_qt() -> None:
         "sys.exit(1 if bad else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_rewrites_keep_unknown_nested_fields(tmp_path) -> None:  # noqa: ANN001
+    """F2 / probe p2: fields of a later version, one level down, survive the rewrites."""
+    import shutil
+
+    from flopshot.storage import labels as lb
+    from flopshot.storage.reader import read_labels
+    from flopshot.storage.session import Session
+
+    session = tmp_path / EXAMPLE.name
+    shutil.copytree(EXAMPLE, session)
+    record = session / "records" / "0001_shot"
+    labels = load(record / "labels.json")
+    labels["reports"]["club_wrong"] = True
+    labels["history"][0]["by"] = "operator-2"
+    (record / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    changed = lb.set_field(read_labels(record), "club", "8i", "key", "2026-12-20T19:31:00.000000Z")
+    undone = lb.undo(changed, "2026-12-20T19:31:01.000000Z")
+    lb.rewrite_labels(record, undone)
+    after = load(record / "labels.json")
+    assert after["reports"] == {"false_trigger": False, "bad_capture": False, "club_wrong": True}
+    assert after["history"][0]["by"] == "operator-2"
+
+    data = load(session / "session.json")
+    data["app"]["build"] = "nightly"
+    data["notes"]["temperature"] = "5 C"
+    data["cameras"]["a"]["fw"] = "1.2"
+    data["counts"]["orphans"] = 3
+    (session / "session.json").write_text(json.dumps(data), encoding="utf-8")
+    Session.open(session).end()
+    after = load(session / "session.json")
+    assert after["app"]["build"] == "nightly"
+    assert after["notes"]["temperature"] == "5 C"
+    assert after["cameras"]["a"]["fw"] == "1.2"
+    assert list(after["cameras"]["a"])[:3] == ["name", "path", "serial"]
+    assert after["counts"]["orphans"] == 3

@@ -66,7 +66,11 @@ def toggle_report(labels: Labels, report: str, source: str, utc: str) -> Labels:
 def apply_current(
     labels: Labels, club: str | None, ball: str | None, player: str | None, source: str, utc: str
 ) -> Labels:
-    """Key L: apply the current club, ball type and player to the record (one entry each)."""
+    """Key L: apply the current club, ball type and player to the record.
+
+    One entry for each field that changes, all with the same ``utc`` and ``source``. Thus
+    ``undo`` sees them as one change (section 5.2).
+    """
     for name, value in (("club", club), ("ball", ball), ("player", player)):
         labels = set_field(labels, name, value, source, utc)
     return labels
@@ -74,10 +78,32 @@ def apply_current(
 
 def last_user_change(labels: Labels) -> LabelChange | None:
     """The last history entry with the source "key" or "browser", or None."""
-    for change in reversed(labels.history):
-        if change.source in USER_SOURCES:
-            return change
-    return None
+    group = last_user_group(labels)
+    return group[-1] if group else None
+
+
+def last_user_group(labels: Labels) -> tuple[LabelChange, ...]:
+    """The last change of the user: one entry, or more entries that one command wrote.
+
+    The last entry with the source "key" or "browser", and the entries directly before it
+    with the same ``utc`` and the same ``source`` (key L writes up to three such entries).
+    Empty if there is no user entry.
+    """
+    history = labels.history
+    end = len(history)
+    while end > 0 and history[end - 1].source not in USER_SOURCES:
+        end -= 1
+    if end == 0:
+        return ()
+    last = history[end - 1]
+    start = end - 1
+    while (
+        start > 0
+        and history[start - 1].utc == last.utc
+        and history[start - 1].source == last.source
+    ):
+        start -= 1
+    return tuple(history[start:end])
 
 
 def can_undo(labels: Labels) -> bool:
@@ -87,17 +113,18 @@ def can_undo(labels: Labels) -> bool:
 def undo(labels: Labels, utc: str) -> Labels:
     """Undo the last label (section 5.2).
 
-    Finds the last entry with the source "key" or "browser" (the "capture" entries are
-    ignored), sets the field to the ``old`` value of that entry and adds one entry with the
-    source "key". No entry is removed. A second undo applies to the entry of the first undo,
-    so it sets the value back ("redo"). With nothing to undo, the labels are returned as they
-    are.
+    Finds the last change of the user (``last_user_group``; the "capture" entries are
+    ignored). For each entry of that change, from the last to the first, sets the field to the
+    ``old`` value of the entry and adds one entry with the source "key" and this ``utc``. No
+    entry is removed. A second undo applies to the entries of the first undo (same ``utc``,
+    source "key"), so it sets all the values back ("redo"). With nothing to undo, the labels
+    are returned as they are.
     """
-    target = last_user_change(labels)
-    if target is None:
-        return labels
-    current = labels.get(target.field)
-    return _apply(labels, LabelChange(utc, target.field, current, target.old, KEY))
+    group = last_user_group(labels)
+    for target in reversed(group):
+        current = labels.get(target.field)
+        labels = _apply(labels, LabelChange(utc, target.field, current, target.old, KEY))
+    return labels
 
 
 def rewrite_labels(record_dir: Path, labels: Labels) -> None:

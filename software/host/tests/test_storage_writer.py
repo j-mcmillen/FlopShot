@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import shutil
 import threading
 from pathlib import Path
 
@@ -11,9 +12,8 @@ import numpy as np
 import pytest
 from test_storage_factory import gray_image, jpeg_bytes, missed_record, shot_record
 
-from flopshot.storage import names
 from flopshot.storage import writer as writer_mod
-from flopshot.storage.model import OrphanFrame
+from flopshot.storage.model import OrphanFrame, ShotRecord
 from flopshot.storage.reader import (
     list_records,
     read_events,
@@ -22,7 +22,7 @@ from flopshot.storage.reader import (
     read_shot,
 )
 from flopshot.storage.session import Session
-from flopshot.storage.writer import StorageWriter, WriteResult
+from flopshot.storage.writer import StorageWriter, WriteResult, WriteState
 
 FIXED = "2026-12-20T19:30:40.000000Z"
 
@@ -187,33 +187,54 @@ def test_a_finished_record_is_not_overwritten(session: Session) -> None:
     assert "exists" in second.error
 
 
-def test_bad_payloads_are_reported_and_do_not_stop_the_thread(session: Session) -> None:
-    bad_image = shot_record(1)
+def allocated_shot(session: Session, **kw) -> ShotRecord:
+    return shot_record(session.allocate_record("shot"), **kw)
+
+
+def test_bad_payloads_do_not_lose_the_record(session: Session) -> None:
+    """Each payload problem gives a finished record with warnings, never a lost shot (F1)."""
+    bad_image = allocated_shot(session)
     bad_image.cameras["a"].frames[0].image = np.zeros((40, 64), np.uint16)
-    bad_size = shot_record(2)
+    bad_size = allocated_shot(session)
     bad_size.cameras["a"].frames[0].width = 99
-    bad_radar = shot_record(3)
+    bad_radar = allocated_shot(session)
     bad_radar.radar.samples = np.full((450, 2), 9_000_000, np.int64)
-    bad_n = shot_record(4)
+    bad_n = allocated_shot(session)
     bad_n.radar.n = 10
-    bad_jpeg = shot_record(5, jpeg_b=True)
+    bad_jpeg = allocated_shot(session, jpeg_b=True)
     bad_jpeg.cameras["b"].frames[0].image = b"not a jpeg"
-    no_image = shot_record(6)
+    no_image = allocated_shot(session)
     no_image.cameras["a"].frames[0].image = None
-    bad_line = shot_record(7)
+    bad_line = allocated_shot(session)
     bad_line.link_lines = ["a\nb"]
-    good = shot_record(8)
-    results = write_all(
-        session, bad_image, bad_size, bad_radar, bad_n, bad_jpeg, no_image, bad_line, good
-    )
-    assert [r.ok for r in results] == [False] * 7 + [True]
-    assert all(r.error for r in results[:7])
-    # validation happens before the folder exists: no .partial left by these
-    assert [r.path.name for r in list_records(session.folder)] == ["0008_shot"]
+    good = allocated_shot(session)
+    items = [bad_image, bad_size, bad_radar, bad_n, bad_jpeg, no_image, bad_line, good]
+    results = write_all(session, *items)
+    assert [r.ok for r in results] == [True] * 8
+    assert all(r.warnings for r in results[:7]) and results[7].warnings == ()
+    assert [r.number for r in list_records(session.folder)] == list(range(1, 9))
+    for res in results:
+        read_shot(res.path, load_images=True)  # each record can be read
+    # The JSON tells the truth about the files.
+    a0 = read_shot(results[0].path).cameras["a"]
+    assert a0.status == "error" and a0.frames[0].status == "error"
+    assert a0.frames[0].file is None and "uint8" in a0.frames[0].error
+    assert not (results[0].path / "cam_a_0.png").exists()
+    assert (results[0].path / "cam_b_0.png").exists()  # the other camera is kept
+    assert read_shot(results[1].path).cameras["a"].frames[0].width == 64
+    assert np.load(results[2].path / "radar.npy").max() == 9_000_000  # written as it is
+    assert read_shot(results[3].path).radar.n == 450
+    assert (results[4].path / "cam_b_0.jpg").read_bytes() == b"not a jpeg"
+    assert read_shot(results[5].path).cameras["a"].frames[0].status == "error"
+    assert (results[6].path / "link.txt").read_text(encoding="utf-8") == "a\nb\n"
+    events, _ = read_events(session.events_path)
+    errors = [e for e in events if e["type"] == "error"]
+    assert len(errors) == 7 and all(e["source"] == "storage" for e in errors)
+    assert len([e for e in events if e["type"] == "record"]) == 8
 
 
 def test_radar_of_another_integer_type_is_written_as_i4(session: Session) -> None:
-    rec = shot_record(1)
+    rec = allocated_shot(session)
     rec.radar.samples = rec.radar.samples.astype(np.int64)
     (res,) = write_all(session, rec)
     assert res.ok
@@ -221,7 +242,7 @@ def test_radar_of_another_integer_type_is_written_as_i4(session: Session) -> Non
 
 
 def test_missing_frame_record(session: Session) -> None:
-    rec = shot_record(1)
+    rec = allocated_shot(session)
     f = rec.cameras["b"].frames[0]
     f.status, f.image, f.error = "missing", None, "no frame in the time limit"
     rec.cameras["b"].status = "missing"
@@ -258,7 +279,7 @@ def test_orphan_frames(session: Session) -> None:
     assert len(read_session(session.folder).orphans) == 3
 
 
-def test_callback_receives_results_in_the_writer_thread(tmp_path: Path) -> None:
+def test_callback_receives_results_in_the_writer_thread(session: Session) -> None:
     got: list[tuple[WriteResult, str]] = []
     done = threading.Event()
 
@@ -268,14 +289,14 @@ def test_callback_receives_results_in_the_writer_thread(tmp_path: Path) -> None:
             done.set()
         raise RuntimeError("a bad callback must not stop the writer")
 
-    with StorageWriter(tmp_path, None, on_result=on_result) as w:
-        w.submit(shot_record(1))
-        w.submit(shot_record(2))
+    with StorageWriter(session.folder, None, on_result=on_result) as w:
+        w.submit(allocated_shot(session))
+        w.submit(allocated_shot(session))
         assert done.wait(10)
     assert [r.number for r, _ in got] == [1, 2]
     assert {name for _, name in got} == {"storage-writer"}
     assert w.results.empty()
-    assert (tmp_path / "records" / "0002_shot" / "shot.json").exists()
+    assert (session.records_dir / "0002_shot" / "shot.json").exists()
 
 
 def test_submit_after_close_and_bad_items(tmp_path: Path) -> None:
@@ -287,25 +308,39 @@ def test_submit_after_close_and_bad_items(tmp_path: Path) -> None:
         w.submit(shot_record(1))
 
 
-def test_writer_without_reserved_partial_folder(tmp_path: Path) -> None:
-    """The writer makes the .partial folder itself if the session did not make it."""
-    w = StorageWriter(tmp_path).start()
-    w.submit(shot_record(12345))
-    assert w.close(10)
-    res = w.results.get_nowait()
-    assert res.ok and res.path.name == "12345_shot"
-    assert names.parse_record_folder(res.path.name).number == 12345
+def test_writer_without_reserved_partial_folder(session: Session) -> None:
+    """The writer refuses a record whose .partial folder the session did not allocate (D7)."""
+    (res,) = write_all(session, shot_record(12345))
+    assert not res.ok and res.state is WriteState.FAILED and res.path is None
+    assert "not allocated" in res.error
+    assert list(session.records_dir.iterdir()) == []
+    events, _ = read_events(session.events_path)
+    assert events[-1]["type"] == "error" and "12345_shot.partial" in events[-1]["text"]
 
 
-def test_png_of_full_size_is_lossless(tmp_path: Path) -> None:
-    rec = shot_record(1)
+def test_writer_refuses_another_kind_than_allocated(session: Session) -> None:
+    """A shot number given to a missed record: refused, no second folder (proof P4b)."""
+    number = session.allocate_record("shot")
+    (res,) = write_all(session, missed_record(number))
+    assert not res.ok and "0001_missed.partial" in res.error
+    assert [p.name for p in session.records_dir.iterdir()] == ["0001_shot.partial"]
+
+
+def test_writer_does_not_make_a_removed_session_tree(session: Session) -> None:
+    """parents=False: a removed records/ folder is not made again (proof P5)."""
+    number = session.allocate_record("shot")
+    shutil.rmtree(session.records_dir)
+    (res,) = write_all(session, shot_record(number))
+    assert not res.ok
+    assert not session.records_dir.exists()
+
+
+def test_png_of_full_size_is_lossless(session: Session) -> None:
+    rec = allocated_shot(session)
     img = gray_image(1280, 800, seed=4)
     for f in rec.cameras["a"].frames:
         f.image, f.width, f.height = img, 1280, 800
-    w = StorageWriter(tmp_path).start()
-    w.submit(rec)
-    assert w.close(30)
-    res = w.results.get_nowait()
+    (res,) = write_all(session, rec)
     assert res.ok, res.error
     back = read_shot(res.path, load_images=True)
     np.testing.assert_array_equal(back.cameras["a"].frames[0].image, img)

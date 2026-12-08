@@ -94,11 +94,15 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 
 The app keeps the sessions in the data root. The default data root is `%USERPROFILE%\FlopShot\data`. The settings can give a different folder. [The shot record format](../docs/shot-record-format.md) gives the folders and the files.
 
-- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder.
+- Do not put the data root in a folder that OneDrive (or a different sync program) synchronises. For example, do not use `Documents` or `Desktop` if OneDrive backs them up. The sync program opens the new files, and Windows then refuses the rename of the record folders.
+- Use a data root path of 150 characters or less. The app shows a warning for a longer path, because Windows can refuse long file paths.
+- The app writes each new record into a folder with the extension `.partial`. When all the files are complete, the app renames the folder. Do not open or change the files in a `.partial` folder. If Windows refuses the rename, the app tries again. When the app opens the session again, it completes the `.partial` folders that have a complete `shot.json` or `missed.json`.
+- An open session has a lock (`session.lock`). A second app cannot open the same session.
 - The app gives the record number when the record starts. It does not use a number again. Thus a gap in the numbers is possible.
 - Do not change the files of a record. Only the app changes `labels.json`.
 - The app shows a warning when the free space on the disk of the data root is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB. These limits use the GB unit of Windows Explorer (1024 x 1024 x 1024 bytes).
 - To read a session in Python, use `flopshot.storage.read_session` and `flopshot.storage.read_record`.
+- For programmers: while a session is open, the storage writer (`flopshot.storage.StorageWriter`) writes the records, `labels.json`, `session.json` and `events.jsonl`. The link package writes `link.log`. Give it the records, the `labels.json` changes (`submit_labels`), the `session.json` changes (`submit_session_update`) and the events (`submit_event`). It calls the result callback in its own thread. Do not call `wait_idle` or `close` in the result callback: the writer thread would wait for itself. Close the writer before `Session.end`, and do not call `Session.end` in the core thread.
 
 ## Make the example session again
 

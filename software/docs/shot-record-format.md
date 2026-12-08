@@ -11,7 +11,7 @@ Issue #21 is the record of this specification.
 
 ## 2. Status
 
-**Status: draft.** No program writes or reads this format at this time.
+**Status: draft.** The storage package of the capture app (`flopshot.storage` in `software/host`) writes and reads this format. No data set uses it at this time.
 The folder [examples/shot-record/](examples/shot-record/) has one example session with one shot. The images and the radar data of the example are synthetic. They are not from a camera or a radar.
 
 ## 3. Rules
@@ -19,9 +19,14 @@ The folder [examples/shot-record/](examples/shot-record/) has one example sessio
 - **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 5.2).
 - **The raw data does not change.** The app writes the files of a record one time. Only the labels file (`labels.json`) can change after the record is complete.
 - **A record is complete or it is not there.** The app writes a new record into a folder with the extension `.partial`. When all files are complete, the app renames the folder. A program that reads the data ignores the folders with the extension `.partial`.
-- **Safe change of a file.** To change `labels.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. Thus a stop or a power failure does not leave a damaged file.
-- **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. If a reader has an error, a new reader can read the lines again.
-- **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields.
+  - The app writes the main JSON file (`shot.json` or `missed.json`) last, after all the other files are on the disk. Thus a `.partial` folder with a valid main JSON file is complete.
+  - Windows can refuse the rename for a short time, for example while an antivirus program examines a new file. The app tries the rename again for approximately 20 s. If the rename is still refused, the app keeps the record in a list and tries again before each new record, and at the end of the session.
+  - When the app opens a session again, or at the end of a session, it renames each `.partial` folder that has a valid main JSON file. The `record` event of this rename has the field `"recovered": true` (section 6.2). The app does not change other `.partial` folders.
+- **Keep the recorded data.** The app does not discard a shot because of a problem in its data. If an image size, the number of radar rows or the number of detector values is not the value that the app expected, the app writes the data as it is. The JSON fields (`width`, `height`, `n`) then give the size of the data in the file. If the app cannot write an image in the format of section 5.4, it does not write that file. The frame then has `status` `"error"`, `file` `null` and the reason in `error`. The app writes the other files of the record. Each such problem gives an `error` event with the source `"storage"` (section 6.2).
+- **Safe change of a file.** To change `labels.json` or `session.json`, the app writes the new content to a temporary file in the same folder, then replaces the old file with it. Thus a stop or a power failure does not leave a damaged file. When the app opens a session again, it removes the temporary files that a stop left.
+- **Keep the controller data as received.** Each record contains the controller lines (`link.txt`). The app keeps the text of each line without change. It removes only the line end (CR LF) and the empty lines that the firmware sends between the records. The storage writer of the app removes them when it writes `link.txt`. If a line contains a line end, the storage writer writes the parts as separate lines. If a reader has an error, a new reader can read the lines again.
+- **Numbers in JSON.** JSON has no value for a number that is not finite (NaN or infinity). The app writes such a number as `null`.
+- **Ignore unknown fields.** A reader ignores the JSON fields that it does not know. A later version can add fields. When the app writes `labels.json` or `session.json` again, it keeps the fields that it does not know, also in the objects in these files.
 
 ## 4. Folders
 
@@ -30,6 +35,7 @@ The data root is a folder on the local disk of the capture computer. The default
     <data root>\
         2026-12-20_143005_driver-tests\       session folder
             session.json                       the session
+            session.lock                       the lock of an open session (section 6.1)
             events.jsonl                       events of the session, one JSON object on each line
             link.log                           all lines from the controller, with the computer time
             records\
@@ -43,8 +49,8 @@ The data root is a folder on the local disk of the capture computer. The default
 
 - **Session folder:** `YYYY-MM-DD_hhmmss_<name>`. The date and the time are the local time of the computer at the start of the session. `<name>` is the session name with lower-case letters, digits and hyphens only. The maximum length of the name is 40 characters.
 - **Record folder:** `<number>_<kind>`. `<number>` has 4 digits, starts at 0001 in each session and increases by 1 for each record. `<kind>` is `shot` or `missed`. If a session has more than 9999 records, the number has more digits.
-  - The app gives the number when the record starts: at the first line of a shot, or when the user pushes the missed-shot key. The app does not use a number again, also if a record stays `.partial`.
-- **Files of the app:** lower-case letters, digits, hyphens and underscores.
+  - The app gives the number when the record starts: at the first line of a shot, or when the user pushes the missed-shot key. At that time, the app makes the empty folder `<number>_<kind>.partial`. Thus the number is on the disk from the start. The app does not use a number again, also if a record stays `.partial`. The app does not use a number that has a folder of the other kind.
+- **Files of the app:** lower-case letters, digits, hyphens and underscores. Exception: the names of the orphan files contain the capital letters `T` and `Z` of the time (section 6.4).
 
 ### 4.2 Times
 
@@ -61,7 +67,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
 
-If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is `"missing"` if camera B gave no frame.
+If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is `"missing"` if camera B gave no frame. If the app could not write an image, the frame has `status` `"error"` and the camera has `status` `"error"` (section 3).
 
 ### 5.1 shot.json
 
@@ -99,13 +105,15 @@ This file is the same for all kinds of records.
 | `note` | text | A note from the user. Empty if none. |
 | `history` | list | Each change: `utc` (time), `field` (name), `old` (value), `new` (value), `source` (`"capture"`, `"key"` or `"browser"`) |
 
-At the start of a record, the app copies the current club, ball and player of the session into `labels.json`. The first entries of `history` have the source `"capture"`.
+At the start of a record, the app copies the current club, ball and player of the session into `labels.json`. The first entries of `history` have the source `"capture"`. A value that is not known (`null`) gets no entry.
+
+One command of the user can change more than one field. For example, key L applies the current club, ball and player to the record. The app then writes one entry for each field that changes. These entries have the same `utc` and the same `source`. They are one change.
 
 The command "undo the last label" uses `history`:
 
-- It finds the last entry with the source `"key"` or `"browser"`. It ignores the entries with the source `"capture"`. Thus undo does not clear the values that the record got at the start.
-- It sets the field to the `old` value of that entry and adds one more entry, with the source `"key"`. It does not remove entries.
-- A second undo applies to the entry that the first undo added. Thus it sets the value back ("redo").
+- It finds the last change: the last entry with the source `"key"` or `"browser"`, and the entries directly before it with the same `utc` and the same `source`. It ignores the entries with the source `"capture"`. Thus undo does not clear the values that the record got at the start.
+- For each entry of that change, from the last entry to the first, it sets the field to the `old` value of the entry. It adds one entry for each field, with the source `"key"` and one `utc`. It does not remove entries.
+- A second undo applies to the entries that the first undo added. Thus it sets all the values back ("redo").
 - The reports are fields too: `reports.false_trigger` and `reports.bad_capture`.
 
 ### 5.3 Relation of the clocks
@@ -211,19 +219,23 @@ A later program can do the checks again with a newer check set. It writes the re
 
 The app writes this file at the start of the session. It writes it again at the end of the session and when the user changes the session data.
 
+While a session is open, the app keeps a lock on the file `session.lock` in the session folder. A second app cannot open the same session: it tells the user that the session is in use. The system removes the lock when the app stops. The file stays in the folder. A reader ignores it.
+
+The app can open a session again, for example after a restart of the app. It then sets `end_utc` to `null` and adds a `session_start` event with `"resume": true`. The next record number follows the highest number in `records`, `.partial` folders included. At the end, the app writes `end_utc` and `counts` again.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-session"` |
 | `format_version` | number | `1` |
 | `session_id` | text | A random UUID |
 | `name` | text | The session name |
-| `start_utc`, `end_utc` | time | Start and end. `end_utc` is `null` while the session is open. If the app stops without an end, `end_utc` stays `null`. |
+| `start_utc`, `end_utc` | time | Start and end. `end_utc` is `null` while the session is open. If the app stops without an end, `end_utc` stays `null`. If the app opens the session again, `end_utc` is `null` again. |
 | `computer` | text | The computer name |
 | `app` | object | `version`, `commit` |
 | `controller` | object | The first `hello` record of the session, without change. The `controller` events give the `hello` records after a restart. |
-| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`) |
+| `cameras` | object | `a` and `b`: the identification (`name`, `path`, `serial`). Optional: `settings`, the camera settings at the start of the session (as `settings.cameras` in `shot.json`). The settings of each shot are in `shot.json`. |
 | `players` | list | The player names of the session |
-| `notes` | object | `location`, `light`, `setup`, `text`: text from the user |
+| `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
 
 ### 6.2 events.jsonl
@@ -234,15 +246,15 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 
 | `type` | When |
 | --- | --- |
-| `session_start`, `session_end` | Start and end of the session |
+| `session_start`, `session_end` | Start and end of the session. When the app opens the session again, it adds a `session_start` event with the field `resume` (`true`). |
 | `settings` | The user changed a controller setting or a camera setting. Fields: `target` (`"controller"`, `"camera_a"`, `"camera_b"`), `name`, `old`, `new`. |
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
-| `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. |
+| `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |
 | `report` | The user pushed a report key. Fields: `record`, `report`. |
 | `orphan_frame` | A camera frame with no shot. Fields: `camera`, `file`. |
 | `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
-| `error` | An error. Fields: `source`, `text`. |
+| `error` | An error. Fields: `source`, `text`. The source `"storage"` is the storage writer: a record or a file that it could not write, a problem in the data of a record (section 3), or a rename that Windows refused. |
 
 ### 6.3 link.log
 
@@ -260,7 +272,11 @@ The simulated controller (issue #25) can send a `link.log` file again. Thus a se
 
 ### 6.4 orphans
 
-Camera frames that the app could not match to a shot. The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The `orphan_frame` event tells about each file.
+Camera frames that the app could not match to a shot. The name is `<utc>_<camera>.png` (or `.jpg`), with the characters `:` and `.` of the time changed to `-`. The capital letters `T` and `Z` of the time stay. Example: `2026-12-20T19-30-05-123456Z_a.png`.
+
+If a file with that name exists (two frames of one camera with the same time), the app adds `_2`, `_3` and so on: `2026-12-20T19-30-05-123456Z_a_2.png`. It does not overwrite a file.
+
+The `orphan_frame` event tells about each file.
 
 ## 7. Club names
 
@@ -289,7 +305,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 
 A missed-shot record has no images. The cameras did not get a trigger.
 
-Fields of `missed.json`: `format`, `format_version`, `record`, `session_id`, `created_utc`, `app`, `controller` and `clock` as in `shot.json`, and:
+Fields of `missed.json`: `format`, `format_version`, `record`, `session_id`, `created_utc`, `app`, `controller` and `clock` as in `shot.json`, and the fields in the table below. A missed-shot record has no shot of the firmware: `controller.shot_id` is `null`. `clock` is `null` if the app had no relation of the clocks.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -315,6 +331,8 @@ Estimates. Nobody measured them.
 
 The app warns when the free space is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB, and it disarms after the current record if the free space goes below 2 GB while the strobe is armed.
 
+These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 x 1024 bytes (GiB). Thus the limits agree with the free space that the user sees.
+
 ## 10. Changes to the format
 
 - A new optional field does not change `format_version`. Readers ignore fields that they do not know.
@@ -326,3 +344,5 @@ The app warns when the free space is less than 10 GB. It does not arm the strobe
 | Version | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12 | First version (draft) |
+| 1 | 2026-12 | New optional fields: `notes.ball` and `cameras.a.settings`, `cameras.b.settings` in `session.json` (section 6.1). New optional event fields: `resume` of `session_start`, `recovered` of `record` (section 6.2). New file `session.lock` in the session folder (section 6.1). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Clarifications, no change of the data: the empty `.partial` folder at the start of a record and the orphan names with `T` and `Z` (section 4.1); the completion of a `.partial` folder, the data that the app keeps as it is, numbers that are not finite (section 3); undo of key L (section 5.2); `controller.shot_id` and `clock` of a missed-shot record (section 8); the orphan name suffix (section 6.4); GiB (section 9). |
