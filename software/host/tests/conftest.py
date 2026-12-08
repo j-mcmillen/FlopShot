@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import time
 from collections.abc import Callable, Iterator
@@ -13,6 +14,9 @@ import pytest
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
+
+# The Qt tests (test_ui_*) run without a screen, also on the Windows runner of CI.
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2]
