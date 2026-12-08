@@ -135,7 +135,7 @@ def test_disk_limits(tmp_path: Any) -> None:
     rig.run_jobs()
     assert rig.core.disk_level.value == "low" and not rig.core.no_arm
     assert any("less than 10 GB" in m for m in rig.messages("warning"))
-    rig.core.armed = True
+    rig.state_ready()  # the controller is armed
     rig.free_gb = 1.5  # below 2 GB: do not arm, and stop
     rig.core.check_disk()
     rig.run_jobs()

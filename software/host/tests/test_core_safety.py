@@ -1,8 +1,10 @@
-"""Milestone 3 safety rule: no code path of the core or of the runner arms the strobe.
+"""The safety rule of the link: only the arm manager (core/arm.py) arms the strobe.
 
-Three layers: the allowed list of SafeLink, a scan of the source code of core/ and runner/
-for an arm command text, and every command and state of the core against a recording link.
-The integration tests also check each line that the simulated controller received.
+Layers: the allowed list of SafeLink (no arm command), the arm-only list of ArmLink, a scan of
+the source code of the package for an arm command text (only core/arm.py may have it), and
+every command and state of the core without Ready against a recording link. The integration
+tests also check each line that the simulated controller received (the ``sim_setup``
+fixture; the arm tests use ``arm_sim_setup``).
 """
 
 from __future__ import annotations
@@ -16,7 +18,14 @@ import pytest
 from core_rig import BOOT, Rig, make_hello
 
 from flopshot.core import commands as cmd
-from flopshot.core.safety import ALLOWED_COMMANDS, SafeLink, SafetyError, check_command
+from flopshot.core.safety import (
+    ALLOWED_COMMANDS,
+    ArmLink,
+    SafeLink,
+    SafetyError,
+    check_arm_command,
+    check_command,
+)
 from flopshot.link.client import ControllerRestart, LinkDisconnected
 from flopshot.link.protocol import dumps_record
 
@@ -73,27 +82,58 @@ def test_allowed_commands() -> None:
 
 
 def _string_constants(path: Path) -> list[tuple[int, str]]:
-    """The text constants of a module, without the operands of comparisons (for example
-    ``rec.state == "ready"`` reads a state record; it sends nothing)."""
+    """The text constants of a module that could be sent. Not: the operands of comparisons
+    (for example ``rec.state == "ready"`` reads a state record), the docstrings, and the
+    values of a ``Literal[...]`` type (for example the arm state name "bench")."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    compared = {
-        id(sub)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Compare)
-        for sub in ast.walk(node)
-    }
+    skipped: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            skipped.update(id(sub) for sub in ast.walk(node))
+        elif isinstance(node, ast.Subscript) and _name(node.value) == "Literal":
+            skipped.update(id(sub) for sub in ast.walk(node.slice))
+        elif isinstance(
+            node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
+        ) and (body := node.body):
+            first = body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                skipped.add(id(first.value))
     return [
         (node.lineno, node.value)
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
-        and id(node) not in compared
+        and id(node) not in skipped
     ]
 
 
-def test_no_arm_command_text_in_core_or_runner() -> None:
-    files = sorted((SRC / "core").rglob("*.py")) + sorted((SRC / "runner").rglob("*.py"))
-    assert len(files) > 5
+def _name(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+#: The only module that may have the text of an arm command. The simulator is the controller
+#: side: it reads the commands, it does not send them.
+ARM_MODULE = SRC / "core" / "arm.py"
+NOT_SCANNED = (SRC / "sim",)
+
+
+def _scanned_files() -> list[Path]:
+    return [
+        p
+        for p in sorted(SRC.rglob("*.py"))
+        if p != ARM_MODULE and not any(p.is_relative_to(d) for d in NOT_SCANNED)
+    ]
+
+
+def test_only_the_arm_manager_has_arm_command_text() -> None:
+    """core/, runner/, ui/ (milestone 4), link/, storage/, cameras/: no arm command text."""
+    files = _scanned_files()
+    assert any(p.is_relative_to(SRC / "runner") for p in files)
+    assert any(p.is_relative_to(SRC / "core") for p in files)
     found = [
         f"{p.relative_to(SRC)}:{line}: {text!r}"
         for p in files
@@ -101,6 +141,86 @@ def test_no_arm_command_text_in_core_or_runner() -> None:
         if is_arm_command(text)
     ]
     assert found == []
+
+
+def test_the_arm_manager_has_the_three_arm_commands() -> None:
+    texts = [t for _, t in _string_constants(ARM_MODULE)]
+    for prefix in ("ready ", "ready auto ", "ready bench "):
+        assert prefix in texts
+    # The manager sends them only through its ArmLink: no other module makes one.
+    makers = []
+    for p in sorted(SRC.rglob("*.py")):
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and _name(node.func) == "ArmLink":
+                makers.append(p.relative_to(SRC).as_posix())
+    assert makers == ["core/arm.py"]
+
+
+@pytest.mark.parametrize(
+    ("command", "ok"),
+    [
+        ("ready 300", True),
+        ("ready auto 300", True),
+        ("ready bench 60", True),
+        ("  ready  600 ", True),
+        ("ready 1", True),
+        ("ready 0", False),
+        ("ready 601", False),
+        ("ready", False),
+        ("ready auto", False),
+        ("ready normal 30", False),
+        ("ready 30 30", False),
+        ("ready -5", False),
+        ("ready 3e2", False),
+        ("READY 30", False),
+        ("@4 ready 30", False),
+        ("stop", False),
+        ("set flash_count 4", False),
+        ("ready bench 60\nready 300", False),
+        ("ready \u0663\u0660", False),  # Arabic-Indic digits are digits for str.isdigit
+    ],
+)
+def test_arm_link_allows_only_the_arm_commands(command: str, ok: bool) -> None:
+    if ok:
+        assert check_arm_command(command) == " ".join(command.split())
+    else:
+        with pytest.raises(SafetyError):
+            check_arm_command(command)
+
+
+def test_arm_link_close_refuses_and_waits() -> None:
+    import threading
+    import time
+
+    started, release = threading.Event(), threading.Event()
+    sent: list[str] = []
+
+    class Slow:
+        def request(self, command: str, timeout: float | None = None) -> Any:
+            sent.append(command)
+            started.set()
+            release.wait(2.0)
+            return "reply"
+
+    link = ArmLink(Slow())
+    worker = threading.Thread(target=lambda: link.request("ready 300"))
+    worker.start()
+    assert started.wait(2.0)
+    closed_at: list[float] = []
+    closer = threading.Thread(target=lambda: (link.close(), closed_at.append(time.monotonic())))
+    closer.start()
+    time.sleep(0.1)
+    assert closed_at == []  # close() waits for the arm command on its way
+    release.set()
+    closer.join(2.0)
+    worker.join(2.0)
+    assert closed_at and link.closed
+    with pytest.raises(SafetyError):
+        link.request("ready 300")
+    assert sent == ["ready 300"]
+    with pytest.raises(SafetyError):
+        ArmLink(Slow()).request("stop")  # stop goes through SafeLink
 
 
 def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
@@ -113,7 +233,8 @@ def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
 
 
 def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
-    """Every user command, a restart, a fault, a disk below 2 GB while armed, the end."""
+    """Every user command except Ready and BenchArm, a restart, a fault, a disk below 2 GB
+    while armed (by somebody else), the end: no arm command."""
     rig = Rig(tmp_path)
     rig.link.settings["flash_count"] = 5
     rig.ready()
@@ -128,6 +249,18 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
         cmd.SetNote("x"),
         cmd.ManualTrigger(),
         cmd.StopController(),
+        cmd.UserActivity(),  # the arm is not the app's arm: no extension
+        cmd.Stop(),
+        cmd.SetArmTime(120),
+        cmd.BenchArm(60, confirmed=False),
+        cmd.AcknowledgeFault(),
+        cmd.SetPreview(True),
+        cmd.SetPreview(False),
+        cmd.ReadSettings(),
+        cmd.ChangeSetting("flash_count", 4),
+        cmd.SetCameraControls("a", {"exposure": -7.0}),
+        cmd.Reconnect("controller"),
+        cmd.Reconnect("a"),
     ):
         rig.core.handle(command)
         rig.run_jobs()
@@ -135,7 +268,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.at(7.0)
     rig.feed([dumps_record({"t": "fault", "text": "FAULT"})])
     rig.free_gb = 1.0
-    rig.core.armed = True
+    rig.state_ready()  # the controller is armed
     rig.core.check_disk()
     rig.run_jobs()
     rig.link.settings["flash_count"] = 3  # the defaults after the restart: the core sets 5
@@ -143,6 +276,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.run_jobs()
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())
+    rig.run_jobs()
     sent = rig.link.commands
     assert {"get", "dump", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
     assert not [c for c in sent if is_arm_command(c)]

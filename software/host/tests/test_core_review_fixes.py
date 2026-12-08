@@ -119,9 +119,9 @@ def test_fault_reported_twice_gives_one_stop(tmp_path: Path) -> None:
     rig.feed(
         [dumps_record({"t": "state", "state": "idle", "reason": "FAULT: test", "fault": True})]
     )
-    assert rig.link_jobs.tags.count("stop") == 1
+    assert rig.arm_jobs.tags.count("arm_stop") == 1
     assert [m for m in rig.messages("error") if "FAULT" in m] == ["FAULT: test"]
     # Ready again: a new fault gives a new stop.
     rig.feed([dumps_record({"t": "state", "state": "ready", "mode": "normal", "seconds": 300})])
     rig.feed([dumps_record({"t": "fault", "text": "FAULT: test"})])
-    assert rig.link_jobs.tags.count("stop") == 2
+    assert rig.arm_jobs.tags.count("arm_stop") == 2

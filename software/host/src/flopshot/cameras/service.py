@@ -133,6 +133,11 @@ class _SetControls:
     controls: dict[str, float]
 
 
+@dataclass(frozen=True)
+class _Reconnect:
+    """Open the camera at the next loop, not after the reconnect time (milestone 4)."""
+
+
 class CameraService:
     """One camera in its own thread. start() once, stop() once."""
 
@@ -154,7 +159,7 @@ class CameraService:
         self.ring = FrameRing(self.config.ring)
         self._sink = sink
         self._clock = clock
-        self._commands: queue.Queue[_SetMode | _SetControls] = queue.Queue()
+        self._commands: queue.Queue[_SetMode | _SetControls | _Reconnect] = queue.Queue()
         self._stop = threading.Event()
         self._thread = threading.Thread(
             target=self._run, name=f"flopshot-camera-{camera}", daemon=True
@@ -208,6 +213,11 @@ class CameraService:
 
     def set_controls(self, controls: Mapping[str, float]) -> None:
         self._commands.put(_SetControls(dict(controls)))
+
+    def reconnect_now(self) -> None:
+        """Try to open the camera now (design 12: connect again without a restart of the
+        app). No effect while the camera is open."""
+        self._commands.put(_Reconnect())
 
     # ----- queries (any thread) -------------------------------------------------------------
 
@@ -463,6 +473,9 @@ class CameraService:
                 return
             if isinstance(command, _SetMode):
                 self._change_mode(command.mode)
+            elif isinstance(command, _Reconnect):
+                self._next_open_ns = 0
+                self._open_failure = None  # report the result of this try again
             else:
                 self._controls.update(command.controls)
                 if self.layer.is_open:

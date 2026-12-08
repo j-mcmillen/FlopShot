@@ -88,7 +88,8 @@ def drain(q: queue.Queue) -> list[Any]:
 @pytest.fixture
 def sim_setup() -> Iterator[Any]:
     """The simulated controller and two test cameras (runner/simulate.py). At the end, the
-    test fails if the controller received an arm command (milestone 3 safety rule)."""
+    test fails if the controller received an arm command: only the tests of the arm manager
+    may arm, and they use ``arm_sim_setup``."""
     from test_core_safety import is_arm_command
 
     from flopshot.runner.simulate import make_sim_setup
@@ -99,3 +100,15 @@ def sim_setup() -> Iterator[Any]:
     s.close()
     sent = s.server.controller.lines_received
     assert not [line for line in sent if is_arm_command(line)], "the core sent an arm command"
+
+
+@pytest.fixture
+def arm_sim_setup() -> Iterator[Any]:
+    """As ``sim_setup``, for the tests of the arm manager: arm commands are permitted (the
+    tests check each one themselves)."""
+    from flopshot.runner.simulate import make_sim_setup
+
+    s = make_sim_setup(seed=13)
+    s.server.controller.settings["lockout_ms"] = 100  # shorter tests
+    yield s
+    s.close()

@@ -34,13 +34,87 @@ class ControllerRestarted:
     text: str
 
 
+#: The values of ``ArmState.state``.
+ArmStateName = Literal["idle", "armed", "bench", "stopped", "fault"]
+
+
 @dataclass(frozen=True, slots=True)
 class ArmState:
-    """The arm state that the core knows from the controller (``state`` records, restarts)."""
+    """The arm state from the arm manager (design 9). The controller records and acks decide
+    it; the app never guesses an arm that the controller did not report.
+
+    ``armed``: the controller reported an arm (normal or bench) and no disarm since. It stays
+    True when the link is lost: the firmware disarms by itself at ``arm_end_ns``.
+    ``state``: "idle" (not armed), "armed" (normal arm), "bench" (bench arm), "stopped" (the
+    app sent ``stop``; the controller did not confirm it yet), "fault" (a fault window that the
+    user did not close: no arm until ``AcknowledgeFault``).
+    ``arm_end_ns``: app clock time when the arm time ends (the UI counts down by itself).
+    ``auto_end_ns``: app clock time when the automatic extensions stop (last user extension +
+    ``auto_limit_s``), for an arm that the app started; else None.
+    ``can_arm``: the Ready key would arm (in IDLE) or extend (while armed). ``reason``: why
+    not, in words (empty when ``can_arm``).
+    """
 
     t_ns: int
     armed: bool
     text: str
+    state: str = "idle"
+    arm_end_ns: int | None = None
+    auto_end_ns: int | None = None
+    can_arm: bool = False
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class FaultRaised:
+    """Show the red fault window over the main window (design 9). Once for each fault.
+
+    ``power_off``: the firmware text tells the user to disconnect the power supply (or that a
+    failure possibly keeps the emitters on): show that instruction first.
+    """
+
+    t_ns: int
+    text: str
+    power_off: bool
+
+
+@dataclass(frozen=True, slots=True)
+class FaultCleared:
+    """After ``AcknowledgeFault``: the fault window can close; the arm is possible again."""
+
+    t_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerSettings:
+    """The answer of ``get`` (controller link 7.3): the settings and their ranges.
+
+    ``ranges``: for each setting ``{"min": a, "max": b}`` (numbers) or ``{"values": [...]}``
+    (the permitted values), from the ``[minimum, maximum]`` or the list of the firmware.
+    ``text``: the firmware answer of the last ``set`` (empty after ``ReadSettings``).
+    """
+
+    t_ns: int
+    values: dict[str, object]
+    ranges: dict[str, dict]
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class SessionCountsEvent:
+    """The session row of design 10.1, after each record and each report change.
+
+    ``passes_in_a_row``: shot records with the verdict "pass" since the last other shot.
+    ``radar_start_percent``: shots with the trigger "radar" / shots with a controller record
+    x 100 (None: no such shot). ``false_trigger_count``: records with the false-trigger report.
+    """
+
+    t_ns: int
+    passes_in_a_row: int
+    radar_start_percent: float | None
+    false_trigger_count: int
+    shots: int
+    missed: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,4 +235,8 @@ CoreEvent = (
     | DiskStatusEvent
     | Message
     | SessionEnded
+    | FaultRaised
+    | FaultCleared
+    | ControllerSettings
+    | SessionCountsEvent
 )

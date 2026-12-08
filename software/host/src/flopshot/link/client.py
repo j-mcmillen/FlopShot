@@ -332,6 +332,12 @@ class LinkClient:
         self._refused = False
         self._wake.set()
 
+    def reconnect_now(self) -> None:
+        """Try to open the port now, not after ``reconnect_s`` (design 12: connect again
+        without a restart of the app). Also after a ``LinkRefused`` (as ``retry``). No
+        effect while the port is open."""
+        self.retry()
+
     # --- requests -------------------------------------------------------------------------
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
@@ -454,7 +460,7 @@ class LinkClient:
             return
         if not self._connected:
             if not self._try_open():
-                self._stop.wait(self._reconnect_s)
+                self._wait_reconnect()
             return
         try:
             line = self.transport.read_line(0.1)
@@ -462,7 +468,7 @@ class LinkClient:
             self._on_lost(str(exc))
             # Design section 12: try again each reconnect_s, also after a lost connection.
             # Without this wait, a peer that accepts and closes at once gives a tight loop.
-            self._stop.wait(self._reconnect_s)
+            self._wait_reconnect()
             return
         if line is None:
             return
@@ -475,6 +481,12 @@ class LinkClient:
             self._on_ack(item, t_ns)
         elif isinstance(item, Hello):
             self._on_hello(item, t_ns)
+
+    def _wait_reconnect(self) -> None:
+        """Wait ``reconnect_s`` before the next open. ``stop()`` and ``reconnect_now()`` end
+        the wait (both set ``_wake``)."""
+        self._wake.wait(self._reconnect_s)
+        self._wake.clear()
 
     def _check_link_log(self) -> None:
         """Report a write error of link.log one time. The link continues without the file."""
