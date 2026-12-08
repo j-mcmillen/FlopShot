@@ -1,0 +1,500 @@
+"""One shot from its first line to the shot record (design section 7, format section 5).
+
+``OpenShot`` collects the lines of one shot (``shot``, ``radar``, ``shot_det``, ``shot_end``).
+At its first line the shot gets its frame slots (``make_slots``); the core then takes the
+frames from the camera rings with ``fill_slots`` (at each line, frame and timer tick). When
+the shot closes (``shot_end``, or a time limit of design section 7.2) and each slot has a
+frame or is closed, the core makes the record with ``build_shot_record``. Pure code: the core
+gives the clock values and the frames.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, DeviceIdentity, Frame
+from flopshot.core.checks import ChecksInput, FrameInput, run_checks
+from flopshot.core.clock import AppClock, delay_ms, format_utc_us
+from flopshot.core.frames import FrameSource, holds_older_frame
+from flopshot.core.radar import DetChunk, join_radar, shot_det_values
+from flopshot.link.clock import ClockRelation
+from flopshot.link.protocol import Radar, Shot, ShotEnd
+from flopshot.storage.model import (
+    AppInfo,
+    CameraDevice,
+    CameraRecord,
+    ClockInfo,
+    ControllerInfo,
+    FrameRecord,
+    Labels,
+    PcTimes,
+    RadarInfo,
+    ShotRecord,
+)
+
+ShotKey = tuple[int | None, int]  # (boot value of the controller, shot id)
+
+# Why a shot closed.
+CLOSED_END = "shot_end"
+CLOSED_TIMEOUT = "timeout"  # no shot_end in time (design 7.2, row 1)
+CLOSED_LOST_SHOT = "lost_shot"  # no shot record (design 7.2, row 2)
+CLOSED_RESTART = "restart"  # the controller restarted (design 7.2, step 2)
+CLOSED_SESSION_END = "session_end"
+
+NO_RELATION = "no clock relation for this controller start-up"
+
+
+@dataclass(slots=True)
+class ShotContext:
+    """What the record needs from the core at the first line of the shot."""
+
+    number: int
+    labels: Labels
+    boot: int  # start-up number of the controller in the session, from 1
+    boot_id: int | None  # the boot value of the hello record
+    fw: str | None
+    proto: int | None
+
+
+@dataclass(slots=True)
+class Slot:
+    """One frame of one camera for one camera trigger."""
+
+    camera: CameraId
+    index: int
+    trigger_us: int | None  # None: the time is an estimate (lost shot record)
+    window_us: int | None  # the controller time that the window uses
+    flash_us: list[int] = field(default_factory=list)
+    frame: Frame | None = None
+    closed: bool = False
+    error: str | None = None
+
+
+@dataclass(slots=True)
+class OpenShot:
+    key: ShotKey
+    ctx: ShotContext
+    first_ns: int
+    last_ns: int
+    shot: Shot | None = None
+    radar: dict[int, Radar] = field(default_factory=dict)
+    det: dict[int, DetChunk] = field(default_factory=dict)
+    end: ShotEnd | None = None
+    lines: list[str] = field(default_factory=list)
+    end_ns: int | None = None  # shot_end arrived, or the shot closed without it
+    end_received_ns: int | None = None  # shot_end arrived
+    close_reason: str | None = None
+    deadline_ns: int | None = None
+    slots: list[Slot] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    trigger_estimated: bool = False
+
+    @property
+    def closed(self) -> bool:
+        return self.close_reason is not None
+
+    @property
+    def shot_id(self) -> int:
+        return self.key[1]
+
+    def first_trigger_us(self) -> int | None:
+        times = [s.window_us for s in self.slots if s.window_us is not None]
+        return min(times) if times else None
+
+
+def link_lines(lines: list[str]) -> list[str]:
+    """The lines for link.txt: without the line end and without empty lines (format 3)."""
+    return [ln.rstrip("\r\n") for ln in lines if ln.strip()]
+
+
+# --------------------------------------------------------------------------- triggers
+
+
+def camera_triggers(shot: Shot) -> tuple[list[int], list[list[int]]]:
+    """The camera trigger times and the flashes of each trigger (controller link 4.3, 7.7)."""
+    triggers = list(shot.camera_trigger_us)
+    if not triggers and shot.camera_us is not None:
+        triggers = [shot.camera_us]  # protocol version 1: one camera trigger
+    flashes: list[list[int]] = []
+    for k in range(len(triggers)):
+        if k < len(shot.frame_flash_us):
+            flashes.append(list(shot.frame_flash_us[k]))
+        elif len(triggers) == 1:
+            flashes.append(list(shot.flash_us))
+        else:
+            flashes.append([])
+    return triggers, flashes
+
+
+def estimate_trigger_us(open_shot: OpenShot, radar_pre_ms: int) -> int | None:
+    """The trigger time of a shot whose ``shot`` record is lost, from its radar window.
+
+    The radar window starts ``radar_pre_ms`` before the trigger (controller link 4.4), and the
+    camera trigger follows the trigger at once. An estimate: the window of design 7 is wide.
+    """
+    starts: list[int] = []
+    for seq, chunk in open_shot.radar.items():
+        if chunk.first_us is not None:
+            fs = chunk.fs or 48_000
+            starts.append(chunk.first_us - round(seq * 450 * 1_000_000 / fs))
+    if not starts:
+        for c in open_shot.det.values():
+            if c.first_us is not None:
+                starts.append(c.first_us - c.seq * 200 * 5000)
+    if not starts:
+        return None
+    return min(starts) + radar_pre_ms * 1000
+
+
+def make_slots(open_shot: OpenShot, radar_pre_ms: int) -> None:
+    """The frame slots of a shot: one for each camera trigger and camera.
+
+    The core makes them at the first line of the shot, so that it can take the frames at
+    once (a stream-mode frame stays in the ring of the camera service for a short time
+    only). The ``shot`` record is the first record of a shot (controller link section 4):
+    if the first line is of another type, the ``shot`` record is lost, and the slots use the
+    trigger time that the radar records give (an estimate). A later line can give the
+    estimate if the first line could not.
+    """
+    if open_shot.slots:
+        if open_shot.trigger_estimated and any(s.window_us is None for s in open_shot.slots):
+            estimate = estimate_trigger_us(open_shot, radar_pre_ms)
+            for slot in open_shot.slots:
+                if slot.window_us is None and slot.frame is None and not slot.closed:
+                    slot.window_us = estimate
+        return
+    if open_shot.shot is not None:
+        triggers, flashes = camera_triggers(open_shot.shot)
+        for camera in CAMERA_IDS:
+            for k, t in enumerate(triggers):
+                open_shot.slots.append(Slot(camera, k, t, t, flashes[k]))
+        return
+    estimate = estimate_trigger_us(open_shot, radar_pre_ms)
+    open_shot.trigger_estimated = True
+    for camera in CAMERA_IDS:
+        open_shot.slots.append(Slot(camera, 0, None, estimate))
+
+
+def _int_value(settings: Mapping[str, Any] | None, name: str) -> int | None:
+    value = None if settings is None else settings.get(name)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def window_cap_us(open_shot: OpenShot, known_settings: Mapping[str, Any] | None) -> int | None:
+    """The earliest controller time of the next shot: no frame window of this shot goes past it.
+
+    The controller sends the records ``radar_post_ms`` after the trigger and then stays in
+    lockout for ``lockout_ms``: it cannot trigger again before the trigger plus both times.
+    The settings come from ``shot.settings`` (protocol version 2), else ``known_settings``
+    (the settings that the core read with ``get``). None if a value is not known.
+    """
+    shot = open_shot.shot
+    base: int | None = None
+    settings: Mapping[str, Any] | None = known_settings
+    if shot is not None:
+        if isinstance(shot.trigger_us, int) and not isinstance(shot.trigger_us, bool):
+            base = shot.trigger_us
+        else:
+            triggers, _ = camera_triggers(shot)
+            base = min(triggers) if triggers else None
+        if isinstance(shot.settings, Mapping) and shot.settings:
+            settings = shot.settings
+    else:
+        base = open_shot.first_trigger_us()
+    post, lockout = _int_value(settings, "radar_post_ms"), _int_value(settings, "lockout_ms")
+    if base is None or post is None or lockout is None:
+        return None
+    return base + (post + lockout) * 1000
+
+
+# --------------------------------------------------------------------------- matching
+
+ModeOf = Callable[[CameraId], CameraMode]
+Window = Callable[[CameraMode], tuple[float, float]]
+
+NO_TRIGGER_TIME = "the camera trigger time is not known (the shot record is lost)"
+NO_FRAME = "no frame in the time limit"
+NOT_COVERED = (
+    "the camera ring no longer holds the frames from the start of the window (stream mode); "
+    "the first frame of the window is not known"
+)
+
+
+def fill_slots(
+    open_shot: OpenShot,
+    frames: FrameSource,
+    relation: ClockRelation | None,
+    now_ns: int,
+    mode_of: ModeOf,
+    window_ms: Window,
+    limits_ns: list[int],
+    margin_ns: int,
+) -> bool:
+    """Take frames for the open slots from the camera rings (design 7, step 4).
+
+    True when the shot is closed and complete. For each camera trigger and camera: the
+    first frame of the window of the camera mode (the mode of the service now). The window
+    ends early at the next camera trigger of this shot and at each time in ``limits_ns``
+    (the first camera trigger of a later shot, the earliest time of the next shot). A frame
+    is taken from the ring, so it is used once. Stream mode: the frame is accepted only if
+    the ring still holds a frame from before the window (else the true first frame can be
+    gone). A slot closes without a frame when its window has passed, or at the deadline
+    (2 s after ``shot_end``).
+    """
+    deadline = open_shot.deadline_ns
+    at_deadline = deadline is not None and now_ns >= deadline
+    if relation is None:
+        if not at_deadline:
+            return False
+        for slot in open_shot.slots:
+            if slot.frame is None and not slot.closed:
+                slot.closed, slot.error = True, NO_RELATION
+        return True
+    by_camera: dict[CameraId, list[Slot]] = {"a": [], "b": []}
+    for slot in open_shot.slots:
+        by_camera[slot.camera].append(slot)
+    for camera, slots in by_camera.items():
+        slots.sort(key=lambda s: s.index)
+        times = [None if s.window_us is None else relation.to_app_ns(s.window_us) for s in slots]
+        for i, slot in enumerate(slots):
+            if slot.frame is not None or slot.closed:
+                continue
+            t = times[i]
+            if t is None:
+                if open_shot.closed:  # a later line can still give the estimate
+                    slot.closed, slot.error = True, NO_TRIGGER_TIME
+                continue
+            mode = mode_of(camera)
+            w0, w1 = window_ms(mode)
+            start = t + round(w0 * 1e6)
+            end = t + round(w1 * 1e6)
+            later = [x for x in times[i + 1 :] if x is not None and x > t]
+            later += [x for x in limits_ns if x > t]
+            if later:
+                end = min(end, min(later))
+            frame = None
+            if end > start:
+                if mode == "stream" and not holds_older_frame(frames, camera, start):
+                    slot.closed, slot.error = True, NOT_COVERED
+                    continue
+                frame = frames.take_first_between(camera, start, end - 1)  # [start, end)
+            if frame is not None:
+                slot.frame = frame
+            elif now_ns >= end + margin_ns or at_deadline:
+                slot.closed, slot.error = True, NO_FRAME
+    if not open_shot.closed:
+        return False
+    return all(s.frame is not None or s.closed for s in open_shot.slots)
+
+
+# --------------------------------------------------------------------------- the record
+
+
+@dataclass(slots=True)
+class CameraContext:
+    identity: DeviceIdentity | None
+    settings: dict[str, Any] | None
+    connected: bool
+
+
+def _device(identity: DeviceIdentity | None) -> CameraDevice | None:
+    return None if identity is None else CameraDevice(identity.name, identity.path, identity.serial)
+
+
+@dataclass(slots=True)
+class RadarOutcome:
+    info: RadarInfo
+    problems: list[str]
+
+
+def radar_of(open_shot: OpenShot) -> RadarOutcome:
+    """``radar`` of shot.json with the array, and the problems for the error event."""
+    shot, end = open_shot.shot, open_shot.end
+    problems: list[str] = []
+    head = shot.radar if shot is not None else {}
+    fs = head.get("fs") if isinstance(head.get("fs"), int) else None
+    first_us = head.get("first_us") if isinstance(head.get("first_us"), int) else None
+    n = head.get("n") if isinstance(head.get("n"), int) else None
+    missing = head.get("missing") if isinstance(head.get("missing"), int) else None
+    expected: int | None = None
+    if end is not None and end.chunks is not None:
+        expected = end.chunks
+    elif shot is not None and shot.radar_chunks is not None:
+        expected = shot.radar_chunks
+    elif open_shot.radar:
+        ofs = {c.of for c in open_shot.radar.values() if c.of is not None}
+        expected = max(ofs) if ofs else None
+    joined = join_radar(open_shot.radar, fs, first_us, n)
+    problems.extend(joined.errors)
+    received = joined.received
+    det_expected = None
+    if end is not None and end.det_chunks is not None:
+        det_expected = end.det_chunks
+    elif shot is not None:
+        det_expected = shot.det_chunks
+    det_first_us, det = shot_det_values(open_shot.det, det_expected)
+    if shot is not None and (n == 0 or (expected == 0 and not open_shot.radar)):
+        status = "none"
+        samples = None
+    else:
+        complete = (
+            shot is not None
+            and end is not None
+            and expected is not None
+            and received == expected
+            and not joined.errors
+        )
+        status = "ok" if complete else "incomplete"
+        samples = joined.samples
+        if shot is None:
+            problems.append("the shot record is lost")
+        if end is None:
+            problems.append("the shot_end record is lost")
+        if expected is not None and received < expected:
+            problems.append(f"{received} of {expected} radar records arrived; the lost rows are 0")
+    if det_expected and det is None:
+        problems.append(f"{len(open_shot.det)} of {det_expected} shot_det records arrived")
+    info = RadarInfo(
+        status=status,
+        fs=joined.fs if samples is not None else fs,
+        first_us=joined.first_us if samples is not None else first_us,
+        n=joined.n if samples is not None else n,
+        missing=missing,
+        chunks_expected=expected,
+        chunks_received=received,
+        det_first_us=det_first_us,
+        det=det,
+        samples=samples,
+    )
+    return RadarOutcome(info, problems)
+
+
+def build_shot_record(
+    open_shot: OpenShot,
+    *,
+    session_id: str,
+    app: AppInfo,
+    clock: AppClock,
+    relation: ClockRelation | None,
+    cameras: dict[CameraId, CameraContext],
+    created_ns: int,
+    mic_distance_m: float,
+) -> tuple[ShotRecord, list[str]]:
+    """The shot record of a complete ``OpenShot``, with its checks, and the radar problems."""
+    shot = open_shot.shot
+    radar = radar_of(open_shot)
+
+    def utc_of_trigger(trigger_us: int | None) -> int | None:
+        if trigger_us is None or relation is None:
+            return None
+        return clock.utc_us(relation.to_app_ns(trigger_us))
+
+    camera_records: dict[str, CameraRecord] = {}
+    frame_inputs: dict[str, list[FrameInput]] = {}
+    for camera in CAMERA_IDS:
+        cam = cameras.get(camera) or CameraContext(None, None, False)
+        frames: list[FrameRecord] = []
+        inputs: list[FrameInput] = []
+        for slot in sorted(
+            (s for s in open_shot.slots if s.camera == camera), key=lambda s: s.index
+        ):
+            trig_utc_us = utc_of_trigger(slot.trigger_us)
+            trig_utc = None if trig_utc_us is None else format_utc_us(trig_utc_us)
+            f = slot.frame
+            if f is not None:
+                frame_utc_us = clock.utc_us(f.t_ns)
+                frames.append(
+                    FrameRecord(
+                        frame=slot.index,
+                        status="ok",
+                        encoding=f.encoding,
+                        width=f.width,
+                        height=f.height,
+                        trigger_us=slot.trigger_us,
+                        trigger_utc=trig_utc,
+                        flash_us=list(slot.flash_us),
+                        frame_utc=format_utc_us(frame_utc_us),
+                        frame_delay_ms=(
+                            None if trig_utc_us is None else delay_ms(frame_utc_us, trig_utc_us)
+                        ),
+                        image=f.payload,
+                    )
+                )
+                inputs.append(FrameInput("ok", f.payload))
+            else:
+                error = slot.error or NO_FRAME
+                if not cam.connected:
+                    error = f"camera {camera.upper()} is not connected; {error}"
+                frames.append(
+                    FrameRecord(
+                        frame=slot.index,
+                        status="missing",
+                        trigger_us=slot.trigger_us,
+                        trigger_utc=trig_utc,
+                        flash_us=list(slot.flash_us),
+                        error=error,
+                    )
+                )
+                inputs.append(FrameInput("missing", None, error))
+        ok = sum(1 for fr in frames if fr.status == "ok")
+        if frames and ok == len(frames):
+            status, error_text = "ok", None
+        elif ok:
+            status, error_text = "partial", f"{len(frames) - ok} of {len(frames)} frames missing"
+        else:
+            status = "missing"
+            error_text = (
+                frames[0].error if frames else "no camera trigger time: the shot record is lost"
+            )
+        camera_records[camera] = CameraRecord(status, _device(cam.identity), frames, error_text)
+        frame_inputs[camera] = inputs
+
+    controller_record = None if shot is None else dict(shot.raw)
+    checks = run_checks(
+        ChecksInput(
+            controller_record=controller_record,
+            frames_a=frame_inputs["a"],
+            frames_b=frame_inputs["b"],
+            radar_status=radar.info.status,
+            radar_missing=radar.info.missing,
+            mic_distance_m=mic_distance_m,
+            radar_chunks_expected=radar.info.chunks_expected,
+            radar_chunks_received=radar.info.chunks_received,
+        )
+    )
+    first_trigger = None
+    if shot is not None:
+        triggers, _ = camera_triggers(shot)
+        first_trigger = triggers[0] if triggers else None
+    first_trigger_utc = utc_of_trigger(first_trigger)
+    ctx = open_shot.ctx
+    record = ShotRecord(
+        number=ctx.number,
+        session_id=session_id,
+        created_utc=clock.utc_text(created_ns),
+        app=app,
+        controller=ControllerInfo(ctx.fw, ctx.proto, ctx.boot, ctx.boot_id, open_shot.shot_id),
+        trigger=None if shot is None else shot.trigger,
+        clock=None if relation is None else ClockInfo.from_relation(relation, clock),
+        pc_times=PcTimes(
+            record_received_utc=(
+                None
+                if open_shot.end_received_ns is None
+                else clock.utc_text(open_shot.end_received_ns)
+            ),
+            camera_trigger_utc=(
+                None if first_trigger_utc is None else format_utc_us(first_trigger_utc)
+            ),
+        ),
+        controller_record=controller_record,
+        controller_settings=None if shot is None or shot.settings is None else dict(shot.settings),
+        camera_settings={c: (cameras[c].settings if c in cameras else None) for c in CAMERA_IDS},
+        cameras=camera_records,
+        radar=radar.info,
+        checks=dict(checks),
+        link_lines=link_lines(open_shot.lines),
+        labels=ctx.labels,
+    )
+    return record, radar.problems

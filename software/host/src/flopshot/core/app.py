@@ -1,0 +1,294 @@
+"""Session wiring (issue #30): the parts of the capture app around one session.
+
+``CaptureApp`` starts a session (session folder, link.log, link client, camera services,
+storage writer, core), gives commands to the core and ends the session in the correct order:
+
+1. The core completes the open records, sends ``stop`` and stops the cameras (orphan
+   frames), in its thread.
+2. The app closes the storage writer (the queued records and file tasks), then ends the
+   Session (counts from the disk), in the calling thread: never in the core thread.
+3. The app stops the link client, closes link.log and stops the camera services (also when
+   a step before failed).
+
+If the start fails, the app stops the parts that exist in the reverse order, closes the
+Session without an end (its lock is released) and raises the error again.
+
+It never arms the strobe. The user interface (milestone 4) and the headless runner use it.
+"""
+
+from __future__ import annotations
+
+import logging
+import queue
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from flopshot.cameras.interface import CameraId, CameraLayer, CameraMode
+from flopshot.cameras.service import CameraService, ServiceConfig
+from flopshot.core import commands as cmd
+from flopshot.core import outputs as out
+from flopshot.core.clock import AppClock
+from flopshot.core.config import CoreConfig
+from flopshot.core.core import Core, Current, Listener, RecordConsumer, finish_session
+from flopshot.core.frames import NoCameras, ServiceFrames
+from flopshot.core.startup import warm_up_opencv
+from flopshot.link.client import LinkClient
+from flopshot.link.linklog import LinkLog
+from flopshot.link.transport import Transport
+from flopshot.storage.disk import UsageFunction
+from flopshot.storage.model import SessionInfo, SessionNotes
+from flopshot.storage.session import Session
+from flopshot.storage.writer import StorageWriter
+
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class SessionParams:
+    """The start-session window (design 10.2): name, players, current values, notes."""
+
+    name: str
+    data_root: Path | None = None
+    players: Sequence[str] = ()
+    notes: SessionNotes = field(default_factory=SessionNotes)
+    club: str | None = None
+    ball: str | None = None
+    player: str | None = None
+
+
+@dataclass
+class CameraSetup:
+    """One camera layer and the mode of its service."""
+
+    layer: CameraLayer
+    mode: CameraMode = "trigger"
+    controls: Mapping[str, float] = field(default_factory=dict)
+
+
+class CaptureApp:
+    def __init__(
+        self,
+        params: SessionParams,
+        transport: Transport,
+        cameras: Mapping[CameraId, CameraSetup] | None = None,
+        *,
+        clock: AppClock | None = None,
+        config: CoreConfig | None = None,
+        consumers: Sequence[RecordConsumer] = (),
+        listeners: Sequence[Listener] = (),
+        disk_usage: UsageFunction | None = None,
+        link_options: Mapping[str, object] | None = None,
+        service_config: Callable[[CameraSetup], ServiceConfig] | None = None,
+    ) -> None:
+        self.params = params
+        self.transport = transport
+        self.camera_setups = dict(cameras or {})
+        self.clock = clock or AppClock()
+        self.config = config or CoreConfig()
+        self._consumers = list(consumers)
+        self._listeners = list(listeners)
+        self._disk_usage = disk_usage
+        self._link_options = dict(link_options or {})
+        self._service_config = service_config
+        self.session: Session | None = None
+        self.link_log: LinkLog | None = None
+        self.link: LinkClient | None = None
+        self.services: dict[CameraId, CameraService] = {}
+        self.writer: StorageWriter | None = None
+        self.core: Core | None = None
+        self.info: SessionInfo | None = None
+        self._pump: threading.Thread | None = None
+        self._pump_stop = threading.Event()
+        self.end_errors: list[str] = []  # the problems of the end (the runner exits with 1)
+
+    # ------------------------------------------------------------------ start
+
+    def start(self) -> Core:
+        """Start the session. If a step fails, stop what was started and raise the error."""
+        try:
+            return self._start()
+        except BaseException:
+            self._abort_start()
+            raise
+
+    def _start(self) -> Core:
+        # Camera probe (issue #26): the first OpenCV call (approximately 300 ms) before the
+        # first shot. The entry point calls flopshot.cameras.prepare_environment() before
+        # anything imports cv2.
+        warm_up_opencv()
+        p = self.params
+        notes = p.notes
+        if p.ball is not None and notes.ball is None:
+            notes.ball = p.ball
+        players = list(p.players)
+        if p.player is not None and p.player not in players:
+            players.append(p.player)
+        self.session = session = Session.create(
+            p.data_root,
+            p.name,
+            players=players,
+            notes=notes,
+            now=lambda: self.clock.utc_text(self.clock.now_ns()),
+        )
+        self.link_log = session.open_link_log(self.clock)
+        self.link = LinkClient(
+            self.transport,
+            clock=self.clock,
+            link_log=self.link_log,
+            **self._link_options,  # type: ignore[arg-type]
+        )
+        core_box: list[Core] = []
+
+        def sink(item: object) -> None:
+            core_box[0].put(item)
+
+        for camera, setup in self.camera_setups.items():
+            config = (
+                self._service_config(setup)
+                if self._service_config is not None
+                else ServiceConfig(mode=setup.mode, controls=dict(setup.controls))
+            )
+            self.services[camera] = CameraService(camera, setup.layer, sink, config)
+        self.writer = StorageWriter(session.folder, session.events, on_result=sink)
+        frames = ServiceFrames(self.services) if self.services else NoCameras()
+        modes: dict[CameraId, CameraMode] = {"a": "trigger", "b": "trigger"}
+        for camera, setup in self.camera_setups.items():
+            modes[camera] = setup.mode
+        self.core = core = Core(
+            session=session,
+            clock=self.clock,
+            link=self.link,
+            frames=frames,
+            writer=self.writer,
+            config=self.config,
+            camera_modes=modes,
+            current=Current(p.club, p.ball, p.player),
+            consumers=self._consumers,
+            listeners=self._listeners,
+            disk_usage=self._disk_usage,
+            data_root=p.data_root,
+        )
+        core_box.append(core)
+        for warning in session.warnings:  # for example a data root path that is too long
+            core.warn("storage", warning)
+        self.writer.start()
+        core.start()
+        for service in self.services.values():
+            service.start()
+        self._pump = threading.Thread(target=self._pump_link, name="core-link-pump", daemon=True)
+        self._pump.start()
+        self.link.start()
+        return core
+
+    def _abort_start(self) -> None:
+        """The start failed: stop the parts that exist, in the reverse order. The Session is
+        closed without an end (its lock is released; ``end_utc`` stays null)."""
+
+        def attempt(what: str, fn: Callable[[], object]) -> None:
+            try:
+                fn()
+            except Exception:
+                log.exception("start failed: %s also failed", what)
+
+        if self.link is not None:
+            attempt("the link stop", self.link.stop)
+        self._pump_stop.set()
+        pump = self._pump
+        if pump is not None:
+            attempt("the link pump stop", lambda: pump.join(2.0))
+        core = self.core
+        if core is not None:
+            if core.running:
+                core.put(cmd.EndSession())
+                attempt("the core end", lambda: core.join(10.0))
+            else:  # the core thread never ran: end its job threads here
+                attempt("the core end", core.end_session)
+        for service in self.services.values():
+            attempt(f"the stop of camera {service.camera}", service.stop)
+        writer = self.writer
+        if writer is not None:
+            attempt("the storage writer close", lambda: writer.close(10.0))
+        if self.link_log is not None:
+            attempt("the link.log close", self.link_log.close)
+        if self.session is not None:
+            attempt("the session close", self.session.close)
+        self.core = None  # end() does nothing more
+        self.writer = None
+
+    def _pump_link(self) -> None:
+        """The link client has its own item queue: move its items into the core queue."""
+        link, core = self.link, self.core
+        assert link is not None and core is not None
+        while not self._pump_stop.is_set():
+            try:
+                item = link.items.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            core.put(item)
+
+    # ------------------------------------------------------------------ use
+
+    def command(self, command: cmd.Command) -> None:
+        if self.core is None:
+            raise RuntimeError("the session is not started")
+        self.core.put(command)
+
+    # ------------------------------------------------------------------ end
+
+    def end(self, timeout: float = 60.0) -> SessionInfo | None:
+        """End the session. Returns session.json as it is at the end (None if the session did
+        not start). The problems of the end are in ``end_errors``.
+
+        The core stops the capture in its thread; then, in this thread, the storage writer
+        closes and the Session ends (its counts come from the finished records). The link,
+        link.log and the cameras stop in all cases.
+        """
+        core, writer, session = self.core, self.writer, self.session
+        if core is None or writer is None or session is None:
+            return None
+        info: SessionInfo | None = None
+        try:
+            core.put(cmd.EndSession())
+            if not core.join(timeout):
+                self._end_error(f"the core did not end the session in {timeout:g} s")
+            info, error = finish_session(writer, session, timeout)
+            if error is not None:
+                self._end_error(error)
+            core.emit(
+                out.SessionEnded(self.clock.now_ns(), str(session.folder), info.counts.to_json())
+            )
+        except Exception as exc:
+            log.exception("session end")
+            self._end_error(f"the session end failed: {type(exc).__name__}: {exc}")
+        finally:
+            self._stop_rest()
+        self.info = info
+        return info
+
+    def _end_error(self, text: str) -> None:
+        log.error("%s", text)
+        self.end_errors.append(text)
+        if self.core is not None:
+            self.core.message("error", "app", text)
+
+    def _stop_rest(self) -> None:
+        """The link, link.log and the camera services: stop each one, also after an error."""
+        self._pump_stop.set()
+        steps: list[tuple[str, Callable[[], object]]] = []
+        if self._pump is not None:
+            pump = self._pump
+            steps.append(("the link pump", lambda: pump.join(2.0)))
+        if self.link is not None:
+            steps.append(("the link", self.link.stop))
+        if self.link_log is not None:
+            steps.append(("link.log", self.link_log.close))
+        for service in self.services.values():
+            steps.append((f"camera {service.camera}", service.stop))
+        for what, fn in steps:
+            try:
+                fn()
+            except Exception as exc:
+                log.exception("stop of %s", what)
+                self._end_error(f"the stop of {what} failed: {type(exc).__name__}: {exc}")

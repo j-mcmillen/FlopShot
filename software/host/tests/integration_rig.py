@@ -1,0 +1,77 @@
+"""Helpers of the integration tests: the core with its threads, the simulated controller,
+the test cameras and the real storage writer."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from flopshot.core import outputs as out
+from flopshot.core.app import CameraSetup, CaptureApp, SessionParams
+from flopshot.core.config import CoreConfig
+from flopshot.link.transport import TcpTransport
+from flopshot.runner.simulate import SimSetup
+
+HOST_DIR = Path(__file__).resolve().parents[1]
+
+
+class Events:
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self.items: list[Any] = []
+
+    def __call__(self, event: Any) -> None:
+        with self._lock:
+            self.items.append(event)
+
+    def of(self, kind: type, pred: Callable[[Any], bool] = lambda e: True) -> list[Any]:
+        with self._lock:
+            return [e for e in self.items if isinstance(e, kind) and pred(e)]
+
+    def wait(
+        self,
+        kind: type,
+        n: int = 1,
+        timeout: float = 10.0,
+        pred: Callable[[Any], bool] = lambda e: True,
+    ) -> list[Any]:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            found = self.of(kind, pred)
+            if len(found) >= n:
+                return found
+            time.sleep(0.02)
+        pytest.fail(f"{n} x {kind.__name__} did not arrive in {timeout} s")
+
+
+def start_app(
+    tmp_path: Path,
+    s: SimSetup,
+    config: CoreConfig | None = None,
+    cameras: dict[str, CameraSetup] | None = None,
+) -> tuple[CaptureApp, Events]:
+    events = Events()
+    app = CaptureApp(
+        SessionParams(
+            "integration", tmp_path, players=["Justin"], club="7i", ball="normal", player="Justin"
+        ),
+        TcpTransport("127.0.0.1", s.server.port),
+        s.cameras if cameras is None else cameras,  # type: ignore[arg-type]
+        config=config or CoreConfig(),
+        listeners=[events],
+        link_options={"reconnect_s": 0.2},
+    )
+    app.start()
+    events.wait(out.LinkStatus, pred=lambda e: e.ready)
+    events.wait(out.CameraStatus, 2, pred=lambda e: e.connected)
+    return app, events
+
+
+def session_folder(tmp_path: Path) -> Path:
+    (folder,) = [p for p in tmp_path.iterdir() if p.is_dir()]
+    return folder

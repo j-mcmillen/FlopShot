@@ -73,7 +73,7 @@ flowchart LR
 | Part | Function |
 | --- | --- |
 | Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Finds a restart of the controller (section 7.2). Connects again if the port disappears. Writes all received and sent lines to `link.log`. |
-| Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the frames of the last 5 s. |
+| Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the recent frames in a ring: 5 s in trigger mode, 4 s in stream mode. The maximum memory for the frames is 256 MiB for each camera. With frames of 1 MB at 120 fps, this limit makes the stream-mode time 2.18 s. |
 | Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). |
 | Storage writer | Writes the records to the disk in the shot record format. It encodes the images. It writes each record into a `.partial` folder, then renames it. |
 | User interface | The windows (section 10). It shows the events of the core and sends the user commands to the core. It does no capture work. |
@@ -90,12 +90,16 @@ flowchart LR
 | Thread | Work | Must not |
 | --- | --- | --- |
 | Link reader | Reads the serial port without stop. Converts the lines. Puts them in the core queue. | Wait for other threads. If the app does not read the port, the controller drops lines (controller link, section 2). |
-| Camera A, camera B | Wait for frames. Put them in the core queue. | Encode or write images |
-| Core | All decisions and all state | Write files, or do slow work |
-| Storage writer | Encodes and writes the records | Change the state |
+| Camera A, camera B | Wait for frames. Keep them in the ring of the camera service. Put each trigger-mode frame in the core queue. Stream-mode frames stay in the ring only. | Encode or write images |
+| Core | All decisions and all state. Takes the frames of each shot from the rings. | Write files, or do slow work |
+| Storage writer | Encodes and writes the records. Writes all the files of the session that change during the session, except `link.log`. | Change the state |
 | Qt main thread | The windows | Capture work |
 
-The threads exchange data through queues only. The core keeps all the state, so the state needs no locks.
+The threads exchange data through queues only. The core keeps all the state, so the state needs no locks. The rings of the camera services are the only exception: the camera thread adds frames, and the core finds and takes frames. Each ring has a lock.
+
+The I/O path: all writes of the records, `labels.json`, `session.json` and `events.jsonl` go through the storage writer thread, in the order that the core gives them. The core puts each write in the queue of the writer. Thus a change of the labels of a record occurs after the record is on the disk. The link writes `link.log` in its own thread.
+
+The core gives its events to the user interface in the core thread. The user interface (and `flopshot-record`) must only put each event in a queue and return. A window or a console that waits must not stop the core.
 
 ## 7. Sequence of one shot
 
@@ -119,12 +123,21 @@ sequenceDiagram
 
 1. The controller triggers the two cameras. Each camera trigger gives one frame from each camera. The default is one camera trigger for each shot (shot record format, section 5.7). The camera service gives each frame a computer time when it arrives.
 2. The controller sends the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record. The firmware sends them after the radar window ends (approximately 0.2 s to 0.5 s after the trigger with the default settings).
-3. When the `shot_end` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
-4. For each camera trigger and each camera, the core selects the first frame that arrived from 20 ms before to 1000 ms after the trigger (first values). The window ends earlier at the next camera trigger. The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
-5. The core does the checks (section 13) and sends the verdict to the user interface.
-6. The core gives the record to the storage writer.
+3. When the `shot` record arrives, the core changes each camera trigger time to app time with the relation of the clocks.
+4. For each camera trigger and each camera, the core takes the first frame in the time window of the camera mode (table below) from the ring of the camera service. It starts when the `shot` record arrives. Then it tries again at each new frame and at each timer tick. The window uses the mode that the camera service has at that time. The window ends earlier at the next camera trigger, and at the earliest time of the next shot: the trigger plus `radar_post_ms` plus `lockout_ms` (the controller cannot trigger again before this time). The core uses each frame for one shot only. If a frame is not there yet, the core waits a maximum of 2 s after `shot_end` (first value).
+5. When `shot_end` has arrived and each frame is there or missing, the core does the checks (section 13).
+6. The core gives the record to the storage writer, then to the other record consumers (section 16). Then it sends the verdict to the user interface.
 
-Frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
+Time window for the frame, from the camera trigger (first values; milestone 5 and the camera probe, issue #26, tune them):
+
+| Camera mode | Window | Reason |
+| --- | --- | --- |
+| Trigger | 20 ms before to 1000 ms after the trigger | The camera trigger starts the frame. |
+| Stream | 0 ms to 1000 ms after the trigger | The frame that contains the flashes arrives after the trigger. |
+
+In trigger mode, the frames that the core does not select stay in the camera service for 5 s. Then the core gives them to the storage writer as orphan frames (shot record format, section 6.4).
+
+In stream mode, the camera service keeps the frames for 4 s. With frames of 1 MB at 120 fps, the memory limit makes this time 2.18 s. Thus the core takes the frames when the `shot` record arrives, not at the end of the shot. The core accepts a stream-mode frame only if the ring still has a frame from before the window. If not, the ring can have lost the first frame of the window, and the frame is "missing". The frames that the core does not take leave the ring. Thus stream mode gives no orphan frames.
 
 ### 7.1 Time budget
 
@@ -148,9 +161,12 @@ The controller drops a line if the computer does not read the port, and it does 
 | Condition | What the app does |
 | --- | --- |
 | A `shot` record arrived, but no `shot_end` in 3 s (first value) | Completes the record with the data that it has. `radar.status` is `"incomplete"`. |
-| `radar` or `shot_det` records arrived for a shot number with no `shot` record | Waits 3 s, then writes a record with `controller_record` `null` and `radar.status` `"incomplete"`. The frames in the time window go into this record. |
+| `radar`, `shot_det` or `shot_end` records arrived for a shot number with no `shot` record | The `shot` record is the first record of a shot (controller link, section 4). Thus the first record of a different type shows that the `shot` record is lost. The app estimates the trigger time from the radar records and takes the frames at once (also in stream mode). It waits 3 s for more records, then writes a record with `controller_record` `null` and `radar.status` `"incomplete"`. The frames in the time window go into this record. |
 | `shot_end` says more records than arrived | `radar.status` is `"incomplete"`. The lost rows are 0. |
 | A `dump` with no `dump_end` in 30 s | Completes the missed-shot record with `status` `"incomplete"`. |
+| The controller refused the `dump`, or the link stopped before the dump data arrived | Writes the missed-shot record with `status` `"failed"`. The record has no radar data. |
+| The `dump` record is lost, but `dump_radar` records arrive | Takes the dump number from the first `dump_radar` record after the key press. Completes the missed-shot record with `status` `"incomplete"`. |
+| The app cannot make the record from the data (bad values in a record) | Writes the record without the radar data. If this also fails, writes it without the frames too. `link.txt` has all the lines. |
 
 Each of these conditions also gives an `error` event in `events.jsonl`.
 
@@ -159,7 +175,7 @@ A `hello` record with a new `boot` value shows a restart of the controller (cont
 1. The app sets its state to "not armed". The controller is disarmed after a restart.
 2. It completes an open shot or dump as incomplete.
 3. It forgets the relation of the clocks and measures it again before it matches frames. Frames that arrive before the new measurement become orphan frames.
-4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`.
+4. It reads the settings again with `get`. The controller uses the default settings after a restart. If the settings of the session are different, the app sends them again and records this in `events.jsonl`. If `get` or `set` fails, the app tries one more time at the next measurement of the clocks.
 5. It increases the restart count of the session (`controller.boot` in each record, shot record format, section 5.1) and adds a `controller` event.
 6. It tells the user. The user must push Ready again.
 
@@ -179,7 +195,7 @@ The app does one dump at a time. If the user pushes the key again during a dump,
 
 ### 8.2 Reports
 
-The reports apply to the last record. In the shot browser (milestone 6), they apply to the selected record.
+The reports apply to the last record: the newest record that has a number. A record gets its number at the first record of its shot, or at the missed-shot key. Thus a report key 0.5 s after a shot applies to that shot, also while the app waits for its frames. The app puts the change into the record when it completes the record. In the shot browser (milestone 6), the reports apply to the selected record.
 
 | Report | Meaning | Effect |
 | --- | --- | --- |
@@ -206,9 +222,9 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 - The firmware refuses an automatic extension when the last key of the user is more than `auto_limit_s` ago (default 3600 s, owner decision). The app shows the time that remains.
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
-- The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`.
+- The Stop key (Esc) and the Stop button send `stop` immediately. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
-- When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped". It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
+- When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
 - The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
@@ -359,4 +375,6 @@ These later parts do not change the capture, the record format or the link.
 | A test with two frames for each shot (club frame and ball frame), and a flash pattern with different intervals. Do it only if one frame shows overlap problems in stage 3. | #42 |
 | Does opening the serial port reset the controller (DTR and RTS lines)? The app must not reset it on connect. | #24 |
 | Distance from the ball to the microphone, for the sound delay | Milestone 5 |
-| The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s) | #28, then milestone 5 |
+| The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
+| The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |
+| Stream mode with frames of 1 MB at 120 fps keeps only 2.18 s in the ring (256 MiB). The `shot` record must arrive in this time. | Milestone 5 |

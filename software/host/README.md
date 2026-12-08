@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 2 (in progress).** The link to the controller, the simulated controller and the link check tool exist. The app has no windows at this time.
+**Status: milestone 3 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app has no windows at this time.
 
 | Document | Contents |
 | --- | --- |
@@ -107,6 +107,74 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py
+
+## Record a session without windows (flopshot-record)
+
+The tool `flopshot-record` records a session without the user interface. It starts a session in the data root, receives the shots, matches the camera frames, does the checks and writes the records. It shows one line for each event: the record number, the verdict, the checks that failed, the progress of a missed-shot transfer, the warnings and the errors.
+
+**`flopshot-record` does not arm the strobe.** It never sends `ready` or `bench`. It sends `stop` at the end of the session. To record real shots with the strobe, arm the controller in a different way. Milestone 4 adds the arm functions to the app.
+
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE.**
+
+### Run it with the simulated controller
+
+The option `--sim` starts the simulated controller and two test cameras in the same program. The test cameras give synthetic images. The tool sends `trig` to the simulated controller each 15 s, so that records appear.
+
+1. Open a terminal in the folder `software\host`.
+2. Do the command:
+
+        uv run flopshot-record --sim --every 5 --club 7i --ball normal --player Justin
+
+3. Push the keys of the table below. Push `q` to end the session.
+
+### Run it with the controller board
+
+1. Connect the controller and the two cameras to the computer.
+2. Close all other programs that use the port or the cameras.
+3. Do the command (use your port name):
+
+        uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
+
+The tool uses the cameras in stream mode, with the default camera settings: the Media Foundation backend (MSMF), the raw output of the camera, 1280 x 800 pixels, 10 fps. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode.
+
+Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
+
+The tool keeps the serial port open during the session. Another program cannot use the port at the same time.
+
+With `--tcp`, the tool also opens the real cameras. Add `--no-cameras` if you do not want this.
+
+### Keys
+
+| Key | Function |
+| --- | --- |
+| `m` | Missed shot: the controller sends the last 10 s of radar data. Wait until the tool shows the result. |
+| `f` | False trigger (toggle) on the last record |
+| `b` | Bad capture (toggle) on the last record |
+| `u` | Undo the last label change of the last record |
+| `q` | End the session and stop the tool |
+
+On Windows in a console window, each key operates immediately. In other terminals, push Enter after the key.
+
+Do not select text in the console window while the tool records. In a Windows console with QuickEdit mode, a selection stops the output of the tool until you push Enter or Esc. The capture continues during this time, but the lines appear later. To disable QuickEdit mode, click the icon of the window, select Properties, and clear "QuickEdit Mode".
+
+To end the session, push `q` or Ctrl+C. Then wait until the tool shows the counts: it writes the open records and ends the session. Ctrl+C does not stop this step. If the session did not start or its end had an error, the exit code of the tool is 1.
+
+### Options
+
+| Option | Function |
+| --- | --- |
+| `--sim` | The simulated controller and two test cameras |
+| `--port COM5` | The serial port of the controller |
+| `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
+| `--every 15` | With `--sim`: the time in seconds between two `trig` commands |
+| `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
+| `--name NAME` | The session name (default `record`) |
+| `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
+| `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
+| `--no-cameras` | Do not open the cameras |
+| `--seconds S` | End the session after S seconds |
+
+The end of the session writes `session.json` with the counts. The last line in the terminal gives the counts too.
 
 ## Simulated controller
 
