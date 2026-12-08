@@ -75,9 +75,9 @@ def test_save_csv(both: BrowserRig, monkeypatch: pytest.MonkeyPatch) -> None:
     asked: list[tuple[str, Path]] = []
     target = both.root / "reports" / "out.csv"
 
-    def ask(title: str, default: Path, pattern: str) -> Path:
+    def ask(title: str, default: Path, pattern: str, done: Any) -> None:
         asked.append((title, default))
-        return target
+        done(target)
 
     monkeypatch.setattr(both.window, "ask_save_path", ask)
     both.window.stats_panel.csv_button.click()
@@ -95,9 +95,9 @@ def test_save_report_next_to_the_data(rig: BrowserRig, monkeypatch: pytest.Monke
     rig.wait()
     defaults: list[Path] = []
 
-    def ask(title: str, default: Path, pattern: str) -> Path:
+    def ask(title: str, default: Path, pattern: str, done: Any) -> None:
         defaults.append(default)
-        return default
+        done(default)
 
     monkeypatch.setattr(rig.window, "ask_save_path", ask)
     rig.window.stats_panel.report_button.click()
@@ -111,13 +111,13 @@ def test_save_report_next_to_the_data(rig: BrowserRig, monkeypatch: pytest.Monke
 
 
 def test_save_cancelled_and_save_error(both: BrowserRig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(both.window, "ask_save_path", lambda *a: None)
+    monkeypatch.setattr(both.window, "ask_save_path", lambda *a: None)  # cancelled
     both.window.save_csv()
     both.wait()
     assert both.data.calls.named("write_csv") == []
     blocker = both.root / "file"
     blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setattr(both.window, "ask_save_path", lambda *a: blocker / "sub" / "r.html")
+    monkeypatch.setattr(both.window, "ask_save_path", lambda *a: a[-1](blocker / "sub" / "r.html"))
     both.window.save_report()
     both.wait()
     assert "was not saved" in both.window.stats_panel.result.text()
@@ -181,7 +181,7 @@ def test_export_choose_a_folder(both: BrowserRig, tmp_path: Path) -> None:
     dialog = both.window.open_export()
     assert dialog is not None
     name = Path(dialog.dest.text()).name
-    dialog.ask_folder = lambda start: str(tmp_path / "usb")  # type: ignore[method-assign]
+    dialog.ask_folder = lambda start, done: done(str(tmp_path / "usb"))  # type: ignore[method-assign]
     dialog.choose_folder()
     assert Path(dialog.dest.text()) == tmp_path / "usb" / name
     dialog.close()

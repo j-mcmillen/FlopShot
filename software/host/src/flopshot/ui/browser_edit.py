@@ -59,14 +59,20 @@ def common_value(records: Sequence[Any], name: str) -> Any:
     return values.pop() if len(values) == 1 else SEVERAL
 
 
-class EditPanel(QGroupBox):
-    """Requests: ``edit_requested(field, value)``, ``undo_requested()``,
-    ``mark_requested(bad)``. ``confirm`` asks before a change of several records (tests
-    replace it)."""
+#: ``ask(text, answer)``: show a yes/no question; call ``answer(yes)`` later (not modal).
+Ask = Callable[[str, Callable[[bool], None]], None]
 
-    edit_requested = Signal(str, object)
-    undo_requested = Signal()
-    mark_requested = Signal(bool)
+
+class EditPanel(QGroupBox):
+    """Requests: ``edit_requested(field, value, records)``, ``undo_requested(records)``,
+    ``mark_requested(bad, records)``; ``records`` are the selected records when the user
+    asked. ``ask`` asks before a change of several records; the window shows a question
+    that is not modal, so the Stop button of the main window stays usable (tests replace
+    it)."""
+
+    edit_requested = Signal(str, object, object)
+    undo_requested = Signal(object)
+    mark_requested = Signal(bool, object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__("Labels", parent)
@@ -74,7 +80,7 @@ class EditPanel(QGroupBox):
         self.current: dict[str, Any] = {}
         # The values that the user asked for and that the records do not show yet.
         self.requested: dict[str, Any] = {}
-        self.confirm: Callable[[str], bool] = lambda _text: True
+        self.ask: Ask = lambda _text, answer: answer(True)
         self._updating = False
         layout = QVBoxLayout(self)
         self.title = QLabel("No record selected")
@@ -112,7 +118,7 @@ class EditPanel(QGroupBox):
         buttons = QHBoxLayout()
         self.undo_button = QPushButton("Undo")
         self.undo_button.setToolTip("Undo the last label change of the selected record")
-        self.undo_button.clicked.connect(self.undo_requested.emit)
+        self.undo_button.clicked.connect(lambda: self.undo_requested.emit(list(self.records)))
         self.mark_bad = QPushButton("Mark bad")
         self.mark_bad.setToolTip("Bad capture: true for each selected record")
         self.mark_bad.clicked.connect(lambda: self._mark(True))
@@ -314,20 +320,38 @@ class EditPanel(QGroupBox):
             return
         if self.current.get(name, SEVERAL) == value:
             return  # no change (also the second signal of one Enter)
-        if self.multi:
-            shown = NONE_TEXT if value is None else value
-            if not self.confirm(f"Set {name} = {shown} for {len(self.records)} records?"):
-                self.reset_fields([name])
-                return
+        records = list(self.records)
+        keys = [record_identity(r) for r in records]
         self.current[name] = value
         self.requested[name] = value
-        self.edit_requested.emit(name, value)
+        widget = self._editor_of(name)
+        line = widget.lineEdit() if isinstance(widget, QComboBox) else widget
+        if isinstance(line, QLineEdit):
+            line.setModified(False)  # sent: ``requested`` keeps the field until it is done
+
+        def answer(yes: bool) -> None:
+            same = keys == [record_identity(r) for r in self.records]
+            if not yes:
+                if same:
+                    self.reset_fields([name])
+                return
+            self.edit_requested.emit(name, value, records)
+
+        if len(records) > 1:
+            shown = NONE_TEXT if value is None else value
+            self.ask(f"Set {name} = {shown} for {len(records)} records?", answer)
+        else:
+            answer(True)
 
     def _mark(self, bad: bool) -> None:
         if not self.records:
             return
-        if self.multi:
+        records = list(self.records)
+        if len(records) > 1:
             text = "bad" if bad else "good"
-            if not self.confirm(f"Mark {len(self.records)} records as {text}?"):
-                return
-        self.mark_requested.emit(bad)
+            self.ask(
+                f"Mark {len(records)} records as {text}?",
+                lambda yes: self.mark_requested.emit(bad, records) if yes else None,
+            )
+            return
+        self.mark_requested.emit(bad, records)

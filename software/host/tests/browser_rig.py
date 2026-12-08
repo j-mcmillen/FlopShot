@@ -102,14 +102,14 @@ class BrowserRig:
         self.questions: list[str] = []
         self.answer = True
         self.window = BrowserWindow(None, self.proxy, root, data.api())
-        self.window.confirm = self._confirm  # type: ignore[method-assign]
-        self.window.edit_panel.confirm = self._confirm
+        self.window.ask = self._ask  # type: ignore[method-assign]
+        self.window.edit_panel.ask = self._ask
         self.window.show()
         self.wait()
 
-    def _confirm(self, text: str) -> bool:
+    def _ask(self, text: str, answer: Any) -> None:
         self.questions.append(text)
-        return self.answer
+        answer(self.answer)
 
     def wait(self) -> None:
         assert self.window.runner.wait_idle(10.0), "a browser job did not end"

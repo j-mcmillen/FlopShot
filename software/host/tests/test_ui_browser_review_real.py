@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from browser_rig import FakeProxy, FakeSession
 from dataset_rig import add_shot, make_session
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from ui_rig import UiRig, process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401
 
@@ -81,7 +82,7 @@ def live(tmp_path: Path) -> Iterator[Live]:
     lock = SessionLock.acquire(session)
     proxy = FakeProxy(state="running", session=FakeSession(session))
     window = BrowserWindow(None, proxy, root, load_api())
-    window.edit_panel.confirm = lambda _text: True
+    window.edit_panel.ask = lambda _text, answer: answer(True)
     window.show()
     settle(window)
     yield Live(window, proxy, session, lock)
@@ -317,3 +318,92 @@ def test_a_send_posted_after_the_close_still_goes_to_the_core(live: Live) -> Non
     window.close()
     edits = [c for c in live.proxy.commands if type(c).__name__ == "EditRecordLabels"]
     assert len(edits) == 1
+
+
+# ----- m1: the questions and file dialogs of the browser are not modal -------------------------
+
+
+def open_from_main(rig: UiRig, root: Path) -> BrowserWindow:
+    rig.window.data_root = root
+    rig.window.open_browser()
+    window = bw.find_browser(rig.window)
+    assert window is not None
+    settle(window)
+    window.select_sessions([Path(s.folder) for s in window.sessions])
+    settle(window)
+    return window
+
+
+def close_modal_dialogs_later() -> None:
+    """A modal dialog (the browser before the fix) would block the test: close it in 2 s."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+
+    def close() -> None:
+        modal = QApplication.activeModalWidget()
+        if modal is not None:
+            modal.done(0)
+
+    QTimer.singleShot(2000, close)
+
+
+def click_stop_button(rig: UiRig) -> None:
+    """A mouse click on the Stop button of the main window, as the user."""
+    from PySide6.QtCore import Qt as QtNs
+
+    from flopshot.ui.keys import Action
+
+    button = rig.window.buttons[Action.STOP]
+    handle = rig.window.windowHandle()
+    pos = button.mapTo(rig.window, button.rect().center())
+    QTest.mouseClick(handle, QtNs.MouseButton.LeftButton, QtNs.KeyboardModifier(0), pos)
+    process_events()
+
+
+def test_the_stop_button_operates_while_a_question_of_the_browser_is_open(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "data"
+    session = make_session(root, "alpha")
+    add_shot(session, 1)
+    add_shot(session, 2)
+    with UiRig(tmp_path) as rig:
+        app = rig.start()
+        window = open_from_main(rig, root)
+        window.select_rows([0, 1])
+        settle(window)
+        close_modal_dialogs_later()
+        window.edit_panel.mark_bad.click()  # "Mark 2 records as bad?"
+        box = window._question
+        assert box is not None and box.isVisible()
+        stops = app.command_names().count("Stop")
+        click_stop_button(rig)
+        assert app.command_names().count("Stop") == stops + 1  # 0 before the fix
+        QTest.keyClick(box, Qt.Key.Key_Escape)  # Esc: Stop, and the answer No
+        process_events()
+        assert app.command_names().count("Stop") == stops + 2
+        assert window._question is None
+        settle(window)
+        assert all(not r.bad_capture for r in window.all_records)  # no change
+        window.close()
+
+
+def test_the_stop_button_operates_while_the_save_dialog_is_open(tmp_path: Path) -> None:
+    from PySide6.QtWidgets import QFileDialog
+
+    root = tmp_path / "data"
+    session = make_session(root, "alpha")
+    add_shot(session, 1)
+    with UiRig(tmp_path) as rig:
+        app = rig.start()
+        window = open_from_main(rig, root)
+        window.tabs.setCurrentIndex(1)
+        close_modal_dialogs_later()
+        window.stats_panel.csv_button.click()
+        (dialog,) = [d for d in window.findChildren(QFileDialog) if d.isVisible()]
+        stops = app.command_names().count("Stop")
+        click_stop_button(rig)
+        assert app.command_names().count("Stop") == stops + 1
+        dialog.reject()
+        process_events()
+        window.close()

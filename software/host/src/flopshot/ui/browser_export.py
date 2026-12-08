@@ -10,11 +10,12 @@ and the result. The window does not close while the export runs.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -118,20 +119,28 @@ class ExportDialog(QDialog):
 
     # ----- user -----------------------------------------------------------------------------
 
-    def ask_folder(self, start: str) -> str:
-        """A parent folder for the export (tests replace this method)."""
-        return QFileDialog.getExistingDirectory(
-            self,
-            "Folder for the export",
-            start,
-            QFileDialog.Option.DontUseNativeDialog,  # Esc in the dialog stops (design 11)
-        )
+    def ask_folder(self, start: str, done: Callable[[str], None]) -> None:
+        """A parent folder for the export: ``done(folder)`` after the user selects it. The
+        dialog is not modal (the Stop button of the main window stays usable); Esc in it
+        stops (design 11). Tests replace this method."""
+        dialog = QFileDialog(self, "Folder for the export", start)
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+        dialog.setFileMode(QFileDialog.FileMode.Directory)
+        dialog.setOption(QFileDialog.Option.ShowDirsOnly)
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.fileSelected.connect(lambda folder: done(folder) if folder else None)
+        dialog.show()
+        dialog.raise_()
 
     def choose_folder(self) -> None:
         current = Path(self.dest.text().strip() or ".")
-        parent = self.ask_folder(str(current.parent))
-        if parent:
-            self.dest.setText(str(Path(parent) / current.name))
+
+        def done(parent: str) -> None:
+            if not self.running:
+                self.dest.setText(str(Path(parent) / current.name))
+
+        self.ask_folder(str(current.parent), done)
 
     def show_message(self, text: str, error: bool = False) -> None:
         self.message.setStyleSheet("color: #ff5a52;" if error else "")

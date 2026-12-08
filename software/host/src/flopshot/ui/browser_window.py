@@ -283,6 +283,7 @@ class BrowserWindow(QWidget):
         self.own_folder: Path | None = self._running_folder()
         self._session_proxy: ProxyRunningSession | None = None  # made in _set_own_folder
         self.export_dialog: ExportDialog | None = None
+        self._question: QMessageBox | None = None
         self._not_sent: list[str] = []
         # Edits (each one a job of the index lane). An edit with records of the running
         # session waits until the core answered all commands of the edit before it (it starts
@@ -359,7 +360,7 @@ class BrowserWindow(QWidget):
         self.detail = DetailPanel()
         self.edit_panel = EditPanel()
         self.edit_panel.setFixedWidth(330)
-        self.edit_panel.confirm = self.confirm
+        self.edit_panel.ask = self.ask
         self.edit_panel.edit_requested.connect(self.on_edit_requested)
         self.edit_panel.undo_requested.connect(self.on_undo_requested)
         self.edit_panel.mark_requested.connect(self.on_mark_requested)
@@ -464,10 +465,30 @@ class BrowserWindow(QWidget):
         self.message.setStyleSheet("color: #ff5a52;" if error else "")
         self.message.setText(text)
 
-    def confirm(self, text: str) -> bool:
-        """A yes/no question. Tests replace this method."""
-        answer = QMessageBox.question(self, "FlopShot", text)
-        return answer == QMessageBox.StandardButton.Yes
+    def ask(self, text: str, answer: Callable[[bool], None]) -> None:
+        """A yes/no question that is not modal: the Stop button of the main window and Esc
+        stay usable. ``answer(yes)`` follows when the user clicks (No for Esc and the close
+        button). One question at a time: a second one gets No. Tests replace this method."""
+        if self._question is not None:
+            self._question.raise_()
+            answer(False)
+            return
+        buttons = QMessageBox.StandardButton
+        box = QMessageBox(QMessageBox.Icon.Question, "FlopShot", text, buttons.Yes | buttons.No)
+        box.setParent(self, Qt.WindowType.Dialog)
+        box.setWindowModality(Qt.WindowModality.NonModal)
+        box.setDefaultButton(buttons.No)
+        box.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._question = box
+
+        def finished(result: int) -> None:
+            self._question = None
+            if not self._closed:
+                answer(result == buttons.Yes.value)
+
+        box.finished.connect(finished)
+        box.show()
+        box.raise_()
 
     def stop(self) -> None:
         """Esc: only ``Stop()`` (design 11). Never raises."""
@@ -952,16 +973,16 @@ class BrowserWindow(QWidget):
         )
         self._schedule_refresh()
 
-    def on_edit_requested(self, name: str, value: Any) -> None:
-        records = self.selected_records()
+    def on_edit_requested(self, name: str, value: Any, records: Any = None) -> None:
+        records = self.selected_records() if records is None else list(records)
         edit = self.api.LabelEdit(name, value)
         what = f"{name} = {'-' if value is None else value}"
         if len(records) > 1:
             what += f" for {len(records)} records"
         self._edit(what, records, lambda editor: editor.apply(records, edit), (name,))
 
-    def on_undo_requested(self) -> None:
-        records = self.selected_records()
+    def on_undo_requested(self, records: Any = None) -> None:
+        records = self.selected_records() if records is None else list(records)
         if len(records) != 1:
             return
         record = records[0]
@@ -972,8 +993,8 @@ class BrowserWindow(QWidget):
             ("club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture"),
         )
 
-    def on_mark_requested(self, bad: bool) -> None:
-        records = self.selected_records()
+    def on_mark_requested(self, bad: bool, records: Any = None) -> None:
+        records = self.selected_records() if records is None else list(records)
         what = f"Mark {'bad' if bad else 'good'} ({len(records)} records)"
         self._edit(
             what,
@@ -1016,19 +1037,33 @@ class BrowserWindow(QWidget):
             self.stats_panel.show_text("Statistics: wait.")
         self.runner.submit("index", job, done, failed)
 
-    def ask_save_path(self, title: str, default: Path, pattern: str) -> Path | None:
-        """A file name to write (tests replace this method). The Qt dialog: Esc in it stops
-        (design 11); a native dialog would not give the key to the app."""
-        path, _ = QFileDialog.getSaveFileName(
-            self, title, str(default), pattern, "", QFileDialog.Option.DontUseNativeDialog
-        )
-        return Path(path) if path else None
+    def ask_save_path(
+        self, title: str, default: Path, pattern: str, done: Callable[[Path], None]
+    ) -> None:
+        """A file name to write: ``done(path)`` after the user selects it (nothing if the
+        user cancels). The Qt dialog is not modal (the Stop button of the main window stays
+        usable), and Esc in it stops (design 11); a native dialog would not give the key to
+        the app. Tests replace this method."""
+        dialog = QFileDialog(self, title, str(default), pattern)
+        dialog.setOption(QFileDialog.Option.DontUseNativeDialog)
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setFileMode(QFileDialog.FileMode.AnyFile)
+        dialog.selectFile(str(default))
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.fileSelected.connect(lambda path: done(Path(path)) if path else None)
+        dialog.show()
+        dialog.raise_()
 
     def _save(self, what: str, default: Path, pattern: str, write: Callable[[Path], Any]) -> None:
         if not self.stats:
             return
-        path = self.ask_save_path(f"Save the {what}", default, pattern)
-        if path is None:
+        self.ask_save_path(
+            f"Save the {what}", default, pattern, lambda path: self._write_file(what, path, write)
+        )
+
+    def _write_file(self, what: str, path: Path, write: Callable[[Path], Any]) -> None:
+        if self._closed:
             return
 
         def job() -> Any:
