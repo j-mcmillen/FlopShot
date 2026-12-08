@@ -10,6 +10,7 @@
  */
 #pragma once
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "strobe_logic.h"
@@ -53,6 +54,7 @@ typedef struct {
     const char *state;          /* "disarmed", "armed", "self test", "fault" */
     strobe_mode_t mode;
     uint32_t seconds_left;
+    uint32_t since_user_s;      /* 0.4.0: armed only, seconds since the last user extension or the arm start */
     int bank_mv;                /* -1 if the measurement failed */
     int recorded_mv;            /* bench arm only, else -1 */
     int low_limit_mv;           /* -1: no low-voltage check */
@@ -105,7 +107,7 @@ const char *strobe_flash_test(uint32_t width_us, strobe_flash_test_t *res);
 const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_us, strobe_selftest_t *res);
 
 /*
- * Added in 0.3.0 for the shot sequencer (the only two additions to the API).
+ * Added in 0.3.0 for the shot sequencer.
  *
  * strobe_is_armed(): true if the module is armed and the arm time has not ended. It does not measure and it does
  * not change the state (the monitor task disarms at the end of the arm time). Takes the mutex.
@@ -117,6 +119,35 @@ const char *strobe_selftest(uint32_t count, uint32_t width_us, uint32_t period_u
  */
 bool strobe_is_armed(void);
 bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
+
+/*
+ * Added in 0.4.0 (controller link protocol version 2, section 7.4). The only function of 0.4.0 that changes the
+ * state of the strobe. It does not touch a pin.
+ *
+ * strobe_extend(): extension of the arm time of a running normal arm. user = true: user extension
+ * ('ready [seconds]'); user = false: automatic extension ('ready auto [seconds]'). The rules are in
+ * strobe_check_extend() (strobe_logic.h). If they permit the extension, the end of the arm time becomes
+ * now + seconds (1 s to 600 s, R5), and a user extension also records the time as the last user extension.
+ * The bank monitor and all other rules continue unchanged. It never arms: a disarmed strobe stays disarmed.
+ * Takes the mutex, so it waits for a running flash sequence (500 ms maximum).
+ * An automatic extension ends at the latest auto_limit_s after the last user extension
+ * (strobe_extend_deadline_us()). *granted_s (may be NULL) gets the arm time that remains, in whole seconds, rounded up
+ * (strobe_granted_s()).
+ * Returns NULL on success, otherwise the reason.
+ */
+const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, uint32_t *granted_s);
+
+/*
+ * Added in 0.4.0, read-only.
+ *
+ * strobe_fault_count(): the number of faults that the monitor reported since start-up (each of them disarmed the
+ * strobe and went to the computer as a 'fault' record). No lock: one aligned 32-bit read.
+ *
+ * strobe_fault_text(): copies the message of the last fault that the monitor reported into buf ("" if none).
+ * Takes the mutex.
+ */
+uint32_t strobe_fault_count(void);
+void strobe_fault_text(char *buf, size_t len);
 
 /* Gives the state of the module and a new bank voltage measurement. Preconditions: st must not be NULL. */
 void strobe_get_status(strobe_status_t *st);
