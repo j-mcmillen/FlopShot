@@ -768,6 +768,65 @@ def test_device_finder_joins_the_lists_and_keeps_the_pnp_list() -> None:
     assert calls["pnp"] == 2  # a new device: read the PnP list again
 
 
+def test_device_finder_asks_powershell_once_for_a_device_outside_the_pnp_list() -> None:
+    """Proof of the review: a capture card not in the Camera class gave a PowerShell call
+    at each locate() (every 2 s)."""
+    calls = {"pnp": 0}
+    cam = r"\\?\usb#vid_32e4&pid_9281&mi_00#7&1&0&0000#{65e8773d}\global"
+    card = r"\\?\pci#ven_1cd7&dev_0010#4&1&0&00e4#{65e8773d}\global"
+    ds = [DshowDevice(0, "U20CAM", cam), DshowDevice(1, "Capture card", card)]
+
+    def pnp() -> list[dict[str, Any]]:
+        calls["pnp"] += 1
+        return [{"instance_id": r"USB\VID_32E4&PID_9281&MI_00\7&1&0&0000", "location_paths": []}]
+
+    finder = DeviceFinder(lambda: ds, lambda: [], pnp, windows=True)
+    for _ in range(5):
+        finder()
+    assert calls["pnp"] == 1 and finder.pnp_calls == 1
+    ds.append(DshowDevice(2, "U20CAM", cam.replace("7&1&0", "7&2&0")))
+    finder()
+    assert calls["pnp"] == 2  # a new device: ask again
+
+
+def test_the_order_fallback_prefers_the_flopshot_cameras() -> None:
+    """Proof of the review: a laptop webcam became camera A."""
+    webcam = CameraDevice(
+        number=0, name="Integrated Camera", instance_id=r"USB\VID_04F2&PID_B6D9&MI_00\6&1&0&0000"
+    )
+    cam1 = CameraDevice(
+        number=1, name="USB Camera", instance_id=r"USB\VID_32E4&PID_9281&MI_00\7&1&0&0000"
+    )
+    cam2 = CameraDevice(number=2, name="U20CAM-9281M", instance_id=r"USB\VID_9999&PID_0001\X")
+    assert cam1.is_flopshot_camera and cam2.is_flopshot_camera  # by VID:PID, by name
+    assert not webcam.is_flopshot_camera
+    assert assign([webcam, cam1, cam2], CameraSelection()) == {"a": cam1, "b": cam2}
+    assert assign([webcam, cam1], CameraSelection()) == {"a": cam1, "b": None}
+    assert assign([webcam], CameraSelection()) == {"a": webcam, "b": None}
+
+
+def test_locator_records_the_source_and_the_layer_reports_it() -> None:
+    _, first, second = devices_three()
+    by_order = CameraLocator("a", CameraSelection(), lambda: [first, second])
+    assert by_order() is first and by_order.source == "order"
+    assert by_order() is first and by_order.source == "order"  # pinned: still the fallback
+    by_setting = CameraLocator("a", CameraSelection(a="SN0002"), lambda: [first, second])
+    assert by_setting() is second and by_setting.source == "setting"
+    nothing = CameraLocator("a", CameraSelection(a="SN9999"), lambda: [first, second])
+    assert nothing() is None and nothing.source is None
+    device = FakeDevice("cam")
+    world = FakeWorld({"DSHOW": {0: device, 1: device}})
+    layer = OpenCvCameraLayer(
+        CameraLocator("a", CameraSelection(), lambda: [first]),
+        OpenCvConfig(backend="DSHOW"),
+        opener=world.open,
+        controls_for=lambda _d: FakeControls(device),
+    )
+    layer.open()
+    assert layer.settings()["device_source"] == "order"
+    layer.close()
+
+
 def test_device_finder_errors_and_other_platforms() -> None:
     def broken() -> list[Any]:
         raise OSError("COM failed")

@@ -14,6 +14,12 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 _VID_PID = re.compile(r"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", re.IGNORECASE)
+
+# The cameras of FlopShot: Innomaker U20CAM-9281M (datasheet revision 1.0). The VID:PID is
+# the one that the device paths of these cameras show (see instance_id_from_interface_path);
+# the camera probe (--list) shows it for the real cameras.
+FLOPSHOT_CAMERA_VID_PIDS: frozenset[tuple[str, str]] = frozenset({("32E4", "9281")})
+FLOPSHOT_CAMERA_NAMES: tuple[str, ...] = ("U20CAM-9281M",)
 _USB_ROOT = re.compile(r"^(.*?#USBROOT\(\d+\))", re.IGNORECASE)
 
 
@@ -109,6 +115,14 @@ class CameraDevice:
         if self.instance_id:
             return "instance-path", self.instance_id
         return "opencv-index", f"dshow={self.dshow_index} msmf={self.msmf_index}"
+
+    @property
+    def is_flopshot_camera(self) -> bool:
+        """The VID:PID or the name is that of the FlopShot cameras (not a laptop webcam)."""
+        if vid_pid(self.instance_id) in FLOPSHOT_CAMERA_VID_PIDS:
+            return True
+        name = self.name.casefold()
+        return any(known.casefold() in name for known in FLOPSHOT_CAMERA_NAMES)
 
     def index_for(self, backend: str) -> int | None:
         return self.msmf_index if backend == "MSMF" else self.dshow_index
