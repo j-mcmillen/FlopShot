@@ -3,6 +3,7 @@ controller. The safety scan of the UI source is in test_core_safety.py."""
 
 from __future__ import annotations
 
+import signal
 import time
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,75 @@ def test_main_needs_a_controller_option(capsys: pytest.CaptureFixture[str]) -> N
     with pytest.raises(SystemExit):
         main(["--sim", "--port", "COM5"])
     assert main(["--env"]) == 0
+
+
+@pytest.mark.parametrize("tcp", ["localhost:abc", "127.0.0.1:0", "127.0.0.1:70000", "h:"])
+def test_tcp_needs_a_port_from_1_to_65535(tcp: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Review ui-runtime 3: a bad port raised a ValueError in the UI thread, without a text."""
+    with pytest.raises(SystemExit) as exc:
+        main(["--tcp", tcp])
+    assert exc.value.code == 2
+    assert "port from 1 to 65535" in capsys.readouterr().err
+
+
+def test_options_that_the_mode_ignores_give_a_warning(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(ui_app, "run_app", lambda options: 0)
+    assert main(["--sim", "--no-cameras", "--camera-a", "SN1"]) == 0
+    out = capsys.readouterr().out
+    assert "--no-cameras, --camera-a is ignored" in out
+    assert main(["--port", "COM5", "--every", "5", "--seed", "2"]) == 0
+    assert "--every, --seed is ignored without --sim" in capsys.readouterr().out
+    assert main(["--sim", "--every", "5"]) == 0
+    assert "ignored" not in capsys.readouterr().out
+
+
+def test_a_factory_error_is_shown_in_the_window(tmp_path: Path) -> None:
+    """Review ui-runtime 3 (inverted): make_factory with a bad port gave no message."""
+    qapp()
+    factory, _cleanup = ui_app.make_factory(ui_app.AppOptions(tcp="127.0.0.1:abc"))
+    proxy = AppProxy(factory, autostart_timer=False)
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(proxy, Preferences(), store=store, data_root=tmp_path)
+    try:
+        assert window.start_with(SessionParams("s", tmp_path), Preferences())
+        proxy.drain()
+        assert proxy.state == "none"
+        assert "ValueError" in window.messages.line.text()
+        assert window.start_action.isEnabled()
+    finally:
+        QApplication.instance().removeEventFilter(window)  # type: ignore[union-attr]
+        window.close()
+        window.deleteLater()
+        process_events()
+
+
+def test_ctrl_c_in_the_console_ends_and_closes_the_window() -> None:
+    """Review ui-runtime 4: Ctrl+C had no effect on the Qt app (the strobe stayed armed).
+    The handler puts the end in the event loop; the window stops, ends and closes."""
+    qapp()
+    calls: list[str] = []
+
+    class Window:
+        def end_and_close(self, why: str) -> None:
+            calls.append(why)
+
+    old = ui_app.install_console_interrupt(Window())  # type: ignore[arg-type]
+    try:
+        handler = signal.getsignal(signal.SIGINT)
+        assert callable(handler) and handler is not old
+        handler(signal.SIGINT, None)  # as Python calls it for Ctrl+C (no real signal)
+        assert calls == []  # the handler does no work itself: the event loop does it
+        for _ in range(20):
+            process_events()
+            if calls:
+                break
+            time.sleep(0.01)
+    finally:
+        ui_app.restore_console_interrupt(old)
+    assert calls == ["Ctrl+C in the console"]
+    assert signal.getsignal(signal.SIGINT) is old
 
 
 def test_parser_options() -> None:
@@ -100,7 +170,12 @@ def test_real_core_with_the_simulator(sim_setup: Any, tmp_path: Path) -> None:
         assert proxy.wait_worker(20.0)
         proxy.drain()
         assert proxy.running, window.messages.entries()
-        _wait(proxy, lambda: window.status_row.link is not None and window.status_row.link.ready)
+        _wait(
+            proxy,
+            lambda: (
+                window.status_row.link_status is not None and window.status_row.link_status.ready
+            ),
+        )
         sim_setup.server.controller.test_ready()  # simulator only: no arm command
         proxy.command(cmd.ManualTrigger())
         _wait(proxy, lambda: window.shown_number is not None, 15.0)

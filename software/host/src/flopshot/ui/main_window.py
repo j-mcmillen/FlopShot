@@ -57,6 +57,12 @@ log = logging.getLogger(__name__)
 #: Records kept in memory with their images and radar data (the history keeps 10 summaries).
 RECORDS_IN_MEMORY = 3
 COUNTDOWN_INTERVAL_MS = 250
+#: The size of the window before it is maximised. The window also fits a 1366 x 768 screen.
+DEFAULT_SIZE = (1500, 1000)
+
+NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
+NO_SESSION_TEXT = "No session. Start a session first (menu Session)."
+ENDING_TEXT = "The session ends: only Esc (Stop) operates now."
 
 #: The button bar of design 10.1: (action, text, tooltip). The key is first in the text.
 BUTTONS: tuple[tuple[Action, str, str], ...] = (
@@ -67,6 +73,20 @@ BUTTONS: tuple[tuple[Action, str, str], ...] = (
     (Action.BAD_CAPTURE, "B  Bad capture", "Toggle the bad-capture report (key B)"),
     (Action.UNDO, "Ctrl+Z  Undo", "Undo the last label change of the last record"),
 )
+
+
+def fault_closed_text(power_off: bool) -> str:
+    """The message after the user closed the fault window (firmware: restart the controller
+    before the next arm)."""
+    if power_off:
+        return (
+            "Fault window closed. Disconnect the power supply first. Do the steps of the fault "
+            "text. Restart the controller before you arm again."
+        )
+    return (
+        "Fault window closed. Do the steps of the fault text before you arm again. If the text "
+        "tells you to restart the controller, restart it first."
+    )
 
 
 def is_text_field(widget: QObject | None) -> bool:
@@ -97,8 +117,8 @@ class MainWindow(QMainWindow):
         self.shown_number: int | None = None
         self.fault_window: FaultWindow | None = None
         self.close_after_end = False
+        self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
-        self.resize(1500, 1000)
         self._build()
         self._build_menus()
         self._connect_events()
@@ -110,8 +130,19 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.installEventFilter(self)
         self.update_session_state()
+        self.fit_to_screen()
 
     # ================================================================== layout
+
+    def fit_to_screen(self) -> None:
+        """The default size, but never larger than the free area of the screen."""
+        width, height = DEFAULT_SIZE
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            width = min(width, area.width())
+            height = min(height, area.height())
+        self.resize(width, height)
 
     def _build(self) -> None:
         central = QWidget()
@@ -158,7 +189,7 @@ class MainWindow(QMainWindow):
             button = QPushButton(text)
             button.setToolTip(tip)
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space never pushes a button
-            button.setMinimumHeight(56)
+            button.setMinimumHeight(44)
             style.set_font(button, 16, bold=True)
             if action is Action.STOP:
                 button.setStyleSheet(style.button_css(style.FAIL))
@@ -256,7 +287,13 @@ class MainWindow(QMainWindow):
             return False
         if window is not self:
             return False
-        if is_text_field(QApplication.focusWidget()) or is_text_field(obj):
+        # A text field of the main window takes the key. The focus widget of another window
+        # (for example the hidden start-session dialog, which the platform can report as
+        # active for a short time) does not stop the key of the main window.
+        focus = QApplication.focusWidget()
+        if is_text_field(obj) or (
+            focus is not None and focus.window() is self and is_text_field(focus)
+        ):
             return False
         if event.isAutoRepeat():
             return True  # a held key sends its command one time
@@ -285,7 +322,7 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "app", f"Stop was not sent: {exc}")
             return
         if not sent:
-            self.messages.add("info", "", "No session: nothing to stop.")
+            self.messages.add("warning", "", NO_SESSION_STOP_TEXT)
 
     def do_action(self, key_action: KeyAction) -> None:
         """The commands of a key or a button (UserActivity first, except Stop)."""
@@ -300,10 +337,14 @@ class MainWindow(QMainWindow):
             return
         sent = [self.proxy.command(c) for c in commands]
         if commands and not all(sent):
-            self.messages.add("info", "", "No session. Start a session first (menu Session).")
+            self.messages.add("info", "", self._not_sent_text())
         if key_action.action is Action.NOTE:
-            summary = None if self.shown_number is None else self.history.summary(self.shown_number)
-            self.labels_bar.open_note(summary.note if summary else "")
+            # SetNote goes to the last record (core): show the note of the last record.
+            last = self.history.summaries[0] if self.history.summaries else None
+            self.labels_bar.open_note(last.note if last and last.note else "")
+
+    def _not_sent_text(self) -> str:
+        return ENDING_TEXT if self.proxy.state == "ending" else NO_SESSION_TEXT
 
     def send_with_activity(self, make: Callable[[], Any]) -> None:
         """A button or a selector of the main window: ``UserActivity()``, then the command."""
@@ -314,7 +355,7 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "app", f"The command did not operate: {exc}")
             return
         if not ok:
-            self.messages.add("info", "", "No session. Start a session first (menu Session).")
+            self.messages.add("info", "", self._not_sent_text())
 
     def reconnect(self, target: str) -> None:
         self.send_with_activity(lambda: cmd.Reconnect(target))
@@ -332,15 +373,24 @@ class MainWindow(QMainWindow):
         state = self.proxy.state
         self.start_action.setEnabled(state == "none")
         self.end_action.setEnabled(state == "running")
+        # The setup preview needs a running session: only the core can block the arm.
+        self.preview_action.setEnabled(state == "running")
 
     def start_session_dialog(self) -> None:
         if self.proxy.state != "none":
             self.messages.add("info", "", "A session is open. End it first.")
             return
         dialog = SessionDialog(self.prefs, self.data_root, self)
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-        self.start_with(dialog.session_params(), dialog.preferences())
+        try:
+            if dialog.exec() != QDialog.DialogCode.Accepted:
+                return
+            params, prefs = dialog.session_params(), dialog.preferences()
+        finally:
+            # No hidden dialog stays with a text field that has the focus.
+            dialog.deleteLater()
+        self.activateWindow()
+        self.centralWidget().setFocus()
+        self.start_with(params, prefs)
 
     def start_with(self, params: Any, prefs: Preferences) -> bool:
         """Start a session with these values (the start-session window gives them)."""
@@ -404,15 +454,47 @@ class MainWindow(QMainWindow):
             self.close_after_end = True
             self.end_session()
 
+    def end_and_close(self, why: str) -> None:
+        """Ctrl+C in the console: stop the strobe, end the session and close. No question."""
+        state = self.proxy.state
+        self.messages.add("warning", "", f"{why}: the app stops the strobe and closes.")
+        self.close_after_end = True
+        if state == "none":
+            self.close()
+        elif state == "running":
+            self.end_session()
+        elif state == "starting":
+            self.end_after_start = True
+        # "ending": the window closes when the end is complete.
+
     def on_app_started(self, event: Any) -> None:
         self.update_session_state()
+        self.clear_records()
         if event.ok:
             folder = f" Folder: {event.folder}." if event.folder else ""
             self.messages.add("info", "", f"{event.text}{folder} Push R to arm the strobe.")
-        else:
-            self.messages.add("error", "app", event.text)
-            self.session_row.set_name("")
-            self.status_row.clear()
+            if self.end_after_start:
+                self.end_after_start = False
+                self.end_session()
+            return
+        self.messages.add("error", "app", event.text)
+        self.session_row.clear()
+        self.status_row.clear(self.proxy.maybe_armed_until_s)
+        self.end_after_start = False
+        if self.close_after_end:
+            QTimer.singleShot(0, self.close)
+
+    def clear_records(self) -> None:
+        """A new session: nothing of the last session stays in the window."""
+        self.records.clear()
+        self.checks_of.clear()
+        self.shown_number = None
+        self.history.clear()
+        self.verdict_bar.clear()
+        self.image_pair.show_text("no image")
+        self.checks_list.show_checks(None, "No record yet")
+        self.radar_plot.clear_plot("No record yet")
+        self.session_row.set_counts(None)
 
     def on_app_ended(self, event: Any) -> None:
         self.update_session_state()
@@ -421,8 +503,8 @@ class MainWindow(QMainWindow):
         self.messages.add(level, "app", f"{event.text}{counts}")
         for text in event.errors:
             self.messages.add("error", "app", text)
-        self.session_row.set_name("")
-        self.status_row.clear()
+        self.session_row.clear()
+        self.status_row.clear(self.proxy.maybe_armed_until_s)
         self.verdict_bar.clear_dump()
         if self.close_after_end:
             QTimer.singleShot(0, self.close)
@@ -433,7 +515,11 @@ class MainWindow(QMainWindow):
         settings_window.open_settings(self, self.proxy)
 
     def open_preview(self) -> None:
-        preview_window.open_preview(self, self.proxy)
+        if self.proxy.state != "running":
+            self.messages.add("info", "", "The setup preview needs a running session.")
+            return
+        if preview_window.open_preview(self, self.proxy) is None:
+            self.messages.add("info", "", "No session: the setup preview did not open.")
 
     # ================================================================== core events
 
@@ -443,7 +529,7 @@ class MainWindow(QMainWindow):
         self.session_row.tick(now)
 
     def on_link_status(self, status: Any) -> None:
-        old = self.status_row.link
+        old = self.status_row.link_status
         self.status_row.set_link(status)
         if old is None or (old.connected, old.ready) != (status.connected, status.ready):
             level = "info" if status.connected else "warning"
@@ -497,7 +583,8 @@ class MainWindow(QMainWindow):
             return
         self.shown_number = number
         record = self.records.get(number)
-        self.verdict_bar.show_summary(summary, in_memory=record is not None)
+        last = self.history.summaries[0].number if self.history.summaries else None
+        self.verdict_bar.show_summary(summary, in_memory=record is not None, last_number=last)
         if record is None:
             self.image_pair.show_text("the record is not in memory")
             failed = [
@@ -548,13 +635,15 @@ class MainWindow(QMainWindow):
         self.messages.add("error", "controller", event.text)
 
     def on_fault_acknowledged(self) -> None:
+        window = self.fault_window
+        power_off = window is not None and window.power_off
         try:
             self.proxy.command(cmd.AcknowledgeFault())
         except Exception as exc:
             log.exception("AcknowledgeFault")
             self.messages.add("error", "app", f"The acknowledgement did not operate: {exc}")
         self.fault_window = None
-        self.messages.add("info", "", "Fault window closed. Push R to arm again.")
+        self.messages.add("warning", "", fault_closed_text(power_off))
 
     def on_fault_cleared(self, event: Any) -> None:
         window = self.fault_window

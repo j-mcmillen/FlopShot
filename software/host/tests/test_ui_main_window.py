@@ -115,23 +115,125 @@ def test_link_lost_while_armed_says_the_strobe_stays_armed(rig: UiRig) -> None:
 
 
 def test_session_row_counts(rig: UiRig) -> None:
+    """Owner decision 2: the counts of critical path stage 3 (SessionCountsEvent of
+    m4-fix-common.md; fake.SessionCountsEvent until the merge of the core branch)."""
     rig.start("driver-tests")
-    rig.emit(out.SessionCountsEvent(1, 37, 94.4, 2, 40, 1))
     row = rig.window.session_row
+    assert row.row_label.text() == "ball images in a row -"
+    assert row.attempts_label.text() == "attempts -"
+    rig.emit(fake.SessionCountsEvent(1, 37, 38, 40, 2, 41, 1))
     texts = [
         row.name_label.text(),
-        row.passes_label.text(),
-        row.radar_label.text(),
+        row.row_label.text(),
+        row.first_trigger_label.text(),
         row.false_label.text(),
-        row.shots_label.text(),
+        row.attempts_label.text(),
     ]
     assert texts == [
         "Session: driver-tests",
-        "passes in a row 37",
-        "radar start 94 %",
+        "ball images in a row 37 / 100",
+        "first-trigger complete sets 38 of 40 (target 95 of 100)",
         "false triggers 2",
-        "shots 40  missed 1",
+        "attempts 41  missed 1",
     ]
+    assert not hasattr(row, "passes_label") and not hasattr(row, "radar_label")
+
+
+# ---------------------------------------------------------------- arm indicator (review F1)
+
+
+def test_no_session_says_that_the_arm_state_is_not_known(rig: UiRig) -> None:
+    label = rig.window.status_row.arm_label
+    assert label.text() == "Arm state not known (no session)"
+    QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_Escape)
+    process_events()
+    assert rig.window.messages.line.text() == "No session: the app cannot send stop."
+
+
+@pytest.mark.parametrize("state", ["idle", "armed", "bench", "stopped", "fault"])
+def test_never_not_armed_while_armed(rig: UiRig, state: str) -> None:
+    rig.start()
+    now = rig.clock.value
+    rig.emit(out.ArmState(now, True, state, state, now + 100 * S, None, False, "x"))
+    for connected in (True, False):
+        rig.emit(out.LinkStatus(now, connected, connected, "link"))
+        text = rig.window.status_row.arm_label.text()
+        assert "NOT ARMED" not in text, text
+        assert "ARMED" in text or "NOT CONFIRMED" in text, text
+
+
+def test_stop_sent_but_not_confirmed_shows_still_armed(rig: UiRig) -> None:
+    rig.start()
+    now = rig.clock.value
+    row = rig.window.status_row
+    rig.emit(out.ArmState(now, True, "Stop sent.", "stopped", now + 120 * S, None, False, ""))
+    assert row.arm_label.text() == "STOP SENT - STILL ARMED 120 s"
+    assert style.ARMED in row.arm_label.styleSheet()
+    rig.emit(out.LinkStatus(now, False, False, "lost"))
+    assert row.arm_label.text() == "STOP SENT - STILL ARMED 120 s (link lost)"
+    rig.emit(out.ArmState(now, True, "Fault.", "fault", now + 120 * S, None, False, ""))
+    assert row.arm_label.text() == "FAULT - STOP NOT CONFIRMED (link lost)"
+    assert style.FAIL in row.arm_label.styleSheet()
+    rig.emit(out.ArmState(now, False, "Stopped.", "stopped", None, None, False, ""))
+    assert row.arm_label.text() == "NOT ARMED (stopped)"
+    rig.emit(out.ArmState(now, False, "Fault.", "fault", None, None, False, "fault"))
+    assert row.arm_label.text() == "FAULT - NOT ARMED"
+
+
+def test_unconfirmed_arm_shows_maybe_armed_until_a_time(rig: UiRig) -> None:
+    from flopshot.ui.status import clock_text
+
+    rig.start()
+    wall = 1_800_000_000.0
+    rig.window.status_row.wall_clock = lambda: wall
+    now = rig.clock.value
+    # ArmState.unconfirmed comes with the core branch: fake.ArmState has the field already.
+    rig.emit(fake.ArmState(now, True, "No ack.", "armed", now + 300 * S, None, True, "", 300, True))
+    text = rig.window.status_row.arm_label.text()
+    assert text == f"MAYBE ARMED until {clock_text(wall + 300)} (not confirmed)"
+    assert "did not confirm" in rig.window.status_row.arm_label.toolTip()
+    rig.emit(fake.ArmState(now, False, "No ack.", "idle", now + 30 * S, None, True, "", 300, True))
+    assert rig.window.status_row.arm_label.text().startswith("MAYBE ARMED until ")
+
+
+def test_session_end_with_the_link_lost_while_armed_shows_maybe_armed(rig: UiRig) -> None:
+    """Review ui-main F1 (inverted): after the end of a session with the link lost, the
+    controller stays armed until the end of the arm time. The window said "NOT ARMED"."""
+    from flopshot.ui.status import clock_text
+
+    wall = [1_800_000_000.0]
+    rig.proxy._wall_clock = lambda: wall[0]
+    rig.window.status_row.wall_clock = lambda: wall[0]
+    rig.start()
+    now = rig.clock.value
+    rig.emit(out.ArmState(now, True, "armed", "armed", now + 300 * S, now + 3600 * S, True, ""))
+    rig.emit(out.LinkStatus(now, False, False, "The controller is disconnected."))
+    assert rig.window.status_row.arm_label.text() == "ARMED 300 s (link lost)"
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    rig.window.tick()
+    label = rig.window.status_row.arm_label
+    assert label.text() == f"MAYBE ARMED until {clock_text(wall[0] + 300)} (stop not confirmed)"
+    assert style.ARMED in label.styleSheet()
+    wall[0] += 301.0
+    rig.window.tick()
+    assert label.text().startswith("MAYBE ARMED")  # 2 s after the end of the arm time
+    wall[0] += 1.5
+    rig.window.tick()
+    assert label.text() == "Arm state not known (no session)"
+
+
+def test_session_end_after_a_confirmed_stop_shows_not_known(rig: UiRig) -> None:
+    rig.start()
+    now = rig.clock.value
+    rig.emit(out.ArmState(now, True, "armed", "armed", now + 300 * S, None, True, ""))
+    rig.emit(out.ArmState(now, False, "Not armed.", "idle", None, None, True, ""))
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    assert rig.window.status_row.arm_label.text() == "Arm state not known (no session)"
+    assert rig.window.session_row.auto_label.text() == "auto -"
 
 
 # ---------------------------------------------------------------- last-shot view (#33)
@@ -370,6 +472,41 @@ def test_fault_window_power_off_first_and_acknowledge(rig: UiRig) -> None:
     assert app.command_names() == ["Stop", "AcknowledgeFault"]
 
 
+def test_fault_window_titles_and_the_text_after_the_close(rig: UiRig) -> None:
+    """Review F4: the power-off fault said "THE STROBE IS DISARMED"; after the close the app
+    said "Push R to arm again" (the firmware says: restart the controller)."""
+    from flopshot.ui import fault_window
+
+    rig.start()
+    rig.emit(out.FaultRaised(1, "FAULT: the flash current is too low.", False))
+    window = rig.window.fault_window
+    assert window is not None
+    assert window.title_label.text() == fault_window.TITLE_TEXT
+    assert "DISARMED" not in fault_window.TITLE_TEXT
+    rig.emit(out.FaultRaised(2, "FAULT: a failure possibly keeps the emitters on.", True))
+    assert window.title_label.text() == "STROBE FAULT. THE EMITTERS CAN STILL BE ON."
+    window.close_button.click()
+    process_events()
+    line = rig.window.messages.line.text()
+    assert "Disconnect the power supply" in line and "Restart the controller" in line
+    assert "Push R" not in line
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Space, Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_a_habit_key_does_not_close_the_fault_window(rig: UiRig, key: Qt.Key) -> None:
+    """Review F4 (c) (inverted): the close button had the focus, Space acknowledged."""
+    app = rig.start()
+    rig.emit(out.FaultRaised(1, "FAULT: disconnect the power supply", True))
+    window = rig.window.fault_window
+    assert window is not None
+    process_events()
+    assert window.close_button.focusPolicy() == Qt.FocusPolicy.NoFocus
+    QTest.keyClick(QApplication.focusWidget() or window, key)
+    process_events()
+    assert window.isVisible()
+    assert app.command_names() == []
+
+
 def test_fault_window_without_power_off_and_closed_by_the_core(rig: UiRig) -> None:
     app = rig.start()
     rig.emit(out.FaultRaised(1, "FAULT: the flash current is too low.", False))
@@ -462,8 +599,154 @@ def test_settings_and_preview_open_with_the_proxy(
         settings_window, "open_settings", lambda p, x: calls.append(("settings", p, x))
     )
     monkeypatch.setattr(
-        preview_window, "open_preview", lambda p, x: calls.append(("preview", p, x))
+        preview_window, "open_preview", lambda p, x: calls.append(("preview", p, x)) or p
     )
+    rig.start()
     rig.window.settings_action.trigger()
     rig.window.preview_action.trigger()
     assert calls == [("settings", rig.window, rig.proxy), ("preview", rig.window, rig.proxy)]
+
+
+def test_preview_only_while_a_session_runs(rig: UiRig) -> None:
+    """Review P-1 (inverted): the preview opened without a session and never blocked the
+    arm of the next session."""
+    from flopshot.ui import preview_window
+
+    window = rig.window
+    assert not window.preview_action.isEnabled()
+    window.open_preview()  # the menu entry is disabled; a direct call opens nothing
+    assert preview_window.find_preview(window) is None
+    assert "running session" in window.messages.line.text()
+    app = rig.start()
+    assert window.preview_action.isEnabled()
+    window.preview_action.trigger()
+    preview = preview_window.find_preview(window)
+    assert preview is not None and app.command_names() == ["SetPreview"]
+    assert window.end_session()
+    assert not window.preview_action.isEnabled()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    assert preview.finished_preview  # closed at the end of the app (app_ended)
+    assert preview_window.find_preview(window) is None
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+def test_second_session_starts_with_an_empty_window(rig: UiRig) -> None:
+    """Review F2 (inverted): the second session showed the records of the first."""
+    rig.start("first")
+    rig.emit(fake.completed(fake.make_shot_record(1)))
+    rig.emit(fake.completed(fake.make_shot_record(2, verdict="fail")))
+    rig.emit(fake.SessionCountsEvent(0, 1, 1, 2, 0, 2, 0))
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    rig.start("second")
+    w = rig.window
+    assert w.history.button_texts() == [] and w.records == {} and w.shown_number is None
+    assert w.verdict_bar.verdict_text == "-"
+    assert not w.image_pair.views["a"].has_image
+    assert w.radar_plot.series is None
+    assert w.session_row.row_label.text() == "ball images in a row -"
+    rig.emit(fake.completed(fake.make_shot_record(1)))  # the numbers start again at 1
+    assert w.history.button_texts() == ["#0001 PASS 7i"]
+
+
+def test_note_key_takes_the_note_of_the_last_record(rig: UiRig) -> None:
+    """Review F5 (inverted): N showed the note of the shown old record; SetNote goes to the
+    last record."""
+    from flopshot.core import commands as cmd
+
+    app = rig.start()
+    rig.emit(fake.completed(fake.make_shot_record(1)))
+    rig.emit(out.LabelsChanged(0, 1, Labels(club="7i", ball="normal", note="thin"), False, ""))
+    rig.emit(fake.completed(fake.make_shot_record(2)))
+    rig.emit(out.LabelsChanged(0, 2, Labels(club="7i", ball="normal", note="fat"), False, ""))
+    rig.window.history.click(1)  # show record 1
+    process_events()
+    assert "#0002" in rig.window.verdict_bar.info_label.text()  # the keys change record 2
+    app.commands.clear()
+    QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_N)
+    note = rig.window.labels_bar.note_edit
+    assert note.text() == "fat"
+    QTest.keyClick(note, Qt.Key.Key_Return)
+    assert cmd.SetNote("fat") in app.commands and cmd.SetNote("thin") not in app.commands
+    rig.window.history.click(0)
+    process_events()
+    assert "last record" not in rig.window.verdict_bar.info_label.text()
+
+
+def test_the_window_fits_a_1366_x_768_screen(rig: UiRig) -> None:
+    """Review F3: the minimum size was 1084 x 814: the Stop button was off a 768 px screen."""
+    hint = rig.window.minimumSizeHint()
+    # 768 px less the task bar (40 px) and the title bar (30 px).
+    assert hint.height() <= 698 and hint.width() <= 1366
+    screen = rig.window.screen().availableGeometry()
+    assert rig.window.width() <= max(screen.width(), hint.width())
+    assert rig.window.height() <= max(screen.height(), hint.height())
+
+
+def test_keys_while_the_session_ends(rig: UiRig) -> None:
+    app = rig.start()
+    rig.proxy._state = "ending"  # as end_session() sets it, without the end thread
+    QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_R)
+    assert app.command_names() == []
+    assert "only Esc" in rig.window.messages.line.text()
+    QTest.keyClick(rig.window.centralWidget(), Qt.Key.Key_Escape)
+    assert app.command_names() == ["Stop"]
+    rig.proxy._state = "running"
+
+
+def test_end_and_close_from_the_console(rig: UiRig) -> None:
+    """Ctrl+C in the console (ui/app.py): stop, end the session, close; no question."""
+    app = rig.start()
+    rig.window.confirm = lambda text: pytest.fail("no question")  # type: ignore[method-assign]
+    rig.window.end_and_close("Ctrl+C in the console")
+    assert app.command_names() == ["Stop"] and rig.proxy.state == "ending"
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    process_events()
+    assert app.ended.is_set() and not rig.window.isVisible()
+
+
+def test_end_and_close_while_the_session_starts(tmp_path: Path) -> None:
+    from flopshot.core.app import SessionParams
+    from flopshot.ui.preferences import Preferences
+
+    with UiRig(tmp_path) as rig:
+        rig.factory.start_delay_s = 0.3
+        assert rig.window.start_with(SessionParams("s", None), Preferences())
+        assert rig.proxy.state == "starting"
+        rig.window.end_and_close("Ctrl+C in the console")
+        rig.proxy.wait_worker(5)
+        rig.drain()  # started: the window ends the session at once
+        assert rig.fake_app.command_names() == ["Stop"]
+        rig.proxy.wait_worker(5)
+        rig.drain()
+        process_events()
+        assert not rig.window.isVisible()
+
+
+def test_end_and_close_without_a_session(rig: UiRig) -> None:
+    rig.window.end_and_close("Ctrl+C in the console")
+    process_events()
+    assert not rig.window.isVisible()
+
+
+def test_bgr_payload_is_shown_in_grey() -> None:
+    """Review ui-runtime 5: numpy mean() took ~120 ms for a 1920 x 1200 BGR frame."""
+    import cv2
+    import numpy as np
+
+    from flopshot.ui.images import to_qimage
+
+    rng = np.random.default_rng(2)
+    bgr = rng.integers(0, 255, (120, 160, 3), dtype=np.uint8)
+    image = to_qimage(bgr)
+    assert image is not None and (image.width(), image.height()) == (160, 120)
+    grey = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    assert image.pixelColor(10, 20).red() == int(grey[20, 10])
+    bgra = np.dstack([bgr, np.full((120, 160), 255, np.uint8)])
+    image4 = to_qimage(bgra)
+    assert image4 is not None and image4.pixelColor(10, 20).red() == int(grey[20, 10])

@@ -25,7 +25,7 @@ class MessagePanel(QWidget):
         style.set_font(self.line, 13, bold=True)
         self.log = QListWidget()
         self.log.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.log.setMinimumHeight(60)
+        self.log.setMinimumHeight(36)
         layout.addWidget(self.line)
         layout.addWidget(self.log, 1)
 

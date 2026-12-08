@@ -8,6 +8,7 @@ design 11 (key, UserActivity, command, arm manager) is the path under test.
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -128,8 +129,18 @@ class EndToEnd:
     def start_from_the_dialog(self, name: str = "e2e") -> None:
         """Session, Start a session...: the dialog is filled by code and accepted."""
 
+        deadline = time.monotonic() + 10.0
+
         def fill() -> None:
-            (dialog,) = [d for d in self.window.findChildren(SessionDialog) if d.isVisible()]
+            dialogs = [d for d in self.window.findChildren(SessionDialog) if d.isVisible()]
+            if len(dialogs) != 1:
+                if time.monotonic() < deadline:
+                    QTimer.singleShot(50, fill)  # not open yet: try again
+                else:
+                    for d in dialogs:
+                        d.reject()  # never leave the test in the dialog's event loop
+                return
+            (dialog,) = dialogs
             dialog.name_edit.setText(name)
             dialog.players_edit.setText("Justin, Pete")
             dialog.player_combo.setCurrentText("Justin")
@@ -141,6 +152,10 @@ class EndToEnd:
 
         QTimer.singleShot(50, fill)
         self.window.start_action.trigger()
+        # The keys go to the active window: wait until the main window is active again
+        # (under load the platform can keep the closed dialog active for a short time).
+        self.window.activateWindow()
+        self.wait(lambda: QApplication.activeWindow() is self.window, 10.0, "active window")
         self.wait(lambda: self.proxy.running, 30.0, "session running")
         self.folder = Path(self.proxy.session.folder)
         assert self.proxy.params.name == name and self.proxy.params.player == "Justin"
@@ -224,15 +239,17 @@ def test_arm_shots_extensions_and_esc(e2e: EndToEnd) -> None:
     assert e2e.window.image_pair.views["a"].has_image
 
     before = len(e2e.arm_lines())
-    e2e.key(K.Key_C)  # a key other than R: one user extension
-    e2e.wait(lambda: len(e2e.arm_lines()) == before + 1, what="user extension")
+    e2e.key(K.Key_C)  # a key other than R: NO extension (owner decision 1, until #50)
+    e2e.settle(0.5)
+    # NOTE: this assertion FAILS on the branch m4-fix-ui alone. The core of m4-ui-main still
+    # sends a user extension for UserActivity(); the core branch m4-fix-core makes
+    # UserActivity a no-op for the arm. The assertion passes after the merge of both.
+    assert len(e2e.arm_lines()) == before, "a key other than R extended the arm time"
+    e2e.key(K.Key_R)  # R while armed: UserActivity (no-op) + Ready: one extension
+    e2e.wait(lambda: len(e2e.arm_lines()) == before + 1, what="R extension")
     assert e2e.arm_lines()[-1] == "ready 300"
-    # An extension that is on its way absorbs the next key (core/arm.py): wait for its ack.
     e2e.settle(0.3)
-    e2e.key(K.Key_R)  # R while armed: UserActivity + Ready, one extension only
-    e2e.wait(lambda: len(e2e.arm_lines()) == before + 2, what="R extension")
-    e2e.settle(0.3)
-    assert len(e2e.arm_lines()) == before + 2
+    assert len(e2e.arm_lines()) == before + 1
 
     e2e.key(K.Key_Escape)
     e2e.wait(lambda: e2e.sent()[-1] == "stop", 1.0, "stop at once")
@@ -398,3 +415,45 @@ def test_end_the_session_from_the_menu_while_armed(e2e: EndToEnd) -> None:
     assert lines.count("stop") >= 1 and not e2e.ctl.armed
     assert e2e.window.start_action.isEnabled()
     assert "The session ended." in " ".join(e2e.window.messages.entries())
+
+
+# ---------------------------------------------------------------- the end paths (review)
+
+
+def test_end_without_the_stop_of_the_window_sends_stop_last(e2e: EndToEnd) -> None:
+    """Review ui-runtime 6: the menu test could not tell the Stop() of the window from the
+    stop of the session end. Here the window sends no Stop(): the end itself sends it."""
+    e2e.start_from_the_dialog()
+    e2e.arm_with_r()
+    stops = e2e.sent().count("stop")
+    assert e2e.proxy.end_session()  # the proxy only: no Stop() of the window
+    e2e.wait(lambda: e2e.proxy.state == "none", 60.0, "session end")
+    lines = e2e.sent()
+    assert lines[-1] == "stop" and lines.count("stop") == stops + 1
+    assert not e2e.ctl.armed
+    assert e2e.arm_text() == "Arm state not known (no session)"  # the stop was confirmed
+
+
+def test_shutdown_ends_an_open_armed_session_with_stop_last(e2e: EndToEnd) -> None:
+    """Review ui-runtime 6: ui/app.py shutdown() (the last guard after the event loop) with
+    an open session and the real core."""
+    from flopshot.ui import app as ui_app
+
+    e2e.start_from_the_dialog()
+    e2e.arm_with_r()
+    ui_app.shutdown(e2e.proxy, 60.0)
+    assert e2e.proxy.state == "none"
+    assert e2e.sent()[-1] == "stop" and not e2e.ctl.armed
+    assert e2e.folder is not None
+    session = json.loads((e2e.folder / "session.json").read_text(encoding="utf-8"))
+    assert session.get("end_utc")
+
+
+def test_close_the_window_while_armed_with_the_real_core(e2e: EndToEnd) -> None:
+    """Review ui-runtime 6: closeEvent with the real core: stop, end, then the close."""
+    e2e.start_from_the_dialog()
+    e2e.arm_with_r()
+    assert not e2e.window.close()  # the window waits for the end of the session
+    e2e.wait(lambda: e2e.proxy.state == "none", 60.0, "session end")
+    e2e.wait(lambda: not e2e.window.isVisible(), 5.0, "window closed")
+    assert e2e.sent()[-1] == "stop" and not e2e.ctl.armed

@@ -327,3 +327,68 @@ def test_the_stop_path_never_raises(rig: UiRig, monkeypatch: pytest.MonkeyPatch)
     rig.window.buttons[Action.STOP].click()
     process_events()
     assert "Stop was not sent: broken core" in rig.window.messages.line.text()
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+@pytest.mark.filterwarnings("ignore:.*setActiveWindow.*:DeprecationWarning")
+def test_r_operates_while_a_hidden_dialog_field_has_the_focus(rig: UiRig) -> None:
+    """Review ui-runtime 1 / main-verify 4 (inverted): after the start-session dialog closed,
+    the platform could report the hidden dialog as active, with the focus in its text field.
+    The main window then dropped R. Only a text field of the main window takes the keys."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from flopshot.ui.preferences import Preferences
+    from flopshot.ui.session_dialog import SessionDialog
+
+    app = rig.start()
+    dialog = SessionDialog(Preferences(), None, rig.window)
+
+    def ok() -> None:
+        dialog.name_edit.setFocus()
+        box = dialog.findChild(QDialogButtonBox)
+        assert box is not None
+        box.button(QDialogButtonBox.StandardButton.Ok).click()
+
+    QTimer.singleShot(50, ok)
+    dialog.exec()
+    if hasattr(QApplication, "setActiveWindow"):
+        QApplication.setActiveWindow(dialog)  # the late activation of the dialog
+    app.commands.clear()
+    QTest.keyClick(rig.window.centralWidget(), K.Key_R)
+    assert app.commands == [cmd.UserActivity(), cmd.Ready()]
+    app.commands.clear()
+    QTest.keyClick(rig.window.centralWidget(), K.Key_Escape)
+    assert app.commands == [cmd.Stop()]
+    dialog.deleteLater()
+
+
+def test_the_start_dialog_is_deleted_after_its_close(rig: UiRig) -> None:
+    """No hidden start-session dialog stays (with a text field that has the focus)."""
+    import shiboken6
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QDialogButtonBox
+
+    from flopshot.ui.session_dialog import SessionDialog
+
+    seen: list[SessionDialog] = []
+
+    def ok() -> None:
+        (dialog,) = [d for d in rig.window.findChildren(SessionDialog) if d.isVisible()]
+        seen.append(dialog)
+        dialog.name_edit.setText("s")
+        box = dialog.findChild(QDialogButtonBox)
+        assert box is not None
+        box.button(QDialogButtonBox.StandardButton.Ok).click()
+
+    QTimer.singleShot(50, ok)
+    rig.window.start_session_dialog()
+    rig.proxy.wait_worker(5)
+    rig.drain()
+    process_events()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert seen and not shiboken6.isValid(seen[0])
+    assert rig.window.findChildren(SessionDialog) == []
+    assert rig.proxy.running
