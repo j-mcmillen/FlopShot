@@ -1,7 +1,8 @@
 """The settings of the user interface that stay from one start of the app to the next.
 
 The club list (contract section 5: a UI setting), the players and the last session values.
-They are stored with ``QSettings`` (on Windows: the registry of the user).
+They are stored with ``QSettings`` in INI format (ui/app.py ``settings_store``; on Windows
+the file ``%APPDATA%\\FlopShot\\capture.ini``).
 """
 
 from __future__ import annotations

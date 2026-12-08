@@ -92,7 +92,11 @@ class VerdictBar(QFrame):
         self.activity_label.setText("")
         self.clear_dump()
 
-    def show_summary(self, summary: RecordSummary, in_memory: bool = True) -> None:
+    def show_summary(
+        self, summary: RecordSummary, in_memory: bool = True, last_number: int | None = None
+    ) -> None:
+        """Show a record. ``last_number``: the newest record; if the shown record is older,
+        the bar says that the keys F, B, L and N change the newest record (core rule)."""
         self.summary = summary
         self.verdict_label.setText(summary.verdict_text)
         self.verdict_label.setStyleSheet(style.badge_css(summary.colour))
@@ -103,6 +107,8 @@ class VerdictBar(QFrame):
             info.append(summary.time_text)
         if not in_memory:
             info.append("(summary only)")
+        if last_number is not None and last_number != summary.number:
+            info.append(f"(F, B, L, N change the last record #{last_number:04d})")
         self.info_label.setText("   ".join(info))
         self.show_labels(summary)
 

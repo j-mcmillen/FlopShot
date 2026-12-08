@@ -12,7 +12,9 @@ before this module is imported.
 
 from __future__ import annotations
 
+import contextlib
 import logging
+import signal
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -79,6 +81,7 @@ def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
     def factory(params: Any, listeners: Sequence[Listener]) -> Any:
         if options.tcp:
             host, _, port = options.tcp.rpartition(":")
+            # The entry point checks the port; an error here is shown as a failed start.
             transport: Any = TcpTransport(host or "127.0.0.1", int(port))
         else:
             assert options.port is not None
@@ -105,7 +108,7 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     proxy = AppProxy(factory)
     store = settings_store()
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
-    window.show()
+    window.showMaximized()  # the window fits a 1366 x 768 screen too
     if options.sim:
         window.messages.add(
             "warning",
@@ -115,14 +118,40 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
         )
     if options.start_dialog:
         QTimer.singleShot(0, window.start_session_dialog)
+    old_handler = install_console_interrupt(window)
     try:
         code = app.exec()
     finally:
-        # The window closes only without a session; this is a last guard (for example a
-        # Ctrl+C in the console): end the session (stop is its last command).
+        restore_console_interrupt(old_handler)
+        # The window closes only without a session; this is a last guard: end the session
+        # (stop is its last command).
         shutdown(proxy)
         cleanup()
     return int(code)
+
+
+def install_console_interrupt(window: MainWindow) -> Any:
+    """Ctrl+C in the console: the window stops the strobe, ends the session and closes.
+
+    Python runs a signal handler only between two Python steps. The Qt event loop runs Python
+    code each 30 ms (the drain timer of AppProxy) and each 250 ms (the countdown), thus the
+    handler runs soon. The handler only puts a call in the event loop: the window does the
+    work in a normal slot. Returns the old handler (``restore_console_interrupt``).
+    """
+
+    def handler(_signum: int, _frame: object) -> None:
+        QTimer.singleShot(0, lambda: window.end_and_close("Ctrl+C in the console"))
+
+    try:
+        return signal.signal(signal.SIGINT, handler)
+    except ValueError:  # not the main thread (tests)
+        return None
+
+
+def restore_console_interrupt(old_handler: Any) -> None:
+    if old_handler is not None:
+        with contextlib.suppress(ValueError):
+            signal.signal(signal.SIGINT, old_handler)
 
 
 def shutdown(proxy: AppProxy, wait_s: float = END_WAIT_S) -> None:

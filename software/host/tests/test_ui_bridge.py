@@ -6,13 +6,18 @@ import threading
 from dataclasses import dataclass
 from typing import Any
 
+import pytest
 from PySide6.QtCore import QThread
-from ui_rig import process_events, qapp
+from ui_rig import (
+    process_events,
+    qapp,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import SessionParams
-from flopshot.ui import fake
+from flopshot.ui import bridge, fake
 from flopshot.ui.bridge import SIGNAL_FOR_TYPE, AppEnded, AppProxy, AppStarted, UiEvents
 
 
@@ -71,7 +76,7 @@ def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
         SomethingNew(2),
         out.Message(3, "info", "core", "hello"),
         out.FaultRaised(4, "FAULT", False),
-        out.SessionCountsEvent(5, 1, 100.0, 0, 1, 0),
+        fake.SessionCountsEvent(5, 1, 1, 1, 0, 1, 0),
         out.ArmState(6, False, "idle"),
     ]
     for event in events:
@@ -161,7 +166,7 @@ def test_start_and_end_run_off_the_ui_thread() -> None:
     assert proxy.wait_worker(5.0)
     proxy.drain()
     assert ended[0].ok and ended[0].counts == {"records": 1}
-    assert proxy.state == "none" and proxy.app is None
+    assert proxy.state == "none" and proxy._app is None
     assert not proxy.command(cmd.UndoLabel())
 
 
@@ -174,7 +179,7 @@ def test_a_failed_start_gives_the_reason() -> None:
     proxy.drain()
     assert not started[0].ok
     assert "the port is in use" in started[0].text
-    assert proxy.state == "none" and proxy.app is None
+    assert proxy.state == "none" and proxy._app is None
 
 
 def test_accessors_only_while_running() -> None:
@@ -205,3 +210,135 @@ def test_proxy_keeps_params_session_and_the_last_arm_state() -> None:
     proxy.wait_worker(5.0)
     proxy.drain()
     assert proxy.arm_state is None and proxy.params is None
+
+
+def test_the_proxy_gives_no_access_to_the_app_object() -> None:
+    """Review ui-runtime 2: AppProxy.app gave the raw CaptureApp (and its link) to the UI."""
+    proxy, _ = started_proxy()
+    assert not hasattr(proxy, "app")
+    assert not hasattr(AppProxy, "app")
+
+
+def test_a_factory_error_is_a_failed_start_with_the_reason() -> None:
+    """Review ui-runtime 3 (inverted): a factory error (for example a bad port) raised in the
+    UI thread; nothing was shown and the state stayed "none" without a message."""
+    qapp()
+
+    def factory(params: Any, listeners: Any) -> Any:
+        raise ValueError("invalid literal for int() with base 10: 'abc'")
+
+    proxy = AppProxy(factory, autostart_timer=False)
+    started: list[AppStarted] = []
+    proxy.events.app_started.connect(started.append)
+    assert proxy.start_session(SessionParams("t"))
+    assert proxy.state == "starting"
+    proxy.drain()
+    assert len(started) == 1 and not started[0].ok
+    assert "ValueError" in started[0].text and "'abc'" in started[0].text
+    assert proxy.state == "none" and proxy._app is None
+    assert proxy.start_session(SessionParams("t"))  # a new start is possible
+
+
+def test_only_stop_acknowledge_and_preview_close_while_ending() -> None:
+    """Review ui-main F8: in "ending" a Ready could reach the core before the end command."""
+    proxy, factory = make_proxy()
+    factory.start_delay_s = 0.0
+    proxy.start_session(SessionParams("t"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    app = factory.app
+    proxy._state = "ending"  # as end_session() sets it, without the end thread
+    assert not proxy.command(cmd.UserActivity())
+    assert not proxy.command(cmd.Ready())
+    assert not proxy.command(cmd.SetPreview(open=True))
+    assert proxy.command(cmd.Stop())
+    assert proxy.command(cmd.AcknowledgeFault())
+    assert proxy.command(cmd.SetPreview(open=False))
+    assert app.command_names() == ["Stop", "AcknowledgeFault", "SetPreview"]
+    proxy._state = "running"
+
+
+def test_the_proxy_keeps_the_last_camera_status_of_each_camera() -> None:
+    """Review P-3: a window that opens later starts from the last CameraStatus."""
+    proxy, factory = started_proxy()
+    assert proxy.camera_status("a") is None
+    first = out.CameraStatus(1, "a", True, "trigger", "Camera A connected.")
+    second = out.CameraStatus(2, "a", False, None, "Camera A disconnected.")
+    other = out.CameraStatus(3, "b", True, "trigger", "Camera B connected.")
+    for event in (first, second, other):
+        factory.app.emit(event)
+    proxy.drain()
+    assert proxy.camera_status("a") is second and proxy.camera_status("b") is other
+    proxy.end_session()
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    assert proxy.camera_status("a") is None and proxy.camera_status("b") is None
+
+
+def end_with(proxy: AppProxy, factory: fake.FakeFactory, *arm_states: Any) -> None:
+    for state in arm_states:
+        factory.app.emit(state)
+    proxy.drain()
+    proxy.end_session()
+    proxy.wait_worker(5.0)
+    proxy.drain()
+
+
+def test_an_arm_that_can_still_be_on_after_the_session_end_is_kept() -> None:
+    """Review ui-main F1: after the end of a session with the link lost, the strobe stays armed
+    until the end of its arm time. The proxy keeps this time (wall clock)."""
+    wall = [5000.0]
+    qapp()
+    factory = fake.FakeFactory()
+    proxy = AppProxy(factory, autostart_timer=False, wall_clock=lambda: wall[0])
+    proxy.start_session(SessionParams("t"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    now = factory.clock.value
+    armed = out.ArmState(now, True, "armed", "armed", now + 120 * 10**9, None, True, "")
+    end_with(proxy, factory, armed)
+    assert proxy.arm_state is None
+    assert proxy.maybe_armed_until_s == 5120.0
+    # The first ArmState of the next session replaces it.
+    proxy.start_session(SessionParams("t2"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    assert proxy.maybe_armed_until_s == 5120.0
+    factory.app.emit(out.ArmState(now, False, "idle"))
+    proxy.drain()
+    assert proxy.maybe_armed_until_s is None
+
+
+@pytest.mark.parametrize(
+    ("armed", "state", "end_s", "until"),
+    [
+        (False, "idle", None, None),
+        (True, "stopped", 30, 1030.0),
+        (False, "bench", 10, 1010.0),
+        (True, "fault", None, 1000.0 + bridge.FIRMWARE_MAX_ARM_S),
+    ],
+)
+def test_which_last_arm_states_are_kept(
+    armed: bool, state: str, end_s: int | None, until: float | None
+) -> None:
+    qapp()
+    factory = fake.FakeFactory()
+    proxy = AppProxy(factory, autostart_timer=False, wall_clock=lambda: 1000.0)
+    proxy.start_session(SessionParams("t"))
+    proxy.wait_worker(5.0)
+    proxy.drain()
+    now = factory.clock.value
+    end_ns = None if end_s is None else now + end_s * 10**9
+    end_with(proxy, factory, out.ArmState(now, armed, "", state, end_ns))
+    assert proxy.maybe_armed_until_s == until
+
+
+def test_drain_limit_per_tick() -> None:
+    """Review ui-runtime 7: 2000 items in one tick took ~260 ms; the limit is 300."""
+    assert bridge.DRAIN_MAX_ITEMS == 300
+    proxy, factory = started_proxy()
+    for i in range(700):
+        factory.app.emit(out.Message(i, "info", "t", "x"))
+    assert proxy.drain() == 300
+    assert proxy.drain() == 300
+    assert proxy.drain() == 100

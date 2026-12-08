@@ -6,13 +6,17 @@ of the core.
 
 from __future__ import annotations
 
+import gc
 import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QSettings  # noqa: E402
+from PySide6.QtCore import QEvent, QSettings  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from flopshot.core.app import SessionParams  # noqa: E402
@@ -28,6 +32,20 @@ def qapp() -> QApplication:
         app = QApplication(["flopshot-tests"])
     assert isinstance(app, QApplication)
     return app
+
+
+@pytest.fixture(autouse=True)
+def qt_objects_end_in_the_ui_thread() -> Iterator[None]:
+    """Delete the Qt objects of a test in the UI thread, after the test.
+
+    ``processEvents`` does not run ``deleteLater``, and Python can collect garbage in any
+    thread: a widget, a QTimer or an AppProxy that only Python owns could then be deleted in a
+    core or camera thread, which can block the UI thread (a hang of the end-to-end tests).
+    Each test module imports this fixture (autouse)."""
+    yield
+    gc.collect()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
 
 
 def process_events(rounds: int = 3) -> None:

@@ -326,15 +326,46 @@ The guard of the link client. The link client of the app refuses the arm words (
 
 ## 10. Screens
 
+The app has a main window and these other windows: the start-session window, the settings window, the setup preview and the fault window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
+
 ### 10.1 Main window
 
 The main window must be easy to read from the mat. The verdict is large and has a colour: green for pass, red for fail, orange for a missed-shot record.
 
-The session row gives the counts for critical path stage 3: the passes in a row, the part of the shots that the radar started, and the triggers with a false-trigger report. It also gives the time that remains for automatic extensions.
+The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
+
+The status row gives the connections, the arm state, the time that remains for automatic extensions and the free disk space. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+
+| Text | When |
+| --- | --- |
+| `ARMED 287 s` | Normal arm. The time that remains. |
+| `ARMED (bench test) 25 s` | Bench arm. |
+| `STOP SENT - STILL ARMED 12 s` | The app sent `stop`. The controller did not confirm it yet. |
+| `FAULT - STOP NOT CONFIRMED` | A fault. The controller did not confirm the disarm yet. |
+| `MAYBE ARMED until 14:36:05 (not confirmed)` | The controller did not confirm the arm state (for example no `ack` of an arm command). The time is the end of the arm time. |
+| `FAULT - NOT ARMED` | A fault. The strobe is not armed. The fault window is open. |
+| `NOT ARMED` | The strobe is not armed. |
+| `MAYBE ARMED until 14:36:05 (stop not confirmed)` | No session. The last session ended while the strobe was armed, and the controller did not confirm a stop. The text stays until 2 s after the end of the arm time. |
+| `Arm state not known (no session)` | No session. |
+
+If the link is lost while the strobe is armed, the text ends with "(link lost)".
+
+The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
+
+| Count | Meaning |
+| --- | --- |
+| Ball images in a row (target 100) | The attempts back from the newest attempt with a ball in the images of both cameras. A missed-shot record, a shot without the ball and a bad-capture report stop the row. |
+| First-trigger complete sets (target 95 of 100) | Of the last 100 attempts (or fewer), the attempts with the trigger "radar" and the verdict "pass". |
+| False triggers | The records with a false-trigger report. |
+| Attempts, missed | All the attempts of the session, and the missed-shot records. |
+
+The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK  fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB  |
-    | Session: driver-tests   passes in a row 37   radar start 94 %   auto 41 min |
+    | Controller OK fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB   |
+    | Session: driver-tests  ball images in a row 37 / 100                        |
+    |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
+    |   false triggers 2   attempts 41  missed 1   auto 41 min                    |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -351,7 +382,11 @@ The session row gives the counts for critical path stage 3: the passes in a row,
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page.
+
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
+
+A click on a record of the history shows that record. The keys F, B, L and N always change the last record. When the window shows an older record, the verdict bar tells this and gives the number of the last record. The note field (key N) starts with the note of the last record.
 
 ### 10.2 Other windows
 
@@ -359,23 +394,37 @@ The label of each button shows the key first, then the function. Example: "R  Re
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
 | Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
-| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. It sets the cameras back to the camera mode of the session when it closes. The strobe is not armed while this window is open. |
-| Fault | Section 9 |
+| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. Refer to the list below. |
+| Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 
 The tabs of the settings window:
 
-- Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller.
-- Cameras: the exposure, the gain and the other controls of camera A and camera B. The image format is for information only.
+- Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
+- Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". The device controls (DirectShow) are whole numbers. The image format is for information only.
 - Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window.
-- Strobe: the bench arm for the first-power procedure, with the warning in red. The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. The default answer of the confirmation window is "No". Only the answer "Yes" sends the bench arm. The tab also has a Stop button.
+- Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
+
+The settings window can open without a session. A command that the app cannot send (no session) gives the text "No session: not sent." The window reads the controller settings again when the next session starts.
 
 Esc in the settings window sends `stop`. The window does not close. Use the Close button to close it.
+
+The setup preview:
+
+- It opens only while a session runs. The menu item does not operate without a session. If the core does not get the open command, the window closes at once.
+- While the window is open, the core keeps the cameras in stream mode and does not arm the strobe. When it closes, the cameras go back to the camera mode of the session.
+- It closes at the end of the session, also when the end has an error.
+- It starts with the last status of each camera.
+- The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
+- When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
+- The app does not decode a JPEG frame when the size in its header is not the size of the frame.
 
 Esc in the setup preview sends `stop` and closes the preview.
 
 ## 11. Keyboard
 
-The keys operate when the main window has the focus and no text field is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
+The keys operate when the main window has the focus and no text field of the main window is active. Each key sends "user activity" to the core before its command (section 9.1). The Stop key is different: it sends only `stop`.
+
+Until firmware issue #50 (a command that only extends the arm time) is done, only R and the Ready button extend a normal arm. The core ignores the user activity for the arm. The automatic extension after a real shot stays (section 9).
 
 Rules for Esc (safety):
 
@@ -384,6 +433,8 @@ Rules for Esc (safety):
 - The fault window does not close with Esc. Only its button and the close button of its title bar close it, because the close tells the core that the user read the fault.
 - The Stop button always operates.
 - Stop sends no user extension.
+- Without a session, Esc and the Stop button show "No session: the app cannot send stop."
+- While the session ends, only Esc and the Stop button operate. The other keys send nothing.
 
 | Key | Function |
 | --- | --- |
@@ -400,6 +451,8 @@ Rules for Esc (safety):
 | L | Apply the current club, ball type and player to the last record |
 | N | Type a note for the last record |
 | Ctrl+T | Manual trigger (`trig`) |
+
+Ctrl+C in the console window of the app has the same effect as the end of the app from the window, without the question: the app sends `stop`, ends the session and closes.
 
 ## 12. Errors
 

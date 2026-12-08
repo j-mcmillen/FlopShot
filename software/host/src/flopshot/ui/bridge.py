@@ -9,8 +9,11 @@
   ``AppEnded``).
 
 The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
-``command``, ``latest_frame``, ``camera_settings``, ``now_ns``, the read-only ``params``,
-``session`` and ``arm_state``, and the signals of ``events``. Keep these names stable.
+``command``, ``latest_frame``, ``camera_settings``, ``camera_status``, ``now_ns``, the
+read-only ``params``, ``session`` and ``arm_state``, and the signals of ``events``. Keep these
+names stable. The proxy gives no access to the ``CaptureApp`` object itself: the UI reaches
+the core only through ``command`` and the read-only accessors (safety scan in
+test_core_safety.py).
 """
 
 from __future__ import annotations
@@ -31,8 +34,19 @@ Listener = Callable[[object], None]
 
 #: Time between two drains of the queue (contract: 20 ms to 50 ms).
 DRAIN_INTERVAL_MS = 30
-#: Maximum items for one drain, so that a burst of events cannot freeze the window.
-DRAIN_MAX_ITEMS = 2000
+#: Maximum items for one drain, so that a burst of events cannot freeze the window (a burst
+#: of 2000 messages took approximately 260 ms in one tick).
+DRAIN_MAX_ITEMS = 300
+#: After the end of a session with an arm that the controller did not confirm as stopped,
+#: the UI shows "MAYBE ARMED" until the end of the arm time plus this time (design 9.1: the
+#: app shows "idle" 2 s after the end of the arm time).
+ARM_END_GRACE_S = 2.0
+#: The longest arm time of the firmware (rule R5). Used when the arm end is not known.
+FIRMWARE_MAX_ARM_S = 600
+#: Commands that the proxy still gives to the core while the session ends: the Stop key,
+#: the close of the fault window and the close of the setup preview. The other commands
+#: (for example Ready) could reach the core before the end command.
+COMMANDS_WHILE_ENDING = frozenset({"Stop", "StopController", "AcknowledgeFault"})
 
 
 class CaptureAppLike(Protocol):
@@ -144,6 +158,7 @@ class AppProxy(QObject):
         *,
         drain_interval_ms: int = DRAIN_INTERVAL_MS,
         autostart_timer: bool = True,
+        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__(parent)
         self.events = UiEvents(self)
@@ -152,6 +167,9 @@ class AppProxy(QObject):
         self._app: CaptureAppLike | None = None
         self._state = "none"
         self._arm_state: Any = None
+        self._camera_status: dict[str, Any] = {}
+        self._wall_clock = wall_clock
+        self._maybe_armed_until_s: float | None = None
         self._worker: threading.Thread | None = None
         self._timer = QTimer(self)
         self._timer.setInterval(drain_interval_ms)
@@ -170,10 +188,6 @@ class AppProxy(QObject):
         return self._state == "running"
 
     @property
-    def app(self) -> CaptureAppLike | None:
-        return self._app
-
-    @property
     def params(self) -> Any:
         """``CaptureApp.params`` (read only), or None without a session."""
         return None if self._app is None else self._app.params
@@ -189,6 +203,21 @@ class AppProxy(QObject):
         settings window) starts from it: the core sends an ``ArmState`` only on a change."""
         return self._arm_state
 
+    def camera_status(self, camera: str) -> Any:
+        """The last ``CameraStatus`` of the camera in this session, or None. The setup
+        preview starts from it: the core sends a ``CameraStatus`` only on a change."""
+        return self._camera_status.get(camera)
+
+    @property
+    def maybe_armed_until_s(self) -> float | None:
+        """Wall clock time (``time.time()``) until which the strobe can still be armed after
+        the end of the last session: the last ``ArmState`` of that session said armed and no
+        confirmation of the stop came. None when there is no such arm."""
+        return self._maybe_armed_until_s
+
+    def wall_clock(self) -> float:
+        return self._wall_clock()
+
     def now_ns(self) -> int:
         """The app clock (design 5.1): the clock of the times in ArmState."""
         app = self._app
@@ -203,9 +232,15 @@ class AppProxy(QObject):
         """Make the app and start it in a worker thread. False if a session exists."""
         if self._state != "none":
             return False
-        app = self._factory(params, [self.queue.put])
-        self._app = app
+        self._camera_status = {}
         self._state = "starting"
+        try:
+            app = self._factory(params, [self.queue.put])
+        except Exception as exc:  # for example a bad port: show it as a failed start
+            log.exception("session factory")
+            self.queue.put(AppStarted(False, f"The session did not start: {_error_text(exc)}"))
+            return True
+        self._app = app
         self._worker = threading.Thread(
             target=self._start_worker, args=(app,), name="ui-app-start", daemon=True
         )
@@ -262,10 +297,17 @@ class AppProxy(QObject):
     # ------------------------------------------------------------------ use
 
     def command(self, command: Any) -> bool:
-        """Give a user command to the core. False (and nothing sent) without a session."""
+        """Give a user command to the core. False (and nothing sent) without a session.
+
+        While the session ends, only Stop, AcknowledgeFault and SetPreview(open=False) go
+        to the core."""
         app = self._app
+        name = type(command).__name__
         if app is None or self._state not in ("running", "ending"):
-            log.info("no session: %s not sent", type(command).__name__)
+            log.info("no session: %s not sent", name)
+            return False
+        if self._state == "ending" and not _allowed_while_ending(command):
+            log.info("the session ends: %s not sent", name)
             return False
         try:
             app.command(command)
@@ -307,15 +349,31 @@ class AppProxy(QObject):
             if item.ok:
                 self._state = "running"
             else:
-                self._state = "none"
-                self._app = None
-                self._arm_state = None
+                self._forget_session()
         elif isinstance(item, AppEnded):
-            self._state = "none"
-            self._app = None
-            self._arm_state = None
+            self._forget_session()
         elif type(item).__name__ == "ArmState":
             self._arm_state = item
+            self._maybe_armed_until_s = None  # the new session knows the arm state
+        elif type(item).__name__ == "CameraStatus":
+            camera = getattr(item, "camera", None)
+            if isinstance(camera, str):
+                self._camera_status[camera] = item
+
+    def _forget_session(self) -> None:
+        """The session is gone. If its last ``ArmState`` said armed, keep the time until
+        which the strobe can still be armed (no stop was confirmed)."""
+        arm = self._arm_state
+        if arm is not None and _maybe_armed(arm):
+            end_ns = getattr(arm, "arm_end_ns", None)
+            left_s = float(FIRMWARE_MAX_ARM_S)
+            if end_ns is not None:
+                left_s = max(0.0, (end_ns - self.now_ns()) / 1e9)
+            self._maybe_armed_until_s = self._wall_clock() + left_s
+        self._state = "none"
+        self._app = None
+        self._arm_state = None
+        self._camera_status = {}
 
     def dispatch(self, item: object) -> None:
         name = SIGNAL_FOR_TYPE.get(type(item).__name__)
@@ -326,6 +384,18 @@ class AppProxy(QObject):
             getattr(self.events, name).emit(item)
         except Exception:  # a slot error must not stop the drain
             log.exception("UI slot error for %s", type(item).__name__)
+
+
+def _maybe_armed(arm: Any) -> bool:
+    """True for an ``ArmState`` that says (or cannot exclude) that the strobe is armed."""
+    return bool(getattr(arm, "armed", False)) or getattr(arm, "state", "") in ("armed", "bench")
+
+
+def _allowed_while_ending(command: object) -> bool:
+    name = type(command).__name__
+    if name in COMMANDS_WHILE_ENDING:
+        return True
+    return name == "SetPreview" and getattr(command, "open", True) is False
 
 
 def _error_text(exc: BaseException) -> str:

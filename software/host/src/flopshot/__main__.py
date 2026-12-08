@@ -10,6 +10,8 @@ from pathlib import Path
 
 from flopshot import __version__
 
+DEFAULT_EVERY_S = 15.0
+
 
 def environment_report() -> str:
     """Text with the versions and the clock resolution. Use it in bug reports."""
@@ -36,7 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--every",
         type=float,
-        default=15.0,
+        default=DEFAULT_EVERY_S,
         help="--sim: a shot each S seconds while the simulated controller is armed (default 15)",
     )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
@@ -47,6 +49,44 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--camera-b", help="camera B: USB serial number or device path")
     p.add_argument("--no-cameras", action="store_true", help="do not open the cameras")
     return p
+
+
+def tcp_port(text: str) -> int | None:
+    """The port of HOST:PORT (1 to 65535), or None if the text is not valid."""
+    _host, sep, port = text.rpartition(":")
+    if not sep or not port.isdigit():
+        return None
+    number = int(port)
+    return number if 1 <= number <= 65535 else None
+
+
+def ignored_options(args: argparse.Namespace) -> list[str]:
+    """Warnings for the options that the selected mode does not use."""
+    out: list[str] = []
+    if args.sim:
+        unused = [
+            name
+            for name, given in (
+                ("--no-cameras", args.no_cameras),
+                ("--camera-a", args.camera_a is not None),
+                ("--camera-b", args.camera_b is not None),
+            )
+            if given
+        ]
+        if unused:
+            out.append(f"--sim uses the test cameras: {', '.join(unused)} is ignored.")
+    else:
+        unused = [
+            name
+            for name, given in (
+                ("--every", args.every != DEFAULT_EVERY_S),
+                ("--seed", args.seed is not None),
+            )
+            if given
+        ]
+        if unused:
+            out.append(f"{', '.join(unused)} is ignored without --sim.")
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,8 +101,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (args.sim or args.port or args.tcp):
         parser.error("give --sim, --port PORT or --tcp HOST:PORT")
-    if args.tcp and ":" not in args.tcp:
-        parser.error("--tcp needs HOST:PORT, for example 127.0.0.1:7878")
+    if args.tcp and tcp_port(args.tcp) is None:
+        parser.error(
+            "--tcp needs HOST:PORT with a port from 1 to 65535, for example 127.0.0.1:7878"
+        )
+    for text in ignored_options(args):
+        print(f"WARNING {text}", flush=True)
     if not environment_ok:
         print("WARNING OpenCV was loaded before the app set its environment.", flush=True)
 

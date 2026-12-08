@@ -11,13 +11,18 @@ A non-modal dialog with four tabs:
   and the data root (read-only).
 - Strobe: the bench arm for the first-power procedure (design 9), with the warning. Only the
   "Yes" answer of the confirmation dialog sends ``BenchArm(seconds, confirmed=True)``. No key
-  starts the bench arm.
+  starts the bench arm: the answers have no mnemonic ("Yes", not "&Yes"), the default answer
+  is "No", and the window checks the state again after the answer.
 
 The window only sends commands to the core through the app proxy. It never sends link
 commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window) and does not
 close it; the Close button closes the window. The window starts from the last ``ArmState`` of
 the proxy (``arm_state``): the bench arm button stays disabled until an ``ArmState`` says
 that the core can arm and the strobe is in IDLE.
+
+A command that the proxy does not send (no session) gives "No session: not sent." The
+window reads the controller settings again at the first ``ArmState`` after such a refusal
+(the start of a session).
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
+import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
@@ -67,14 +73,21 @@ ARM_TIME_DEFAULT_S = 300
 BENCH_MIN_S = 1
 BENCH_MAX_S = 600
 BENCH_DEFAULT_S = 30
-# Names in ControllerSettings.ranges that can give the bench arm limits (if the core sends
-# one). The firmware limit above is never exceeded.
-BENCH_RANGE_NAMES: tuple[str, ...] = ("bench_s", "arm_s")
+# After a bench arm is sent, the button stays disabled until the arm state changes, or for
+# this time (the ack time-out of the core is 0.5 s).
+BENCH_RESEND_BLOCK_MS = 3000
+
+NOT_SENT_TEXT = "No session: not sent."
 
 SAFETY_DOCUMENT = "docs/safety.md"
 WARNING_TEXT = (
     "WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ THE SAFETY "
     f"DOCUMENT ({SAFETY_DOCUMENT}) BEFORE YOU OPERATE THE STROBE FROM THE APP."
+)
+# docs/safety.md section 2.
+EYE_TEXT = (
+    "DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. Keep a distance of 100 mm or more "
+    "between the emitters and the eyes of persons and animals."
 )
 BENCH_INFO_TEXT = (
     "Use the bench arm only for the first-power procedure. The bank voltage can be 15.8 V or "
@@ -98,6 +111,7 @@ CAMERA_INFO_FIELDS: tuple[tuple[str, str], ...] = (
 FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
 # A control without a known range.
 CONTROL_LIMIT = 1_000_000.0
+RANGE_NOT_KNOWN = "range not known"
 
 INT_LIMIT = 2_147_483_647  # QSpinBox
 
@@ -192,21 +206,6 @@ def parse_range(raw: object, value: object = None) -> Range | None:
     return None
 
 
-def bench_limits(ranges: Mapping[str, object] | None) -> tuple[int, int]:
-    """The bench arm seconds: from the controller ranges if given, else firmware rule R5.
-
-    The result is never wider than 1 s to 600 s.
-    """
-    for name in BENCH_RANGE_NAMES:
-        rng = parse_range((ranges or {}).get(name))
-        if rng is not None and rng.minimum is not None and rng.maximum is not None:
-            lo = max(BENCH_MIN_S, int(rng.minimum))
-            hi = min(BENCH_MAX_S, int(rng.maximum))
-            if lo <= hi:
-                return lo, hi
-    return BENCH_MIN_S, BENCH_MAX_S
-
-
 # ----- editors --------------------------------------------------------------------------------
 
 
@@ -279,6 +278,35 @@ class SettingEditor:
         finally:
             self._setting = False
 
+    def rebase(self, value: object) -> None:
+        """A new controller value while the user has an edit that is not sent: the value
+        becomes the baseline, and the editor keeps the edit of the user."""
+        w = self.widget
+        if isinstance(w, QComboBox):
+            keep: object = w.currentIndex()
+        elif isinstance(w, QDoubleSpinBox | QSpinBox):
+            keep = w.value()
+        else:
+            assert isinstance(w, QLineEdit)
+            keep = w.text()
+        self.set_value(value)
+        self._setting = True
+        try:
+            if isinstance(w, QComboBox):
+                assert isinstance(keep, int)
+                w.setCurrentIndex(keep)
+            elif isinstance(w, QSpinBox):
+                assert isinstance(keep, int)
+                w.setValue(keep)
+            elif isinstance(w, QDoubleSpinBox):
+                assert isinstance(keep, float)
+                w.setValue(keep)
+            else:
+                assert isinstance(w, QLineEdit) and isinstance(keep, str)
+                w.setText(keep)
+        finally:
+            self._setting = False
+
     def _choice_index(self, value: object) -> int:
         for i, choice in enumerate(self._choices):
             if choice == value or str(choice) == str(value):
@@ -346,6 +374,8 @@ class ControllerTab(QWidget):
         self.labels: dict[str, QLabel] = {}
         self.range_labels: dict[str, QLabel] = {}
         self.ranges: dict[str, object] = {}
+        # The names of the last Apply: the next ControllerSettings replaces these editors.
+        self.sent_names: set[str] = set()
 
         self.status = QLabel("Waiting for the controller settings.", self)
         self.status.setWordWrap(True)
@@ -373,17 +403,26 @@ class ControllerTab(QWidget):
         layout.addWidget(self.status)
         layout.addLayout(buttons)
 
-    def read(self) -> None:
+    def read(self) -> bool:
+        """Send ReadSettings. False if the proxy did not send it (no session)."""
+        if not self.window_.send(cmd.ReadSettings()):
+            self.status.setText(f"{NOT_SENT_TEXT} The window reads the settings at the start.")
+            return False
         self.status.setText("Waiting for the controller settings.")
-        self.window_.send(cmd.ReadSettings())
+        return True
 
     def show_settings(self, values: Mapping[str, object], ranges: Mapping[str, object]) -> None:
+        """Show the controller values. An edit that the user did not send stays (the value
+        becomes its new baseline); the values of the last Apply come from the controller."""
         self.ranges = dict(ranges)
+        sent, self.sent_names = self.sent_names, set()
         for name, value in values.items():
             editor = self.editors.get(name)
             rng = parse_range(ranges.get(name), value)
             if editor is None or editor.range != rng:
                 self._add_row(name, value, rng)
+            elif editor.changed() and name not in sent:
+                editor.rebase(value)
             else:
                 editor.set_value(value)
             self._update_row(name)
@@ -443,7 +482,10 @@ class ControllerTab(QWidget):
             self.status.setText("No value is changed.")
             return
         for name, value in changes.items():
-            self.window_.send(cmd.ChangeSetting(name=name, value=value))
+            if not self.window_.send(cmd.ChangeSetting(name=name, value=value)):
+                self.status.setText(NOT_SENT_TEXT)
+                return
+            self.sent_names.add(name)
         names = ", ".join(changes)
         self.status.setText(f"Sent: {names}. Waiting for the controller.")
 
@@ -458,6 +500,7 @@ class CameraBox(QGroupBox):
         self.editors: dict[str, QDoubleSpinBox] = {}
         self.baselines: dict[str, float] = {}
         self.labels: dict[str, QLabel] = {}
+        self.range_labels: dict[str, QLabel] = {}
         self.info: dict[str, QLabel] = {}
         self.not_read: set[str] = set()
 
@@ -491,6 +534,8 @@ class CameraBox(QGroupBox):
         else:
             self.status.setText("" if settings else "The camera settings are not known.")
         ranges = settings.get("ranges") if isinstance(settings.get("ranges"), Mapping) else {}
+        # The device controls (DirectShow) are whole numbers (cameras/opencv_layer.py).
+        integers = settings.get("controls_source") == "device"
         for name in control_names(settings):
             value = control_value(settings, name)
             rng = parse_range((ranges or {}).get(name), value)
@@ -498,20 +543,32 @@ class CameraBox(QGroupBox):
             if spin is None:
                 spin = QDoubleSpinBox(self)
                 spin.setObjectName(f"camera_{self.camera}_{name}")
-                spin.setDecimals(2)
                 label = QLabel(name, self)
+                range_label = QLabel("", self)
                 self.labels[name] = label
+                self.range_labels[name] = range_label
                 self.editors[name] = spin
-                self.form.addRow(label, spin)
+                row = QHBoxLayout()
+                row.addWidget(spin)
+                row.addWidget(range_label)
+                row.addStretch(1)
+                self.form.addRow(label, row)
                 spin.valueChanged.connect(lambda _v, n=name: self._mark(n))
             lo, hi = -CONTROL_LIMIT, CONTROL_LIMIT
-            if rng is not None and rng.minimum is not None and rng.maximum is not None:
+            known = rng is not None and rng.minimum is not None and rng.maximum is not None
+            if known:
+                assert rng is not None and rng.minimum is not None and rng.maximum is not None
                 lo, hi = rng.minimum, rng.maximum
+            whole = integers or isinstance(value, int)
             spin.blockSignals(True)
+            spin.setDecimals(0 if whole else 2)
+            spin.setSingleStep(1.0 if whole else 0.1)
             spin.setRange(lo, hi)
             spin.setValue(float(value) if _is_number(value) else max(lo, min(hi, 0.0)))
             spin.blockSignals(False)
-            spin.setToolTip("" if rng is None else f"Range: {rng.text()}")
+            range_text = rng.text() if rng is not None else RANGE_NOT_KNOWN
+            self.range_labels[name].setText(range_text)
+            spin.setToolTip(f"Range: {range_text}")
             self.baselines[name] = spin.value()
             if _is_number(value):
                 self.not_read.discard(name)
@@ -552,7 +609,9 @@ class CameraBox(QGroupBox):
         if not controls:
             self.status.setText("No control is changed.")
             return
-        self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls))
+        if not self.window_.send(cmd.SetCameraControls(camera=self.camera, controls=controls)):
+            self.status.setText(NOT_SENT_TEXT)
+            return
         self.status.setText(f"Sent: {', '.join(controls)}. Waiting for the camera.")
 
 
@@ -620,7 +679,8 @@ class SessionTab(QWidget):
             "",
             QLabel(
                 f"The strobe disarms at the end of the arm time ({ARM_TIME_MIN_S} s to "
-                f"{ARM_TIME_MAX_S} s). Each key in the main window starts the arm time again.",
+                f"{ARM_TIME_MAX_S} s). Only R and the Ready button start the arm time again "
+                "(until firmware issue #50).",
                 self,
             ),
         )
@@ -644,8 +704,10 @@ class SessionTab(QWidget):
         if not ARM_TIME_MIN_S <= seconds <= ARM_TIME_MAX_S:  # the spin box prevents this
             self.status.setText(f"The arm time must be {ARM_TIME_MIN_S} s to {ARM_TIME_MAX_S} s.")
             return
+        if not self.window_.send(cmd.SetArmTime(seconds=seconds)):
+            self.status.setText(NOT_SENT_TEXT)
+            return
         _last_arm_time_s = seconds
-        self.window_.send(cmd.SetArmTime(seconds=seconds))
         self.status.setText(f"Arm time sent: {seconds} s.")
 
     def on_arm_state(self, state: ArmState) -> None:
@@ -693,6 +755,10 @@ class StrobeTab(QWidget):
         warning.setObjectName("bench_warning")
         warning.setWordWrap(True)
         warning.setStyleSheet("color: #d00000; font-weight: bold; font-size: 14pt;")
+        eyes = QLabel(EYE_TEXT, self)
+        eyes.setObjectName("bench_eye_warning")
+        eyes.setWordWrap(True)
+        eyes.setStyleSheet("color: #d00000; font-weight: bold;")
         info = QLabel(BENCH_INFO_TEXT, self)
         info.setWordWrap(True)
 
@@ -732,6 +798,7 @@ class StrobeTab(QWidget):
         buttons.addWidget(self.stop_button)
         g = QVBoxLayout(group)
         g.addWidget(warning)
+        g.addWidget(eyes)
         g.addWidget(info)
         g.addLayout(form)
         g.addWidget(self.state_label)
@@ -743,6 +810,12 @@ class StrobeTab(QWidget):
         self.countdown = QTimer(self)
         self.countdown.setInterval(500)
         self.countdown.timeout.connect(self._show_state)
+        # After a bench arm is sent: no second one until the arm state changes.
+        self._sent_state: str | None = None
+        self.resend_block = QTimer(self)
+        self.resend_block.setSingleShot(True)
+        self.resend_block.setInterval(BENCH_RESEND_BLOCK_MS)
+        self.resend_block.timeout.connect(self._end_resend_block)
 
     def set_limits(self, lo: int, hi: int) -> None:
         self.seconds.setRange(lo, hi)
@@ -750,10 +823,27 @@ class StrobeTab(QWidget):
     def _show_limits(self) -> None:
         self.limits_label.setText(f"{self.seconds.minimum()} s to {self.seconds.maximum()} s")
 
-    def update_ranges(self, ranges: Mapping[str, object]) -> None:
-        lo, hi = bench_limits(ranges)
-        self.set_limits(lo, hi)
-        self._show_limits()
+    def confirm_box(self, seconds: int) -> QMessageBox:
+        """The confirmation window: on the heap (a child of this tab), default answer "No",
+        and the answers without a mnemonic, thus no key gives "Yes"."""
+        box = QMessageBox(
+            QMessageBox.Icon.Warning,
+            "Confirm the bench arm",
+            f"{WARNING_TEXT}\n\n{EYE_TEXT}\n\nThe strobe will be armed for {seconds} s in "
+            "bench arm.\n\nAre the eyes of all persons and animals away from the emitters?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            self,
+        )
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        box.setEscapeButton(QMessageBox.StandardButton.No)
+        for button, text in (
+            (QMessageBox.StandardButton.Yes, "Yes"),
+            (QMessageBox.StandardButton.No, "No"),
+        ):
+            widget = box.button(button)
+            if widget is not None:
+                widget.setText(text)
+        return box
 
     def ask_bench_arm(self) -> None:
         if not self.bench_button.isEnabled():
@@ -762,22 +852,39 @@ class StrobeTab(QWidget):
         lo, hi = self.seconds.minimum(), self.seconds.maximum()
         if not lo <= seconds <= hi:  # the spin box prevents this
             return
-        answer = QMessageBox.warning(
-            self,
-            "Confirm the bench arm",
-            f"{WARNING_TEXT}\n\nThe strobe will be armed for {seconds} s in bench arm.\n\n"
-            "Are the eyes of all persons and animals away from the emitters?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes:
+        box = self.confirm_box(seconds)
+        yes = run_confirm_box(box)
+        # The window can be closed or deleted while the box was open (for example the end of
+        # the session): then send nothing and touch nothing.
+        if not shiboken6.isValid(self) or self.window_.closed:
+            return
+        if shiboken6.isValid(box):
+            box.deleteLater()
+        if not yes:
             self.window_.show_message("info", "The bench arm is cancelled. Nothing is sent.")
             return
-        self.window_.send(cmd.BenchArm(seconds=seconds, confirmed=True))
+        if not self.bench_button.isEnabled():  # the state changed while the box was open
+            self.window_.show_message(
+                "warning", "The arm state changed. The bench arm is cancelled. Nothing is sent."
+            )
+            return
+        if not self.window_.send(cmd.BenchArm(seconds=seconds, confirmed=True)):
+            self.window_.show_message("info", NOT_SENT_TEXT)
+            return
         self.window_.show_message("info", f"Sent: bench arm for {seconds} s.")
+        self._sent_state = self.arm_state.state if self.arm_state is not None else "idle"
+        self.bench_button.setEnabled(False)
+        self.resend_block.start()
+
+    def _end_resend_block(self) -> None:
+        self._sent_state = None
+        self._show_state()
 
     def on_arm_state(self, state: ArmState) -> None:
         self.arm_state = state
+        if self._sent_state is not None and state.state != self._sent_state:
+            self._sent_state = None  # the arm state changed: the normal rule applies again
+            self.resend_block.stop()
         self._show_state()
 
     def _show_state(self) -> None:
@@ -796,12 +903,23 @@ class StrobeTab(QWidget):
         armed = name in ("armed", "bench") or state.armed
         self.state_label.setStyleSheet("color: #d00000; font-weight: bold;" if armed else "")
         # The firmware accepts the bench arm only in IDLE; the core checks it again.
-        self.bench_button.setEnabled(bool(state.can_arm) and name == "idle")
+        enabled = bool(state.can_arm) and name == "idle" and not state.armed
+        self.bench_button.setEnabled(enabled and self._sent_state is None)
         if left is not None and left > 0:
             if not self.countdown.isActive():
                 self.countdown.start()
         else:
             self.countdown.stop()
+
+
+def run_confirm_box(box: QMessageBox) -> bool:
+    """Show the confirmation window and wait. True only for a click on "Yes" (Enter, Space
+    and Esc give "No"). The tests replace this function."""
+    box.exec()
+    if not shiboken6.isValid(box):
+        return False
+    yes = box.button(QMessageBox.StandardButton.Yes)
+    return yes is not None and box.clickedButton() is yes
 
 
 # ----- window ---------------------------------------------------------------------------------
@@ -825,6 +943,7 @@ class SettingsWindow(QDialog):
             clock = getattr(proxy, "now_ns", None) or time.perf_counter_ns
         self.proxy = proxy
         self._closed = False
+        self._read_at_next_arm_state = False
         self.setWindowTitle("FlopShot: settings")
         self.setModal(False)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -873,8 +992,13 @@ class SettingsWindow(QDialog):
 
     # ----- commands -------------------------------------------------------------------------
 
-    def send(self, command: object) -> None:
-        self.proxy.command(command)
+    def send(self, command: object) -> bool:
+        """Give a command to the proxy. False if the proxy did not send it (no session)."""
+        sent = self.proxy.command(command) is not False
+        if not sent:
+            self.show_message("info", NOT_SENT_TEXT)
+            self._read_at_next_arm_state = True
+        return sent
 
     def stop(self) -> None:
         """Esc and the Stop button: only ``Stop()``. Never raises."""
@@ -884,7 +1008,7 @@ class SettingsWindow(QDialog):
             self.show_message("error", f"Stop was not sent: {exc}")
             return
         if sent is False:  # AppProxy: no session
-            self.show_message("info", "No session: nothing to stop.")
+            self.show_message("warning", "No session: the app cannot send stop.")
             return
         self.show_message("info", "Stop sent.")
 
@@ -894,7 +1018,6 @@ class SettingsWindow(QDialog):
         values = dict(getattr(event, "values", {}) or {})
         ranges = dict(getattr(event, "ranges", {}) or {})
         self.controller_tab.show_settings(values, ranges)
-        self.strobe_tab.update_ranges(ranges)
         text = getattr(event, "text", "") or ""
         self.controller_tab.status.setText(text or "Values from the controller.")
         _no_auto_default(self)
@@ -902,6 +1025,13 @@ class SettingsWindow(QDialog):
     def on_arm_state(self, state: ArmState) -> None:
         self.strobe_tab.on_arm_state(state)
         self.session_tab.on_arm_state(state)
+        if self._read_at_next_arm_state:
+            # A session started after a command that was not sent: read the settings now.
+            self._read_at_next_arm_state = False
+            self.controller_tab.read()
+            self.session_tab.refresh()
+            for box in self.cameras_tab.boxes.values():
+                box.refresh()
 
     def on_camera_status(self, status: CameraStatus) -> None:
         box = self.cameras_tab.boxes.get(status.camera)

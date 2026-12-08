@@ -9,14 +9,14 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QWidget,
 )
+from ui_rig import qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.core import commands, outputs
 from flopshot.core.outputs import CameraStatus, Message, SessionEnded
@@ -77,9 +78,11 @@ class FakeProxy:
     cameras: dict[str, dict[str, Any]] = field(default_factory=dict)
     session: FakeSession | None = None
     arm_state: Any = None
+    result: Any = None  # False: as AppProxy without a session (nothing sent)
 
-    def command(self, command: Any) -> None:
+    def command(self, command: Any) -> Any:
         self.commands.append(command)
+        return self.result
 
     def latest_frame(self, camera: str) -> None:
         return None
@@ -228,6 +231,69 @@ def test_refusal_text_shows_and_value_returns_to_the_controller_value(
     assert not window.controller_tab.labels["flash_width_us"].font().bold()
 
 
+def test_controller_settings_keep_an_edit_that_was_not_sent(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    """Review S-F4 (inverted): a ControllerSettings (for example after the Apply of a
+    different value) deleted an edit that the user did not send yet."""
+    window = open_window(parent, proxy)
+    fill(window, proxy)
+    tab = window.controller_tab
+    tab.editors["flash_width_us"].widget.setValue(30)  # type: ignore[attr-defined]
+    tab.editors["flash_count"].widget.setValue(5)  # type: ignore[attr-defined]
+    tab.editors["camera_sync"].widget.setCurrentIndex(1)  # type: ignore[attr-defined]
+    # The controller answers (a different window or the Read button): the edits stay.
+    values = default_settings() | {"flash_count": 4}
+    proxy.events.controller_settings.emit(make_settings(values, ranges()))
+    assert tab.editors["flash_width_us"].value() == 30
+    assert tab.editors["flash_count"].value() == 5 and tab.editors["flash_count"].baseline == 4
+    assert tab.editors["camera_sync"].value() == "delay"
+    assert tab.changes() == {"flash_width_us": 30, "flash_count": 5, "camera_sync": "delay"}
+    assert tab.labels["flash_width_us"].font().bold()
+    # Apply: the next ControllerSettings gives the controller values of the sent names.
+    tab.apply()
+    proxy.events.controller_settings.emit(make_settings(values, ranges()))
+    assert (
+        tab.editors["flash_width_us"].value() == 12 and not tab.editors["flash_width_us"].changed()
+    )
+    assert tab.changes() == {}
+
+
+def test_commands_without_a_session_say_not_sent(parent: QWidget, proxy: FakeProxy) -> None:
+    """Review S-F5 (inverted): the window said "Sent" when the proxy sent nothing."""
+    proxy.result = False
+    window = open_window(parent, proxy)
+    assert sw.NOT_SENT_TEXT in window.controller_tab.status.text()
+    fill(window, proxy)
+    window.controller_tab.editors["flash_count"].widget.setValue(4)  # type: ignore[attr-defined]
+    window.controller_tab.apply()
+    assert window.controller_tab.status.text() == sw.NOT_SENT_TEXT
+    window.session_tab.arm_time.setValue(120)
+    window.session_tab.arm_apply.click()
+    assert window.session_tab.status.text() == sw.NOT_SENT_TEXT
+    assert sw._last_arm_time_s == sw.ARM_TIME_DEFAULT_S  # not sent: not kept
+    box = window.cameras_tab.boxes["a"]
+    box.editors["gain"].setValue(20.0)
+    box.apply()
+    assert box.status.text() == sw.NOT_SENT_TEXT
+    assert sw.NOT_SENT_TEXT in window.message_label.text()
+    window.strobe_tab.stop_button.click()
+    assert window.message_label.text() == "No session: the app cannot send stop."
+
+
+def test_settings_are_read_again_at_the_first_arm_state(parent: QWidget, proxy: FakeProxy) -> None:
+    """Review S-F5: the window opened before the session; its first ReadSettings was lost."""
+    proxy.result = False
+    window = open_window(parent, proxy)
+    assert sent(proxy, "ReadSettings") == [commands.ReadSettings()]
+    proxy.result = None  # the session runs now
+    proxy.events.arm_state.emit(make_arm_state())
+    assert sent(proxy, "ReadSettings") == [commands.ReadSettings(), commands.ReadSettings()]
+    assert window.controller_tab.status.text() == "Waiting for the controller settings."
+    proxy.events.arm_state.emit(make_arm_state())  # only one time
+    assert len(sent(proxy, "ReadSettings")) == 2
+
+
 def test_a_changed_range_replaces_the_editor(parent: QWidget, proxy: FakeProxy) -> None:
     window = open_window(parent, proxy)
     fill(window, proxy)
@@ -289,6 +355,22 @@ def test_camera_controls_and_image_info(parent: QWidget, proxy: FakeProxy) -> No
     assert list(box_b.editors) == ["exposure", "gain"]
     assert box_b.labels["exposure"].text() == "exposure (not read)"
     assert box_b.info["size"].text() == "not known"
+    # Review S-F6: the limits are shown; without a range: "range not known".
+    assert box.range_labels["exposure"].text() == "-13 to -1"
+    assert box.range_labels["brightness"].text() == sw.RANGE_NOT_KNOWN
+    assert box_b.range_labels["gain"].text() == sw.RANGE_NOT_KNOWN
+
+
+def test_device_controls_are_whole_numbers(parent: QWidget, proxy: FakeProxy) -> None:
+    """Review S-F6: DirectShow device controls are integers: no decimals in the editor."""
+    proxy.cameras["a"] = dict(CAMERA_A) | {"controls_source": "device", "gain": 10}
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    assert box.editors["gain"].decimals() == 0 and box.editors["exposure"].decimals() == 0
+    proxy.cameras["b"] = {"exposure": -8.5, "gain": 0.0, "controls_source": "opencv"}
+    box_b = window.cameras_tab.boxes["b"]
+    box_b.refresh()
+    assert box_b.editors["exposure"].decimals() == 2
 
 
 def test_camera_apply_sends_the_changed_controls(parent: QWidget, proxy: FakeProxy) -> None:
@@ -343,6 +425,14 @@ def test_arm_time_limits_and_apply(parent: QWidget, proxy: FakeProxy) -> None:
     assert window2.session_tab.arm_time.value() == 120
 
 
+def test_session_tab_says_that_only_ready_extends(parent: QWidget, proxy: FakeProxy) -> None:
+    """Owner decision 1: until firmware issue #50 only R and the Ready button extend."""
+    window = open_window(parent, proxy)
+    texts = [w.text() for w in window.session_tab.findChildren(type(window.message_label))]
+    assert any("Only R and the Ready button" in t and "#50" in t for t in texts)
+    assert not any("Each key" in t for t in texts)
+
+
 def test_data_root_is_read_only(parent: QWidget, proxy: FakeProxy, tmp_path: Path) -> None:
     proxy.session = FakeSession(tmp_path / "2026-12-08_101500_test")
     window = open_window(parent, proxy)
@@ -364,28 +454,179 @@ def test_data_root_without_a_session() -> None:
 # ----- bench arm ------------------------------------------------------------------------------
 
 
-def answer(monkeypatch: pytest.MonkeyPatch, button: QMessageBox.StandardButton) -> list[str]:
+def answer(monkeypatch: pytest.MonkeyPatch, yes: bool) -> list[str]:
+    """Replace the wait for the answer of the confirmation window: the answer ``yes``."""
     texts: list[str] = []
 
-    def fake_warning(*args: Any, **kwargs: Any) -> QMessageBox.StandardButton:
-        texts.append(args[2])
-        return button
+    def fake_run(box: QMessageBox) -> bool:
+        texts.append(box.text())
+        return yes
 
-    monkeypatch.setattr(QMessageBox, "warning", fake_warning)
+    monkeypatch.setattr(sw, "run_confirm_box", fake_run)
     return texts
+
+
+def in_box(qapp: QApplication, action: Callable[[QMessageBox], None], log: list[str]) -> None:
+    """Run ``action`` on the real confirmation window when it is open (its own event loop)."""
+
+    def step() -> None:
+        box = QApplication.activeModalWidget()
+        if not isinstance(box, QMessageBox):
+            QTimer.singleShot(10, step)
+            return
+        default, escape = box.defaultButton(), box.escapeButton()
+        log.append(f"default={default.text() if default else None}")
+        log.append(f"escape={escape.text() if escape else None}")
+        try:
+            action(box)
+        finally:
+            if shiboken6.isValid(box) and box.isVisible():
+                box.done(0)
+
+    QTimer.singleShot(0, step)
+
+
+def ready_window(parent: QWidget, proxy: FakeProxy) -> sw.SettingsWindow:
+    window = open_window(parent, proxy)
+    proxy.events.arm_state.emit(make_arm_state(state="idle", can_arm=True))
+    window.tabs.setCurrentWidget(window.strobe_tab)
+    assert window.strobe_tab.bench_button.isEnabled()
+    return window
 
 
 def test_bench_arm_sends_nothing_without_yes(
     parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    window = open_window(parent, proxy)
-    proxy.events.arm_state.emit(make_arm_state(state="idle", can_arm=True))
-    for button in (QMessageBox.StandardButton.No, QMessageBox.StandardButton.Cancel):
-        texts = answer(monkeypatch, button)
-        window.strobe_tab.bench_button.click()
-        assert len(texts) == 1 and sw.WARNING_TEXT in texts[0]
+    window = ready_window(parent, proxy)
+    texts = answer(monkeypatch, False)
+    window.strobe_tab.bench_button.click()
+    assert len(texts) == 1 and sw.WARNING_TEXT in texts[0] and sw.EYE_TEXT in texts[0]
     assert sent(proxy, "BenchArm") == []
     assert "Nothing is sent" in window.message_label.text()
+    assert window.strobe_tab.bench_button.isEnabled()
+
+
+def test_real_box_default_no_plain_texts_and_keys_send_nothing(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    """Review S-F3: "&Yes" had the mnemonic Y. The texts are plain; Enter, Space, Esc, Y and
+    Alt+Y give "No"."""
+    window = ready_window(parent, proxy)
+    log: list[str] = []
+    keys = [
+        (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Y, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Y, Qt.KeyboardModifier.AltModifier),
+    ]
+    for key, modifier in keys:
+
+        def push(box: QMessageBox, k: Qt.Key = key, m: Qt.KeyboardModifier = modifier) -> None:
+            texts = [b.text() for b in box.buttons()]
+            log.append(f"buttons={sorted(texts)}")
+            QTest.keyClick(box.focusWidget() or box, k, m)
+
+        in_box(qapp, push, log)
+        window.strobe_tab.bench_button.click()
+    assert sent(proxy, "BenchArm") == []
+    assert all(entry == "buttons=['No', 'Yes']" for entry in log if entry.startswith("buttons"))
+    assert "default=No" in log and "escape=No" in log
+
+
+def test_real_box_yes_click_sends_bench_arm(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    window = ready_window(parent, proxy)
+    log: list[str] = []
+    in_box(qapp, lambda box: box.button(QMessageBox.StandardButton.Yes).click(), log)
+    window.strobe_tab.bench_button.click()
+    assert sent(proxy, "BenchArm") == [commands.BenchArm(seconds=30, confirmed=True)]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"state": "armed", "armed": True},
+        {"state": "fault", "can_arm": False, "reason": "A fault occurred."},
+        {"state": "idle", "can_arm": False, "reason": "The controller is not connected."},
+        {"state": "stopped"},
+    ],
+    ids=["armed", "fault", "not-connected", "stopped"],
+)
+def test_yes_after_the_state_changed_sends_nothing(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication, state: dict[str, Any]
+) -> None:
+    """Review S-F2 (inverted): the window checks the state again after the answer."""
+    window = ready_window(parent, proxy)
+    log: list[str] = []
+
+    def change_then_yes(box: QMessageBox) -> None:
+        proxy.events.arm_state.emit(make_arm_state(**state))
+        box.button(QMessageBox.StandardButton.Yes).click()
+
+    in_box(qapp, change_then_yes, log)
+    window.strobe_tab.bench_button.click()
+    assert sent(proxy, "BenchArm") == []
+    assert "Nothing is sent" in window.message_label.text()
+
+
+def test_session_end_while_the_box_is_open_sends_nothing_and_does_not_crash(
+    parent: QWidget, proxy: FakeProxy, qapp: QApplication
+) -> None:
+    """Review S-F1 (inverted): a session end while the box was open crashed the app (the box
+    was freed two times). The box is a heap object now, and nothing is sent."""
+    window = ready_window(parent, proxy)
+    log: list[str] = []
+
+    def end_then_yes(box: QMessageBox) -> None:
+        proxy.events.session_ended.emit(SessionEnded(5, "folder", {}))
+        qapp.processEvents()
+        log.append(f"closed={window.closed}")
+        if shiboken6.isValid(box) and box.isVisible():
+            box.button(QMessageBox.StandardButton.Yes).click()
+
+    in_box(qapp, end_then_yes, log)
+    window.strobe_tab.bench_button.click()
+    for _ in range(3):
+        qapp.processEvents()
+    assert "closed=True" in log
+    assert sent(proxy, "BenchArm") == []
+
+
+def test_button_disabled_after_yes_until_the_state_changes(
+    parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review S-F7 (inverted): no second bench arm before the controller answers."""
+    window = ready_window(parent, proxy)
+    tab = window.strobe_tab
+    answer(monkeypatch, True)
+    tab.bench_button.click()
+    assert len(sent(proxy, "BenchArm")) == 1
+    assert not tab.bench_button.isEnabled()
+    # The core's ArmState after bench(): the state is still idle.
+    proxy.events.arm_state.emit(make_arm_state(state="idle", text="Bench arm requested."))
+    assert not tab.bench_button.isEnabled()
+    tab.ask_bench_arm()
+    assert len(sent(proxy, "BenchArm")) == 1
+    proxy.events.arm_state.emit(make_arm_state(state="bench", armed=True))
+    assert not tab.bench_button.isEnabled()
+    proxy.events.arm_state.emit(make_arm_state(state="idle"))
+    assert tab.bench_button.isEnabled()
+
+
+def test_button_enabled_again_after_the_block_time(
+    parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused bench arm gives no new state: the button operates again after the block."""
+    window = ready_window(parent, proxy)
+    tab = window.strobe_tab
+    answer(monkeypatch, True)
+    tab.bench_button.click()
+    assert tab.resend_block.isActive() and not tab.bench_button.isEnabled()
+    tab.resend_block.stop()
+    tab._end_resend_block()
+    assert tab.bench_button.isEnabled()
 
 
 def test_bench_arm_with_yes_sends_confirmed_bench_arm(
@@ -394,7 +635,7 @@ def test_bench_arm_with_yes_sends_confirmed_bench_arm(
     window = open_window(parent, proxy)
     proxy.events.arm_state.emit(make_arm_state(state="idle", can_arm=True))
     window.strobe_tab.seconds.setValue(45)
-    texts = answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    texts = answer(monkeypatch, True)
     window.strobe_tab.bench_button.click()
     assert "45 s" in texts[0]
     assert sent(proxy, "BenchArm") == [commands.BenchArm(seconds=45, confirmed=True)]
@@ -404,19 +645,17 @@ def test_bench_seconds_limits(parent: QWidget, proxy: FakeProxy) -> None:
     window = open_window(parent, proxy)
     spin = window.strobe_tab.seconds
     assert (spin.minimum(), spin.maximum(), spin.value()) == (1, 600, 30)
-    # A range from the controller narrows the field, but never above 600 s.
+    # The firmware sends no bench range (review S-F8): the limits stay 1 s to 600 s.
     proxy.events.controller_settings.emit(make_settings(default_settings(), {"bench_s": [1, 60]}))
-    assert (spin.minimum(), spin.maximum()) == (1, 60)
-    assert sw.bench_limits({"bench_s": [0, 5000]}) == (1, 600)
-    assert sw.bench_limits({"arm_s": [10, 120]}) == (10, 120)
-    assert sw.bench_limits({}) == (1, 600)
+    assert (spin.minimum(), spin.maximum()) == (1, 600)
+    assert not hasattr(sw, "BENCH_RANGE_NAMES")
 
 
 def test_bench_arm_has_no_keyboard_path(
     parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ) -> None:
     window = open_window(parent, proxy)
-    texts = answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    texts = answer(monkeypatch, True)
     button = window.strobe_tab.bench_button
     assert button.shortcut() == QKeySequence()
     assert "&" not in button.text()
@@ -437,7 +676,7 @@ def test_bench_arm_has_no_keyboard_path(
 def test_bench_button_is_disabled_until_an_arm_state_permits_it(
     parent: QWidget, proxy: FakeProxy, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    texts = answer(monkeypatch, QMessageBox.StandardButton.Yes)
+    texts = answer(monkeypatch, True)
     window = open_window(parent, proxy)
     assert not window.strobe_tab.bench_button.isEnabled()
     window.strobe_tab.ask_bench_arm()
@@ -507,6 +746,8 @@ def test_warning_text_is_in_the_window(parent: QWidget, proxy: FakeProxy) -> Non
     window = open_window(parent, proxy)
     labels = [w.text() for w in window.findChildren(type(window.message_label))]
     assert sw.WARNING_TEXT in labels
+    assert sw.EYE_TEXT in labels  # docs/safety.md section 2 (review S-F9)
+    assert "DO NOT LOOK AT THE EMITTERS" in sw.EYE_TEXT and "100 mm" in sw.EYE_TEXT
     assert "docs/safety.md" in sw.WARNING_TEXT
     assert sw.WARNING_TEXT.startswith("WARNING: THE STROBE GIVES INFRARED RADIATION")
 

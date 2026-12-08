@@ -4,7 +4,8 @@ It shows the text of the firmware. If the text tells the user to disconnect the 
 supply (``power_off``), the window shows this instruction first. The app does not arm again
 until the user closes this window: the close sends ``AcknowledgeFault()`` (the main window
 does it, on the signal ``acknowledged``). Esc does not close the window: in this app Esc
-means Stop, and a key that the user pushes by habit must not acknowledge a fault.
+means Stop, and a key that the user pushes by habit must not acknowledge a fault. The close
+button takes no keyboard focus, thus Space and Enter do not close the window either.
 """
 
 from __future__ import annotations
@@ -16,7 +17,10 @@ from PySide6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QWidget
 from flopshot.ui import style
 
 POWER_OFF_TEXT = "DISCONNECT THE POWER SUPPLY NOW. KEEP AWAY FROM THE EMITTERS."
-TITLE_TEXT = "STROBE FAULT. THE STROBE IS DISARMED."
+TITLE_TEXT = "STROBE FAULT. DO NOT ARM THE STROBE."
+#: The title when the firmware text tells the user to disconnect the power supply (or that a
+#: failure possibly keeps the emitters on): the app cannot say that the strobe is disarmed.
+POWER_OFF_TITLE_TEXT = "STROBE FAULT. THE EMITTERS CAN STILL BE ON."
 CLOSE_TEXT = "I have read the text. Close this window."
 
 
@@ -53,6 +57,9 @@ class FaultWindow(QDialog):
         self.close_button = QPushButton(CLOSE_TEXT)
         style.set_font(self.close_button, 14, bold=True)
         self.close_button.setAutoDefault(False)
+        # No keyboard focus: a key that the user pushes by habit (Space, Enter) must not
+        # close the window. Only a click closes it.
+        self.close_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.close_button.clicked.connect(self.accept)
         layout.addWidget(self.power_label)
         layout.addWidget(self.title_label)
@@ -67,6 +74,7 @@ class FaultWindow(QDialog):
             self.texts.append(text)
         self.power_off = self.power_off or power_off
         self.power_label.setVisible(self.power_off)
+        self.title_label.setText(POWER_OFF_TITLE_TEXT if self.power_off else TITLE_TEXT)
         self.text_label.setText("\n\n".join(self.texts))
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt name)

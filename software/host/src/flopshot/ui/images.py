@@ -28,7 +28,10 @@ def to_qimage(payload: Any) -> QImage | None:
         return None
     array = payload
     if array.ndim == 3 and array.shape[2] in (3, 4):
-        array = array[:, :, :3].mean(axis=2).astype(np.uint8)  # BGR to grey, for the view only
+        import cv2  # the entry point has set the OpenCV environment before
+
+        code = cv2.COLOR_BGR2GRAY if array.shape[2] == 3 else cv2.COLOR_BGRA2GRAY
+        array = cv2.cvtColor(np.ascontiguousarray(array), code)  # for the view only (fast)
     if array.ndim != 2 or array.size == 0:
         return None
     array = np.ascontiguousarray(array)
@@ -68,7 +71,7 @@ class ImageView(QGraphicsView):
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setMinimumSize(240, 160)
+        self.setMinimumSize(200, 110)  # the main window fits a 1366 x 768 screen
         self.fit_mode = True
         self.zoom = 1.0
         self.has_image = False

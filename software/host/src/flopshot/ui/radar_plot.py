@@ -146,7 +146,7 @@ class RadarPlot(pg.GraphicsLayoutWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setBackground("#101214")
-        self.setMinimumHeight(180)
+        self.setMinimumHeight(110)  # the main window fits a 1366 x 768 screen
         self.title = self.addLabel("", row=0, col=0)
         self.signal_plot = self.addPlot(row=1, col=0)
         self.det_plot = self.addPlot(row=2, col=0)
