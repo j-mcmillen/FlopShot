@@ -91,7 +91,7 @@ Firmware 0.3.0 sent "(the arm time ended, or a disarm or a fault occurred)" in t
 | `shutter_a`, `shutter_b` | - | The shutter signal of camera A (GPIO15) and camera B (GPIO16). See the table below. |
 | `flash_us` | us | Start of each flash. Empty if the firmware gave no flash. |
 | `flash_error` | - | Why the firmware gave no flash, in words. `null` if the flashes occurred. |
-| `flash` | - | The flash settings of this shot: `count`, `width_us` (us), `period_us` (us, start to start), `delay_us` (us, from "both shutters open" to the first flash) |
+| `flash` | - | The flash settings of this shot: `count` (the number of flashes for each camera trigger), `width_us` (us), `period_us` (us, start to start), `delay_us` (us, from "both shutters open" to the first flash) |
 | `camera_sync` | - | `"strobe"`: the firmware waited for the shutter signals. `"delay"`: the firmware waited `camera_delay_us` after the camera trigger. |
 | `camera_delay_us` | us | The setting `camera_delay_us` |
 | `trigger_high_us` | us | Time that the camera trigger pins stayed high |
