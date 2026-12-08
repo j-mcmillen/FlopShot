@@ -15,6 +15,13 @@ from flopshot.dataset.index import (
     SessionSummary,
     apply,
 )
+from flopshot.dataset.stats import (
+    SessionStats,
+    session_stats,
+    stats_by_session,
+    write_csv,
+    write_report,
+)
 
 __all__ = [
     "DataIndex",
@@ -26,6 +33,11 @@ __all__ = [
     "LabelEdit",
     "RecordSummary",
     "RunningSession",
+    "SessionStats",
     "SessionSummary",
     "apply",
+    "session_stats",
+    "stats_by_session",
+    "write_csv",
+    "write_report",
 ]
