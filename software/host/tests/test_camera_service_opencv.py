@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import threading
 import time
 from typing import Any
 
@@ -10,7 +14,7 @@ import numpy as np
 import pytest
 from fake_camera import FakeCapture, FakeControls, FakeDevice, FakeWorld
 
-from flopshot.cameras import opencv_layer
+from flopshot.cameras import HW_TRANSFORMS_VARIABLE, opencv_layer
 from flopshot.cameras.assignment import (
     CameraLocator,
     CameraSelection,
@@ -24,6 +28,7 @@ from flopshot.cameras.devices import CameraDevice
 from flopshot.cameras.interface import CameraDisconnected, CameraError, CameraLayer
 from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
 from flopshot.cameras.payload import PIXELS_UNCHANGED, jpeg_info
+from flopshot.cameras.probe.reader import TimedReader
 from flopshot.cameras.service import CameraEvent, CameraService, ServiceConfig
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, DshowDevice
 from flopshot.cameras.windows.mf import MfDevice
@@ -109,11 +114,15 @@ def test_dshow_trigger_mode_stops_the_frames_and_close_restores_the_stream() -> 
     assert layer.abandoned == 0 and not layer.is_open
 
 
-def test_dshow_without_raw_frames_gives_grey_and_marks_the_conversion() -> None:
+def test_dshow_gives_grey_from_bgr_and_marks_the_conversion() -> None:
     device = FakeDevice("cam")
     layer, _ = make_layer("DSHOW", device)
+    assert layer.config.output == "default"  # DSHOW: no raw output
     layer.open()
     layer.set_mode("stream")
+    settings = layer.settings()
+    assert {"pixels", "format", "frame_note"} <= set(settings)  # before the first frame too
+    assert settings["pixels"] is None
     before = time.perf_counter_ns()
     raw = read_frame(layer)
     assert raw.t_ns >= before
@@ -121,11 +130,37 @@ def test_dshow_without_raw_frames_gives_grey_and_marks_the_conversion() -> None:
     assert raw.payload.shape == (800, 1280)
     assert int(raw.payload[400, 600]) == int(device.level())
     settings = layer.settings()
-    assert settings["output_ok"] is False  # the fake DSHOW refuses CONVERT_RGB 0
+    assert settings["output"] == "default" and settings["output_ok"] is None
     assert settings["format"] == "YUY2"
-    assert settings["pixels"].startswith("converted from YUY2")
+    assert settings["pixels"] == "converted from YUY2 to BGR by DirectShow, green channel"
+    assert settings["frame_note"] is None
     assert settings["backend"] == "DSHOW" and settings["controls_source"] == "device"
     layer.close()
+
+
+def test_dshow_with_raw_output_is_found_out_at_the_first_frame() -> None:
+    """OpenCV 5.1.0 CAP_DSHOW: set(CONVERT_RGB, 0) returns True, but the frames are BGR."""
+    device = FakeDevice("cam")
+    layer, _ = make_layer("DSHOW", device, output="raw")
+    layer.open()
+    assert layer.settings()["output_set"] is True  # the answer of set() proves nothing
+    assert layer.settings()["output_ok"] is None  # not known before the first frame
+    read_frame(layer)
+    settings = layer.settings()
+    assert settings["output_ok"] is False
+    assert settings["pixels"] != PIXELS_UNCHANGED
+    assert any("output raw was requested" in n for n in layer.notes)
+    layer.close()
+
+
+def test_default_config_is_msmf_raw_1280x800_10fps() -> None:
+    config = OpenCvConfig()
+    assert (config.backend, config.output) == ("MSMF", "raw")
+    assert (config.width, config.height, config.fps) == (1280, 800, 10.0)
+    assert OpenCvConfig(backend="DSHOW").output == "default"
+    assert OpenCvConfig(backend="DSHOW", output="raw").output == "raw"
+    with pytest.raises(ValueError):
+        OpenCvConfig(output="grey")  # type: ignore[arg-type]
 
 
 def test_msmf_raw_mjpeg_frames_are_the_jpeg_bytes() -> None:
@@ -298,10 +333,18 @@ def test_is_alive_finds_a_lost_device_and_a_lost_trigger_mode() -> None:
 
     class Gone(FakeControls):
         def get(self, name: str) -> tuple[int, int]:
-            raise OSError("device removed")
+            # DirectShowControls when the path is not in the DirectShow list.
+            raise LookupError("no DirectShow device with the path p")
+
+    class Busy(FakeControls):
+        def get(self, name: str) -> tuple[int, int]:
+            raise OSError("HRESULT 0x800700AA: the device is in use")
 
     layer._controls = Gone(device)
     assert layer.is_alive() is False
+    layer._controls = Busy(device)
+    assert layer.is_alive() is None  # an error of the check: cannot tell
+    assert any("device is in use" in n for n in layer.notes)
     layer._controls = FakeControls(device)
     layer.close()
 
@@ -341,7 +384,278 @@ def test_msmf_sets_the_variable_for_hardware_transforms(monkeypatch: pytest.Monk
     import os
 
     assert os.environ[opencv_layer.HW_TRANSFORMS_VARIABLE] == "0"
+    assert any("prepare_environment" in n for n in layer.notes)  # too late: say so
     layer.close()
+
+
+def run_python(code: str) -> subprocess.CompletedProcess[str]:
+    env = {k: v for k, v in os.environ.items() if k != HW_TRANSFORMS_VARIABLE}
+    return subprocess.run(
+        [sys.executable, "-c", code], check=False, capture_output=True, text=True, env=env
+    )
+
+
+def test_prepare_environment_before_and_after_cv2() -> None:
+    code = (
+        "import os, sys, flopshot.cameras as c\n"
+        "assert 'cv2' not in sys.modules\n"
+        "first = c.prepare_environment()\n"
+        "import cv2\n"
+        "second = c.prepare_environment()\n"
+        "print(first, second, os.environ[c.HW_TRANSFORMS_VARIABLE])\n"
+    )
+    result = run_python(code)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True", "False", "0"]
+
+
+def test_probe_sets_the_variable_before_cv2_loads() -> None:
+    """The probe command line calls prepare_environment() before the first import of cv2."""
+    code = (
+        "import importlib.abc, os, sys\n"
+        f"VAR = {HW_TRANSFORMS_VARIABLE!r}\n"
+        "seen = {}\n"
+        "class Hook(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'cv2' and 'env' not in seen:\n"
+        "            seen['env'] = os.environ.get(VAR)\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, Hook())\n"
+        "from flopshot.cameras.probe import cli\n"
+        "assert 'cv2' not in sys.modules\n"
+        "cli.discover = lambda opener, backends: ([], {'errors': []})\n"
+        "cli.main(['--list'])\n"
+        "print(seen)\n"
+        "sys.exit(0 if seen.get('env') == '0' else 1)\n"
+    )
+    result = run_python(code)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ----- review fixes: mode, close, atexit, reader, liveness ---------------------------------
+
+
+class StuckCapture(FakeCapture):
+    """OpenCV cannot set Focus Auto (set(AUTOFOCUS, 1) fails)."""
+
+    def _set(self, prop: int, value: float) -> bool:
+        if prop == cv2.CAP_PROP_AUTOFOCUS and value:
+            return False
+        return super()._set(prop, value)
+
+
+class StuckControls(FakeControls):
+    """The device refuses Focus Auto `failures` times (a busy driver)."""
+
+    def __init__(self, device: FakeDevice, failures: int) -> None:
+        super().__init__(device)
+        self.failures = failures
+        self.auto_attempts = 0
+
+    def set(self, name: str, value: int, flags: int) -> None:
+        if name == "focus" and not flags & FLAG_MANUAL:
+            self.auto_attempts += 1
+            if self.failures > 0:
+                self.failures -= 1
+                raise OSError("busy")
+        super().set(name, value, flags)
+
+
+def test_close_restores_the_stream_mode_after_a_failed_change() -> None:
+    """Proof of the review: set_mode("stream") failed, then close() did not try again."""
+    device = FakeDevice("cam")
+    controls = StuckControls(device, failures=1)
+    entry = usb_device(0, "SN0001", LOCATION_0)
+    layer = OpenCvCameraLayer(
+        lambda: entry,
+        OpenCvConfig(backend="DSHOW"),
+        opener=lambda i, a: StuckCapture(device),
+        controls_for=lambda _d: controls,
+    )
+    layer.open()
+    assert layer.set_mode("trigger")["verified"] is True
+    result = layer.set_mode("stream")
+    assert result["verified"] is False and device.trigger_mode
+    assert result["layer_mode"] == "trigger"  # the mode did not change
+    assert layer.settings()["mode"] == "trigger"
+    layer.close()  # a second attempt
+    assert controls.auto_attempts == 2
+    assert not device.trigger_mode
+
+
+def test_close_notes_a_restore_that_is_not_confirmed() -> None:
+    device = FakeDevice("cam")
+    controls = StuckControls(device, failures=10)
+    entry = usb_device(0, "SN0001", LOCATION_0)
+    layer = OpenCvCameraLayer(
+        lambda: entry,
+        OpenCvConfig(backend="DSHOW"),
+        opener=lambda i, a: StuckCapture(device),
+        controls_for=lambda _d: controls,
+    )
+    layer.open()
+    layer.set_mode("trigger")
+    layer.close()
+    assert device.trigger_mode
+    assert any("not confirmed (Focus is manual)" in n for n in layer.notes)
+
+
+def test_close_restores_a_camera_found_in_trigger_mode_without_a_mode_change() -> None:
+    device = FakeDevice("cam")
+    device.controls["focus"][1] = FLAG_MANUAL  # left in trigger mode by an earlier run
+    layer, _ = make_layer("DSHOW", device)
+    layer.open()
+    assert layer.settings()["mode"] == "trigger"
+    layer.close()
+    assert not device.trigger_mode
+
+
+def test_a_trigger_mode_that_is_not_confirmed_does_not_change_the_layer_mode() -> None:
+    device = FakeDevice("cam")
+
+    class NoManual(FakeControls):
+        def set(self, name: str, value: int, flags: int) -> None:
+            if name == "focus" and flags & FLAG_MANUAL:
+                raise OSError("busy")
+            super().set(name, value, flags)
+
+    class NoAutofocus(FakeCapture):
+        def _set(self, prop: int, value: float) -> bool:
+            return False if prop == cv2.CAP_PROP_AUTOFOCUS else super()._set(prop, value)
+
+    entry = usb_device(0, "SN0001", LOCATION_0)
+    layer = OpenCvCameraLayer(
+        lambda: entry,
+        OpenCvConfig(backend="DSHOW"),
+        opener=lambda i, a: NoAutofocus(device),
+        controls_for=lambda _d: NoManual(device),
+    )
+    layer.open()
+    result = layer.set_mode("trigger")
+    assert result["verified"] is False and result["layer_mode"] == "stream"
+    assert layer.settings()["mode"] == "stream" and not device.trigger_mode
+    layer.close()
+
+
+def test_the_atexit_hook_sets_focus_auto_on_open_cameras() -> None:
+    device = FakeDevice("cam")
+    layer, world = make_layer("DSHOW", device)
+    layer.open()
+    layer.set_mode("trigger")
+    assert device.trigger_mode
+    assert layer in opencv_layer._open_layers
+    assert opencv_layer.restore_open_layers() >= 1
+    assert not device.trigger_mode
+    assert world.captures[0].opened  # the hook does not close the capture
+    assert layer.restore_focus_auto() is False  # Focus is Auto already
+    layer.close()
+    assert layer not in opencv_layer._open_layers
+
+
+class BlockingCapture(FakeCapture):
+    """read() waits until `go` is set (a CAP_MSMF read can wait up to 10 s)."""
+
+    def __init__(self, device: FakeDevice) -> None:
+        super().__init__(device)
+        self.go = threading.Event()
+        self.released = threading.Event()
+
+    def read(self) -> tuple[bool, np.ndarray | None]:
+        self.go.wait(10.0)
+        return False, None
+
+    def release(self) -> None:
+        super().release()
+        self.released.set()
+
+
+def test_timed_reader_releases_an_abandoned_capture_when_the_read_returns() -> None:
+    capture = BlockingCapture(FakeDevice("cam"))
+    reader = TimedReader(capture)
+    assert reader.read(0.01) is None
+    assert reader.close(0.05) is False  # the read still waits
+    assert reader.abandoned and not capture.released.is_set()
+    capture.go.set()
+    assert capture.released.wait(2.0)
+    assert reader.released_late
+
+
+def test_timed_reader_closes_normally_when_the_read_ends_in_time() -> None:
+    capture = BlockingCapture(FakeDevice("cam"))
+    reader = TimedReader(capture)
+    assert reader.read(0.01) is None
+    threading.Timer(0.05, capture.go.set).start()
+    assert reader.close(2.0) is True
+    assert not reader.abandoned and not capture.released.is_set()
+
+
+def test_layer_close_with_a_read_that_does_not_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(opencv_layer, "CLOSE_TIMEOUT_S", 0.05)
+    device = FakeDevice("cam")
+    capture = BlockingCapture(device)
+    layer, _ = make_layer("DSHOW", device, opener=lambda i, a: capture)
+    layer.open()
+    assert layer.read(0.01) is None
+    layer.close()
+    assert layer.abandoned == 1 and not layer.is_open
+    assert not capture.released.is_set()  # not while read() runs
+    capture.go.set()
+    assert capture.released.wait(2.0)  # released by the reader thread
+
+
+class SlowFailCapture(InstantFailCapture):
+    """read() fails after 0.6 s (longer than FAST_FAIL_S)."""
+
+    def read(self) -> tuple[bool, None]:
+        time.sleep(0.6)
+        return False, None
+
+
+def test_no_sleep_after_a_slow_failure() -> None:
+    capture = SlowFailCapture()
+    layer, _ = make_layer("DSHOW", FakeDevice("cam"), controls=False, opener=lambda i, a: capture)
+    layer.open()
+    layer.set_mode("trigger")
+    assert layer.read(0.5) is None  # time-out: the read continues
+    start = time.monotonic()
+    assert layer.read(0.5) is None  # the slow failure arrives after about 0.1 s
+    assert time.monotonic() - start < 0.4  # before the fix: the rest of the 0.5 s
+    layer.close()
+
+
+def test_a_refused_second_device_instance_is_not_a_disconnect() -> None:
+    """Proof of the review: Focus get() raised "device in use" -> reconnect loop."""
+    device = FakeDevice("cam")
+    world = FakeWorld({"DSHOW": {0: device}})
+
+    class Busy(FakeControls):
+        def get(self, name: str) -> tuple[int, int]:
+            raise OSError("HRESULT 0x800700AA: the device is in use")
+
+        def read_all(self) -> dict[str, Any]:
+            raise OSError("busy")
+
+        def set(self, name: str, value: int, flags: int) -> None:
+            raise OSError("busy")
+
+    entry = usb_device(0, "SN0001", LOCATION_0)
+    layer = OpenCvCameraLayer(
+        lambda: entry,
+        OpenCvConfig(backend="DSHOW"),
+        opener=world.open,
+        controls_for=lambda _d: Busy(device),
+    )
+    items: list[Any] = []
+    service = CameraService(
+        "a", layer, items.append, ServiceConfig(mode="trigger", liveness_s=0.2, reconnect_s=0.2)
+    )
+    service.start()
+    try:
+        time.sleep(1.5)
+    finally:
+        assert service.stop(5.0)
+    kinds = [i.kind for i in items if isinstance(i, CameraEvent)]
+    assert kinds.count("connected") == 1 and kinds.count("disconnected") == 0
 
 
 # ----- camera A and camera B ---------------------------------------------------------------

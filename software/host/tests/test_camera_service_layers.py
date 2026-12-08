@@ -302,6 +302,41 @@ def test_frame_payload_is_read_only() -> None:
         image[0, 0] = 1
 
 
+def test_truncated_jpeg_gets_a_note() -> None:
+    """Proof of the review: a JPEG without end marker was kept without a mark."""
+    data = encode_jpeg(grey_ramp(40, 24))
+    cut = np.frombuffer(data[: len(data) // 2], dtype=np.uint8).reshape(1, -1)
+    out = from_opencv(cut, 1280, 800)
+    assert out.encoding == "jpeg" and out.payload == data[: len(data) // 2]
+    assert out.note == "no JPEG end marker: the frame can be incomplete"
+    no_dht = strip_dht(data)
+    out = from_opencv(np.frombuffer(no_dht[: len(no_dht) - 2], dtype=np.uint8), 40, 24)
+    assert out.note is not None and "end marker" in out.note and "Huffman" in out.note
+
+
+def test_raw_grey_that_starts_like_a_jpeg_uses_the_native_fourcc() -> None:
+    """Proof of the review: a GREY frame that starts with 255, 216 was lost."""
+    grey = np.full((16, 32), 50, np.uint8)
+    grey[0, 0], grey[0, 1] = 0xFF, 0xD8
+    out = from_opencv(grey.reshape(1, -1), 32, 16, "GREY")
+    assert out.format == "GREY" and np.array_equal(out.payload, grey)
+    out = from_opencv(grey.reshape(1, -1), 32, 16, "Y800")
+    assert out.format == "Y800"
+    with pytest.raises(CameraError):  # no FOURCC: the first bytes decide, as before
+        from_opencv(grey.reshape(1, -1), 32, 16)
+    data = encode_jpeg(grey_ramp(40, 24))
+    out = from_opencv(np.frombuffer(data, dtype=np.uint8), 1280, 800, "MJPG")
+    assert out.encoding == "jpeg"
+
+
+def test_converted_frames_name_the_converter() -> None:
+    bgr = np.dstack([grey_ramp()] * 3)
+    out = from_opencv(bgr, 32, 16, "YUY2", "DirectShow")
+    assert out.pixels == "converted from YUY2 to BGR by DirectShow, green channel"
+    out = from_opencv(bgr, 32, 16, "MJPG", "DirectShow")
+    assert out.pixels == "decoded from MJPG to BGR by DirectShow, green channel"
+
+
 # ----- review fixes: test layer --------------------------------------------------------------
 
 
