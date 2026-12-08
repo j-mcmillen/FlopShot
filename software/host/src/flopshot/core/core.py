@@ -36,9 +36,11 @@ from flopshot.core import outputs as out
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
+from flopshot.core.dumping import DumpManager
 from flopshot.core.frames import FrameSource, FrameStore, keep_times_ns
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.labelling import Change, LabelBook
+from flopshot.core.missed import OpenDump
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
 from flopshot.link.client import (
@@ -55,6 +57,11 @@ from flopshot.link.client import (
 )
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import (
+    Ack,
+    Dump,
+    DumpDet,
+    DumpEnd,
+    DumpRadar,
     Fault,
     Hello,
     Radar,
@@ -178,6 +185,7 @@ class Core:
         self.no_arm = False  # design 9 and 12: less than 2 GB free
 
         self.assembly = ShotAssembly(self)
+        self.dumps = DumpManager(self)
         self.labels = LabelBook()
 
         self._thread: threading.Thread | None = None
@@ -272,6 +280,7 @@ class Core:
         try:
             now = self.clock.now_ns()
             self.assembly.on_tick(now)
+            self.dumps.on_tick(now)
             self.store.prune(now, self._keep_ns)
             self._check_stale(now)
         except Exception as exc:
@@ -395,6 +404,42 @@ class Core:
         )
         self._deliver(record)
 
+    def request_dump(self, seconds: int) -> None:
+        self._link_job("dump", f"dump {seconds}")
+
+    def dump_progress(self, d: OpenDump, text: str) -> None:
+        self.emit(
+            out.DumpProgress(
+                self.clock.now_ns(),
+                d.number,
+                len(d.radar),
+                d.radar_expected,
+                len(d.det),
+                d.det_expected,
+                text,
+            )
+        )
+
+    def dump_finished(self, record: MissedRecord, problems: list[str], reason: str | None) -> None:
+        if problems:
+            self.error(
+                "core",
+                f"missed record {record.number} ({record.status}): " + "; ".join(problems) + ".",
+            )
+        self.emit(
+            out.RecordCompleted(
+                self.clock.now_ns(),
+                record.number,
+                record.kind,
+                None,
+                (),
+                None,
+                record.status,
+                record,
+            )
+        )
+        self._deliver(record)
+
     def _deliver(self, record: Record) -> None:
         """Give a completed record to the record consumers: the writer first (design 16)."""
         self.labels.add(record.number, record.kind, record.labels)
@@ -427,6 +472,10 @@ class Core:
         rec = item.item
         if isinstance(rec, Shot | Radar | ShotDet | ShotEnd):
             self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
+        elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd):
+            self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
+        elif isinstance(rec, Ack):
+            self.dumps.on_ack_line(item.line, rec)
         elif isinstance(rec, State):
             self._jsonl("state", dict(rec.raw))
             armed = rec.state == "ready"
@@ -484,14 +533,17 @@ class Core:
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
         self.emit(out.LinkStatus(item.t_ns, False, False, f"{DISCONNECT_TEXT} ({item.reason})"))
         self.warn("link", DISCONNECT_TEXT)
+        self.dumps.finish(f"the link was lost: {item.reason}")
 
     def _on_restart(self, item: ControllerRestart) -> None:
         """Design 7.2, steps 1 to 6."""
         old_boot_id = self.boot_id
         # 1. Not armed: the controller is disarmed after a restart.
         self._set_armed(False, "the controller restarted")
-        # 2. Complete the open shots as incomplete (with the old start-up).
+        # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
+        if self.dumps.active:
+            self.dumps.finish("the controller restarted during the dump")
         # 3. The relation of the old start-up stays with its shots; the new start-up has none
         #    until the link measures it. Frames before that become orphan frames.
         self._relations = {k: v for k, v in self._relations.items() if k == old_boot_id}
@@ -516,7 +568,9 @@ class Core:
 
     def _on_job(self, done: JobDone) -> None:
         tag = done.tag
-        if tag == "get_initial":
+        if tag == "dump":
+            self.dumps.on_request_done(done.result, done.error)
+        elif tag == "get_initial":
             self._on_get(done)
         elif tag == "restore":
             self._on_restore(done)
@@ -687,7 +741,9 @@ class Core:
 
     def _on_command(self, c: cmd.Command) -> None:
         utc = self.utc_text()
-        if isinstance(c, cmd.ToggleReport):
+        if isinstance(c, cmd.MissedShot):
+            self.dumps.press(self.clock.now_ns() if c.t_ns is None else c.t_ns)
+        elif isinstance(c, cmd.ToggleReport):
             change = self.labels.change(
                 lambda labels: lab.toggle_report(labels, c.report, lab.KEY, utc), c.report
             )
@@ -767,8 +823,10 @@ class Core:
             except LinkError as exc:
                 self.warn("link", f"'stop' at the session end was not done: {exc}")
             self._grace(self.config.end_grace_s)
-        # The open shots: complete them now with the data that arrived.
+        # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
+        if self.dumps.active:
+            self.dumps.finish("the session ended before the end of the dump")
         # The cameras: the trigger-mode frames that nobody took are orphan frames.
         leftovers = self.frames.stop()
         for item in self._drain():

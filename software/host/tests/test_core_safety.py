@@ -119,6 +119,7 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.ready()
     rig.feed([dumps_record({"t": "state", "state": "ready", "mode": "normal", "seconds": 300})])
     for command in (
+        cmd.MissedShot(),
         cmd.ToggleReport("false_trigger"),
         cmd.ToggleReport("bad_capture"),
         cmd.UndoLabel(),
@@ -143,6 +144,6 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())
     sent = rig.link.commands
-    assert {"get", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
+    assert {"get", "dump", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
     assert not [c for c in sent if is_arm_command(c)]
     assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS
