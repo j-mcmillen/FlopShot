@@ -104,7 +104,7 @@ def test_runner_prints_in_the_main_thread_and_ends_after_seconds(
 
     monkeypatch.setattr(cli, "print_event", spy)
     code = cli.main(
-        ["--sim", "--every", "0.4", "--seconds", "1.5", "--data-root", str(tmp_path)],
+        ["--sim", "--every", "0.4", "--seconds", "2.5", "--data-root", str(tmp_path)],
         keys=NoKeys(),
     )
     assert code == 0
