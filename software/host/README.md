@@ -115,12 +115,16 @@ The shot browser shows the recorded sessions and records. Use it to examine the 
 3. Click a record in the table. The tab "Record" shows its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
 4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
 5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
+6. To find the records without a club, a ball type or a player, select "(none)" in that filter.
 
 The tab "Statistics" shows the statistics of the selected sessions. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
 
 "Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result.
 
-- A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window.
+- A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
+- If the session ended before the browser sent a change, the browser shows "The session ended. Do the change again.".
+- The browser does not close while an export runs or while a label change is not complete. Wait, then close it again. The app does not close then either.
+- The questions and the file windows of the browser do not block the Stop button of the main window.
 - A session that a different FlopShot app has open is locked. The browser shows an error and does not change its records. Close the other app, then try again.
 - The browser does its file work in its own threads. Thus the capture does not wait for the browser. It reads the session that the app records again after each record.
 - The keys of the main window do not operate in the browser. Esc in the browser sends stop to the controller, as in the other windows of the app. The browser stays open.
@@ -250,11 +254,11 @@ The package `flopshot.dataset` reads the sessions of the data root. The shot bro
 - **Index.** `DataIndex(data_root)` lists the sessions and a summary of each finished record. It reads only the JSON files, not the images. It ignores the `.partial` folders and skips a damaged record (`problems`). `Filter` and `apply` select records.
 - **Labels.** `Editor` changes `labels.json` of one record or of many records, with undo. "Mark as bad" sets the report `bad_capture`. The editor never deletes a file. It does not change a session that another app has open. A record of the session that the app records goes through the core.
 - **Statistics.** `stats_by_session` gives the counts of each session (the same counts as the session row). `write_csv` writes one row for each session. `write_report` writes an HTML page with charts. The default folder is `<data root>\reports`.
-- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. The export never changes the data root.
+- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. The export never changes the data root. On the disk of the data root, a copy must leave 10 GB free.
 
-To measure the time of the index for 50 sessions of 500 records, do the command:
+To measure the time of the index for 50 sessions of 500 records, do the command (the last number is the number of read threads; the shot browser uses 4):
 
-    uv run python tests/bench_dataset_index.py 50 500
+    uv run python tests/bench_dataset_index.py 50 500 4
 
 ## Make the example session again
 
