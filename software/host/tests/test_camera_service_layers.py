@@ -16,6 +16,7 @@ from flopshot.cameras.test_layer import (
     SyntheticImages,
     TestCameraLayer,
     load_image_file,
+    make_trigger_hook,
     synthetic_image,
 )
 
@@ -288,6 +289,168 @@ def test_a_mode_change_forgets_the_triggers_in_progress() -> None:
     assert layer.trigger()
     layer.set_mode("trigger")
     assert layer.read(0.4) is None
+
+
+# ----- review fixes: payloads ----------------------------------------------------------------
+
+
+def test_frame_payload_is_read_only() -> None:
+    image = grey_ramp()
+    frame = Frame("a", 0, 5, image, "png-gray8", 32, 16)
+    assert not frame.payload.flags.writeable  # type: ignore[union-attr]
+    with pytest.raises(ValueError):
+        image[0, 0] = 1
+
+
+def test_truncated_jpeg_gets_a_note() -> None:
+    """Proof of the review: a JPEG without end marker was kept without a mark."""
+    data = encode_jpeg(grey_ramp(40, 24))
+    cut = np.frombuffer(data[: len(data) // 2], dtype=np.uint8).reshape(1, -1)
+    out = from_opencv(cut, 1280, 800)
+    assert out.encoding == "jpeg" and out.payload == data[: len(data) // 2]
+    assert out.note == "no JPEG end marker: the frame can be incomplete"
+    no_dht = strip_dht(data)
+    out = from_opencv(np.frombuffer(no_dht[: len(no_dht) - 2], dtype=np.uint8), 40, 24)
+    assert out.note is not None and "end marker" in out.note and "Huffman" in out.note
+
+
+def test_raw_grey_that_starts_like_a_jpeg_uses_the_native_fourcc() -> None:
+    """Proof of the review: a GREY frame that starts with 255, 216 was lost."""
+    grey = np.full((16, 32), 50, np.uint8)
+    grey[0, 0], grey[0, 1] = 0xFF, 0xD8
+    out = from_opencv(grey.reshape(1, -1), 32, 16, "GREY")
+    assert out.format == "GREY" and np.array_equal(out.payload, grey)
+    out = from_opencv(grey.reshape(1, -1), 32, 16, "Y800")
+    assert out.format == "Y800"
+    with pytest.raises(CameraError):  # no FOURCC: the first bytes decide, as before
+        from_opencv(grey.reshape(1, -1), 32, 16)
+    data = encode_jpeg(grey_ramp(40, 24))
+    out = from_opencv(np.frombuffer(data, dtype=np.uint8), 1280, 800, "MJPG")
+    assert out.encoding == "jpeg"
+
+
+def test_converted_frames_name_the_converter() -> None:
+    bgr = np.dstack([grey_ramp()] * 3)
+    out = from_opencv(bgr, 32, 16, "YUY2", "DirectShow")
+    assert out.pixels == "converted from YUY2 to BGR by DirectShow, green channel"
+    out = from_opencv(bgr, 32, 16, "MJPG", "DirectShow")
+    assert out.pixels == "decoded from MJPG to BGR by DirectShow, green channel"
+
+
+# ----- review fixes: test layer --------------------------------------------------------------
+
+
+class SlowImages(SyntheticImages):
+    """Image work of 20 ms (a large JPEG with noise takes about 9 to 13 ms)."""
+
+    def image(self, index: int, t_ns: int = 0) -> tuple:
+        time.sleep(0.02)
+        return super().image(index, t_ns)
+
+
+def test_frame_time_is_the_due_time_not_the_end_of_the_image_work() -> None:
+    layer = TestCameraLayer(SlowImages(32, 16), trigger_delay_s=0.03)
+    layer.open()
+    layer.set_mode("trigger")
+    for _ in range(3):
+        at = time.perf_counter_ns()
+        assert layer.trigger(at)
+        raw = layer.read(1.0)
+        assert raw is not None
+        assert raw.t_ns == at + 30_000_000  # before the fix: 20 ms later
+    layer.set_mode("stream")
+    first = layer.read(1.0)
+    second = layer.read(1.0)
+    assert first is not None and second is not None
+    assert second.t_ns - first.t_ns == round(1e9 / layer.fps)
+
+
+class FrozenClock:
+    def __init__(self) -> None:
+        self.t = 10**12
+
+    def __call__(self) -> int:
+        return self.t
+
+
+def test_read_ends_in_real_time_with_a_clock_that_does_not_advance() -> None:
+    """scripts/exp_fakeclock.py of the review: read(0.1) did not return in 1 s."""
+    clock = FrozenClock()
+    layer = TestCameraLayer(SyntheticImages(32, 16), clock=clock)
+    layer.open()
+    layer.set_mode("trigger")
+    start = time.monotonic()
+    assert layer.read(0.1) is None
+    assert time.monotonic() - start < 0.5
+    # The clock advances: the frames are due by that clock.
+    assert layer.trigger()  # at the time of the layer clock
+    clock.t += 30_000_000
+    raw = layer.read(0.1)
+    assert raw is not None and raw.t_ns == clock.t
+
+
+def test_trigger_hook_uses_the_clock_of_the_layers() -> None:
+    clock = FrozenClock()
+    layers = [TestCameraLayer(SyntheticImages(32, 16), clock=clock, trigger_delay_s=0.0)]
+    layers.append(TestCameraLayer(SyntheticImages(32, 16), clock=clock, trigger_delay_s=0.0))
+    for layer in layers:
+        layer.open()
+        layer.set_mode("trigger")
+    hook = make_trigger_hook(*layers)
+    hook(None)
+    for layer in layers:
+        raw = layer.read(0.1)
+        assert raw is not None and raw.t_ns == clock.t
+    with pytest.raises(ValueError):
+        make_trigger_hook()
+
+
+def test_trigger_drop_and_jitter() -> None:
+    lossy = TestCameraLayer(SyntheticImages(32, 16), trigger_delay_s=0.0, trigger_drop=1.0)
+    lossy.open()
+    lossy.set_mode("trigger")
+    assert lossy.trigger()  # the camera took it, but the frame is lost
+    assert lossy.read(0.05) is None
+    assert (lossy.triggers, lossy.dropped_triggers) == (1, 1)
+    jitter = TestCameraLayer(
+        SyntheticImages(32, 16), trigger_delay_s=0.01, trigger_jitter_s=0.01, seed=3
+    )
+    jitter.open()
+    jitter.set_mode("trigger")
+    delays = []
+    for _ in range(5):
+        at = time.perf_counter_ns() - 100_000_000  # in the past: no wait
+        jitter.trigger(at)
+        raw = jitter.read(0.5)
+        assert raw is not None
+        delays.append(raw.t_ns - at)
+    assert all(10_000_000 <= d <= 20_000_000 for d in delays)
+    assert len(set(delays)) > 1
+    assert jitter.settings()["trigger_jitter_s"] == 0.01
+    with pytest.raises(ValueError):
+        TestCameraLayer(trigger_drop=1.5)
+
+
+def test_blob_positions_as_a_function_of_the_frame_time() -> None:
+    clock = FrozenClock()
+    source = SyntheticImages(320, 200, blobs_at=lambda t: [(50 + (t - 10**12) / 1e6, 100)])
+    layer = TestCameraLayer(source, clock=clock, trigger_delay_s=0.0)
+    layer.open()
+    layer.set_mode("trigger")
+    clock.t += 40_000_000  # 40 ms later: x = 90
+    layer.trigger()
+    raw = layer.read(0.1)
+    assert raw is not None and isinstance(raw.payload, np.ndarray)
+    assert raw.payload[100, 90] > 200 and raw.payload[100, 50] < 50
+    with pytest.raises(ValueError):
+        SyntheticImages(blobs=[(1, 1)], blobs_at=lambda t: [])
+
+
+def test_test_layer_settings_have_the_keys_of_the_core() -> None:
+    layer = TestCameraLayer(SyntheticImages(32, 16))
+    settings = layer.settings()
+    assert settings["pixels"] == PIXELS_UNCHANGED
+    assert settings["format"] == "test-synthetic" and settings["frame_note"] is None
 
 
 def test_camera_service_modules_do_not_import_qt() -> None:

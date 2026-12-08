@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-HW_TRANSFORMS_VARIABLE = "OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS"
+from flopshot.cameras import HW_TRANSFORMS_VARIABLE, prepare_environment
 
 
 def parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -127,8 +127,9 @@ def print_devices(devices: list[Any]) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if not args.msmf_hw_transforms:
-        # Set before OpenCV opens a camera. Without it, CAP_MSMF can take many seconds to open.
-        os.environ.setdefault(HW_TRANSFORMS_VARIABLE, "0")
+        # Before the first import of cv2 (below): OpenCV reads its own copy of the
+        # environment when it loads. Without it, CAP_MSMF can take many seconds to open.
+        prepare_environment()
 
     from flopshot.cameras.opencv_capture import default_backends, open_capture
     from flopshot.cameras.probe import runner

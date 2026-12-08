@@ -3,6 +3,9 @@
 cv2.VideoCapture.read() can block: CAP_MSMF waits up to 10 s for a frame, and a camera in
 trigger mode sends no frames. The reader calls read() in its own thread, so the probe can
 continue (and restore the stream mode) while a read waits.
+
+If close() returns while a read still waits, the capture must not be released then. The
+reader thread releases it itself when that read returns, and stops.
 """
 
 from __future__ import annotations
@@ -42,6 +45,12 @@ class TimedReader:
         self._requests: queue.Queue[bool] = queue.Queue()
         self._results: queue.Queue[FrameEvent] = queue.Queue()
         self._pending = False
+        # Set by close() when a read did not end in time: the reader thread releases the
+        # capture when that read returns. The lock makes "result given" and "abandoned"
+        # exclusive.
+        self._lock = threading.Lock()
+        self._abandoned = False
+        self.released_late = False  # the reader thread released the capture
         self._thread = threading.Thread(target=self._run, name="flopshot-reader", daemon=True)
         self._thread.start()
 
@@ -57,7 +66,19 @@ class TimedReader:
                 event = FrameEvent(bool(ok), frame if ok else None, t_ns, device_ms)
             except Exception as exc:  # report it to the caller
                 event = FrameEvent(False, None, self._clock(), None, f"{type(exc).__name__}: {exc}")
-            self._results.put(event)
+            with self._lock:
+                if not self._abandoned:
+                    self._results.put(event)
+                    continue
+            self._release_late()
+            return
+
+    def _release_late(self) -> None:
+        try:
+            self._cap.release()
+            self.released_late = True
+        except Exception:  # nobody waits for this thread: nothing to report to
+            pass
 
     @property
     def pending(self) -> bool:
@@ -80,13 +101,28 @@ class TimedReader:
         return event
 
     def close(self, timeout_s: float = 2.0) -> bool:
-        """Stop the thread. False if a read still waits: then do not release the capture."""
+        """Stop the thread. False if a read still waits: then do not release the capture.
+
+        After False, the reader thread releases the capture when the read returns.
+        """
         if self._pending:
             try:
                 self._results.get(timeout=timeout_s)
                 self._pending = False
             except queue.Empty:
-                return False
+                with self._lock:
+                    try:
+                        self._results.get_nowait()  # the read ended just now
+                        self._pending = False
+                    except queue.Empty:
+                        self._abandoned = True
+                if self._abandoned:
+                    return False
         self._requests.put(False)
         self._thread.join(timeout_s)
         return not self._thread.is_alive()
+
+    @property
+    def abandoned(self) -> bool:
+        """True if close() left a read that still waits (see the module text)."""
+        return self._abandoned

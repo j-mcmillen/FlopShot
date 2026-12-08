@@ -83,7 +83,8 @@ class Frame:
     """One frame of one camera, with its app time. The core and the storage writer use it.
 
     `sequence` counts the frames of one camera service from 0. It does not restart when the
-    camera connects again. The payload must not be changed: other threads share it.
+    camera connects again. The payload must not be changed: other threads share it. Thus a
+    numpy payload is made read-only when the frame is made (the flag of the array itself).
     """
 
     camera: CameraId
@@ -98,6 +99,8 @@ class Frame:
         if self.camera not in CAMERA_IDS:
             raise ValueError(f"camera must be 'a' or 'b', not {self.camera!r}")
         check_payload(self.payload, self.encoding, self.width, self.height)
+        if isinstance(self.payload, np.ndarray):
+            self.payload.flags.writeable = False
 
     @property
     def nbytes(self) -> int:
@@ -148,8 +151,11 @@ class CameraLayer(Protocol):
     def settings(self) -> dict[str, Any]:
         """The settings for `settings.cameras.<x>` of shot.json.
 
-        At least: mode, width, height, format, exposure, gain (None if not known), and the
-        other controls that the layer can read, in the units of the camera driver.
+        At least: mode, width, height, format, pixels, frame_note, exposure, gain (None if
+        not known), and the other controls that the layer can read, in the units of the
+        camera driver. The keys `pixels`, `format` and `frame_note` are always there (None
+        until the first frame): the core copies them into settings.cameras.<x>. `pixels` is
+        "unchanged" when the frames are the data as the camera sent it.
         """
         ...
 
@@ -158,7 +164,11 @@ class CameraLayer(Protocol):
         ...
 
     def is_alive(self) -> bool | None:
-        """A cheap check that the camera is still there. None if the layer cannot tell."""
+        """A cheap check that the camera is still there.
+
+        False only when the layer knows that the camera is gone (or must be opened again).
+        None if the layer cannot tell, also after an error of the check itself.
+        """
         ...
 
     def close(self) -> None: ...

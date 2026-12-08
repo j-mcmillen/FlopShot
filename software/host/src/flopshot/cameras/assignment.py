@@ -5,13 +5,20 @@ path is any of the paths that `flopshot-camera-probe --list` shows for the devic
 location path, the USB instance path, the DirectShow device path or the Media Foundation
 symbolic link (devices.py). The comparison ignores the case.
 
-Without a setting, the cameras get the USB cameras in the enumeration order: the first is
-camera A, the second camera B. A camera WITH a setting never falls back to the order: if
-no device agrees with its setting, it is "not connected". Thus A and B do not change
-places silently.
+Without a setting, the cameras get the devices in the enumeration order (the "order
+fallback"): the first is camera A, the second camera B. The order fallback takes the
+FlopShot cameras only (VID:PID or name, devices.py) if there is one; else the USB cameras;
+else all devices. Thus a laptop webcam does not become camera A next to a FlopShot
+camera. A camera WITH a setting never falls back to the order: if no device agrees with
+its setting, it is "not connected". Thus A and B do not change places silently.
 
 The enumeration order can change when a camera connects again. Thus a `CameraLocator`
-remembers the device that it found first and finds the same device again later.
+remembers the device that it found first and finds the same device again later. It
+remembers it in memory only: after a restart of the app, or with the cameras on other
+ports, the order fallback can give A and B the other way round. Set the serial number or
+the path of each camera in the settings to prevent this. The locator records the source
+of its last device ("setting" or "order"); the camera service tells the core when a
+camera came from the order fallback.
 """
 
 from __future__ import annotations
@@ -67,7 +74,11 @@ def identity_of(device: CameraDevice) -> DeviceIdentity:
 
 
 def candidates(devices: Sequence[CameraDevice]) -> list[CameraDevice]:
-    """The devices for the order fallback: the USB cameras, or all if none is USB."""
+    """The devices for the order fallback: the FlopShot cameras if there is one, else the
+    USB cameras, else all."""
+    known = [d for d in devices if d.is_flopshot_camera]
+    if known:
+        return known
     usb = [d for d in devices if d.is_usb]
     return usb or list(devices)
 
@@ -106,8 +117,9 @@ class DeviceFinder:
     """Lists the cameras: DirectShow and Media Foundation, joined with the PnP data.
 
     The PnP list needs PowerShell (slow). The finder keeps it, and asks PowerShell again
-    only when a device appears that is not in it. On a computer without COM (not Windows),
-    it gives OpenCV indices 0 and 1.
+    only when a device appears that it did not ask about before. A device that the PnP list
+    does not have (it is not in the Camera or Image class) does not make it ask again. On a
+    computer without COM (not Windows), it gives OpenCV indices 0 and 1.
     """
 
     def __init__(
@@ -124,8 +136,10 @@ class DeviceFinder:
         self._list_msmf = list_msmf or mf.list_devices
         self._list_pnp = list_pnp or pnp.list_cameras
         self._pnp: list[dict[str, Any]] | None = None
+        self._asked: set[str] = set()  # instance paths that PowerShell was asked about
         self._lock = threading.Lock()
         self.errors: list[str] = []
+        self.pnp_calls = 0
 
     def __call__(self) -> list[CameraDevice]:
         if not self._windows:
@@ -137,14 +151,18 @@ class DeviceFinder:
                 return []
             ds_rows = [(d.index, d.name, d.device_path) for d in ds or []]
             mf_rows = [(d.index, d.name, d.symbolic_link) for d in mf or []]
-            ids = {
-                dev.instance_id_from_interface_path(path) for _, _, path in ds_rows + mf_rows
-            } - {None}
+            ids: set[str] = {
+                i
+                for _, _, path in ds_rows + mf_rows
+                if (i := dev.instance_id_from_interface_path(path)) is not None
+            }
             known = {str(r.get("instance_id", "")).upper() for r in self._pnp or []}
-            if self._pnp is None or not ids <= known:
+            if self._pnp is None or not ids <= known | self._asked:
+                self.pnp_calls += 1
                 pnp_rows = self._safe(self._list_pnp, "PnP")
                 if pnp_rows is not None:
                     self._pnp = pnp_rows
+                    self._asked |= ids
             return dev.merge(ds_rows, mf_rows, self._pnp or [])
 
     def _safe(self, function: Callable[[], Any], what: str) -> Any:
@@ -177,6 +195,9 @@ class CameraLocator:
         self.finder = finder
         self.pins: dict[CameraId, str] = {} if pins is None else pins
         self._lock = lock or threading.Lock()
+        # The source of the last device: "setting" or "order" (the order fallback, also a
+        # device that an earlier order fallback pinned). None if no device was found.
+        self.source: str | None = None
 
     @property
     def pinned(self) -> str | None:
@@ -196,6 +217,12 @@ class CameraLocator:
                 kind, value = device.identity
                 if kind in ("usb-serial", "usb-port", "instance-path"):
                     self.pins[self.camera] = value
+            if device is None:
+                self.source = None
+            elif self.selection.for_camera(self.camera) is not None:
+                self.source = "setting"
+            else:
+                self.source = "order"
             return device
 
 

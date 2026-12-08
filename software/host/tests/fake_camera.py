@@ -118,7 +118,8 @@ class FakeCapture:
 
     CAP_DSHOW (msmf=False): get() of a control gives the current value; set(AUTOFOCUS, v)
     and set(AUTO_EXPOSURE, v) change only the flag; FOURCC, size and frame rate are taken
-    as they are requested.
+    as they are requested. set(CONVERT_RGB, 0) returns True but the frames stay BGR, as in
+    OpenCV 5.1.0: the sample grabber converts YUY2 and MJPG to RGB24 (cap_dshow.cpp).
 
     CAP_MSMF (msmf=True), like OpenCV 5.1.0 cap_msmf.cpp:
     - get() of a control or of an auto flag gives the default value of the control
@@ -324,6 +325,8 @@ class FakeCapture:
             self.fps = float(value)
         elif prop == cv2.CAP_PROP_FOURCC:
             self.fourcc = int(value)
+        elif prop == cv2.CAP_PROP_CONVERT_RGB:
+            self.convert = value != 0  # read() ignores it: the frames stay BGR
         elif prop == cv2.CAP_PROP_AUTOFOCUS:
             flags = FLAG_AUTO if value else FLAG_MANUAL
             self.device.set("focus", c["focus"][0], flags)

@@ -87,7 +87,7 @@ class Converted:
     width: int
     height: int
     format: str  # what the camera sent: "MJPG", "YUY2", "GREY", "NV12", or the FOURCC
-    pixels: str  # PIXELS_UNCHANGED, or how OpenCV changed the image
+    pixels: str  # PIXELS_UNCHANGED, or how the backend changed the image
     note: str | None = None
 
 
@@ -104,39 +104,55 @@ def _jpeg(raw: np.ndarray) -> Converted:
     info = jpeg_info(data)
     if info is None:
         raise CameraError("a raw MJPG frame has no valid JPEG header")
-    note = None
-    if info.end is not None and info.end < len(data):
-        note = f"{len(data) - info.end} bytes after the JPEG end marker removed"
+    notes: list[str] = []
+    if info.end is None:
+        notes.append("no JPEG end marker: the frame can be incomplete")
+    elif info.end < len(data):
+        notes.append(f"{len(data) - info.end} bytes after the JPEG end marker removed")
         data = data[: info.end]
     if not info.has_huffman_tables:
-        missing = "the JPEG data has no Huffman tables (DHT)"
-        note = missing if note is None else f"{note}; {missing}"
+        notes.append("the JPEG data has no Huffman tables (DHT)")
+    note = "; ".join(notes) or None
     return Converted(data, "jpeg", info.width, info.height, "MJPG", PIXELS_UNCHANGED, note)
 
 
-def _raw_bytes(raw: np.ndarray, width: int, height: int) -> Converted:
-    if raw.size >= 2 and raw[0] == 0xFF and raw[1] == 0xD8:
+def _raw_bytes(raw: np.ndarray, width: int, height: int, native_fourcc: str | None) -> Converted:
+    # The native FOURCC first, if known: an uncompressed frame can start with 0xFF 0xD8 too.
+    if native_fourcc == "MJPG" or (
+        native_fourcc is None and raw.size >= 2 and raw[0] == 0xFF and raw[1] == 0xD8
+    ):
         return _jpeg(raw)
     if width > 0 and height > 0:
         pixels = width * height
         if raw.size == pixels * 2:
             return _grey(raw.reshape(height, width, 2)[:, :, 0], "YUY2")
         if raw.size == pixels:
-            return _grey(raw.reshape(height, width), "GREY")
+            fmt = native_fourcc if native_fourcc in ("GREY", "Y800") else "GREY"
+            return _grey(raw.reshape(height, width), fmt)
         if raw.size == pixels * 3 // 2:
             return _grey(raw[:pixels].reshape(height, width), "NV12")
-    raise CameraError(f"unknown raw frame layout: {raw.size} bytes for {width}x{height}")
+    raise CameraError(
+        f"unknown raw frame layout: {raw.size} bytes for {width}x{height}"
+        + (f" ({native_fourcc})" if native_fourcc else "")
+    )
 
 
 def from_opencv(
-    frame: np.ndarray, width: int, height: int, native_fourcc: str | None = None
+    frame: np.ndarray,
+    width: int,
+    height: int,
+    native_fourcc: str | None = None,
+    converter: str = "OpenCV",
 ) -> Converted:
     """The payload of a frame from cv2.VideoCapture.read().
 
     width and height are the frame size that the capture reports. They are necessary to
     understand a raw frame (one row of bytes, CAP_PROP_CONVERT_RGB 0). native_fourcc is the
-    format that the camera sends, if known: it names the source of a converted frame.
-    Raises CameraError for a frame that it cannot understand.
+    format that the camera sends, if known: it names the source of a converted frame, and it
+    decides between JPEG and uncompressed data in a raw frame. converter names what changed
+    the pixels of a converted frame: "DirectShow" for CAP_DSHOW (its sample grabber converts
+    to RGB24), "OpenCV" for CAP_MSMF. Raises CameraError for a frame that it cannot
+    understand.
     """
     if frame is None or frame.size == 0:
         raise CameraError("empty frame")
@@ -144,15 +160,15 @@ def from_opencv(
         raise CameraError(f"frame data type {frame.dtype} is not supported")
     source = native_fourcc or "unknown"
     if frame.ndim == 1 or (frame.ndim == 2 and frame.shape[0] == 1 and height != 1):
-        return _raw_bytes(frame.reshape(-1), width, height)
+        return _raw_bytes(frame.reshape(-1), width, height, native_fourcc)
     if frame.ndim == 2:
-        # OpenCV gave the grey plane (for example CAP_MSMF with CAP_PROP_FORMAT "GREY").
-        pixels = "decoded from MJPG by OpenCV" if source == "MJPG" else PIXELS_UNCHANGED
+        # A 2-D frame is the grey plane: CAP_DSHOW gives GREY and Y800 cameras this way.
+        pixels = f"decoded from MJPG by {converter}" if source == "MJPG" else PIXELS_UNCHANGED
         return _grey(frame, source, pixels)
     channels = frame.shape[2]
     if channels == 2:  # packed YUY2: Y in channel 0
         return _grey(frame[:, :, 0], "YUY2")
-    how = "decoded from MJPG by OpenCV" if source == "MJPG" else f"converted from {source}"
+    how = "decoded from MJPG" if source == "MJPG" else f"converted from {source}"
     if channels == 3:
         small = frame[::8, ::8].astype(np.int16)
         diff = int(
@@ -162,10 +178,10 @@ def from_opencv(
             )
         )
         if diff <= GREY_TOLERANCE:
-            return _grey(frame[:, :, 1], source, f"{how} to BGR by OpenCV, green channel")
+            return _grey(frame[:, :, 1], source, f"{how} to BGR by {converter}, green channel")
         grey = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        return _grey(grey, source, f"{how} to BGR by OpenCV, then BGR to grey")
+        return _grey(grey, source, f"{how} to BGR by {converter}, then BGR to grey")
     if channels == 4:
         grey = cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
-        return _grey(grey, source, f"{how} to BGRA by OpenCV, then BGRA to grey")
+        return _grey(grey, source, f"{how} to BGRA by {converter}, then BGRA to grey")
     raise CameraError(f"frame with {channels} channels is not supported")
