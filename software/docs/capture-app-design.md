@@ -552,6 +552,8 @@ The core sends each completed record to a list of "record consumers". At this ti
 
 These later parts do not change the capture, the record format or the link.
 
+**Dataset tools (milestone 6, issues #39 and #40).** The package `flopshot.dataset` reads the data root for the shot browser and makes the statistics and the export. It does not import Qt. The index reads only `session.json`, `shot.json`, `missed.json` and `labels.json`. It ignores the `.partial` folders and skips a damaged record (the browser shows the problem). The shot browser changes only `labels.json` (history source `"browser"`; "mark as bad" sets `reports.bad_capture`, and nothing is deleted). A record of the session that the app records now goes through the core (command `EditRecordLabels`, then `submit_labels` of the storage writer), so the change is in order with the label keys. The core refuses the change if the labels changed after the browser read them. For a record of another session, the browser takes the session lock for the time of the write and uses the atomic rewrite of `labels.json`. If another app has the session open, the browser does not change it. The statistics use the counts of the session row (`core.counts`). The app writes them as a CSV file and as an HTML page with inline SVG charts (`<data root>\reports`). [The data set export](dataset-export.md) gives the manifest of the export.
+
 ## 17. Items that are open
 
 | Item | Issue |
