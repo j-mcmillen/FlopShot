@@ -1,0 +1,137 @@
+{
+ "format": "flopshot-analysis",
+ "format_version": 1,
+ "record": 1,
+ "session_id": "05eb487d-beff-4607-a4be-a47777c7da46",
+ "run": 1,
+ "origin": "live",
+ "created_utc": "2026-12-20T19:30:36.238767Z",
+ "app": {
+  "version": "0.1.0",
+  "commit": null
+ },
+ "analysis_version": "0.1.0",
+ "detector": "classic",
+ "calibration_id": "cam-2026-12-14-1",
+ "session_calibration_id": "sess-2026-12-20-1",
+ "result": "ok",
+ "error": null,
+ "cameras_used": [
+  "a",
+  "b"
+ ],
+ "cameras": {
+  "a": {
+   "frames": [
+    0
+   ],
+   "ball_images": 3,
+   "club_images": 1,
+   "text": ""
+  },
+  "b": {
+   "frames": [
+    0
+   ],
+   "ball_images": 3,
+   "club_images": 1,
+   "text": ""
+  }
+ },
+ "times": {
+  "flash_us": [
+   41205431,
+   41206931,
+   41208431
+  ],
+  "impact_us": 41205961,
+  "impact_utc": "2026-12-20T19:30:35.179417Z",
+  "duration_ms": 412
+ },
+ "shot": {
+  "ball_speed_mps": {
+   "value": 52.3,
+   "uncertainty": 0.25,
+   "status": "measured",
+   "confidence": 0.97,
+   "method": "two_cameras"
+  },
+  "vla_deg": {
+   "value": 17.8,
+   "uncertainty": 0.2,
+   "status": "measured",
+   "confidence": 0.95,
+   "method": "two_cameras"
+  },
+  "hla_deg": {
+   "value": -1.6,
+   "uncertainty": 0.35,
+   "status": "measured",
+   "confidence": 0.9,
+   "method": "two_cameras"
+  },
+  "club_speed_mps": {
+   "value": 38.1,
+   "uncertainty": 0.6,
+   "status": "measured",
+   "confidence": 0.85,
+   "method": "two_cameras"
+  },
+  "spin_rate_rpm": {
+   "value": 7100,
+   "uncertainty": 1500,
+   "status": "estimated",
+   "confidence": 0.4,
+   "method": "model"
+  },
+  "spin_axis_deg": {
+   "value": null,
+   "uncertainty": null,
+   "status": "none",
+   "confidence": null,
+   "method": null
+  }
+ },
+ "radar": {
+  "club_speed_mps": {
+   "value": 37.5,
+   "uncertainty": 0.8,
+   "status": "measured",
+   "confidence": 0.8,
+   "method": "radar"
+  },
+  "ball_speed_mps": {
+   "value": 51.6,
+   "uncertainty": 1.0,
+   "status": "measured",
+   "confidence": 0.75,
+   "method": "radar"
+  }
+ },
+ "quality": {
+  "examined": [
+   "one_camera",
+   "few_ball_images",
+   "club_overlap",
+   "ball_not_found",
+   "saturated",
+   "no_session_calibration",
+   "unit_moved",
+   "movement_not_known",
+   "calibration_scale_warning"
+  ],
+  "flags": [
+   {
+    "name": "movement_not_known",
+    "camera": null,
+    "keys": [
+     "vla_deg",
+     "hla_deg"
+    ],
+    "value": null,
+    "text": "The frames show no background. The movement check cannot tell if the unit moved."
+   }
+  ]
+ },
+ "_example": "INVENTED VALUES. No analysis program made this file."
+}

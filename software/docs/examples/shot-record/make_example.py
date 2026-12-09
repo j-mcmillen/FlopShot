@@ -65,6 +65,87 @@ def synthetic_image(camera: str, flash_x: list[int]) -> np.ndarray:
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
 
 
+MPS_TO_MPH = 3600 / 1609.344   # 1 mile = 1609.344 m
+
+
+def shot_value(value, uncertainty, status, confidence, method) -> dict:
+    """One value object of analysis.json (format section 12.3). Status "none": all null."""
+    if status == "none":
+        return {"value": None, "uncertainty": None, "status": "none", "confidence": None, "method": None}
+    return {"value": value, "uncertainty": uncertainty, "status": status, "confidence": confidence,
+            "method": method}
+
+
+QUALITY_EXAMINED = ["one_camera", "few_ball_images", "club_overlap", "ball_not_found", "saturated",
+                    "no_session_calibration", "unit_moved", "movement_not_known",
+                    "calibration_scale_warning"]
+
+
+def write_analysis(rec_dir: Path, session_id: str, app: dict, end_us: int, trigger_us: int,
+                   flash_us: list[int]) -> None:
+    """analysis.json and output.json (format section 12). INVENTED values: no analysis program
+    made them, and they do not come from the example images or the example radar data."""
+    started_us = end_us + 180_000            # the record is complete (created_utc of shot.json)
+    done_us = started_us + 412_000           # the analysis took 412 ms
+    shot = {
+        "ball_speed_mps": shot_value(52.3, 0.25, "measured", 0.97, "two_cameras"),
+        "vla_deg": shot_value(17.8, 0.2, "measured", 0.95, "two_cameras"),
+        "hla_deg": shot_value(-1.6, 0.35, "measured", 0.9, "two_cameras"),
+        "club_speed_mps": shot_value(38.1, 0.6, "measured", 0.85, "two_cameras"),
+        "spin_rate_rpm": shot_value(7100, 1500, "estimated", 0.4, "model"),
+        "spin_axis_deg": shot_value(None, None, "none", None, None),
+    }
+    analysis = {
+        "format": "flopshot-analysis", "format_version": 1, "record": 1, "session_id": session_id,
+        "run": 1, "origin": "live", "created_utc": ctrl_to_utc(done_us), "app": app,
+        "analysis_version": "0.1.0", "detector": "classic",
+        "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
+        "result": "ok", "error": None,
+        "cameras_used": ["a", "b"],
+        "cameras": {
+            "a": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""},
+            "b": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""},
+        },
+        "times": {"flash_us": flash_us, "impact_us": trigger_us + 2650,
+                  "impact_utc": ctrl_to_utc(trigger_us + 2650), "duration_ms": 412},
+        "shot": shot,
+        "radar": {
+            "club_speed_mps": shot_value(37.5, 0.8, "measured", 0.8, "radar"),
+            "ball_speed_mps": shot_value(51.6, 1.0, "measured", 0.75, "radar"),
+        },
+        "quality": {"examined": QUALITY_EXAMINED, "flags": [
+            {"name": "movement_not_known", "camera": None, "keys": ["vla_deg", "hla_deg"], "value": None,
+             "text": "The frames show no background. The movement check cannot tell if the unit moved."},
+        ]},
+        "_example": "INVENTED VALUES. No analysis program made this file.",
+    }
+    (rec_dir / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8",
+                                           newline="\n")
+
+    # The OpenGolfSim output (format section 12.8): spin axis "none" -> 0.
+    message = {"type": "shot", "unit": "imperial", "shot": {
+        "ballSpeed": shot["ball_speed_mps"]["value"] * MPS_TO_MPH,
+        "verticalLaunchAngle": shot["vla_deg"]["value"],
+        "horizontalLaunchAngle": shot["hla_deg"]["value"],
+        "spinSpeed": float(shot["spin_rate_rpm"]["value"]),
+        "totalSpin": float(shot["spin_rate_rpm"]["value"]),
+        "spinAxis": 0.0,
+    }}
+    output = {
+        "format": "flopshot-output", "format_version": 1, "record": 1, "session_id": session_id,
+        "target": "opengolfsim", "analysis_file": "analysis.json", "analysis_run": 1,
+        "decision": "sent", "reason": None,
+        "replaced": [{"key": "spin_axis_deg", "status": "none", "field": "spinAxis", "sent": 0.0}],
+        "host": "127.0.0.1", "port": 3111, "message": message,
+        "sent_utc": ctrl_to_utc(done_us + 3_000), "outcome": "acknowledged",
+        "response": {"status": 200, "message": "Shot received"}, "error": None,
+        "created_utc": ctrl_to_utc(done_us + 41_000),
+        "_example": "INVENTED VALUES. No output program made this file.",
+    }
+    (rec_dir / "output.json").write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8",
+                                         newline="\n")
+
+
 def main() -> None:
     if SESSION.exists():
         shutil.rmtree(SESSION)
@@ -203,6 +284,8 @@ def main() -> None:
                           for f, v in (("club", "7i"), ("ball", "normal"), ("player", "Justin"))]}
     (rec_dir / "labels.json").write_text(json.dumps(labels, indent=1) + "\n", encoding="utf-8",
                                          newline="\n")
+
+    write_analysis(rec_dir, session_id, app, end_us, trigger_us, flash_us)
 
     session = {
         "format": "flopshot-session", "format_version": 1, "session_id": session_id, "name": "example",
