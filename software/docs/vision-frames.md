@@ -167,41 +167,57 @@ The fixture solver (task V3-T4) must give a matrix with these properties. If it 
 
 | Name | Definition | How to get it from the session calibration |
 | --- | --- | --- |
-| Target line | The +X axis of the fixture frame: the line through the reference point, in the direction to the target | - |
-| Aim | The direction of the target line (the fixture +X axis) in the unit frame. A unit vector. | Column 1 of `R_unit_fixture` |
-| Level | The direction of the fixture +Z axis in the unit frame. A unit vector. | Column 3 of `R_unit_fixture` |
-| Distance | The length from the origin of the unit frame (the optical centre of camera A) to the reference point of the fixture. Metres. | `|t_unit_fixture|` |
+| Target line | The line from the tee position to the target on the screen of the simulator. The session calibration measures it as the +X axis of the fixture frame: the line through the reference point, along the sight line, in the direction to the target. | - |
+| Aim | The direction of the target line (the fixture +X axis) in the unit frame. A vector of length 1. | Column 1 of `R_unit_fixture` |
+| Level | The direction of the fixture +Z axis in the unit frame. A vector of length 1. | Column 3 of `R_unit_fixture` |
+| Distance | The length from the origin of the unit frame (the optical centre of camera A) to the reference point of the fixture. Metres. | `|t_unit_fixture|` (`distance_m`) |
 
 The fixture +Y axis in the unit frame is column 2 of `R_unit_fixture`. It is equal to level × aim. Thus the aim and the level give the full rotation.
 
-The distance must be 0.5 m to 0.7 m (owner decision). The distance can be different in each session. If it is out of this range, the app tells the user (vision plan, section 4.4, step 6).
+The distance must be 0.5 m to 0.7 m (owner decision). The distance can be different in each session. A distance out of this range is a fail: the app does not use the session calibration and tells the user to move the unit (vision plan, section 4.4, step 6).
 
 The target line goes through the reference point. The target on the screen of the simulator is far away. Thus the analysis uses a line parallel to the target line through the ball of the shot (section 7). The lateral distance between the ball and the reference point does not change the launch angles.
 
-### 6.4 The level, with and without a spirit level
+The user points the sight line at the target. An error of the user is an offset of the aim. It is the same for all the shots of the session. The session calibration gives its estimate as `pointing_sigma_deg` (calibration fixture specification). The uncertainty of the horizontal launch angle does not include it.
 
-The definition of the level is always the same: **the direction of the fixture +Z axis in the unit frame**. The fixture +Z axis is perpendicular to the base of the fixture. Only the physical meaning of this direction changes:
+### 6.4 The level and the spirit level
 
-| Fixture | What the fixture +Z axis is | Effect on the shot data |
-| --- | --- | --- |
-| No spirit level. The base is on the mat. | The perpendicular to the mat. | The vertical launch angle is relative to the plane of the mat, not to the horizontal plane. If the mat rises 1 degree toward the target, each vertical launch angle is 1 degree less than relative to the horizontal plane. A slope to the side changes the horizontal launch angle and the spin axis by a small value. |
-| A spirit level, and the user adjusts the fixture or the mat until the spirit level shows level. | The true vertical, in the limit of the accuracy of the spirit level and of the adjustment. | The vertical launch angle is relative to the horizontal plane. |
-| A spirit level, but the user does not adjust. | The perpendicular to the mat, as without a spirit level. The spirit level only tells the user that the mat is not level. | As without a spirit level. |
+The definition of the level is always the same: **the direction of the fixture +Z axis in the unit frame**. The fixture +Z axis is perpendicular to the base of the fixture, and the base is on the mat. The glossary gives the same definition: "The direction of the +Z axis of the fixture frame relative to the unit. This axis is perpendicular to the base of the calibration fixture. It is the vertical direction only if the base is horizontal."
 
-The glossary defines the level as "the direction of the horizontal plane relative to the unit". That is correct only if the base of the fixture is level.
+Owner decision: the fixture has a spirit level (calibration fixture specification, section 10). The spirit level does not change the definition. It tells the user if the mat is level. The user can then make the mat level, for example with thin plates under the mat.
 
-A mat that is not level gives an offset of the vertical launch angle. 1 degree of slope is more than the first target of Vision 4 (0.5 degrees). The calibration fixture specification (task V1-T5) decides if the fixture has a spirit level.
+**Record.** The session calibration records `level_reference`. The app asks the user if the mat was made level.
+
+| `level_reference` | When | What the fixture +Z axis is | Vertical launch angle |
+| --- | --- | --- | --- |
+| `"spirit_level_adjusted"` | The spirit level of the fixture showed level. The user made the mat level if it was necessary. | The vertical direction, in the limit of the spirit level (approximately 0.25 degrees) | Relative to the horizontal plane |
+| `"mat"` (the default) | The user did not confirm that the mat is level, or the fixture has no spirit level (`spirit_level` false in the fixture definition) | The perpendicular to the mat | Relative to the plane of the mat, not to the horizontal plane |
+| `null` | Not known (for example a session calibration of an earlier version) | As `"mat"` | As `"mat"` |
+
+The analysis result keeps a copy of `level_reference` (shot record format, section 12).
+When `level_reference` is not `"spirit_level_adjusted"`, the analysis sets the quality flag `level_not_confirmed` on `vla_deg`, `hla_deg` and `spin_axis_deg` (vision design, section 10.1). Owner decision: this flag is a warning only, with a confidence factor of 0.95 (first value). It does not change the status: a measured value stays `measured`.
+
+**Effect of a mat that is not level.** The table gives the values that the analysis calculates relative to the mat, for a mat slope of 1 degree. The shot is the shot of section 11.1, relative to the horizontal plane: vertical launch angle 12.00 degrees, horizontal launch angle 2.50 degrees, spin axis +10.00 degrees.
+
+| Slope of the mat (1 degree) | `vla_deg` | `hla_deg` | `spin_axis_deg` |
+| --- | --- | --- | --- |
+| None (level mat) | 12.00 | 2.50 | 10.00 |
+| The mat rises toward the target (+X higher) | 11.00 | 2.49 | 10.04 |
+| The +Y side of the mat is higher | 12.04 | 2.29 | 11.02 |
+| The −Y side of the mat is higher | 11.95 | 2.71 | 8.98 |
+
+A slope of 1 degree toward the target gives 1.00 degree of error in the vertical launch angle. This is two times the first target of Vision 4 (0.5 degrees). The uncertainty of the launch angles does not include the slope. A comparison with the reference data (issue #138) must use sessions with `"spirit_level_adjusted"`, or show the flag.
 
 ### 6.5 Checks that use these definitions
 
-The fixture solver (task V3-T4) can do these checks. The values are first values.
+The fixture solver (task V3-T4) does these checks. The calibration fixture specification (section 14.3) gives the reason of each fail and the limits of the uncertainty of the aim and the level. The limits below are first values.
 
-| Check | Expected for a right-handed player | Failure |
+| Check | Expected for a right-handed player | Fail reason |
 | --- | --- | --- |
-| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m | Fail. The app tells the user to move the unit. |
-| Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | The unit is on the side of a left-handed player, or the fixture points away from the target. |
-| Aim, X component (column 1, row 1 of `R_unit_fixture`) | More than 0.5 (first value): the target line goes to the right in the image | The camera is turned or the fixture points the wrong way. |
-| Level, Y component (column 3, row 2 of `R_unit_fixture`) | Less than −0.5 (first value): up in the scene is up in the image | The camera is upside down or turned on its side. |
+| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m | `distance_out_of_range`. The app tells the user to move the unit. |
+| Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | `unit_side`: the unit is on the side of a left-handed player, or the fixture points away from the target. |
+| Aim: angle between column 1 of `R_unit_fixture` and the X axis of camera A | 45 degrees or less (row 1, column 1 is 0.707 or more): the target line goes to the right in the image | `fixture_direction`: the camera is turned, or the fixture points the wrong way. |
+| Level: angle between column 3 of `R_unit_fixture` and the up direction of camera A (−Y) | 60 degrees or less (row 2, column 3 is −0.5 or less): up in the scene is up in the image | `not_upright`: the camera is upside down or turned on its side. |
 
 ## 7. Target frame
 
