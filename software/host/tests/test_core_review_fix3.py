@@ -1,0 +1,66 @@
+"""Core: regression tests of the third app review (final check finding F6; the reviewer's
+scene final/mytests/test_fin_stop.py::test_fin_extension_behind_ball_present_then_esc_then_r).
+"""
+
+from __future__ import annotations
+
+import time
+
+from test_core_stop_path import AT_ONCE_S, Rig, SlowLink
+
+from flopshot.core.arm import TAG_AUTO, TAG_USER
+
+
+def test_a_user_extension_that_waited_does_not_arm_after_a_stop() -> None:
+    """F6: armed; 'ball present' waits 1.5 s for its ack; R (a user extension waits for the
+    send lock); Esc; R again. The extension went after the stop from IDLE, without the tee
+    watcher settings of an arm from IDLE. Now it is refused, and the second R arms with the
+    settings."""
+    link = SlowLink({"ball present": 1.5})
+    rig = Rig(link)
+    arm = rig.arm
+    preps: list[str] = []
+
+    def prep(safe):  # type: ignore[no-untyped-def]
+        preps.append("prep")
+        safe.request("get")
+        return "PREP"
+
+    try:
+        rig.armed()
+        rig.host.prep_fn = prep
+        assert arm.ball_present()
+        rig.pump_until(lambda: "ball present" in link.commands())
+        arm.ready()  # the user extension: it waits behind 'ball present'
+        time.sleep(0.1)
+        esc = time.monotonic() - link.t0
+        arm.stop("user")
+        rig.pump_until(lambda: "stop" in link.commands() and arm._stops_out == 0, 1.0)
+        assert link.time_of("stop") - esc < AT_ONCE_S
+        arm.ready()  # the user arms again
+        rig.pump_until(lambda: arm.owned and not arm._arm_running, 4.0)
+        rig.pump(0.2)
+        cmds = link.commands()
+        after = cmds[cmds.index("stop") + 1 :]
+        # Only the arm from IDLE: its settings first ('get'), then one arm command.
+        assert after == ["get", "ready 300"], cmds
+        assert preps == ["prep"] and rig.host.prepared == ["PREP"]
+        assert any("User extension not sent" in m and "Push R" in m for m in rig.host.messages)
+        assert arm.controller == "armed" and not arm.stop_pending
+    finally:
+        rig.close()
+
+
+def test_the_send_check_refuses_extensions_of_an_old_arm_session() -> None:
+    link = SlowLink({})
+    rig = Rig(link)
+    arm = rig.arm
+    try:
+        rig.armed()
+        now = arm._arm_no
+        assert arm._send_check(TAG_USER, now) == ""
+        assert arm._send_check(TAG_AUTO, now) == ""
+        assert "Push R" in arm._send_check(TAG_USER, now - 1)
+        assert arm._send_check(TAG_AUTO, now - 1)
+    finally:
+        rig.close()

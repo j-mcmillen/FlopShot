@@ -36,7 +36,9 @@ The rules (design 9 and 9.1):
 - Check at the send: each arm job checks the rules again in the runner thread, just before
   it sends (``_send_check``). If the rules do not permit it now, the job raises
   ``ArmNotSent`` and the controller gets nothing. An automatic extension also needs the same
-  arm session (``_arm_no``) that it was queued for, an app's arm and no stop intention.
+  arm session (``_arm_no``) that it was queued for, an app's arm and no stop intention. A
+  user extension also needs the same arm session (final check finding F6: else it armed
+  from IDLE without the tee watcher settings).
 - An arm command without an answer (ack time-out, link lost) is "possibly done": the state
   is armed until the end of the arm time of that command, ``unconfirmed`` is True, and the
   user is told to push R again.
@@ -929,6 +931,11 @@ class ArmManager:
             arm_no != self._arm_no or self.controller != "armed" or not self.owned
         ):
             return "The arm session of this extension ended."
+        if tag == TAG_USER and arm_no != self._arm_no:
+            # Final check finding F6: a user extension that waited (for example behind a
+            # 'ball present' that waits for its ack) must not arm from IDLE after a stop
+            # without the tee watcher settings of an arm from IDLE. The user pushes R again.
+            return "The arm session of this extension ended. Push R to arm again."
         return ""
 
     def _submit_stop(self, why: str) -> None:
