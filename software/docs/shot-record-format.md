@@ -17,7 +17,7 @@ The folder [examples/shot-record/](examples/shot-record/) has one example sessio
 ## 3. Rules
 
 - **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 5.2).
-- **The raw data does not change.** The app writes the files of a record one time. Only two files can change after the record is complete: the labels file (`labels.json`) and the image label file (`annotations.json`, section 5.8). The analysis adds result files after the record is complete. It does not change a file that is there (section 12).
+- **The raw data does not change.** The app writes the files of a record one time. Only two files can change after the record is complete: the labels file (`labels.json`) and the image label file (`annotations.json`, section 5.9). The analysis adds result files after the record is complete. It does not change a file that is there (section 12).
 - **A record is complete or it is not there.** The app writes a new record into a folder with the extension `.partial`. When all files are complete, the app renames the folder. A program that reads the data ignores the folders with the extension `.partial`.
   - The app writes the main JSON file (`shot.json` or `missed.json`) last, after all the other files are on the disk. Thus a `.partial` folder with a valid main JSON file is complete.
   - Windows can refuse the rename for a short time, for example while an antivirus program examines a new file. The app tries the rename again for approximately 20 s. If the rename is still refused, the app keeps the record in a list and tries again before each new record, and at the end of the session.
@@ -63,7 +63,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | --- | --- | --- |
 | `shot.json` | The record: times, settings, the controller record, camera data, checks | No |
 | `labels.json` | Club, ball, player, reports, note, and the history of the changes | Yes |
-| `annotations.json` | The image labels: ball circles, club heads, image tags, the examinations of the images, and the history of the changes (section 5.8). Only in a record where a source labelled or examined an image. | Yes |
+| `annotations.json` | The image labels: ball circles, club heads, image tags, the examinations of the images, and the history of the changes (section 5.9). Only in a record where a source labelled or examined an image. | Yes |
 | `cam_a_0.png`, `cam_b_0.png`, ... | The images of camera A and camera B, one file for each frame (section 5.4) | No |
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
@@ -215,13 +215,13 @@ The app does the checks immediately after the shot. The design document gives th
 
 A later program can do the checks again with a newer check set. It writes the result in a new file, for example `checks_v2.json`. It does not change `shot.json`.
 
-### 5.8 annotations.json (image labels)
+### 5.9 annotations.json (image labels)
 
 This file contains the image labels of a shot record. An image label is a mark that tells where the ball or the club head is in a frame. The file also contains the image tags and the examinations of the images. The labelling tool (vision plan, milestone Vision 9), the first detector and the VLM labeller write it. A training set for a detector and the benchmark read it.
 
 This file is apart from `labels.json` (section 5.2). `labels.json` contains the labels of the shot: club, ball type, player, reports and note. `annotations.json` contains only the marks in the images.
 
-#### 5.8.1 Words in this section
+#### 5.9.1 Words in this section
 
 | Word | Meaning |
 | --- | --- |
@@ -231,18 +231,18 @@ This file is apart from `labels.json` (section 5.2). `labels.json` contains the 
 | Club box | An image label for one image of the club head: a rectangle in image coordinates |
 | Image tag | A word that tells a condition of the image, for example glare |
 | Examination | A statement that a source looked for all the objects of a kind in one image. Thus an image with an examination and with no ball circle has no ball. |
-| Source | Who made an item: `"finder"`, `"human"` or `"vlm"` (section 5.8.4) |
-| Current item | An item with the state `"active"` (section 5.8.6) |
+| Source | Who made an item: `"finder"`, `"human"` or `"vlm"` (section 5.9.4) |
+| Current item | An item with the state `"active"` (section 5.9.6) |
 | Image label store | The code that reads and writes this file (task V9-T1). No other code writes the file. |
 
-#### 5.8.2 The file
+#### 5.9.2 The file
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `format` | text | `"flopshot-annotations"` |
 | `format_version` | number | `1`. This is the version of this file. Section 10 gives the rules for a change. |
 | `items` | list | All the items of the record, in the sequence of their `id`. The image label store does not remove an item. |
-| `history` | list | Each change of the state of an item (section 5.8.7) |
+| `history` | list | Each change of the state of an item (section 5.9.7) |
 
 A record without this file has no image labels and no examinations: no source examined its images.
 
@@ -254,28 +254,28 @@ Fields of each item. The column "Types" tells which item types have the field.
 | `type` | all | text | `"ball"`, `"club"`, `"tag"` or `"examination"` |
 | `camera` | all | text | `"a"` or `"b"` |
 | `frame` | all | number | The frame number, as `frame` in `cameras.<camera>.frames` of `shot.json` (section 5.4). The image `cam_a_0.png` has `camera` `"a"` and `frame` `0`. |
-| `source` | all | text | `"finder"`, `"human"` or `"vlm"` (section 5.8.4) |
+| `source` | all | text | `"finder"`, `"human"` or `"vlm"` (section 5.9.4) |
 | `source_version` | all | text | The version of the detector for `"finder"`, the name of the model for `"vlm"`. `null` for `"human"`. |
 | `prompt_version` | all | text | Optional, only for `"vlm"`: the version of the request text that the labeller sent to the model. `null` if not known. |
 | `person` | all | text | Optional, only for `"human"`: the name of the person. `null` if not known. |
 | `confidence` | ball, club, tag | number | 0 to 1, from the source. `null` if the source gives no confidence. Always `null` for `"human"`. |
 | `created_utc` | all | time | When the source made the item |
-| `state` | all | text | `"active"`, `"replaced"`, `"removed"` or `"outdated"` (section 5.8.6) |
-| `replaces` | ball, club, tag | list | Only for `"human"`: the ids of the items that this item replaces (section 5.8.5). Empty for a new item. |
-| `confirmed_from` | ball, club, tag | number | Only for `"human"`: the id of the item that the person confirmed without a change (section 5.8.5). `null` for a new or a corrected item. |
-| `x`, `y`, `r` | ball | number | The ball circle (section 5.8.3) |
-| `flash` | ball, club | number | The flash that made this image of the object (section 5.8.3). `null` if not known, or if more than one flash made it. |
+| `state` | all | text | `"active"`, `"replaced"`, `"removed"` or `"outdated"` (section 5.9.6) |
+| `replaces` | ball, club, tag | list | Only for `"human"`: the ids of the items that this item replaces (section 5.9.5). Empty for a new item. |
+| `confirmed_from` | ball, club, tag | number | Only for `"human"`: the id of the item that the person confirmed without a change (section 5.9.5). `null` for a new or a corrected item. |
+| `x`, `y`, `r` | ball | number | The ball circle (section 5.9.3) |
+| `flash` | ball, club | number | The flash that made this image of the object (section 5.9.3). `null` if not known, or if more than one flash made it. |
 | `at_rest` | ball | true or false | `true`: the ball did not move during the exposure (the ball before the impact). `null` if not known. |
-| `partial` | ball, club | true or false | `true`: a part of the object image is hidden (for example by the club) or outside the image (section 5.8.3) |
-| `x_min`, `y_min`, `x_max`, `y_max` | club | number | The club box (section 5.8.3) |
-| `ref_x`, `ref_y` | club | number | Optional: the reference point of the club head (section 5.8.3). `null` if not given. |
-| `tag` | tag | text | The name of the image tag (section 5.8.8) |
+| `partial` | ball, club | true or false | `true`: a part of the object image is hidden (for example by the club) or outside the image (section 5.9.3) |
+| `x_min`, `y_min`, `x_max`, `y_max` | club | number | The club box (section 5.9.3) |
+| `ref_x`, `ref_y` | club | number | Optional: the reference point of the club head (section 5.9.3). `null` if not given. |
+| `tag` | tag | text | The name of the image tag (section 5.9.8) |
 | `note` | tag | text | Optional: a note in words. Empty if none. |
 | `kinds` | examination | list | The kinds of image label that the source looked for in the image: `"ball"`, `"club"`, or both |
 
 A field that is "only for" a source is `null` (or empty, for a list) for the other sources. A reader accepts an item without an optional field.
 
-#### 5.8.3 Geometry
+#### 5.9.3 Geometry
 
 All positions are in image coordinates, as the vision frames document defines them (`vision-frames.md`, task V1-T2, issue #64): pixels, `x` to the right, `y` down. The point (0, 0) is the centre of the top-left pixel. The values are decimal numbers. The image size is in `width` and `height` of the frame in `shot.json` (1280 by 800 at this time). The analysis uses the same geometry for a ball (`vision-design.md`, task V1-T1, issue #63).
 
@@ -297,7 +297,7 @@ The geometry of the club head is a box, not a point and not an outline. The reas
 2. A person marks a box with two points. An outline needs many points. The first target of the labelling tool is 100 images in 20 minutes (vision plan, Vision 9).
 3. A point alone does not tell the size of the club head. Thus a detector cannot learn from it. The optional point `ref_x`, `ref_y` gives the point that the speed calculation needs.
 
-#### 5.8.4 Sources
+#### 5.9.4 Sources
 
 | Source | Who makes the item | `source_version` | `confidence` |
 | --- | --- | --- | --- |
@@ -305,11 +305,11 @@ The geometry of the club head is a box, not a point and not an outline. The reas
 | `"human"` | A person, in the labelling tool | `null` | `null` |
 | `"vlm"` | A vision language model, through the VLM labeller (task V10-T1) | The name of the model, as the API gives it, for example `"claude-sonnet-4-5"` | The confidence that the model gives, or `null` |
 
-An item has one source. The image label store does not merge the items of two sources. Thus the items of two sources for the same object stay apart (section 5.8.5).
+An item has one source. The image label store does not merge the items of two sources. Thus the items of two sources for the same object stay apart (section 5.9.5).
 
-#### 5.8.5 Changes: correction, confirmation, removal
+#### 5.9.5 Changes: correction, confirmation, removal
 
-The image label store does not change the geometry, the tag or the source of an item after it wrote the item. It changes only the field `state`. Each change of `state` gets an entry in `history` (section 5.8.7). Thus the file keeps each value that a source gave.
+The image label store does not change the geometry, the tag or the source of an item after it wrote the item. It changes only the field `state`. Each change of `state` gets an entry in `history` (section 5.9.7). Thus the file keeps each value that a source gave.
 
 | Action | What the image label store writes |
 | --- | --- |
@@ -318,7 +318,7 @@ The image label store does not change the geometry, the tag or the source of an 
 | A person confirms an item without a change | A new item with the source `"human"`, a copy of the geometry (or of the tag) and of `flash`, `at_rest` and `partial`, `replaces` = the id of the old item and `confirmed_from` = the id of the old item. The old item gets the state `"replaced"`. |
 | Two sources marked the same object, and a person corrects or confirms it | One new human item. `replaces` contains the ids of all the items of that object. Each of these items gets the state `"replaced"`. For a confirmation, `confirmed_from` is the id of the item that the person selected. |
 | A person removes an item (the object is not there) | The item gets the state `"removed"` |
-| A source examines an image again (section 5.8.6) | The older items of that source get the state `"outdated"` |
+| A source examines an image again (section 5.9.6) | The older items of that source get the state `"outdated"` |
 
 Thus:
 
@@ -326,7 +326,7 @@ Thus:
 - A confirmation and a correction are different: a confirmation has `confirmed_from`. The accuracy of a source is the difference between its items and the human items that replace them (task V10-T3).
 - Two sources for the same object stay apart until a person decides. The review queue (task V9-T4) compares the current items of the different sources in one image. Two ball circles "agree" if their centres and their radii are near. Task V9-T4 gives the limits. First values: 3 pixels for the centre, 2 pixels for the radius.
 
-#### 5.8.6 States of an item and of an image
+#### 5.9.6 States of an item and of an image
 
 States of an item:
 
@@ -355,7 +355,7 @@ Rules:
 - After a human examination, a source can examine the image again (for example a newer detector). Its new items stay current. The image stays "examined by a person". The review queue can show the image again if the new items do not agree with the human items.
 - An image tag does not have an examination. An image without a tag is not a statement that the condition is absent.
 
-#### 5.8.7 History
+#### 5.9.7 History
 
 Each entry of `history`:
 
@@ -375,7 +375,7 @@ This is the method of `labels.json` (section 5.2): `old` and `new` for each chan
 - The command "undo" of the labelling tool uses the method of section 5.2. It finds the last change with the source `"human"` and ignores the entries of other sources. For each entry of that change, from the last entry to the first, it sets the state of the item to `old`. If `old` is `null` (a new item), it sets `"removed"`. It adds one entry for each item, with the source `"human"` and one `utc`. It does not remove entries. A second undo sets all the states back ("redo").
 - The image label store refuses an undo that would make an item current while an item that replaced it is current. This can occur only if a different command changed the same items between the two.
 
-#### 5.8.8 Image tags
+#### 5.9.8 Image tags
 
 Start list:
 
@@ -389,7 +389,7 @@ Start list:
 | `dark` | The frame has no strobe light |
 | `not_usable` | Do not use this image for training. The `note` tells why. |
 
-"Ball not in the frame" is not a tag. The examination gives it (section 5.8.6): a human examination with the kind `"ball"` and no current human ball circle. Thus two different methods cannot give two different answers.
+"Ball not in the frame" is not a tag. The examination gives it (section 5.9.6): a human examination with the kind `"ball"` and no current human ball circle. Thus two different methods cannot give two different answers.
 
 To add a tag:
 
@@ -398,7 +398,7 @@ To add a tag:
 - A user can add a tag in the settings of the labelling tool. Such a tag starts with `user_`, for example `user_wet_ball`. Thus it cannot be the same as a later standard tag.
 - A reader keeps a tag that it does not know. The labelling tool shows its name.
 
-#### 5.8.9 Write rules
+#### 5.9.9 Write rules
 
 - **When.** This file changes after the record is complete. The storage writer does not write it when it writes the record. The image label store makes the file at the first item. It never writes the file in a `.partial` folder. A missed-shot record (section 8) has no images, thus it has no `annotations.json`.
 - **Who.** Only the image label store writes the file. The labelling tool (tasks V9-T2 and V9-T3), the VLM batch run (task V10-T2) and a detector run use it. The analysis does not write this file.
@@ -411,7 +411,7 @@ To add a tag:
 - **Wrong references.** A reader ignores an item whose camera or frame is not in `shot.json`, or whose frame has no image file, and tells the problem. A reader ignores an id in `replaces` that is not in the file.
 - **Size.** Less than 50 KB for one record (first estimate). Section 9 does not change.
 
-#### 5.8.10 What the export for training needs
+#### 5.9.10 What the export for training needs
 
 The export of the image labels (task V9-T5) is not designed here. This file gives it the data to select:
 
@@ -423,7 +423,7 @@ The export of the image labels (task V9-T5) is not designed here. This file give
 
 The image size comes from `shot.json`. The field `person` is a name: the export can leave it out.
 
-#### 5.8.11 Example
+#### 5.9.11 Example
 
 The shot of record 0001 has one frame from each camera, with 4 flashes. Flashes 0 and 1 occurred before the impact, flashes 2 and 3 after the impact. The finder examined both images for balls. A VLM examined the image of camera A for balls and the club. Then a person examined the image of camera A:
 
@@ -633,4 +633,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Clarifications, no change of the data: the empty `.partial` folder at the start of a record and the orphan names with `T` and `Z` (section 4.1); the completion of a `.partial` folder, the data that the app keeps as it is, numbers that are not finite (section 3); undo of key L (section 5.2); `controller.shot_id` and `clock` of a missed-shot record (section 8); the orphan name suffix (section 6.4); GiB (section 9). |
 | 1 | 2026-12 | New optional field: `settings` (`arm_time_s`) in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarifications, no change of the data: `cameras.<x>.settings` changes when the user changes a camera control; a session that the app opens again keeps `settings.arm_time_s` (section 6.1). |
-| 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.8, issue #66) and the analysis result `analysis.json` (section 12, issue #65). Changed rule: `annotations.json` can change after the record is complete, and the analysis adds files to a complete record (section 3). No change of `format_version` (section 10). |
+| 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.9, issue #66) and the analysis result `analysis.json` (section 12, issue #65). Changed rule: `annotations.json` can change after the record is complete, and the analysis adds files to a complete record (section 3). No change of `format_version` (section 10). |
