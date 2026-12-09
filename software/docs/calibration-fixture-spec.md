@@ -94,6 +94,7 @@ The sight line can be at a small angle to the line from `B1` to `B2`: `aim_offse
 The tool that makes the fixture definition turns the measured positions by `aim_offset_deg` one time (section 12.2). It stores the positions in the fixture frame.
 Thus `aim_offset_deg` in the fixture definition is information only. No later step turns the aim: not the fixture solver, not the analysis. Column 1 of `R_unit_fixture` is the sight line.
 The aim of a session calibration is relative to the sight line of the fixture.
+The analysis result gives the position of the ball before the impact also in the fixture frame (`ball_at_rest.position_fixture_m`, coordinate frames document, section 7).
 
 ## 5. Ball positions
 
@@ -114,7 +115,7 @@ Design positions of the ball centres in the fixture frame (first values):
 - The far row is higher than the near row. Thus the near row does not hide it (section 6.3).
 - No ball is on the side of the unit (all the balls have Y ≥ 0). Thus no ball is much nearer to the unit than the reference point.
 
-The owner made the range smaller (0.5 m to 0.7 m). The size of the fixture is set by the view at 0.5 m, and this does not change. At 0.7 m the ball images are larger than at 1.0 m and the errors are smaller (section 5.4). No number shows a problem with the four positions. Thus the positions do not change.
+The owner made the range smaller (0.5 m to 0.7 m). The size of the fixture is set by the view at 0.5 m, and this does not change. The smaller range makes the ball images at the far end larger and the errors smaller (section 5.4). No number shows a problem with the four positions. Thus the positions do not change.
 
 ### 5.2 What each ball gives
 
@@ -643,102 +644,152 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
 
 ### 14.1 Inputs of the fixture solver
 
-- The calibration frames of camera A and camera B of one session calibration (calibration record, task V3-T10). The fixture does not move, thus all the frames show the same image.
-- The camera calibration (`calibration_id`, task V3-T2): the lens data of each camera and the position of camera B relative to camera A.
+- The calibration frames of camera A and camera B of one session calibration (calibration record, task V3-T10). The fixture does not move, thus all the frames of one camera show the same image.
+- The camera calibration (`calibration_id`, task V3-T2): the lens data of each camera and the position of camera B relative to camera A (`R_unit_cam_b`, `t_unit_cam_b`).
 - The fixture definition (section 13).
+- The answer of the user about the spirit level (section 10), if the fixture definition has `spirit_level` true.
 
 ### 14.2 Steps of the fixture solver
 
-1. **Detect.** Run the first detector (task V4-T1) on each calibration frame, with a ball image radius of 26 to 60 pixels. For each camera, collect the ball images at the same position (within 2 pixels) in the frames. Use the mean centre of each ball. A ball image must be in half of the frames or more.
-2. **Refine.** Near each ball image, find the outline points. Remove the points in the bottom sector of 60 degrees (the seat, section 8.2). Fit the image of a sphere to the points.
-3. **Image of a sphere.** The outline of a sphere off the optical axis is an ellipse. Its centre is not the projection of the centre of the sphere. For the fixture at 0.5 m the difference is 0.15 to 0.37 pixel. At the corner of the image it is 1.4 pixels. This is more than the permitted error (section 5.4). Thus the solver must use the exact image of the sphere (or correct the centre for it), with the lens data of the camera calibration.
-4. **Pairs.** A ball image of camera A and a ball image of camera B are a candidate pair if the image of camera B is 3 pixels or less from the epipolar line (first value), and if the depth is 0.4 m to 1.3 m.
-5. **Names.** Calculate the position of each candidate pair from the two cameras. For each set of four positions and each of the 24 orders of the names `B1` to `B4`, compare the six distances with the fixture definition. Keep the best order. It must have an RMS difference of 3 mm or less, and the next order must have 8 mm or more (first values; the arrangement gives 15.65 mm or more, section 5.5).
-6. **Mirror.** Calculate the sign of (B2 − B1) × (B3 − B1) · (B4 − B1). It must be the sign of the fixture definition.
-7. **Fit.** Fit the fixture to the ball centres of the two cameras: minimise the difference between the measured image positions and the image positions of the fixture balls. The unknowns are the rotation and the position of the fixture in the unit frame (six values) and the factor k on the position of camera B relative to camera A (one value). Start from the positions of step 5. Use the measured positions of the fixture definition.
-8. **Checks.** Do the checks of section 14.3.
-9. **Correction.** If the scale needs a correction (section 14.3), multiply the position of camera B relative to camera A by k. Then do the fit of step 7 again with k = 1. The correction does not change the camera calibration file.
-10. **Result.** Calculate the results of section 14.5 and their uncertainty from the fit.
+The fixture solver does its own fit of the sphere outline for the balls of the fixture. It does not use the acceptance rules of the first detector (vision design, section 7.3), because the seat is a part of the outline of each ball (section 8.2). The detector interface does not change. The fixture solver uses two functions that the vision design makes available: the region stage of the first detector, and the circle fit with edge points from the caller.
+
+1. **Mean image.** For each camera, calculate the mean of the calibration frames (pixel by pixel). This decreases only the sensor noise (section 5.4).
+2. **Regions.** Run the region stage of the first detector on the mean image of each camera, with a ball image radius of 33 to 62 pixels (section 6.2). Each region that can be a ball is a candidate.
+3. **Outline, pass 1.** For each candidate, find the outline points on 128 radial lines from the centre of the region (first value; sub-pixel maximum of the gradient). Remove the points in a sector of 120 degrees, centred on the down direction of the image. The frames document (section 6.5) requires that up in the scene is up in the image within 60 degrees. Thus this sector covers the seat. Fit a circle to the other points with the circle fit of the vision design.
+4. **Image of a sphere.** The outline of a sphere off the optical axis is an ellipse. Its centre is not the projection of the centre of the sphere. The difference is along the line from the principal point to the ball image: Δ = f × (tan(θ + α) + tan(θ − α)) / 2 − f × tan θ, where θ is the angle between the optical axis and the line to the ball, and α = asin(R / distance to the ball). For the fixture at 0.5 m, Δ is 0.15 to 0.37 pixel. At the corner of the image it is 1.4 pixels. This is more than requirement FX-1. Thus the solver corrects each centre by Δ (in undistorted image coordinates, with the lens data of the camera calibration), or fits the exact image of the sphere.
+5. **Pairs.** A ball image of camera A and a ball image of camera B are a candidate pair if the image of camera B is 3 pixels or less from the epipolar line (first value), and if the depth is 0.4 m to 0.9 m.
+6. **Names.** Calculate the position of each candidate pair from the two cameras. For each set of four positions and each of the 24 orders of the names `B1` to `B4`:
+   - Calculate the scale s that fits the six distances best to the fixture definition: s = Σ(d_obs × d_def) / Σ(d_def²).
+   - Calculate the RMS of (d_obs / s − d_def) over the six pairs.
+   - The limit of the RMS is 4 × σd + 1 mm. σd = 2 × D² × σc / (f × b), with D the distance of the fixture and σc the largest `centre_sigma_px` of the ball images, minimum 0.1 pixel (first values).
+   - Accept the best order if its RMS is less than the limit, its s is 0.95 to 1.05, and the next order has an RMS of more than the limit and more than 3 times the best RMS. The arrangement gives 11.48 mm or more for a different order (section 5.5).
+   - If the best order has s outside 0.95 to 1.05, the reason is `scale_error_high`, not `fixture_not_found`.
+7. **Mirror.** Calculate the sign of (B2 − B1) × (B3 − B1) · (B4 − B1). It must be the sign of the fixture definition.
+8. **Fit.** Fit the fixture to the ball centres of the two cameras: minimise the difference between the measured image positions and the image positions of the fixture balls. The unknowns are the rotation and the position of the fixture in the unit frame (six values) and the scale error ε (one value). The fit puts camera B at `t_unit_cam_b` / (1 + ε). Thus ε is `scale_error_ratio`: (distances from the two cameras with the camera calibration) / (measured distances) − 1. Start from the positions of step 6. Use the positions of the fixture definition.
+9. **Outline, pass 2.** With the pose of step 8, project the seat of each ball (the contact circle and the side of the post) into each image. Remove the outline points that are within 2 pixels (first value) of the projected seat. Fit each circle again, correct it again (step 4), and do the fit of step 8 again.
+10. **Uncertainty.** Use σc = the largest of these values: the floor σfloor = 0.10 pixel (first value; task V12-T2 replaces it with a measured value), the RMS image residual of the fit × √(16 / 9), and the mean `centre_sigma_px` of the ball images. The covariance of the fit is σc² × (JᵀJ)⁻¹. The floor is not divided by the number of frames, because the systematic errors are the same in each frame. `aim_sigma_deg` = √(σ² of the turn about Z + σ² of the tilt about Y). `level_sigma_deg` = √(σ² of the tilt about X + σ² of the tilt about Y).
+11. **Checks.** Do the checks of section 14.3.
+12. **Correction.** If the scale check gives `scale_corrected` (section 14.3), the corrected position of camera B is `t_unit_cam_b` / (1 + `scale_error_ratio`). Do the fit of step 8 again with this position and ε = 0. The correction does not change the camera calibration file. The session calibration result stores the corrected position.
+13. **Result.** Make the result of section 14.5.
 
 ### 14.3 Checks and limits
 
-All the limits are first values.
+All the limits are first values. The limits of the aim, the level and the distance are owner decisions (8 December 2026).
 
-| Check | Balls | Pass | Warning | Fail |
+| Check | Balls | Pass | Warning (result used) | Fail (result not used) |
 | --- | --- | --- | --- | --- |
-| Aim (direction of fixture +X in the unit frame) | All four. `B1`-`B2` give the tilt. The far row gives the turn about Z. | Uncertainty 0.1 degree or less (1 sigma) | - | Uncertainty more than 0.1 degree: `uncertainty_high`. Aim more than 45 degrees from the X axis of camera A: `fixture_direction`. |
-| Level (direction of fixture +Z in the unit frame) | All four. `B1`-`B2` give the tilt along the target line. The far row gives the tilt across it. | Uncertainty 0.1 degree or less (1 sigma) | - | Uncertainty more than 0.1 degree: `uncertainty_high`. Fixture +Z more than 60 degrees from the up direction of camera A: `not_upright`. |
-| Distance (camera A to the reference point) | The reference point from the fit (below `B1`) | 0.5 m to 1.0 m | - | Outside 0.5 m to 1.0 m: `distance_out_of_range`. The app tells the user to move the unit. |
-| Scale | All six pairs in the fit. The four pairs between the near row and the far row (`B1`-`B3`, `B1`-`B4`, `B2`-`B3`, `B2`-`B4`) give the depth scale. | \|k − 1\| is 0.3 % or less | \|k − 1\| more than 0.3 % and 2 % or less: the solver corrects the position of camera B (step 9). Reason `scale_corrected`. The quality flag `calibration_scale_warning` goes on the shots of this session calibration. | \|k − 1\| more than 2 %: `scale_error_high`. Tell the user to do the camera calibration again. |
-| Scale check possible | All four | 3 × uncertainty of k is 0.3 % or less | 3 × uncertainty of k more than 0.3 %: `scale_check_weak` | - |
-| Position of camera B relative to camera A: epipolar distance | Each ball in the two cameras (after the correction of step 3) | RMS 0.5 pixel or less | RMS more than 0.5 pixel and 1.5 pixels or less: `epipolar_warning` | RMS more than 1.5 pixels: `epipolar_error_high`. Tell the user to do the camera calibration again. |
+| Aim (column 1 of `R_unit_fixture`) | All four. `B1`-`B2` give the tilt. The far row gives the turn about Z. | `aim_sigma_deg` 0.1 or less | `aim_sigma_deg` more than 0.1 and 0.25 or less: `accuracy_below_target` | `aim_sigma_deg` more than 0.25: `uncertainty_high` |
+| Level (column 3 of `R_unit_fixture`) | All four. `B1`-`B2` give the tilt along the target line. The far row gives the tilt across it. | `level_sigma_deg` 0.1 or less | `level_sigma_deg` more than 0.1 and 0.15 or less: `accuracy_below_target` | `level_sigma_deg` more than 0.15: `uncertainty_high` |
+| Direction (coordinate frames document, section 6.5) | All four | The three checks of that section pass | - | Aim more than 45 degrees from the X axis of camera A (row 1, column 1 of `R_unit_fixture` less than 0.707): `fixture_direction`. Level more than 60 degrees from the up direction of camera A (row 2, column 3 more than −0.5): `not_upright`. The unit is not on the -Y side: `unit_side`. |
+| Distance (`distance_m`) | The reference point from the fit (below `B1`) | 0.5 m to 0.7 m | - | Outside 0.5 m to 0.7 m: `distance_out_of_range`. The app tells the user to move the unit. |
+| Scale (`scale_error_ratio`) | All six pairs in the fit. The four pairs between the near row and the far row (`B1`-`B3`, `B1`-`B4`, `B2`-`B3`, `B2`-`B4`) give the depth scale. | \|ε\| 0.3 % or less | \|ε\| more than 0.3 % and 2 % or less: the solver corrects the position of camera B (step 12). Reason `scale_corrected`. | \|ε\| more than 2 %: `scale_error_high`. Tell the user to do the camera calibration again. |
+| Scale check possible | All four | 3 × the uncertainty of ε is 0.3 % or less | 3 × the uncertainty of ε is more than 0.3 %: `scale_check_weak`. The solver does not correct the scale. | - |
+| Position of camera B relative to camera A: epipolar distance | Each ball in the two cameras (after step 4) | RMS 0.5 pixel or less | RMS more than 0.5 pixel and 1.5 pixels or less: `epipolar_warning` | RMS more than 1.5 pixels: `epipolar_error_high`. Tell the user to do the camera calibration again. |
 | Fit residual | All four | RMS image residual 0.5 pixel or less, and the position of each ball within 1.0 mm of the fixture definition | - | `fit_residual_high` (a ball moved, an incorrect fixture definition, or an incorrect ball image) |
-| Names of the balls | All four | Step 5 passes | - | `fixture_not_found` (no order passes) or `ball_ambiguous` (two orders pass) |
-| Mirror | All four | Step 6 passes | - | `mirror` |
+| Names of the balls | All four | Step 6 passes | - | `fixture_not_found` (no order passes) or `ball_ambiguous` (two orders pass) |
+| Mirror | All four | Step 7 passes | - | `mirror` |
 | Fixture definition | - | Measured positions | `fixture_not_measured`: the app uses the design positions. It does not correct the scale. | No fixture definition: `no_fixture_definition` |
+
+Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (more than 50 % of the outline points of a ball are in saturated pixels, first value).
 
 How the checks examine the position of camera B relative to camera A:
 
-- An error of the length of the baseline changes all the positions from the two cameras by the same factor. The scale check finds it as k. Example: a printed target of the camera calibration with a scale error of 0.5 % gives k ≈ 1.005.
+- An error of the length of the baseline changes all the positions from the two cameras by the same factor. The scale check finds it as `scale_error_ratio`. Example: a printed target of the camera calibration with a scale error of +0.5 % gives a calibrated baseline that is 0.5 % too long, and `scale_error_ratio` ≈ +0.005.
 - A tilt or a turn of camera B relative to camera A moves the ball images away from the epipolar lines. The epipolar check finds it. The solver does not correct it.
-- A turn of camera B about its vertical axis changes the disparity. At the distance of the fixture this looks almost like a scale error. Thus the correction of step 9 is correct near the distance of the session calibration. The shots are at this distance.
+- A turn of camera B about its vertical axis changes the disparity. At the distance of the fixture this looks almost like a scale error. Thus the correction of step 12 is correct near the distance of the session calibration. The shots are at this distance.
 
-### 14.4 Result status and reasons
+What the checks cannot find:
 
-- `ok`: all the checks pass.
-- `warning`: one or more warnings, no fail. The app keeps the result and shows the warnings.
-- `fail`: one or more fails. The app does not use the result. The app shows the reason and what to do.
+- A shift of a ball in the real part relative to the fixture definition (for example after a knock). A shift of the far row of 0.1 mm gives approximately 0.08 degrees of aim or 0.07 degrees of level, but the image residual is only 0.005 to 0.016 pixel (section 12.3). The fit residual check cannot find it.
+- A pointing error of the user (section 9.3).
 
-Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (a ball image has a large saturated area and its outline is not clear; first value: more than 50 % of its outline points saturated).
+### 14.4 Result status, reasons and quality flags
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | All the checks pass. |
+| `warning` | One or more warnings, no fail. The app uses the result and shows the reasons. |
+| `fail` | One or more fails. The app never uses the result. The app shows the reason and what to do. |
+
+The vision design (section 11.1) tells which session calibration applies to a record. It never uses a session calibration with `fail`. A session calibration after a record does not apply to that record in the first version.
+
+The vision design owns the rules of the quality flags. These are the conditions that come from the session calibration:
+
+- `calibration_scale_warning`: the reasons of the session calibration contain `scale_corrected`, `scale_check_weak` or `fixture_not_measured`. In each of these cases the scale is corrected or not examined.
+- `level_not_confirmed`: `level_reference` is not `"spirit_level_adjusted"` (section 10).
 
 ### 14.5 Results
 
-The fixture solver gives these values. Task V3-T5 writes them in `session.json` and can change the names. The names are proposals.
+The fixture solver gives these values. Task V3-T5 writes them in the session calibration record. The names agree with the coordinate frames document and the vision design (section 6.6).
 
-| Value | Type | Unit | Meaning |
+| Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `status` | Text | - | `ok`, `warning` or `fail` |
-| `reasons` | List of text | - | Section 14.3 and 14.4 |
-| `fixture_id` | Text | - | From the fixture definition |
+| `session_calibration_id` | Text | - | The identifier of this session calibration (task V3-T5 makes it) |
+| `created_utc` | Text, ISO 8601 time, UTC | - | When the app made the session calibration |
+| `status` | Text | - | `"ok"`, `"warning"` or `"fail"` (section 14.4) |
+| `reasons` | List of text | - | The reasons of sections 14.3 and 14.4. Empty for `ok`. |
+| `solver_version` | Text | - | The version of the fixture solver |
 | `calibration_id` | Text | - | The camera calibration that the solver used |
-| `rotation_unit_fixture` | 3 x 3 numbers | - | The axes of the fixture frame in the unit frame (columns: +X, +Y, +Z) |
-| `reference_point_unit_m` | 3 numbers | m | The reference point in the unit frame |
-| `aim_unit` | 3 numbers | - | Fixture +X in the unit frame (first column of the rotation) |
-| `level_unit` | 3 numbers | - | Fixture +Z in the unit frame (third column of the rotation) |
-| `distance_m` | Number | m | Length of `reference_point_unit_m` |
-| `aim_sigma_deg`, `level_sigma_deg`, `distance_sigma_m` | Numbers | degrees, m | Uncertainty (1 sigma) |
-| `scale_k`, `scale_k_sigma` | Numbers | - | The factor k and its uncertainty |
-| `cam_b_corrected` | Boolean | - | True if step 9 corrected the position of camera B |
-| `cam_b_position_unit_m` | 3 numbers | m | The position of camera B in the unit frame that the analysis must use for this session calibration |
-| `epipolar_rms_px`, `fit_rms_px`, `ball_residual_max_m` | Numbers | pixels, m | Results of the checks |
-| `aim_offset_deg` | Number | degrees | From the fixture definition. The analysis turns the aim about fixture +Z by this angle. |
-| `balls` | List | - | For each ball and each camera: the image centre `x`, `y` and radius `r` (image coordinates), and the number of frames |
-| `fixture_present` | Boolean | - | Section 14.6 |
+| `fixture_id` | Text | - | From the fixture definition |
+| `ball_diameter_m` | Object: ball name to number | m | From the fixture definition (`null` values if not measured) |
+| `R_unit_fixture` | List of 3 rows, each a list of 3 numbers | - | The rotation of the fixture frame in the unit frame (coordinate frames document, section 6.2). Column 1 is the aim (the sight line). Column 3 is the level. |
+| `t_unit_fixture` | List of 3 numbers | m | The reference point of the fixture in the unit frame |
+| `distance_m` | Number | m | The length of `t_unit_fixture` |
+| `aim_sigma_deg` | Number | degrees | Uncertainty of the aim (1 sigma), from the fit (step 10) |
+| `level_sigma_deg` | Number | degrees | Uncertainty of the level (1 sigma), from the fit |
+| `distance_sigma_m` | Number | m | Uncertainty of the distance (1 sigma) |
+| `pointing_sigma_deg` | Number | degrees | The estimate of the pointing error of the user: 0.4 (first value, section 9.3). Not included in `aim_sigma_deg`. |
+| `level_reference` | Text or `null` | - | `"mat"`, `"spirit_level_adjusted"` or `null` (section 10) |
+| `scale_error_ratio` | Number | - | ε of step 8: (distances from the two cameras with the camera calibration) / (measured distances) − 1. Positive: the cameras measure too large. Value before the correction. |
+| `scale_error_ratio_sigma` | Number | - | Uncertainty of `scale_error_ratio` (1 sigma) |
+| `t_unit_cam_b` | List of 3 numbers, or `null` | m | The corrected position of camera B (step 12). `null` if no correction. |
+| `centre_sigma_px` | Number | pixels | The σc that step 10 used |
+| `epipolar_rms_px` | Number | pixels | Result of the epipolar check |
+| `fit_rms_px` | Number | pixels | RMS image residual of the fit |
+| `ball_residual_max_m` | Number | m | The largest distance of a ball from the fixture definition, after the fit |
+| `frames_used` | Object: `"a"` and `"b"` to an integer | - | The number of calibration frames of each camera |
+| `balls` | List of objects: `name`, `camera`, `x`, `y`, `r`, `n_frames` | pixels | The ball images that the fit used, in image coordinates |
+
+`aim_offset_deg` is not in the result. The fixture definition applied it one time (section 12.2).
 
 ### 14.6 Is a fixture in the image?
 
-The core keeps the state "session calibration" while a fixture is in the image (issue #133). The ball gate stays closed in this state.
+The core keeps the state "session calibration" while a fixture is on the mat (issue #133). The ball gate stays closed in this state. The cameras see only strobe light: a dark frame shows no balls. Thus a dark frame must not end the state.
 
-- `fixture_present` is true when one camera shows two or more ball images, each within 20 pixels of the image of a fixture ball of the last session calibration result (first value).
-- Without a result (for example after a fail), `fixture_present` is true when one camera shows three or more ball images.
-- Else it is false.
-- An error in this rule must keep the gate closed, not open it. Thus the rule says "present" when it is not sure.
+The fixture solver package gives this function (task V3-T4):
 
-The tee watcher can see `B1` at the tee position. It can also see more than one ball near the tee zone and give `ONE BALL ONLY`. Task V3-T10 handles these statuses in the state "session calibration".
+    fixture_presence(frames_a, frames_b, last_result) -> "present" | "absent" | "unknown"
+
+- `frames_a`, `frames_b`: the newest frames of each camera with strobe light. These are the watch frames with watch flashes of the tee watcher (`flash_seen` true; pull request #56), and the calibration frames.
+- `last_result`: the newest session calibration result of the session, or `None`.
+
+| Result | Condition (first values) |
+| --- | --- |
+| `"absent"` | The last 10 frames with strobe light of each camera each show at most one ball image within 2 times the ball radius of the image position of a fixture ball of `last_result`. Without a `last_result`: at most one ball image in each of these frames. |
+| `"unknown"` | Fewer than 10 frames with strobe light in the last 2 seconds for a camera (dark or old frames). |
+| `"present"` | All the other cases. |
+
+- The state "session calibration" ends only on `"absent"`. `"unknown"` keeps the state.
+- The state stays through a disarm, the removal of the fixture and the next arm. At the next arm, the watch frames with watch flashes give `"absent"`, and the state ends. Then the tee watcher can open the ball gate again.
+- The tee watcher can see `B1` at the tee position. It can also see more than one ball near the tee zone and give `ONE BALL ONLY`. Task V3-T10 handles these statuses in the state "session calibration".
 
 ## 15. Limits of the fixture
 
 - **The fixture does not replace the camera calibration.** One view of a small object does not give the lens data (focal length, centre of the image, distortion). The fixture solver uses the camera calibration. It examines it, and corrects only the length of the baseline.
-- **The fixture examines only balls that do not move.** It does not examine the times of the flashes, the speed, the blur of a ball that moves, or the association of the ball images. The launch angles and the spin of a real shot have no second source (vision plan, section 7).
+- **The fixture examines only balls that do not move.** It does not examine the times of the flashes, the speed, the blur of a ball that moves, or the association of the ball images. The launch angles and the spin of a real shot need a different source: the milestone "Reference data" (issue #138).
 - **The fixture examines a small volume.** The balls are in a volume of approximately 200 mm x 120 mm x 130 mm at the tee. The ball of a shot goes outside this volume, to the edges of the image. The errors of the lens data can be larger there.
-- **The fixture gives the plane of the mat.** It does not give the horizontal plane (section 10).
-- **The fixture cannot find a pointing error of the user** (section 9.3).
+- **The fixture gives the plane of the mat.** It gives the horizontal plane only when the user adjusts the mat with the spirit level, and then only within approximately 0.25 degrees (section 10).
+- **The fixture cannot find a pointing error of the user** (section 9.3), or a shift of a ball after the measurement (section 14.3). The reference data of issue #145 can find a constant aim offset or level offset of a session.
+- **The temperature changes the part.** 20 K gives 0.14 % on each dimension (section 12.3).
 - **The accuracy of section 5.4 does not include the errors of the camera calibration and of the measurement of the part.** The synthetic tests (task V3-T8) include these errors.
 - **The correction of the scale is correct near the distance of the session calibration** (section 14.3).
+- **The range is 0.5 m to 0.7 m.** A session calibration outside this range fails (section 14.3).
 
 ## 16. Safety
 
-**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. THE STROBE FLASHES DURING THE SESSION CALIBRATION. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU USE THE CALIBRATION FLASHES. DO NOT LOOK AT THE EMITTERS.**
+**WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. DO NOT LOOK AT THE EMITTERS WHEN THE BOARD HAS POWER. THE RADIATION CAN CAUSE INJURY TO YOUR EYES.**
+
+**WARNING: THE STROBE FLASHES DURING THE SESSION CALIBRATION. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU USE THE CALIBRATION FLASHES.**
 
 **WARNING: TASK V3-T9 MUST GIVE THE EXPOSURE VALUES AND THE SAFE DISTANCE OF THE CALIBRATION FLASHES IN THE SAFETY DOCUMENT BEFORE A PERSON USES THE CALIBRATION FLASHES.**
 
@@ -747,23 +798,23 @@ This document gives no exposure values. Task V3-T9 (issue #132) does this calcul
 How the fixture design helps:
 
 - The user points the fixture before the strobe is armed. The user arms the strobe (Ready key) only after the pointing.
-- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.5 m to 1.0 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
+- The user points the fixture from behind it (the -X side). The eye looks along +X. The unit is on the -Y side, 0.5 m to 0.7 m from the fixture, and looks to +Y. Thus the eye does not look at the emitters, and is not between the unit and the fixture.
 - The user can point the fixture with the camera of a phone (section 9.1). Then the eye is not near the mat.
 - The spirit level and the marks are on the top of the fixture. The user reads them from above or from behind. No feature is on the side of the fixture that is near the unit.
-- After the user arms the strobe, the user does not touch the fixture. The user goes away from the unit, to the computer, and does not stand in front of the unit (on the +Y side, where the player stands).
-- The app tells the user to move or point the fixture again only when the strobe is not armed (task V3-T5).
+- After the user arms the strobe, the user does not touch the fixture. The user goes away from the unit, to the computer. The user does not stand in front of the unit (on the +Y side, where the player stands).
+- The app tells the user to move, point or remove the fixture only when the strobe is not armed (task V3-T5).
 - Keep children and animals away from the unit during the session calibration.
 
 ## 17. Sequence for the user
 
 The vision plan (section 4.4) gives the full sequence. For the fixture:
 
-1. Remove the tee. Put the fixture on the mat with `B1` at the tee position and the far row away from the unit.
-2. If the fixture has a spirit level: look at the bubble. If the bubble is not in the circle, make the mat level or accept the offset.
+1. Remove the tee. Put the fixture on a flat part of the mat with `B1` at the tee position and the far row away from the unit (section 4).
+2. Look at the spirit level. If the bubble is not in the circle, make the mat level (for example with thin plates under the mat), or continue without an adjustment.
 3. Point the fixture with the sight line (section 9.1). Release it with care.
-4. Go to the computer. Start the session calibration in the app. Arm the strobe (Ready key).
+4. Go to the computer. Start the session calibration in the app. Tell the app if you made the mat level with the spirit level. Arm the strobe (Ready key).
 5. The app shows the result. If the result is `fail`, do the instruction of the app. Point the fixture again only when the strobe is not armed.
-6. Remove the fixture. Put the tee back.
+6. Remove the fixture only when the strobe is not armed. Put the tee back. The ball gate stays closed until the app finds that the fixture is not in the image (section 14.6).
 
 ## 18. Left-handed players
 
@@ -772,29 +823,30 @@ This document is for right-handed players only. For a left-handed player the uni
 ## 19. Assumptions
 
 1. Camera B is 100 mm from camera A along the X axis of camera A, with parallel optical axes. The script also examined 60 mm and 150 mm (section 6.1).
-2. The cameras point at the fixture, and the fixture is near the centre of the common view (section 6.1). The camera height is 0 m to 0.30 m. Camera A is 0.25 m behind to 0.25 m in front of the reference point.
-3. The error of a ball centre is random and the same in the two cameras. The values of section 5.4 use 0.05 to 0.5 pixel. No person measured this error.
+2. The cameras point at the fixture, and the fixture is near the centre of the common view. The camera height is 0 m to 0.30 m. Camera A is 0.20 m behind to 0.20 m in front of the reference point (section 6.1).
+3. The error of a ball centre is random and the same in the two cameras in the calculation of section 5.4. Requirement FX-1 gives the permitted total error. No person measured this error.
 4. No lens distortion in the script. The camera calibration corrects the distortion in the real system.
 5. The golf balls have a diameter of 42.67 mm to 42.80 mm.
 6. Carbon-black PLA or PETG is dark at 850 nm. Task V3-T11 examines this.
-7. The user can remove the tee from the mat.
-8. The user has a digital caliper of 200 mm.
+7. The user can remove the tee from the mat, or uses the rule of section 4.
+8. The user has a digital caliper of 200 mm and a height gauge (owner decision).
 9. The simulator software shows a target point on the screen that gives the target line (section 9.3).
 10. Approximately 4 m from the ball to the screen (for the pointing estimate).
+11. PLA expands by approximately 68 × 10⁻⁶ per K.
 
 ## 20. Items that are open
 
 | Item | Who |
 | --- | --- |
-| Spirit level: yes or no (section 10) | Owner |
-| The real position of camera B relative to camera A, and the camera positions. If the baseline is not along the target line, examine sections 6 and 14.2 step 4 again. | Task V2-T6 (#74) |
+| The real position of camera B relative to camera A, and the camera positions. Calculate requirement FX-1 again for the real baseline. If the baseline is not along the target line, examine sections 6 and 14.2 again. | Task V2-T6 (#74) |
 | Reflection of the body, the balls and the spirit level at 850 nm (sections 7 and 10) | Task V3-T11 (#134) |
-| The error of a ball centre on real images (section 5.4). The first targets need 0.16 pixel (aim) and 0.13 pixel (scale) at 1.0 m. | Tasks V4-T1 (#83) and V2-T6 |
+| The real error of a fixture-ball centre (requirement FX-1) and the floor σfloor of section 14.2, step 10 | Tasks V4-T1 (#83), V3-T4 (#78) and V12-T2 (#120) |
 | A method to measure `aim_offset_deg` | Task V3-T3 (#77) |
 | A caliper can reach each pair of balls (section 12.1) | Task V3-T3 |
 | The flash pattern and the exposure of the calibration frames | Task V3-T9 (#132) |
-| The statuses of the tee watcher in the state "session calibration" (section 14.6) | Task V3-T10 (#133) |
+| The function `fixture_presence` and the statuses of the tee watcher in the state "session calibration" (section 14.6) | Tasks V3-T4 (#78) and V3-T10 (#133) |
 | The pointing error of real users (section 9.3) | Task V12-T1 |
+| A constant aim offset or level offset of a session, from the reference data | Issue #145 |
 
 ## 21. Complete when
 
@@ -812,28 +864,33 @@ The image of a ball is the image of the sphere outline: centre and minor semi-ax
 
 ### A.2 Accuracy (section 5.4)
 
-A linear least-squares model of the fit of step 7 (section 14.2). The observations are the centres of the four balls in the two cameras (16 values). The noise is σc on each value. The unknowns are three angles and three positions of the fixture, and the factor k for the scale. The covariance is σc² (JᵀJ)⁻¹, with the Jacobian J from numerical derivatives.
+A linear least-squares model of the fit of step 8 (section 14.2). The observations are the centres of the four balls in the two cameras (16 values). The noise is σc on each value. The unknowns are three angles and three positions of the fixture, and the scale error ε (seven values). The covariance is σc² (JᵀJ)⁻¹, with the Jacobian J from numerical derivatives. Requirement FX-1 is the largest σc that gives an aim and a level of 0.1 degree or less and 3 × the uncertainty of ε of 0.3 % or less.
 
 ### A.3 View and gaps (section 6)
 
-Distances 0.5 m, 0.75 m and 1.0 m. Camera A 0.25 m behind to 0.25 m in front of the reference point (steps of 0.05 m). Camera heights 0 m, 0.05 m, 0.10 m, 0.20 m and 0.30 m. Baselines 60 mm, 100 mm and 150 mm.
+Distances 0.5 m to 0.7 m. Camera A 0.20 m behind to 0.20 m in front of the reference point (and 0.25 m for the comparison of section 6.3). Camera heights 0 m to 0.30 m. Baselines 60 mm, 100 mm and 150 mm.
 For each position and each camera: the gap between the outlines of each pair of ball images, and the gap between each ball outline and the image of each dark part (sights and posts) that is nearer to the camera than the ball.
 
 ### A.4 What each ball gives (section 5.2)
 
-Uncertainty (1 sigma, degrees) with b = 100 mm and σc = 0.1 pixel. Turn about Z / tilt about Y / tilt about X, and uncertainty of k:
+Uncertainty (1 sigma, degrees) with b = 100 mm and σc = 0.1 pixel. Turn about Z / tilt about Y / tilt about X, and uncertainty of ε:
 
-| Balls | 0.5 m | 1.0 m |
+| Balls | 0.5 m | 0.7 m |
 | --- | --- | --- |
-| All four | 0.029 / 0.017 / 0.023, k 0.037 % | 0.052 / 0.032 / 0.045, k 0.074 % |
-| Without `B1` | 0.046 / 0.038 / 0.045, k 0.077 % | 0.085 / 0.071 / 0.083, k 0.145 % |
-| Without `B2` | 0.044 / 0.038 / 0.044, k 0.080 % | 0.084 / 0.071 / 0.083, k 0.148 % |
-| Without `B3` | 0.039 / 0.020 / 0.029, k 0.041 % | 0.068 / 0.036 / 0.056, k 0.083 % |
-| Without `B4` | 0.034 / 0.019 / 0.028, k 0.041 % | 0.061 / 0.035 / 0.054, k 0.083 % |
-| Four balls, but `B3` and `B4` at Y = 0 | 0.091 / 0.013 / 0.143, k 0.036 % | 0.368 / 0.026 / 0.578, k 0.072 % |
+| All four | 0.029 / 0.017 / 0.024, ε 0.037 % | 0.038 / 0.023 / 0.034, ε 0.052 % |
+| Without `B1` | 0.060 / 0.038 / 0.060, ε 0.077 % | 0.079 / 0.051 / 0.079, ε 0.105 % |
+| Without `B2` | 0.056 / 0.038 / 0.060, ε 0.080 % | 0.075 / 0.051 / 0.079, ε 0.108 % |
+| Without `B3` | 0.040 / 0.020 / 0.030, ε 0.041 % | 0.051 / 0.026 / 0.042, ε 0.058 % |
+| Without `B4` | 0.034 / 0.019 / 0.029, ε 0.041 % | 0.045 / 0.025 / 0.040, ε 0.058 % |
+| Four balls, but `B3` and `B4` at Y = 0 | 0.091 / 0.013 / 0.151, ε 0.036 % | 0.180 / 0.018 / 0.299, ε 0.051 % |
 
 The last row shows why the far row is 80 mm farther from the unit.
 
 ### A.5 Measurement (section 12)
 
-The script made a simulated printed part: the design positions with a random error of 0.15 mm (1 sigma) on each coordinate. It calculated the values that a caliper shows (rounded to 0.01 mm), then the measured positions with the fit of section 12.2. The largest difference from the simulated part was 0.008 mm. Section 13.3 gives these values.
+The script made a simulated printed part: the design positions with a random error of 0.15 mm (1 sigma) on each coordinate. It calculated the values that a caliper and a height gauge show (rounded to 0.01 mm), then the positions with the fit of section 12.2. The largest difference from the simulated part was 0.008 mm. This includes only the rounding. Section 13.3 gives these values.
+For the error budget of section 12.3, the script added random errors to the spans and the heights (300 simulated measurements), and moved the far row of the real part by 0.1 mm relative to the fixture definition.
+
+### A.6 Match of the names (section 14.2, step 6)
+
+For each of the 23 other orders of the names, the script calculated the RMS of the six distance differences, before and after the best scale factor. The smallest values are 11.49 mm and 11.48 mm.
