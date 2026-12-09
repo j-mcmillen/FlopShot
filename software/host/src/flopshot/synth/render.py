@@ -214,7 +214,7 @@ class Renderer:
         origin = self.rig.pose(cam)[1]
         p = origin[None, :] + dirs * np.where(found, dist, 0.0)[:, None]
         to_light = strobe.position_unit_m[None, :] - p
-        d2 = np.einsum("ij,ij->i", to_light, to_light)
+        d2 = np.where(found, np.einsum("ij,ij->i", to_light, to_light), 1.0)
         cos_d = np.maximum(np.einsum("ij,ij->i", normal, to_light), 0.0)
         # albedo x cos x (ref / d)^2 x e: cos = n.l / d, thus n.l x ref^2 / d^3.
         scale = strobe.e_per_us_at_ref * strobe.ref_distance_m**2
