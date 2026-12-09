@@ -532,7 +532,7 @@ Fields of `ball_at_rest` (the ball before the impact):
 | --- | --- | --- |
 | `position_unit_m` | list | The centre of the ball in the unit frame: 3 numbers (metres). `null` if not known. |
 | `position_fixture_m` | list | The same point in the fixture frame of the session calibration that applies: 3 numbers (metres). `null` if not known, or if no session calibration applies. |
-| `uncertainty_m` | number | The standard uncertainty of the position, in metres (the largest of the three axes). `null` if the position is not known. |
+| `uncertainty_m` | number | The standard uncertainty of the position, in metres: the square root of the largest eigenvalue of the covariance of the position (vision design, `BallAtRest`, section 8.3). `null` if the position is not known. |
 | `status` | text | `"measured"`, `"estimated"` or `"none"`, as in section 12.4 |
 | `method` | text | `"stereo"` or `"radius"`. `null` if the status is `"none"`. |
 | `cameras` | object | `a` and `b`: the circle of the ball image in image coordinates, `{"x": ..., "y": ..., "r": ...}` (pixels), or `null` if the camera does not show the ball at rest |
