@@ -312,16 +312,16 @@ The cameras see only strobe light through the 850 nm filters. A calibration fram
 - Recommendation (first value): matte black PLA or PETG with carbon-black pigment. Carbon black absorbs near-infrared light.
 - Do not use white, grey or coloured filament, transparent filament, "silk" or glossy filament, or filament that shines in the dark.
 - Some black plastics have a dye that lets near-infrared light through or reflects it. These plastics can be bright in the images. The datasheet of a filament usually does not give the reflection at 850 nm. Thus examine the filament (item below).
-- Requirement (first target): in a calibration frame, the mean grey level of the body is 25 % of the mean grey level of a ball image or less. No part of the body is saturated.
+- Requirement (first target): in a calibration frame, each part of the body is 20 grey values or less above the background. The threshold of the first detector is the background plus 40 grey values (vision design, section 7.3). Thus the body stays below the threshold with a margin. No part of the body is saturated.
 
-**Item to examine (task V3-T11, issue #134):** record a printed sample of the selected filament next to a golf ball with the 850 nm lamp, through the filter. Give the grey levels of the sample and of the ball. If the body is too bright, select a different filament or paint the body with a matte black paint that is dark at 850 nm, and examine it again.
+**Item to examine (task V3-T11, issue #134):** record a printed sample of the selected filament next to a golf ball with the 850 nm lamp, through the filter. Give the grey values of the sample, of the background and of the ball. If the body is too bright, select a different filament or paint the body with a matte black paint that is dark at 850 nm. Then examine it again.
 
 ### 7.2 No part that looks like a ball
 
 - The fixture has no round hole, round boss or round edge with a diameter of 20 mm to 80 mm that the cameras can see, except the seats under the balls.
 - The seats are under the balls (section 8). The posts are cylinders. From the side, a cylinder shows as a rectangle, not as a circle.
-- The sights are thin plates (section 9). They are 12 mm or more from the nearest ball in X.
-- The spirit level (if the owner selects it, section 10) has a diameter of 16 mm or less, is near the base and is at the near edge, between `B1` and `B2` in X.
+- The sights are thin plates (section 9). They are 13 mm or more from the nearest ball in X.
+- The spirit level (section 10) has a diameter of 16 mm or less. It is in the base, at the near edge, between `B1` and `B2` in X.
 - Letters and marks on the body are engraved 0.6 mm deep, not printed in a different colour.
 
 ### 7.3 Balls
@@ -334,42 +334,48 @@ The cameras see only strobe light through the 850 nm filters. A calibration fram
 
 ### 8.1 Seat
 
-Each ball sits on a circular edge (the seat ring):
+Each ball sits in a seat: a hole with a chamfer at its top edge. The ball touches the outer edge of the chamfer, on a full circle (the contact circle).
 
 | Item | Value |
 | --- | --- |
-| Diameter of the seat ring | 18.0 mm (ring radius rs = 9.0 mm) |
-| Edge of the ring | 0.3 mm x 45 degrees chamfer |
-| Height of the ball centre above the ring | √(R² − rs²) = 19.34 mm for R = 21.335 mm |
+| Hole | 18.0 mm diameter, 4.0 mm deep |
+| Chamfer at the top edge of the hole | 0.3 mm x 45 degrees |
+| Contact circle | The outer edge of the chamfer, in the top face: radius rc = 9.3 mm |
+| Height of the ball centre above the top face | √(R² − rc²) = 19.20 mm for R = 21.335 mm |
 | Outer diameter of the seat (post or pedestal) | 22.0 mm |
-| Space under the ball inside the ring | 2 mm or more |
-| Height of the seat ring, `B1` and `B2` | Z = 12.66 mm (on a pedestal on the base) |
-| Height of the seat ring, `B3` | Z = 70.66 mm (top of a post) |
-| Height of the seat ring, `B4` | Z = 95.66 mm (top of a post) |
+| Space under the ball inside the hole | 2 mm or more |
+| Top face of the seat, `B1` and `B2` | Z = 12.80 mm (on a pedestal on the base) |
+| Top face of the seat, `B3` | Z = 70.80 mm (top of a post) |
+| Top face of the seat, `B4` | Z = 95.80 mm (top of a post) |
 
 How the seat makes the centre independent of the ball diameter:
 
-- The seat ring is a circle. The ball touches it on a full circle. Thus the centre of the ball is always on the axis of the ring. X and Y of the centre do not change with the diameter.
-- Z of the centre changes with the diameter: dZ/dR = R / √(R² − rs²) = 1.10 for rs = 9 mm. A ball that is 0.1 mm larger in diameter has its centre 0.055 mm higher.
+- The contact circle is a circle. Thus the centre of the ball is always on the axis of the hole. X and Y of the centre do not change with the diameter.
+- Z of the centre changes with the diameter: dZ/dR = R / √(R² − rc²) = 1.111. A ball that is 0.1 mm larger in diameter has its centre 0.056 mm higher.
 - A golf ball has a minimum diameter of 42.67 mm and no maximum. The user measures the diameter of each ball and the height of each ball (section 12). Thus the measured positions include this change.
-- A smaller ring decreases dZ/dR, but holds the ball less well. A larger ring hides more of the ball (section 8.2). The ring radius of 9 mm is a compromise (first value).
+- A smaller contact circle decreases dZ/dR, but holds the ball less well. A larger one hides more of the ball (section 8.2). The radius of 9.3 mm is a compromise (first value).
 
 ### 8.2 The seat hides the bottom of the ball
 
-The ball is in the seat below the ring. The seat hides the bottom 50 degrees of the outline of the ball (the part below the ring, for a camera at the height of the ball).
-The detector must not fit a circle to the edge between the ball and the seat. The fixture solver knows where the seat is. It removes the edge points in the sector of 60 degrees at the bottom of each ball image (first value) before the circle fit, or it uses a robust circle fit.
+The bottom of the ball is in the hole, below the top face of the seat. The seat hides this part of the outline of the ball.
+
+- For a camera at the height of the ball, the hidden arc is approximately 52 degrees.
+- For a camera 20 degrees above the ball, it is approximately 33 degrees.
+- For a camera below the ball, the side of the post also hides the outline. The hidden arc is then larger. A camera near the mat is below `B4`.
+
+The hidden arc is at the bottom of the ball in the fixture (the -Z direction of the fixture), not at the bottom of the image. The first detector would use the edge between the ball and the dark seat in its circle fit. Thus the fixture solver does its own fit of the sphere outline (section 14.2, steps 2 and 3). It calculates the part of the outline that the seat hides from the projected seat, with a margin.
 
 ### 8.3 How the ball stays in the seat
 
-- Bond each ball to its seat with a two-part epoxy adhesive (first value). Apply a small quantity on the ring. Put the ball on the ring, and push it down while the adhesive cures.
-- The adhesive must not come above the ring. Thus the outline of the ball stays clean.
+- Bond the ball to the seat with adhesive. Use a two-part epoxy adhesive (first value). Apply a small quantity on the chamfer. Put the ball in the seat, and push it down while the adhesive cures.
+- The adhesive must not come above the top face. Thus the outline of the ball stays clean.
 - Do not move the balls after the measurement. If you remove or replace a ball, measure the fixture again and give it a new `fixture_id` (section 13).
 
 ## 9. Pointing feature
 
 ### 9.1 Sight line
 
-The sight line is the primary pointing feature. It is in the plane Y = 0, on the line from `B1` to `B2`.
+The sight line is the primary pointing feature. It is in the plane Y = 0. The design puts it on the line from `B1` to `B2`. It defines +X of the fixture frame (section 4).
 
 | Part | Position | Dimensions |
 | --- | --- | --- |
@@ -394,48 +400,59 @@ The target is the point on the screen of the simulator that gives the target lin
 ### 9.2 Long edge
 
 The near edge of the base (Y = -30 mm) is a straight edge of 210 mm, parallel to the sight line.
-The user can put an alignment stick or a straight board along this edge, then align the stick with the target.
+The user can put an alignment stick or a straight board along this edge. Then the user aligns the stick with the target.
 The edge is parallel to the target line and 30 mm to the right of it. Thus a stick along the edge must point at a point 30 mm to the right of the target.
 If the user points the stick at the target itself, the error is 30 mm divided by the distance to the target (0.43 degrees at 4 m).
 The long edge is less accurate than the sight line. Use the sight line.
 
 ### 9.3 Estimate of the pointing error
 
+The aim of a session calibration is relative to the sight line of the fixture.
 The fixture solver gives the direction of the fixture. It cannot find if the user pointed the fixture incorrectly. This error goes into the horizontal launch angle of each shot of the session (vision plan, section 7).
 
 | Cause | Estimate (first value) |
 | --- | --- |
 | The blade is not in the centre of the notch (0.3 mm over 202 mm) | 0.09 degrees |
 | The fixture moves when the user releases it (0.2 mm at each end, 210 mm) | 0.11 degrees |
-| The sights and the seats of `B1` and `B2` are not on one line (tolerance of section 11, root sum square) | 0.07 degrees (0.14 degrees worst case) |
+| The sights and the seats of `B1` and `B2` are not on one line (tolerance of section 11.2, root sum square) | 0.07 degrees (0.14 degrees worst case) |
+| `B1` is not on the target line (5 mm, section 4, target at 4 m) | 0.07 degrees |
 | The user does not know the target point exactly (25 mm at 4 m) | 0.36 degrees |
 | Total (root sum square) | Approximately 0.4 degrees |
 
-The largest cause is not the fixture: it is the target point on the screen. No person measured these values. Task V12-T1 can measure the pointing error with real users (repeat the pointing ten times and compare the aims).
+- The session calibration records this estimate as `pointing_sigma_deg` = 0.4 (first value, section 14.5).
+- The pointing error is an offset that is constant for all the shots of a session. It is not a random error of a shot. Thus the uncertainty of the horizontal launch angle of a shot does not include it. The analysis result carries `pointing_sigma_deg` apart (vision design).
+- The largest cause is not the fixture: it is the target point on the screen. No person measured these values. Task V12-T1 can measure the pointing error with real users (repeat the pointing ten times and compare the aims).
 
-## 10. Spirit level: decision for the owner
+## 10. Spirit level
 
-**Recommendation:** the base has a pocket for a bought circular spirit level (bull's-eye level), and the user installs one. The app does not read the spirit level.
+**Owner decision (8 December 2026):** the fixture has a spirit level. The base has a pocket for a bought circular spirit level (bull's-eye level). The app does not read the spirit level. The app asks the user.
 
 Reason:
 
-- The fixture gives the plane of the mat, not the horizontal plane. If the mat is not level, the vertical launch angle has an offset (vision plan, section 7).
+- The fixture gives the plane of the mat, not the horizontal plane. The level of a session calibration is the direction of the fixture +Z axis. It is the vertical direction only if the base is horizontal (glossary).
+- If the mat is not horizontal, the vertical launch angle has an offset. A mat slope of 1 degree gives 1.00 degree in the vertical launch angle (coordinate frames document, section 6.4).
 - FlopShot has no other reference for the horizontal plane. The board has no accelerometer.
-- A circular spirit level costs little and shows a tilt of the mat in the two directions. With a vial of 30 arc minutes for 2 mm, a person sees a tilt of approximately 0.25 degrees (first value, from the datasheet of the vial that you buy).
-- The user then makes the mat level (for example with thin plates under the mat), or accepts the offset.
+- A circular spirit level shows a tilt of the mat in the two directions. With a vial of 30 arc minutes for 2 mm, a person sees a tilt of approximately 0.25 degrees (first value; get the sensitivity from the datasheet of the vial that you buy).
 
-Alternative: no spirit level. Then the level of the session is the plane of the mat, and the user must know that the floor is level.
-
-| Item | Value (if the owner selects the spirit level) |
+| Item | Value |
 | --- | --- |
 | Pocket | Diameter to suit the vial (14 mm to 16 mm), depth to suit the vial |
 | Position | Centre at X = 65 mm, Y = -18 mm (near edge, between `B1` and `B2`) |
 | Top of the vial | Not higher than Z = 14 mm |
 
+How the app uses the answer of the user:
+
+| Case | `level_reference` (section 14.5) | Effect |
+| --- | --- | --- |
+| The fixture definition has `spirit_level` true. The user confirms that the spirit level shows level after an adjustment of the mat (for example with thin plates under the mat). | `"spirit_level_adjusted"` | The level is the vertical direction, within the resolution of the spirit level (approximately 0.25 degrees, first value). |
+| The fixture definition has `spirit_level` true. The user does not confirm. | `"mat"` | The level is perpendicular to the mat. The analysis sets the quality flag `level_not_confirmed` (vision design). |
+| The fixture definition has `spirit_level` false. The app does not ask. | `"mat"` | As above. |
+| Not known (for example an old record) | `null` | As above. |
+
+The resolution of the spirit level (approximately 0.25 degrees) is more than the limit of the fixture solver for the level (section 14.3). Thus `"spirit_level_adjusted"` tells that the mat is horizontal within approximately 0.25 degrees. It does not make the level more accurate than that.
+
 The vial is clear plastic with liquid. It can reflect the strobe light.
 **Item to examine (task V3-T11):** record the vial in the infrared images. If it shows as a bright spot near a ball image, move the pocket or cover the vial during the calibration flashes.
-
-**OWNER DECISION: SPIRIT LEVEL, YES OR NO.** The design in section 11 includes the pocket. If the owner says no, remove the pocket. Nothing else changes.
 
 ## 11. Part dimensions, tolerances and print
 
@@ -444,18 +461,18 @@ The vial is clear plastic with liquid. It can reflect the strobe light.
 | Feature | Dimensions (mm, fixture frame) |
 | --- | --- |
 | Base | Rectangle X from -40 to +170, Y from -30 to +110 (210 x 140). Thickness 8.0 (Z from 0 to 8). Corner radius 5. Bottom face flat. |
-| Pedestal of `B1` | Cylinder, diameter 22.0, axis at X = 0, Y = 0, from Z = 8 to the seat ring at Z = 12.66 |
-| Pedestal of `B2` | Cylinder, diameter 22.0, axis at X = 130, Y = 0, from Z = 8 to Z = 12.66 |
-| Post of `B3` | Cylinder, diameter 22.0, axis at X = 35, Y = 80, from Z = 8 to Z = 70.66. Fillet radius 4 at the base. |
-| Post of `B4` | Cylinder, diameter 22.0, axis at X = 95, Y = 80, from Z = 8 to Z = 95.66. Fillet radius 4 at the base. |
-| Seat ring (each seat) | Hole of 18.0 diameter in the top face of the pedestal or post, 4.0 deep, with the edge chamfer of section 8.1 |
+| Pedestal of `B1` | Cylinder, diameter 22.0, axis at X = 0, Y = 0, from Z = 8 to the top face at Z = 12.80 |
+| Pedestal of `B2` | Cylinder, diameter 22.0, axis at X = 130, Y = 0, from Z = 8 to Z = 12.80 |
+| Post of `B3` | Cylinder, diameter 22.0, axis at X = 35, Y = 80, from Z = 8 to Z = 70.80. Fillet radius 4 at the base. |
+| Post of `B4` | Cylinder, diameter 22.0, axis at X = 95, Y = 80, from Z = 8 to Z = 95.80. Fillet radius 4 at the base. |
+| Seat (each pedestal and post) | Hole of 18.0 diameter in the top face, 4.0 deep, with the chamfer of section 8.1 |
 | Rear sight | Section 9.1 |
 | Front sight | Section 9.1 |
 | V-notches for the reference point | Two V-notches at X = 0: in the near edge (Y = -30) and in the far edge (Y = +110). 90 degrees, 2.0 deep. |
-| Pocket for the spirit level | Section 10 (if the owner selects it) |
+| Pocket for the spirit level | Section 10 |
 | Engraved marks, 0.6 deep | "B1" to "B4" near each seat. An arrow with the word "TARGET" along +X. The word "UNIT SIDE" along the near edge. The `fixture_id` (written by the user with a marker, or engraved). |
 
-Height of the print without the balls: 95.66 mm (post of `B4`). Height with the balls: 136.3 mm.
+Height of the print without the balls: 95.8 mm (post of `B4`). Height with the balls: 136.3 mm.
 
 The ball centres are at the positions of section 5.1 when R = 21.335 mm.
 
@@ -466,11 +483,11 @@ The user measures the ball positions after the print (section 12). Thus the ball
 | Feature | Tolerance (first value) | Why |
 | --- | --- | --- |
 | Positions of the seats in X, Y and Z | ±0.5 mm | Measured after the print. The tolerance keeps the gaps of sections 6.3 and 6.4. |
-| Lateral position (Y) of the seats of `B1` and `B2`, the notch of the rear sight and the blade of the front sight, relative to one straight line | ±0.1 mm | Not measured. These four features give the sight line relative to the line `B1`-`B2`. ±0.1 mm gives 0.07 degrees (root sum square) and 0.14 degrees worst case. |
+| Lateral position (Y) of the seats of `B1` and `B2`, the notch of the rear sight and the blade of the front sight, relative to one straight line | ±0.1 mm | These four features give the sight line relative to the line `B1`-`B2`. ±0.1 mm gives 0.07 degrees (root sum square) and 0.14 degrees worst case. If task V3-T3 gives a method to measure `aim_offset_deg`, the measurement removes this error. |
 | Width of the notch and of the blade | ±0.1 mm | Pointing accuracy |
 | Near edge: straightness, and parallel to the sight line | 0.2 mm over 210 mm (0.05 degrees) | Not measured |
 | Bottom face: flatness | 0.3 mm over the full base | The bottom face gives the level |
-| Diameter of the seat ring | ±0.2 mm | Changes Z of the ball by ±0.05 mm. Measured. |
+| Diameter of the hole and size of the chamfer | ±0.2 mm | Changes Z of the ball by approximately ±0.1 mm. Measured. |
 
 Print the base with the X axis of the fixture parallel to one axis of the printer. Then a skew of the printer axes does not move the four features of the sight line from one line.
 
@@ -488,42 +505,75 @@ Print the base with the X axis of the fixture parallel to one axis of the printe
 | Infill | 30 % or more |
 | Supports | Not necessary |
 
-If the bed is smaller than 215 mm x 145 mm, task V3-T3 can divide the base at X = 65 mm into two pieces. Each piece then has two holes for 4 mm pins at the joint, and the user bonds the two pieces with the pins. After the bond, the tolerances of section 11.2 apply to the assembly. This specification does not give this version in more detail.
+If the bed is smaller than 215 mm x 145 mm, task V3-T3 can divide the base at X = 65 mm into two pieces. Each piece then has two holes for 4 mm pins at the joint. The user bonds the two pieces with the pins. After the bond, the tolerances of section 11.2 apply to the assembly. This specification does not give this version in more detail.
 
 ## 12. Measurement of the printed part
 
 The checks are only as accurate as the known positions of the balls (vision plan, section 7). Thus the user measures the fixture with the balls bonded, and gives the measured values to the app.
-Task V3-T3 writes the full procedure. This section gives the idea and the calculation.
+Task V3-T3 writes the full procedure. This section gives the method, the calculation and the error budget.
 
 ### 12.1 Measurements
 
-Tool: a digital caliper of 200 mm. The largest span (`B1`-`B4`) is approximately 192 mm.
+Tools (owner decision): a digital caliper of 200 mm and a height gauge. The largest span (`B1`-`B4`) is approximately 192 mm. The top of `B4` is approximately 136 mm above the surface plate. A caliper cannot measure this height accurately, because the base is in the way.
 
-1. Before you bond the balls: measure the diameter of each ball in three different directions. Record the mean for each ball (`D1` to `D4`).
-2. After the adhesive is fully cured: put the fixture on a flat surface (for example a glass plate or a stone plate).
-3. Measure the height of the top of each ball above the flat surface (four values).
-4. Measure the outside span of each pair of balls (six values). Put the jaws of the caliper on the outer sides of the two balls. Turn the caliper slowly. Record the largest value. The largest value is the distance between the centres plus the half diameters of the two balls.
+1. Before you bond the balls: measure the diameter of each ball in three different directions with the caliper. Record the mean for each ball (`D1` to `D4`).
+2. After the adhesive is fully cured: put the fixture on a surface plate (for example a granite plate or a thick glass plate). Measure at a temperature within 5 K of the temperature of the room where you use the fixture. Record the temperature.
+3. Measure the height of the top of each ball above the surface plate with the height gauge (four values).
+4. Measure the outside span of each pair of balls with the caliper (six values). Put the jaws of the caliper on the outer sides of the two balls. Turn the caliper slowly. Record the largest value. The largest value is the distance between the centres plus the half diameters of the two balls.
 5. If the caliper cannot reach one pair, record five pairs. The calculation then has no redundancy (section 12.2).
 
-### 12.2 Calculation of the measured positions
+Measure the fixture again (and give it a new `fixture_id`) after one of these events:
 
-The app (or a tool of task V3-T3) calculates the measured positions in the measured frame (section 4):
+- The fixture fell or got a knock.
+- A ball was removed or replaced.
+- Two session calibrations in sequence give the reason `scale_corrected` (section 14.3).
+
+### 12.2 Calculation of the fixture definition
+
+The app (or a tool of task V3-T3) calculates the positions:
 
 1. Z of each ball: Zi = top height i − Di / 2.
 2. Distance of each pair: dij = span ij − (Di + Dj) / 2.
-3. Unknowns: X of `B2`, X and Y of `B3`, X and Y of `B4`. `B1` is at X = 0, Y = 0. `B2` is at Y = 0.
+3. Unknowns: X of `B2`, X and Y of `B3`, X and Y of `B4`. `B1` is at X = 0, Y = 0. `B2` is at Y = 0. These are the positions in the measured frame (section 4).
 4. Fit the five unknowns to the six distances with a least-squares fit. Start from the design positions. Use the solution with Y > 0 for `B3` and `B4`.
 5. Calculate the root mean square (RMS) of the six distance residuals. If the RMS is more than 0.15 mm (first value), the app does not accept the measurement. Measure again.
+6. Turn the positions into the fixture frame, one time: p_fixture = Rz(−θ) · p_measured, with θ = `aim_offset_deg`. Rz(−θ) is a turn about +Z by −θ. If `aim_offset_deg` is not measured, θ = 0.
+7. Store the result in `measured_positions_m` (section 13).
 
-Example (the values of the example in section 13.3): the fit gives an RMS of 0.001 mm. These values come from a simulated printed part. They are not a measurement of a real part.
+Example (the values of the example in section 13.3): the fit gives an RMS of 0.001 mm. These values come from a simulated printed part with the rounding of the caliper as the only error. They are not a measurement of a real part.
+
+### 12.3 Error budget of the measured positions
+
+An error of the measured positions goes directly into the aim and the level. The fixture solver cannot find it (section 15).
+
+The script calculated these sensitivities (b = 100 mm, 0.5 m and 0.7 m; the fixture definition is different from the real part by the given shift):
+
+| Shift of the far row (`B3` and `B4`) | Aim error | Level error | Image residual RMS |
+| --- | --- | --- | --- |
+| 0.1 mm in X | 0.081 to 0.084 degrees | 0.006 to 0.009 degrees | 0.008 to 0.016 pixel |
+| 0.1 mm in Z | 0.002 to 0.003 degrees | 0.071 degrees | 0.005 to 0.009 pixel |
+| 0.1 mm in Y | 0.002 degrees | 0.001 degrees or less | 0.005 to 0.010 pixel |
+
+Requirement (first value): the error of each measured coordinate of the far row is 0.1 mm or less (1 sigma). This gives approximately 0.08 degrees of aim and 0.07 degrees of level (estimate, for a shift of the two balls together).
+
+The script also calculated the error of the measured positions from the error of the tools (300 simulated measurements):
+
+| Error of a span (caliper) | Error of a height (height gauge) | Error of X of the far row | Error of Y of the far row | Error of Z |
+| --- | --- | --- | --- | --- |
+| 0.05 mm | 0.03 mm | 0.07 mm | 0.06 to 0.07 mm | 0.03 mm |
+| 0.10 mm | 0.05 mm | 0.13 mm | 0.12 to 0.14 mm | 0.05 mm |
+
+Thus the requirement needs a span error of approximately 0.05 to 0.08 mm and a height error of 0.05 mm or less.
+
+The part also changes with temperature. PLA expands by approximately 68 × 10⁻⁶ per K (first value from typical datasheets). A difference of 20 K gives 0.14 % on each dimension. This looks like a scale error (section 14.3). It uses approximately one half of the pass limit of 0.3 %. Thus measure at the temperature of use (section 12.1, step 2).
 
 ## 13. Fixture definition data
 
 ### 13.1 Rules
 
 - The fixture definition is a JSON file (UTF-8). The app reads it. It has one fixture definition for each `fixture_id`.
-- Lengths are in metres, as the field names show (`_m`). Angles are in degrees (`_deg`). This agrees with the rule for units of the vision documents.
-- The fixture frame is the frame of section 4. Positions are `[X, Y, Z]`.
+- Lengths are in metres, as the field names show (`_m`). Angles are in degrees (`_deg`).
+- Positions are `[X, Y, Z]` in the fixture frame of section 4 (+X is the sight line). `aim_offset_deg` is already applied (section 12.2, step 6).
 - A new measurement gives a new `fixture_id`. The app does not change a fixture definition that a session calibration used. The session calibration record (task V3-T10) keeps the `fixture_id` and a copy of the definition.
 - Task V3-T5 decides where the app keeps the files.
 
@@ -535,19 +585,21 @@ Example (the values of the example in section 13.3): the fit gives an RMS of 0.0
 | `format_version` | Integer | - | `1` |
 | `fixture_id` | Text, 1 to 64 characters: letters, digits, `.`, `_`, `-` | - | Identifies this fixture and this measurement |
 | `design` | Text | - | The design of this document: `"four-ball-v1"` |
+| `spirit_level` | Boolean | - | True if the fixture has a spirit level (section 10). The app asks the user about the level only if it is true. |
 | `ball_names` | List of text | - | `["B1", "B2", "B3", "B4"]` |
 | `design_positions_m` | Object: ball name to `[X, Y, Z]` | m | The positions of section 5.1 |
-| `measured_positions_m` | Object: ball name to `[X, Y, Z]`, or `null` | m | The positions of section 12.2. `null` if the user did not measure the part. |
+| `measured_positions_m` | Object: ball name to `[X, Y, Z]`, or `null` | m | The positions of section 12.2, in the fixture frame. `null` if the user did not measure the part. |
 | `measurement` | Object, or `null` | - | The values that the user measured. `null` if `measured_positions_m` is `null`. |
 | `measurement.date` | Text, ISO 8601 date | - | The date of the measurement |
+| `measurement.temperature_degc` | Number, or `null` | °C | The temperature of the room during the measurement |
 | `measurement.ball_diameter_m` | Object: ball name to number | m | `D1` to `D4` |
 | `measurement.ball_top_height_m` | Object: ball name to number | m | Step 3 of section 12.1 |
 | `measurement.pair_span_m` | Object: pair name (`"B1-B2"`, ...) to number | m | Step 4 of section 12.1. Five or six pairs. |
 | `measurement.fit_rms_m` | Number | m | The RMS of section 12.2 |
-| `aim_offset_deg` | Number | degrees | Angle of the sight line relative to the line `B1`-`B2`, positive to +Y. `0.0` if not measured. Task V3-T3 can give a method to measure it. |
+| `aim_offset_deg` | Number | degrees | Angle of the sight line relative to the line `B1`-`B2`, positive to +Y. `0.0` if not measured. Information only: step 6 of section 12.2 applied it. No later step turns the aim. |
 | `notes` | Text | - | Free text |
 
-The app uses `measured_positions_m` if it is not `null`. Else it uses `design_positions_m`, and the scale check gives only a warning (section 14.3).
+The app uses `measured_positions_m` if it is not `null`. Else it uses `design_positions_m`. The scale check then gives only the warning `fixture_not_measured` (section 14.3).
 
 ### 13.3 Example
 
@@ -557,6 +609,7 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
   "format_version": 1,
   "fixture_id": "fixture-01-2026-12-20",
   "design": "four-ball-v1",
+  "spirit_level": true,
   "ball_names": ["B1", "B2", "B3", "B4"],
   "design_positions_m": {
     "B1": [0.0, 0.0, 0.032],
@@ -572,6 +625,7 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
   },
   "measurement": {
     "date": "2026-12-20",
+    "temperature_degc": 20.5,
     "ball_diameter_m": {"B1": 0.04268, "B2": 0.04271, "B3": 0.04269, "B4": 0.0427},
     "ball_top_height_m": {"B1": 0.05335, "B2": 0.05351, "B3": 0.11121, "B4": 0.13635},
     "pair_span_m": {
