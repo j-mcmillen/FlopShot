@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "radar_dsp.h"
 #include "radar_ring.h"
+#include "watch_logic.h"
 
 static int s_fail;
 static int s_pass;
@@ -291,13 +292,16 @@ static void test_settings(void)
                      "\"camera_sync\":\"strobe\",\"camera_delay_us\":2000,\"shutter_timeout_us\":20000,"
                      "\"shutter_open_level\":0,\"trigger_high_us\":1000,\"radar_enable\":1,\"radar_threshold\":6.0,"
                      "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":50,\"radar_pre_ms\":50,"
-                     "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600}");
+                     "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
+                     "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
     CHECK(strstr(s_buf, "\"camera_sync\":[\"strobe\",\"delay\"]") != NULL);
     CHECK(strstr(s_buf, "\"radar_threshold\":[1.5,1000.0]") != NULL);
     CHECK(strstr(s_buf, "\"auto_limit_s\":[0,3600]") != NULL);
+    CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
+                        "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
@@ -511,7 +515,14 @@ static size_t line_check(const char *name, void (*fill)(jsonw_t *, const void *)
 static char s_quotes[6000];
 
 static void fill_hello(jsonw_t *w, const void *a)   { linkf_hello(w, "0.4.0", T_MIN_PLUS, UINT32_MAX, 16); }
-static void fill_ready(jsonw_t *w, const void *a)   { linkf_state_ready(w, "normal", UINT32_MAX); }
+static void fill_ready(jsonw_t *w, const void *a)   { linkf_state_ready(w, "normal", UINT32_MAX, LINK_GATE_CLOSED, false); }
+static void fill_watch_start(jsonw_t *w, const void *a)
+{
+    linkf_watch_start(w, T_MIN_PLUS, UINT32_MAX, UINT32_MAX, UINT32_MAX);
+}
+static const link_watch_counts_t WC_MAX = { UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX };
+static void fill_watch_tick(jsonw_t *w, const void *a) { linkf_watch_tick(w, &WC_MAX); }
+static void fill_watch_stop(jsonw_t *w, const void *a) { linkf_watch_stop(w, &WC_MAX, "ball present, and more text"); }
 static void fill_idle(jsonw_t *w, const void *a)    { linkf_state_idle(w, s_quotes, true); }
 static void fill_fault(jsonw_t *w, const void *a)   { linkf_fault(w, s_quotes); }
 static void fill_ack(jsonw_t *w, const void *a)
@@ -555,6 +566,13 @@ static void fill_dump_det(jsonw_t *w, const void *a)
 }
 static void fill_shot_end(jsonw_t *w, const void *a) { linkf_shot_end(w, UINT32_MAX, UINT32_MAX, UINT32_MAX); }
 static void fill_dump(jsonw_t *w, const void *a) { linkf_dump(w, (const link_dump_info_t *)a); }
+static void fill_dump_gated(jsonw_t *w, const void *a)
+{
+    static int64_t us[DUMP_GATED_MAX + 5];
+    static uint32_t src[DUMP_GATED_MAX + 5];
+    for (unsigned k = 0; k < DUMP_GATED_MAX + 5; k++) { us[k] = T_MIN_PLUS; src[k] = LINK_SRC_MANUAL; }
+    linkf_dump_gated(w, us, src, DUMP_GATED_MAX + 5);   /* more than 64: only 64 are written */
+}
 static void fill_dump_end(jsonw_t *w, const void *a)
 {
     linkf_dump_end(w, UINT32_MAX, false, s_quotes, UINT32_MAX, UINT32_MAX, UINT32_MAX);
@@ -567,6 +585,9 @@ static void test_lines(void)
 
     line_check("hello", fill_hello, NULL);
     line_check("state ready", fill_ready, NULL);
+    line_check("watch start", fill_watch_start, NULL);
+    line_check("watch tick", fill_watch_tick, NULL);
+    line_check("watch stop", fill_watch_stop, NULL);
     line_check("state idle", fill_idle, NULL);
     line_check("fault", fill_fault, NULL);
     line_check("ack (text)", fill_ack, NULL);
@@ -596,6 +617,7 @@ static void test_lines(void)
     r.radar_ok = true;
     r.radar_first_us = T_MIN_PLUS;
     r.radar_n = r.radar_missing = UINT32_MAX;
+    r.gate_open = true;
     size_t shot_len = line_check("shot", fill_shot, &r);
     CHECK(shot_len > 3000);   /* the test really fills the record */
     line_check("radar / dump_radar", fill_radar, NULL);
@@ -617,6 +639,7 @@ static void test_lines(void)
     for (unsigned k = 0; k < DUMP_SHOTS_MAX; k++) d.shots[k] = UINT32_MAX;
     memset(&d.settings, 0xff, sizeof(d.settings));
     line_check("dump", fill_dump, &d);
+    line_check("dump_gated", fill_dump_gated, NULL);
     line_check("dump_end", fill_dump_end, NULL);
 
     /* A realistic shot record (the example session) has the version 1 fields and the new fields. */
@@ -642,7 +665,8 @@ static void test_lines(void)
     jsonw_end_obj(&w);
     CHECK(strstr(s_buf, "\"radar\":{\"fs\":48000,\"first_us\":41153311,\"n\":7200,\"missing\":0,\"chunks\":16,"
                         "\"det_chunks\":1}") != NULL);
-    CHECK(strstr(s_buf, "\"camera_trigger_us\":[41203342],\"frame_flash_us\":[[41205431,41206931,41208431]]}") != NULL);
+    CHECK(strstr(s_buf, "\"camera_trigger_us\":[41203342],\"frame_flash_us\":[[41205431,41206931,41208431]],"
+                        "\"gate\":null}") != NULL);
     CHECK(strstr(s_buf, "\"settings\":{\"flash_count\":3,") != NULL);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
     /* No flash: frame_flash_us has one empty list. */
@@ -663,6 +687,7 @@ static void test_lines(void)
     linkf_dump(&w, &d);
     jsonw_end_obj(&w);
     CHECK(strstr(s_buf, "\"req\":null") != NULL && strstr(s_buf, "\"first_us\":null") != NULL);
+    CHECK(strstr(s_buf, "gated") == NULL);   /* 0.5.0: the gated triggers are in 'dump_gated' */
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
 }
 
@@ -725,6 +750,468 @@ static void test_link_policy(void)
     CHECK(link_write_limit_ms(st, 200) == 200);
 }
 
+/* ---------------------------------------------------------------------------------------------------------- */
+/* 0.5.0: R11 watch flash decision (controller-link.md section 8.2)                                            */
+
+static void test_watch_flash(void)
+{
+    const int64_t S = 1000000;
+    int64_t now = 50 * S;
+    /* permitted: armed, normal arm, no sequence, width 1..40, gaps respected */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, false, 0, false, 0) == NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 1, now, false, 0, false, 0) == NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 40, now, false, 0, false, 0) == NULL);
+    /* width */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 0, now, false, 0, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 41, now, false, 0, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 1000, now, false, 0, false, 0) != NULL);
+    /* normal arm only: never bench, never disarmed (IDLE), never an unknown mode */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_BENCH, false, 12, now, false, 0, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(false, STROBE_MODE_NORMAL, false, 12, now, false, 0, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(false, STROBE_MODE_NONE, false, 12, now, false, 0, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NONE, false, 12, now, false, 0, false, 0) != NULL);
+    /* no sequence running */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, true, 12, now, false, 0, false, 0) != NULL);
+    /* R11: 100 ms start to start */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, false, 0, true, now - 100000) == NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, false, 0, true, now - 99999) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, false, 0, true, now - 50000) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, false, 0, true, now + 1) != NULL);
+    /* R3: 400 us from the end of any flash (a shot flash, a test flash or a watch flash) */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, true, now - 400, false, 0) == NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, true, now - 399, false, 0) != NULL);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, true, now + 5, false, 0) != NULL);
+    /* both rules together: the 100 ms rule refuses also when the 400 us gap is correct */
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 12, now, true, now - 1000, true, now - 1012) != NULL);
+    /* A sequence of watch flashes at the limit (10 per second) is permitted; 11 per second is not. */
+    int64_t last = now;
+    bool all_ok = true;
+    for (int k = 1; k <= 50; k++) {
+        int64_t t = now + (int64_t)k * 100000;
+        all_ok = all_ok && strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 40, t, true, last + 40, true,
+                                                    last) == NULL;
+        last = t;
+    }
+    CHECK(all_ok);
+    CHECK(strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, 40, last + 90909, true, last + 40, true, last)
+          != NULL);
+    /* the shot flash checks do not change (R1 to R10) */
+    CHECK(strobe_check_sequence(16, 40, 31250) == NULL && strobe_check_sequence(17, 12, 1500) != NULL);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* 0.5.0: ball gate R12, watch frames R13 (sections 8.3, 8.4)                                                  */
+
+static void test_gate(void)
+{
+    const int64_t S = 1000000;
+    watch_gate_state_t g;
+    memset(&g, 0, sizeof(g));
+    /* the start of the session */
+    watch_gate_start(&g, STROBE_MODE_NORMAL, 1);
+    CHECK(g.gate == WATCH_GATE_CLOSED);
+    watch_gate_start(&g, STROBE_MODE_NORMAL, 0);
+    CHECK(g.gate == WATCH_GATE_NONE);
+    watch_gate_start(&g, STROBE_MODE_BENCH, 1);   /* bench arm has no gate */
+    CHECK(g.gate == WATCH_GATE_NONE);
+    watch_gate_start(&g, STROBE_MODE_BENCH, 0);
+    CHECK(g.gate == WATCH_GATE_NONE);
+
+    /* no gate (bench, ball_gate 0): every trigger starts a shot, nothing is gated (0.4.0 behaviour) */
+    g.gated = 0;
+    CHECK(watch_trigger(&g, 10 * S) == WATCH_TRIG_SHOT && g.gated == 0);
+    watch_gate_open(&g, 10 * S, 120);   /* never opens without a gate */
+    CHECK(g.gate == WATCH_GATE_NONE);
+
+    /* a trigger with the gate closed is gated and counted */
+    watch_gate_start(&g, STROBE_MODE_NORMAL, 1);
+    CHECK(watch_trigger(&g, 11 * S) == WATCH_TRIG_GATED && g.gated == 1);
+    CHECK(watch_trigger(&g, 12 * S) == WATCH_TRIG_GATED && g.gated == 2);
+    /* the gate opens only from CLOSED, for ball_hold_s */
+    watch_gate_open(&g, 20 * S, 120);
+    CHECK(g.gate == WATCH_GATE_OPEN && g.open_us == 20 * S && g.until_us == 140 * S);
+    /* a trigger from before the gate opened (the task saw it late) is gated */
+    CHECK(watch_trigger(&g, 20 * S - 1) == WATCH_TRIG_GATED && g.gated == 3);
+    CHECK(g.gate == WATCH_GATE_OPEN);
+    /* a trigger while open starts a shot (the sequencer then closes the gate: start of a shot) */
+    CHECK(watch_trigger(&g, 20 * S) == WATCH_TRIG_SHOT && g.gated == 3);
+    CHECK(watch_trigger(&g, 140 * S - 1) == WATCH_TRIG_SHOT);
+    CHECK(watch_trigger(&g, 140 * S) == WATCH_TRIG_GATED && g.gated == 4);   /* ball_hold_s passed */
+    /* the start of a shot closes the gate */
+    CHECK(watch_gate_close(&g) && g.gate == WATCH_GATE_CLOSED);
+    CHECK(watch_trigger(&g, 30 * S) == WATCH_TRIG_GATED && g.gated == 5);
+    CHECK(!watch_gate_close(&g) && g.gate == WATCH_GATE_CLOSED);   /* already closed: ok, no change */
+    /* 'ball absent' closes it */
+    watch_gate_open(&g, 40 * S, 120);
+    CHECK(watch_gate_close(&g) && g.gate == WATCH_GATE_CLOSED);
+    /* ball_hold_s closes it */
+    watch_gate_open(&g, 50 * S, 10);
+    CHECK(!watch_gate_hold_over(&g, 60 * S - 1) && watch_gate_hold_over(&g, 60 * S));
+    CHECK(watch_gate_close(&g) && !watch_gate_hold_over(&g, 70 * S));
+    /* 'ball present' while open: the hold does not start again (the caller does not call open) */
+    watch_gate_open(&g, 80 * S, 120);
+    watch_gate_open(&g, 90 * S, 120);   /* not from CLOSED: no change */
+    CHECK(g.open_us == 80 * S && g.until_us == 200 * S);
+    /* stop, disarm, a fault, the end of the arm, a restart: the session ends, no gate */
+    watch_gate_end(&g);
+    CHECK(g.gate == WATCH_GATE_NONE && !watch_gate_hold_over(&g, 300 * S));
+    CHECK(watch_gate_name(WATCH_GATE_NONE) == NULL);
+    CHECK_STR(watch_gate_name(WATCH_GATE_CLOSED), "closed");
+    CHECK_STR(watch_gate_name(WATCH_GATE_OPEN), "open");
+
+    /* R13: watch frames only in a normal arm, READY, ball_gate 1, gate closed, watch_hz > 0 */
+    CHECK(watch_frames_run(STROBE_MODE_NORMAL, true, 1, WATCH_GATE_CLOSED, 20));
+    CHECK(!watch_frames_run(STROBE_MODE_BENCH, true, 1, WATCH_GATE_CLOSED, 20));   /* bench: no watch frames */
+    CHECK(!watch_frames_run(STROBE_MODE_BENCH, true, 1, WATCH_GATE_NONE, 20));
+    CHECK(!watch_frames_run(STROBE_MODE_NONE, true, 1, WATCH_GATE_CLOSED, 20));    /* IDLE */
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, false, 1, WATCH_GATE_CLOSED, 20)); /* shot, lock-out */
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, true, 0, WATCH_GATE_CLOSED, 20));
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, true, 1, WATCH_GATE_OPEN, 20));    /* stop before the gate opens */
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, true, 1, WATCH_GATE_NONE, 20));
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, true, 1, WATCH_GATE_CLOSED, 0));
+
+    /* 'ball present' */
+    const char *why;
+    CHECK(watch_ball_present(false, true, STROBE_MODE_NORMAL, 1, WATCH_GATE_CLOSED, &why) == WATCH_BALL_OPEN && !why);
+    CHECK(watch_ball_present(false, true, STROBE_MODE_NORMAL, 1, WATCH_GATE_OPEN, &why) == WATCH_BALL_ALREADY && !why);
+    CHECK(watch_ball_present(true, false, STROBE_MODE_NONE, 1, WATCH_GATE_NONE, &why) == WATCH_BALL_REFUSE &&
+          strstr(why, "IDLE"));
+    CHECK(watch_ball_present(false, true, STROBE_MODE_BENCH, 1, WATCH_GATE_NONE, &why) == WATCH_BALL_REFUSE &&
+          strstr(why, "bench"));
+    CHECK(watch_ball_present(false, true, STROBE_MODE_NORMAL, 0, WATCH_GATE_NONE, &why) == WATCH_BALL_REFUSE &&
+          strstr(why, "ball_gate 0"));
+    CHECK(watch_ball_present(false, false, STROBE_MODE_NORMAL, 1, WATCH_GATE_CLOSED, &why) == WATCH_BALL_REFUSE &&
+          strstr(why, "lock-out"));
+    CHECK(watch_ball_present(false, true, STROBE_MODE_NORMAL, 1, WATCH_GATE_NONE, &why) == WATCH_BALL_REFUSE);
+
+    /* recheck R1: the radar hold-off after a gated trigger applies only while the gate is closed */
+    CHECK(watch_radar_rearm_us(WATCH_GATE_CLOSED, 5 * S, 250000) == 5 * S + 250000);
+    CHECK(watch_radar_rearm_us(WATCH_GATE_OPEN, 5 * S, 250000) == 5 * S);    /* a trigger from before the opening */
+    CHECK(watch_radar_rearm_us(WATCH_GATE_NONE, 5 * S, 250000) == 5 * S);
+}
+
+static void test_schedule(void)
+{
+    CHECK(watch_period_us(0) == 0 && watch_period_us(20) == 50000 && watch_period_us(3) == 333333 &&
+          watch_period_us(1) == 1000000 && watch_period_us(7) == 142857);
+    const int64_t T0 = 7000000;
+    const uint32_t P = 50000;
+    CHECK(watch_frame_due_us(T0, P, 0) == T0 && watch_frame_due_us(T0, P, 57) == T0 + 57 * 50000);
+    /* on time: the next index */
+    CHECK(watch_next_index(T0, P, -1, T0 - 5000) == 0);
+    CHECK(watch_next_index(T0, P, 0, T0 + 1000) == 1);
+    /* late by a quarter period or less: not skipped (the frame comes late) */
+    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 12500) == 1);
+    /* late by more than a quarter period: skipped, no catch-up, the index counts by the schedule */
+    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 12501) == 2);
+    CHECK(watch_next_index(T0, P, 0, T0 + 1000000) == 20);   /* frame 20 is due now */
+    CHECK(watch_next_index(T0, P, 0, T0 + 1012500) == 20);   /* 12.5 ms late: not skipped */
+    CHECK(watch_next_index(T0, P, 0, T0 + 1012501) == 21);
+    CHECK(!watch_frame_too_late(T0, P, T0 + 12500) && watch_frame_too_late(T0, P, T0 + 12501));
+    CHECK(!watch_frame_too_late(T0, P, T0 - 100));
+    /* the same constant in both functions; an odd period: period / 4 rounded down (52631 / 4 = 13157) */
+    CHECK(!watch_frame_too_late(T0, 52631, T0 + 13157) && watch_frame_too_late(T0, 52631, T0 + 13158));
+    CHECK(watch_next_index(T0, 52631, 0, T0 + 52631 + 13157) == 1 && watch_next_index(T0, 52631, 0, T0 + 52631 + 13158) == 2);
+    CHECK(watch_next_index(T0, P, 30, T0 + 100000) == 31);  /* never back */
+    /* the due time of the result is never late by more than one period */
+    bool ok = true;
+    for (int64_t now = T0 - 100000; now < T0 + 3000000; now += 7919) {
+        for (int64_t after = -1; after < 70; after += 7) {
+            int64_t i = watch_next_index(T0, P, after, now);
+            int64_t due = watch_frame_due_us(T0, P, i);
+            /* not late by more than P / 4, and the frame before it (if skipped) was late by more than P / 4;
+             * then round((trigger - start) / period) is i with a margin of P / 4 for the app */
+            ok = ok && i > after && (now - due <= (int64_t)(P / 4)) &&
+                 (i == after + 1 || now - (due - P) > (int64_t)(P / 4));
+        }
+    }
+    CHECK(ok);
+    /* lit frames: 0, N, 2N ... */
+    CHECK(watch_frame_lit(0, 2) && !watch_frame_lit(1, 2) && watch_frame_lit(2, 2) && watch_frame_lit(40, 2));
+    CHECK(!watch_frame_lit(0, 0) && !watch_frame_lit(5, 0));
+    CHECK(watch_frame_lit(9, 3) && !watch_frame_lit(10, 3) && watch_frame_lit(7, 1));
+    /* R11 by the schedule: every permitted pair gives lit frames 100 ms or more apart */
+    bool sched_ok = true;
+    for (uint32_t hz = 1; hz <= WATCH_HZ_MAX; hz++) {
+        for (uint32_t div = 1; div <= WATCH_DIV_MAX; div++) {
+            if (watch_check_rate(hz, div) == NULL) {
+                sched_ok = sched_ok && (uint64_t)div * watch_period_us(hz) >= WATCH_LIT_SPACING_MIN_US &&
+                           (uint64_t)div * watch_period_us(hz) > STROBE_WATCH_PERIOD_MIN_US;
+            }
+        }
+    }
+    CHECK(sched_ok);
+    /* the flash waits for 100 ms + margin after the last watch flash (jitter of the shutter signals) */
+    /* the flash plan: never more than 200 us late; else no flash (counted as 'late') */
+    int64_t at = 0;
+    CHECK(watch_flash_plan(1000, false, 0, &at) && at == 1000);
+    CHECK(watch_flash_plan(250000, true, 100000, &at) && at == 250000);          /* 150 ms after: as planned */
+    CHECK(watch_flash_plan(200050, true, 100000, &at) && at == 200050);          /* exactly 100 ms + margin */
+    CHECK(watch_flash_plan(200000, true, 100000, &at) && at == 200050);          /* moved 50 us */
+    CHECK(watch_flash_plan(199850, true, 100000, &at) && at == 200050);          /* moved 200 us */
+    CHECK(!watch_flash_plan(199849, true, 100000, &at));                        /* 201 us: no flash */
+    CHECK(!watch_flash_plan(150000, true, 100000, &at));
+}
+
+static void test_watch_settings(void)
+{
+    settings_t s;
+    settings_defaults(&s);
+    /* defaults: the feature is off, as 0.4.0 */
+    CHECK(s.watch_hz == 0 && s.watch_flash_div == 0 && s.watch_flash_width_us == 12 && s.ball_gate == 0 &&
+          s.ball_hold_s == 120);
+    watch_gate_state_t g;
+    memset(&g, 0, sizeof(g));
+    watch_gate_start(&g, STROBE_MODE_NORMAL, s.ball_gate);
+    CHECK(g.gate == WATCH_GATE_NONE && watch_trigger(&g, 1) == WATCH_TRIG_SHOT && g.gated == 0);
+    CHECK(!watch_frames_run(STROBE_MODE_NORMAL, true, s.ball_gate, g.gate, s.watch_hz));
+    /* ranges */
+    CHECK(settings_apply(&s, "watch_hz", "21") != NULL && s.watch_hz == 0);
+    CHECK(settings_apply(&s, "watch_flash_div", "21") != NULL);
+    CHECK(settings_apply(&s, "watch_flash_width_us", "0") != NULL && settings_apply(&s, "watch_flash_width_us", "41") != NULL);
+    CHECK(settings_apply(&s, "ball_gate", "2") != NULL);
+    CHECK(settings_apply(&s, "ball_hold_s", "9") != NULL && settings_apply(&s, "ball_hold_s", "601") != NULL);
+    CHECK(settings_apply(&s, "ball_hold_s", "10") == NULL && settings_apply(&s, "ball_hold_s", "600") == NULL);
+    CHECK(settings_apply(&s, "watch_flash_width_us", "40") == NULL && s.watch_flash_width_us == 40);
+    /* the rate rule, checked with the current value of the other setting */
+    settings_defaults(&s);
+    CHECK(settings_apply(&s, "watch_hz", "20") == NULL && s.watch_hz == 20);          /* div 0: no flashes */
+    CHECK(settings_apply(&s, "watch_flash_div", "1") != NULL && s.watch_flash_div == 0); /* 20 per second */
+    CHECK(settings_apply(&s, "watch_flash_div", "2") != NULL && s.watch_flash_div == 0); /* exactly 10/s: refused */
+    CHECK(settings_apply(&s, "watch_flash_div", "3") == NULL && s.watch_flash_div == 3); /* 6.7 per second */
+    CHECK(settings_apply(&s, "watch_hz", "0") == NULL && settings_apply(&s, "watch_flash_div", "2") == NULL);
+    CHECK(settings_apply(&s, "watch_hz", "20") != NULL && s.watch_hz == 0);
+    CHECK(settings_apply(&s, "watch_hz", "19") == NULL && s.watch_hz == 19);           /* 9.5/s: 105262 us */
+    CHECK(settings_apply(&s, "watch_hz", "0") == NULL);
+    CHECK(settings_apply(&s, "watch_flash_div", "1") == NULL);
+    CHECK(settings_apply(&s, "watch_hz", "10") != NULL && s.watch_hz == 0);            /* 100000 us: refused */
+    CHECK(settings_apply(&s, "watch_hz", "9") == NULL);                                /* 111111 us */
+    CHECK(watch_check_rate(20, 2) != NULL && watch_check_rate(10, 1) != NULL && watch_check_rate(19, 2) == NULL);
+    CHECK(watch_check_rate(9, 1) == NULL && watch_check_rate(20, 3) == NULL);
+    /* the app sequence (contract section 3) */
+    settings_defaults(&s);
+    CHECK(settings_apply(&s, "watch_flash_div", "2") == NULL && settings_apply(&s, "watch_hz", "19") == NULL &&
+          settings_apply(&s, "watch_flash_width_us", "12") == NULL && settings_apply(&s, "ball_gate", "1") == NULL &&
+          settings_apply(&s, "ball_hold_s", "120") == NULL);
+    const char *rate = watch_check_rate(20, 1);
+    CHECK(rate != NULL && strstr(rate, "Lower the rate first"));
+    CHECK(watch_check_rate(20, 0) == NULL && watch_check_rate(0, 1) == NULL);
+    /* only in IDLE with the strobe disarmed */
+    CHECK(settings_check_when("watch_hz", true, false) == NULL);
+    CHECK_STR(settings_check_when("watch_hz", false, true), "change the watch settings while the strobe is disarmed.");
+    CHECK(settings_check_when("ball_gate", false, false) != NULL);   /* READY, shot, lock-out */
+    CHECK(settings_check_when("ball_hold_s", true, true) != NULL);   /* IDLE, but 'arm' */
+    CHECK(settings_check_when("watch_flash_div", false, true) != NULL);
+    CHECK(settings_check_when("watch_flash_width_us", false, true) != NULL);
+    CHECK(settings_check_when("flash_count", false, true) == NULL);   /* the other settings: as 0.4.0 */
+    CHECK(settings_check_when("auto_limit_s", false, true) == NULL);
+    /* 'ball present' wait: trigger_high_us + shutter_timeout_us + the time to the flash + width + margin */
+    settings_defaults(&s);
+    CHECK(watch_ball_wait_ms(&s) == (1000 + 20000 + 200 + 12 + 999) / 1000 + WATCH_BALL_MARGIN_MS);
+    s.camera_sync = CAMERA_SYNC_DELAY;
+    CHECK(watch_ball_wait_ms(&s) == (1000 + 20000 + 2000 + 12 + 999) / 1000 + WATCH_BALL_MARGIN_MS);
+}
+
+/* The exact text of the new records (the report and controller-link.md section 8 use these). */
+static void test_records_exact(void)
+{
+    jsonw_t w;
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_watch_start(&w, 123456789, 52631, 2, 12);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"watch\",\"ev\":\"start\",\"start_us\":123456789,\"period_us\":52631,\"flash_div\":2,"
+                     "\"width_us\":12}");
+    link_watch_counts_t c = { .frames = 19, .flashes = 10, .no_shutter = 0, .late = 0, .gated = 0 };
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_watch_tick(&w, &c);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"watch\",\"ev\":\"tick\",\"frames\":19,\"flashes\":10,\"no_shutter\":0,\"late\":0,"
+                     "\"gated\":0}");
+    link_watch_counts_t c2 = { .frames = 57, .flashes = 29, .no_shutter = 0, .late = 0, .gated = 1 };
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_watch_stop(&w, &c2, "ball present");
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"watch\",\"ev\":\"stop\",\"frames\":57,\"flashes\":29,\"no_shutter\":0,\"late\":0,"
+                     "\"gated\":1,\"why\":\"ball present\"}");
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_state_ready(&w, "normal", 300, LINK_GATE_CLOSED, true);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"state\",\"state\":\"ready\",\"mode\":\"normal\",\"seconds\":300,\"gate\":\"closed\","
+                     "\"watch\":true}");
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_state_ready(&w, "bench", 60, LINK_GATE_NULL, false);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"state\",\"state\":\"ready\",\"mode\":\"bench\",\"seconds\":60,\"gate\":null,"
+                     "\"watch\":false}");
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_hello(&w, "0.5.0", 5000000, 7, 16);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.5.0\",\"proto\":3,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
+    CHECK_STR(link_src_name(LINK_SRC_MANUAL), "manual");
+    /* the record dump_gated: [time, source], oldest first; also an empty list */
+    int64_t gus[3] = { 41000000, 41500000, 42000000 };
+    uint32_t gsrc[3] = { LINK_SRC_RADAR, LINK_SRC_MIC, LINK_SRC_MANUAL };
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump_gated(&w, gus, gsrc, 3);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"dump_gated\",\"gated\":[[41000000,\"radar\"],[41500000,\"mic\"],[42000000,\"manual\"]]}");
+    if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump_gated(&w, gus, gsrc, 0);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"dump_gated\",\"gated\":[]}");
+    /* 64 entries at most */
+    static int64_t many[100];
+    static uint32_t msrc[100];
+    for (int k = 0; k < 100; k++) { many[k] = k; msrc[k] = LINK_SRC_MIC; }
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump_gated(&w, many, msrc, 100);
+    jsonw_end_obj(&w);
+    CHECK(strstr(s_buf, "[63,\"mic\"]]}") != NULL && strstr(s_buf, "[64,") == NULL);
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
+/* Review B1: a long model of the watch flash timing of watch_frame() with the pure functions (as the reviewers'  */
+/* sim_drift). c: time from the planned time to the real start of the pulse; L: lateness of the start estimate.  */
+
+typedef struct { int lit, flashes, late, refused, outside; int64_t max_move; } sim_t;
+
+static sim_t sim_watch(uint32_t hz, uint32_t div, int64_t c, int64_t L, int64_t exposure, int64_t seconds)
+{
+    sim_t r = { 0, 0, 0, 0, 0, 0 };
+    uint32_t period = watch_period_us(hz);
+    const uint32_t width = 40;
+    int64_t start = 1000000, last_idx = -1, now = start - 5000;
+    bool have = false, any_w = false;
+    int64_t last_seq = 0, last_w = 0;
+    uint32_t rnd = 12345;
+    while (now < start + seconds * 1000000) {
+        int64_t idx = watch_next_index(start, period, last_idx, now);
+        int64_t due = watch_frame_due_us(start, period, idx);
+        if (now < due) now = due;
+        last_idx = idx;
+        if (watch_frame_too_late(due, period, now)) continue;
+        int64_t t_cam = now;
+        rnd = rnd * 1103515245u + 12345u;
+        int64_t open = t_cam + 100 + (int64_t)((rnd >> 16) % 7) - 3;   /* shutter jitter +/- 3 us */
+        int64_t close = open + exposure;
+        if (watch_frame_lit(idx, div)) {
+            r.lit++;
+            int64_t nominal = open + 200, at = 0;
+            if (!watch_flash_plan(nominal, have, last_seq, &at)) {
+                r.late++;
+            } else {
+                if (now < at) now = at;
+                if (strobe_check_watch_flash(true, STROBE_MODE_NORMAL, false, width, now, false, 0, any_w, last_w) != NULL) {
+                    r.refused++;
+                } else {
+                    int64_t actual = now + c;
+                    int64_t est = actual + L;           /* the estimate of strobe.c is late, never early */
+                    any_w = have = true;
+                    last_w = last_seq = est;
+                    r.flashes++;
+                    if (actual - nominal > r.max_move) r.max_move = actual - nominal;
+                    if (actual < open || actual + width > close) r.outside++;
+                    now = actual + width + 1;
+                }
+            }
+        }
+        int64_t end = t_cam + 1000 > close ? t_cam + 1000 : close;
+        if (now < end) now = end;
+        now += 20;   /* loop overhead */
+    }
+    return r;
+}
+
+static void test_drift(void)
+{
+    /* the app values (contract section 7): 19 Hz, every 2nd frame, 10 minutes: no drift, no late, no refusal */
+    sim_t a = sim_watch(19, 2, 30, 5, 1000, 600);
+    CHECK(a.lit > 5600 && a.flashes == a.lit && a.late == 0 && a.refused == 0 && a.outside == 0 && a.max_move <= 30);
+    printf("drift model 19/2, 600 s: %d lit, %d flashes, %d late, %d refused, %d outside, largest move %lld us\n",
+           a.lit, a.flashes, a.late, a.refused, a.outside, (long long)a.max_move);
+    /* slower interrupt: also no late */
+    sim_t b = sim_watch(19, 2, 100, 50, 1000, 120);
+    CHECK(b.late == 0 && b.refused == 0 && b.outside == 0);
+    /* a forced spacing of exactly 100 ms (20/2, refused by the settings): flashes move at most 200 us (plus c), some
+     * frames are 'late' with no flash, and no flash is outside its own exposure; the strobe never refuses */
+    CHECK(watch_check_rate(20, 2) != NULL);
+    sim_t f = sim_watch(20, 2, 30, 5, 1000, 120);
+    CHECK(f.late > 0 && f.flashes > 0 && f.refused == 0 && f.outside == 0 && f.max_move <= 200 + 30);
+    printf("drift model 20/2 (forced), 120 s: %d lit, %d flashes, %d late, %d refused, %d outside, largest move %lld us\n",
+           f.lit, f.flashes, f.late, f.refused, f.outside, (long long)f.max_move);
+}
+
+/* Review M4: the gated triggers of a dump in time order */
+static void test_sort(void)
+{
+    int64_t t[6] = { 41500000, 41480000, 41600000, 41597000, 41000000, 41600000 };
+    uint32_t g[6] = { LINK_SRC_MANUAL, LINK_SRC_MIC, LINK_SRC_RADAR, LINK_SRC_MIC, LINK_SRC_RADAR, LINK_SRC_MIC };
+    evring_sort(t, g, 6);
+    CHECK(t[0] == 41000000 && g[0] == LINK_SRC_RADAR && t[1] == 41480000 && g[1] == LINK_SRC_MIC &&
+          t[2] == 41500000 && g[2] == LINK_SRC_MANUAL && t[3] == 41597000 && t[4] == 41600000 &&
+          g[4] == LINK_SRC_RADAR && g[5] == LINK_SRC_MIC);   /* stable for equal times */
+    evring_sort(t, NULL, 0);
+    /* 64 entries in reverse order */
+    int64_t r[64];
+    uint32_t rg[64];
+    for (int k = 0; k < 64; k++) { r[k] = 1000 - k; rg[k] = (uint32_t)k; }
+    evring_sort(r, rg, 64);
+    bool ok = true;
+    for (int k = 1; k < 64; k++) ok = ok && r[k - 1] < r[k];
+    CHECK(ok && rg[0] == 63 && rg[63] == 0);
+}
+
+/* 0.5.0: 'stop' and 'disarm' during a wait of the console (section 8.4) */
+static void test_urgent(void)
+{
+#define URG(s) cmdreq_urgent((s), sizeof(s) - 1)
+    CHECK(URG("stop") == CMDREQ_URGENT_STOP);
+    CHECK(URG("  stop  ") == CMDREQ_URGENT_STOP);
+    CHECK(URG("stop now") == CMDREQ_URGENT_STOP);       /* 'stop' ignores its arguments */
+    CHECK(URG("@12 stop") == CMDREQ_URGENT_STOP);
+    CHECK(URG("@999999 disarm") == CMDREQ_URGENT_DISARM);
+    CHECK(URG("disarm") == CMDREQ_URGENT_DISARM);
+    CHECK(URG("sto\x7fop") == CMDREQ_URGENT_STOP);      /* backspace */
+    CHECK(URG("\x1b[Astop") == CMDREQ_URGENT_STOP);     /* arrow key skipped */
+    CHECK(URG("xx\x03stop") == CMDREQ_URGENT_STOP);     /* Ctrl-C clears */
+    CHECK(URG("stopx") == CMDREQ_URGENT_NONE);
+    CHECK(URG("ball present") == CMDREQ_URGENT_NONE);
+    CHECK(URG("@0 stop") == CMDREQ_URGENT_NONE);        /* not a correct request: no ack, the line reader refuses */
+    CHECK(URG("") == CMDREQ_URGENT_NONE);
+    char longline[200];
+    memset(longline, ' ', sizeof(longline));
+    memcpy(longline, "stop", 4);
+    CHECK(cmdreq_urgent(longline, sizeof(longline)) == CMDREQ_URGENT_NONE);   /* > 127: the reader refuses it */
+    /* review F4: an overlong line, then Ctrl-C, then 'stop': the line reader runs 'stop', so it is urgent */
+    char cl[200];
+    memset(cl, 'x', 150);
+    memcpy(cl + 150, "\x03stop", 5);
+    CHECK(cmdreq_urgent(cl, 155) == CMDREQ_URGENT_STOP);
+    /* the other direction: 'stop' + escape sequences + 'ping' is the command 'stopping' for the reader: not urgent */
+    char es[200];
+    size_t n = 0;
+    memcpy(es, "stop", 4); n = 4;
+    for (int k = 0; k < 40; k++) { memcpy(es + n, "\x1b[A", 3); n += 3; }
+    memcpy(es + n, "ping", 4); n += 4;
+    CHECK(cmdreq_urgent(es, n) == CMDREQ_URGENT_NONE);
+    /* too long, then backspaces: still too long for the reader (it ignores backspace then) */
+    char bs[140];
+    memset(bs, 'y', 130);
+    memset(bs + 130, 0x7f, 10);
+    CHECK(cmdreq_urgent(bs, 140) == CMDREQ_URGENT_NONE);
+#undef URG
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -739,6 +1226,14 @@ int main(int argc, char **argv)
     test_lines();
     test_link_policy();
     test_esc();
+    test_watch_flash();
+    test_gate();
+    test_schedule();
+    test_watch_settings();
+    test_records_exact();
+    test_urgent();
+    test_drift();
+    test_sort();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

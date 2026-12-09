@@ -26,6 +26,10 @@
      + DUMP_IGNORED_MAX * (LIT("{\"us\":,\"src\":\"radar\"}") + I64 + 1u) \
      + DUMP_SHOTS_MAX * (U32 + 1u) + SETTINGS_JSON_MAX)
 _Static_assert(FITS(DUMP_LINE_MAX), "the dump record must fit in one line: reduce a list cap");
+/* 0.5.0: dump_gated, 64 entries [time,"manual"] (the longest source). */
+#define DUMP_GATED_LINE_MAX \
+    (LIT("{\"t\":\"dump_gated\",\"gated\":[]}") + DUMP_GATED_MAX * (LIT("[,\"manual\"]") + I64 + 1u))
+_Static_assert(FITS(DUMP_GATED_LINE_MAX), "the dump_gated record must fit in one line");
 
 /*
  * ack: the longest command word escaped (2 characters each), and the larger of the text and the extra fields.
@@ -56,6 +60,19 @@ _Static_assert(FITS(RADAR_LINE_MAX), "a radar chunk with its header must fit in 
 _Static_assert(FITS(DUMP_END_LINE_MAX), "the dump_end record must fit in one line");
 #define STATE_LINE_MAX (LIT("{\"t\":\"state\",\"state\":\"idle\",\"reason\":\"\",\"fault\":false}") + LINK_TEXT_MAX)
 _Static_assert(FITS(STATE_LINE_MAX), "the state record must fit in one line");
+/* 0.5.0: state ready with gate and watch; the mode is "normal" or "bench". */
+#define STATE_READY_LINE_MAX \
+    (LIT("{\"t\":\"state\",\"state\":\"ready\",\"mode\":\"normal\",\"seconds\":,\"gate\":\"closed\",\"watch\":false}") \
+     + U32)
+_Static_assert(FITS(STATE_READY_LINE_MAX), "the state ready record must fit in one line");
+/* 0.5.0: the three watch records (section 8.5). */
+#define WATCH_START_LINE_MAX \
+    (LIT("{\"t\":\"watch\",\"ev\":\"start\",\"start_us\":,\"period_us\":,\"flash_div\":,\"width_us\":}") + I64 + 3u * U32)
+#define WATCH_STOP_LINE_MAX \
+    (LIT("{\"t\":\"watch\",\"ev\":\"stop\",\"frames\":,\"flashes\":,\"no_shutter\":,\"late\":,\"gated\":," \
+         "\"why\":\"\"}") + 5u * U32 + LINK_WATCH_WHY_MAX)
+_Static_assert(FITS(WATCH_START_LINE_MAX), "the watch start record must fit in one line");
+_Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must fit in one line");
 
 /* shot: version 1 fields plus settings, camera_trigger_us, frame_flash_us, radar.det_chunks. */
 #define SHUTTER_MAX \
@@ -68,7 +85,8 @@ _Static_assert(FITS(STATE_LINE_MAX), "the state record must fit in one line");
          "\"bank_mv\":,\"bank_t_us\":,\"flags\":{\"flashes_in_exposure\":false,\"shutter_timeout\":false," \
          "\"shutter_a_seen\":false,\"shutter_b_seen\":false,\"mic_seen\":false,\"aborted\":false," \
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
-         "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]}") \
+         "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
+         "\"gate\":\"closed\"}") \
      + U32 + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u))
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
@@ -77,7 +95,18 @@ _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
 
 const char *link_src_name(uint32_t src)
 {
-    return src == LINK_SRC_RADAR ? "radar" : src == LINK_SRC_MIC ? "mic" : "none";
+    return src == LINK_SRC_RADAR ? "radar" : src == LINK_SRC_MIC ? "mic" : src == LINK_SRC_MANUAL ? "manual" : "none";
+}
+
+const char *link_gate_name(link_gate_t g)
+{
+    return g == LINK_GATE_CLOSED ? "closed" : g == LINK_GATE_OPEN ? "open" : NULL;
+}
+
+/* A string value, or null if text is NULL. */
+static void str_or_null(jsonw_t *w, const char *text)
+{
+    if (text != NULL) jsonw_str(w, text); else jsonw_null(w);
 }
 
 const char *shot_trigger_name(trig_source_t t)
@@ -100,12 +129,14 @@ void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint
     jsonw_key(w, "ring_s"); jsonw_u32(w, ring_s);
 }
 
-void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds)
+void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds, link_gate_t gate, bool watch)
 {
     jsonw_key(w, "t");       jsonw_str(w, "state");
     jsonw_key(w, "state");   jsonw_str(w, "ready");
-    jsonw_key(w, "mode");    jsonw_str(w, mode);
+    jsonw_key(w, "mode");    jsonw_str_cap(w, mode, LIT("normal"));
     jsonw_key(w, "seconds"); jsonw_u32(w, seconds);
+    jsonw_key(w, "gate");    str_or_null(w, link_gate_name(gate));   /* 0.5.0, section 8.5 */
+    jsonw_key(w, "watch");   jsonw_bool(w, watch);
 }
 
 void linkf_state_idle(jsonw_t *w, const char *reason, bool fault)
@@ -219,6 +250,9 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     jsonw_begin_arr(w);
     if (r->t_camera_us != INT64_MIN) put_flash_list(w, r);
     jsonw_end_arr(w);
+    /* 0.5.0, section 8.5: "open" if the ball gate was open for this shot; null with ball_gate 0 or bench arm. */
+    jsonw_key(w, "gate");
+    str_or_null(w, r->gate_open ? "open" : NULL);
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
@@ -307,6 +341,23 @@ void linkf_dump(jsonw_t *w, const link_dump_info_t *d)
     settings_json(w, &d->settings);
 }
 
+void linkf_dump_gated(jsonw_t *w, const int64_t *us, const uint32_t *src, uint32_t n)
+{
+    if (n > DUMP_GATED_MAX) {
+        n = DUMP_GATED_MAX;
+    }
+    jsonw_key(w, "t"); jsonw_str(w, "dump_gated");
+    jsonw_key(w, "gated");
+    jsonw_begin_arr(w);
+    for (uint32_t k = 0; k < n; k++) {
+        jsonw_begin_arr(w);
+        jsonw_i64(w, us[k]);
+        jsonw_str(w, link_src_name(src[k]));
+        jsonw_end_arr(w);
+    }
+    jsonw_end_arr(w);
+}
+
 void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason, uint32_t radar_chunks,
                     uint32_t det_chunks, uint32_t send_ms)
 {
@@ -318,4 +369,38 @@ void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason
     jsonw_key(w, "radar_chunks"); jsonw_u32(w, radar_chunks);
     jsonw_key(w, "det_chunks");   jsonw_u32(w, det_chunks);
     jsonw_key(w, "send_ms");      jsonw_u32(w, send_ms);
+}
+
+void linkf_watch_start(jsonw_t *w, int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us)
+{
+    jsonw_key(w, "t");         jsonw_str(w, "watch");
+    jsonw_key(w, "ev");        jsonw_str(w, "start");
+    jsonw_key(w, "start_us");  jsonw_i64(w, start_us);
+    jsonw_key(w, "period_us"); jsonw_u32(w, period_us);
+    jsonw_key(w, "flash_div"); jsonw_u32(w, flash_div);
+    jsonw_key(w, "width_us");  jsonw_u32(w, width_us);
+}
+
+static void watch_counts(jsonw_t *w, const link_watch_counts_t *c)
+{
+    jsonw_key(w, "frames");     jsonw_u32(w, c->frames);
+    jsonw_key(w, "flashes");    jsonw_u32(w, c->flashes);
+    jsonw_key(w, "no_shutter"); jsonw_u32(w, c->no_shutter);
+    jsonw_key(w, "late");       jsonw_u32(w, c->late);   /* contract section 7 */
+    jsonw_key(w, "gated");      jsonw_u32(w, c->gated);
+}
+
+void linkf_watch_tick(jsonw_t *w, const link_watch_counts_t *c)
+{
+    jsonw_key(w, "t");  jsonw_str(w, "watch");
+    jsonw_key(w, "ev"); jsonw_str(w, "tick");
+    watch_counts(w, c);
+}
+
+void linkf_watch_stop(jsonw_t *w, const link_watch_counts_t *c, const char *why)
+{
+    jsonw_key(w, "t");   jsonw_str(w, "watch");
+    jsonw_key(w, "ev");  jsonw_str(w, "stop");
+    watch_counts(w, c);
+    jsonw_key(w, "why"); jsonw_str_cap(w, why, LINK_WATCH_WHY_MAX);
 }
