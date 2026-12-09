@@ -1,5 +1,5 @@
 /*
- * FlopShot: machine records to the computer (link protocol version 2).
+ * FlopShot: machine records to the computer (link protocol version 3 since 0.5.0).
  * Specification: software/docs/controller-link.md. The record objects come from link_fmt.c (pure).
  *
  * Same USB port as the console. Each record is one line: CR LF, '@', one JSON object, CR LF. The CR LF before
@@ -27,7 +27,9 @@
  * (link_stalled_after() in link_fmt.h). Callers that wait on this lock: the console task (ack, hello,
  * the state record of an extension), the sequencer in SEND (the shot records) and before READY (the state
  * record, sent before the detectors listen), the sequencer after its disarm (state idle) and the strobe monitor
- * after its disarm (fault). No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
+ * after its disarm (fault). 0.5.0: the sequencer also sends the 'watch' start and stop records and the 'state'
+ * records of the ball gate, only while the gate is closed (no shot can start then); the bank task sends the
+ * 'watch' tick records. No caller waits on it between a trigger and its flashes, and 'stop' and 'disarm'
  * disarm before they write any output. (A command that arrives while the console task sends an ack waits for that
  * ack: at most LINK_LOCK_WAIT_MS + LINK_WRITE_MS.)
  */
@@ -53,10 +55,15 @@ void link_set_boot(uint32_t boot);
 uint32_t link_boot(void);
 
 void link_hello(const char *fw_version);
-void link_state_ready(const char *mode, uint32_t seconds);
+/* 0.5.0: with the fields 'gate' and 'watch' (controller-link.md section 8.5). */
+void link_state_ready(const char *mode, uint32_t seconds, link_gate_t gate, bool watch);
 /* 0.4.0: fault = true if a fault of the strobe caused the disarm; then reason is the fault message. */
 void link_state_idle(const char *reason, bool fault);
 void link_fault(const char *text);
+/* 0.5.0: the 'watch' records (section 8.5). */
+void link_watch_start(int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us);
+void link_watch_tick(const link_watch_counts_t *c);
+void link_watch_stop(const link_watch_counts_t *c, const char *why);
 
 /* Extra fields of an ack record (sections 7.2 and 7.3). Called while the line is made. */
 typedef void (*link_ack_fields_fn)(jsonw_t *w);

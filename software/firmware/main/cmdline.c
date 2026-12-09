@@ -7,6 +7,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_console.h"
 #include "esp_timer.h"
 #include "driver/usb_serial_jtag.h"
@@ -29,6 +30,17 @@ static bool s_nl_pending;    /* a typed command runs before the line end is echo
 static cmdreq_text_t s_text;
 static link_ack_fields_fn s_fields;
 static void (*s_after)(void);
+
+/*
+ * 0.5.0: received bytes that the console did not process yet. The task reads the port into this buffer and feeds
+ * the bytes one at a time. cmd_wait() (a command that waits, 'ball present') also reads into it and looks for
+ * 'stop' and 'disarm' lines, so that they act during the wait. Console task only.
+ */
+#define IN_BUF   512
+static char s_in[IN_BUF];
+static size_t s_in_head;       /* the next byte to feed */
+static size_t s_in_len;        /* bytes in s_in */
+static void (*s_urgent)(cmdreq_urgent_t kind);
 
 /* Line reader. Console task only. */
 static char s_line[CMDREQ_LINE_MAX + 1];
@@ -102,6 +114,58 @@ void cmd_ack_text_off(void)
 void cmd_after_ack(void (*fn)(void))
 {
     s_after = fn;
+}
+
+void cmd_set_urgent(void (*fn)(cmdreq_urgent_t kind))
+{
+    s_urgent = fn;
+}
+
+/* Reads the bytes that the port has now into s_in, without a wait. Moves the unfed bytes to the start first. */
+static void in_read_now(size_t *scan)
+{
+    if (s_in_head > 0) {
+        memmove(s_in, s_in + s_in_head, s_in_len - s_in_head);
+        s_in_len -= s_in_head;
+        *scan -= s_in_head;
+        s_in_head = 0;
+    }
+    if (s_in_len < IN_BUF) {
+        int n = usb_serial_jtag_read_bytes(s_in + s_in_len, IN_BUF - s_in_len, 0);
+        if (n > 0) {
+            s_in_len += (size_t)n;
+        }
+    }
+}
+
+bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms)
+{
+    /* The bytes after the line of the running command start at s_in_head, at the start of a line. */
+    static char acc[CMDREQ_LINE_MAX + 2];
+    size_t acc_n = 0;
+    size_t scan = s_in_head;
+    int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
+    for (;;) {
+        if (xSemaphoreTake(sem, pdMS_TO_TICKS(2)) == pdTRUE) {
+            return true;
+        }
+        in_read_now(&scan);
+        for (; scan < s_in_len; scan++) {
+            char c = s_in[scan];
+            if (c == '\r' || c == '\n') {
+                cmdreq_urgent_t kind = cmdreq_urgent(acc, acc_n);
+                if (kind != CMDREQ_URGENT_NONE && s_urgent != NULL) {
+                    s_urgent(kind);   /* at once; the line itself runs later, as usual, with its ack */
+                }
+                acc_n = 0;
+            } else if (acc_n < sizeof(acc)) {
+                acc[acc_n++] = c;     /* a longer line gives NONE in cmdreq_urgent() */
+            }
+        }
+        if (esp_timer_get_time() >= end) {
+            return xSemaphoreTake(sem, 0) == pdTRUE;
+        }
+    }
 }
 
 static void prompt(void)
@@ -244,10 +308,16 @@ static void task(void *arg)
 {
     prompt();
     for (;;) {
-        uint8_t buf[64];
-        int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), portMAX_DELAY);
-        for (int k = 0; k < n; k++) {
-            feed((char)buf[k]);
+        if (s_in_head < s_in_len) {
+            char c = s_in[s_in_head++];   /* advance first: a command that waits reads more bytes after this one */
+            feed(c);
+            continue;
+        }
+        s_in_head = 0;
+        s_in_len = 0;
+        int n = usb_serial_jtag_read_bytes(s_in, 64, portMAX_DELAY);
+        if (n > 0) {
+            s_in_len = (size_t)n;
         }
     }
 }

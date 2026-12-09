@@ -138,6 +138,20 @@ bool strobe_last_sequence(int64_t *start_us, int64_t *end_us);
 const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, uint32_t *granted_s);
 
 /*
+ * Added in 0.5.0 (controller-link.md section 8.2, rule R11). The only new function of 0.5.0 that can flash.
+ *
+ * strobe_watch_flash(): one watch flash of width_us for one watch frame of the sequencer. The decision is
+ * strobe_check_watch_flash() (strobe_logic.c), made under the mutex with the state of this module: armed, normal
+ * arm only (never bench arm), no sequence running, width 1 us to 40 us, 400 us or more after the end of the last
+ * flash of any kind (R3), and 100 ms or more after the start of the last watch flash (R11). The module enforces
+ * these rules itself; the settings are not the protection. The pulse comes from the RMT, as every other flash.
+ * Blocks until the pulse is sent (some tens of microseconds). rec can be NULL; else it gets count 1, the width and
+ * the estimated start (as strobe_flash()). The caller blanks the triggers (blank.h), as for every flash.
+ * Returns NULL on success, otherwise the reason.
+ */
+const char *strobe_watch_flash(uint32_t width_us, strobe_record_t *rec);
+
+/*
  * Added in 0.4.0, read-only.
  *
  * strobe_fault_count(): the number of faults that the monitor reported since start-up (each of them disarmed the

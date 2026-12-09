@@ -126,6 +126,7 @@ static void run_dump(const dump_req_t *rq)
     d->n_mic = mic_events(d->from_us, d->to_us, d->mic_us, DUMP_MIC_MAX);
     d->n_ignored = shot_ignored(d->from_us, d->to_us, d->ignored_us, d->ignored_src, DUMP_IGNORED_MAX);
     d->n_shots = shot_starts(d->from_us, d->to_us, d->shots, DUMP_SHOTS_MAX);
+    d->n_gated = shot_gated(d->from_us, d->to_us, d->gated_us, d->gated_src, DUMP_GATED_MAX);   /* 0.5.0 */
 
     uint32_t radar_sent = 0, det_sent = 0;
     int64_t t0 = esp_timer_get_time();

@@ -8,6 +8,9 @@
 #include "freertos/FreeRTOS.h"
 #include "esp_console.h"
 #include "cmdline.h"
+#include "shot.h"
+#include "strobe.h"
+#include "watch_logic.h"
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Store and console commands                                                                                 */
@@ -33,6 +36,13 @@ void settings_get(settings_t *out)
 
 const char *settings_set(const char *name, const char *value)
 {
+    /* 0.5.0, section 8.1: the watch settings only in IDLE with the strobe disarmed. The console is the only task
+     * that starts an arm ('ready', 'arm'), and it also runs this function, so the state cannot change between the
+     * check and the store. */
+    const char *when = settings_check_when(name, shot_is_idle(), strobe_is_armed());
+    if (when != NULL) {
+        return when;
+    }
     /* Parse and check on a copy outside the spinlock; store the result inside it. The console is the only writer. */
     settings_t c;
     settings_get(&c);
@@ -110,7 +120,11 @@ static int cmd_set(int argc, char **argv)
     settings_t s;
     settings_get(&s);
     print_one(&s, (size_t)settings_index(argv[1]));
-    cmd_printf("The value applies from the next shot.\n");
+    if (watch_is_watch_setting(argv[1])) {
+        cmd_printf("The value applies from the next arm.\n");
+    } else {
+        cmd_printf("The value applies from the next shot.\n");
+    }
     return 0;
 }
 

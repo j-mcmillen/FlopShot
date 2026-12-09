@@ -33,6 +33,7 @@ This failure is not probable. But you must include it when you select the positi
 - You cannot see the radiation. Revision N has a red lamp with the text "IR ON" (D8), at the left end of the emitter block. This lamp gives a continuous light in this condition. The lamp ARMED shows only the ARM signal.
 - If the lamp IR ON gives a continuous light, disconnect the USB-C power supply immediately. Keep your eyes away from the emitters.
 - One flash gives a very short light of this lamp. This is normal.
+- During the watch frames of firmware 0.5.0, the lamp blinks at the rate of the watch flashes (section 2.3). At 10 flashes per second you can see each blink. This is normal. A continuous light is not normal.
 - The lamp IR ON is an aid. Do not use a dark lamp as proof that the emitters are off.
 - The shunt on J10 pins 1-2 (SAFE) does not prevent this condition if the cause is in the switch or the gate driver.
 - At 100 mm, the exposure of the cornea and the lens is 60 % of the limit for a long exposure. At 77 mm it is 100 % of the limit.
@@ -59,6 +60,10 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 | Failure: the switch stays on | 100 mm | 60 % of the limit for the cornea |
 | Failure: the switch stays on | 77 mm | 100 % of the limit for the cornea |
 | Failure: the switch stays on | 50 mm | More than the limit for the cornea after 6 to 11 minutes |
+| Watch flashes, 10 per second (section 2.3) | 100 mm | 1.7 % of the limit for the cornea (3 % of the failure condition) |
+| Watch flashes, 10 per second (section 2.3) | 13 mm | 100 % of the limit for the cornea |
+| Watch flashes, 40 per second (comparison only) | 100 mm | 6.9 % of the limit for the cornea (11 % of the failure condition) |
+| Watch flashes, 40 per second (comparison only) | 26 mm | 100 % of the limit for the cornea |
 
 - The failure condition gives the largest exposure. R2 and R3 set this value. The quantity of emitters does not change it.
 - Firmware that gives flashes without a stop at the maximum rate gives approximately 90 % of the exposure of the failure condition.
@@ -67,6 +72,28 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 - The result for one flash is the result for one emitter. The quantity of emitters does not change it.
 - The calculation assumes that the brightest emitter gives 30 % more radiation than the typical value. The datasheet does not give a maximum.
 - The datasheet gives the radiation only to a current of 1 A. The calculation assumes that the radiation increases in proportion to the current.
+- No person measured the radiation.
+
+### 2.3 Watch flashes
+
+Firmware 0.5.0 can give watch flashes while it waits for a ball. A watch flash lets the cameras see the ball through the 850 nm filter ([controller link](../software/docs/controller-link.md), section 8).
+
+- The firmware gives watch flashes only after the user arms the strobe (key R in the capture app). The detection of the ball never arms the strobe.
+- The firmware gives watch flashes only in a normal arm. It does not give them in bench arm or when the strobe is disarmed.
+- The firmware gives a maximum of 10 watch flashes per second (rule R11). The strobe module enforces this limit itself. The settings cannot change it.
+- Each watch flash is 40 microseconds or less. The hardware stops a flash after a maximum of 52 microseconds.
+- The watch flashes stop when the app finds the ball and opens the ball gate, during a shot and the lock-out, and at `stop` or `disarm`. They also stop at the end of the arm time.
+- During the watch flashes, the lamp IR ON (D8) blinks at the rate of the watch flashes. At 10 flashes per second you can see each blink. A continuous light still shows a fault (section 2.1). Disconnect the USB-C power supply immediately.
+
+The calculation uses the method of section 2.2 and the worst-case values: each flash is 52 microseconds (the hardware limit), the current is 2.9 A (the worst corner), and the emitter is the brightest part (30 % more radiation than the typical value). The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation (the lines "watch flashes"). The value for 40 flashes per second is only for comparison. The firmware does not permit it.
+
+| Watch flashes | Cornea at 100 mm | Part of the exposure of the failure condition | Distance for 100 W/m2 (limit for a long exposure) | Retina, long exposure |
+| --- | --- | --- | --- | --- |
+| 10 per second (the firmware limit) | 1.7 W/m2 of 100 W/m2 (approximately 2 %) | Approximately 3 % | 13 mm | 0.12 % of the limit |
+| 40 per second (comparison) | 6.9 W/m2 of 100 W/m2 | Approximately 11 % | 26 mm | 0.46 % of the limit |
+
+- The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change.
+- The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition.
 - No person measured the radiation.
 
 ## 3. Electrical energy
