@@ -17,7 +17,7 @@ The folder [examples/shot-record/](examples/shot-record/) has one example sessio
 ## 3. Rules
 
 - **Keep all records.** The app does not delete a record. A failed shot, a false trigger and a missed shot are data. The labels mark them (section 5.2).
-- **The raw data does not change.** The app writes the files of a record one time. Only the labels file (`labels.json`) can change after the record is complete.
+- **The raw data does not change.** The app writes the files of a record one time. Only two files can change after the record is complete: the labels file (`labels.json`) and the image label file (`annotations.json`, section 5.8). The analysis adds result files after the record is complete. It does not change a file that is there (section 12).
 - **A record is complete or it is not there.** The app writes a new record into a folder with the extension `.partial`. When all files are complete, the app renames the folder. A program that reads the data ignores the folders with the extension `.partial`.
   - The app writes the main JSON file (`shot.json` or `missed.json`) last, after all the other files are on the disk. Thus a `.partial` folder with a valid main JSON file is complete.
   - Windows can refuse the rename for a short time, for example while an antivirus program examines a new file. The app tries the rename again for approximately 20 s. If the rename is still refused, the app keeps the record in a list and tries again before each new record, and at the end of the session.
@@ -63,9 +63,11 @@ The data root is a folder on the local disk of the capture computer. The default
 | --- | --- | --- |
 | `shot.json` | The record: times, settings, the controller record, camera data, checks | No |
 | `labels.json` | Club, ball, player, reports, note, and the history of the changes | Yes |
+| `annotations.json` | The image labels: ball circles, club heads, image tags, the examinations of the images, and the history of the changes (section 5.8). Only in a record where a source labelled or examined an image. | Yes |
 | `cam_a_0.png`, `cam_b_0.png`, ... | The images of camera A and camera B, one file for each frame (section 5.4) | No |
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
+| `analysis.json` and the other result files of the analysis | The analysis result: the shot data of the record (section 12). The analysis adds these files after the record is complete. | No; the analysis adds files |
 
 If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is `"missing"` if camera B gave no frame. If the app could not write an image, the frame has `status` `"error"` and the camera has `status` `"error"` (section 3).
 
@@ -349,3 +351,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Clarifications, no change of the data: the empty `.partial` folder at the start of a record and the orphan names with `T` and `Z` (section 4.1); the completion of a `.partial` folder, the data that the app keeps as it is, numbers that are not finite (section 3); undo of key L (section 5.2); `controller.shot_id` and `clock` of a missed-shot record (section 8); the orphan name suffix (section 6.4); GiB (section 9). |
 | 1 | 2026-12 | New optional field: `settings` (`arm_time_s`) in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarifications, no change of the data: `cameras.<x>.settings` changes when the user changes a camera control; a session that the app opens again keeps `settings.arm_time_s` (section 6.1). |
+| 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.8, issue #66) and the analysis result `analysis.json` (section 12, issue #65). Changed rule: `annotations.json` can change after the record is complete, and the analysis adds files to a complete record (section 3). No change of `format_version` (section 10). |
