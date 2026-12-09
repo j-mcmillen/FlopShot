@@ -3,8 +3,8 @@
  *
  * This is safety-related code. A fault that keeps the emitters on is an eye hazard.
  * The hardware has its own limiter (about 47 us per flash, about 300 us hold-off, ARM gate), but this module
- * must be correct on its own. Each rule R1 to R10 (README.md, "Strobe rules in the firmware") is marked where
- * it is enforced.
+ * must be correct on its own. Each rule R1 to R11 (README.md, "Strobe rules in the firmware") is marked where
+ * it is enforced (R11, the watch flash, since 0.5.0).
  *
  * Structure
  * - One mutex (s_lock) protects all state. Every public function takes it. A flash sequence holds it from start
@@ -14,6 +14,8 @@
  * - The monitor task checks the arm time limit (R5) and the bank voltage (R8) every 50 ms.
  * - 0.4.0: strobe_extend() sets a new end of the arm time (R5, controller-link.md section 7.4). It changes
  *   s_deadline_us and s_last_user_us only, under the mutex, and never a pin.
+ * - 0.5.0: strobe_watch_flash() gives one watch flash (R11, controller-link.md section 8.2). It is the only new
+ *   function that can flash. The decision is strobe_check_watch_flash() (strobe_logic.c), under the mutex.
  * - The pulses come from the RMT peripheral (hardware timing), not from software delays (R2, R3).
  *
  * R10: how GPIO8 stays low outside a commanded pulse
@@ -102,6 +104,8 @@ static int64_t s_seq_start_us;
 static int64_t s_seq_end_us;
 static char s_fault_msg[320];               /* 0.4.0: the last message that the monitor reported as a fault */
 static volatile uint32_t s_fault_count;     /* 0.4.0: written with s_lock held; read without it */
+static bool s_any_watch;                    /* R11, 0.5.0: true after the first watch flash */
+static int64_t s_last_watch_us;             /* R11, 0.5.0: start of the last watch flash (estimate, never early) */
 static const char *s_log_what;              /* review F2: an error to log after s_lock is released, or NULL */
 static esp_err_t s_log_err;
 
@@ -678,6 +682,51 @@ const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, 
             for (uint32_t i = 0; i < STROBE_COUNT_MAX; i++) {
                 rec->start_offset_us[i] = i < count ? i * period_us : 0;
             }
+        }
+    }
+    unlock();
+    return why;
+}
+
+const char *strobe_watch_flash(uint32_t width_us, strobe_record_t *rec)
+{
+    if (s_lock == NULL) {
+        return "The strobe module did not start.";
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *why = check_armed_locked();   /* R4, R5: also disarms at the end of the arm time */
+    if (why == NULL) {
+        /* R11: the decision with the state of this module. The time is read immediately before the build and the
+         * transmission, so the flash starts at this time or some microseconds later (never earlier). */
+        int64_t now = esp_timer_get_time();
+        /* seq_running is false: every transmission holds s_lock from its start to its end, so none is in progress
+         * while this function holds it. The mutex is the protection (one flash at a time). */
+        why = strobe_check_watch_flash(s_state == ST_ARMED, s_mode, false, width_us, now, s_any_pulse,
+                                       s_last_end_us, s_any_watch, s_last_watch_us);
+    }
+    size_t n = 0;
+    if (why == NULL) {
+        /* One pulse (R2: the builder cannot make a pulse longer than 40 us). The period has no effect for one
+         * pulse; width + 400 us is the shortest period that strobe_check_sequence() accepts. */
+        n = strobe_build_sequence(1, width_us, width_us + STROBE_GAP_MIN_US, s_symbols, STROBE_SYMBOLS_MAX);
+        if (n == 0) why = "The watch flash could not be built.";
+    }
+    uint32_t duration_us = width_us + TAIL_US;
+    if (why == NULL) {
+        why = transmit_locked(n, duration_us);
+    }
+    if (why == NULL) {
+        s_flashes += 1;
+        /* R11: the start estimate comes from the end interrupt, so it is late by the interrupt latency, never
+         * early. Thus the 100 ms of the next decision is at least 100 ms of real time. */
+        s_any_watch = true;
+        s_last_watch_us = s_tx_done_us - duration_us;
+        if (rec != NULL) {
+            memset(rec, 0, sizeof(*rec));
+            rec->count = 1;
+            rec->width_us = width_us;
+            rec->period_us = 0;
+            rec->first_start_us = s_last_watch_us;
         }
     }
     unlock();

@@ -13,7 +13,7 @@ $CC -std=gnu17 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
     -I"$HERE/stubs" -I"$MAIN" \
     "$HERE/test_host.c" \
     "$MAIN/strobe_logic.c" "$MAIN/jsonw.c" "$MAIN/evring.c" "$MAIN/cmdreq.c" "$MAIN/link_fmt.c" \
-    "$MAIN/settings_logic.c" "$MAIN/radar_dsp.c" "$MAIN/radar_ring.c" "$MAIN/shot_logic.c" \
+    "$MAIN/settings_logic.c" "$MAIN/radar_dsp.c" "$MAIN/radar_ring.c" "$MAIN/shot_logic.c" "$MAIN/watch_logic.c" \
     -lm -o "$OUT/test_host"
 "$OUT/test_host" "$OUT/lines.txt"
 if command -v python3 >/dev/null 2>&1; then

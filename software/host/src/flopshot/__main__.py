@@ -48,6 +48,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--camera-a", help="camera A: USB serial number or device path")
     p.add_argument("--camera-b", help="camera B: USB serial number or device path")
     p.add_argument("--no-cameras", action="store_true", help="do not open the cameras")
+    p.add_argument(
+        "--camera-mode",
+        choices=("stream", "trigger"),
+        default="stream",
+        help="mode of the real cameras (default stream). trigger: the controller triggers "
+        "the cameras (watch frames and watch flashes of the tee watcher; stream mode has none)",
+    )
     return p
 
 
@@ -70,6 +77,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
                 ("--no-cameras", args.no_cameras),
                 ("--camera-a", args.camera_a is not None),
                 ("--camera-b", args.camera_b is not None),
+                ("--camera-mode", args.camera_mode != "stream"),
             )
             if given
         ]
@@ -122,6 +130,7 @@ def main(argv: list[str] | None = None) -> int:
         data_root=args.data_root,
         every=args.every,
         seed=args.seed,
+        camera_mode=args.camera_mode,
     )
     return run_app(options)
 

@@ -101,7 +101,16 @@ class LabelBook:
         """Apply ``update`` to the labels of the last record."""
         if self.last is None or self.last not in self._records:
             return Change("refused", None, None, None, False, f"{what}: there is no record yet")
-        entry = self._records[self.last]
+        return self.change_record(self.last, update, what)
+
+    def change_record(self, number: int, update: Callable[[Labels], Labels], what: str) -> Change:
+        """Apply ``update`` to the labels of record ``number`` (the tee watcher changes the
+        record of its shot, also when a later record exists). The last record stays."""
+        entry = self._records.get(number)
+        if entry is None:
+            return Change(
+                "refused", number, None, None, False, f"{what}: record {number} is not known"
+            )
         n = entry.number
         if entry.state == FAILED:
             return Change(
@@ -113,7 +122,8 @@ class LabelBook:
                 f"{what}: record {n} was not written, its labels cannot change",
             )
         new = update(entry.labels)
-        if new == entry.labels:
+        # ``extra`` does not count in ==: it has the object "tee" of the tee watcher.
+        if new == entry.labels and dict(new.extra) == dict(entry.labels.extra):
             return Change("none", n, entry.kind, new, False, f"{what}: no change")
         entry.labels = new
         if entry.state == OPEN:

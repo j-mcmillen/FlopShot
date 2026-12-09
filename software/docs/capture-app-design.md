@@ -13,7 +13,7 @@ Related documents:
 | Document | Contents |
 | --- | --- |
 | [Shot record format](shot-record-format.md) | How the app stores the shots on the disk |
-| [Controller link](controller-link.md) | The records and the commands between the controller and the app. Section 7 is the plan for protocol version 2. |
+| [Controller link](controller-link.md) | The records and the commands between the controller and the app. Section 7 is the plan for protocol version 2. Section 8 is protocol version 3 (the tee watcher). |
 | [Hardware interface](hardware-interface.md) | The controller pins and the strobe rules |
 | [Critical path](../../docs/critical-path.md) | Stage 3 gives the targets of the capture |
 
@@ -74,10 +74,12 @@ flowchart LR
 | --- | --- |
 | Link | Reads the lines from the controller. Converts the `@` records to objects. Sends the commands with a request number and waits for the `ack` record. Measures the relation of the clocks. Finds a restart of the controller (section 7.2). Connects again if the port disappears. Writes all received and sent lines to `link.log`. |
 | Camera service | One for each camera. Opens the camera, sets the mode (trigger or stream) and the exposure. Receives the frames and gives each frame a computer time. Keeps the recent frames in a ring: 5 s in trigger mode, 4 s in stream mode. The maximum memory for the frames is 256 MiB for each camera. With frames of 1 MB at 120 fps, this limit makes the stream-mode time 2.18 s. |
-| Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). |
+| Core | One thread with one input queue. It receives the records, the frames, the user commands and a timer. It joins each shot (section 7), does the checks (section 13), keeps the session and the labels (section 8), and controls the arm (section 9). The requests that wait for an acknowledgement go in job threads: `stop` has a job thread of its own (section 9.1). |
 | Storage writer | Writes the records to the disk in the shot record format. It encodes the images. It writes each record into a `.partial` folder, then renames it. |
 | User interface | The windows (section 10). It shows the events of the core and sends the user commands to the core. It does no capture work. |
 | Simulated controller | A program that operates as the controller (issue #25). The tests and the developers use it when no hardware is available. |
+
+The real cameras operate in stream mode by default. The option `--camera-mode trigger` of `flopshot` and `flopshot-record` opens them in trigger mode: then the controller triggers each frame. Use it only with cameras that have the hardware trigger (camera probe, issue #26). Only trigger mode gives the watch frames and the watch flashes of the tee watcher (section 7.3). Stream mode has no watch frames and no watch flashes. The simulator (`--sim`) always uses its test cameras in trigger mode.
 
 ### 5.1 Clocks
 
@@ -93,6 +95,10 @@ flowchart LR
 | Camera A, camera B | Wait for frames. Keep them in the ring of the camera service. Put each trigger-mode frame in the core queue. Stream-mode frames stay in the ring only. | Encode or write images |
 | Core | All decisions and all state. Takes the frames of each shot from the rings. | Write files, or do slow work |
 | Storage writer | Encodes and writes the records. Writes all the files of the session that change during the session, except `link.log`. | Change the state |
+| Tee watcher detector | Section 7.3. Finds the ball in the tee zones of the watch frames. All calls of the detector go through this one thread, in order. | Change the state |
+| Ball gate commands | Section 9.2. Sends `ball present` and `ball absent`, so that `stop` never waits for their acknowledgement. | Send an arm command |
+| Arm commands | Section 9.1. Sends the tee watcher settings before an arm and the arm commands. | Send `stop` |
+| Stop command | Section 9.1. Sends only `stop`, at once. It does not wait for an arm job, for the tee watcher settings or for the acknowledgement of another command. | Send an arm command |
 | Qt main thread | The windows | Capture work |
 
 The threads exchange data through queues only. The core keeps all the state, so the state needs no locks. The rings of the camera services are the only exception: the camera thread adds frames, and the core finds and takes frames. Each ring has a lock.
@@ -181,6 +187,77 @@ A `hello` record with a new `boot` value shows a restart of the controller (cont
 5. It increases the restart count of the session (`controller.boot` in each record, shot record format, section 5.1) and adds a `controller` event.
 6. It tells the user. The user must push Ready again.
 
+### 7.3 Tee watcher: watch frames and the ball gate
+
+The tee watcher (issues #53 and #54) finds the ball on the tee before the shot. It needs controller protocol version 3 (firmware 0.5.0 or later). The section "Tee watcher detector" gives the detector. This section gives the flow in the core (`core/tee.py`).
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant A as App core
+    participant C as Controller
+    participant K as Cameras
+    U->>A: Key R
+    A->>C: set (watch and gate settings), then ready
+    C->>A: state (gate closed), watch start
+    loop Watch frames, 19 each second
+        C->>K: Camera trigger (every 2nd frame with a watch flash)
+        K->>A: Frame A, frame B
+        A->>A: Detector: ball in the zone and still?
+    end
+    A->>C: ball present
+    C->>A: watch stop, state (gate open), ack
+    Note over A: The gate is open only after the ok ack
+    C->>K: Camera trigger of the shot (radar trigger)
+    C->>A: shot record (gate open)
+    Note over C: Lock-out
+    C->>A: state (gate closed), watch start
+    K->>A: First watch frames: is the ball gone?
+```
+
+The settings:
+
+1. The user sets the tee watcher in the setup preview (`SetTeeWatch`: on or off, a zone for each camera, the still time, the watch flashes). The core writes the settings in `session.json` (shot record format, section 6.1). The default is off. If the user sets the tee watcher off while the app's arm uses it, the app sends `stop`: the firmware keeps the watch flashes and the closed gate until the end of the arm. The message is "The tee watcher was switched off. Push R to arm again."
+2. The cameras with a zone must be in one mode (all trigger or all stream). Else the tee watcher is off, and the reason tells it.
+3. The firmware changes its watch and gate settings only in IDLE. The core sends them in IDLE (after the `stop` of the session start, after a restart of the controller, and after a change of the settings). It sends them again in the arm job, before each `ready` from IDLE. The order: `set watch_hz 0` (only if the value is not 0), `set watch_flash_div` (2 with watch flashes, else 0), `set watch_hz` (19 in trigger mode, 0 in stream mode), `set watch_flash_width_us 12`, `set ball_gate 1`, `set ball_hold_s 120`. Tee watcher off: `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0` (only the values that change). Just after `stop` the firmware can wait 2.5 s before the acknowledgement of a watch `set` (controller link 8.1). The core waits 3.5 s for each `get` and `set` of these settings. The settings in IDLE do not start while an arm job waits or runs: the arm job sends them. If the settings in IDLE fail (no answer, or the settings of the controller are not known), the core sends them again after 5 s, not at each tick. A stop stops the settings of an arm job before the next `set`: then the arm command does not go, and the core sends the settings again in IDLE.
+4. If a `set` fails (refused, or no acknowledgement), the core sends the settings for "off", so that the gate does not block the shots. Then a last `get` decides. If the controller has the complete settings for "on" that the app wants, the tee watcher is on for the arm. If it has the complete settings for "off", the tee watcher is off for that arm, the arm continues, and the main window shows the reason. Else the settings of the controller are not known: the arm command does not go, and the user pushes R again.
+5. A controller with protocol version 2 gets no `set` of these settings. The tee watcher is off. The reason is "The controller firmware is older than 0.5.0".
+6. The restore of the session settings after a restart (section 7.2, step 4) does not send these five settings. Step 3 sends them.
+
+The watch frames (trigger mode):
+
+1. The controller triggers the cameras 19 times each second while the gate is closed (rule R13). Frame i has its trigger at `start_us` + i x `period_us` of the `watch` start record. Every second frame has a watch flash (frame index 0, 2, 4 ...).
+2. The core changes the controller times to app times with the relation of the clocks of that moment (the clocks drift: the core calculates the start of the run again at each use). It finds the frames of a watch run in the rings of the camera services by their time. The index of a frame is round((frame time - camera delay - start) / period).
+3. The camera delay of a run comes from all its frames: the median of (frame time - start) modulo the period of the last 64 frames of each camera (the phase). Thus a missing frame 0 or a late frame does not change it, and the phase follows a drift of the clocks. The whole periods come from the last value of the run, else from the known camera delay: the median `frame_delay_ms` of the recent shot records, the delay that the index test found, or the value in `session.json` (also of the newest earlier session; shot record format, section 6.1). A value of `session.json` counts only for the same camera in trigger mode (its source: the camera mode and the camera identity). The core forgets the measured delay of a camera when the camera connects again, and then it does not use the value of `session.json` for that camera. The core writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller.
+4. The index test: before the health check gives "Watch flash not seen", the core compares the mean grey level near the zone of the frames that it called lit with the other frames. If other frames are the bright ones (by 4 times the noise of the difference, the standard error from the spread of the grey levels, and by 0.5 grey levels or more), the index of that camera was wrong by whole frames: the core corrects it, writes a message, and judges again after 2 s more. It corrects each camera once in a run.
+5. A watch run ends at the `watch` stop record, a `state` record with `watch` false, the ok acknowledgement of `ball present`, a `shot` record, a new `watch` start, the end of the arm (a `state` record with `idle`, the acknowledgement of `stop`, the end of the arm time) or a restart. A lost link does not end it: the firmware can continue the watch frames. After the end, the frames to a quarter period after the last frame of the schedule are watch frames. While the whole periods of the camera delay are not known (no shot record, no index correction, no value of `session.json`), the last frames can come whole periods later: the frames up to the whole periods of (first frame of the run - start) later are watch frames too (a maximum of 3 periods). A run never takes a frame of the next run.
+6. A run that `ball present` ended: a shot can start some milliseconds after the last watch frame. The frames from a quarter period before the last watch frame of the schedule stay in the rings. At the `shot` record, the frames nearer to the first camera trigger of the shot than to the last watch frame (both plus the camera delay) stay for the shot record; the others are watch frames. Without a `shot` record, the frames are watch frames after `radar_post_ms` + `lockout_ms` + 0.5 s.
+7. The core takes each watch frame from the ring. Thus a watch frame never goes into a shot record and never becomes an orphan frame. A watch frame that leaves the ring by its time is dropped, not written. The core gives the watch frames to the detector thread (one job for each run) and then drops them.
+8. The camera service permits the watch frames: its limit for a camera that streams in trigger mode is 5 frames each second plus the watch rate. The core sets the watch rate only while the tee watcher can operate on protocol 3 in trigger mode, or while the controller makes watch frames.
+
+Stream mode: the controller gives no watch frames and no watch flashes (`watch_hz` 0). `TeeEvent.lit` and `tee.lit` of the record are false. The core gives the newest stream frame of each camera with a zone to the detector, a maximum of 20 frames each second for each camera. The setup preview also uses stream mode: the main window can show the status of the tee watcher while the preview is open.
+
+The ball gate:
+
+1. The detector gives the status "placed" when the ball is in the zone of each camera and still for `still_s` (1 s). Then the core asks the arm manager to send `ball present` (section 9.2). Only a status of this arm counts: a status from frames after the first `watch` start of the arm (trigger mode) or after the first `state` record of the arm (stream mode). At the start of each arm (the first `state` record with `ready` or the first `watch` start of the arm), at the end of the arm, at a stop and at a restart, the core clears the status and resets the detector. Thus the still time of the detector starts again in each arm.
+2. A `state` record with the gate "open" shows the gate as open (a trigger is possibly live). The core does its work of the opening (item 3) only after the ok acknowledgement of `ball present`: the record can come a short time before the gate opens. If the acknowledgement does not come (a time-out after 4.5 s, or a lost link), the firmware possibly opened the gate: the core sends `ball absent`. The gate is not known until the next `state` record, a `watch` start or tick record (firmware rule R13: watch frames only with the gate closed) or the acknowledgement of `ball absent`; it shows as open, and no `ball present` goes. A `ball absent` that fails goes again after 1 s while the gate can be open. When the link is ready again, the core sends `ball absent` at once if the gate is not known, or open without the ok acknowledgement of the app. An ok acknowledgement that comes after a `shot` record (the shot started after the request) does not open the gate: the gate closed at the shot (rule R12).
+3. When the gate opens, the core resets the detector and keeps the status of that moment (the position of the ball and the still time). If a shot starts before the acknowledgement, the core does this at the start of the shot.
+4. Stream mode: the core sends `ball absent` when the ball left the tee for 0.5 s while the gate is open: the status is "no_ball", "outside", "several", "dark", "stale" or "off". A short status "moving" does not close the gate (a club at address or the takeaway can move the image of the ball for a short time). A status "moving" for more than 3 s closes the gate: that is not a ball on the tee (for example a ball in a hand that moves, or a ball that a child rolls about in the zone). A status older than 0.5 s is "stale" (the cameras give no frames).
+5. In trigger mode the cameras are free while the gate is open (no watch frames). The gate closes at the start of a shot, after `ball_hold_s` (120 s), at `ball absent`, at the end of the arm, and at `stop`, a fault or a restart.
+
+After the shot:
+
+1. A shot with the gate open gets the object `tee` in `shot.json` (shot record format, section 5.8). `gone` is `null` there.
+2. After the lock-out the watch frames start again. The core gives the first 0.5 s of frames of the new `watch` start to the detector and then asks for the check `gone`. Only frames after the shot count: in trigger mode the core resets the detector at the start of the shot and does not give it the late watch frames of before the shot. Stream mode: the check starts with the first `state` record after the end of the lock-out (the trigger time of the shot record plus `radar_post_ms` and `lockout_ms` of its settings), at the latest 1 s after that end. A `state` record during the lock-out (an extension of the arm time) does not start it. If the frames do not arrive, the check runs 2 s after its start with the frames that it has.
+3. The result goes into `labels.json` (`tee`) through the label path of the storage writer. `shot.json` is not written again.
+4. "still_there": the core sets the false-trigger report of that record with the history source "auto", and writes the `report` event. The false-trigger key and undo remove it. If the record has a false-trigger report already (the user pushed the key first), the core changes only `tee`: no event and no warning. "gone" and "unknown": no report.
+5. The core does not send `ball present` until the check of the last shot is complete.
+6. If the arm ends or the controller restarts before the check starts, the check does not run. `gone` stays `null`.
+
+The real-shot rule and the automatic extension of the arm time do not change (section 9).
+
+The core sends `TeeEvent` to the user interface when a value changes, a maximum of 10 events each second: on or off, the reason, the status of the detector, the gate, the watch frames, the watch flashes, the result of the health check, and the settings of the session (`config`, `config_enabled`: also after the app opened a session again). `config` is null until a `SetTeeWatch` of this session or the settings of `session.json`: then the windows keep the settings that they remember. A status older than 0.5 s shows as "stale" while frames are due (stream mode, or watch frames in trigger mode). The end of the arm (also the end of the arm time that the arm manager finds without a record) and a lost link with no arm clear the gate and the watch run: the event shows no gate. While the strobe is armed, on or off, the watch frames and the watch flashes are those of the controller for this arm (`lit`: the `flash_div` of the running watch frames); in IDLE, on or off is the session setting with protocol 3.
+
 ## 8. Missed shot, reports and labels
 
 ### 8.1 Missed shot
@@ -205,6 +282,8 @@ The reports apply to the last record: the newest record that has a number. A rec
 | Bad capture | The record is not usable, for example the ball went out of the image | `reports.bad_capture` = `true` |
 | Undo the last label | The last change of a label was wrong | Sets the old value again (shot record format, section 5.2) |
 
+The tee watcher can set the false-trigger report of a record automatically when the ball is still on the tee after the shot (section 7.3). Its history entry has the source "auto". The false-trigger key and undo remove it.
+
 Each report key is a toggle: push it again to remove the report. Each change goes into the `history` of `labels.json`, with the field name `reports.false_trigger` or `reports.bad_capture`. Thus undo also applies to a report.
 
 ### 8.3 Labels
@@ -225,12 +304,15 @@ The firmware enforces the strobe rules (firmware README, rules R1 to R10). The a
 - A timer never extends the arm time. Thus the strobe disarms at the end of the arm time when the user stops, and a maximum of `auto_limit_s` after the last key when shots continue without a key.
 - A user extension is the same command as a normal arm. If the controller is in IDLE when it arrives, the controller arms. Thus only the Ready key and the Ready button extend (the decision above). Section 9.1 gives the guards of the arm manager.
 - Bench arm is only in the settings window, with a warning. It is for the first-power procedure. No key starts bench arm.
-- The Stop key (Esc) and the Stop button send `stop` immediately. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
+- The Stop key (Esc) and the Stop button send `stop` immediately (owner rule: `stop` always goes at once). `stop` does not wait for an arm command, for the tee watcher settings before an arm, or for a command that waits for its acknowledgement. They send no user extension before or after `stop`. The end of a session and the end of the app also send `stop`. At the end, `stop` is the last command: the app does not send the commands that still wait.
 - The app keeps a stop until the controller confirms it. If `stop` fails, the app sends it again when the link is ready. Only the Ready key, the Ready button and a bench arm cancel a stop that waits.
 - When the setup preview opens, the app always sends `stop`, also when it shows "not armed".
 - If the link stops, the app cannot stop the strobe. The firmware disarms at the end of the arm time. The app shows this time.
 - When a `fault` record arrives, or a `state` record with `fault` `true` (controller link, section 7.8), the app shows the text of the firmware in a red window over the main window. The app goes to "stopped" and sends `stop` one time, also if the firmware reports the fault two times (a `fault` record and a `state` record). It does not arm again until the user closes the window. If the text tells the user to disconnect the power supply, the window shows this instruction first.
 - The app does not arm when the free disk space is less than 2 GB. If the free space goes below 2 GB while the strobe is armed, the app sends `stop` after the current record. If no record is open, it sends `stop` immediately.
+
+- The ball gate (protocol version 3, section 9.2): a radar trigger or a microphone trigger starts a shot only while the gate is open (firmware rule R12). The gate is an additional restriction. The tee watcher never arms the strobe. Only the user arms (key R).
+- The health check of the watch flashes (section 9.2): if the app sees no strobe light in the watch frames, it sends `stop` and shows a fault.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../../docs/safety.md) BEFORE YOU OPERATE THE STROBE FROM THE APP.**
 
@@ -241,7 +323,7 @@ The arm manager is part of the core (`core/arm.py`). It applies the rules above.
 The path of the commands:
 
 - The arm manager is the only part of the app that sends `ready`, `ready auto` and `ready bench`. It has its own link object (`ArmLink`). This object accepts only these three commands, with 1 s to 600 s. The other parts of the core use `SafeLink`. `SafeLink` refuses all arm commands.
-- The arm manager sends `stop` in the same queue as the arm commands. Thus the controller gets the commands in the correct order.
+- The arm manager sends `stop` in a job thread of its own, through `SafeLink` (owner rule: `stop` always goes at once). The arm commands and the tee watcher settings before an arm go in the arm job thread. The link client writes each line at once: only the wait for the acknowledgement takes time, so `stop` never waits for another command. The order on the wire: an arm job waits until the core has the result of each `stop` on its way (a maximum of 2 s, then the arm command does not go), and it checks the rules again with the send lock of the `ArmLink` held, just before the send.
 - A test reads the source code. Only `core/arm.py` can contain the text of an arm command.
 - The user interface never sends a link command. It sends commands to the core.
 
@@ -278,15 +360,17 @@ Extensions:
 
 - The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. An arm that the controller confirms while a stop waits is not the app's arm either. Then only the Ready key arms or extends.
 - Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
-- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way.
+- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way. A Ready after Stop, before the controller confirmed the stop, is an arm from IDLE, not an extension: the tee watcher settings go after the stop, then the arm command.
 - The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
 - The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
 
 Guards at the send. The arm manager sends the commands in its own job thread. Just before it sends an arm command, the job checks the rules again. If a rule does not permit the command now, the job does not send it:
 
 - The refusals below apply to each arm command.
-- No arm command goes while a stop waits for the confirmation of the controller.
+- No arm command goes while a stop waits for the confirmation of the controller, or while a `stop` is on its way.
+- The last check is done with the send lock of the `ArmLink` held: an arm command that waits there for the acknowledgement of `ball present` does not go after a `stop`.
 - An automatic extension goes only for the same arm session that it was queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
+- A user extension goes only for the same arm session that it was queued for. A user extension that waited (for example behind a `ball present` that waits for its acknowledgement) never goes as a plain `ready` into an arm session that ended or a new one: from IDLE it would arm without the tee watcher settings. The Ready key means arm: if the arm session ended without a stop after the key (for example at the end of the arm time), the arm manager arms from IDLE in its place, with the tee watcher settings first. If a stop came after the key, the stop wins: nothing arms, and the app tells the user to push R again.
 - The Ready key always means "arm": a Ready command that waits also goes after the end of the arm time.
 
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
@@ -306,12 +390,14 @@ Refusals: the app does not arm, and it tells the user why, in these conditions:
 
 Stop:
 
-- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager first removes the arm commands and the `trig` commands that wait in the queue. A command that is on its way completes first (a maximum of its time-out, 0.5 s).
+- The Stop key, the Stop button, a fault, the setup preview and the low disk space send `stop`. The arm manager sets the stop intention, removes the arm commands and the `trig` commands that wait in the queue, and sends `stop` at once in its own job thread. The tee watcher settings of an arm job stop before their next `set`.
+- An arm command that was on its way when `stop` came "crossed" the stop: it can reach the controller after `stop`. If it was possibly done (an ok acknowledgement or no answer), the arm manager sends `stop` again and the arm is not the app's arm. Until the result of the crossing command, the stop intention stays, also after the acknowledgement of the first `stop`: the state is "stopped" (a doubt shows as armed). If the Ready key ends the stop intention meanwhile, the crossing command is what the user wants: no second `stop`.
 - The setup preview always sends `stop` when it opens, also when the app shows "idle": an arm command can be on its way.
 - The stop stays until the controller confirms it: the `ack` of `stop`, a `state` record with `idle`, a restart of the controller, or the end of the arm time (2 s after the end, if no record tells it). Until then the state is "stopped". If the strobe can be armed, `armed` stays true.
 - If `stop` fails and the link is ready, the arm manager sends `stop` one more time. Then it sends `stop` again each time the link becomes ready. The strobe stays armed until the end of its arm time if the controller cannot get `stop`.
-- If a `stop` is in the queue or on its way, a second Stop sends no second `stop`. The queue has no arm command before it.
-- The Ready key, the Ready button and a bench arm cancel a stop that waits. The `stop` that is in the queue goes first. Then the arm command goes.
+- If a `stop` is in the queue or on its way, a second Stop sends no second `stop`.
+- The Ready key, the Ready button and a bench arm cancel a stop that waits. The `stop` that is on its way goes first. The arm job waits for its result, then the arm command goes.
+- If an arm command does not go (a rule, a stop, or the tee watcher settings are not known), the text of the arm state gives the reason (for example "Ready not sent: ..."), not "Arm requested.".
 
 Fault:
 
@@ -338,6 +424,26 @@ The guard also refuses each line (request and console command) with a character 
 
 A request that fails because the link was not connected before the write is not "possibly done": the line did not go to the controller. A link that stops during the write or during the wait for the `ack` leaves the result unknown.
 
+### 9.2 Ball gate and health check (protocol version 3)
+
+The ball gate:
+
+- `ball present` opens the gate. Only the arm manager sends it, through its `ArmLink`. The guard of the link client accepts it only with the arm key, and only as exactly the two words `ball present`. Any other line that starts with `ball` needs the key too, except `ball` and `ball absent`.
+- `ball absent` closes the gate. Any part of the core can send it (`SafeLink`). The `SafeLink` refuses all other `ball` lines except `ball`.
+- The arm manager sends `ball present` only for the app's normal arm, with no stop intention and no fault, in the same arm session, and only while the tee watcher sees the status "placed" with a new status of this arm. It checks these rules again just before the send.
+- `ball present` and `ball absent` go in their own job thread. The firmware sends the acknowledgement of `ball present` only after the end of the last watch frame and the records of its sequencer (approximately 2.4 s on a slow link; it refuses after 3 s). The app waits 4.5 s. `stop` (in its own job thread) never waits for it. An arm command waits for it (the `ArmLink` sends one command at a time); it checks the rules again after the wait.
+- `stop` removes a `ball present` that waits in the queue. A restart of the controller and the end of the session do the same. The end of the session does not wait for a `ball present` on its way: it sends `stop` at once, and again after the `ball present` (so `stop` is the last command). A late acknowledgement of `stop` after a `state` record with `idle` gives no warning.
+- The source-code test also finds the text `ball present`, also when the code makes it from constants (a tuple or a list of words, `+`, `str.format` or `%` of constants, an f-string of constants, a name with one text constant) or has it as bytes (`b"ball present"`). The test finds the arm commands in the same forms. Only `core/arm.py` and the two guard modules can contain it: `link/client.py` (the guard of the link) and `core/safety.py` (the `ArmLink`), with exactly that text.
+
+The health check (trigger mode with watch flashes):
+
+- The check starts 2 s after the `watch` start record.
+- The check uses the lit frames of the last 2 s of each camera with a zone. If less than 20 % of them show strobe light (`flash_seen` true) on each camera, the app sends `stop` and shows the fault "Watch flash not seen". A lit frame without a judgement of the detector (`flash_seen` null) counts as not seen. Before the fault, the core does the index test (section 7.3).
+- If a camera with a zone gives no watch frame for 1 s while the `watch` tick records of the controller show new frames, the app sends `stop` and shows the fault "No watch frames".
+- If the detector is too slow and the core drops the watch frames for 2 s while the check is due, the check cannot see the watch flashes: the app sends `stop` and shows the fault "No watch frames (the tee watcher is too slow)".
+- The fault is as a fault of the controller (section 9.1): one fault window, one `stop`, no arm until the user closes the window. Then the user must push R again. `TeeEvent.flash_ok` is false.
+- The times (2 s, 2 s, 1 s) and the share (20 %) are first values.
+
 ## 10. Screens
 
 The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window and the shot browser. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
@@ -348,7 +454,7 @@ The main window must be easy to read from the mat. The verdict is large and has 
 
 The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
 
-The status row gives the connections, the arm state, the time that remains for automatic extensions and the free disk space. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+The status row gives the connections, the free disk space, the tee indicator and the arm state. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
 
 | Text | When |
 | --- | --- |
@@ -365,6 +471,32 @@ The status row gives the connections, the arm state, the time that remains for a
 
 If the link is lost while the strobe is armed, the text ends with "(link lost)".
 
+The tooltip of the arm state gives the text of the core. When an arm request did not arm (for example the controller refused a tee watcher setting), the tooltip gives the message of the core ("Ready not sent: ...") until the next arm state or the next R.
+
+The status row also has the tee indicator (tee watcher, issues #53 and #54). It is to the left of the arm state. It shows the state text in large letters and, below it, the placement help of the tee watcher (for example "Move the ball 12 mm left"). The tooltip gives all of the text and the reason from the core.
+
+| Text | Colour | When |
+| --- | --- | --- |
+| `TEE NOT WATCHED` | Grey | The tee watcher is off, or it cannot operate (for example firmware older than 0.5.0). The tooltip gives the reason. |
+| `NO TEE ZONE` | Grey | No camera has a tee zone. Set the zones in the setup preview. |
+| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time (the status of the core is "stale"). In trigger mode, the watch frames start only when the strobe is armed. If the ball gate is open, the tooltip says this: a trigger starts a shot. |
+| `NO BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball, or "Put a ball on the tee". |
+| `ONE BALL ONLY` | Orange | More than one ball near the tee zone. |
+| `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. The second line is "Take your hand away from the ball" when a hand (or a different object that moves) is at the ball. |
+| `TEE TOO DARK` | Orange | The image of the tee zone is too dark to find a ball. The second line can give the cause (for example an image size that is not the size of the saved zone). |
+| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. The tooltip says "a trigger does not start a shot" only when the gate is closed (`TeeEvent.gate` "closed") and the strobe can be armed. Without a gate (for example not armed, or a bench arm), the tooltip does not say this. |
+| `TEE READY` | Green | The ball gate of the controller is open (`TeeEvent.gate` "open"), and the arm state shows that the strobe is armed or can be armed. A trigger starts a shot now. The core also reports "open" when the ack of `ball present` was lost but the `state` record of the controller said "open". Without the arm (for example after the end of the arm time with the link lost), the indicator does not use the gate value. A status that is "stale" never gives `TEE READY`. |
+| `WATCH FLASH NOT SEEN` | Red | The lit watch frames show no strobe light. The app sent `stop`. Push R to arm again. |
+| `NO WATCH FRAMES` | Red | No watch frame arrived, but the controller makes watch frames. The app sent `stop`. Push R to arm again. |
+
+Rules of the tee indicator (safety):
+
+- The watch frames have watch flashes. Thus the strobe flashes while the tee watcher watches the tee. The arm state indicator keeps its rules: it shows "ARMED" also during the watch frames.
+- The tee indicator never shows "safe" or "off". The off state is "TEE NOT WATCHED". A dark tee zone is "TEE TOO DARK", not "no light".
+- While the strobe can be armed and the controller makes watch frames, the tooltip tells if the watch frames have watch flashes. It uses `TeeEvent.lit` (the value of the firmware, from the core). It also does this when the tee watcher of the app is off (`TEE NOT WATCHED`).
+- Only an open ball gate gives "TEE READY". The text is not "READY" alone: the source scan of the app refuses a text that starts with the word of the arm command.
+- The indicator does not arm and does not stop the strobe. It only shows the state.
+
 The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
 
 | Count | Meaning |
@@ -374,13 +506,16 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB   |
-    | Session: driver-tests  ball images in a row 37 / 100                        |
-    |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
-    |   false triggers 2   attempts 41  missed 1   auto 41 min                    |
+    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
+    | [Connect]              | [Connect]   | [Connect]   | free  | Move it |287 s|
+    |                        |             |             |       | 12 mm   |     |
+    |                        |             |             |       | left    |     |
+    | Session: driver-tests  ball images in a row 37 / 100                       |
+    |   first-trigger complete sets 38 of 40 (target 95 of 100)                  |
+    |   false triggers 2   attempts 41  missed 1   auto 41 min                   |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -397,7 +532,11 @@ The session row also gives the time that remains for automatic extensions, and t
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page.
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the session name, then the counts and the time for automatic extensions. A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts and the time for automatic extensions are complete.
+
+In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The free disk space is a badge in the free space between the connections and the tee indicator. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. Above 999 GB the badge shows TB (1 TB = 1024 GB, as Windows Explorer) with one decimal below 100 TB, for example "11.7 TB free". Thus the number has four characters or fewer. When the window is narrow, the badge shows only the number and "...". The tooltip gives the text of the core. The time for automatic extensions is only in the session row. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
+
+The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)".
 
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
 
@@ -409,7 +548,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
 | Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
-| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. Refer to the list below. |
+| Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 
@@ -417,7 +556,7 @@ The tabs of the settings window:
 
 - Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
 - Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". The device controls (DirectShow) are whole numbers. The image format is for information only.
-- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window.
+- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window. The tab also has the tee watcher settings (issues #53 and #54): the tee watcher on or off, the watch flashes on or off, and the still time (0.5 s to 3 s, default 1.0 s). Apply sends the settings to the core (command `SetTeeWatch`) with the tee zones of the setup preview. The tee watcher does not go on without a tee zone. The tee watcher does not go on with the zones of an earlier session: check them in the setup preview and push "Save tee zones" first. With such zones and the tee watcher off, Apply sends nothing and keeps the values for the next "Save tee zones". The tab uses the settings that the core reports for the session (`TeeEvent.config`), also for a session that the app opened again. While the strobe is armed, the window tells you that the settings apply at the next arm. The tab also shows the tee watcher state of the core, and the reason when the tee watcher cannot operate.
 - Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
 
 The settings window can open without a session. A command that the app cannot send (no session) gives the text "No session: not sent." The window reads the controller settings again when the next session starts.
@@ -433,6 +572,11 @@ The setup preview:
 - The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
 - When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
 - The app does not decode a JPEG frame when the size in its header is not the size of the frame.
+- The tee zone tool (issues #53 and #54): each camera image has one tee zone, a circle in image pixels. Click the centre of the tee on the image, and drag to set the radius. A click without a drag sets the centre and keeps the radius (a new zone gets a radius of 60 pixels). You can also type the centre and the radius below the image. Clear removes the zone of that camera.
+- "Save tee zones" sends the zones to the core (command `SetTeeWatch`). For each camera with a zone, it also sends the image size and the radius of the ball image: the median of the last radii of a ball in the zone (the last 3 s, at least 3 values). The detector then accepts only a ball of 0.75 to 1.3 times this radius. If the preview did not measure a ball for a camera, the window says "Put a ball on the tee to measure it". The zone is saved without a ball radius, and the detector uses the radius range of the settings. To measure the ball, the preview detector always uses the radius range of the settings. A zone that is not saved shows as a dashed circle. A saved zone shows as a solid circle. When you save a zone, the tee watcher goes on, except when you set it to off in the settings window in this session. When you save without a zone, the tee watcher goes off. While the strobe is armed, the settings apply at the next arm.
+- A new session starts with the tee watcher off. The app keeps the last saved settings for the next sessions. The setup preview and the settings window start from them, but the app does not send them: check the zones, then push "Save tee zones". The app puts each remembered value in its range (for example the still time 0.5 s to 3 s).
+- If the image of a camera has a different size from the size of its saved zone, the window tells you. A zone that is not fully in the image moves into the image (also a typed value); the numbers show the zone that the app uses, and the zone is not saved.
+- When the tee watcher detector is available, the image also shows the ball that the detector finds in the stream frames, the state of the camera (for example "ball still 1.2 s") and the position of the ball from the zone centre. The app gives the detector a maximum of 5 frames each second for each camera. If the detector is not available or stops with an error, the images show only the zones.
 
 Esc in the setup preview sends `stop` and closes the preview.
 
@@ -441,7 +585,7 @@ The shot browser:
 - The menu "Tools" opens it. It opens also without a session and while a session records. The app opens one shot browser only.
 - Left: the sessions (select one or more) and the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range and the text of the note. Each filter field lets through the records that have one of its selected values. All filter fields must agree. The entry "(none)" of club, ball and player lets through the records without a value. The count gives the shown records and the records of the selected sessions. The Find box shows only the sessions with its text. A session that the Find box hides is not part of the selection.
 - Middle: the records table. Click a column title to sort. Select one or more rows.
-- Tab "Record": the images (with zoom), the checks and the radar plot of the selected record, read from the disk. The labels of the selected record: club, ball, player, note, false trigger, bad capture and Undo. Undo is available only when the record has a change of the user. With more than one row selected: club, ball and player for all of them, "Mark bad" and "Mark good" (`reports.bad_capture`). The app asks before a change of more than one record. The browser does not delete a record. The record tab never shows a record that is not selected.
+- Tab "Record": the images (with zoom), the checks and the radar plot of the selected record, read from the disk. The labels of the selected record: club, ball, player, note, false trigger, bad capture and Undo. Undo is available only when the record has a change of the user or the automatic false-trigger report (history source "auto"). The labels line shows "FALSE TRIGGER (auto)" for the automatic report. With more than one row selected: club, ball and player for all of them, "Mark bad" and "Mark good" (`reports.bad_capture`). The app asks before a change of more than one record. The browser does not delete a record. The record tab never shows a record that is not selected.
 - The browser reads the records again after each new record and label change of the session that this app records. This read never changes a label field that the user edits: a field with the keyboard focus, a text that the user changed and did not send, or a value that waits for its change.
 - A change of a record of the session that this app records goes to the core (command `EditRecordLabels` with a request number). The storage writer writes it, in sequence with the label keys. The core sends one answer for each command (`LabelEditResult`). The browser shows a refusal of the core in its message line, and the field shows the stored value again. A change of the running session waits until the core answered the change before it. Thus the change starts from the labels that the core accepted. The browser shows the labels of `LabelsChanged` until `labels.json` has them.
 - For a record of a different session, the browser takes the session lock for the time of the change. If a different app holds the lock, the browser shows an error and does not change the record.
@@ -490,7 +634,7 @@ Ctrl+C in the console window of the app has the same effect as the end of the ap
 
 | Condition | What the app does |
 | --- | --- |
-| Controller disconnected | Shows it in the status row. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. If the controller is connected, the app tells the user and does not connect again. Tells the user that the strobe stays armed until the end of the arm time. A `stop` that failed goes again when the link is ready (section 9.1). |
+| Controller disconnected | Shows it in the status row. With no arm, the tee watcher shows no ball gate. Tries to connect again each 2 s. The user can also tell the app to connect again immediately. If the controller is connected, the app tells the user and does not connect again. Tells the user that the strobe stays armed until the end of the arm time. A `stop` that failed goes again when the link is ready (section 9.1). |
 | Protocol version less than 2 | Does not connect. Tells the user to load the firmware again. |
 | Camera disconnected | Shows it. Tries to connect again. The user can also tell the app to connect again immediately. If the camera is connected, the app tells the user and does not open it again. The shots continue: the check "frame" fails for that camera. |
 | No frame in the time limit | The record has `status` `"missing"` for that camera. The check fails. |
@@ -501,6 +645,18 @@ Ctrl+C in the console window of the app has the same effect as the end of the ap
 | Free disk space less than 10 GB | Shows a warning |
 | Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. If no record is open, sends `stop` immediately. Tells the user. |
 | `fault` record, or `state` with `fault` `true` | Section 9 |
+| Tee watcher: protocol version less than 3 | The tee watcher is off. The reason is "The controller firmware is older than 0.5.0". The capture continues as with firmware 0.4.0. |
+| Tee watcher: the controller refuses a watch or gate setting, or does not acknowledge it | The app sends the settings for "off" and reads the settings again (section 7.3). Complete "off": the tee watcher is off for that arm, the app shows the reason, and the arm continues. Settings not known: the arm command does not go; the user pushes R again. |
+| Tee watcher: the user sets it off while the app's arm uses it | `stop`. "The tee watcher was switched off. Push R to arm again." |
+| Tee watcher: the cameras with a zone are in different modes | The tee watcher is off. The reason tells it. |
+| Tee watcher: the detector is not installed or does not start | The tee watcher is off. The reason starts with "Tee watcher not available". |
+| Tee watcher: no strobe light in the lit watch frames | The index test first (section 7.3). Then fault "Watch flash not seen": `stop`, fault window, push R again (section 9.2) |
+| Tee watcher: no watch frames while the controller makes them | Fault "No watch frames": `stop`, fault window, push R again (section 9.2) |
+| Tee watcher: `ball present` refused | Shows the text. The app tries again after 1 s while the status is "placed". |
+| Tee watcher: `ball present` not acknowledged | `ball absent`. The gate shows as open until a `state` record, a `watch` record or the acknowledgement of `ball absent` tells it (section 7.3). A `ball absent` that fails goes again after 1 s, and at once when the link is ready again. |
+| Tee watcher: the link is lost during the watch frames | The watch run continues: its frames stay watch frames, not orphan frames. |
+| Tee watcher: the detector is too slow | The app drops watch frames (it takes them from the rings) and shows a warning. If it drops them for 2 s while the health check is due: fault "No watch frames" (section 9.2). |
+| Tee watcher: the settings in IDLE fail | The app sends them again after 5 s. The arm job sends them before each arm from IDLE. |
 | Controller setting: no answer to `set` | Reads the settings again with `get` and shows them. If `get` shows the new value, the app keeps it as the session value. |
 | Controller setting: `set` done, `get` failed | Keeps the sent value as the session value (section 7.2, step 4) and records it in `events.jsonl`. |
 | Camera control that the camera refuses (for example an unknown name) | Shows the error. The camera service does not keep the control: the next open of the camera is not affected. |
@@ -585,3 +741,118 @@ These later parts do not change the capture, the record format or the link.
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
 | The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |
 | Stream mode with frames of 1 MB at 120 fps keeps only 2.18 s in the ring (256 MiB). The `shot` record must arrive in this time. | Milestone 5 |
+
+## 18. Tee watcher detector
+
+The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector.
+
+### 18.1 One frame of one camera
+
+1. The radius range of a ball image: 0.75 to 1.3 times `ball_r_ref_px` of the camera (the radius that the setup preview measured), else `ball_r_min_px` to `ball_r_max_px`. The detector uses only a region around the zone. A ball is "near the zone" when its centre is in the zone radius plus the largest radius. The region is one largest radius larger, so that a ball near the zone is fully in the region. Below the zone, the region is larger: a tee stem 2.5 times the largest radius long below a ball in the zone does not reach the edge of the region.
+2. If `image_sizes` has a size for the camera and the frame has a different size, the view is `dark`. The hint gives the cause ("Camera A gives 1280 x 800 images, but its tee zone is for 1920 x 1200. Save the tee zones again").
+3. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the strobe light level of (lit frame minus unlit frame) in the zone: the 95th percentile, less the noise (the 5th percentile when it is less than 0). This level is the level of the brightest 5 % of the zone. Thus it needs strobe light on at least 5 % of the zone: a ball that covers less of the zone gives the level of the mat. An empty tee on a dark mat gives the level of the mat. The strobe light is seen (`flash_seen` true) when:
+   - the level is `flash_min_delta` or more above the room light change. The room light change is the largest level between two unlit frames (in the two directions) in the last 1 s. Thus a lamp on mains power that flickers does not look like a watch flash.
+   - the lit frame before it also passes this test against its two unlit neighbours (the unlit frame before it and the unlit frame after it).
+
+   If these tests fail, the strobe light is also seen when the zone mean gives it: for each lit frame, the zone mean less the mean of its two unlit neighbours. A lamp that flickers gives values around 0, and a slow change of the room light gives approximately 0. A working strobe gives the strobe light of the zone (also of an empty tee). The detector uses the values of the last 2 s (8 or more), less the largest and the smallest value (a lamp that comes on). Their mean must be `flash_min_delta` or more, and 3 or more times its standard error (a strong flicker spreads the values). The two newest values must also be half of `flash_min_delta` or more: a lamp that flickers near an odd multiple of half the lit frame rate gives values that change slowly, and their mean can be high while the newest values are low.
+
+   Until the camera gave two unlit frames in 0.3 s, `flash_seen` is empty (null). If `flash_seen` is false, the view is `dark`. If not, the detector searches the difference image. The difference image shows only the strobe light, thus room light and lamps do not show. Without a recent unlit frame, the detector searches the lit frame itself and `flash_seen` is empty (null).
+4. Unlit frame: it becomes the reference for the next lit frame. It also gives a view from the image itself.
+5. Stream frame (no watch flashes): the detector searches the image itself. `flash_seen` is empty (null).
+6. The ball finder (`teewatch/finder.py`) uses the first steps of the ball finder of the checks (median background, small box filter, threshold above the background, connected regions). Then:
+   - The largest disc in each bright region gives the ball centre and the radius.
+   - A ring outside the disc must be mostly dark. The gap between the disc and the ring is a part of the radius (12 % and 24 %, at least 1.5 px and 2.5 px). For the first disc of a region, the ring starts at the radius of the largest disc in the region. A disc with a radius less than 12 px needs a larger dark part of the ring. A ball passes. A ball on a thin tee passes. A square (also a small square), a bar and the cup of a tee do not pass. A round object of the size of a ball passes: only the radius range of the measured ball radius stops a smaller round object.
+   - The detector removes the disc from the region and searches the remainder again. Thus two balls that touch give two balls. The thin tee stays and the detector ignores it.
+   - The radius is measured again at half the level between the background and the ball.
+   - The bright area of the region that is not part of a ball: the region less its thin vertical parts (a horizontal opening 0.45 times the radius plus 3 px wide), less the discs of the balls, less the tee stem below each ball. The detector follows the stem down from the ball, one row at a time, while it is not wider than the radius plus 3 px. Thus a wide rubber tee is not a hand. A stem that is more than 2.5 times the radius long below the ball, or that reaches the edge of the region, is not a tee (for example one or two fingers below the ball): all of its pixels count, also its thin parts.
+   - A region that gives no ball (its largest disc fails the ring test, or it is larger than a ball) is tried again at half the level between the background and its brightest part (the 95th percentile). Thus bright specks of the mat that touch the ball do not hide it. The detector does this only when the dimmer part is more than a band of 2 px around the bright part: a square keeps its corners.
+7. A hand on the ball: a ball that is not still yet does not become still when the bright area of its region outside the ball is more than 30 % of the ball area, or when the search region outside the ball changed since the last frame of the camera while the ball stayed (more than 10 % of the ball area in pixels changed, after the change of the whole region is removed). A pixel changed when it changed by 25 grey levels or more, and by 6 times the noise or more. The noise is a robust sigma of the change of the region (1.4826 times the median absolute value). The still time then starts again, and the hint is "Take your hand away from the ball" until the still time runs again.
+
+   These rules do not end a still ball. A still ball stays still while its centre stays in `still_px` (a club at address, the takeaway beside the ball, a hand that touches the ball). If the ball finder does not find the still ball (for example, a club head touches it and their bright regions join), the ball stays still while its image stays: of the bright pixels of the ball in the first still frame, at most the radius times `still_px` become dark. A ball that moves by `still_px` makes approximately twice this number dark. Also, 35 % or more of the ring around the ball must stay dark (the ring of the ball finder). A club head covers a part of the ring. A hand over the tee covers all of it, also after it took the ball away: the still time ends. A ball that moves or leaves ends the still time.
+8. A gap: when a frame comes more than `stale_s` after the last position of the ball, the still time starts again. The detector does not compare that frame with the scene of the frame before the gap.
+9. The balls near the zone give the state:
+
+| Balls near the zone | State |
+| --- | --- |
+| None, and the image itself (not a difference image) has a zone mean less than 10 grey levels | `dark` |
+| None | `no_ball` |
+| More than one | `several` |
+| One, centre outside the zone | `outside` |
+| One, centre in the zone | `moving`, then `still` when the centre stays in `still_px` for `still_s` |
+
+The offset in millimetres comes from the radius of the ball image: one pixel is 42.67 mm divided by the diameter of the ball image.
+
+### 18.2 All cameras together
+
+- With `lit` true in the settings, only the lit frames and the stream frames make the status. The unlit frames do not change the status.
+- `stale`: a camera with a zone has no frame in the last `stale_s`.
+- If one camera shows one of these states, the status is the first of: `dark`, `several`, `outside`, `no_ball`, `moving`.
+- `placed`: every camera with a zone shows `still`. The main window shows "BALL PLACED" for this state. It shows "TEE READY" only when the ball gate of the controller is open (section 10.1).
+- `dx_mm` and `dy_mm`: the mean of the cameras that see one ball.
+
+The hint uses the image directions of camera A (camera B if camera A has no zone). Left, right, up and down are directions in the image, not on the mat.
+
+| Status | Hint |
+| --- | --- |
+| `stale` | "No frames from camera A" |
+| `dark` | "No light in the tee zone", or the cause (for example a different image size) |
+| `several` | "More than one ball in the zone" |
+| `outside` | "Move the ball 12 mm left" (an axis with less than 2 mm is not in the hint). "Move the ball into the tee zone" if camera A does not see the ball. |
+| `no_ball` | "Put a ball on the tee" |
+| `moving` | "Keep the ball still", or "Take your hand away from the ball" (step 7 of section 18.1) |
+| `placed`, `off` | No hint |
+
+### 18.3 Ball-gone check
+
+The core calls `reset` when the gate opens. After the lock-out, it feeds the first 0.5 s of watch frames and calls `gone` with the status of the gate opening. The detector uses the frames that make the status (the first 200 after the reset).
+
+| Result | When |
+| --- | --- |
+| `unknown` | No frames, or more than half of the frames are dark, or fewer than 3 frames with light |
+| `gone` | In all frames with light, no camera sees a ball 5 mm or less from the ball position before the shot |
+| `still_there` | A camera sees a ball there in more than half of the frames with light |
+| `unknown` | All other cases (mixed frames) |
+
+If a camera did not see the ball before the shot, the detector uses the zone of that camera in place of the ball position.
+
+### 18.4 First values
+
+| Value | First value | Where |
+| --- | --- | --- |
+| Age of the unlit reference frame | 0.2 s or less | `watcher.REF_MAX_AGE_S` |
+| Zone mean of a dark image (no difference image) | 10 grey levels | `watcher.DARK_MEAN_LEVEL` |
+| Bright pixel | 30 grey levels above the median, a minimum of 20 | `finder.TEE_ABOVE_BACKGROUND`, `finder.TEE_MIN_LEVEL` |
+| Smoothing filter | 3 x 3 pixels | `finder.TEE_BLUR_PX` |
+| Dark part of the ring around a ball | 0.8 or more (0.88 for a radius less than 12 px) | `finder.TEE_RING_MIN_DARK`, `finder.TEE_RING_MIN_DARK_SMALL` |
+| Gap between the disc and the ring | 12 % and 24 % of the radius, at least 1.5 px and 2.5 px | `finder.TEE_RING_INNER`, `finder.TEE_RING_OUTER` |
+| Width that removes thin vertical parts | 0.45 times the radius plus 3 px | `finder.TEE_STEM_FRACTION`, `finder.TEE_STEM_ADD_PX` |
+| Widest tee stem below the ball | The radius plus 3 px; it starts within 0.35 times the radius of the ball centre | `finder.TEE_STEM_MAX_FRACTION`, `finder.TEE_STEM_CENTRE_FRACTION` |
+| Longest tee stem below the ball | 2.5 times the radius, and not at the edge of the region | `finder.TEE_STEM_MAX_LENGTH` |
+| Second try of a region at half level | The 95th percentile; only when the dimmer part is more than a band of 2 px | `finder.TEE_HIGH_PERCENTILE`, `finder.TEE_RETRY_MIN_BAND_PX` |
+| Radius range with a measured ball radius | 0.75 to 1.3 times the radius | `watcher.REF_MIN_FACTOR`, `watcher.REF_MAX_FACTOR` |
+| Strobe light level | 95th percentile of the difference, less the noise | `watcher.LIGHT_PERCENTILE` |
+| Room light change | The largest level between two unlit frames in the last 1 s | `watcher.AMBIENT_WINDOW_S` |
+| Zone mean of the strobe light | The last 2 s, 8 values or more, the mean 3 or more times its standard error; the two newest values half of `flash_min_delta` or more | `watcher.LIGHT_MEAN_WINDOW_S`, `watcher.LIGHT_MEAN_MIN_PAIRS`, `watcher.LIGHT_MEAN_Z`, `watcher.LIGHT_MEAN_NEWEST_FACTOR` |
+| Hand: bright area outside the ball | 30 % of the ball area | `watcher.HAND_EXTRA_FRACTION` |
+| Hand: change outside the ball | 25 grey levels and 6 times the noise, in more than 10 % of the ball area | `watcher.SCENE_CHANGE_LEVEL`, `watcher.SCENE_NOISE_FACTOR`, `watcher.SCENE_MAX_FRACTION` |
+| A still ball that the finder does not find | At most the radius times `still_px` of its bright pixels become dark, and 35 % or more of its ring stays dark | `watcher.KEEP_LOST_FACTOR`, `watcher.KEEP_RING_MIN_DARK` |
+| Stream mode: "moving" that closes the gate | More than 3 s | `core.tee.MOVING_ABSENT_S` |
+| Distance to the ball position for the ball-gone check | 5 mm | `gone.GONE_NEAR_MM` |
+| Frames with light for the ball-gone check | 3 or more | `gone.GONE_MIN_FRAMES` |
+| Smallest hint offset | 2 mm | `hints.HINT_MIN_MM` |
+| `flash_min_delta` (4 grey levels, 1 or more), `still_s` (0.5 s to 3 s), `still_px` (0.5 px to 10 px), `stale_s`, ball radius range | See `TeeWatchConfig`. A value out of its range is clamped (`teewatch/limits.py`). | Session settings |
+
+The detector needs approximately 1.3 ms for each 1280 x 800 frame of one camera on the development computer (target: less than 5 ms; 0.8 ms with a measured ball radius, because the region is smaller). A JPEG frame needs more time, because the detector must decode it.
+
+### 18.5 Items that only the real cameras can confirm
+
+- The level of the ball in the difference image with a watch flash of 12 us, through the 850 nm filter. This sets the threshold and `flash_min_delta`.
+- The level of the mat in the difference image. A ball that covers less than 5 % of the zone does not change the strobe light level. A mat that gives less than `flash_min_delta` (4 grey levels) with the noise of the real camera gives `dark` without a ball, and the health check of the core then stops the strobe. Measure the level of an empty tee, and set `flash_min_delta` below it.
+- Room light that flickers strongly at 850 nm (for example a lamp with a filament near the tee): the room light change is subtracted from the strobe light level. The zone mean of the strobe light then decides. In the tests, an empty tee on a mat with +15 grey levels of strobe light passes with 60 grey levels of room light at 30 % flicker and 100 grey levels at 10 %. A dark mat (+6) with strong flicker (60 at 50 %, 100 at 30 %) can still give `dark`. A lamp with a flicker frequency that is a multiple of the lit frame rate (9.5 Hz at 19 watch frames each second) looks constant to both rules. A lamp with a flicker frequency at (or very near) an odd multiple of 9.5 Hz (for example 123.5 Hz) is bright in each lit frame and dark in each unlit frame: it looks like a watch flash to both rules, also when the strobe does not flash. Lamps on mains power flicker at 100 Hz or 120 Hz, which is not such a frequency.
+- The shape of the ball image with the real light: the shading on the ball, the tee, and the dimples. These can change the radius and thus the millimetres. With a ball that is lit from one side (Lambert shading), the half-level radius is smaller than the true radius: the millimetres are approximately 13 % too large (review note N3). The positions in pixels and the still test do not change.
+- The width and the length of the real tee and of a finger in the image. A finger directly below the ball, not wider than the radius and not longer than 2.5 times the radius below the ball, looks like a tee stem; a hand that moves is still found by the scene rule. A tall rubber tee that shows more than 2.5 times the radius below the ball is not a tee: if it is wide, the ball does not become still. A light that flickers in the search region (a lamp reflection) changes the region between frames and stops the start of the still time, as a hand does.
+- A club head at address: the real image of the club against the ball (stream mode). A club that covers the ball in the image ends the still time.
+- The radius range of the ball image at the real camera distance.
+- The noise of the ball centre from frame to frame, against `still_px`.
+- Room light that changes in 50 ms (lamps on mains power), which can show in the difference image.
+- The relation between the image directions of camera A and the directions on the mat.

@@ -1,10 +1,11 @@
 /*
- * FlopShot controller firmware 0.4.0: the capture pipeline with controller link protocol version 2.
+ * FlopShot controller firmware 0.5.0: the capture pipeline with controller link protocol version 3.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
  * sequence (shot.c): radar and microphone triggers, the camera triggers and shutter signals, the flashes, and
  * the records to the computer (link.c). It keeps 16 s of radar history and sends it on request (dump.c).
+ * 0.5.0 adds the watch frames, the watch flashes (R11) and the ball gate (R12, R13): shot.c, watch_logic.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
@@ -39,7 +40,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.4.0"
+#define FW_VERSION "0.5.0"
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {
@@ -202,6 +203,7 @@ static int cmd_arm(int argc, char **argv)
 static int cmd_disarm(int argc, char **argv)
 {
     strobe_disarm();   /* R5: disarm always succeeds, also with wrong arguments */
+    shot_on_disarm();  /* 0.5.0, R12: the gate closes, the watch frames stop, the sequencer goes to IDLE */
     cmd_printf("Disarmed. The flash command and ARM are low.\n");
     if (argc != 1) cmd_printf("The command 'disarm' has no arguments. The arguments were ignored.\n");
     return 0;
@@ -346,6 +348,7 @@ static int cmd_status(int argc, char **argv)
     cmd_printf("Flashes sent   %u\n", (unsigned)st.flashes);
     cmd_printf("Last fault     %s\n", st.last_fault);
     if (st.fault_latched) cmd_printf("A fault is latched. Restart the controller before you arm again.\n");
+    shot_print_ball();   /* 0.5.0: the gate and the watch counts */
     return 0;
 }
 
@@ -421,6 +424,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_console_init(&console_config));
     register_commands();
     printf("\nType 'help' for the commands.\n");
+    cmd_set_urgent(shot_urgent);   /* 0.5.0: 'stop' and 'disarm' during 'ball present' (section 8.4) */
     if (link_err == ESP_OK) {
         ESP_ERROR_CHECK(cmdline_start("flopshot> "));
     }

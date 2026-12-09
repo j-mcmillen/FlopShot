@@ -10,10 +10,10 @@
 
 The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
 ``command``, ``latest_frame``, ``camera_settings``, ``camera_status``, ``now_ns``, the
-read-only ``params``, ``session`` and ``arm_state``, and the signals of ``events``. Keep these
-names stable. The proxy gives no access to the ``CaptureApp`` object itself: the UI reaches
-the core only through ``command`` and the read-only accessors (safety scan in
-test_core_safety.py).
+read-only ``params``, ``session``, ``arm_state``, ``tee_event`` and ``tee_watch``, the
+``remembered_tee_watch`` and the signals of ``events``. Keep these names stable. The proxy
+gives no access to the ``CaptureApp`` object itself: the UI reaches the core only through
+``command`` and the read-only accessors (safety scan in test_core_safety.py).
 """
 
 from __future__ import annotations
@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from PySide6.QtCore import QObject, QTimer, Signal
+
+from flopshot.ui.tee_settings import event_tee_watch
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +49,9 @@ FIRMWARE_MAX_ARM_S = 600
 #: the close of the fault window and the close of the setup preview. The other commands
 #: (for example Ready) could reach the core before the end command.
 COMMANDS_WHILE_ENDING = frozenset({"Stop", "StopController", "AcknowledgeFault"})
+#: After a ``SetTeeWatch``, the settings of a ``TeeEvent`` replace it only when they are the
+#: same, or after this time (an older event can still be in the queue).
+TEE_WATCH_SETTLE_NS = 2_000_000_000
 
 
 class CaptureAppLike(Protocol):
@@ -120,6 +125,10 @@ class UiEvents(QObject):
     shot_started = Signal(object)
     app_started = Signal(object)
     app_ended = Signal(object)
+    # Tee watcher (issues #53 and #54): the TeeEvent of the core, and a UI-side signal: the
+    # proxy sent a SetTeeWatch (the windows show it, the main window remembers it).
+    tee_event = Signal(object)
+    tee_watch_sent = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -146,6 +155,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "ShotStarted": "shot_started",
     "AppStarted": "app_started",
     "AppEnded": "app_ended",
+    "TeeEvent": "tee_event",
 }
 
 
@@ -172,6 +182,14 @@ class AppProxy(QObject):
         self._state = "none"
         self._arm_state: Any = None
         self._camera_status: dict[str, Any] = {}
+        self._tee_event: Any = None
+        self._tee_watch: Any = None
+        #: The last ``SetTeeWatch`` that this proxy sent and the app clock time until which a
+        #: ``TeeEvent`` with other settings is taken as older than it.
+        self._tee_watch_sent: tuple[Any, int] | None = None
+        #: The last ``SetTeeWatch`` of an earlier session (the main window sets it from the
+        #: preference store). The windows start an edit from it; the proxy never sends it.
+        self.remembered_tee_watch: Any = None
         self._wall_clock = wall_clock
         self._maybe_armed_until_s: float | None = None
         self._worker: threading.Thread | None = None
@@ -207,6 +225,20 @@ class AppProxy(QObject):
         settings window) starts from it: the core sends an ``ArmState`` only on a change."""
         return self._arm_state
 
+    @property
+    def tee_event(self) -> Any:
+        """The last ``TeeEvent`` of the session, or None. The core sends one only on a
+        change."""
+        return self._tee_event
+
+    @property
+    def tee_watch(self) -> Any:
+        """The tee watcher settings of this session, or None (the core default: the tee
+        watcher is off): the last ``SetTeeWatch`` that the proxy sent to the core, or the
+        settings that the core reports in ``TeeEvent.config`` (for example for a session that
+        the app opened again; review finding m5)."""
+        return self._tee_watch
+
     def camera_status(self, camera: str) -> Any:
         """The last ``CameraStatus`` of the camera in this session, or None. The setup
         preview starts from it: the core sends a ``CameraStatus`` only on a change."""
@@ -240,6 +272,9 @@ class AppProxy(QObject):
         if self._state != "none":
             return False
         self._camera_status = {}
+        self._tee_event = None
+        self._tee_watch = None
+        self._tee_watch_sent = None
         self._state = "starting"
         try:
             app = self._factory(params, [self.queue.put])
@@ -321,6 +356,14 @@ class AppProxy(QObject):
         except RuntimeError as exc:  # the session is not started (CaptureApp.command)
             log.info("%s not sent: %s", type(command).__name__, exc)
             return False
+        if name == "SetTeeWatch":
+            self._tee_watch = command
+            self._tee_watch_sent = (command, self.now_ns() + TEE_WATCH_SETTLE_NS)
+            self.remembered_tee_watch = command
+            try:
+                self.events.tee_watch_sent.emit(command)
+            except Exception:  # a slot error must not look like a command that failed
+                log.exception("UI slot error for tee_watch_sent")
         return True
 
     def latest_frame(self, camera: str) -> Any:
@@ -363,10 +406,25 @@ class AppProxy(QObject):
             self._arm_state = item
             if _arm_state_known(item):
                 self._maybe_armed_until_s = None  # the controller confirmed the arm state
+        elif type(item).__name__ == "TeeEvent":
+            self._tee_event = item
+            self._take_tee_watch(item)
         elif type(item).__name__ == "CameraStatus":
             camera = getattr(item, "camera", None)
             if isinstance(camera, str):
                 self._camera_status[camera] = item
+
+    def _take_tee_watch(self, event: object) -> None:
+        """The settings that the core reports become the settings of the session, except
+        while a ``SetTeeWatch`` of this proxy can still be on its way."""
+        value = event_tee_watch(event)
+        if value is None:
+            return
+        sent = self._tee_watch_sent
+        if sent is not None and value != sent[0] and self.now_ns() < sent[1]:
+            return
+        self._tee_watch_sent = None
+        self._tee_watch = value
 
     def _forget_session(self) -> None:
         """The session is gone. If its last ``ArmState`` said armed, keep the time until
@@ -382,6 +440,9 @@ class AppProxy(QObject):
         self._app = None
         self._arm_state = None
         self._camera_status = {}
+        self._tee_event = None
+        self._tee_watch = None
+        self._tee_watch_sent = None
 
     def dispatch(self, item: object) -> None:
         name = SIGNAL_FOR_TYPE.get(type(item).__name__)

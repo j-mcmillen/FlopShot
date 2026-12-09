@@ -73,3 +73,13 @@ typedef struct {
 } cmdreq_esc_t;
 
 bool cmdreq_esc_skip(cmdreq_esc_t *e, char c);
+
+/*
+ * 0.5.0: a line that arrives while a command waits ('ball present', controller-link.md section 8.4). The console
+ * reads the received bytes during the wait and looks for 'stop' and 'disarm' (also as a request '@N stop'), so
+ * that they act at once. raw: the bytes of one line without the line end. The filter is the filter of the line
+ * reader: escape sequences are skipped, backspace removes one character, Ctrl-C clears the line, other control
+ * bytes are ignored. A line longer than 127 characters gives NONE (the line reader refuses it).
+ */
+typedef enum { CMDREQ_URGENT_NONE = 0, CMDREQ_URGENT_STOP, CMDREQ_URGENT_DISARM } cmdreq_urgent_t;
+cmdreq_urgent_t cmdreq_urgent(const char *raw, size_t n);

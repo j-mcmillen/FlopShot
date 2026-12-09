@@ -126,14 +126,27 @@ class VerdictBar(QFrame):
             summary.player or "no player",
         ]
         if summary.false_trigger:
-            parts.append("FALSE TRIGGER")
+            # The app reports a false trigger itself when the ball is still on the tee after
+            # the shot (tee watcher). Key F removes it (a change of the user).
+            parts.append("FALSE TRIGGER (auto)" if summary.false_trigger_auto else "FALSE TRIGGER")
         if summary.bad_capture:
             parts.append("BAD CAPTURE")
+        if summary.tee_text:
+            parts.append(summary.tee_text)
         if summary.note:
             parts.append(f"Note: {summary.note}")
         if summary.pending:
             parts.append("(change pending)")
         self.labels_label.setText("   ".join(parts))
+        tips = []
+        if summary.false_trigger_auto:
+            tips.append(
+                "The app reported the false trigger: the ball was still on the tee after the "
+                "trigger. Push F to remove the report."
+            )
+        if summary.tee_detail:
+            tips.append(summary.tee_detail)
+        self.labels_label.setToolTip("\n".join(tips))
 
     def set_activity(self, text: str) -> None:
         self.activity_label.setText(text)

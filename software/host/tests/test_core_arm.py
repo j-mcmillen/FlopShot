@@ -408,7 +408,7 @@ def test_stop_that_fails_keeps_the_armed_state_and_the_stop_intention(tmp_path: 
     rig.run_jobs()
     state = last_arm(rig)
     # The first failure: one more stop at once (the link is ready). Then the intention waits.
-    assert rig.arm_jobs.tags.count("arm_stop") == 1 + 2  # 1: the stop of the session start
+    assert rig.stop_jobs.tags.count("arm_stop") == 1 + 2  # 1: the stop of the session start
     assert state.armed and state.state == "stopped" and state.unconfirmed
     assert state.arm_end_ns == end
     assert any("stays armed" in m for m in rig.messages("warning"))
@@ -575,7 +575,7 @@ def test_restart_disarms_and_needs_ready(tmp_path: Path) -> None:
     rig.core.handle(ControllerRestart(rig.clock.now_ns(), 1234567, 9, make_hello(9), 1))
     rig.run_jobs()
     state = last_arm(rig)
-    assert not state.armed and "Push Ready again" in state.text
+    assert not state.armed and "Push R again" in state.text
     rig.core.handle(cmd.UserActivity())
     rig.core.arm.on_record("shot", {"results": [{"name": n, "pass": True} for n in REAL]})
     rig.run_jobs()

@@ -6,7 +6,8 @@ THIS PROGRAM NEVER ARMS THE STROBE. It sends only the commands of core/safety.py
 
 - ``--sim``: the simulated controller in this process and two test cameras in trigger mode
   (synthetic balls). The runner sends ``trig`` each ``--every`` seconds, so records appear.
-- Real mode: ``--port COM5`` and the OpenCV cameras in stream mode.
+- Real mode: ``--port COM5`` and the OpenCV cameras in stream mode (``--camera-mode trigger``:
+  in trigger mode, for the cameras with the hardware trigger; camera probe #26).
 
 Keys: m missed shot, f false trigger, b bad capture, u undo, q quit (ends the session).
 
@@ -65,6 +66,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--camera-a", help="camera A: USB serial number or device path")
     p.add_argument("--camera-b", help="camera B: USB serial number or device path")
     p.add_argument("--no-cameras", action="store_true", help="real mode: do not open cameras")
+    p.add_argument(
+        "--camera-mode",
+        choices=("stream", "trigger"),
+        default="stream",
+        help="real mode: the mode of the cameras (default stream; trigger needs the hardware "
+        "trigger of the controller)",
+    )
     p.add_argument("--seconds", type=float, help="end the session after S seconds")
     return p
 
@@ -138,7 +146,8 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(args.camera_a, args.camera_b))
-    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), "stream") for c in ("a", "b")}
+    mode = getattr(args, "camera_mode", "stream")
+    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), mode) for c in ("a", "b")}
 
 
 def main(argv: list[str] | None = None, keys: Any = None) -> int:

@@ -17,6 +17,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QEvent, QSettings  # noqa: E402
+from PySide6.QtGui import QFont, QFontMetrics  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from flopshot.core.app import SessionParams  # noqa: E402
@@ -46,6 +47,25 @@ def qt_objects_end_in_the_ui_thread() -> Iterator[None]:
     gc.collect()
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     gc.collect()
+
+
+#: Characters of different widths in a normal font.
+FONT_PROBE = ("i", "M", " ", "W", "1", ".")
+
+
+def font_boxes() -> tuple[bool, dict[str, int], float]:
+    """True if this process has no fonts: each character is a box of about 1 em (the
+    offscreen platform of the Windows runner of CI; Linux with an empty fontconfig
+    configuration). Also the probe widths and the em (px) of a 14 pt bold font."""
+    app = qapp()
+    font = QFont(app.font())
+    font.setPointSize(14)
+    font.setBold(True)
+    fm = QFontMetrics(font)
+    widths = {c: fm.horizontalAdvance(c) for c in FONT_PROBE}
+    em = 14 * app.primaryScreen().logicalDotsPerInchY() / 72
+    boxes = len(set(widths.values())) == 1 and min(widths.values()) >= 0.98 * em
+    return boxes, widths, em
 
 
 def process_events(rounds: int = 3) -> None:

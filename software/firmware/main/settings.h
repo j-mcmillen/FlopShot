@@ -33,6 +33,13 @@ typedef struct {
     uint32_t radar_post_ms;       /* radar samples sent after the trigger */
     uint32_t lockout_ms;          /* after a shot: triggers are ignored */
     uint32_t auto_limit_s;        /* 0.4.0: 'ready auto' is refused this long after the last user extension */
+    /* 0.5.0 (controller-link.md section 8.1). They change only while the sequencer is IDLE and the strobe is
+     * disarmed (settings_set()). The defaults switch the feature off. */
+    uint32_t watch_hz;            /* watch frames per second, 0: none */
+    uint32_t watch_flash_div;     /* a watch flash on every Nth watch frame, 0: none */
+    uint32_t watch_flash_width_us;
+    uint32_t ball_gate;           /* 1: in a normal arm, a trigger starts a shot only while the gate is open */
+    uint32_t ball_hold_s;         /* the gate closes after this time if no shot starts */
 } settings_t;
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */
@@ -58,13 +65,22 @@ bool settings_line(const settings_t *s, size_t k, char *buf, size_t len);
  */
 void settings_json(jsonw_t *w, const settings_t *s);
 void settings_ranges_json(jsonw_t *w);
-/* Upper limits of the two JSON values in characters. test/run_host_tests.sh checks them with the worst values. */
-#define SETTINGS_JSON_MAX         600u
+/* Upper limits of the two JSON values in characters. test/run_host_tests.sh checks them with the worst values.
+ * 0.5.0: 625 (was 600) for the five new settings; the dump record keeps less than 4000 characters (link_fmt.c). */
+#define SETTINGS_JSON_MAX         625u
 #define SETTINGS_RANGES_JSON_MAX  800u
+
+/*
+ * 0.5.0, section 8.1: the five watch settings change only while the sequencer is IDLE and the strobe is
+ * disarmed. Pure: returns NULL if the change of 'name' is permitted, otherwise the reason
+ * (WATCH_SETTING_REFUSAL). Other settings: always NULL.
+ */
+const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed);
 
 /* Run-time store. */
 void settings_init(void);
 void settings_get(settings_t *out);
+/* 0.5.0: refuses a watch setting outside IDLE (settings_check_when()). */
 const char *settings_set(const char *name, const char *value);
 /* Console commands 'set' and 'get'. */
 void settings_register_commands(void);

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
+from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
 Level = Literal["info", "warning", "error"]
 
@@ -266,6 +267,39 @@ class SessionEnded:
     counts: dict[str, int]
 
 
+TeeGate = Literal["closed", "open"]
+
+
+@dataclass(frozen=True, slots=True)
+class TeeEvent:
+    """Tee watcher state for the main window (issues #53 and #54). The core sends it when a
+    value changes, at most 10 times a second.
+
+    ``enabled``: the tee watcher is on for the session and the controller has protocol 3.
+    ``reason``: why it is off or cannot operate, in words (empty if it operates).
+    ``status``: the last detector status, or None (off, or no frames yet).
+    ``gate``: the ball gate of the controller (None: no gate, for example bench arm, gate off).
+    ``watch``: the controller makes watch frames now (trigger mode).
+    ``lit``: the watch frames have watch flashes.
+    ``flash_ok``: False when the core saw no strobe light in the lit watch frames (fault), None
+    when not judged.
+    """
+
+    t_ns: int
+    enabled: bool
+    reason: str
+    status: TeeStatus | None
+    gate: TeeGate | None
+    watch: bool
+    lit: bool
+    flash_ok: bool | None
+    #: The tee watcher settings that the core uses for the session (also after a session was
+    #: opened again), so the windows show them as sent (review finding m5). None: not known.
+    config: TeeWatchConfig | None = None
+    #: The on/off setting of the session (``enabled`` above also needs protocol 3).
+    config_enabled: bool = False
+
+
 CoreEvent = (
     LinkStatus
     | ControllerRestarted
@@ -286,4 +320,5 @@ CoreEvent = (
     | FaultCleared
     | ControllerSettings
     | SessionCountsEvent
+    | TeeEvent
 )

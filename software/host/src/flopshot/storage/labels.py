@@ -5,6 +5,11 @@ the only function with I/O: it replaces labels.json of a finished record atomica
 
 Field names in ``history``: ``club``, ``ball``, ``player``, ``note``,
 ``reports.false_trigger``, ``reports.bad_capture``.
+
+Sources: ``capture`` (the values at the start of a record), ``key`` (a key of the main
+window), ``browser`` (the shot browser) and ``auto`` (the app: the automatic false-trigger
+report of the tee watcher, issues #53 and #54). Undo applies to ``key``, ``browser`` and
+``auto`` changes: the user can undo an automatic report.
 """
 
 from __future__ import annotations
@@ -26,7 +31,10 @@ from flopshot.storage.model import (
 CAPTURE = "capture"
 KEY = "key"
 BROWSER = "browser"
+AUTO = "auto"
 USER_SOURCES = (KEY, BROWSER)
+#: The sources that ``set_field`` accepts and that undo applies to.
+CHANGE_SOURCES = (KEY, BROWSER, AUTO)
 
 
 def new_labels(club: str | None, ball: str | None, player: str | None, utc: str) -> Labels:
@@ -46,8 +54,8 @@ def new_labels(club: str | None, ball: str | None, player: str | None, utc: str)
 
 def set_field(labels: Labels, field: str, value: Any, source: str, utc: str) -> Labels:
     """Set one label field and add a history entry. No change (and no entry) if equal."""
-    if source not in USER_SOURCES:
-        raise ValueError(f"bad source {source!r}: use 'key' or 'browser'")
+    if source not in CHANGE_SOURCES:
+        raise ValueError(f"bad source {source!r}: use 'key', 'browser' or 'auto'")
     _check_value(field, value)
     old = labels.get(field)
     if old == value:
@@ -77,7 +85,7 @@ def apply_current(
 
 
 def last_user_change(labels: Labels) -> LabelChange | None:
-    """The last history entry with the source "key" or "browser", or None."""
+    """The last history entry with the source "key", "browser" or "auto", or None."""
     group = last_user_group(labels)
     return group[-1] if group else None
 
@@ -85,13 +93,14 @@ def last_user_change(labels: Labels) -> LabelChange | None:
 def last_user_group(labels: Labels) -> tuple[LabelChange, ...]:
     """The last change of the user: one entry, or more entries that one command wrote.
 
-    The last entry with the source "key" or "browser", and the entries directly before it
-    with the same ``utc`` and the same ``source`` (key L writes up to three such entries).
-    Empty if there is no user entry.
+    The last entry with the source "key", "browser" or "auto" (the automatic false-trigger
+    report: the user can undo it), and the entries directly before it with the same ``utc``
+    and the same ``source`` (key L writes up to three such entries). Empty if there is no such
+    entry.
     """
     history = labels.history
     end = len(history)
-    while end > 0 and history[end - 1].source not in USER_SOURCES:
+    while end > 0 and history[end - 1].source not in CHANGE_SOURCES:
         end -= 1
     if end == 0:
         return ()
@@ -113,12 +122,12 @@ def can_undo(labels: Labels) -> bool:
 def undo(labels: Labels, utc: str) -> Labels:
     """Undo the last label (section 5.2).
 
-    Finds the last change of the user (``last_user_group``; the "capture" entries are
-    ignored). For each entry of that change, from the last to the first, sets the field to the
-    ``old`` value of the entry and adds one entry with the source "key" and this ``utc``. No
-    entry is removed. A second undo applies to the entries of the first undo (same ``utc``,
-    source "key"), so it sets all the values back ("redo"). With nothing to undo, the labels
-    are returned as they are.
+    Finds the last change of the user or of the tee watcher (``last_user_group``; the "capture"
+    entries are ignored). For each entry of that change, from the last to the first, sets the field
+    to the ``old`` value of the entry and adds one entry with the source "key" and this ``utc``. No
+    entry is removed. A second undo applies to the entries of the first undo (same ``utc``, source
+    "key"), so it sets all the values back ("redo"). With nothing to undo, the labels are returned
+    as they are.
     """
     group = last_user_group(labels)
     for target in reversed(group):

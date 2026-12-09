@@ -103,6 +103,37 @@ const char *strobe_check_extend(bool armed, strobe_mode_t mode, bool user, uint3
     return NULL;
 }
 
+const char *strobe_check_watch_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t width_us,
+                                     int64_t now_us, bool any_pulse, int64_t last_end_us, bool any_watch,
+                                     int64_t last_watch_us)
+{
+    /* R4, R11: only while armed. */
+    if (!armed) {
+        return "The strobe is not armed.";
+    }
+    /* R11: only in a normal arm, never in bench arm. */
+    if (mode != STROBE_MODE_NORMAL) {
+        return "A watch flash is permitted only in a normal arm.";
+    }
+    /* One flash at a time: no other sequence may run. */
+    if (seq_running) {
+        return "A flash sequence is in progress.";
+    }
+    /* R11, R2: 1 us to 40 us. */
+    if (width_us < STROBE_WIDTH_MIN_US || width_us > STROBE_WIDTH_MAX_US) {
+        return "The watch flash width must be from 1 us to 40 us.";
+    }
+    /* R3: 400 us or more from the end of the last flash of any kind. */
+    if (any_pulse && (now_us < last_end_us || now_us - last_end_us < (int64_t)STROBE_GAP_MIN_US)) {
+        return "Less than 400 us passed since the end of the last flash.";
+    }
+    /* R11: 100 ms or more from the start of the last watch flash (a time that goes back is refused). */
+    if (any_watch && (now_us < last_watch_us || now_us - last_watch_us < (int64_t)STROBE_WATCH_PERIOD_MIN_US)) {
+        return "Less than 100 ms passed since the start of the last watch flash.";
+    }
+    return NULL;
+}
+
 const char *strobe_check_arm(strobe_mode_t mode, int bank_mv)
 {
     /* R6, R7: above 15.8 V arming is refused in every mode. */

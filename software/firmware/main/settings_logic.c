@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <math.h>
 #include "strobe_logic.h"
+#include "watch_logic.h"
 
 typedef enum { T_U32, T_FLOAT, T_SYNC } stype_t;
 
@@ -55,6 +56,13 @@ static const sdesc_t DESC[] = {
     /* 0.4.0, controller-link.md section 7.4 (R5): 'ready auto' is refused if the last user extension is older. */
     U32(auto_limit_s, 0, STROBE_AUTO_LIMIT_MAX_S, "s", "ready auto: refused after this time from the last user key; "
         "0: off"),
+    /* 0.5.0, controller-link.md section 8.1 (R11, R12, R13). Only in IDLE (settings_check_when). */
+    U32(watch_hz, 0, WATCH_HZ_MAX, "Hz", "watch frames per second; 0: none"),
+    U32(watch_flash_div, 0, WATCH_DIV_MAX, "", "a watch flash on every Nth watch frame; 0: none; "
+        "watch_flash_div x 1000000 / watch_hz >= 101000 us"),
+    U32(watch_flash_width_us, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "us", "time of one watch flash"),
+    U32(ball_gate, 0, 1, "", "1: in a normal arm, a trigger starts a shot only while the ball gate is open"),
+    U32(ball_hold_s, WATCH_HOLD_MIN_S, WATCH_HOLD_MAX_S, "s", "the ball gate closes after this time"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -79,6 +87,11 @@ void settings_defaults(settings_t *s)
         .radar_post_ms = 100,
         .lockout_ms = 500,               /* first value */
         .auto_limit_s = 3600,            /* owner decision (controller-link.md section 7.4) */
+        .watch_hz = 0,                   /* 0.5.0: the defaults switch the feature off (0.4.0 behaviour) */
+        .watch_flash_div = 0,
+        .watch_flash_width_us = 12,
+        .ball_gate = 0,
+        .ball_hold_s = 120,
     };
 }
 
@@ -155,8 +168,21 @@ const char *settings_check(const settings_t *s)
             return "camera_sync must be strobe or delay.";
         }
     }
+    /* 0.5.0, section 8.1 (R11): at most 10 watch flashes per second. The strobe module enforces R11 again. */
+    const char *why = watch_check_rate(s->watch_hz, s->watch_flash_div);
+    if (why != NULL) {
+        return why;
+    }
     /* The strobe module checks the same again before each flash (R2, R3, R4). */
     return strobe_check_sequence(s->flash_count, s->flash_width_us, s->flash_period_us);
+}
+
+const char *settings_check_when(const char *name, bool seq_idle, bool strobe_armed)
+{
+    if (name != NULL && watch_is_watch_setting(name) && (!seq_idle || strobe_armed)) {
+        return WATCH_SETTING_REFUSAL;
+    }
+    return NULL;
 }
 
 const char *settings_apply(settings_t *s, const char *name, const char *value)
@@ -232,13 +258,13 @@ bool settings_line(const settings_t *s, size_t k, char *buf, size_t len)
     char v[24];
     settings_format(s, d->name, v, sizeof(v));
     if (d->type == T_U32) {
-        snprintf(buf, len, "%-19s %-8s %-3s (%u to %u) %s", d->name, v, d->unit, (unsigned)d->min, (unsigned)d->max,
+        snprintf(buf, len, "%-20s %-8s %-3s (%u to %u) %s", d->name, v, d->unit, (unsigned)d->min, (unsigned)d->max,
                  d->help);
     } else if (d->type == T_FLOAT) {
-        snprintf(buf, len, "%-19s %-8s %-3s (%.1f to %.1f) %s", d->name, v, d->unit, (double)d->fmin,
+        snprintf(buf, len, "%-20s %-8s %-3s (%.1f to %.1f) %s", d->name, v, d->unit, (double)d->fmin,
                  (double)d->fmax, d->help);
     } else {
-        snprintf(buf, len, "%-19s %-8s %-3s (strobe or delay) %s", d->name, v, d->unit, d->help);
+        snprintf(buf, len, "%-20s %-8s %-3s (strobe or delay) %s", d->name, v, d->unit, d->help);
     }
     return true;
 }

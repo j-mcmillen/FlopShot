@@ -9,6 +9,17 @@
  *   -> first flash (interrupt + notification + task switch + strobe_flash() set-up). The records hold the real
  *   times, so the computer sees the jitter; it does not hide it.
  * - The radar detection is late by up to one 5 ms block plus the read latency (detection is per block).
+ *
+ * 0.5.0 (controller-link.md section 8): the ball gate (R12) and the watch frames (R13).
+ * - The gate: s_gate (watch_logic.h) under the spinlock s_gate_mux. The task decides each trigger with
+ *   watch_trigger() and the event time. A spinlock, not a mutex: the trigger path stays free of waits.
+ * - The watch frames: this task makes them, on a fixed schedule, only while the gate is closed (R13). Thus a
+ *   trigger during the watch frames is always gated, and the shot path never waits for a watch frame. The watch
+ *   flash goes only through strobe_watch_flash() (R11).
+ * - Records: this task sends the 'watch' start and stop records and the 'state' records of the gate. The bank
+ *   task sends the 'watch' tick records, so that a slow link never delays a watch frame. s_wrec_mx keeps the
+ *   order start, tick, stop. The task sends a record only while the gate is closed, so a slow link can delay
+ *   the watch frames but never a shot: at 'ball present' the records go first, then the gate opens.
  */
 #include "shot.h"
 #include <stdio.h>
@@ -30,6 +41,7 @@
 #include "shot_logic.h"
 #include "evring.h"
 #include "cmdline.h"
+#include "watch_logic.h"
 
 #define BIT_RADAR    (1u << 0)
 #define BIT_MIC      (1u << 1)
@@ -38,6 +50,9 @@
 #define BIT_READY    (1u << 4)
 #define BIT_SHUT_A   (1u << 5)
 #define BIT_SHUT_B   (1u << 6)
+#define BIT_BALL     (1u << 7)   /* 0.5.0: 'ball present' (s_breq) */
+#define BIT_GATE     (1u << 8)   /* 0.5.0: the console closed the gate ('ball absent') */
+#define BIT_DISARM   (1u << 9)   /* 0.5.0: the command 'disarm' */
 #define BITS_TRIG    (BIT_RADAR | BIT_MIC | BIT_MANUAL)
 #define BITS_SHUT    (BIT_SHUT_A | BIT_SHUT_B)
 
@@ -51,6 +66,13 @@
 #define SPIN_US             2000        /* the last part of a precise wait is a busy wait */
 #define CLOSE_EXTRA_US      5000        /* after the last flash: wait for the close edges (first value) */
 #define RADAR_WAIT_EXTRA_US 300000      /* longest wait for radar data after the window end */
+#define FRAME_SPIN_US       1500        /* watch frames: the last part of the wait for a frame is a busy wait */
+#define WATCH_LEAD_US       5000        /* frame 0 is this long after the watch start (first value) */
+#define RADAR_GATED_HOLDOFF_US 250000   /* X1: after a gated radar trigger, the detector listens again after this
+                                         * time (first value), so that a person at the tee gives few gated triggers */
+#define BALL_DONE_WAIT_MS   3000        /* 'ball present': the task took the request; its records can wait */
+#define BALL_LAST_WAIT_MS   50          /* recheck R4: after a failed cancel, the answer of the task comes soon */
+#define BALL_STOP_TEXT      "The command 'stop' or 'disarm' came first. The ball gate stays closed."
 
 typedef enum { SQ_IDLE, SQ_READY, SQ_TRIGGERED, SQ_WAIT_SHUTTER, SQ_FLASH, SQ_COLLECT, SQ_SEND, SQ_LOCKOUT } sq_t;
 
@@ -71,6 +93,43 @@ static bool s_have_last;
 /* Written by the console, read by the task after BIT_MANUAL. */
 static volatile int64_t s_manual_us = INT64_MIN;
 static atomic_uint s_ignored;
+/* 0.5.0: 'stop' or 'disarm' came. The busy waits of the watch frames end at once. Cleared at the next arm. */
+enum { HALT_NONE = 0, HALT_STOP, HALT_DISARM };
+static atomic_int s_halt;               /* HALT_STOP or HALT_DISARM: which one came (the 'why' of a watch stop) */
+
+/*
+ * 0.5.0: the ball gate (R12) and the state of the watch frames, under s_gate_mux (a spinlock: the task reads it
+ * on the trigger path). The console closes the gate ('ball absent', 'stop', 'disarm'); the task does the rest.
+ */
+static portMUX_TYPE s_gate_mux = portMUX_INITIALIZER_UNLOCKED;
+static watch_gate_state_t s_gate;           /* gate NONE at start-up and in IDLE */
+static bool s_watch_on;                     /* the watch frames run (copy of s_w_on for the console) */
+
+/* 0.5.0: the last 64 gated triggers (tag: link_src_t), under s_hist_mux. */
+static evring_t s_gated_ring;
+
+/* 0.5.0: the counts of the running watch frames (s_wc_mux) and the order of the watch records (s_wrec_mx). */
+static portMUX_TYPE s_wc_mux = portMUX_INITIALIZER_UNLOCKED;
+static link_watch_counts_t s_wc;
+static uint32_t s_w_refused;                /* s_wc_mux: watch flashes that the strobe module refused */
+static const char *s_w_refused_why;         /* s_wc_mux */
+static SemaphoreHandle_t s_wrec_mx;
+static StaticSemaphore_t s_wrec_mx_buf;
+static bool s_wtick_on;                     /* s_wrec_mx: the bank task sends tick records */
+static int64_t s_wtick_next_us;             /* s_wrec_mx */
+
+/* 0.5.0: 'ball present'. The console sets PENDING; the task takes it (TAKEN) at the end of a watch frame, or the
+ * console cancels it after its wait. Only one of the two compare-and-swap operations can succeed. */
+enum { BREQ_NONE = 0, BREQ_PENDING, BREQ_TAKEN, BREQ_OPENED, BREQ_CANCELLED, BREQ_DONE };
+static atomic_int s_breq;
+static SemaphoreHandle_t s_ball_done;
+static StaticSemaphore_t s_ball_done_buf;
+static const char *s_ball_why;              /* written by the task before s_ball_done */
+static watch_ball_t s_ball_act;
+
+/* 0.5.0: the gate and watch values of the last 'state' ready record (s_rec_mx). */
+static link_gate_t s_sent_gate;
+static bool s_sent_watch;
 
 /*
  * 0.4.0: order of the 'state' records. The console (extension, section 7.4) and the task (READY, IDLE) send
@@ -100,6 +159,18 @@ static int64_t s_next_cal_us;
 static bool s_active;                   /* false in IDLE */
 static bool s_radar_on;                 /* the task armed the radar detector */
 static bool s_mic_on;
+/* 0.5.0: the arm session (task-owned): mode and the settings at the start of the session. The five watch
+ * settings cannot change outside IDLE (settings.c), so they stay the same for the session. */
+static strobe_mode_t s_sess_mode;
+static settings_t s_sess;
+/* 0.5.0: the watch frames (task-owned). */
+static bool s_w_on;
+static int64_t s_w_start_us;
+static uint32_t s_w_period_us;
+static int64_t s_w_last_idx;
+static bool s_w_have_flash;
+static int64_t s_w_last_flash_us;
+static int64_t s_radar_rearm_us;        /* X1: 0, or the time to arm the radar detector again after a gated trigger */
 
 /*
  * Bank voltage before the shot: a low-priority task (core 0) measures it every BANK_PERIOD_US while the
@@ -201,6 +272,395 @@ static void drop_triggers(uint32_t bits)
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
+/* 0.5.0: ball gate and watch frames                                                                          */
+
+static void gate_copy(watch_gate_state_t *g, bool *watch_on)
+{
+    portENTER_CRITICAL(&s_gate_mux);
+    *g = s_gate;
+    if (watch_on != NULL) *watch_on = s_watch_on;
+    portEXIT_CRITICAL(&s_gate_mux);
+}
+
+static link_gate_t to_link_gate(watch_gate_t g)
+{
+    return g == WATCH_GATE_OPEN ? LINK_GATE_OPEN : g == WATCH_GATE_CLOSED ? LINK_GATE_CLOSED : LINK_GATE_NULL;
+}
+
+/* R12: closes the gate now (console or task). Returns true if it was open. */
+static bool gate_close_now(void)
+{
+    portENTER_CRITICAL(&s_gate_mux);
+    bool was_open = watch_gate_close(&s_gate);
+    portEXIT_CRITICAL(&s_gate_mux);
+    return was_open;
+}
+
+/* A gated trigger (console or task): its time and source in the ring, and the count of the watch frames. */
+static void record_gated(uint32_t src, int64_t t_us)
+{
+    hist_push(&s_gated_ring, t_us, src);
+    portENTER_CRITICAL(&s_wc_mux);
+    s_wc.gated++;   /* the 'watch' records give the count since their start (reset at each start) */
+    portEXIT_CRITICAL(&s_wc_mux);
+}
+
+/* The event time of a trigger bit (task). */
+static int64_t trigger_time(uint32_t bit)
+{
+    int64_t t = (bit == BIT_RADAR) ? radar_detection_us() : (bit == BIT_MIC) ? mic_edge_us() : s_manual_us;
+    return t != INT64_MIN ? t : esp_timer_get_time();
+}
+
+static uint32_t trigger_src(uint32_t bit)
+{
+    return bit == BIT_RADAR ? LINK_SRC_RADAR : bit == BIT_MIC ? LINK_SRC_MIC : LINK_SRC_MANUAL;
+}
+
+/* After a gated trigger the detector listens again (each detector gives one trigger per arm). */
+static void rearm_detector(uint32_t bit)
+{
+    if (bit == BIT_RADAR && s_radar_on) {
+        /* X1: with the gate closed, not at once. A person who puts the ball on the tee moves in the beam; the
+         * detector listens again after RADAR_GATED_HOLDOFF_US (ready_housekeeping). Thus 'gated' counts
+         * detections. Recheck R1: with the gate open (a trigger from before the opening), at once, as 0.4.0. */
+        watch_gate_state_t g;
+        gate_copy(&g, NULL);
+        int64_t now = esp_timer_get_time();
+        int64_t at = watch_radar_rearm_us(g.gate, now, RADAR_GATED_HOLDOFF_US);
+        if (at <= now) {
+            s_radar_rearm_us = 0;
+            settings_t s;
+            settings_get(&s);
+            radar_detect_arm(s.radar_threshold, s.radar_blocks);
+        } else {
+            s_radar_rearm_us = at;
+        }
+    } else if (bit == BIT_MIC && s_mic_on) {
+        mic_enable();
+    }
+}
+
+/* Watch frames: waits for the two shutters, as wait_all(), but also ends at once on 'disarm'. */
+static bool watch_wait_shutters(int64_t deadline_us)
+{
+    for (;;) {
+        if ((s_pend & BITS_SHUT) == BITS_SHUT) return true;
+        if ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt)) return false;
+        if (esp_timer_get_time() >= deadline_us) return false;
+        absorb(ticks_until(deadline_us, READY_POLL_MS));
+    }
+}
+
+/*
+ * Watch frames: a precise wait for target_us. Blocking first, then a busy wait for the last FRAME_SPIN_US.
+ * False at once on 'stop' or 'disarm' (also during the busy wait).
+ */
+static bool watch_wait_until(int64_t target_us)
+{
+    for (;;) {
+        absorb(0);
+        if ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt)) return false;
+        int64_t rem = target_us - esp_timer_get_time();
+        if (rem <= 0) return true;
+        if (rem > FRAME_SPIN_US + 1000) {
+            absorb(pdMS_TO_TICKS((uint32_t)((rem - FRAME_SPIN_US) / 1000)));
+        } else {
+            while (esp_timer_get_time() < target_us) {
+                if (atomic_load(&s_halt)) return false;   /* busy wait: at most FRAME_SPIN_US + 1 ms on core 1 */
+            }
+            return true;
+        }
+    }
+}
+
+/*
+ * A 'state' ready record with the pair (gate, watch), if the pair is not the pair of the last record (section
+ * 8.5). seconds: the arm time that remains, rounded up. No record if the strobe is not armed any more (the
+ * sequencer goes to IDLE and sends 'state' idle). Task only; never with the gate open (it can wait for the link).
+ */
+static void send_state_if_changed(link_gate_t gate, bool watch)
+{
+    xSemaphoreTake(s_rec_mx, portMAX_DELAY);
+    if (gate != s_sent_gate || watch != s_sent_watch) {
+        strobe_status_t st;
+        strobe_get_status(&st);
+        if (strcmp(st.state, "armed") == 0) {
+            link_state_ready(strobe_mode_name(s_sess_mode), st.seconds_left, gate, watch);
+            s_sent_gate = gate;
+            s_sent_watch = watch;
+        }
+    }
+    xSemaphoreGive(s_rec_mx);
+}
+
+static void watch_start(void)
+{
+    s_w_period_us = watch_period_us(s_sess.watch_hz);
+    s_w_start_us = esp_timer_get_time() + WATCH_LEAD_US;
+    s_w_last_idx = -1;
+    s_w_on = true;
+    portENTER_CRITICAL(&s_gate_mux);
+    s_watch_on = true;
+    portEXIT_CRITICAL(&s_gate_mux);
+    xSemaphoreTake(s_wrec_mx, portMAX_DELAY);
+    portENTER_CRITICAL(&s_wc_mux);
+    memset(&s_wc, 0, sizeof(s_wc));
+    portEXIT_CRITICAL(&s_wc_mux);
+    s_wtick_on = true;
+    s_wtick_next_us = s_w_start_us + 1000000;
+    link_watch_start(s_w_start_us, s_w_period_us, s_sess.watch_flash_div, s_sess.watch_flash_width_us);
+    xSemaphoreGive(s_wrec_mx);
+}
+
+/* why: "ball present", "disarm", "stop" or "fault" (section 8.5). */
+static void watch_stop(const char *why)
+{
+    if (!s_w_on) {
+        return;
+    }
+    s_w_on = false;
+    portENTER_CRITICAL(&s_gate_mux);
+    s_watch_on = false;
+    portEXIT_CRITICAL(&s_gate_mux);
+    xSemaphoreTake(s_wrec_mx, portMAX_DELAY);
+    /* Recheck R5: a 'stop' or 'disarm' that came during a 'ball present' gives its own why. */
+    int halt = atomic_load(&s_halt);
+    if (strcmp(why, "ball present") == 0 && halt != HALT_NONE) {
+        why = (halt == HALT_STOP) ? "stop" : "disarm";
+    }
+    s_wtick_on = false;
+    link_watch_counts_t c;
+    portENTER_CRITICAL(&s_wc_mux);
+    c = s_wc;
+    portEXIT_CRITICAL(&s_wc_mux);
+    link_watch_stop(&c, why);
+    xSemaphoreGive(s_wrec_mx);
+}
+
+/* Bank task: one 'watch' tick record each second while the watch frames run (counts from the start). */
+static void watch_tick_poll(void)
+{
+    if (s_wrec_mx == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_wrec_mx, portMAX_DELAY);
+    int64_t now = esp_timer_get_time();
+    if (s_wtick_on && now >= s_wtick_next_us) {
+        while (s_wtick_next_us <= now) {
+            s_wtick_next_us += 1000000;   /* a late tick does not cause more ticks */
+        }
+        link_watch_counts_t c;
+        portENTER_CRITICAL(&s_wc_mux);
+        c = s_wc;
+        portEXIT_CRITICAL(&s_wc_mux);
+        link_watch_tick(&c);
+    }
+    xSemaphoreGive(s_wrec_mx);
+}
+
+/*
+ * READY, gate closed or after a change of the gate: R13 decides if the watch frames run. The 'state' record of a
+ * new pair goes first, then the 'watch' start record. Task only, never with the gate open.
+ */
+static void watch_update(const char *stop_why)
+{
+    watch_gate_state_t g;
+    gate_copy(&g, NULL);
+    bool want = watch_frames_run(s_sess_mode, true, s_sess.ball_gate, g.gate, s_sess.watch_hz);
+    if (!want) {
+        watch_stop(stop_why);
+    } else {
+        /* M3 (b): an extension record between the 'state' record and watch_start() shows watch true. */
+        portENTER_CRITICAL(&s_gate_mux);
+        s_watch_on = true;
+        portEXIT_CRITICAL(&s_gate_mux);
+    }
+    send_state_if_changed(to_link_gate(g.gate), want);
+    if (want && !s_w_on) {
+        watch_start();
+    }
+}
+
+/* Answers a 'ball present' that waits, if the task can take it. why NULL: the answer of the task is act. */
+static bool ball_take(void)
+{
+    int expected = BREQ_PENDING;
+    return atomic_compare_exchange_strong(&s_breq, &expected, BREQ_TAKEN);
+}
+
+/* Recheck R4: DONE, not NONE: the console sets NONE after it read the answer, so a new request of the console is
+ * never overwritten by the task. */
+static void ball_answer(watch_ball_t act, const char *why)
+{
+    s_ball_act = act;
+    s_ball_why = why;
+    atomic_store(&s_breq, BREQ_DONE);
+    xSemaphoreGive(s_ball_done);
+}
+
+/* A 'ball present' that came when the task cannot open the gate (IDLE, a shot, the lock-out). */
+static void ball_refuse_pending(const char *why)
+{
+    s_pend &= ~BIT_BALL;
+    if (ball_take()) {
+        ball_answer(WATCH_BALL_REFUSE, why);
+    }
+}
+
+/*
+ * Section 8.4, 'ball present', in the task, at the end of a watch frame: stop the watch frames, send the 'watch'
+ * stop record and the 'state' record, then open the gate for ball_hold_s. The records go first: until the gate
+ * opens, a trigger is gated, so a slow link never delays a shot.
+ */
+static void ball_present_task(void)
+{
+    s_pend &= ~BIT_BALL;
+    if (!ball_take()) {
+        return;   /* the console cancelled it */
+    }
+    const char *why = NULL;
+    watch_gate_state_t g;
+    gate_copy(&g, NULL);
+    watch_ball_t act = watch_ball_present(false, true, s_sess_mode, s_sess.ball_gate, g.gate, &why);
+    if (act == WATCH_BALL_OPEN && ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt))) {
+        act = WATCH_BALL_REFUSE;
+        why = BALL_STOP_TEXT;
+    }
+    if (act == WATCH_BALL_OPEN && !strobe_is_armed()) {
+        act = WATCH_BALL_REFUSE;
+        why = "The strobe is not armed. The ball gate stays closed.";
+    }
+    if (act == WATCH_BALL_OPEN) {
+        watch_stop("ball present");
+        send_state_if_changed(LINK_GATE_OPEN, false);
+        /* F1: no stale shutter bits of the watch frames into the next shot. */
+        absorb(0);
+        s_pend &= ~BITS_SHUT;
+        /* F3, F5: the records can wait for the link. Open only if no 'stop' or 'disarm' came in this time
+         * (stop_now() and shot_on_disarm() set s_halt before they close the gate) and the console still waits. */
+        bool opened = false;
+        int taken = BREQ_TAKEN;
+        portENTER_CRITICAL(&s_gate_mux);
+        /* Recheck R4: TAKEN -> OPENED by compare-and-swap, so the console cannot cancel after this point. */
+        if (atomic_load(&s_halt) == HALT_NONE && atomic_compare_exchange_strong(&s_breq, &taken, BREQ_OPENED)) {
+            watch_gate_open(&s_gate, esp_timer_get_time(), s_sess.ball_hold_s);
+            opened = (s_gate.gate == WATCH_GATE_OPEN);
+        }
+        portEXIT_CRITICAL(&s_gate_mux);
+        if (opened) {
+            /* Recheck R1: no radar hold-off with the gate open: the detector listens at once. */
+            if (s_radar_rearm_us != 0) {
+                s_radar_rearm_us = 0;
+                if (s_radar_on) {
+                    settings_t rs;
+                    settings_get(&rs);
+                    radar_detect_arm(rs.radar_threshold, rs.radar_blocks);
+                }
+            }
+        } else {
+            act = WATCH_BALL_REFUSE;
+            why = BALL_STOP_TEXT;
+            if (!atomic_load(&s_halt)) {
+                watch_update("stop");   /* F5: the console gave up: a 'state' record corrects the "open" record */
+            }
+        }
+    }
+    ball_answer(act, why);
+}
+
+/*
+ * One watch frame (section 8.3): frame idx at due_us. Both camera triggers with one register write; a watch flash
+ * if the frame is lit; then the end of the frame: the trigger low, and the two shutters closed or
+ * shutter_timeout_us. Returns at once on 'stop' or 'disarm'. Triggers that come during the frame stay in s_pend
+ * (the gate is closed, so the loop gates them after the frame).
+ */
+static void watch_frame(int64_t idx, int64_t due_us)
+{
+    settings_t s;
+    settings_get(&s);   /* camera timing: the values now (they can change in READY); watch values: the session */
+    bool lit = watch_frame_lit(idx, s_sess.watch_flash_div);
+    if (!watch_wait_until(due_us)) {
+        return;
+    }
+    if (watch_frame_too_late(due_us, s_w_period_us, esp_timer_get_time())) {
+        s_w_last_idx = idx;   /* contract section 6: skipped, so that the app finds the right index */
+        return;
+    }
+    s_pend &= ~BITS_SHUT;
+    camera_window_open(s.shutter_open_level);
+    int64_t t_cam = camera_trigger(s.trigger_high_us);
+    s_w_last_idx = idx;
+    portENTER_CRITICAL(&s_wc_mux);
+    s_wc.frames++;
+    portEXIT_CRITICAL(&s_wc_mux);
+
+    shot_shutter_t a, b;
+    if (lit) {
+        int64_t flash_at = INT64_MIN;
+        if (s.camera_sync == CAMERA_SYNC_STROBE) {
+            if (watch_wait_shutters(t_cam + s.shutter_timeout_us)) {
+                camera_window_read(&a, &b);
+                int64_t both = (a.open_us != INT64_MIN && b.open_us != INT64_MIN)
+                               ? (a.open_us > b.open_us ? a.open_us : b.open_us) : esp_timer_get_time();
+                flash_at = both + s.flash_delay_us;
+            } else if (!(s_pend & (BIT_STOP | BIT_DISARM)) && !atomic_load(&s_halt)) {
+                portENTER_CRITICAL(&s_wc_mux);
+                s_wc.no_shutter++;   /* as a shot: no flash if the shutters are not open in time */
+                portEXIT_CRITICAL(&s_wc_mux);
+            }
+        } else {
+            flash_at = t_cam + s.camera_delay_us;
+        }
+        if (flash_at != INT64_MIN && !watch_flash_plan(flash_at, s_w_have_flash, s_w_last_flash_us, &flash_at)) {
+            /* Contract section 7: R11 would move the flash more than 200 us: no flash on this frame. */
+            portENTER_CRITICAL(&s_wc_mux);
+            s_wc.late++;
+            portEXIT_CRITICAL(&s_wc_mux);
+            flash_at = INT64_MIN;
+        }
+        if (flash_at != INT64_MIN) {
+            if (watch_wait_until(flash_at)) {
+                strobe_record_t sr;
+                blank_begin();   /* the microphone and the radar ignore the watch flash too (1.5 ms) */
+                const char *why = strobe_watch_flash(s_sess.watch_flash_width_us, &sr);   /* R11: H1 */
+                blank_end_after_strobe();
+                portENTER_CRITICAL(&s_wc_mux);
+                if (why == NULL) {
+                    s_wc.flashes++;
+                } else {
+                    s_w_refused++;
+                    s_w_refused_why = why;
+                }
+                portEXIT_CRITICAL(&s_wc_mux);
+                if (why == NULL) {
+                    s_w_have_flash = true;
+                    s_w_last_flash_us = sr.first_start_us;
+                }
+            }
+        }
+    }
+
+    /* The end of the frame (section 8.4): the trigger low, and both shutters closed or shutter_timeout_us. */
+    int64_t end_min = t_cam + s.trigger_high_us;
+    int64_t end_max = t_cam + s.shutter_timeout_us;
+    if (end_max < end_min) end_max = end_min;
+    for (;;) {
+        if ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt)) break;
+        int64_t now = esp_timer_get_time();
+        if (now >= end_max) break;
+        if (now >= end_min) {
+            camera_window_read(&a, &b);
+            if (a.close_us != INT64_MIN && b.close_us != INT64_MIN) break;
+        }
+        absorb(pdMS_TO_TICKS(1));
+    }
+    camera_window_close(&a, &b);
+    absorb(0);                 /* F1: the shutter bits of this frame do not go into a later shot */
+    s_pend &= ~BITS_SHUT;
+}
+
+/* ---------------------------------------------------------------------------------------------------------- */
 /* Detectors                                                                                                  */
 
 static void detectors_arm(const settings_t *s)
@@ -242,16 +702,22 @@ static void detectors_update(const settings_t *s)
 /* ---------------------------------------------------------------------------------------------------------- */
 /* State changes                                                                                              */
 
-static void go_idle(const char *reason)
+/* watch_why (0.5.0): the 'why' of the 'watch' stop record: "stop" or "disarm"; a fault gives "fault". */
+static void go_idle(const char *reason, const char *watch_why)
 {
     strobe_disarm();          /* ARM low whenever the system does not wait for a shot. Always succeeds. */
     detectors_off();
     camera_idle();
     shot_shutter_t a, b;
     camera_window_close(&a, &b);
-    s_pend &= ~(BITS_TRIG | BITS_SHUT | BIT_STOP);
+    s_pend &= ~(BITS_TRIG | BITS_SHUT | BIT_STOP | BIT_GATE | BIT_DISARM);
     s_active = false;
     s_bank_on = false;
+    /* 0.5.0, R12: the end of the arm closes the gate; a 'ball present' that waits is refused. */
+    portENTER_CRITICAL(&s_gate_mux);
+    watch_gate_end(&s_gate);
+    portEXIT_CRITICAL(&s_gate_mux);
+    ball_refuse_pending("The sequencer went to IDLE. The ball gate stays closed.");
     /* 0.4.0 (section 7.8): did a fault of the strobe cause the disarm? Then the reason is the fault message. */
     static char text[360];
     bool fault = false;
@@ -271,8 +737,11 @@ static void go_idle(const char *reason)
             fault = true;
         }
     }
+    watch_stop(fault ? "fault" : watch_why);   /* 0.5.0: the 'watch' stop record comes before 'state' idle */
     xSemaphoreTake(s_rec_mx, portMAX_DELAY);
     set_state(SQ_IDLE);
+    s_sent_gate = LINK_GATE_NULL;
+    s_sent_watch = false;
     printf("\nSequencer IDLE: %s\n", reason);
     link_state_idle(reason, fault);
     xSemaphoreGive(s_rec_mx);
@@ -290,17 +759,21 @@ static void enter_ready(void)
     settings_get(&s);
     drop_triggers(BITS_TRIG);   /* triggers from the lock-out */
     s_pend &= ~BITS_SHUT;
-    detectors_arm(&s);
-    s_next_cal_us = 0;
     s_active = true;
     s_bank_on = true;
     set_state(SQ_READY);
+    /* 0.5.0: the gate is closed (R12: closed at the start of the shot). The 'state' record of the new pair and
+     * the watch frames come before the detectors listen; until then, no trigger can come (as review F1). */
+    watch_update("stop");
+    detectors_arm(&s);
+    s_next_cal_us = 0;
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* One shot                                                                                                   */
 
-static void run_shot(uint32_t src_bit)
+/* gate_open (0.5.0): the ball gate was open for this shot (the record field 'gate'). */
+static void run_shot(uint32_t src_bit, bool gate_open)
 {
     shot_record_t *r = &s_rec;
     memset(r, 0, sizeof(*r));
@@ -308,9 +781,11 @@ static void run_shot(uint32_t src_bit)
     r->id = ++s_shot_id;
     r->t_radar_us = r->t_mic_us = r->t_trigger_us = r->t_camera_us = INT64_MIN;
     r->radar_first_us = INT64_MIN;
+    r->gate_open = gate_open;
     const settings_t *s = &r->set;
 
     /* TRIGGERED: the camera trigger first (no lock on this path), the record after. */
+    s_pend &= ~BITS_SHUT;   /* F1: no stale shutter bit (watch_frame() and ball_present_task() also absorb them) */
     camera_window_open(s->shutter_open_level);
     r->t_camera_us = camera_trigger(s->trigger_high_us);
     set_state(SQ_TRIGGERED);
@@ -451,6 +926,7 @@ static void bank_task(void *arg)
 {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(BANK_PERIOD_US / 1000));
+        watch_tick_poll();   /* 0.5.0: here, so that a slow link never delays a watch frame */
         int pin_mv = 0;
         if (!s_bank_on || board_vbank_pin_mv_mean(16, &pin_mv) != ESP_OK) {
             continue;
@@ -470,9 +946,56 @@ static void ready_housekeeping(void)
     settings_t s;
     settings_get(&s);
     detectors_update(&s);
+    if (s_radar_rearm_us != 0 && now >= s_radar_rearm_us) {
+        s_radar_rearm_us = 0;
+        if (s_radar_on) {
+            radar_detect_arm(s.radar_threshold, s.radar_blocks);   /* X1: the end of the hold-off */
+        }
+    }
     if (now >= s_next_cal_us) {
         (void)camera_calibrate();
         s_next_cal_us = now + CAL_PERIOD_US;
+    }
+}
+
+/*
+ * READY with a trigger in s_pend (0.5.0): the gate decides (R12). A gated trigger is recorded and its detector
+ * listens again. Returns the bit of a trigger that starts a shot (*gate_open: the gate was open), or 0.
+ */
+static uint32_t ready_triggers(bool *gate_open)
+{
+    *gate_open = false;
+    for (;;) {
+        uint32_t src = (s_pend & BIT_RADAR) ? BIT_RADAR : (s_pend & BIT_MIC) ? BIT_MIC
+                     : (s_pend & BIT_MANUAL) ? BIT_MANUAL : 0;
+        if (src == 0) {
+            return 0;
+        }
+        portENTER_CRITICAL(&s_gate_mux);
+        bool no_gate = (s_gate.gate == WATCH_GATE_NONE);
+        portEXIT_CRITICAL(&s_gate_mux);
+        if (no_gate) {
+            return src;   /* bench arm or ball_gate 0: the path of 0.4.0, no time is read before the camera trigger */
+        }
+        int64_t t = trigger_time(src);
+        bool fault = (strobe_fault_count() != s_ready_faults);   /* one 32-bit read, no lock */
+        portENTER_CRITICAL(&s_gate_mux);
+        if (fault) {
+            (void)watch_gate_close(&s_gate);   /* R12: a fault closes the gate (the loop then goes to IDLE) */
+        }
+        bool was_open = (s_gate.gate == WATCH_GATE_OPEN);
+        watch_trig_t act = watch_trigger(&s_gate, t);
+        if (act == WATCH_TRIG_SHOT && was_open) {
+            (void)watch_gate_close(&s_gate);   /* R12: the start of a shot closes the gate */
+        }
+        portEXIT_CRITICAL(&s_gate_mux);
+        if (act == WATCH_TRIG_SHOT) {
+            *gate_open = was_open;
+            return src;
+        }
+        s_pend &= ~src;
+        record_gated(trigger_src(src), t);
+        rearm_detector(src);
     }
 }
 
@@ -489,8 +1012,11 @@ static void task(void *arg)
             if (st != SQ_READY) {
                 absorb(portMAX_DELAY);
             }
+            if (s_pend & BIT_BALL) {
+                ball_refuse_pending("The sequencer is IDLE.");
+            }
             /* A 'stop' before the 'ready' is old; a 'stop' after it has disarmed the strobe (checked in READY). */
-            s_pend &= ~(BIT_STOP | BITS_SHUT | BIT_READY);
+            s_pend &= ~(BIT_STOP | BITS_SHUT | BIT_READY | BIT_GATE | BIT_DISARM);
             drop_triggers(BITS_TRIG);
             xSemaphoreTake(s_mx, portMAX_DELAY);
             bool ready = (s_state == SQ_READY);
@@ -498,37 +1024,92 @@ static void task(void *arg)
             uint32_t seconds = s_ready_seconds;
             xSemaphoreGive(s_mx);
             if (ready) {
+                atomic_store(&s_halt, HALT_NONE);
+                /* 0.5.0: the session. The gate starts closed in a normal arm with ball_gate 1 (R12). */
+                s_sess_mode = mode;
+                settings_get(&s_sess);
+                portENTER_CRITICAL(&s_gate_mux);
+                watch_gate_start(&s_gate, mode, s_sess.ball_gate);
+                watch_gate_t gate = s_gate.gate;
+                bool watch = watch_frames_run(mode, true, s_sess.ball_gate, gate, s_sess.watch_hz);
+                s_watch_on = watch;   /* M3 (b): before the record, for an extension record in between */
+                portEXIT_CRITICAL(&s_gate_mux);
+                s_radar_rearm_us = 0;
                 /* Review F1: the record first, then the detectors listen. The record can wait for the link (up to
                  * LINK_LOCK_WAIT_MS + LINK_WRITE_MS during a slow dump). While the task waits here, it cannot serve
                  * a trigger; with the detectors off, no trigger can come and start a shot late. A 'stop' or the end
                  * of the arm time during the wait is found in READY (BIT_STOP, strobe_is_armed). */
                 xSemaphoreTake(s_rec_mx, portMAX_DELAY);
                 printf("\nSequencer READY (%s arm, %u s).\n", strobe_mode_name(mode), (unsigned)seconds);
-                link_state_ready(strobe_mode_name(mode), seconds);
+                link_state_ready(strobe_mode_name(mode), seconds, to_link_gate(gate), watch);
+                s_sent_gate = to_link_gate(gate);
+                s_sent_watch = watch;
                 xSemaphoreGive(s_rec_mx);
                 enter_ready();
             }
             continue;
         }
 
-        /* READY. Order: stop, then a trigger (no lock before the camera trigger), then the strobe state. */
+        /* READY. Order: stop, then 'ball present', then a trigger (no lock before the camera trigger; the gate is
+         * a spinlock), then the gate, then the strobe state, then the next watch frame. */
         ready_housekeeping();
-        absorb(pdMS_TO_TICKS(READY_POLL_MS));
+        int64_t now = esp_timer_get_time();
+        int64_t wake = now + (int64_t)READY_POLL_MS * 1000;
+        int64_t idx = -1, due = INT64_MAX;
+        if (s_w_on) {
+            idx = watch_next_index(s_w_start_us, s_w_period_us, s_w_last_idx, now);
+            due = watch_frame_due_us(s_w_start_us, s_w_period_us, idx);
+            if (due - FRAME_SPIN_US - 1000 < wake) wake = due - FRAME_SPIN_US - 1000;
+        }
+        watch_gate_state_t g;
+        gate_copy(&g, NULL);
+        if (g.gate == WATCH_GATE_OPEN && g.until_us < wake) wake = g.until_us;
+        if (s_radar_rearm_us != 0 && s_radar_rearm_us < wake) wake = s_radar_rearm_us;   /* recheck R1 */
+        absorb(ticks_until(wake, READY_POLL_MS));
         if (s_pend & BIT_STOP) {
-            go_idle("The command 'stop' was given.");
+            go_idle("The command 'stop' was given.", "stop");
             continue;
         }
-        uint32_t src = (s_pend & BIT_RADAR) ? BIT_RADAR : (s_pend & BIT_MIC) ? BIT_MIC
-                     : (s_pend & BIT_MANUAL) ? BIT_MANUAL : 0;
+        if (s_pend & BIT_DISARM) {
+            go_idle(disarm_reason(), "disarm");
+            continue;
+        }
+        if (s_pend & BIT_BALL) {
+            ball_present_task();
+            continue;
+        }
+        bool gate_open = false;
+        uint32_t src = ready_triggers(&gate_open);
         if (src == 0) {
+            now = esp_timer_get_time();
+            bool closed = false;
+            portENTER_CRITICAL(&s_gate_mux);
+            if (watch_gate_hold_over(&s_gate, now)) {
+                closed = watch_gate_close(&s_gate);   /* R12: ball_hold_s */
+            }
+            portEXIT_CRITICAL(&s_gate_mux);
+            if (closed || (s_pend & BIT_GATE)) {
+                s_pend &= ~BIT_GATE;
+                watch_update("stop");   /* the gate closed: the 'state' record, then the watch frames again */
+                continue;
+            }
             if (!strobe_is_armed()) {
-                go_idle(disarm_reason());
+                bool fault = (strobe_fault_count() != s_ready_faults);
+                go_idle(disarm_reason(), fault ? "fault" : "disarm");
+                continue;
+            }
+            if (s_w_on && esp_timer_get_time() >= due - FRAME_SPIN_US - 1000) {
+                watch_frame(idx, due);
             }
             continue;
         }
-        run_shot(src);   /* strobe_flash() refuses if the strobe is no longer armed (R4, R5) */
+        run_shot(src, gate_open);   /* strobe_flash() refuses if the strobe is no longer armed (R4, R5) */
         if (s_pend & BIT_STOP) {
-            go_idle("The command 'stop' was given during a shot.");
+            go_idle("The command 'stop' was given during a shot.", "stop");
+            continue;
+        }
+        if (s_pend & BIT_DISARM) {
+            go_idle(disarm_reason(), "disarm");
             continue;
         }
 
@@ -543,20 +1124,35 @@ static void task(void *arg)
         while (esp_timer_get_time() < end) {
             absorb(ticks_until(end, READY_POLL_MS));
             drop_triggers(BITS_TRIG);
+            if (s_pend & BIT_BALL) {
+                ball_refuse_pending("A shot or the lock-out is in progress.");
+            }
+            s_pend &= ~BIT_GATE;   /* the gate is closed since the start of the shot */
             if (s_pend & BIT_STOP) {
                 stop = true;
                 break;
             }
-            if (!strobe_is_armed()) {
+            if ((s_pend & BIT_DISARM) || !strobe_is_armed()) {
                 armed = false;
                 break;
             }
         }
         if (stop) {
-            go_idle("The command 'stop' was given.");
+            go_idle("The command 'stop' was given.", "stop");
         } else if (!armed || !strobe_is_armed()) {
-            go_idle(disarm_reason());
+            go_idle(disarm_reason(), "disarm");
         } else {
+            watch_gate_state_t gl;
+            gate_copy(&gl, NULL);
+            if (gl.gate != WATCH_GATE_NONE) {
+                /* M3 (a): with a gate, the 'state' record after the lock-out always comes (section 8.5), also if an
+                 * extension record during the shot sent the same pair. (open, watch) never occurs, so it differs. */
+                xSemaphoreTake(s_rec_mx, portMAX_DELAY);
+                s_sent_gate = LINK_GATE_OPEN;
+                s_sent_watch = true;
+                xSemaphoreGive(s_rec_mx);
+            }
+            s_radar_rearm_us = 0;   /* detectors_arm() in enter_ready() arms the radar detector */
             enter_ready();
         }
     }
@@ -595,11 +1191,26 @@ uint32_t shot_starts(int64_t from_us, int64_t to_us, uint32_t *ids, uint32_t max
     return evring_window(&copy, from_us, to_us, t, ids, max < EVRING_N ? max : EVRING_N);
 }
 
+uint32_t shot_gated(int64_t from_us, int64_t to_us, int64_t *us, uint32_t *src, uint32_t max)
+{
+    static evring_t copy;   /* one caller at a time: the dump task */
+    portENTER_CRITICAL(&s_hist_mux);
+    copy = s_gated_ring;
+    portEXIT_CRITICAL(&s_hist_mux);
+    uint32_t n = evring_window(&copy, from_us, to_us, us, src, max < EVRING_N ? max : EVRING_N);
+    evring_sort(us, src, n);   /* M4: time order, the oldest first (the pushes are in the order of the decision) */
+    return n;
+}
+
 esp_err_t shot_init(void)
 {
     s_mx = xSemaphoreCreateMutexStatic(&s_mx_buf);
     s_rec_mx = xSemaphoreCreateMutexStatic(&s_rec_mx_buf);
+    s_wrec_mx = xSemaphoreCreateMutexStatic(&s_wrec_mx_buf);
+    s_ball_done = xSemaphoreCreateBinaryStatic(&s_ball_done_buf);
     atomic_store(&s_ignored, 0);
+    atomic_store(&s_halt, HALT_NONE);
+    atomic_store(&s_breq, BREQ_NONE);
     s_task = xTaskCreateStaticPinnedToCore(task, "shot", TASK_STACK, NULL, TASK_PRIO, s_stack, &s_tcb, 1);
     if (s_task == NULL) {
         return ESP_FAIL;
@@ -636,7 +1247,13 @@ static int extend(strobe_ready_kind_t kind, uint32_t seconds)
     uint32_t granted = 0;
     const char *why = strobe_extend(seconds, user, s.auto_limit_s, &granted);
     if (why == NULL) {
-        link_state_ready(strobe_mode_name(STROBE_MODE_NORMAL), granted);
+        /* 0.5.0: the record has the gate and the watch frames of now (section 8.5). */
+        watch_gate_state_t g;
+        bool watch = false;
+        gate_copy(&g, &watch);
+        link_state_ready(strobe_mode_name(STROBE_MODE_NORMAL), granted, to_link_gate(g.gate), watch);
+        s_sent_gate = to_link_gate(g.gate);
+        s_sent_watch = watch;
     }
     xSemaphoreGive(s_rec_mx);
     if (why != NULL) return refused(why);
@@ -705,13 +1322,40 @@ static int cmd_ready(int argc, char **argv)
     return 0;
 }
 
-static int cmd_stop(int argc, char **argv)
+/* The part of 'stop' that acts at once (also from cmd_wait(), section 8.4). No output, no wait for the link. */
+static void stop_now(void)
 {
     strobe_disarm();   /* first, and always: flash command low, then ARM low */
+    atomic_store(&s_halt, HALT_STOP);   /* 0.5.0: the watch frames stop at once (also a busy wait) */
     camera_idle();
+    (void)gate_close_now();        /* R12 */
     if (s_task != NULL) {
         xTaskNotify(s_task, BIT_STOP, eSetBits);
     }
+}
+
+void shot_on_disarm(void)
+{
+    if (atomic_load(&s_halt) != HALT_STOP) atomic_store(&s_halt, HALT_DISARM);
+    (void)gate_close_now();        /* R12: 'disarm' closes the gate */
+    if (s_task != NULL) {
+        xTaskNotify(s_task, BIT_DISARM, eSetBits);
+    }
+}
+
+void shot_urgent(cmdreq_urgent_t kind)
+{
+    if (kind == CMDREQ_URGENT_STOP) {
+        stop_now();
+    } else if (kind == CMDREQ_URGENT_DISARM) {
+        strobe_disarm();
+        shot_on_disarm();
+    }
+}
+
+static int cmd_stop(int argc, char **argv)
+{
+    stop_now();
     cmd_printf("Disarmed. The flash command and ARM are low. The sequencer goes to IDLE.\n");
     if (argc != 1) cmd_printf("The command 'stop' has no arguments. The arguments were ignored.\n");
     return 0;
@@ -728,7 +1372,16 @@ static int cmd_trig(int argc, char **argv)
         atomic_fetch_add(&s_ignored, 1);
         return refused("A shot or the lock-out is in progress. The trigger is ignored and counted.");
     }
-    s_manual_us = esp_timer_get_time();
+    /* 0.5.0, R12: with the gate closed, 'trig' is gated (counted, and in the list of the dump). */
+    int64_t t = esp_timer_get_time();
+    portENTER_CRITICAL(&s_gate_mux);
+    watch_trig_t act = watch_trigger(&s_gate, t);
+    portEXIT_CRITICAL(&s_gate_mux);
+    if (act == WATCH_TRIG_GATED) {
+        record_gated(LINK_SRC_MANUAL, t);
+        return refused("The ball gate is closed. The trigger is gated and counted.");
+    }
+    s_manual_us = t;
     xTaskNotify(s_task, BIT_MANUAL, eSetBits);
     cmd_printf("Manual trigger.\n");
     return 0;
@@ -784,6 +1437,7 @@ static int cmd_shot(int argc, char **argv)
     cmd_printf("Shutter time-out     %s\n", r.shutter_timeout ? "yes" : "no");
     cmd_printf("Microphone seen      %s\n", r.mic_seen ? "yes" : "no");
     cmd_printf("Aborted              %s\n", r.aborted ? "yes" : "no");
+    cmd_printf("Ball gate            %s\n", r.gate_open ? "open" : "none (ball_gate 0 or bench arm)");
     if (r.radar_ok) {
         cmd_printf("Radar window         %u samples per channel from %lld us, %u missing\n",
                (unsigned)r.radar_n, (long long)r.radar_first_us, (unsigned)r.radar_missing);
@@ -791,6 +1445,129 @@ static int cmd_shot(int argc, char **argv)
         cmd_printf("Radar window         no data\n");
     }
     return 0;
+}
+
+void shot_print_ball(void)
+{
+    watch_gate_state_t g;
+    bool watch = false;
+    gate_copy(&g, &watch);
+    link_watch_counts_t c;
+    uint32_t refusedn;
+    const char *refused_why;
+    portENTER_CRITICAL(&s_wc_mux);
+    c = s_wc;
+    refusedn = s_w_refused;
+    refused_why = s_w_refused_why;
+    portEXIT_CRITICAL(&s_wc_mux);
+    settings_t s;
+    settings_get(&s);
+    if (g.gate == WATCH_GATE_OPEN) {
+        int64_t left = g.until_us - esp_timer_get_time();
+        cmd_printf("Ball gate            open, %u s of ball_hold_s remain\n",
+                   (unsigned)(left > 0 ? (left + 999999) / 1000000 : 0));
+    } else if (g.gate == WATCH_GATE_CLOSED) {
+        cmd_printf("Ball gate            closed (a trigger does not start a shot)\n");
+    } else {
+        cmd_printf("Ball gate            none (IDLE, bench arm or ball_gate 0)\n");
+    }
+    if (watch) {
+        cmd_printf("Watch frames         running: %u Hz, a watch flash on every %u. frame (0: none), %u us\n",
+                   (unsigned)s_sess.watch_hz, (unsigned)s_sess.watch_flash_div,
+                   (unsigned)s_sess.watch_flash_width_us);
+    } else {
+        cmd_printf("Watch frames         not running (settings: watch_hz %u, watch_flash_div %u, ball_gate %u)\n",
+                   (unsigned)s.watch_hz, (unsigned)s.watch_flash_div, (unsigned)s.ball_gate);
+    }
+    cmd_printf("Watch counts         %u frames, %u flashes, %u no shutter, %u late, %u gated (from the last watch "
+               "start)\n", (unsigned)c.frames, (unsigned)c.flashes, (unsigned)c.no_shutter, (unsigned)c.late,
+               (unsigned)c.gated);
+    cmd_printf("Gated triggers       %u since start-up\n", (unsigned)g.gated);
+    if (refusedn > 0) {
+        cmd_printf("Watch flash refused  %u times. Last reason: %s\n", (unsigned)refusedn,
+                   refused_why != NULL ? refused_why : "none");
+    }
+}
+
+/* Section 8.4: 'ball present'. The ack comes after the gate opened. */
+static int ball_present(void)
+{
+    if (s_task == NULL) return refused("The sequencer did not start.");
+    settings_t s;
+    settings_get(&s);
+    xSemaphoreTake(s_mx, portMAX_DELAY);
+    sq_t st = s_state;
+    strobe_mode_t mode = s_ready_mode;
+    xSemaphoreGive(s_mx);
+    watch_gate_state_t g;
+    gate_copy(&g, NULL);
+    const char *why = NULL;
+    /* In a session, ball_gate cannot change (settings.c), so the setting now is the setting of the session. */
+    watch_ball_t act = watch_ball_present(st == SQ_IDLE, st == SQ_READY, mode, s.ball_gate, g.gate, &why);
+    if (act == WATCH_BALL_REFUSE) return refused(why);
+    if (act == WATCH_BALL_ALREADY) {
+        cmd_printf("The ball gate is already open.\n");
+        return 0;
+    }
+    (void)xSemaphoreTake(s_ball_done, 0);   /* an old answer */
+    atomic_store(&s_breq, BREQ_PENDING);    /* the task stores DONE, never NONE: this request stays (recheck R4) */
+    xTaskNotify(s_task, BIT_BALL, eSetBits);
+    /* The task answers at the end of the running watch frame. 'stop' and 'disarm' act during the wait. */
+    bool got = cmd_wait(s_ball_done, watch_ball_wait_ms(&s));
+    if (!got) {
+        int expected = BREQ_PENDING;
+        if (atomic_compare_exchange_strong(&s_breq, &expected, BREQ_CANCELLED)) {
+            atomic_store(&s_breq, BREQ_NONE);
+            return refused("The last watch frame did not end in time. The ball gate stays closed.");
+        }
+        got = cmd_wait(s_ball_done, BALL_DONE_WAIT_MS);   /* the task took it: its records can wait for the link */
+    }
+    if (!got) {
+        /* F5: the console gives up. The task then does not open the gate (it checks TAKEN) and sends a 'state'
+         * record that corrects its "open" record. If the task answered just now, use its answer. */
+        int taken = BREQ_TAKEN;
+        if (atomic_compare_exchange_strong(&s_breq, &taken, BREQ_CANCELLED)) {
+            return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+        }
+        /* Recheck R4: the task opened the gate (OPENED) or answered just now: its answer comes in some ms. */
+        got = cmd_wait(s_ball_done, BALL_LAST_WAIT_MS);
+        if (!got) {
+            atomic_store(&s_breq, BREQ_NONE);
+            return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+        }
+    }
+    atomic_store(&s_breq, BREQ_NONE);       /* the answer is read below; DONE -> NONE */
+    if (atomic_load(&s_halt)) {
+        return refused(BALL_STOP_TEXT);   /* F3: a 'stop' or 'disarm' during the wait wins, also after the opening */
+    }
+    if (s_ball_act == WATCH_BALL_REFUSE) return refused(s_ball_why != NULL ? s_ball_why : "Not known.");
+    if (s_ball_act == WATCH_BALL_ALREADY) {
+        cmd_printf("The ball gate is already open.\n");
+        return 0;
+    }
+    cmd_printf("Ball gate open for %u s.\n", (unsigned)s.ball_hold_s);
+    return 0;
+}
+
+static int cmd_ball(int argc, char **argv)
+{
+    if (argc == 1) {
+        shot_print_ball();
+        return 0;
+    }
+    if (argc != 2) return refused("Use: ball, ball present or ball absent.");
+    if (strcmp(argv[1], "present") == 0) {
+        return ball_present();
+    }
+    if (strcmp(argv[1], "absent") == 0) {
+        bool was_open = gate_close_now();   /* R12: at once; the task then starts the watch frames again */
+        if (was_open && s_task != NULL) {
+            xTaskNotify(s_task, BIT_GATE, eSetBits);
+        }
+        cmd_printf(was_open ? "The ball gate is closed.\n" : "The ball gate was not open.\n");
+        return 0;
+    }
+    return refused("Use: ball, ball present or ball absent.");
 }
 
 static int cmd_radar(int argc, char **argv)
@@ -830,6 +1607,8 @@ void shot_register_commands(void)
                                       "new arm time from now", .func = &cmd_ready },
         { .command = "stop", .help = "Disarm and stop the sequencer (always operates)", .func = &cmd_stop },
         { .command = "trig", .help = "Manual trigger (only in READY)", .func = &cmd_trig },
+        { .command = "ball", .help = "ball | ball present | ball absent: the ball gate and the watch frames (0.5.0)",
+          .func = &cmd_ball },
         { .command = "shot", .help = "Show the sequencer state and the last shot record", .func = &cmd_shot },
         { .command = "radar", .help = "radar | radar restart: radar statistics, or start the radar clocks again",
           .func = &cmd_radar },
