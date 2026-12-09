@@ -11,6 +11,12 @@ from .opengolfsim import OpenGolfSimOutput, OpenGolfSimShot
 
 def receive_once(host: str, port: int) -> None:
     """Receive one newline JSON shot and print its payload."""
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("host must not be empty")
+    if not isinstance(port, int) or isinstance(port, bool):
+        raise ValueError("port must be an integer")
+    if not 1 <= port <= 65535:
+        raise ValueError("port must be from 1 to 65535")
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind((host, port))
@@ -49,26 +55,34 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.receiver:
-        receive_once(args.host, args.port)
-        return 0
+        try:
+            receive_once(args.host, args.port)
+            return 0
+        except (OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
+            print(f"ERROR: {exc}", flush=True)
+            return 1
 
-    shot = OpenGolfSimShot(
-        ball_speed_mph=args.ball_speed,
-        vertical_launch_angle_deg=args.vla,
-        horizontal_launch_angle_deg=args.hla,
-        spin_speed_rpm=args.spin,
-        spin_axis_deg=args.spin_axis,
-    )
-    output = OpenGolfSimOutput(args.host, args.port)
     try:
-        response = output.send_now(shot)
-        print(json.dumps(response, indent=2), flush=True)
-        return 0
+        shot = OpenGolfSimShot(
+            ball_speed_mph=args.ball_speed,
+            vertical_launch_angle_deg=args.vla,
+            horizontal_launch_angle_deg=args.hla,
+            spin_speed_rpm=args.spin,
+            spin_axis_deg=args.spin_axis,
+        )
+        output = OpenGolfSimOutput(args.host, args.port)
+        try:
+            response = output.send_now(shot)
+            print(json.dumps(response, indent=2), flush=True)
+            return 0
+        except (OSError, TimeoutError, ValueError, ConnectionError) as exc:
+            print(f"ERROR: {exc}", flush=True)
+            return 1
+        finally:
+            output.close()
     except (OSError, TimeoutError, ValueError, ConnectionError) as exc:
         print(f"ERROR: {exc}", flush=True)
         return 1
-    finally:
-        output.close()
 
 
 if __name__ == "__main__":
