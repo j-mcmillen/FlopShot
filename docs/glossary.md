@@ -56,6 +56,7 @@ These names are the technical names that those rules permit.
 | Aim | The direction of the target line relative to the unit |
 | Level | The direction of the horizontal plane relative to the unit |
 | Movement check | The function that finds out if the unit moved after the session calibration |
-| Synthetic session | A session with images that a program calculated from known shot data |
+| Synthetic session | A session with images that a program calculated from known shot data. Its `session.json` has the synthetic mark. |
+| Truth | The known values of a synthetic record: the shot data, the positions of the ball and of the unit, and the image of the ball at each flash. They are in the file `truth.json` of the record. The analysis does not read it. |
 | Benchmark | The comparison of the analysis with the known shot data of synthetic sessions and with labelled images |
 | Image label | A mark that tells where the ball or the club head is in a frame. It is in the file `annotations.json`. The labels of a shot (club, ball type, player) are in the file `labels.json`. |
