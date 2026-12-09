@@ -4,7 +4,6 @@
 #include "link_fmt.h"
 #include "radar_dsp.h"
 #include "cmdreq.h"
-#include <string.h>
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Worst-case line lengths (rule: every line has less than LINK_LINE_MAX characters).                          */
@@ -16,18 +15,21 @@
 #define U32      JSONW_U32_MAX_CHARS
 #define FITS(n)  ((n) + LINK_LINE_FRAME < LINK_LINE_MAX)
 
-/* dump: the fixed text, the numbers, the lists at their caps, the settings. 0.5.0: and the empty list 'gated';
- * linkf_dump() puts the newest gated triggers that fit into the rest of the line (section 8.5). */
+/* dump: the fixed text, the numbers, the lists at their caps, the settings. */
 #define DUMP_LINE_MAX \
     (LIT("{\"t\":\"dump\",\"dump\":,\"req\":,\"cmd_us\":,\"from_us\":,\"to_us\":,\"state\":\"lockout\"," \
          "\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":,\"chunks\":}," \
          "\"det\":{\"block_us\":5000,\"first_us\":,\"n\":,\"chunks\":}," \
-         "\"mic_us\":[],\"ignored\":[],\"shots\":[],\"settings\":,\"gated\":[]}") \
+         "\"mic_us\":[],\"ignored\":[],\"shots\":[],\"settings\":}") \
      + 2u * U32 + 3u * I64 + (I64 + 3u * U32) + (I64 + 2u * U32) \
      + DUMP_MIC_MAX * (I64 + 1u) \
      + DUMP_IGNORED_MAX * (LIT("{\"us\":,\"src\":\"radar\"}") + I64 + 1u) \
      + DUMP_SHOTS_MAX * (U32 + 1u) + SETTINGS_JSON_MAX)
 _Static_assert(FITS(DUMP_LINE_MAX), "the dump record must fit in one line: reduce a list cap");
+/* 0.5.0: dump_gated, 64 entries [time,"manual"] (the longest source). */
+#define DUMP_GATED_LINE_MAX \
+    (LIT("{\"t\":\"dump_gated\",\"gated\":[]}") + DUMP_GATED_MAX * (LIT("[,\"manual\"]") + I64 + 1u))
+_Static_assert(FITS(DUMP_GATED_LINE_MAX), "the dump_gated record must fit in one line");
 
 /*
  * ack: the longest command word escaped (2 characters each), and the larger of the text and the extra fields.
@@ -293,53 +295,8 @@ void linkf_shot_end(jsonw_t *w, uint32_t id, uint32_t chunks, uint32_t det_chunk
     jsonw_key(w, "det_chunks"); jsonw_u32(w, det_chunks);
 }
 
-/* Characters of an int64 in JSON. */
-static size_t i64_chars(int64_t v)
+void linkf_dump(jsonw_t *w, const link_dump_info_t *d)
 {
-    size_t n = 1;
-    uint64_t u;
-    if (v < 0) {
-        n++;
-        u = (uint64_t)(-(v + 1)) + 1u;
-    } else {
-        u = (uint64_t)v;
-    }
-    while (u >= 10u) {
-        u /= 10u;
-        n++;
-    }
-    return n;
-}
-
-/* One gated entry: [time,"src"] */
-static size_t gated_chars(int64_t us, uint32_t src)
-{
-    return 1u + i64_chars(us) + 2u + strlen(link_src_name(src)) + 2u;
-}
-
-uint32_t linkf_gated_fit(const int64_t *us, const uint32_t *src, uint32_t n, size_t room)
-{
-    if (n > DUMP_GATED_MAX) {
-        n = DUMP_GATED_MAX;
-    }
-    size_t used = 0;
-    uint32_t k = 0;
-    while (k < n) {
-        uint32_t idx = n - 1u - k;   /* the newest first */
-        size_t add = gated_chars(us[idx], src[idx]) + (k > 0 ? 1u : 0u);
-        if (used + add > room) {
-            break;
-        }
-        used += add;
-        k++;
-    }
-    return k;
-}
-
-uint32_t linkf_dump(jsonw_t *w, const link_dump_info_t *d)
-{
-    /* The object started with the '{' immediately before this call (link_line_start, or the host test). */
-    size_t obj0 = w->len > 0 ? w->len - 1u : 0u;
     jsonw_key(w, "t");       jsonw_str(w, "dump");
     jsonw_key(w, "dump");    jsonw_u32(w, d->dump);
     jsonw_key(w, "req");
@@ -382,23 +339,23 @@ uint32_t linkf_dump(jsonw_t *w, const link_dump_info_t *d)
     jsonw_end_arr(w);
     jsonw_key(w, "settings");
     settings_json(w, &d->settings);
-    /* 0.5.0, section 8.5: the gated triggers, the newest that fit. The object (with the '}') must have at most
-     * LINK_LINE_MAX - LINK_LINE_FRAME - 1 characters, so that the line has less than LINK_LINE_MAX. */
-    size_t limit = LINK_LINE_MAX - LINK_LINE_FRAME - 1u;
-    size_t used = (w->len - obj0) + LIT(",\"gated\":[]}");
-    size_t room = (!w->overflow && used < limit) ? limit - used : 0u;
-    uint32_t n = d->n_gated < DUMP_GATED_MAX ? d->n_gated : DUMP_GATED_MAX;
-    uint32_t k = linkf_gated_fit(d->gated_us, d->gated_src, n, room);
+}
+
+void linkf_dump_gated(jsonw_t *w, const int64_t *us, const uint32_t *src, uint32_t n)
+{
+    if (n > DUMP_GATED_MAX) {
+        n = DUMP_GATED_MAX;
+    }
+    jsonw_key(w, "t"); jsonw_str(w, "dump_gated");
     jsonw_key(w, "gated");
     jsonw_begin_arr(w);
-    for (uint32_t j = n - k; j < n; j++) {
+    for (uint32_t k = 0; k < n; k++) {
         jsonw_begin_arr(w);
-        jsonw_i64(w, d->gated_us[j]);
-        jsonw_str(w, link_src_name(d->gated_src[j]));
+        jsonw_i64(w, us[k]);
+        jsonw_str(w, link_src_name(src[k]));
         jsonw_end_arr(w);
     }
     jsonw_end_arr(w);
-    return k;
 }
 
 void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason, uint32_t radar_chunks,

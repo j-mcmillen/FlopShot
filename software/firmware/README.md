@@ -58,7 +58,7 @@ The owner loaded the bring-up build (0.1.0) on the controller board on 6 Decembe
 | `set <name> <value>` | Changes one setting. The section "Settings" gives the names. |
 | `get [name]` | Shows the settings, or one setting, with the range |
 | `clock` | Shows the `esp_timer` time. With a request number, the `ack` record has the field `now_us`. |
-| `dump [seconds]` | Sends the radar data, the detector values, the microphone events, the ignored triggers, the gated triggers (0.5.0) and the shots of the last 1 s to 10 s (default 10 s) as records. Only one dump at a time. |
+| `dump [seconds]` | Sends the radar data, the detector values, the microphone events, the ignored triggers, the gated triggers (0.5.0, record `dump_gated`) and the shots of the last 1 s to 10 s (default 10 s) as records. Only one dump at a time. |
 | `ball present` | 0.5.0. Only in a normal arm, in READY, with `ball_gate` 1. Stops the watch frames, waits for the end of the last watch frame, then opens the ball gate for `ball_hold_s`. If the gate is already open, nothing changes. Section "The ball gate". |
 | `ball absent` | 0.5.0. Closes the ball gate. The watch frames start again. This command always operates. |
 | `ball` | 0.5.0. Shows the ball gate, the watch frames and their counts |
@@ -226,7 +226,7 @@ The capture app uses these functions to find the ball on the tee ([controller li
 1. The user presses R. The app sends `ready`. The strobe arms (normal arm). With `ball_gate` 1, the ball gate is closed.
 2. The sequencer makes the watch frames (rule R13). Frame i has its camera trigger at `start_us` + i x `period_us`, with `period_us` = 1000000 / `watch_hz`. Both camera trigger pins go high with one register write, for `trigger_high_us`, as for a shot.
 3. Frame i gets a watch flash if `watch_flash_div` is more than 0 and i mod `watch_flash_div` is 0. The flash has the timing of a shot: `camera_sync strobe`: `flash_delay_us` after the two shutters are open (if they do not open in `shutter_timeout_us`, no flash, and the count `no_shutter` increases); `camera_sync delay`: `camera_delay_us` after the camera trigger. The flash is one pulse of `watch_flash_width_us` through `strobe_watch_flash()` (rule R11). The firmware ignores the microphone and the radar for 1.5 ms after each watch flash, as for a shot flash.
-4. If a frame is late by more than one period, the firmware does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule.
+4. If the firmware would trigger a frame more than half a period (`period_us` / 2) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus the app always finds the correct index of a frame from its time.
 5. A trigger while the gate is closed is gated: the firmware does not start a shot. It records the time and the source (`radar`, `mic` or `manual`) of the last 64 gated triggers. The detector then listens again.
 6. The app finds the ball and sends `ball present`. The sequencer stops the watch frames. It waits for the end of the last frame: the trigger is low, and the two shutters are closed or `shutter_timeout_us` has passed. It sends the `watch` stop record and a `state` record. Then it opens the gate for `ball_hold_s`. The `ack` comes after the gate opened.
 7. The next trigger starts a shot. The gate closes at the start of the shot. After the lock-out, the watch frames start again.
@@ -280,19 +280,19 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 
 1. The console task checks the command. It records the time of the command, the sequencer state and the settings. It sends the `ack` record.
 2. The dump task (low priority) waits until the radar data of the time of the command is in the ring buffer (300 ms maximum).
-3. It sends `dump`, the `dump_radar` records (450 samples each, the oldest first), the `dump_det` records (200 values each) and `dump_end`.
+3. It sends `dump`, the `dump_radar` records (450 samples each, the oldest first), the `dump_det` records (200 values each), the `dump_gated` record (0.5.0) and `dump_end`.
 
 - The sequencer, the radar, the strobe monitor and the console continue during the dump. `stop` and `disarm` operate in the console task, which has a higher priority than the dump task.
 - The dump task makes each line in its own buffer. It holds the link lock only to write the line. After each line it waits while other records wait for the lock.
 - The firmware refuses a second `dump` until `dump_end`.
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
-- The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). 0.5.0: `gated` 64 at most (the newest that fit, see below). The worst line is 3990 characters (host test; 3846 in 0.4.0).
+- The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
 - A window that starts before the start-up of the controller starts at the first sample.
 
-PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses 3 560 bytes more internal RAM (static data: the ring of the gated triggers, the list in the dump record, the receive buffer of the console).
+PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.5 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffer of the console).
 
-0.5.0: the `dump` record has the list `gated` as its last field. The list has the newest gated triggers in the window that keep the line below 4000 characters, at most 64. With all other lists full and times of 13 digits (115 days after the start-up), 41 entries fit (host test). In the theoretical worst case (all lists full, every number at its maximum length) no entry fits. With few microphone events in the window, all 64 entries fit.
+0.5.0: after the `dump_det` records and before `dump_end`, the dump task sends one `dump_gated` record with the gated triggers of the window (all that are in the ring of 64, the oldest first, also an empty list). Its worst line is 2081 characters (host test).
 
 ### Bench test of protocol version 2
 
@@ -301,7 +301,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 1. Type `@1 clock`. Result: an `ack` record with `"cmd":"clock"`, `"ok":true` and `now_us`.
 2. Type `@2 get`. Result: an `ack` record with `settings` and `ranges`. `auto_limit_s` is 3600.
 3. Type `@3 ready auto 60`. Result: `"ok":false`. An automatic extension cannot start an arm.
-4. Type `@4 dump 2`. Result: an `ack` record, then `dump`, 214 `dump_radar` records, 2 `dump_det` records and `dump_end` with `"complete":true`. Without the radar, the samples are zeros or noise. Read `send_ms`.
+4. Type `@4 dump 2`. Result: an `ack` record, then `dump`, 214 `dump_radar` records, 2 `dump_det` records, one `dump_gated` record (0.5.0) and `dump_end` with `"complete":true`. Without the radar, the samples are zeros or noise. Read `send_ms`.
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
@@ -333,16 +333,16 @@ Optional, for the watch frames. Do these steps only on a controller board withou
 15. Type `@15 ball present`. Result: a `watch` stop record with `"why":"ball present"` and `"gated":1`, a `state` record with `"gate":"open","watch":false`, then the `ack` with "Ball gate open for 10 s.". GPIO8, GPIO17 and GPIO11 stop.
 16. Wait 10 s. Result: a `state` record with `"gate":"closed","watch":true`, and a `watch` start record.
 17. Type `@16 ball present`, then `trig`. Result: a shot (`shot` record with `"gate":"open"`). After the lock-out: a `state` record with `"gate":"closed","watch":true` and a `watch` start record.
-18. Type `@17 trig`, then immediately `@18 dump 2`. Result: `"ok":false` for `trig` (the gate is closed again), and the `dump` record has `"gated":[[<time>,"manual"]]`.
+18. Type `@17 trig`, then immediately `@18 dump 2`. Result: `"ok":false` for `trig` (the gate is closed again). Before `dump_end`, a `dump_gated` record has `"gated":[[<time>,"manual"]]`.
 19. Type `stop`. Result: a `watch` stop record with `"why":"stop"`, then a `state` record with `"state":"idle"`. Type `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0`.
 
 ## Known limits
 
 - Nobody has run this version on hardware.
 - 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
-- 0.5.0: a watch frame that is late by less than one period comes late (the contract rule). The app finds the frame index with round((frame time - start) / period). A frame that is late by more than half a period then gets the index of the next frame. The firmware is late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
+- 0.5.0: a watch frame that is late by half a period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
 - 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
-- 0.5.0: at `ball present`, the firmware sends the `watch` stop record and the `state` record, then it opens the gate. A trigger in this short time is gated. The `state` record shows `"gate":"open"` some microseconds before the gate opens. With a slow link (a dump), the two records can take approximately 2.4 s, and the gate opens after them.
+- 0.5.0: at `ball present`, the firmware sends the `watch` stop record and the `state` record, then it opens the gate. A trigger in this short time is gated. The `state` record shows `"gate":"open"` some microseconds before the gate opens. With a slow link (a dump), the two records can take approximately 2.4 s, and the gate opens after them. The app treats the gate as open only after the `ack` of `ball present` with `ok` `true`.
 - 0.5.0: while `ball present` waits, the console reads the received lines. It finds `stop` and `disarm` only if the line has no other errors. The console runs these lines again after `ball present`, with their `ack` records.
 - The speed of the link for long transfers is not known. 10 s of radar data is approximately 4.0 MB of text. The ring buffer keeps 16 s, so the dump must send it in less than approximately 16 s (250 kB/s). Measure it with `dump 10`: `send_ms` in `dump_end`.
 - The time of `stop` and `disarm` during a dump is not measured. A request (`@N stop`, `@N disarm`) disarms before the firmware writes to the port, so the disarm does not wait for the link. A person who types `stop` or `disarm` can wait for the console output, because the firmware echoes each character. If the computer stops to read the port, this wait is approximately 1 s (one stalled dump line and the `dump_end` line). The firmware runs a typed command before it writes the line end.

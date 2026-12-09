@@ -124,8 +124,9 @@ int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, in
     if (period_us == 0) {
         return next;
     }
-    /* First index i with start + i x period >= now - period: i >= (now - period - start) / period, rounded up. */
-    int64_t num = now_us - (int64_t)period_us - start_us;
+    /* First index i with start + i x period >= now - period / 2: i >= (now - period / 2 - start) / period,
+     * rounded up. */
+    int64_t num = now_us - (int64_t)(period_us / 2u) - start_us;
     if (num > 0) {
         int64_t first = (num + (int64_t)period_us - 1) / (int64_t)period_us;
         if (first > next) {
@@ -133,6 +134,11 @@ int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, in
         }
     }
     return next;
+}
+
+bool watch_frame_too_late(int64_t due_us, uint32_t period_us, int64_t now_us)
+{
+    return now_us - due_us > (int64_t)(period_us / 2u);
 }
 
 bool watch_frame_lit(int64_t idx, uint32_t flash_div)

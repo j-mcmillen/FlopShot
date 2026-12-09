@@ -526,6 +526,10 @@ static void watch_frame(int64_t idx, int64_t due_us)
     if (!watch_wait_until(due_us)) {
         return;
     }
+    if (watch_frame_too_late(due_us, s_w_period_us, esp_timer_get_time())) {
+        s_w_last_idx = idx;   /* contract section 6: skipped, so that the app finds the right index */
+        return;
+    }
     s_pend &= ~BITS_SHUT;
     camera_window_open(s.shutter_open_level);
     int64_t t_cam = camera_trigger(s.trigger_high_us);

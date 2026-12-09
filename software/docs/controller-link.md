@@ -574,7 +574,7 @@ The new function of the strobe module is `const char *strobe_watch_flash(uint32_
   - `camera_sync strobe`: `flash_delay_us` after both shutters are open. If the shutters do not open in `shutter_timeout_us`, the frame gets no flash. The count `no_shutter` increases.
   - `camera_sync delay`: `camera_delay_us` after the camera trigger.
 - The microphone and the radar ignore the triggers from the start of each watch flash to 1.5 ms after it, as for a shot flash.
-- If a frame is late by more than one period, the firmware does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus the app can find the lit frames by their time.
+- If the firmware would trigger frame i more than half a period (`period_us` / 2) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus round((frame time - `start_us` - camera delay) / `period_us`) always gives the correct index, and the app can find the lit frames by their time.
 
 ### 8.4 New commands
 
@@ -624,9 +624,16 @@ New record `watch`:
 | `gated` | - | `tick` and `stop`. Triggers that the gate blocked since the `start` record |
 | `why` | - | `stop` only. `"ball present"`, `"disarm"` (also the end of the arm time), `"stop"` or `"fault"` |
 
-`dump` record (protocol 3): a new list `gated` with the gated triggers in the window. Each entry is `[time_us, source]`. The source is `"radar"`, `"mic"` or `"manual"`. The list has a maximum of 64 entries. The list `ignored` does not change.
+New record `dump_gated` (protocol 3): the gated triggers in the window of a dump. The `dump` record does not change: it has no gated triggers, and the list `ignored` does not change.
 
-    "gated":[[41000000,"radar"],[41500000,"mic"],[42000000,"manual"]]
+    @{"t":"dump_gated","gated":[[41000000,"radar"],[41500000,"mic"],[42000000,"manual"]]}
+
+- The firmware sends one `dump_gated` record after the `dump_radar` and `dump_det` records and before `dump_end`.
+- Each entry is `[time_us, source]`. The source is `"radar"`, `"mic"` or `"manual"`. The entries are in time order, the oldest first. The list has a maximum of 64 entries.
+- The firmware sends the record also when the window has no gated trigger: `"gated":[]`.
+- If the dump stops before its end (`dump_end` with `complete` `false`), the `dump_gated` record can be missing.
+
+Sequence of a dump in version 3: `ack`, `dump`, `dump_radar` records, `dump_det` records, `dump_gated`, `dump_end`.
 
 `shot` record: its `settings` object has the five new settings (`watch_hz`, `watch_flash_div`, `watch_flash_width_us`, `ball_gate`, `ball_hold_s`). A new field `gate` follows the other fields: `"open"` if the gate was open for this shot, `null` if `ball_gate` is 0 or in bench arm.
 
@@ -639,11 +646,15 @@ These details are not in the sections 8.1 to 8.5. The app can use them.
 Order of the records:
 
 - At the start of an arm with watch frames: `state` `"ready"` (`"gate":"closed","watch":true`), then `watch` `start`. Frame 0 is 5 ms after the firmware makes the `start` record (first value). If the link is slow, the first frames can be late or skipped.
-- At `ball present`: `watch` `stop` (`"why":"ball present"`), then `state` (`"gate":"open","watch":false`), then the gate opens, then the `ack`. A trigger before the gate opened is gated, also if the `state` record came first. With a free link, the time between the `state` record and the open gate is some microseconds. With a slow link (a dump), the `watch` stop record and the `state` record can take approximately 2.4 s.
+- At `ball present`: `watch` `stop` (`"why":"ball present"`), then `state` (`"gate":"open","watch":false`), then the gate opens, then the `ack`. Thus the `watch` stop record and the `state` record can come a little before the gate opens. A trigger in this short time is gated, also if the `state` record came first. With a free link, this time is some microseconds. With a slow link (a dump), the `watch` stop record and the `state` record can take approximately 2.4 s. **The app treats the gate as open only after the `ack` of `ball present` with `ok` `true`.**
 - At `ball absent`, at the end of `ball_hold_s` and after the lock-out of a shot: `state` (`"gate":"closed","watch":true`), then `watch` `start`. Each `start` record starts new counts and a new frame index (from 0).
 - At `stop`, `disarm`, a fault or the end of the arm time: `watch` `stop`, then `state` `"idle"`.
 - The `state` record of an extension of the arm time (section 7.4) has the pair of that time. It does not count as a change.
 - The firmware sends the `tick` records from a task of low priority. A `tick` record never comes after the `stop` record of the same watch frames.
+
+Settings:
+
+- The firmware refuses the five watch settings also in IDLE while the strobe is armed (the console command `arm`).
 
 The ball gate:
 
@@ -661,7 +672,7 @@ The ball gate:
 
 Watch frames:
 
-- The firmware triggers a frame that is late by one period or less. It comes late. The app finds the frame index with round((frame time - `start_us`) / `period_us`). A frame that is late by more than half a period then gets the index of the next frame. The firmware is late only if the work of one frame takes longer than one period (for example `shutter_timeout_us` near `period_us`), or if a slow link delays a `state` or `watch` record of the sequencer.
+- The firmware triggers a frame that is late by half a period or less. It comes late. It does not trigger a frame that is late by more than half a period (section 8.3). The firmware checks this when it selects the next frame and again immediately before the camera trigger. Frames are late only if the work of one frame takes longer than one period (for example `shutter_timeout_us` near `period_us`), or if a slow link delays a `state` or `watch` record of the sequencer. Then the firmware skips frames; the counts `frames` show how many frames it triggered.
 - After each frame, the firmware waits for the end of the frame: the trigger is low, and both shutters are closed or `shutter_timeout_us` has passed. With the default settings (`trigger_high_us` 1000, `shutter_timeout_us` 20000) and 20 Hz, the frames are on time.
 - The watch flash of a lit frame starts a minimum of 100 ms plus 50 us after the start of the last watch flash. Thus the jitter of the shutter signals does not cause the strobe module to refuse a flash (rule R11). The delay is some microseconds at most.
 - If the strobe module refuses a watch flash (for example after the end of the arm time), the frame has no flash. The command `ball` shows the number and the last reason.
@@ -669,7 +680,7 @@ Watch frames:
 
 Dump:
 
-- `gated` is the last field of the `dump` record. It has the newest gated triggers of the window that keep the line below 4000 characters, at most 64. With all other lists full and times of 13 digits (115 days after the start-up), 41 entries fit. In the theoretical worst case (all lists full, every number at its maximum length) no entry fits. If few microphone events and ignored triggers are in the window, all 64 entries fit.
+- The `dump_gated` record has all gated triggers of the window that are in the ring of the firmware (the last 64). Its worst line is 2081 characters (64 entries, every number at its maximum length, host test). The worst line of the `dump` record is 3979 characters.
 
 ### 8.7 Items that are open
 

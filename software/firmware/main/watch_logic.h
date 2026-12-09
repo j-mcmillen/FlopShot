@@ -89,11 +89,15 @@ uint32_t watch_period_us(uint32_t hz);
 int64_t watch_frame_due_us(int64_t start_us, uint32_t period_us, int64_t idx);
 
 /*
- * Section 8.3: the index of the next frame after frame 'after' (-1 before frame 0). A frame that is late by more
- * than one period at now_us is skipped: the result is the first index above 'after' whose trigger time is
- * now_us - period_us or later. The frames are never caught up; the index counts by the schedule.
+ * Section 8.3 and contract section 6: the index of the next frame after frame 'after' (-1 before frame 0). A frame
+ * that is late by more than half a period (period_us / 2) at now_us is skipped: the result is the first index
+ * above 'after' whose trigger time is now_us - period_us / 2 or later. The frames are never caught up; the index
+ * counts by the schedule. Thus round((frame time - start_us) / period_us) gives the right index.
  */
 int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, int64_t now_us);
+
+/* True if a frame with the trigger time due_us is late by more than period_us / 2 at now_us (skip it). */
+bool watch_frame_too_late(int64_t due_us, uint32_t period_us, int64_t now_us);
 
 /* Section 8.3: frame idx gets a watch flash if flash_div > 0 and idx mod flash_div = 0. */
 bool watch_frame_lit(int64_t idx, uint32_t flash_div);

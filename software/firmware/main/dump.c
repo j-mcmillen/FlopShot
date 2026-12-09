@@ -167,6 +167,13 @@ static void run_dump(const dump_req_t *rq)
     if (reason == NULL) {
         reason = check_continue(rq);
     }
+    if (reason == NULL) {
+        /* 0.5.0, section 8.5: the gated triggers of the window, also an empty list, before dump_end. */
+        link_line_start(&w, s_buf, sizeof(s_buf));
+        linkf_dump_gated(&w, d->gated_us, d->gated_src, d->n_gated);
+        link_line_finish(&w);
+        reason = send(&w);
+    }
     uint32_t send_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
     link_line_start(&w, s_buf, sizeof(s_buf));
     linkf_dump_end(&w, d->dump, reason == NULL, reason, radar_sent, det_sent, send_ms);

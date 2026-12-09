@@ -77,7 +77,7 @@ typedef struct {
 #define DUMP_MIC_MAX        64     /* all events of the microphone ring */
 #define DUMP_IGNORED_MAX    32     /* the newest ignored triggers of the window (the ring has 64) */
 #define DUMP_SHOTS_MAX      24     /* the newest shots of the window */
-/* 0.5.0 (section 8.5): the gated triggers of the window: at most 64 (the ring), the newest that fit in the line. */
+/* 0.5.0 (section 8.5): the gated triggers of the window in the record 'dump_gated': at most 64 (the ring). */
 #define DUMP_GATED_MAX      64
 
 /* The content of one 'dump' record (controller-link.md section 7.6). */
@@ -124,14 +124,13 @@ void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, 
 void linkf_det(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
                int64_t first_us, const float *v, uint32_t n);
 void linkf_shot_end(jsonw_t *w, uint32_t id, uint32_t chunks, uint32_t det_chunks);
+/* The 'dump' record has no gated triggers; they are in the record 'dump_gated' (0.5.0, section 8.5). */
+void linkf_dump(jsonw_t *w, const link_dump_info_t *d);
 /*
- * 0.5.0: the list 'gated' is the last field. It has the newest entries of d that keep the line below
- * LINK_LINE_MAX characters (at most DUMP_GATED_MAX). Preconditions: the caller opened the object immediately
- * before the call (the '{' is the last character in w). Returns the number of gated entries written.
+ * 0.5.0, section 8.5: the record 'dump_gated' with the gated triggers of the dump window, oldest first:
+ * [time_us, source]. At most DUMP_GATED_MAX (more are not written). n can be 0 (an empty list).
  */
-uint32_t linkf_dump(jsonw_t *w, const link_dump_info_t *d);
-/* The number of gated entries (the newest of n) whose JSON text fits in 'room' characters (pure, for tests). */
-uint32_t linkf_gated_fit(const int64_t *us, const uint32_t *src, uint32_t n, size_t room);
+void linkf_dump_gated(jsonw_t *w, const int64_t *us, const uint32_t *src, uint32_t n);
 void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason, uint32_t radar_chunks,
                     uint32_t det_chunks, uint32_t send_ms);
 

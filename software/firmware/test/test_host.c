@@ -565,8 +565,14 @@ static void fill_dump_det(jsonw_t *w, const void *a)
     linkf_det(w, "dump_det", "dump", UINT32_MAX, UINT32_MAX, UINT32_MAX, T_MIN_PLUS, v, LINK_DET_CHUNK + 50);
 }
 static void fill_shot_end(jsonw_t *w, const void *a) { linkf_shot_end(w, UINT32_MAX, UINT32_MAX, UINT32_MAX); }
-static uint32_t s_dump_gated_written;
-static void fill_dump(jsonw_t *w, const void *a) { s_dump_gated_written = linkf_dump(w, (const link_dump_info_t *)a); }
+static void fill_dump(jsonw_t *w, const void *a) { linkf_dump(w, (const link_dump_info_t *)a); }
+static void fill_dump_gated(jsonw_t *w, const void *a)
+{
+    static int64_t us[DUMP_GATED_MAX + 5];
+    static uint32_t src[DUMP_GATED_MAX + 5];
+    for (unsigned k = 0; k < DUMP_GATED_MAX + 5; k++) { us[k] = T_MIN_PLUS; src[k] = LINK_SRC_MANUAL; }
+    linkf_dump_gated(w, us, src, DUMP_GATED_MAX + 5);   /* more than 64: only 64 are written */
+}
 static void fill_dump_end(jsonw_t *w, const void *a)
 {
     linkf_dump_end(w, UINT32_MAX, false, s_quotes, UINT32_MAX, UINT32_MAX, UINT32_MAX);
@@ -632,46 +638,8 @@ static void test_lines(void)
     for (unsigned k = 0; k < DUMP_IGNORED_MAX; k++) { d.ignored_us[k] = T_MIN_PLUS; d.ignored_src[k] = LINK_SRC_RADAR; }
     for (unsigned k = 0; k < DUMP_SHOTS_MAX; k++) d.shots[k] = UINT32_MAX;
     memset(&d.settings, 0xff, sizeof(d.settings));
-    /* 0.5.0: 64 gated triggers. With every other list full and the longest numbers, the line has room for few. */
-    d.n_gated = DUMP_GATED_MAX;
-    for (unsigned k = 0; k < DUMP_GATED_MAX; k++) { d.gated_us[k] = T_MIN_PLUS; d.gated_src[k] = LINK_SRC_MANUAL; }
-    line_check("dump (worst, gated)", fill_dump, &d);
-    printf("dump worst case: %u of %u gated triggers fit\n", (unsigned)s_dump_gated_written, (unsigned)DUMP_GATED_MAX);
-    /* Realistic times (13 digits: 115 days after start-up), all lists full: how many gated triggers fit. */
-    for (unsigned k = 0; k < DUMP_MIC_MAX; k++) d.mic_us[k] = 9999999999999;
-    for (unsigned k = 0; k < DUMP_IGNORED_MAX; k++) d.ignored_us[k] = 9999999999999;
-    for (unsigned k = 0; k < DUMP_GATED_MAX; k++) d.gated_us[k] = 9999999999999;
-    settings_defaults(&d.settings);
-    d.cmd_us = d.from_us = d.to_us = d.radar_first_us = d.det_first_us = 9999999999999;
-    d.dump = d.req = d.radar_n = d.radar_missing = d.radar_chunks = d.det_n = d.det_chunks = 999999;
-    for (unsigned k = 0; k < DUMP_SHOTS_MAX; k++) d.shots[k] = 99999;
-    line_check("dump (13-digit times)", fill_dump, &d);
-    printf("dump with 13-digit times and full lists: %u of %u gated triggers fit\n",
-           (unsigned)s_dump_gated_written, (unsigned)DUMP_GATED_MAX);
-    /* No microphone events and no ignored triggers in the window: all 64 gated triggers fit. */
-    d.n_mic = 0;
-    d.n_ignored = 0;
-    line_check("dump (64 gated)", fill_dump, &d);
-    CHECK(s_dump_gated_written == DUMP_GATED_MAX);
-    /* The newest are kept: the last entry is in the line. */
-    d.n_mic = DUMP_MIC_MAX;
-    d.n_ignored = DUMP_IGNORED_MAX;
-    d.gated_us[DUMP_GATED_MAX - 1] = 1234567890123;
-    line_check("dump (newest kept)", fill_dump, &d);
-    CHECK(s_dump_gated_written > 0 && strstr(s_buf, "[1234567890123,\"manual\"]]}") != NULL);
-    memset(&d, 0, sizeof(d));
-    d.dump = d.req = UINT32_MAX;
-    d.cmd_us = d.from_us = d.to_us = d.radar_first_us = d.det_first_us = T_MIN_PLUS;
-    d.state = "lockout";
-    d.radar_n = d.radar_missing = d.radar_chunks = d.det_n = d.det_chunks = UINT32_MAX;
-    d.n_mic = DUMP_MIC_MAX;
-    d.n_ignored = DUMP_IGNORED_MAX;
-    d.n_shots = DUMP_SHOTS_MAX;
-    for (unsigned k = 0; k < DUMP_MIC_MAX; k++) d.mic_us[k] = T_MIN_PLUS;
-    for (unsigned k = 0; k < DUMP_IGNORED_MAX; k++) { d.ignored_us[k] = T_MIN_PLUS; d.ignored_src[k] = LINK_SRC_RADAR; }
-    for (unsigned k = 0; k < DUMP_SHOTS_MAX; k++) d.shots[k] = UINT32_MAX;
-    memset(&d.settings, 0xff, sizeof(d.settings));
     line_check("dump", fill_dump, &d);
+    line_check("dump_gated", fill_dump_gated, NULL);
     line_check("dump_end", fill_dump_end, NULL);
 
     /* A realistic shot record (the example session) has the version 1 fields and the new fields. */
@@ -719,7 +687,7 @@ static void test_lines(void)
     linkf_dump(&w, &d);
     jsonw_end_obj(&w);
     CHECK(strstr(s_buf, "\"req\":null") != NULL && strstr(s_buf, "\"first_us\":null") != NULL);
-    CHECK(strstr(s_buf, "\"gated\":[]}") != NULL);
+    CHECK(strstr(s_buf, "gated") == NULL);   /* 0.5.0: the gated triggers are in 'dump_gated' */
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
 }
 
@@ -927,12 +895,17 @@ static void test_schedule(void)
     /* on time: the next index */
     CHECK(watch_next_index(T0, P, -1, T0 - 5000) == 0);
     CHECK(watch_next_index(T0, P, 0, T0 + 1000) == 1);
-    /* late by one period or less: not skipped (the frame comes late) */
-    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 50000) == 1);
-    /* late by more than one period: skipped, no catch-up, the index counts by the schedule */
-    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 50001) == 2);
-    CHECK(watch_next_index(T0, P, 0, T0 + 1000000) == 19);   /* frame 19 is due at +950 ms: not late */
-    CHECK(watch_next_index(T0, P, 0, T0 + 1000001) == 20 - 1 + 1);
+    /* late by half a period or less: not skipped (the frame comes late) */
+    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 25000) == 1);
+    /* late by more than half a period: skipped, no catch-up, the index counts by the schedule */
+    CHECK(watch_next_index(T0, P, 0, T0 + 50000 + 25001) == 2);
+    CHECK(watch_next_index(T0, P, 0, T0 + 1000000) == 20);   /* frame 20 is due now */
+    CHECK(watch_next_index(T0, P, 0, T0 + 1025000) == 20);   /* 25 ms late: not skipped */
+    CHECK(watch_next_index(T0, P, 0, T0 + 1025001) == 21);
+    CHECK(!watch_frame_too_late(T0, P, T0 + 25000) && watch_frame_too_late(T0, P, T0 + 25001));
+    CHECK(!watch_frame_too_late(T0, P, T0 - 100));
+    /* an odd period: period / 2 rounded down (333333 / 2 = 166666) */
+    CHECK(!watch_frame_too_late(T0, 333333, T0 + 166666) && watch_frame_too_late(T0, 333333, T0 + 166667));
     CHECK(watch_next_index(T0, P, 30, T0 + 100000) == 31);  /* never back */
     /* the due time of the result is never late by more than one period */
     bool ok = true;
@@ -940,7 +913,10 @@ static void test_schedule(void)
         for (int64_t after = -1; after < 70; after += 7) {
             int64_t i = watch_next_index(T0, P, after, now);
             int64_t due = watch_frame_due_us(T0, P, i);
-            ok = ok && i > after && (now - due <= (int64_t)P) && (i == after + 1 || now - (due - P) > (int64_t)P);
+            /* not late by more than P / 2, and the frame before it (if skipped) was late by more than P / 2;
+             * then round((trigger - start) / period) is i for any trigger time from due to now + P / 2 */
+            ok = ok && i > after && (now - due <= (int64_t)(P / 2)) &&
+                 (i == after + 1 || now - (due - P) > (int64_t)(P / 2));
         }
     }
     CHECK(ok);
@@ -1058,33 +1034,29 @@ static void test_records_exact(void)
     jsonw_end_obj(&w);
     CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.5.0\",\"proto\":3,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
     CHECK_STR(link_src_name(LINK_SRC_MANUAL), "manual");
-    /* the gated list of a dump: [time, source] */
-    static link_dump_info_t d;
-    memset(&d, 0, sizeof(d));
-    d.dump = 1;
-    d.state = "ready";
-    d.radar_first_us = d.det_first_us = INT64_MIN;
-    settings_defaults(&d.settings);
-    d.n_gated = 3;
-    d.gated_us[0] = 41000000; d.gated_src[0] = LINK_SRC_RADAR;
-    d.gated_us[1] = 41500000; d.gated_src[1] = LINK_SRC_MIC;
-    d.gated_us[2] = 42000000; d.gated_src[2] = LINK_SRC_MANUAL;
+    /* the record dump_gated: [time, source], oldest first; also an empty list */
+    int64_t gus[3] = { 41000000, 41500000, 42000000 };
+    uint32_t gsrc[3] = { LINK_SRC_RADAR, LINK_SRC_MIC, LINK_SRC_MANUAL };
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
-    CHECK(linkf_dump(&w, &d) == 3);
+    linkf_dump_gated(&w, gus, gsrc, 3);
     jsonw_end_obj(&w);
-    CHECK(strstr(s_buf, "\"gated\":[[41000000,\"radar\"],[41500000,\"mic\"],[42000000,\"manual\"]]}") != NULL);
+    CHECK_STR(s_buf, "{\"t\":\"dump_gated\",\"gated\":[[41000000,\"radar\"],[41500000,\"mic\"],[42000000,\"manual\"]]}");
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
-    /* the fit: the newest that fit in the room */
-    int64_t us[3] = { 1, 22, 333 };
-    uint32_t src[3] = { LINK_SRC_MIC, LINK_SRC_MIC, LINK_SRC_MIC };
-    CHECK(linkf_gated_fit(us, src, 3, 0) == 0);
-    CHECK(linkf_gated_fit(us, src, 3, 12) == 1);         /* [333,"mic"] = 11 */
-    CHECK(linkf_gated_fit(us, src, 3, 11 + 1 + 10) == 2); /* ,[22,"mic"] = 11 */
-    CHECK(linkf_gated_fit(us, src, 3, 1000) == 3);
-    int64_t neg[1] = { INT64_MIN };
-    uint32_t nsrc[1] = { LINK_SRC_RADAR };
-    CHECK(linkf_gated_fit(neg, nsrc, 1, 30) == 1 && linkf_gated_fit(neg, nsrc, 1, 29) == 0);   /* [-9223372036854775808,"radar"] */
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump_gated(&w, gus, gsrc, 0);
+    jsonw_end_obj(&w);
+    CHECK_STR(s_buf, "{\"t\":\"dump_gated\",\"gated\":[]}");
+    /* 64 entries at most */
+    static int64_t many[100];
+    static uint32_t msrc[100];
+    for (int k = 0; k < 100; k++) { many[k] = k; msrc[k] = LINK_SRC_MIC; }
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump_gated(&w, many, msrc, 100);
+    jsonw_end_obj(&w);
+    CHECK(strstr(s_buf, "[63,\"mic\"]]}") != NULL && strstr(s_buf, "[64,") == NULL);
 }
 
 /* 0.5.0: 'stop' and 'disarm' during a wait of the console (section 8.4) */
