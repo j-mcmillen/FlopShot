@@ -656,3 +656,370 @@ Critical path stage 5 tells to send an estimated spin until the system measures 
 | `values` | dict of key to `ShotValue` | The six values of the shot data |
 
 Section 12 of the shot record format gives the encoding of the values and of the flags in `analysis.json`. Section 10 of this document gives the rules.
+
+## 9. Error model
+
+This section tells how an error of a ball centre in pixels changes the ball speed and the two launch angles, at 0.5 m and at 1.0 m from the unit. It gives the formulas and the numbers. The numbers are calculations, not measurements. The camera geometry study (task V2-T6) and the benchmark (task V2-T5) examine them with synthetic images.
+
+### 9.1 Assumptions of the error model
+
+| Symbol | Meaning | Value in the tables |
+| --- | --- | --- |
+| `f` | Focal length | 1333.3 px (interface note) |
+| `R` | Radius of the ball | 21.34 mm |
+| `D` | Distance from camera A to the ball | 0.5 m and 1.0 m |
+| `σ_c` | Random error of one ball centre, one standard deviation, the same in `x` and `y`, independent for each image and each camera | 0.5 px (first target, assumption A1). The results are linear in `σ_c`: for 1 px, multiply each value by 2. |
+| `σ_r` | Random error of one radius | 0.5 px (assumption A1) |
+| `Δt` | Time between the flashes | 1500 µs (interface note) |
+| `N` | Number of moving ball images in the fit | 3 (firmware default `flash_count` 3, all after the impact) and 2 (one image covered or before the impact) |
+| `v` | Ball speed | 60 m/s (a driver of an amateur player) and 35 m/s (a short iron, above the limit of 33 m/s for separate images) |
+| `b` | Baseline: the distance between the optical centres of the two cameras | Not designed. 0.05 m, 0.10 m and 0.20 m are assumptions for the tables only (assumption A2). |
+| `γ` | Angle between the two lines of sight at the ball | For two parallel cameras: `γ = 2 · atan(b / (2D))` (assumption A2) |
+
+Assumption A3: camera A looks approximately perpendicular to the target line and approximately horizontal (the nominal orientation of [the coordinate frames document](vision-frames.md), section 12). Thus the image plane is approximately the X-Z plane of the target frame, and the depth is approximately the Y axis of the target frame.
+
+### 9.2 Error of a position in the image plane
+
+One pixel at the distance `D` is `D / f` metres:
+
+    σ_l = D · σ_c / f
+
+| `D` | One pixel | `σ_l` for `σ_c` = 0.5 px |
+| --- | --- | --- |
+| 0.5 m | 0.375 mm | 0.19 mm |
+| 1.0 m | 0.75 mm | 0.38 mm |
+
+### 9.3 Ball speed and vertical launch angle
+
+The fit is a straight line in time (section 8.4). The error of the slope of a straight-line fit through `N` points at equal intervals `Δt` is:
+
+    σ_v = σ_l / (Δt · √S_N),   S_N = N · (N² − 1) / 12
+
+`S_2` = 0.5, `S_3` = 2, `S_4` = 5, `S_6` = 17.5.
+
+The ball moves approximately in the image plane (assumption A3). Thus:
+
+- **Ball speed:** `σ_speed ≈ σ_v`. The error of the depth velocity adds only `sin(hla) · σ_vy` (section 9.4). At a horizontal launch angle of 0, it adds nothing.
+- **Vertical launch angle:** the vertical and the forward velocities are both in the image plane. `σ_vla ≈ σ_v / v` (radians).
+
+For `σ_c` = 0.5 px (for 1 px, multiply by 2):
+
+| `D` | `N` | `σ_v` (m/s) | Ball speed at 60 m/s | Ball speed at 35 m/s | `σ_vla` at 60 m/s | `σ_vla` at 35 m/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 m | 3 | 0.088 | 0.15 % | 0.25 % | 0.08° | 0.14° |
+| 0.5 m | 2 | 0.177 | 0.29 % | 0.51 % | 0.17° | 0.29° |
+| 1.0 m | 3 | 0.177 | 0.29 % | 0.51 % | 0.17° | 0.29° |
+| 1.0 m | 2 | 0.354 | 0.59 % | 1.01 % | 0.34° | 0.58° |
+
+The error is in proportion to `D`. It does not depend on `b`. The targets of Vision 4 (1 % and 0.5 degrees for 95 of 100 shots, thus approximately 2 standard deviations) are possible for the ball speed and the vertical launch angle with two cameras, except for slow shots with 2 images at 1.0 m.
+
+### 9.4 Horizontal launch angle (depends on the depth)
+
+The horizontal launch angle comes from the velocity along the depth (toward or away from the unit). Two cameras measure the depth by triangulation. Each line of sight has the error `σ_l` perpendicular to it. Two lines with the angle `γ` between them give a depth error:
+
+    σ_Z = σ_l / (√2 · sin(γ / 2))
+
+For two parallel cameras, `sin(γ/2) ≈ b / (2D)`, thus:
+
+    σ_Z ≈ √2 · D² · σ_c / (f · b)
+
+The depth velocity and the angle:
+
+    σ_vy  = σ_Z / (Δt · √S_N)
+    σ_hla ≈ σ_vy / (v · cos(vla))        (radians)
+
+For `N` = 3 and parallel cameras, this becomes `σ_hla ≈ D² · σ_c / (f · b · Δt · v · cos(vla))`.
+
+For `σ_c` = 0.5 px, `vla` ≈ 0 (for 1 px, multiply by 2; for `N` = 2, multiply by 2):
+
+| `D` | `b` (assumption) | `γ` | `σ_Z` | `σ_hla` at 60 m/s, `N` = 3 | `σ_hla` at 35 m/s, `N` = 3 |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | 0.05 m | 5.7° | 2.65 mm | 1.20° | 2.05° |
+| 0.5 m | 0.10 m | 11.4° | 1.33 mm | 0.60° | 1.03° |
+| 0.5 m | 0.20 m | 22.6° | 0.68 mm | 0.30° | 0.52° |
+| 1.0 m | 0.05 m | 2.9° | 10.6 mm | 4.78° | 8.19° |
+| 1.0 m | 0.10 m | 5.7° | 5.31 mm | 2.39° | 4.10° |
+| 1.0 m | 0.20 m | 11.4° | 2.66 mm | 1.20° | 2.06° |
+
+The angle `γ` that gives `σ_hla` = 0.25 degrees (approximately the target of Vision 4 at 2 standard deviations), with `σ_c` = 0.5 px and `N` = 3:
+
+| `D` | At 60 m/s | At 35 m/s |
+| --- | --- | --- |
+| 0.5 m | `γ` = 28° (parallel cameras: `b` = 0.25 m) | `γ` = 48° |
+| 1.0 m | `γ` = 57° | Not possible with these values |
+
+**Result: the horizontal launch angle is the value that depends most on the camera arrangement.** Its error is in proportion to `D²` and to `1 / sin(γ/2)` (approximately `1 / b`). The ball speed and the vertical launch angle are in proportion to `D` and do not depend on `b`. With the first flash pattern and parallel cameras at a small baseline, the target of Vision 4 for the horizontal launch angle is not possible at 1.0 m.
+
+These items decrease `σ_hla`. The camera geometry study (task V2-T6) selects them. This document does not:
+
+- A larger angle `γ`: a larger baseline, or two cameras that turn toward each other.
+- More moving images: `N` = 6 gives `√S_6 / √S_3` = 2.96 times less error than `N` = 3. But the images must stay in the field of view of the two cameras. At 60 m/s and 1500 µs, 6 images cover 0.45 m. The field of view at 0.5 m is approximately 0.48 m wide.
+- A longer time between the flashes: the error decreases with `Δt`. The same limit of the field of view applies.
+- A smaller `σ_c`: a better circle fit, or a shorter distance.
+
+### 9.5 One camera
+
+With one camera, the depth comes from the radius of the ball image: `Z ≈ f · R / r`. Thus:
+
+    σ_Z = Z · σ_r / r = D² · σ_r / (f · R)
+
+| `D` | `r` | `σ_Z` (`σ_r` = 0.5 px) | Scale error of the ball speed (mean of 3 radii: `σ_r / (r · √3)`) | `σ_hla` at 60 m/s, `N` = 3 | `σ_hla` at 35 m/s, `N` = 3 |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | 57 px | 4.4 mm | 0.51 % | 2.0° | 3.4° |
+| 1.0 m | 28 px | 17.6 mm | 1.0 % | 7.9° | 13.6° |
+
+Thus a result from one camera has no measured horizontal launch angle (section 5). The ball speed of one camera has an added scale error. The vertical launch angle of one camera is approximately as good as with two cameras.
+
+### 9.6 Systematic errors
+
+| Source | Effect | Size |
+| --- | --- | --- |
+| Error of the aim `δ` | Offset of each horizontal launch angle | 1 to 1. First target of the session calibration: 0.2 degrees (vision plan, Vision 3). |
+| Error of the level: tilt along the target line `δ` | Offset of each vertical launch angle | 1 to 1. First target: 0.2 degrees. |
+| Error of the level: tilt about the target line `δ` | Error of the horizontal launch angle | `δ · tan(vla)`: 0.04 degrees for `δ` = 0.2 degrees and `vla` = 12 degrees |
+| Scale error `ε` (baseline length, or fixture dimensions) | All positions change by the factor (1 + ε). Ball speed and club speed change by `ε`. The angles do not change. | The session calibration check finds 0.5 % (first target) |
+| Error of the direction of the baseline | Depth error that changes across the image. It goes mostly into the horizontal launch angle. | The camera calibration and the session calibration check |
+| Error of the flash intervals | Speed error | 0.1 µs in 1500 µs: 0.007 %. Not important. |
+| Latency of the first flash time | All times move by the same value | No effect on a speed. A few microseconds on `impact_us`. |
+| Image of a sphere off the axis | The centre of the ellipse is not the image of the centre of the sphere | 0.6 px at 320 px from the image centre and 1.2 px at 640 px, at 0.5 m. 0.15 px and 0.3 px at 1.0 m. The position step corrects it (section 8.3). |
+| Movement during a flash (12 µs) | The image is longer along the movement: 1.9 px at 0.5 m and 1.0 px at 1.0 m at 60 m/s | No error of the centre if the time of the image is the centre of the flash (section 6.3) |
+| Gravity | 0.044 mm in 3 ms | The fit includes it (section 8.4) |
+| Air drag | Approximately 0.1 % of the speed in 3 ms at 60 m/s (assumption A10) | Not corrected in the first version |
+| Residual error of the lens model | Errors that change across the image | The reprojection error of the camera calibration (`rms_px`). It adds to `σ_c` for the positions far from the centre. |
+
+### 9.7 Summary: which values depend on `b`
+
+| Value | Depends on `D` | Depends on `b` (or `γ`) | Depends on the session calibration |
+| --- | --- | --- | --- |
+| Ball speed | In proportion to `D` | Only through `sin(hla)` and the scale of the baseline | No |
+| Vertical launch angle | In proportion to `D` | No (first order) | Level |
+| Horizontal launch angle | In proportion to `D²` | **Yes, approximately `1 / b`** | Aim, and the level through `tan(vla)` |
+| Club speed | In proportion to `D` | Only for the stereo method | No |
+| Spin rate | Through the size of the ball image | No | No |
+| Spin axis | Through the size of the ball image | No | Aim and level |
+
+### 9.8 Worked example
+
+A shot at `D` = 0.5 m, `b` = 0.10 m (assumption), parallel cameras, `N` = 3, `σ_c` = 0.5 px, `v` = 60 m/s, `vla` = 12°, `hla` = 2°. The session calibration has `aim_sigma_deg` = 0.1 and `level_sigma_deg` = 0.1.
+
+1. `σ_l` = 0.5 × 0.5 / 1333.3 = 0.19 mm. `σ_v` = 0.00019 / (0.0015 × √2) = 0.088 m/s.
+2. Ball speed: `σ_speed` = √(0.088² + (sin 2° × 0.63)²) = 0.089 m/s = 0.15 %.
+3. Vertical launch angle: `σ_fit` = 0.088 / 60 = 0.0015 rad = 0.084°. With the level: √(0.084² + 0.1²) = 0.13°.
+4. Horizontal launch angle: `σ_Z` = √2 × 0.25 × 0.5 / (1333.3 × 0.10) = 1.33 mm. `σ_vy` = 0.00133 / (0.0015 × √2) = 0.63 m/s. `σ_fit` = 0.63 / (60 × cos 12°) = 0.0107 rad = 0.61°. With the reference: √(0.61² + 0.1² + (0.1 × tan 12°)²) = 0.62°.
+5. With the limits of section 10.2: the ball speed (0.15 % ≤ 0.5 %) and the vertical launch angle (0.13° ≤ 0.25°) are `measured`. The horizontal launch angle (0.62° > 0.25°) is `estimated`.
+
+## 10. Quality flags and confidence
+
+### 10.1 Flags
+
+The start list of the interface note, and three flags that this document adds (`no_camera_calibration`, `fit_rejected`, `radar_disagrees`). All thresholds are first values.
+
+"Cap" tells the best status that the value can get when the flag is set. "Factor" is the factor of the confidence (section 10.4). BS = `ball_speed_mps`, VLA = `vla_deg`, HLA = `hla_deg`, CS = `club_speed_mps`, SR = `spin_rate_rpm`, SA = `spin_axis_deg`.
+
+| Flag | Rule: the flag is set when | Cap | Factor |
+| --- | --- | --- | --- |
+| `ball_not_found` | No camera has 2 or more moving ball images after the associate step (section 8.2). This includes a frame without a flash and a shot with images that overlap. | BS, VLA, HLA, SR, SA: `none`. CS: `estimated`. | - |
+| `one_camera` | The positions of the fit use the radius method (section 8.3): fewer than 2 flashes have a stereo pair. | HLA: `estimated`. CS: `estimated`. | BS, VLA: 0.8 |
+| `no_camera_calibration` | The analysis has no camera calibration, or its image size is not the size of the frames. The analysis uses the nominal lens. `one_camera` is also set. | BS, VLA, HLA, CS: `estimated` | All: 0.5 |
+| `few_ball_images` | The fit uses fewer than 3 positions, or the associate step set `ambiguous`. | No cap: the uncertainty decides. If `ambiguous`: BS, VLA, HLA: `estimated`. | BS, VLA, HLA, SR, SA: 0.9 |
+| `club_overlap` | For a flash after `launch_us`, the projected circle of the fitted ball position overlaps the box of a club observation (box made larger by 2 px) in one camera or more. | No cap | BS, VLA, HLA, SR, SA, CS: 0.9 |
+| `saturated` | A moving ball image that the fit uses has a `saturated_fraction` of more than 0.1. The ball at rest does not count. | SR, SA: `estimated` | BS, VLA, HLA: 0.9 |
+| `fit_rejected` | The fit gives a speed or a direction that is not possible, or `chi2_per_dof` stays more than 9 (section 8.4). | BS, VLA, HLA, SR, SA: `none` | - |
+| `no_session_calibration` | The record has no session calibration (`session_calibration_id` is `null`). The reference step uses the nominal reference. | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 |
+| `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 |
+| `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"`. The owner accepts this risk (vision plan, section 7). | No cap | VLA, HLA, SA: 0.95 |
+| `calibration_scale_warning` | The session calibration that applies has `scale_check` `"warning"` or `"fail"` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 |
+| `radar_disagrees` | The radar has a value, and `radar_ball_difference` or `radar_club_difference` (section 8.6) is more than 5 % and more than 3 times the combined uncertainty. | The value that disagrees (BS or CS): `estimated` | That value: 0.7 |
+
+A flag is set only when its rule applies. A record can have many flags. The spin values without a marked ball get `none` without a flag: the status tells it.
+
+### 10.2 Limits of the uncertainty
+
+Each value has two limits of the standard uncertainty (first values). The targets of Vision 4, 6 and 8 are for 95 of 100 shots, thus approximately 2 standard deviations. The "measured" limit is half the target.
+
+| Key | Measured limit `σ_m` | Estimated limit `σ_e` |
+| --- | --- | --- |
+| `ball_speed_mps` | 0.5 % of the value | 3 % |
+| `vla_deg` | 0.25° | 5° |
+| `hla_deg` | 0.25° | 5° |
+| `club_speed_mps` | 1.5 % | 6 % |
+| `spin_rate_rpm` | 5 % | 25 % |
+| `spin_axis_deg` | 1.5° | 10° |
+
+The estimated limits of the angles (5 degrees) let a shot without a session calibration give `estimated` angles from the nominal reference (3 degrees, section 8.5).
+
+### 10.3 Status of each value
+
+For each key, in this sequence:
+
+1. If the step gave no value, or a flag caps the value at `none`: `none`.
+2. If the uncertainty is more than `σ_e`: `none`.
+3. If a flag caps the value at `estimated`, or the method is an estimate (the radius method for HLA, the nominal reference), or the uncertainty is more than `σ_m`: `estimated`.
+4. Else: `measured`.
+
+Thus the app does not send a value with a bad confidence as a measured value (vision plan, section 4.2). The OpenGolfSim output decides what it sends for `estimated` and `none`.
+
+### 10.4 Confidence of each value
+
+The confidence is a number from 0 to 1. It lets the user interface and the review queue sort the shots. It does not change the status.
+
+    confidence = c_u × (product of the factors of the flags that are set)
+
+    c_u = 1                                        if σ ≤ σ_m
+    c_u = 1 − 0.5 × (σ − σ_m) / (σ_e − σ_m)          if σ_m < σ ≤ σ_e
+    c_u = 0                                        if σ > σ_e
+
+A value with the status `none` has the confidence 0. Section 12 of the shot record format tells if `analysis.json` stores the confidence.
+
+Example (section 9.8, with the flag `movement_not_known`): HLA has `σ` = 0.62°. `c_u` = 1 − 0.5 × (0.62 − 0.25) / (5 − 0.25) = 0.96. Confidence = 0.96 × 0.95 = 0.91. Status `estimated`.
+
+## 11. Use of the calibration
+
+### 11.1 Which calibration applies
+
+- **Camera calibration.** The calibration with the `calibration_id` that the session and the record give (task V3-T2). The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). If the session calibration that applies corrected `t_unit_cam_b`, the analysis uses the corrected value.
+- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. If the session calibration used a different `calibration_id` than the record, the analysis does not use it and writes a warning in the log. The first version does not use a session calibration that is after the record (section 14, open item 5).
+- **Movement status.** The value of the record (section 6.7), relative to the session calibration that applies.
+
+The analysis result records `calibration_id` and `session_calibration_id` (section 12 of the shot record format gives the fields).
+
+### 11.2 What the analysis uses from the session calibration
+
+| Value | Use |
+| --- | --- |
+| Aim and level (`R_unit_fixture`) | The reference step (section 8.5) and the spin axis (section 8.7) |
+| Level (column 3) | The direction of gravity in the fit (section 8.4) |
+| Distance (`distance_m`) | The range of the ball radius for the detector: `ball_r_min_px` = 0.75 × `f` × `R` / `distance_m` and `ball_r_max_px` = 1.3 × `f` × `R` / `distance_m` (first values). The ball moves toward or away from the unit during the shot, and the ball at rest can be larger (blooming). |
+| `aim_sigma_deg`, `level_sigma_deg` | The uncertainty of the angles (section 8.5) |
+| `scale_check` | The flag `calibration_scale_warning` |
+
+The ball speed, the club speed and the spin rate do not use the aim and the level.
+
+### 11.3 Session without a session calibration
+
+A session can have no session calibration, for example an early test session. The aim cannot be calculated later (vision plan, section 7). The analysis then:
+
+- Uses the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12, with an uncertainty of 3 degrees for the aim and the level.
+- Fits without gravity (section 8.4).
+- Uses the radius range of the full permitted distance: `ball_r_min_px` = 0.75 × 28 px = 21 px, `ball_r_max_px` = 1.3 × 57 px = 74 px.
+- Sets the flag `no_session_calibration`. VLA, HLA and SA get the status `estimated` at best.
+- Calculates the ball speed, the club speed and the spin rate as usual.
+
+### 11.4 Session without a camera calibration
+
+The analysis uses the nominal lens (section 6.5) without distortion, and the radius method of one camera. It sets `no_camera_calibration` and `one_camera`. All ball values are `estimated` at best.
+
+## 12. Package `flopshot.analysis`
+
+### 12.1 Modules
+
+    software/host/src/flopshot/analysis/
+        __init__.py        analyse_record, AnalysisInput, AnalysisResult, ANALYSIS_VERSION
+        types.py           the data types of sections 6 to 8
+        settings.py        AnalysisSettings: the thresholds (first values) and their version
+        calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1
+        detect/
+            interface.py   Detector, DetectContext
+            classic.py     the first detector (section 7.3)
+            circlefit.py   the sub-pixel circle fit
+            labels.py      the image label detector (section 7.4)
+        associate.py       step 2
+        geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
+        position.py        step 3
+        fit.py             step 4
+        reference.py       step 5
+        club.py            step 6
+        spin.py            step 7
+        quality.py         step 8 and section 10
+        errors.py          the formulas of section 9, for the tests and the camera geometry study
+        pipeline.py        the sequence of the steps
+        result.py          AnalysisResult to analysis.json (section 12 of the shot record format)
+        consumer.py        the record consumer of the app (section 12.3)
+        cli.py             the command flopshot-analyse (section 12.4)
+
+| Module | Responsibility | Must not |
+| --- | --- | --- |
+| `types`, `settings`, `calibration` | Data types and the selection of the calibration | Read files of a record |
+| `detect` | One frame in, observations out | Know the flash, read files, keep state between calls |
+| `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `spin`, `quality` | One step each. Pure functions: arguments in, return value out. | Do input or output, use a clock |
+| `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
+| `result` | Writes `analysis.json`: to a temporary file in the record folder, then a rename. It obeys the rule of section 12 of the shot record format for a file that is already there. | Write or change any other file of the record |
+| `consumer` | Live analysis in the app | Do work in the core thread |
+| `cli` | The command for recorded sessions | - |
+
+The package uses NumPy and OpenCV only. These are dependencies of `software/host` already. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`. It imports `flopshot.storage` to read the records.
+
+### 12.2 Main function
+
+```python
+def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> AnalysisResult: ...
+```
+
+`AnalysisResult`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `analysis_version` | text | `ANALYSIS_VERSION` of the package. It changes when a step changes its result. |
+| `settings_version` | text | The version of `AnalysisSettings` |
+| `detector`, `detector_version` | text | The detector that the analysis used |
+| `calibration_id`, `session_calibration_id` | text or `None` | The calibrations that the analysis used |
+| `quality` | `Quality` | The flags and the six values (section 8.8) |
+| `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | For the result file (as section 12 of the shot record format tells), the debug view and the benchmark |
+
+`analyse_record` does not write files. The caller gives the result to `result.write_analysis(record_dir, result)`.
+
+### 12.3 Live analysis in the app (task V5-T1)
+
+- `AnalysisConsumer` is a record consumer (capture app design, section 16). The core calls it in the core thread. It puts the record in its own queue and returns at once.
+- One worker thread takes the records from the queue and calls `analyse_record`. It uses the images in the memory, thus it does not wait for the disk.
+- It writes `analysis.json` only after the storage writer completed the record folder (the folder without `.partial`). The storage writer gives this event. The analysis never writes into a `.partial` folder.
+- It gives each result to a callback. The outputs (OpenGolfSim) and the user interface get the result from that callback. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
+- Time target: the shot data less than 2 seconds after the impact (task V5-T4).
+
+### 12.4 Command for recorded sessions (task V4-T6)
+
+    flopshot-analyse <session folder> [--records 3-10] [--detector classic]
+
+The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1), calls `analyse_record` for each record and writes `analysis.json`. It ignores the `.partial` folders. It writes a summary line for each record: the record number, the status of each value and the flags.
+
+### 12.5 Benchmark (task V2-T5)
+
+The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. It can use the image label detector (section 7.4) to measure the steps after the detect step alone.
+
+### 12.6 Tests
+
+- A unit test for each step with a known input and no images. Example: project known 3D positions to the two cameras with the nominal lens, then examine the associate, position and fit steps against the known velocity.
+- A test that imports `flopshot.analysis` in a new Python process and fails if a Qt module is loaded (as the test of the camera layer does).
+- A test that runs `analyse_record` and the result writer on a copy of the example session and examines that the files of the record have the same content and time as before (except the new result file).
+- A test of the error formulas of `errors.py` against a Monte Carlo simulation with fixed seeds (section 9).
+
+## 13. Left-handed players
+
+This design is for right-handed players only. For a left-handed player, the unit is on the other side of the ball and the ball moves in the other direction in the image ([coordinate frames](vision-frames.md), section 13). The associate step, the search for the ball at rest, the club step and the nominal reference must then take the direction from the hand of the player of the session, not from a fixed value. The other steps do not change.
+
+## 14. Open items
+
+| No. | Item | For |
+| --- | --- | --- |
+| 1 | The position of camera B. Section 9.4 shows that the target of the horizontal launch angle needs a large angle `γ` between the cameras, more flashes or a smaller centre error, in particular at 1.0 m. | Task V2-T6 (#74) |
+| 2 | The first target of the centre error (0.5 px) is an assumption. The benchmark measures it. | Tasks V4-T1, V4-T7 |
+| 3 | An estimated spin for the OpenGolfSim output before Vision 8 (critical path, stage 5). Does the analysis give it (for example from the club and the vertical launch angle), or the output? | Owner |
+| 4 | The geometry of the club head in `annotations.json`: this design uses a reference point and a box. Task V1-T4 encodes it. | Task V1-T4 |
+| 5 | A session calibration after a record could apply to it if the movement check shows no movement between them. The first version does not use it. | Owner, Vision 3 |
+| 6 | The confidence number: does `analysis.json` store it? | Task V1-T3 |
+| 7 | The flash number with more than one frame for each shot: this design uses the index in `flash_us` of the frame (with the frame index). Task V1-T4 uses the index in `flash_us` of the shot record. These are the same for one frame. | Tasks V1-T3, V1-T4 |
+
+## 15. Assumptions
+
+| No. | Assumption | Where | Who examines it |
+| --- | --- | --- | --- |
+| A1 | The random error of a ball centre is 0.5 px and of a radius 0.5 px (one standard deviation), independent for each image and each camera | Sections 7.3, 9 | Tasks V4-T1, V4-T7 |
+| A2 | The baseline `b` is 0.05 m, 0.10 m or 0.20 m, with parallel cameras. Only for the numbers of section 9. | Section 9 | Task V2-T6 |
+| A3 | Camera A looks approximately horizontally and perpendicular to the target line | Section 9 | Session calibration (Vision 3) |
+| A4 | The firmware default of 3 flashes for each shot, 12 µs wide, 1500 µs apart | Sections 5, 9 | Vision 7 can change it |
+| A5 | The ball speeds 60 m/s and 35 m/s represent a driver and a short iron | Section 9 | - |
+| A6 | One camera trigger for each shot (one frame from each camera) | Sections 6.3, 8.2 | Issue #42 |
+| A7 | The cameras see only the light of the strobe | Section 5 | Task V3-T11 |
+| A8 | Without a stereo club image, the reference point of the club head is at the depth of the ball at rest, with an uncertainty of 20 mm | Section 8.6 | Task V6-T2 |
+| A9 | The contact time of the club and the ball is approximately 0.45 ms | Sections 8.4, 8.6 | Task V6-T4 (microphone comparison) |
+| A10 | Air drag reduces the speed by approximately 0.1 % in 3 ms at 60 m/s | Sections 8.4, 9.6 | Benchmark with a drag model (task V2-T1) |
