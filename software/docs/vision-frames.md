@@ -79,7 +79,7 @@ The detector gives the image of the ball as a circle: centre `x`, `y` and radius
 The values are in the raw image, before the correction of the lens distortion.
 
 The nominal focal length is 4 mm / 3 micrometres = 1333.3 pixels (first value; the camera calibration gives the real value).
-The radius of the ball image is approximately `r = 1333.3 × 0.021335 / Z`, with `Z` in metres. This gives approximately 28 pixels at 1.0 m and 57 pixels at 0.5 m.
+The radius of the ball image is approximately `r = 1333.3 × 0.021335 / Z`, with `Z` in metres. This gives approximately 57 pixels at 0.5 m, 47 pixels at 0.6 m and 41 pixels at 0.7 m.
 
 ### 4.3 From image coordinates to a camera frame
 
@@ -168,7 +168,7 @@ The fixture solver (task V3-T4) must give a matrix with these properties. If it 
 
 The fixture +Y axis in the unit frame is column 2 of `R_unit_fixture`. It is equal to level × aim. Thus the aim and the level give the full rotation.
 
-The distance must be 0.5 m to 1.0 m (owner decision). The distance can be different in each session. If it is out of this range, the app tells the user (vision plan, section 4.4, step 6).
+The distance must be 0.5 m to 0.7 m (owner decision). The distance can be different in each session. If it is out of this range, the app tells the user (vision plan, section 4.4, step 6).
 
 The target line goes through the reference point. The target on the screen of the simulator is far away. Thus the analysis uses a line parallel to the target line through the ball of the shot (section 7). The lateral distance between the ball and the reference point does not change the launch angles.
 
@@ -192,7 +192,7 @@ The fixture solver (task V3-T4) can do these checks. The values are first values
 
 | Check | Expected for a right-handed player | Failure |
 | --- | --- | --- |
-| Distance `|t_unit_fixture|` | 0.5 m to 1.0 m | The app tells the user to move the unit. |
+| Distance `|t_unit_fixture|` | 0.5 m to 0.7 m | Fail. The app tells the user to move the unit. |
 | Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | The unit is on the side of a left-handed player, or the fixture points away from the target. |
 | Aim, X component (column 1, row 1 of `R_unit_fixture`) | More than 0.5 (first value): the target line goes to the right in the image | The camera is turned or the fixture points the wrong way. |
 | Level, Y component (column 3, row 2 of `R_unit_fixture`) | Less than −0.5 (first value): up in the scene is up in the image | The camera is upside down or turned on its side. |
@@ -325,25 +325,25 @@ All the input values are examples. They are not measured. The positions have 0.1
                      | 0.008101  −0.173410  −0.984816 |
                      | 0.054564   0.983458  −0.172722 |
 
-    t_unit_fixture = (−0.1009, −0.0008, 0.7469) m
+    t_unit_fixture = (−0.0825, −0.0042, 0.5948) m
 
 Meaning:
 
 - Aim (column 1): (0.998477, 0.008101, 0.054564). The target line goes to the right in the image of camera A, and a little away from the camera.
 - Level (column 3): (0.017428, −0.984816, −0.172722). Up in the scene is approximately up in the image (−Y). The camera looks down by approximately 10 degrees.
-- Distance: √(0.1009² + 0.0008² + 0.7469²) = **0.7537 m**. This is in the range 0.5 m to 1.0 m.
-- Side check (section 6.5): the unit origin in the fixture frame is `−R_unit_fixtureᵀ · t_unit_fixture` = (0.0600, −0.7400, 0.1300) m. The y value is less than 0. Thus the unit is on the side of a right-handed player.
+- Distance: √(0.0825² + 0.0042² + 0.5948²) = **0.6005 m**. This is in the range 0.5 m to 0.7 m.
+- Side check (section 6.5): the unit origin in the fixture frame is `−R_unit_fixtureᵀ · t_unit_fixture` = (0.0500, −0.5900, 0.1000) m. The y value is less than 0. Thus the unit is on the side of a right-handed player.
 
 **Input 2: ball position of the shot (target frame origin).**
 
-    p0_unit = (−0.0901, −0.0294, 0.7373) m
+    p0_unit = (−0.0717, −0.0328, 0.5852) m
 
 **Input 3: two ball positions and their flash times.** The positions are in the unit frame. The flash times are from `flash_us` of the frame.
 
 | Flash | Flash time (`flash_us`, controller time) | Position in the unit frame (m) |
 | --- | --- | --- |
-| 1 | 48 213 600 µs | `p1_unit` = (−0.0607, −0.0351, 0.7366) |
-| 2 | 48 215 100 µs | `p2_unit` = (0.0351, −0.0536, 0.7342) |
+| 1 | 48 213 600 µs | `p1_unit` = (−0.0423, −0.0385, 0.5845) |
+| 2 | 48 215 100 µs | `p2_unit` = (0.0535, −0.0570, 0.5821) |
 
 **Step 1: time between the flashes.**
 
@@ -391,12 +391,12 @@ The ball moves to +X (to the target), to −Y (to the right) and to +Z (up).
 
 | Position | Camera A (x, y) | Camera B (x, y) | Ball image radius |
 | --- | --- | --- | --- |
-| `p0_unit` | (476.6, 346.3) | (295.7, 346.3) | 38.6 pixels |
-| `p1_unit` | (529.6, 336.0) | (348.6, 336.0) | 38.6 pixels |
-| `p2_unit` | (703.2, 302.2) | (521.6, 302.2) | 38.7 pixels |
+| `p0_unit` | (476.1, 324.8) | (248.3, 324.8) | 48.6 pixels |
+| `p1_unit` | (543.0, 311.7) | (314.9, 311.7) | 48.7 pixels |
+| `p2_unit` | (762.0, 268.9) | (533.0, 268.9) | 48.9 pixels |
 
 The ball moves to the right (x increases) and up (y decreases) in the image of each camera.
-The disparity `x_a − x_b` is 181.0 pixels for `p1_unit`. Then `Z = 1333.3 × 0.10 / 181.0 = 0.7366 m`, as in `p1_unit`.
+The disparity `x_a − x_b` is 228.1 pixels for `p1_unit`. Then `Z = 1333.3 × 0.10 / 228.1 = 0.5845 m`, as in `p1_unit`.
 
 ### 11.2 Example 2: the sign of the spin axis
 
