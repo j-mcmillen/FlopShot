@@ -453,7 +453,7 @@ The main window must be easy to read from the mat. The verdict is large and has 
 
 The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
 
-The status row gives the connections, the tee indicator and the arm state. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+The status row gives the connections, the free disk space, the tee indicator and the arm state. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
 
 | Text | When |
 | --- | --- |
@@ -505,15 +505,16 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions, the reason why the app cannot arm, and the free disk space (a badge with a colour: orange when the space is low). A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | NO BALL    | ARMED    |
-    | [Connect]              | [Connect]   | [Connect]   | Move it    | 287 s    |
-    |                        |             |             | 12 mm left |          |
-    | Session: driver-tests  ball images in a row 37 / 100                        |
-    |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
-    |   false triggers 2   attempts 41  missed 1   auto 41 min   412 GB free      |
+    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | 80 GB | NO BALL |ARMED|
+    | [Connect]              | [Connect]   | [Connect]   | free  | Move it |287 s|
+    |                        |             |             |       | 12 mm   |     |
+    |                        |             |             |       | left    |     |
+    | Session: driver-tests  ball images in a row 37 / 100                       |
+    |   first-trigger complete sets 38 of 40 (target 95 of 100)                  |
+    |   false triggers 2   attempts 41  missed 1   auto 41 min                   |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -530,7 +531,9 @@ The session row also gives the time that remains for automatic extensions, the r
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. When the window is too narrow for all of the session row, the texts become shorter in this order: first the reason why the app cannot arm, then the session name, then the counts and the time for automatic extensions. A shorter text shows its start and "...". The tooltip gives all of the text. At a width of 1366 pixels, the counts and the time for automatic extensions are complete.
+
+In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The free disk space is a badge in the free space between the connections and the tee indicator. Its colour is green when the space is sufficient, orange when the space is low, and red when the app cannot arm because of the space. When the window is narrow, the badge shows only the number of GB and "...". The tooltip gives the text of the core. The time for automatic extensions is only in the session row. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
 The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)".
 

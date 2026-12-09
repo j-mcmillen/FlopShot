@@ -1,9 +1,8 @@
 """The status row and the session row of the main window (design 10.1, issue #32).
 
 The status row: the controller (with the firmware version), camera A, camera B (with the
-mode), the tee indicator (ui/tee_status.py), the arm state with a countdown, the time that
-remains for automatic extensions, and the free disk space. Each connection has a button to
-connect again (``Reconnect``).
+mode), the free disk space, the tee indicator (ui/tee_status.py) and the arm state with a
+countdown. Each connection has a button to connect again (``Reconnect``).
 
 The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
 
@@ -34,15 +33,15 @@ import itertools
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, get_args
+from typing import Any, cast, get_args
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QFrame, QGridLayout, QLabel, QWidget
 
 from flopshot.core.outputs import ArmState, ArmStateName
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
-from flopshot.ui.fit import ElidedButton, ElidedLabel, two_line_width
+from flopshot.ui.fit import ElidedButton, ElidedLabel, PriorityRow, two_line_width
 from flopshot.ui.tee_status import TeeBadge, tee_indicator
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
@@ -52,6 +51,10 @@ FIRST_TRIGGER_TARGET = 95
 ATTEMPTS_WINDOW = 100
 
 NO_SESSION_TEXT = "Arm state not known (no session)"
+#: The space between two texts of the session row (pixels).
+SESSION_ROW_GAP_PX = 16
+#: The characters of "Session: <name>" that the session row shows at its minimum width.
+SESSION_NAME_MIN_CHARS = 16
 
 # ---------------------------------------------------------------- text (no Qt)
 
@@ -299,6 +302,14 @@ def disk_text(status: Any | None) -> tuple[str, str]:
     return f"{status.free_gb:.0f} GB free", colour
 
 
+def disk_min_text(status: Any | None) -> str:
+    """The text that the disk badge shows at its minimum width (with the ellipsis): the
+    number of GB, so that a narrow window never shows a part of the number."""
+    if status is None:
+        return "Disk"
+    return f"{status.free_gb:.0f}"
+
+
 # ---------------------------------------------------------------- widgets
 
 
@@ -344,8 +355,8 @@ def _set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None
 
 
 class StatusRow(QFrame):
-    """Controller, cameras, tee, arm state; reconnect buttons. (The session row gives the
-    time for automatic extensions and the free disk space.)"""
+    """Controller, cameras, free disk space, tee, arm state; reconnect buttons. (The session
+    row gives the time for automatic extensions.)"""
 
     reconnect = Signal(str)  # "controller", "a" or "b"
 
@@ -356,16 +367,19 @@ class StatusRow(QFrame):
         self.arm: Any | None = None
         self.maybe_armed_until_s: float | None = None
         self.tee: Any | None = None
+        self.disk: Any | None = None
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
         self.wall_clock: Callable[[], float] = time.time
         self._now_ns = 0
         # Two lines: each connection with its button below it, then the tee badge and the arm
-        # badge (both two lines high, so that the long texts can wrap). The automatic
-        # extensions and the free disk space are in the session row: a column of their own
-        # here made the window too wide for a 1366 x 768 screen on the Windows runner of CI
-        # (no fonts: each character is 1 em wide, a space too).
+        # badge (both two lines high, so that the long texts can wrap). The free disk space
+        # is in the free column between the connections and the tee badge: a badge that
+        # elides to its number of GB. A column of its own (and the automatic extensions,
+        # which are in the session row) made the window too wide for a 1366 x 768 screen on
+        # the Windows runner of CI (no fonts: each character is 1 em wide, a space too). In
+        # the session row, the disk badge cut the session name and the counts (review F3).
         layout = QGridLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setHorizontalSpacing(6)
@@ -374,6 +388,7 @@ class StatusRow(QFrame):
         self.camera_labels = {"a": _badge(), "b": _badge()}
         self.tee_label = TeeBadge()
         self.arm_label = ArmBadge()
+        self.disk_label = cast(ElidedLabel, _badge(12))
         self.reconnect_buttons: dict[str, ElidedButton] = {}
         for column, (target, label) in enumerate(
             (
@@ -391,6 +406,7 @@ class StatusRow(QFrame):
             self.reconnect_buttons[target] = button
             layout.addWidget(button, 1, column)
         layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
+        layout.addWidget(self.disk_label, 0, 3, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.tee_label, 0, 4, 2, 1)
         layout.addWidget(self.arm_label, 0, 5, 2, 1)
         self.refresh()
@@ -419,6 +435,11 @@ class StatusRow(QFrame):
         self.arm_not_sent = text
         self._refresh_arm()
 
+    def set_disk(self, status: Any) -> None:
+        """The last ``DiskStatusEvent`` of the core."""
+        self.disk = status
+        self._refresh_disk()
+
     def set_tee(self, event: Any) -> None:
         """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
         self.tee = event
@@ -427,7 +448,7 @@ class StatusRow(QFrame):
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
-        self.link_status, self.arm, self.tee = None, None, None
+        self.link_status, self.arm, self.tee, self.disk = None, None, None, None
         self.arm_not_sent = ""
         self.maybe_armed_until_s = maybe_armed_until_s
         self.cameras = {"a": None, "b": None}
@@ -445,7 +466,14 @@ class StatusRow(QFrame):
             status = self.cameras[camera]
             text, colour = camera_text(camera, status)
             _set_badge(label, text, colour, "" if status is None else status.text)
+        self._refresh_disk()
         self._refresh_arm()
+
+    def _refresh_disk(self) -> None:
+        text, colour = disk_text(self.disk)
+        # The minimum text first: setText updates the geometry.
+        self.disk_label.min_text = disk_min_text(self.disk)
+        _set_badge(self.disk_label, text, colour, "" if self.disk is None else self.disk.text)
 
     def _refresh_arm(self) -> None:
         link = self.link_status
@@ -465,19 +493,21 @@ class StatusRow(QFrame):
 
 class SessionRow(QFrame):
     """Session name, the counts of critical path stage 3 (``SessionCountsEvent``), the time
-    for automatic extensions, the reason why the app cannot arm, and the free disk space."""
+    for automatic extensions and the reason why the app cannot arm."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.name = ""
         self.counts: Any | None = None
         self.arm: Any | None = None
-        self.disk: Any | None = None
         self._now_ns = 0
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(6, 2, 6, 2)
         # One line (design 10.1). A narrow window shows the start of each text; the tooltip
-        # gives all of it.
+        # gives all of it. The width goes first to the counts and the time for automatic
+        # extensions, then to the session name, then to the reason why the app cannot arm
+        # (which also has the free width). Thus at 1366 px the counts are complete (review F3).
+        layout = PriorityRow(self)
+        layout.setContentsMargins(6, 2, 6, 2)
+        layout.setSpacing(SESSION_ROW_GAP_PX)
         self.name_label = ElidedLabel()
         self.row_label = ElidedLabel()
         self.first_trigger_label = ElidedLabel()
@@ -507,12 +537,8 @@ class SessionRow(QFrame):
             self.auto_label,
         ):
             style.set_font(label, 12, bold=label is self.name_label)
-            layout.addWidget(label)
-            layout.addSpacing(10)
-        layout.addWidget(self.reason_label, 1)
-        # The free disk space: a coloured badge that does not elide (a short value).
-        self.disk_label = _badge(12, elide=False)
-        layout.addWidget(self.disk_label)
+            layout.add(label, priority=1 if label is self.name_label else 0)
+        layout.add(self.reason_label, priority=2, stretch=1)
         self.refresh()
 
     def set_name(self, name: str) -> None:
@@ -527,13 +553,9 @@ class SessionRow(QFrame):
         self.arm = arm
         self.refresh()
 
-    def set_disk(self, status: Any) -> None:
-        self.disk = status
-        self.refresh()
-
     def clear(self) -> None:
-        """No session: no name, no counts, no arm, no disk status."""
-        self.name, self.counts, self.arm, self.disk = "", None, None, None
+        """No session: no name, no counts, no arm."""
+        self.name, self.counts, self.arm = "", None, None
         self.refresh()
 
     def tick(self, now_ns: int) -> None:
@@ -541,7 +563,10 @@ class SessionRow(QFrame):
         self.auto_label.setText(f"auto {auto_text(self.arm, now_ns)}")
 
     def refresh(self) -> None:
-        self.name_label.setText(f"Session: {self.name}" if self.name else "No session")
+        name = f"Session: {self.name}" if self.name else "No session"
+        # At its minimum width the name shows its start (the other texts show less).
+        self.name_label.min_text = name[:SESSION_NAME_MIN_CHARS]
+        self.name_label.setText(name)
         row, first, false, attempts = counts_texts(self.counts)
         self.row_label.setText(row)
         self.first_trigger_label.setText(first)
@@ -549,5 +574,3 @@ class SessionRow(QFrame):
         self.attempts_label.setText(attempts)
         self.auto_label.setText(f"auto {auto_text(self.arm, self._now_ns)}")
         self.reason_label.setText(cannot_arm_text(self.arm))
-        text, colour = disk_text(self.disk)
-        _set_badge(self.disk_label, text, colour, "" if self.disk is None else self.disk.text)

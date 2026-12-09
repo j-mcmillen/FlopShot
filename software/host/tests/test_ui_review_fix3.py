@@ -1,0 +1,164 @@
+"""UI: regression tests of the third app review (final check finding F3): the free disk space
+is a badge in the status row, and the session row gives its width to the counts first."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QPoint
+from PySide6.QtWidgets import QLabel, QWidget
+from test_ui_main_window import arm, assert_fits_the_screen, fill_with_long_texts
+from ui_rig import (
+    UiRig,
+    process_events,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
+
+from flopshot.core import outputs as out
+from flopshot.ui import fake, style
+from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
+from flopshot.ui.main_window import MainWindow
+
+S = 1_000_000_000
+SHORT_NAME = "garage-2026-12-08"
+LONG_NAME = "driver-tests-of-the-twentieth-of-december-with-the-new-mat-and-the-long-name"
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Iterator[UiRig]:
+    with UiRig(tmp_path / "ui") as r:
+        yield r
+
+
+def _inside(window: MainWindow, widget: QWidget) -> bool:
+    corner = widget.mapTo(window, QPoint(widget.width(), widget.height()))
+    return widget.isVisible() and window.rect().contains(corner - QPoint(1, 1))
+
+
+def _counts_labels(window: MainWindow) -> list[ElidedLabel]:
+    row = window.session_row
+    return [
+        row.row_label,
+        row.first_trigger_label,
+        row.false_label,
+        row.attempts_label,
+        row.auto_label,
+    ]
+
+
+def _reviewer_scene(rig: UiRig, name: str, armed: bool) -> None:
+    """The scene of the reviewer (review-tw/final exp/ui_fit2.py)."""
+    rig.start(name)
+    now = rig.clock.value
+    if armed:
+        state = arm(now, "armed", arm_end_ns=now + 299 * S, auto_end_ns=now + 3600 * S)
+    else:
+        reason = "The free disk space is less than 2 GB."
+        state = arm(now, "idle", can_arm=False, reason=reason)
+    rig.emit(
+        state,
+        out.DiskStatusEvent(1, 1.4, "critical", True, "1 GB free"),
+        fake.SessionCountsEvent(1, 12, 10, 2, 40, 30, 5),
+    )
+    rig.window.resize(1366, 768)
+    process_events()
+
+
+@pytest.mark.parametrize("armed", [True, False], ids=["armed", "cannot arm"])
+@pytest.mark.parametrize("name", [SHORT_NAME, LONG_NAME], ids=["short name", "long name"])
+def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) -> None:
+    """F3: with the disk badge in the session row, the session name and the four counts
+    were cut at 1366 px. The counts and the time for automatic extensions now get the width
+    first; the session name next; the reason why the app cannot arm last."""
+    _reviewer_scene(rig, name, armed)
+    window = rig.window
+    for label in _counts_labels(window):
+        assert not label.is_elided(), label.text()
+        assert _inside(window, label), label.text()
+    row = window.session_row
+    if armed and name == SHORT_NAME:
+        assert row.name_label.shown_text() == f"Session: {SHORT_NAME}"
+    else:
+        assert row.name_label.shown_text().startswith("Session: ")
+    if not armed:
+        assert row.reason_label.shown_text().startswith("Cannot arm")
+        assert _inside(window, row.reason_label)
+    disk = window.status_row.disk_label
+    assert disk.shown_text() == "1 GB free" and _inside(window, disk)
+    assert style.FAIL in disk.styleSheet()
+
+
+def test_the_disk_badge_elides_to_its_number(rig: UiRig) -> None:
+    """The disk badge is in the free column of the status row. At the minimum width of the
+    window it shows the number of GB (never a part of it) and the ellipsis; the tooltip gives
+    the full text."""
+    fill_with_long_texts(rig)
+    window = rig.window
+    hint = assert_fits_the_screen(window)
+    disk = window.status_row.disk_label
+    assert disk.text() == "1863 GB free"
+    window.resize(hint.width(), hint.height())
+    process_events()
+    for width in (hint.width(), 1366):
+        # The connections are cut too: this scene has the widest texts of each badge.
+        window.resize(width, max(hint.height(), 768))
+        process_events()
+        shown = disk.shown_text()
+        assert shown == "1863 GB free" or (shown.startswith("1863") and shown.endswith(ELLIPSIS))
+        assert _inside(window, disk)
+        assert disk.tooltip_text().startswith("1863 GB free")
+        # The session row counts are complete at 1366 px, also with the long texts.
+        assert width < 1366 or not any(label.is_elided() for label in _counts_labels(window))
+    window.resize(1700, 768)
+    process_events()
+    assert disk.shown_text() == "1863 GB free"
+
+
+def test_no_session_clears_the_disk_badge(rig: UiRig) -> None:
+    rig.start()
+    rig.emit(out.DiskStatusEvent(1, 412.0, "ok", False, "412 GB free"))
+    disk = rig.window.status_row.disk_label
+    assert disk.text() == "412 GB free" and style.OK in disk.styleSheet()
+    rig.window.status_row.clear()
+    assert disk.text() == "Disk -" and disk.min_text == "Disk"
+
+
+def test_a_priority_row_elides_the_last_priority_first(rig: UiRig) -> None:
+    """``PriorityRow``: the minimum width first, then each priority up to its size hint, then
+    the stretch. (A ``QHBoxLayout`` takes an equal part from each text.)"""
+    row = QWidget()
+    layout = PriorityRow(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    first = ElidedLabel("the first text of the row")
+    second = ElidedLabel("the second text of the row")
+    last = ElidedLabel("the last text, which elides first", min_text="the")
+    layout.add(second, priority=1)
+    layout.add(first, priority=0)
+    layout.add(last, priority=2, stretch=1)
+    hidden = QLabel("hidden")
+    layout.add(hidden)
+    hidden.hide()
+    row.show()
+    full = layout.sizeHint().width()
+    assert full == sum(w.sizeHint().width() for w in (first, second, last)) + 2 * 4
+    assert (
+        layout.minimumSize().width()
+        == sum(w.minimumSizeHint().width() for w in (first, second, last)) + 2 * 4
+    )
+    row.resize(full - 30, 20)
+    process_events()
+    assert not first.is_elided() and not second.is_elided() and last.is_elided()
+    assert last.shown_text().startswith("the") and last.width() < last.sizeHint().width()
+    short = full - (last.sizeHint().width() - last.minimumSizeHint().width()) - 30
+    row.resize(short, 20)
+    process_events()
+    assert not first.is_elided() and second.is_elided()
+    assert last.width() == last.minimumSizeHint().width()
+    row.resize(full + 100, 20)
+    process_events()
+    assert last.width() == last.sizeHint().width() + 100  # the stretch takes the rest
+    assert second.x() == 0 and first.x() == second.width() + 4  # the order of the row
+    row.deleteLater()

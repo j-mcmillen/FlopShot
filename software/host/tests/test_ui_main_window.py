@@ -68,11 +68,13 @@ def test_status_row_shows_connections_and_disk(rig: UiRig) -> None:
     assert row.camera_labels["a"].text() == "Camera A OK trigger"
     assert row.camera_labels["b"].text() == "Camera B DISCONNECTED"
     assert style.FAIL in row.camera_labels["b"].styleSheet()
-    # The free disk space is in the session row (the status row was too wide on Windows).
-    disk = rig.window.session_row.disk_label
-    assert disk.text() == "8 GB free"
+    # The free disk space is a badge in the free column of the status row (review F3: in
+    # the session row it cut the session name and the counts). The time for automatic
+    # extensions is only in the session row.
+    disk = row.disk_label
+    assert disk.text() == "8 GB free" and disk.toolTip() == "8 GB free: low"
     assert style.WARNING in disk.styleSheet()
-    assert not hasattr(row, "disk_label") and not hasattr(row, "auto_label")
+    assert not hasattr(rig.window.session_row, "disk_label") and not hasattr(row, "auto_label")
     rig.emit(out.LinkStatus(2, False, False, "port lost"))
     assert row.controller_label.text() == "Controller DISCONNECTED"
     assert any("port lost" in e for e in rig.window.messages.entries())

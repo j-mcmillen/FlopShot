@@ -263,7 +263,7 @@ class MainWindow(QMainWindow):
         ev.dump_progress.connect(self.verdict_bar.show_dump)
         ev.labels_changed.connect(self.on_labels_changed)
         ev.current_values.connect(self.on_current_values)
-        ev.disk_status.connect(self.session_row.set_disk)
+        ev.disk_status.connect(self.status_row.set_disk)
         ev.message.connect(self.on_message)
         ev.session_counts.connect(self.session_row.set_counts)
         ev.fault_raised.connect(self.on_fault_raised)
