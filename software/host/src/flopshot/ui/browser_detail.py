@@ -20,6 +20,7 @@ from flopshot.ui.browser_model import local_text, reports_text, verdict_colour, 
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.last_shot import TRIGGER_TEXT, ChecksList, ImagePair
 from flopshot.ui.radar_plot import RadarPlot
+from flopshot.ui.tee_settings import tee_detail, tee_of, tee_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +39,8 @@ class DetailPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.summary: Any = None
+        #: The result of the ball-gone check of the record read from the disk ("" if none).
+        self.tee_text = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         header = QHBoxLayout()
@@ -91,12 +94,20 @@ class DetailPanel(QWidget):
         reports = reports_text(summary)
         if reports:
             parts.append(reports.upper())
+        if self.tee_text:
+            parts.append(self.tee_text)
         if summary.note:
             parts.append(f"Note: {summary.note}")
         self.labels.setText("   ".join(parts))
 
+    def _set_tee(self, record: Any) -> None:
+        tee = None if record is None else tee_of(record, getattr(record, "labels", None))
+        self.tee_text = tee_text(tee)
+        self.labels.setToolTip(tee_detail(tee))
+
     def show_none(self, text: str) -> None:
         self.summary = None
+        self._set_tee(None)
         self.badge.setText("-")
         self.badge.setStyleSheet(style.badge_css(style.NEUTRAL))
         self.info.setText(text)
@@ -106,14 +117,16 @@ class DetailPanel(QWidget):
         self.radar_plot.clear_plot("No record")
 
     def show_loading(self, summary: Any) -> None:
+        self._set_tee(None)
         self._header(summary)
         self.image_pair.show_text("loading")
         self.checks_list.show_checks(None, "Loading")
         self.radar_plot.clear_plot("Loading")
 
     def show_record(self, summary: Any, detail: Detail) -> None:
-        self._header(summary)
         record = detail.record
+        self._set_tee(record)
+        self._header(summary)
         if summary.kind == "missed":
             self.image_pair.show_text("a missed-shot record has no images")
             status = getattr(record, "status", None) or "-"
@@ -124,6 +137,7 @@ class DetailPanel(QWidget):
         self.radar_plot.show_record(record)
 
     def show_error(self, summary: Any, text: str) -> None:
+        self._set_tee(None)
         self._header(summary)
         self.image_pair.show_text("the record cannot be read")
         self.checks_list.show_checks(None, text)

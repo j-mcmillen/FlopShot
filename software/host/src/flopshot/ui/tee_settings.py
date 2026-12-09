@@ -1,0 +1,293 @@
+"""Tee watcher settings on the UI side (issues #53 and #54). No Qt widgets.
+
+The UI sends the tee watcher settings with ``SetTeeWatch(enabled, config)``: the setup preview
+(the tee zones) and the settings window (on/off, watch flashes, still time). Each window starts
+from the same base (``base_tee_watch``):
+
+1. the ``SetTeeWatch`` that the app sent in this session (``AppProxy.tee_watch``), else
+2. the last ``SetTeeWatch`` that the app sent in an earlier session (``AppProxy.
+   remembered_tee_watch``, kept in the preference store), else
+3. the default: off, no zones.
+
+The app never sends the remembered settings by itself: a new session starts with the tee
+watcher off (contract section 3) until the user saves the zones in the setup preview or turns
+the tee watcher on in the settings window.
+
+The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
+and the automatic false-trigger report (history source "auto").
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import math
+from collections.abc import Mapping
+from dataclasses import fields, replace
+from typing import Any, Protocol
+
+from flopshot.core.commands import SetTeeWatch
+from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
+
+log = logging.getLogger(__name__)
+
+CAMERA_IDS: tuple[CameraId, ...] = ("a", "b")
+#: The key of the remembered settings in the preference store (QSettings).
+STORE_KEY = "tee_watch"
+#: Still time of the settings window (owner: 1 s).
+STILL_MIN_S = 0.5
+STILL_MAX_S = 3.0
+STILL_DEFAULT_S = 1.0
+#: History source of the automatic false-trigger report (contract section 3).
+AUTO_SOURCE = "auto"
+
+NEXT_ARM_TEXT = "The tee watcher settings apply at the next arm."
+
+
+class Store(Protocol):
+    """The part of ``QSettings`` that this module uses."""
+
+    def value(self, key: str) -> Any: ...
+
+    def setValue(self, key: str, value: Any) -> None: ...  # noqa: N802 (Qt name)
+
+    def sync(self) -> None: ...
+
+
+# ---------------------------------------------------------------- JSON of the settings
+
+
+def config_to_json(config: TeeWatchConfig) -> dict[str, Any]:
+    """All fields of the config; the zones as ``{"a": {"cx": .., "cy": .., "r": ..}}``."""
+    out: dict[str, Any] = {}
+    for f in fields(config):
+        value = getattr(config, f.name)
+        if f.name == "zones":
+            out["zones"] = {
+                cam: {"cx": zone.cx, "cy": zone.cy, "r": zone.r} for cam, zone in value.items()
+            }
+        else:
+            out[f.name] = value
+    return out
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
+def zone_from_json(raw: Any) -> TeeZone | None:
+    """A zone with a finite centre and a radius above 0, else None."""
+    if not isinstance(raw, Mapping):
+        return None
+    cx, cy, r = (_number(raw.get(k)) for k in ("cx", "cy", "r"))
+    if cx is None or cy is None or r is None or r <= 0:
+        return None
+    return TeeZone(cx, cy, r)
+
+
+def config_from_json(raw: Any) -> TeeWatchConfig:
+    """The config of ``config_to_json``. Unknown or bad values give the default value."""
+    config = TeeWatchConfig()
+    if not isinstance(raw, Mapping):
+        return config
+    changes: dict[str, Any] = {}
+    zones_raw = raw.get("zones")
+    if isinstance(zones_raw, Mapping):
+        zones: dict[CameraId, TeeZone] = {}
+        for cam in CAMERA_IDS:
+            zone = zone_from_json(zones_raw.get(cam))
+            if zone is not None:
+                zones[cam] = zone
+        changes["zones"] = zones
+    for f in fields(config):
+        if f.name == "zones" or f.name not in raw:
+            continue
+        default = getattr(config, f.name)
+        value = raw[f.name]
+        if isinstance(default, bool):
+            if isinstance(value, bool):
+                changes[f.name] = value
+        elif isinstance(default, int | float):
+            number = _number(value)
+            if number is not None:
+                changes[f.name] = number
+    return replace(config, **changes)
+
+
+def tee_watch_to_text(value: SetTeeWatch) -> str:
+    return json.dumps({"enabled": value.enabled, "config": config_to_json(value.config)})
+
+
+def tee_watch_from_text(text: Any) -> SetTeeWatch | None:
+    """The settings of ``tee_watch_to_text``, or None for an empty or damaged text."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        log.warning("the remembered tee watcher settings are damaged: ignored")
+        return None
+    if not isinstance(raw, Mapping):
+        return None
+    config = config_from_json(raw.get("config"))
+    enabled = raw.get("enabled") is True and bool(config.zones)
+    return SetTeeWatch(enabled, config)
+
+
+def load_remembered(store: Store | None) -> SetTeeWatch | None:
+    if store is None:
+        return None
+    return tee_watch_from_text(store.value(STORE_KEY))
+
+
+def save_remembered(store: Store | None, value: SetTeeWatch) -> None:
+    if store is None:
+        return
+    store.setValue(STORE_KEY, tee_watch_to_text(value))
+    store.sync()
+
+
+# ---------------------------------------------------------------- the base of an edit
+
+
+def default_tee_watch() -> SetTeeWatch:
+    return SetTeeWatch(False, TeeWatchConfig())
+
+
+def session_tee_watch(proxy: object) -> SetTeeWatch | None:
+    """The ``SetTeeWatch`` that the app sent in this session, or None."""
+    value = getattr(proxy, "tee_watch", None)
+    return value if isinstance(value, SetTeeWatch) else None
+
+
+def base_tee_watch(proxy: object) -> tuple[SetTeeWatch, str]:
+    """The settings to start an edit from, and where they come from: ``"session"``,
+    ``"remembered"`` or ``"default"`` (see the module)."""
+    current = session_tee_watch(proxy)
+    if current is not None:
+        return current, "session"
+    remembered = getattr(proxy, "remembered_tee_watch", None)
+    if isinstance(remembered, SetTeeWatch):
+        return remembered, "remembered"
+    return default_tee_watch(), "default"
+
+
+def with_zones(proxy: object, zones: Mapping[CameraId, TeeZone | None]) -> SetTeeWatch:
+    """The ``SetTeeWatch`` that the setup preview sends: the base with these zones.
+
+    Saving a zone turns the tee watcher on (contract section 3: off until the owner sets a
+    zone), except when the user turned it off in this session. Without a zone it is off:
+    the controller would keep the ball gate closed.
+    """
+    base, source = base_tee_watch(proxy)
+    clean: dict[CameraId, TeeZone] = {
+        cam: zone for cam, zone in zones.items() if zone is not None and cam in CAMERA_IDS
+    }
+    explicitly_off = source == "session" and not base.enabled and bool(base.config.zones)
+    enabled = bool(clean) and not explicitly_off
+    return SetTeeWatch(enabled, replace(base.config, zones=clean))
+
+
+def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> SetTeeWatch:
+    """The ``SetTeeWatch`` that the settings window sends: the base zones with these values."""
+    base, _source = base_tee_watch(proxy)
+    still = min(max(float(still_s), STILL_MIN_S), STILL_MAX_S)
+    return SetTeeWatch(bool(enabled), replace(base.config, lit=bool(lit), still_s=still))
+
+
+def zone_text(zone: TeeZone | None) -> str:
+    if zone is None:
+        return "no zone"
+    return f"centre {zone.cx:.0f}, {zone.cy:.0f} px, radius {zone.r:.0f} px"
+
+
+def zones_text(config: TeeWatchConfig) -> str:
+    """``Camera A: centre 640, 400 px, radius 80 px. Camera B: no zone.``"""
+    return " ".join(
+        f"Camera {cam.upper()}: {zone_text(config.zones.get(cam))}." for cam in CAMERA_IDS
+    )
+
+
+# ---------------------------------------------------------------- record texts
+
+
+def _as_mapping(value: Any) -> Mapping[str, Any] | None:
+    if isinstance(value, Mapping):
+        return value
+    to_json = getattr(value, "to_json", None)
+    if callable(to_json):
+        out = to_json()
+        return out if isinstance(out, Mapping) else None
+    return None
+
+
+def tee_of(record: Any = None, labels: Any = None) -> Mapping[str, Any] | None:
+    """The ``tee`` object of a record (shot-record-format.md), or None.
+
+    The record can have it as a field (``record.tee``) or as an unknown field of the format
+    (``record.extra["tee"]``). The core can also give the result later with the labels
+    (``labels.extra["tee"]``, the labels update path): that one is newer and wins.
+    """
+    found: Mapping[str, Any] | None = None
+    for holder in (record, labels):
+        if holder is None:
+            continue
+        value = _as_mapping(getattr(holder, "tee", None))
+        if value is None:
+            extra = getattr(holder, "extra", None)
+            if isinstance(extra, Mapping):
+                value = _as_mapping(extra.get("tee"))
+        if value is not None:
+            found = value
+    return found
+
+
+GONE_TEXTS = {
+    "gone": "Tee: ball gone",
+    "still_there": "Tee: BALL STILL THERE",
+    "unknown": "Tee: not known",
+}
+
+
+def tee_text(tee: Mapping[str, Any] | None) -> str:
+    """The result of the ball-gone check for the verdict bar, or ``""`` without a result."""
+    if tee is None:
+        return ""
+    gone = tee.get("gone")
+    if gone is None:
+        return "Tee: not checked"
+    return GONE_TEXTS.get(str(gone), f"Tee: {gone}")
+
+
+def tee_detail(tee: Mapping[str, Any] | None) -> str:
+    """A tooltip: the reason and the position of the ball when the gate opened."""
+    if tee is None:
+        return ""
+    parts = []
+    reason = tee.get("gone_reason")
+    if reason:
+        parts.append(str(reason))
+    frames = tee.get("gone_frames")
+    if isinstance(frames, int) and not isinstance(frames, bool):
+        parts.append(f"{frames} frames checked.")
+    dx, dy = _number(tee.get("ready_dx_mm")), _number(tee.get("ready_dy_mm"))
+    if dx is not None and dy is not None:
+        parts.append(f"Ball at the gate: {dx:+.1f} mm x, {dy:+.1f} mm y from the tee mark.")
+    still = _number(tee.get("still_s"))
+    if still is not None:
+        parts.append(f"Still for {still:.1f} s.")
+    return " ".join(parts)
+
+
+def false_trigger_is_auto(labels: Any) -> bool:
+    """True when the false-trigger report is on and its last change came from the app
+    (history source "auto"), not from the user."""
+    if labels is None or not getattr(labels, "false_trigger", False):
+        return False
+    for change in reversed(tuple(getattr(labels, "history", ()) or ())):
+        if getattr(change, "field", None) == "reports.false_trigger":
+            return getattr(change, "source", None) == AUTO_SOURCE
+    return False

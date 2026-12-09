@@ -10,6 +10,12 @@ The window needs a running session: if the proxy does not send ``SetPreview(open
 (no session), the window closes at once. It also closes when the app of the session ends
 (``app_ended``), also after a failed end.
 
+The tee zone tool (tee watcher, issues #53 and #54; ui/tee_zone.py): on each camera image,
+click the centre of the tee zone and drag the radius, or type the values below the image.
+Clear removes the zone of a camera. "Save tee zones" sends ``SetTeeWatch`` with the zones
+(ui/tee_settings.py ``with_zones``). The overlay shows the zone (dashed until it is saved) and,
+if the detector package can be imported, the ball that it finds in the stream frames.
+
 The window reads the frames with ``latest_frame(camera)`` from a QTimer in the UI thread. It
 never touches the link, the camera services or the storage. It decodes and paints a camera
 view only when the camera gives a new frame (or the view changes its size). A JPEG frame
@@ -19,6 +25,7 @@ whose header gives a size other than the size of the frame is not decoded.
 from __future__ import annotations
 
 import contextlib
+import math
 import time
 from collections import deque
 from collections.abc import Callable
@@ -28,7 +35,17 @@ from typing import TYPE_CHECKING, Any, Protocol
 import cv2
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPaintEvent, QPen, QPixmap, QResizeEvent
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPen,
+    QPixmap,
+    QResizeEvent,
+)
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -41,13 +58,26 @@ from PySide6.QtWidgets import (
 
 from flopshot.cameras.payload import jpeg_info
 from flopshot.core import commands as cmd
+from flopshot.teewatch.types import CameraId, TeeView, TeeZone
+from flopshot.ui import tee_settings as tee
 from flopshot.ui.focus import BestFocus, focus_value
+from flopshot.ui.status import can_be_armed
+from flopshot.ui.tee_zone import (
+    CLICK_PX,
+    DEFAULT_ZONE_R_PX,
+    PreviewDetector,
+    ZoneRow,
+    clamp_zone,
+    make_detector,
+    paint_zone,
+    to_image,
+)
 
 if TYPE_CHECKING:
     from flopshot.cameras.interface import Frame
     from flopshot.core.outputs import CameraStatus
 
-CAMERAS: tuple[str, ...] = ("a", "b")
+CAMERAS: tuple[CameraId, ...] = ("a", "b")
 # About 15 updates in one second.
 UPDATE_INTERVAL_MS = 66
 # The frames per second are measured over this time.
@@ -61,6 +91,12 @@ NOTE_TEXT = (
     "The strobe is not armed while this window is open. The cameras are in stream mode. "
     "Close this window before you push R to arm the strobe."
 )
+TEE_HELP_TEXT = (
+    "Tee zone: click the centre of the tee on the image and drag to set the radius, or type "
+    "the values. Then push Save tee zones."
+)
+NO_DETECTOR_TEXT = "The ball finder is not available: the images show the zones only."
+REMEMBERED_TEXT = "These are the tee zones of an earlier session. Check them, then push Save."
 
 
 class PreviewEvents(Protocol):
@@ -69,6 +105,8 @@ class PreviewEvents(Protocol):
     camera_status: Any  # Signal(object): CameraStatus
     session_ended: Any  # Signal(object): SessionEnded
     # Optional: app_ended (Signal(object): AppEnded, ui/bridge.py). The window closes on it.
+    # Optional: tee_watch_sent (Signal(object): SetTeeWatch, ui/bridge.py). The tee overlay
+    # follows the settings of the settings window.
 
 
 class PreviewProxy(Protocol):
@@ -225,6 +263,13 @@ class CameraView(QWidget):
         self._array: np.ndarray | None = None  # keeps the memory of _qimage
         self._scaled: QPixmap | None = None  # the image at the size of the view
         self._painted_lines: tuple[str, str] | None = None
+        # Tee zone tool: the zone (image pixels), saved or not, the detector result, and the
+        # callback for a zone that the user draws (camera, zone).
+        self.zone: TeeZone | None = None
+        self.zone_saved = False
+        self.tee_view: TeeView | None = None
+        self.zone_drawn: Callable[[str, TeeZone], None] | None = None
+        self._press: QPointF | None = None
         self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
@@ -246,6 +291,55 @@ class CameraView(QWidget):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
         self._scaled = None
         super().resizeEvent(event)
+
+    def image_target(self) -> QRectF:
+        """The rectangle of the image in the view (empty without an image)."""
+        if self._qimage is None:
+            return QRectF()
+        return image_rect(self._qimage.width(), self._qimage.height(), QRectF(self.rect()))
+
+    def _image_point(self, point: QPointF) -> QPointF | None:
+        if self._qimage is None:
+            return None
+        return to_image(point, self.image_target(), self._qimage.width(), self._qimage.height())
+
+    def _set_drawn_zone(self, zone: TeeZone) -> None:
+        if self._qimage is None:
+            return
+        self.zone = clamp_zone(zone, self._qimage.width(), self._qimage.height())
+        self.zone_saved = False
+        self.update()
+        if self.zone_drawn is not None:
+            self.zone_drawn(self.feed.camera, self.zone)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
+        """Click: the centre of the tee zone (the radius stays, or the default radius)."""
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        point = self._image_point(event.position())
+        if point is None:
+            return
+        self._press = event.position()
+        r = self.zone.r if self.zone is not None else DEFAULT_ZONE_R_PX
+        self._set_drawn_zone(TeeZone(point.x(), point.y(), r))
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
+        """Drag: the radius is the distance from the centre."""
+        press = self._press
+        if press is None or self.zone is None or self._qimage is None:
+            return
+        moved = event.position() - press
+        if math.hypot(moved.x(), moved.y()) < CLICK_PX:
+            return
+        target = self.image_target()
+        scale = target.width() / self._qimage.width() if not target.isEmpty() else 1.0
+        r = math.hypot(moved.x(), moved.y()) / scale
+        self._set_drawn_zone(TeeZone(self.zone.cx, self.zone.cy, r))
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt name)
+        self._press = None
+        super().mouseReleaseEvent(event)
 
     def _scaled_pixmap(self, target: QRectF) -> QPixmap | None:
         """The image scaled to ``target`` once for each new frame or size (smooth)."""
@@ -304,6 +398,10 @@ class CameraView(QWidget):
                 painter.drawPixmap(target.topLeft(), pixmap)
                 self._paint_cross(painter, target)
                 self._paint_focus_bar(painter, target)
+                assert self._qimage is not None
+                paint_zone(
+                    painter, target, self._qimage.width(), self.zone, self.zone_saved, self.tee_view
+                )
             self._paint_text(painter, area, top, Qt.AlignmentFlag.AlignTop)
             self._paint_text(painter, area, bottom, Qt.AlignmentFlag.AlignBottom)
         finally:
@@ -382,27 +480,58 @@ class PreviewWindow(QDialog):
 
         self.feeds = {c: CameraFeed(c) for c in CAMERAS}
         self.views = {c: CameraView(self.feeds[c], clock, self) for c in CAMERAS}
+        self.zone_rows = {c: ZoneRow(c, self) for c in CAMERAS}
+        self._image_sizes: dict[str, tuple[int, int]] = {}
 
         note = QLabel(NOTE_TEXT, self)
         note.setWordWrap(True)
         note.setStyleSheet("font-weight: bold; color: #b06000;")
         images = QHBoxLayout()
         for c in CAMERAS:
-            images.addWidget(self.views[c], 1)
+            column = QVBoxLayout()
+            column.addWidget(self.views[c], 1)
+            column.addWidget(self.zone_rows[c])
+            images.addLayout(column, 1)
+            self.views[c].zone_drawn = self.on_zone_drawn
+            self.zone_rows[c].changed.connect(self.on_zone_typed)
         self.reset_button = QPushButton("Reset best focus", self)
         self.reset_button.setAutoDefault(False)
         self.reset_button.clicked.connect(self.reset_best)
         self.close_button = QPushButton("Close", self)
         self.close_button.setAutoDefault(False)
         self.close_button.clicked.connect(self.close)
+        self.save_zones_button = QPushButton("Save tee zones", self)
+        self.save_zones_button.setObjectName("tee_save")
+        self.save_zones_button.setAutoDefault(False)
+        self.save_zones_button.clicked.connect(self.save_zones)
+        self.tee_label = QLabel(TEE_HELP_TEXT, self)
+        self.tee_label.setObjectName("tee_status")
+        self.tee_label.setWordWrap(True)
         buttons = QHBoxLayout()
         buttons.addWidget(self.reset_button)
-        buttons.addStretch(1)
+        buttons.addWidget(self.save_zones_button)
+        buttons.addWidget(self.tee_label, 1)
         buttons.addWidget(self.close_button)
         layout = QVBoxLayout(self)
         layout.addWidget(note)
         layout.addLayout(images, 1)
         layout.addLayout(buttons)
+
+        # Tee zones: start from the settings of this session (or of an earlier session).
+        self.detector = PreviewDetector(make_detector())
+        base, source = tee.base_tee_watch(proxy)
+        self._tee_base = base.config
+        self.zones_saved = source == "session"
+        for c in CAMERAS:
+            zone = base.config.zones.get(c)
+            self.views[c].zone = zone
+            self.views[c].zone_saved = self.zones_saved
+            self.zone_rows[c].set_zone(zone)
+        if source == "remembered" and base.config.zones:
+            self.tee_label.setText(REMEMBERED_TEXT)
+        elif not self.detector.available:
+            self.tee_label.setText(f"{TEE_HELP_TEXT} {NO_DETECTOR_TEXT}")
+        self._configure_detector()
 
         self._connections: list[tuple[Any, Callable[..., None]]] = [
             (proxy.events.camera_status, self.on_camera_status),
@@ -411,6 +540,9 @@ class PreviewWindow(QDialog):
         app_ended = getattr(proxy.events, "app_ended", None)
         if app_ended is not None:
             self._connections.append((app_ended, self.on_session_ended))
+        tee_sent = getattr(proxy.events, "tee_watch_sent", None)
+        if tee_sent is not None:
+            self._connections.append((tee_sent, self.on_tee_watch_sent))
         app = QCoreApplication.instance()
         if app is not None:
             self._connections.append((app.aboutToQuit, self._finish))
@@ -458,9 +590,87 @@ class PreviewWindow(QDialog):
                 feed.error = f"no frame: {type(exc).__name__}: {exc}"
                 changed = True
             if changed:
+                self._feed_detector(camera, now)
                 view.image_changed()
             elif view.texts_changed():
                 view.update()
+
+    # ----- tee zones
+
+    def zones(self) -> dict[CameraId, TeeZone | None]:
+        return {c: self.views[c].zone for c in CAMERAS}
+
+    def _feed_detector(self, camera: CameraId, now: float) -> None:
+        image = self.feeds[camera].image
+        if image is None:
+            self.views[camera].tee_view = None
+            return
+        size = (image.shape[1], image.shape[0])
+        if self._image_sizes.get(camera) != size:
+            self._image_sizes[camera] = size
+            self.zone_rows[camera].set_limits(*size)
+        view = self.detector.feed(camera, now, image)
+        if view is not None:
+            self.views[camera].tee_view = view
+        if self.detector.error and self.views[camera].tee_view is not None:
+            self.views[camera].tee_view = None
+            self.tee_label.setText(self.detector.error)
+
+    def _configure_detector(self) -> None:
+        self.detector.configure(self._tee_base, self.zones())
+        for c in CAMERAS:
+            self.views[c].tee_view = None
+
+    def _zone_changed(self, camera: str, zone: TeeZone | None) -> None:
+        if camera not in self.views:
+            return
+        self.views[camera].zone = zone
+        self.zones_saved = False
+        for c in CAMERAS:
+            self.views[c].zone_saved = False
+            self.views[c].update()
+        self.tee_label.setText("The tee zones are changed. Push Save tee zones to use them.")
+        self._configure_detector()
+
+    def on_zone_drawn(self, camera: str, zone: TeeZone) -> None:
+        """A click or a drag on the image of a camera."""
+        self.zone_rows[camera].set_zone(zone)  # type: ignore[index]
+        self._zone_changed(camera, zone)
+
+    def on_zone_typed(self, camera: str, zone: TeeZone | None) -> None:
+        """An edit of the numbers, or Clear."""
+        size = self._image_sizes.get(camera)
+        if zone is not None and size is not None:
+            zone = clamp_zone(zone, *size)
+        self._zone_changed(camera, zone)
+
+    def on_tee_watch_sent(self, command: object) -> None:
+        """The settings window sent other tee settings: the detector uses them too."""
+        config = getattr(command, "config", None)
+        if config is not None:
+            self._tee_base = config
+            self._configure_detector()
+
+    def save_zones(self) -> None:
+        """Send ``SetTeeWatch`` with the zones (ui/tee_settings.py ``with_zones``)."""
+        command = tee.with_zones(self.proxy, self.zones())
+        if self.proxy.command(command) is False:
+            self.tee_label.setText("No session: not sent.")
+            return
+        self.zones_saved = True
+        self._tee_base = command.config
+        for c in CAMERAS:
+            self.views[c].zone_saved = True
+            self.views[c].update()
+        if not command.config.zones:
+            text = "Saved: no tee zone. The tee watcher is off."
+        elif command.enabled:
+            text = "Saved. The tee watcher is on."
+        else:
+            text = "Saved. The tee watcher stays off (settings window, Session tab)."
+        if can_be_armed(getattr(self.proxy, "arm_state", None)):
+            text += f" {tee.NEXT_ARM_TEXT}"
+        self.tee_label.setText(text)
 
     def on_camera_status(self, status: CameraStatus) -> None:
         feed = self.feeds.get(status.camera)
