@@ -1,6 +1,6 @@
 """Tee watcher: finds the ball in the tee zone of each camera (issues #53 and #54). Qt-free.
 
-The detector agent adds ``TeeWatcher`` here. The shared types are in ``types``.
+``TeeWatcher`` (module ``watcher``) is the detector. The shared types are in ``types``.
 """
 
 from flopshot.teewatch.types import (
@@ -17,6 +17,7 @@ from flopshot.teewatch.types import (
     TeeZone,
     ViewState,
 )
+from flopshot.teewatch.watcher import TeeWatcher
 
 __all__ = [
     "BALL_DIAMETER_MM",
@@ -28,6 +29,7 @@ __all__ = [
     "TeeStatus",
     "TeeView",
     "TeeWatchConfig",
+    "TeeWatcher",
     "TeeWatcherLike",
     "TeeZone",
     "ViewState",
