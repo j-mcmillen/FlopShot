@@ -67,7 +67,7 @@ A shot from the second trigger has no speed of the club.
 - The two cameras and the two lenses are available.
 - The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The radar detection of version 0.4.0 is a placeholder: it does not find a club. [The firmware README](../software/firmware/README.md) gives the status.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
-- The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller or with the controller board. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
+- The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
 - The vision software (the analysis) and the link to OpenGolfSim do not exist on the main branch at this time. [The vision plan](../software/docs/vision-plan.md) gives the milestones Vision 1 to Vision 12. Pull request #62 (not merged) adds the first OpenGolfSim output.
 
 ## 5. Stage 1: capture hardware
@@ -283,6 +283,8 @@ The Developer API is on TCP port 3111. Each message is one JSON object on one li
 A `shot` message has the speed of the ball, the two launch angles, the spin rate and the spin axis.
 It has no field for the speed of the club.
 [The vision plan](../software/docs/vision-plan.md), section 4.7, gives the data from the OpenGolfSim help pages.
+These facts come from the help pages (read on 8 December 2026). No person sent a shot from FlopShot to OpenGolfSim at this time.
+The signs of the horizontal launch angle and of the spin axis are not examined on OpenGolfSim.
 
 The milestone "OpenGolfSim plugin: shot output" on GitHub contains the work of this stage (issues #57 to #61).
 A different contributor does this work. Pull request #62 (not merged at this time) adds the protocol document and the first output.
@@ -293,7 +295,7 @@ The output sends the shot data of the analysis result.
 1. Find the method that OpenGolfSim uses to get shot data from a launch monitor. Done: the Developer API (section "Method").
 2. Write the link from the computer software to OpenGolfSim.
 3. Send the speed and the two launch angles of the ball for each shot. Send an estimated spin until the system measures the spin.
-4. Send the speed of the club if OpenGolfSim can use it. The `shot` message has no field for the speed of the club. Thus the link does not send it. The analysis result keeps the speed of the club.
+4. Send the speed of the club if OpenGolfSim can use it. The `shot` message has no field for the speed of the club. Thus the OpenGolfSim output does not send it. The analysis result keeps the speed of the club.
 5. Do a session of shots from the start to the end.
 
 ### Complete when
@@ -308,7 +310,7 @@ Do this work only when it does not delay a stage.
 | Work | Why it is not on the critical path |
 | --- | --- |
 | Optical gate | The side radar is the sensor for the club detection. The microphone is the second trigger. Revision N has no optical gate input. |
-| Measured spin | The first version uses an estimated spin. The milestone Vision 8 of the vision plan gives the tasks for the measured spin with marked balls. |
+| Measured spin | The first version uses an estimated spin. The "complete when" targets of stage 4 and stage 5 do not need a measured spin. The milestone Vision 8 of the vision plan gives the tasks for the measured spin with marked balls. |
 | Other club data (path, face angle, position of the impact on the face) | The critical path needs only the club detection and the speed of the club. |
 | Final enclosure | Stage 1 needs only a rigid mount. |
 | SYNC connector and a second radar unit | Not necessary for a shot in the simulator software. |
@@ -322,9 +324,9 @@ This work does not need the board. It can start before stage 1 is complete.
 | Select the development framework and write the structure of the firmware | 2 | Done. The framework is ESP-IDF. The firmware is at version 0.4.0 and no person operated it with the board. |
 | Write the recorder program with the two cameras | 3 | The capture app records sessions ([software/host/](../software/host/)). The final camera mode needs milestone 5 of the capture app. |
 | Write the camera calibration and the session calibration | 4 | No code exists. Milestone Vision 3. |
-| Write the analysis with synthetic sessions | 4 | The design documents (Vision 1) are in progress. No code exists. Milestones Vision 1, 2, 4, 6, 7, 8 and 9. Only the milestone Vision 12 and the last check of Vision 7 need the board. |
+| Write the analysis with synthetic sessions | 4 | The design documents (Vision 1) are in progress. No code exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |
 | Find the method that OpenGolfSim uses to get shot data | 5 | Done: the Developer API on TCP port 3111 (section 9). |
-| Write the link to OpenGolfSim | 5 | Pull request #62 (not merged). Milestone "OpenGolfSim plugin: shot output". |
+| Write the OpenGolfSim output | 5 | Pull request #62 (not merged). Milestone "OpenGolfSim plugin: shot output". |
 
 ## 12. Decisions
 
@@ -335,7 +337,7 @@ This work does not need the board. It can start before stage 1 is complete.
 | Second trigger | The microphone, if the side radar does not find the club. |
 | Source of the speed of the club | The images and the side radar. The system compares the two values. |
 | Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. Synthetic sessions and the calibration fixture also examine the analysis (section 8). |
-| Link to the simulator software | The Developer API of OpenGolfSim, on TCP port 3111 (section 9). |
+| OpenGolfSim output | The Developer API of OpenGolfSim, on TCP port 3111 (section 9). |
 | Vision software | The milestones Vision 1 to Vision 12 of [the vision plan](../software/docs/vision-plan.md). |
 | Values in this document | First targets. Change them when measured data is available. |
 | Sequence | A stage is complete only after the stage before it. Work without hardware can start early. |
