@@ -369,7 +369,7 @@ This section gives the encoding and the file mechanics: the file names, the fiel
 All these files have the same structure (sections 12.3 to 12.8). In this section, "the analysis result" is one of these files.
 
 - The analysis writes a result only for a shot record. A missed-shot record has no images, thus it gets no analysis result.
-- The analysis calculates the result. The function `write_analysis` of the module `flopshot.analysis.result` writes the file.
+- The analysis calculates the result. The module `flopshot.analysis.result` makes the JSON object of the result (vision design).
 - In the app, the storage writer runs this function as a task in its queue (`StorageWriter.submit_task`). The task comes after the files of the record and after the rename of the record folder.
 - No program writes into a `.partial` folder. If the rename of the record folder waits (section 3), the result waits in the queue. If the app stops before the write, the record has no result file. The replay tool can then do the analysis again.
 - If the analysis stops with an error (an exception), the caller writes a result with `result` `"failed"` and the reason in `error`.
@@ -552,7 +552,7 @@ A quality flag applies to the full result. Fields of each object in `flags`:
 | --- | --- | --- |
 | `name` | text | The name of the quality flag |
 | `keys` | list | The shot data keys that the flag affects |
-| `value` | number, text or `null` | A value that tells more, for example the number of ball images |
+| `value` | number, text or `null` | A value that tells more, for example the number of positions of the fit. The vision design gives the `value` of each flag. |
 | `text` | text | The flag in words, for the user |
 
 How to read the flags:
@@ -568,7 +568,7 @@ The names of the quality flags are in the table below. The vision design gives t
 | --- | --- |
 | `ball_not_found` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg` |
 | `one_camera` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
-| `no_camera_calibration` | All six keys |
+| `no_camera_calibration` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
 | `few_ball_images` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `club_overlap` | All six keys |
 | `saturated` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
@@ -691,7 +691,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
     "vla_deg": {"value": 17.8, "uncertainty": 0.2, "status": "measured", "confidence": 0.9, "method": "stereo"},
     "hla_deg": {"value": -1.6, "uncertainty": 0.62, "status": "estimated", "confidence": 0.87, "method": "stereo"},
     "club_speed_mps": {"value": 38.1, "uncertainty": 0.5, "status": "measured", "confidence": 1.0, "method": "stereo"},
-    "spin_rate_rpm": {"value": 7100, "uncertainty": 1500, "status": "estimated", "confidence": 0.6, "method": "model"},
+    "spin_rate_rpm": {"value": 7100, "uncertainty": 1500, "status": "estimated", "confidence": 0.82, "method": "model"},
     "spin_axis_deg": {"value": null, "uncertainty": null, "status": "none", "confidence": null, "method": null}
   },
   "radar": {
@@ -705,8 +705,8 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
   "quality": {
     "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "level_not_confirmed", "calibration_scale_warning", "radar_disagrees"],
     "flags": [
-      {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": null, "text": "The frames show no background. The movement check cannot tell if the unit moved."},
-      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": null, "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
+      {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "not_known", "text": "The frames show no background. The movement check cannot tell if the unit moved."},
+      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "mat", "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
     ]
   },
   "_example": "INVENTED VALUES. No analysis program made this file."
@@ -771,7 +771,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
     "vla_deg": {"value": 18.4, "uncertainty": 0.22, "status": "measured", "confidence": 0.65, "method": "radius"},
     "hla_deg": {"value": 2.9, "uncertainty": 4.0, "status": "estimated", "confidence": 0.49, "method": "radius"},
     "club_speed_mps": {"value": 37.6, "uncertainty": 1.4, "status": "estimated", "confidence": 0.68, "method": "ball_depth"},
-    "spin_rate_rpm": {"value": 7300, "uncertainty": 1500, "status": "estimated", "confidence": 0.55, "method": "model"},
+    "spin_rate_rpm": {"value": 7300, "uncertainty": 1500, "status": "estimated", "confidence": 0.74, "method": "model"},
     "spin_axis_deg": {"value": null, "uncertainty": null, "status": "none", "confidence": null, "method": null}
   },
   "radar": {
@@ -785,10 +785,10 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   "quality": {
     "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "level_not_confirmed", "calibration_scale_warning", "radar_disagrees"],
     "flags": [
-      {"name": "one_camera", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"], "value": null, "text": "Only camera A gave the ball positions. The horizontal launch angle is not measured."},
-      {"name": "club_overlap", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps", "spin_rate_rpm", "spin_axis_deg"], "value": null, "text": "The club head covers the ball in camera B."},
-      {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": null, "text": "The frames show no background. The movement check cannot tell if the unit moved."},
-      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": null, "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
+      {"name": "one_camera", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"], "value": "a", "text": "Only camera A gave the ball positions. The horizontal launch angle is not measured."},
+      {"name": "club_overlap", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps", "spin_rate_rpm", "spin_axis_deg"], "value": 2, "text": "The club head covers the ball in camera B."},
+      {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "not_known", "text": "The frames show no background. The movement check cannot tell if the unit moved."},
+      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "mat", "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
     ]
   }
 }

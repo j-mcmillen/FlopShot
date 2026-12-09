@@ -114,7 +114,7 @@
    "value": 7100,
    "uncertainty": 1500,
    "status": "estimated",
-   "confidence": 0.6,
+   "confidence": 0.82,
    "method": "model"
   },
   "spin_axis_deg": {
@@ -169,7 +169,7 @@
      "hla_deg",
      "spin_axis_deg"
     ],
-    "value": null,
+    "value": "not_known",
     "text": "The frames show no background. The movement check cannot tell if the unit moved."
    },
    {
@@ -179,7 +179,7 @@
      "hla_deg",
      "spin_axis_deg"
     ],
-    "value": null,
+    "value": "mat",
     "text": "The fixture was on the mat. Nobody confirmed that the mat is level."
    }
   ]

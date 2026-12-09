@@ -69,7 +69,7 @@ def synthetic_image(camera: str, flash_x: list[int]) -> np.ndarray:
 # The confidences use the limits and the flag factors of the vision design (first values).
 LIMITS = {  # key: (measured limit, estimated limit, relative to the value)
     "ball_speed_mps": (0.005, 0.03, True), "vla_deg": (0.25, 5.0, False), "hla_deg": (0.25, 5.0, False),
-    "club_speed_mps": (0.015, 0.06, True), "spin_rate_rpm": (0.05, 0.25, True),
+    "club_speed_mps": (0.015, 0.06, True), "spin_rate_rpm": (0.05, 0.50, True),
     "spin_axis_deg": (1.5, 10.0, False),
 }
 FLAG_KEYS = {  # format section 12.6
@@ -130,7 +130,9 @@ def circle(x: float, y: float, z_m: float) -> dict:
 
 def analysis_result(record: int, session_id: str, app: dict, created_utc: str, cams: dict,
                     cameras_used: list[str], times: dict, ball_at_rest: dict, shot: dict, radar: dict,
-                    flags: list[str]) -> dict:
+                    flags: dict[str, object]) -> dict:
+    """``flags``: the name and the ``value`` of each flag that is set (vision design, 10.1)."""
+
     def diff(a: dict, b: dict):
         if a["status"] == "none" or b["status"] == "none":
             return None
@@ -149,14 +151,14 @@ def analysis_result(record: int, session_id: str, app: dict, created_utc: str, c
         "comparison": {"radar_ball_difference": diff(shot["ball_speed_mps"], radar["ball_speed_mps"]),
                        "radar_club_difference": diff(shot["club_speed_mps"], radar["club_speed_mps"])},
         "quality": {"examined": QUALITY_EXAMINED,
-                    "flags": [{"name": f, "keys": FLAG_KEYS[f], "value": None, "text": FLAG_TEXT[f]}
+                    "flags": [{"name": f, "keys": FLAG_KEYS[f], "value": flags[f], "text": FLAG_TEXT[f]}
                               for f in QUALITY_EXAMINED if f in flags]},
     }
 
 
 def two_camera_example(session_id: str, app: dict, end_us: int, trigger_us: int,
                        flash_us: list[int]) -> dict:
-    flags = ["movement_not_known", "level_not_confirmed"]
+    flags = {"movement_not_known": "not_known", "level_not_confirmed": "mat"}
     launch_us = trigger_us + 2875        # between flash 0 (ball at rest) and flash 1 (ball moves)
     impact_us = launch_us - 225          # vision design: half the contact time
     z = 0.598                            # distance along the optical axis of camera A
