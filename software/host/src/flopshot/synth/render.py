@@ -277,13 +277,14 @@ class Renderer:
             n_static += 1
         pre: _Hits | None = None
         cast_list = local
-        if len(times) > 1 and 0 < n_static < len(local):
-            if all(o.static for _, o, _ in local[:n_static]) and not any(
-                o.static for _, o, _ in local[n_static:]
-            ):
-                t_mid = np.full(xs.size, float(np.mean(times)))
-                pre = self._hits(cam, local[:n_static], xs, ys, dirs, t_mid, rect)
-                cast_list = local[n_static:]
+        if (
+            len(times) > 1
+            and 0 < n_static < len(local)
+            and not any(o.static for _, o, _ in local[n_static:])
+        ):
+            t_mid = np.full(xs.size, float(np.mean(times)))
+            pre = self._hits(cam, local[:n_static], xs, ys, dirs, t_mid, rect)
+            cast_list = local[n_static:]
         acc = np.zeros(h * w)
         edge = np.zeros((h, w), dtype=bool)
         first_ids: np.ndarray | None = None
