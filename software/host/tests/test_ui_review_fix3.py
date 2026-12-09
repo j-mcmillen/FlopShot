@@ -17,7 +17,7 @@ from ui_rig import (
 )
 
 from flopshot.core import outputs as out
-from flopshot.ui import fake, style
+from flopshot.ui import fake, status, style
 from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
 from flopshot.ui.main_window import MainWindow
 
@@ -90,30 +90,54 @@ def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) 
     assert style.FAIL in disk.styleSheet()
 
 
-def test_the_disk_badge_elides_to_its_number(rig: UiRig) -> None:
+DISK_CASES = [
+    (1863.4, "1.8 TB free", "1.8"),
+    (12000.0, "11.7 TB free", "11.7"),
+    (999.0, "999 GB free", "999"),
+    (102297.0, "99.9 TB free", "99.9"),
+    (150000.0, "146 TB free", "146"),
+]
+
+
+@pytest.mark.parametrize(("free_gb", "text", "number"), DISK_CASES)
+def test_the_disk_badge_elides_to_its_number(
+    rig: UiRig, free_gb: float, text: str, number: str
+) -> None:
     """The disk badge is in the free column of the status row. At the minimum width of the
-    window it shows the number of GB (never a part of it) and the ellipsis; the tooltip gives
-    the full text."""
+    window it shows the number of GB or TB (never a part of it) and the ellipsis; the tooltip
+    gives the full text. Above 999 GB it shows TB with one decimal: the number has at most
+    four characters (the no-font runner: tests/fit_without_fonts.py)."""
     fill_with_long_texts(rig)
+    rig.emit(out.DiskStatusEvent(2, free_gb, "ok", True, f"{text} (core)"))
     window = rig.window
     hint = assert_fits_the_screen(window)
     disk = window.status_row.disk_label
-    assert disk.text() == "1863 GB free"
-    window.resize(hint.width(), hint.height())
-    process_events()
+    assert disk.text() == text and disk.min_text == number and len(number) <= 4
     for width in (hint.width(), 1366):
         # The connections are cut too: this scene has the widest texts of each badge.
         window.resize(width, max(hint.height(), 768))
         process_events()
         shown = disk.shown_text()
-        assert shown == "1863 GB free" or (shown.startswith("1863") and shown.endswith(ELLIPSIS))
+        assert shown == text or (shown.startswith(number) and shown.endswith(ELLIPSIS))
         assert _inside(window, disk)
-        assert disk.tooltip_text().startswith("1863 GB free")
+        assert disk.tooltip_text().startswith(text)
         # The session row counts are complete at 1366 px, also with the long texts.
         assert width < 1366 or not any(label.is_elided() for label in _counts_labels(window))
     window.resize(1700, 768)
     process_events()
-    assert disk.shown_text() == "1863 GB free"
+    assert disk.shown_text() == text
+
+
+def test_disk_amounts() -> None:
+    assert [status.disk_amount(gb) for gb in (0.4, 12.0, 999.4, 999.5, 1024.0, 12000.0)] == [
+        "0 GB",
+        "12 GB",
+        "999 GB",
+        "1.0 TB",
+        "1.0 TB",
+        "11.7 TB",
+    ]
+    assert status.disk_amount(102_400.0) == "100 TB"
 
 
 def test_no_session_clears_the_disk_badge(rig: UiRig) -> None:

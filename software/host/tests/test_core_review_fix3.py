@@ -88,3 +88,30 @@ def test_r_after_esc_is_an_arm_from_idle_with_the_tee_settings() -> None:
         assert arm.controller == "armed" and not arm.stop_pending
     finally:
         rig.close()
+
+
+def test_a_user_extension_whose_arm_time_ended_arms_with_the_tee_settings() -> None:
+    """F6 and "R means arm": R while armed; the extension waits behind a 'ball present' that
+    waits for its ack; meanwhile the arm time ends (state idle). The extension does not go as
+    a plain 'ready' into the ended session: an arm from IDLE goes in its place, with the tee
+    watcher settings first."""
+    link = SlowLink({"ball present": 1.0})
+    rig = Rig(link)
+    arm = rig.arm
+    try:
+        rig.armed()
+        rig.host.prep_fn = lambda safe: (safe.request("get"), "PREP")[1]
+        assert arm.ball_present()
+        rig.pump_until(lambda: "ball present" in link.commands())
+        arm.ready()  # the user extension: it waits behind 'ball present'
+        time.sleep(0.1)
+        arm.on_state(rig.host.now_ns(), "idle", None, None, False, None)  # arm time ended
+        rig.pump_until(lambda: arm.owned and not arm._arm_running, 4.0)
+        rig.pump(0.2)
+        cmds = link.commands()
+        assert cmds[cmds.index("ball present") + 1 :] == ["get", "ready 300"], cmds
+        assert rig.host.prepared == ["PREP"]
+        assert any("arms again" in m for m in rig.host.messages)
+        assert arm.controller == "armed"
+    finally:
+        rig.close()

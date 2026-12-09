@@ -188,6 +188,13 @@ class ArmNotSent(RuntimeError):
         self.prep = prep
 
 
+class SessionEnded(ArmNotSent):
+    """A user extension whose arm session ended before its send (final check finding F6).
+    Nothing was sent: a plain ``ready`` would arm from IDLE without the tee watcher
+    settings. The arm manager arms from IDLE in its place (R means arm), unless a stop came
+    after the R."""
+
+
 #: The errors of an arm job that show that the command did not go to the controller (also
 #: ``NotConnectedNotSent``: the link was not connected before the write). Any other error (a
 #: time-out, a link lost during the write or the wait) leaves the outcome unknown: "possibly
@@ -353,6 +360,7 @@ class ArmManager:
         self.stop_after_record = False
         self.ended = False
         self._arm_no = 0  # the arm session: one more at each disarm (_set_idle)
+        self._stop_no = 0  # one more at each stop(): a stop after an R wins over that R
         self._assumed = False  # an arm command without an answer: armed, not confirmed
         self._ready_state_ns: int | None = None  # the last state record with "ready"
         self._stops_out = 0  # stop jobs in the queue or on their way
@@ -560,6 +568,7 @@ class ArmManager:
         """
         self.owned = False
         self.stop_after_record = False
+        self._stop_no += 1
         # A user extension on its way must not absorb the next Ready (R after Esc).
         self._user_pending = False
         if self.ended or self._stop_link is None:
@@ -888,11 +897,16 @@ class ArmManager:
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
         token = _ArmJob()
 
+        def refuse(reason: str, prep: object = None) -> ArmNotSent:
+            if tag == TAG_USER and arm_no != self._arm_no:
+                return SessionEnded(reason, prep)
+            return ArmNotSent(reason, prep)
+
         def job() -> Sent:
             # The runner thread, just before the send (core-verify rule 1).
             reason = self._send_check(tag, arm_no)
             if reason:
-                raise ArmNotSent(reason)
+                raise refuse(reason)
             prep: object = None
             if prep_fn is not None and stops is not None and not stops.wait_clear(STOP_WAIT_S):
                 # The settings only in IDLE: after a stop on its way (R after Esc).
@@ -912,7 +926,7 @@ class ArmManager:
                 if not why and stops is not None and not stops.clear:
                     why = "A stop is on its way."
                 if why:
-                    raise ArmNotSent(why, prep)
+                    raise refuse(why, prep)
 
             sent_ns = now_ns()
             try:
@@ -927,7 +941,15 @@ class ArmManager:
             self._ready_jobs_out += 1
         self._arm_jobs_out += 1
         self._arm_running.append(token)
-        self._jobs.submit(tag, job, t_ns=now_ns(), seconds=seconds, arm_no=arm_no, job=token)
+        self._jobs.submit(
+            tag,
+            job,
+            t_ns=now_ns(),
+            seconds=seconds,
+            arm_no=arm_no,
+            stop_no=self._stop_no,
+            job=token,
+        )
 
     def _send_check(self, tag: str, arm_no: int) -> str:
         """Why the arm job must not send now (empty: it can). Reads the state only."""
@@ -942,8 +964,9 @@ class ArmManager:
             return "The arm session of this extension ended."
         if tag == TAG_USER and arm_no != self._arm_no:
             # Final check finding F6: a user extension that waited (for example behind a
-            # 'ball present' that waits for its ack) must not arm from IDLE after a stop
-            # without the tee watcher settings of an arm from IDLE. The user pushes R again.
+            # 'ball present' that waits for its ack) must never go as a plain 'ready' into
+            # an ended or a new arm session: from IDLE it arms without the tee watcher
+            # settings. on_job arms from IDLE in its place, unless a stop came after the R.
             return "The arm session of this extension ended. Push R to arm again."
         return ""
 
@@ -1018,6 +1041,8 @@ class ArmManager:
             TAG_AUTO: "Automatic extension",
             TAG_BENCH: "Bench arm",
         }.get(done.tag, done.tag)
+        if isinstance(done.error, SessionEnded) and self._rearm(done):
+            return
         if isinstance(done.error, NOT_SENT_ERRORS):
             self._host.info("arm", f"{what} not sent: {done.error}")
             self._crossing_ended()
@@ -1074,6 +1099,24 @@ class ArmManager:
             self._extend_end(self._host.now_ns() + seconds * S_NS)
         self.publish("")
         self._enforce()
+
+    def _rearm(self, done: JobDone) -> bool:
+        """A user extension whose arm session ended (``SessionEnded``): R means arm, thus an
+        arm from IDLE with the tee watcher settings goes in its place. Not when a stop came
+        after the R (the stop wins), when the app cannot arm, or when the controller is
+        armed again (a new session: the user pushes R again). True if the arm job went."""
+        if done.data.get("stop_no") != self._stop_no or self.block_reason():
+            return False
+        if self.controller != "idle" or self.stop_pending:
+            return False
+        self._host.info(
+            "arm",
+            "User extension: the arm session ended before it went. The app arms again "
+            "(with the tee watcher settings).",
+        )
+        self._submit(TAG_ARM, self.arm_time_s, f"ready {self.arm_time_s}")
+        self.publish("Arm requested.")
+        return True
 
     def _crossed_stop(self, what: str) -> None:
         """An arm command that crossed a ``stop`` was possibly done after it: stop again."""

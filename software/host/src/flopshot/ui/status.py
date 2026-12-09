@@ -295,19 +295,30 @@ def camera_text(camera: str, status: Any | None) -> tuple[str, str]:
     return f"{name} DISCONNECTED", style.FAIL
 
 
+def disk_amount(free_gb: float) -> str:
+    """The free space with its unit: GB up to 999 GB, else TB (1 TB = 1024 GB, the units of
+    Windows Explorer, as ``storage.disk``) with one decimal below 100 TB. The number has at
+    most four characters, so that the disk badge never makes the window wider than 1366 px
+    (one em for each character on the Windows runner of CI without fonts)."""
+    if free_gb < 999.5:
+        return f"{free_gb:.0f} GB"
+    tb = free_gb / 1024.0
+    return f"{tb:.1f} TB" if tb < 99.95 else f"{tb:.0f} TB"
+
+
 def disk_text(status: Any | None) -> tuple[str, str]:
     if status is None:
         return "Disk -", style.NEUTRAL
     colour = {"ok": style.OK, "low": style.WARNING}.get(status.level, style.FAIL)
-    return f"{status.free_gb:.0f} GB free", colour
+    return f"{disk_amount(status.free_gb)} free", colour
 
 
 def disk_min_text(status: Any | None) -> str:
     """The text that the disk badge shows at its minimum width (with the ellipsis): the
-    number of GB, so that a narrow window never shows a part of the number."""
+    number of GB or TB, so that a narrow window never shows a part of the number."""
     if status is None:
         return "Disk"
-    return f"{status.free_gb:.0f}"
+    return disk_amount(status.free_gb).split()[0]
 
 
 # ---------------------------------------------------------------- widgets
@@ -376,7 +387,7 @@ class StatusRow(QFrame):
         # Two lines: each connection with its button below it, then the tee badge and the arm
         # badge (both two lines high, so that the long texts can wrap). The free disk space
         # is in the free column between the connections and the tee badge: a badge that
-        # elides to its number of GB. A column of its own (and the automatic extensions,
+        # elides to its number of GB or TB. A column of its own (and the automatic extensions,
         # which are in the session row) made the window too wide for a 1366 x 768 screen on
         # the Windows runner of CI (no fonts: each character is 1 em wide, a space too). In
         # the session row, the disk badge cut the session name and the counts (review F3).

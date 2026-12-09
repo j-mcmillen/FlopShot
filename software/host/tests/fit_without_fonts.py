@@ -22,6 +22,8 @@ from test_ui_main_window import (  # noqa: E402
 )
 from ui_rig import UiRig, qapp  # noqa: E402
 
+from flopshot.core.outputs import DiskStatusEvent  # noqa: E402
+
 #: Characters of different widths in a normal font.
 PROBE = ("i", "M", " ", "W", "1", ".")
 
@@ -43,6 +45,10 @@ def main(folder: Path) -> int:
         empty = assert_fits_the_screen(rig.window)
         fill_with_long_texts(rig)
         filled = assert_fits_the_screen(rig.window)
+        # The widest numbers of the disk badge (review F3: 12000 GB gave five digits).
+        for free_gb in (999.0, 12000.0, 102297.0, 150000.0):
+            rig.emit(DiskStatusEvent(2, free_gb, "ok", True, "free space"))
+            filled = filled.expandedTo(assert_fits_the_screen(rig.window))
     print(
         f"FITS: empty {empty.width()} x {empty.height()}, long texts {filled.width()} x "
         f"{filled.height()}"
