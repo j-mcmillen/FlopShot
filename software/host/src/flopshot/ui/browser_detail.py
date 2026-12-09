@@ -16,10 +16,15 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSplitter, QVBoxLayout, QWidg
 
 from flopshot.storage import reader
 from flopshot.ui import style
-from flopshot.ui.browser_model import local_text, reports_text, verdict_colour, verdict_text
+from flopshot.ui.browser_model import local_text, verdict_colour, verdict_text
 from flopshot.ui.fit import ElidedLabel
 from flopshot.ui.last_shot import TRIGGER_TEXT, ChecksList, ImagePair
 from flopshot.ui.radar_plot import RadarPlot
+from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
+
+#: The false-trigger report that the tee watcher set (history source "auto"), as in the
+#: verdict bar of the main window.
+FALSE_TRIGGER_AUTO_TEXT = "FALSE TRIGGER (auto)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +43,13 @@ class DetailPanel(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.summary: Any = None
+        #: The result of the ball-gone check of the record read from the disk ("" if none).
+        self.tee_text = ""
+        #: The labels of the record read from the disk, and the newer labels that the core
+        #: announced for a record of the running session (None if none). They tell if the
+        #: false-trigger report came from the tee watcher (history source "auto").
+        self.record_labels: Any = None
+        self.live_labels: Any = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         header = QHBoxLayout()
@@ -88,15 +100,45 @@ class DetailPanel(QWidget):
             f"Ball {summary.ball or '-'}",
             summary.player or "no player",
         ]
-        reports = reports_text(summary)
+        reports = self.reports_text(summary)
         if reports:
-            parts.append(reports.upper())
+            parts.append(reports)
+        if self.tee_text:
+            parts.append(self.tee_text)
         if summary.note:
             parts.append(f"Note: {summary.note}")
         self.labels.setText("   ".join(parts))
 
+    def false_trigger_auto(self, summary: Any) -> bool:
+        """True if the false-trigger report of the summary came from the tee watcher."""
+        labels = self.live_labels if self.live_labels is not None else self.record_labels
+        return (
+            bool(summary.false_trigger)
+            and labels is not None
+            and bool(getattr(labels, "false_trigger", False))
+            and false_trigger_is_auto(labels)
+        )
+
+    def reports_text(self, summary: Any) -> str:
+        """``FALSE TRIGGER (auto), BAD CAPTURE`` or a part of it, or ``""``."""
+        parts = []
+        if summary.false_trigger:
+            parts.append(
+                FALSE_TRIGGER_AUTO_TEXT if self.false_trigger_auto(summary) else "FALSE TRIGGER"
+            )
+        if summary.bad_capture:
+            parts.append("BAD CAPTURE")
+        return ", ".join(parts)
+
+    def _set_tee(self, record: Any) -> None:
+        self.record_labels = None if record is None else getattr(record, "labels", None)
+        tee = None if record is None else tee_of(record, self.record_labels)
+        self.tee_text = tee_text(tee)
+        self.labels.setToolTip(tee_detail(tee))
+
     def show_none(self, text: str) -> None:
         self.summary = None
+        self._set_tee(None)
         self.badge.setText("-")
         self.badge.setStyleSheet(style.badge_css(style.NEUTRAL))
         self.info.setText(text)
@@ -106,14 +148,16 @@ class DetailPanel(QWidget):
         self.radar_plot.clear_plot("No record")
 
     def show_loading(self, summary: Any) -> None:
+        self._set_tee(None)
         self._header(summary)
         self.image_pair.show_text("loading")
         self.checks_list.show_checks(None, "Loading")
         self.radar_plot.clear_plot("Loading")
 
     def show_record(self, summary: Any, detail: Detail) -> None:
-        self._header(summary)
         record = detail.record
+        self._set_tee(record)
+        self._header(summary)
         if summary.kind == "missed":
             self.image_pair.show_text("a missed-shot record has no images")
             status = getattr(record, "status", None) or "-"
@@ -124,6 +168,7 @@ class DetailPanel(QWidget):
         self.radar_plot.show_record(record)
 
     def show_error(self, summary: Any, text: str) -> None:
+        self._set_tee(None)
         self._header(summary)
         self.image_pair.show_text("the record cannot be read")
         self.checks_list.show_checks(None, text)

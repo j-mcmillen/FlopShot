@@ -1,7 +1,8 @@
-"""Records of the controller link, protocol versions 1 and 2.
+"""Records of the controller link, protocol versions 1, 2 and 3.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
-version 2: section 7). This module only converts text: it does no I/O.
+version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54). This
+module only converts text: it does no I/O.
 
 Rules that this module follows:
 
@@ -25,7 +26,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2)
+KNOWN_PROTOCOLS = (1, 2, 3)
 
 #: Request numbers are 1 to 999999 (section 7.1).
 REQUEST_MIN = 1
@@ -141,6 +142,11 @@ class State(Record):
     seconds: int | None = None
     reason: str | None = None
     fault: bool | None = None  # version 2, idle only
+    #: Version 3, ``state`` "ready" only: the ball gate (None: no gate, or not in the record)
+    #: and the watch frames. ``has_gate`` tells if the record has the fields at all.
+    gate: str | None = None
+    watch: bool | None = None
+    has_gate: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +164,7 @@ class Shot(Record):
     settings: JsonDict | None = None  # version 2
     camera_trigger_us: list[int] = field(default_factory=list)  # version 2
     frame_flash_us: list[list[int]] = field(default_factory=list)  # version 2
+    gate: str | None = None  # version 3: "open" if the ball gate opened this shot, else None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -263,6 +270,14 @@ class DumpDet(Record):
 
 
 @dataclass(frozen=True, slots=True)
+class DumpGated(Record):
+    """Version 3: the triggers that the ball gate blocked in the dump window (at most 64,
+    oldest first), as ``(time_us, source)``. After the dump data, before ``dump_end``."""
+
+    gated: list[tuple[int, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True, slots=True)
 class DumpEnd(Record):
     dump: int | None = None
     complete: bool | None = None
@@ -270,6 +285,23 @@ class DumpEnd(Record):
     radar_chunks: int | None = None
     det_chunks: int | None = None
     send_ms: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Watch(Record):
+    """Version 3: the watch frames (``ev`` "start", "tick" or "stop")."""
+
+    ev: str | None = None
+    start_us: int | None = None  # start: the trigger time of frame 0
+    period_us: int | None = None
+    flash_div: int | None = None
+    width_us: int | None = None
+    frames: int | None = None  # tick, stop: counts from the start
+    flashes: int | None = None
+    no_shutter: int | None = None
+    late: int | None = None  # flashes not given: more than 200 us late (contract 7)
+    gated: int | None = None
+    why: str | None = None  # stop: "ball present", "disarm", "stop", "fault"
 
 
 LineItem = Record | ConsoleText | ParseError
@@ -304,6 +336,7 @@ def _make_hello(raw: JsonDict) -> Record:
 
 
 def _make_state(raw: JsonDict) -> Record:
+    gate = _str(raw, "gate")
     return State(
         raw,
         state=_str(raw, "state"),
@@ -311,6 +344,26 @@ def _make_state(raw: JsonDict) -> Record:
         seconds=_int(raw, "seconds"),
         reason=_str(raw, "reason"),
         fault=_bool(raw, "fault"),
+        gate=gate if gate in ("open", "closed") else None,
+        watch=_bool(raw, "watch"),
+        has_gate="gate" in raw,
+    )
+
+
+def _make_watch(raw: JsonDict) -> Record:
+    return Watch(
+        raw,
+        ev=_str(raw, "ev"),
+        start_us=_int(raw, "start_us"),
+        period_us=_int(raw, "period_us"),
+        flash_div=_int(raw, "flash_div"),
+        width_us=_int(raw, "width_us"),
+        frames=_int(raw, "frames"),
+        flashes=_int(raw, "flashes"),
+        no_shutter=_int(raw, "no_shutter"),
+        late=_int(raw, "late"),
+        gated=_int(raw, "gated"),
+        why=_str(raw, "why"),
     )
 
 
@@ -338,6 +391,7 @@ def _make_shot(raw: JsonDict) -> Record:
         settings=_dict(raw, "settings"),
         camera_trigger_us=_int_list(raw, "camera_trigger_us"),
         frame_flash_us=frame_flash,
+        gate="open" if _str(raw, "gate") == "open" else None,
     )
 
 
@@ -406,6 +460,27 @@ def _make_dump(raw: JsonDict) -> Record:
     )
 
 
+def _make_dump_gated(raw: JsonDict) -> Record:
+    return DumpGated(raw, gated=_gated(raw.get("gated")))
+
+
+def _gated(value: Any) -> list[tuple[int, str]]:
+    """The ``gated`` list of a version 3 ``dump_gated``: ``[time_us, source]`` pairs."""
+    if not isinstance(value, list):
+        return []
+    out: list[tuple[int, str]] = []
+    for item in value:
+        if (
+            isinstance(item, list)
+            and len(item) == 2
+            and isinstance(item[0], int)
+            and not isinstance(item[0], bool)
+            and isinstance(item[1], str)
+        ):
+            out.append((item[0], item[1]))
+    return out
+
+
 def _make_dump_det(raw: JsonDict) -> Record:
     return DumpDet(
         raw,
@@ -442,6 +517,8 @@ _MAKERS = {
     "dump_radar": _make_dump_radar,
     "dump_det": _make_dump_det,
     "dump_end": _make_dump_end,
+    "watch": _make_watch,
+    "dump_gated": _make_dump_gated,
 }
 
 

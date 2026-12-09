@@ -7,7 +7,8 @@ A non-modal dialog with four tabs:
   ``ControllerSettings`` from the core sets the editors to the controller values again.
 - Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
   sends ``SetCameraControls`` with the changed controls. The image format is read-only.
-- Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``)
+- Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``),
+  the tee watcher (on/off, watch flashes, still time; ``SetTeeWatch``, issues #53 and #54)
   and the data root (read-only).
 - Strobe: the bench arm for the first-power procedure (design 9), with the warning. Only the
   "Yes" answer of the confirmation dialog sends ``BenchArm(seconds, confirmed=True)``. No key
@@ -37,6 +38,7 @@ import shiboken6
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDoubleSpinBox,
@@ -57,6 +59,8 @@ from PySide6.QtWidgets import (
 
 from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
 from flopshot.core import commands as cmd
+from flopshot.ui import tee_settings as tee
+from flopshot.ui.status import can_be_armed
 
 if TYPE_CHECKING:
     from flopshot.core.outputs import ArmState, CameraStatus, Message
@@ -648,6 +652,157 @@ class CamerasTab(QWidget):
             layout.addWidget(self.boxes[c], 1)
 
 
+TEE_FLASH_TEXT = (
+    "Watch flashes: while the strobe is armed and no ball is ready, the strobe gives a short "
+    "flash at each 2nd watch frame (10 flashes each second or fewer). Without them the "
+    "cameras can see nothing through the 850 nm filter."
+)
+TEE_INFO_TEXT = (
+    "The tee watcher finds the ball in the tee zone. The controller starts a shot only when "
+    "the ball is in the zone and still for the still time. Set the zones in the setup "
+    "preview. The tee watcher needs controller firmware 0.5.0 or later."
+)
+
+
+def tee_state_text(event: Any) -> str:
+    """The tee watcher state of the core (``TeeEvent``) in words."""
+    if event is None:
+        return "Tee watcher of the session: not known."
+    if not event.enabled:
+        reason = f" {event.reason}" if event.reason else ""
+        return f"Tee watcher of the session: not used.{reason}"
+    if event.flash_ok is False:
+        return f"Tee watcher of the session: fault. {event.reason}".rstrip()
+    return "Tee watcher of the session: on."
+
+
+TEE_REMEMBERED_ON_TEXT = (
+    "The tee zones are from an earlier session. Check them in the setup preview and push "
+    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
+)
+TEE_REMEMBERED_KEPT_TEXT = (
+    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
+)
+
+
+class TeeWatchBox(QGroupBox):
+    """The tee watcher settings of the session: on/off, watch flashes, still time. Apply
+    sends ``SetTeeWatch`` with the zones of the base (ui/tee_settings.py).
+
+    The box refuses "Tee watcher on" with zones of an earlier session (review finding m3):
+    the user must check them in the setup preview. With such zones and the tee watcher off,
+    Apply sends nothing (the session default is off) and keeps the values for the next Save
+    of the zones. The box shows again the settings of the session when they change (the
+    setup preview saved zones, or the core reports other settings)."""
+
+    def __init__(self, window: SettingsWindow, parent: QWidget) -> None:
+        super().__init__("Tee watcher", parent)
+        self.window_ = window
+        self.arm_state: Any = None
+        self.enabled = QCheckBox("Tee watcher on", self)
+        self.enabled.setObjectName("tee_enabled")
+        self.lit = QCheckBox("Watch flashes", self)
+        self.lit.setObjectName("tee_lit")
+        self.lit.setToolTip(TEE_FLASH_TEXT)
+        self.still = QDoubleSpinBox(self)
+        self.still.setObjectName("tee_still")
+        self.still.setDecimals(1)
+        self.still.setSingleStep(0.1)
+        self.still.setRange(tee.STILL_MIN_S, tee.STILL_MAX_S)
+        self.still.setSuffix(" s")
+        self.zones = QLabel("", self)
+        self.zones.setObjectName("tee_zones")
+        self.zones.setWordWrap(True)
+        self.state = QLabel(tee_state_text(None), self)
+        self.state.setObjectName("tee_state")
+        self.state.setWordWrap(True)
+        self.apply_button = QPushButton("Apply", self)
+        self.apply_button.setObjectName("tee_apply")
+        self.apply_button.clicked.connect(self.apply)
+        self.status = QLabel("", self)
+        self.status.setObjectName("tee_status")
+        self.status.setWordWrap(True)
+        flash_info = QLabel(TEE_FLASH_TEXT, self)
+        flash_info.setWordWrap(True)
+        info = QLabel(TEE_INFO_TEXT, self)
+        info.setWordWrap(True)
+        still_row = QHBoxLayout()
+        still_row.addWidget(self.still)
+        still_row.addWidget(
+            QLabel(
+                f"{tee.STILL_MIN_S:g} s to {tee.STILL_MAX_S:g} s (default "
+                f"{tee.STILL_DEFAULT_S:g} s)",
+                self,
+            )
+        )
+        still_row.addStretch(1)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        buttons.addWidget(self.apply_button)
+        form = QFormLayout(self)
+        form.addRow("", info)
+        form.addRow("", self.enabled)
+        form.addRow("", self.lit)
+        form.addRow("", flash_info)
+        form.addRow("Still time", still_row)
+        form.addRow("Tee zones", self.zones)
+        form.addRow("", self.state)
+        form.addRow("", self.status)
+        form.addRow("", buttons)
+        self._loaded: tuple[object, str] | None = None
+        self.load()
+
+    def load(self) -> None:
+        """Set the editors to the base settings (this session, else the last session)."""
+        base, source = tee.base_tee_watch(self.window_.proxy)
+        self._loaded = (base, source)
+        self.enabled.setChecked(base.enabled and source == "session")
+        self.lit.setChecked(base.config.lit)
+        self.still.setValue(base.config.still_s)
+        text = tee.zones_text(base.config)
+        if source == "remembered":
+            text += " (Zones of an earlier session. They are not sent in this session yet.)"
+        elif not base.config.zones:
+            text = "No zones. Set them in the setup preview (menu Tools)."
+        self.zones.setText(text)
+
+    def apply(self) -> None:
+        proxy = self.window_.proxy
+        base, source = tee.base_tee_watch(proxy)
+        enabled = self.enabled.isChecked()
+        if enabled and not base.config.zones:
+            self.status.setText("Set a tee zone in the setup preview first. Nothing is sent.")
+            return
+        if source == "remembered" and base.config.zones:
+            if enabled:
+                self.status.setText(TEE_REMEMBERED_ON_TEXT)
+                return
+            kept = tee.with_options(proxy, False, self.lit.isChecked(), self.still.value())
+            proxy.remembered_tee_watch = kept
+            self.status.setText(TEE_REMEMBERED_KEPT_TEXT)
+            self.load()
+            return
+        command = tee.with_options(
+            self.window_.proxy, enabled, self.lit.isChecked(), self.still.value()
+        )
+        if not self.window_.send(command):
+            self.status.setText(NOT_SENT_TEXT)
+            return
+        text = "Sent: tee watcher " + ("on." if command.enabled else "off.")
+        if can_be_armed(self.arm_state):
+            text += f" {tee.NEXT_ARM_TEXT}"
+        self.status.setText(text)
+        self.load()
+
+    def on_arm_state(self, state: Any) -> None:
+        self.arm_state = state
+
+    def on_tee_event(self, event: Any) -> None:
+        self.state.setText(tee_state_text(event))
+        if tee.base_tee_watch(self.window_.proxy) != self._loaded:
+            self.load()  # the core reports other settings of the session (review m5)
+
+
 class SessionTab(QWidget):
     def __init__(self, window: SettingsWindow) -> None:
         super().__init__(window)
@@ -687,9 +842,11 @@ class SessionTab(QWidget):
         form.addRow("Data root", self.data_root)
         form.addRow("Session folder", self.session_folder)
         form.addRow("", QLabel("Edit the club list in the start-session window.", self))
+        self.tee_box = TeeWatchBox(window, self)
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.status)
+        layout.addWidget(self.tee_box)
         layout.addStretch(1)
         self.refresh()
 
@@ -712,6 +869,7 @@ class SessionTab(QWidget):
 
     def on_arm_state(self, state: ArmState) -> None:
         """Show the arm time of the core. The editor follows it unless the user changed it."""
+        self.tee_box.on_arm_state(state)
         seconds = getattr(state, "arm_time_s", None)
         if not isinstance(seconds, int) or isinstance(seconds, bool):
             return
@@ -980,8 +1138,19 @@ class SettingsWindow(QDialog):
             (events.message, self.on_message),
             (events.session_ended, self.on_session_ended),
         ]
+        # Tee watcher (optional signals: a proxy without them has no tee watcher).
+        for name, slot in (
+            ("tee_event", self.session_tab.tee_box.on_tee_event),
+            ("tee_watch_sent", self.on_tee_watch_sent),
+        ):
+            signal = getattr(events, name, None)
+            if signal is not None:
+                self._connections.append((signal, slot))
         for signal, slot in self._connections:
             signal.connect(slot)
+        last_tee = getattr(proxy, "tee_event", None)
+        if last_tee is not None:
+            self.session_tab.tee_box.on_tee_event(last_tee)
 
         for box in self.cameras_tab.boxes.values():
             box.refresh()
@@ -1030,8 +1199,13 @@ class SettingsWindow(QDialog):
             self._read_at_next_arm_state = False
             self.controller_tab.read()
             self.session_tab.refresh()
+            self.session_tab.tee_box.load()
             for box in self.cameras_tab.boxes.values():
                 box.refresh()
+
+    def on_tee_watch_sent(self, _command: object) -> None:
+        """A window (this one or the setup preview) sent ``SetTeeWatch``."""
+        self.session_tab.tee_box.load()
 
     def on_camera_status(self, status: CameraStatus) -> None:
         box = self.cameras_tab.boxes.get(status.camera)

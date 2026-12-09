@@ -58,6 +58,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
+from flopshot.storage import labels as lab
 from flopshot.ui.browser_api import DatasetApi, ProxyRunningSession, load_api
 from flopshot.ui.browser_detail import DetailPanel, read_detail
 from flopshot.ui.browser_edit import EditPanel
@@ -95,8 +96,9 @@ ANSWER_TIMEOUT_MS = 5000
 NO_ANSWER_TEXT = "No answer from the session for {n} label changes. Look at the labels."
 CLOSE_EDIT_TEXT = "Label changes are not complete. Wait, then close."
 CLOSE_EXPORT_TEXT = "The export runs. Wait until it is complete, then close."
-#: The history sources of a change of the user (undo can revert them).
-USER_SOURCES = ("key", "browser")
+#: The history sources that undo can revert: a change of the user, and the automatic
+#: false-trigger report of the tee watcher (source "auto").
+USER_SOURCES = lab.CHANGE_SOURCES
 NO_SESSION_STOP_TEXT = "No session: the app cannot send stop."
 IN_USE_HINT = "The session is in use by another FlopShot app. Close that app, then try again."
 #: Read threads of the index (data-read F3: 1 thread on a slow disk 6.7 s, 4 threads 1.8 s for
@@ -185,7 +187,7 @@ def with_labels(record: Any, labels: Any) -> Any:
         "bad_capture": bool(labels.bad_capture),
     }
     if hasattr(record, "can_undo"):
-        values["can_undo"] = any(h.source in USER_SOURCES for h in labels.history)
+        values["can_undo"] = lab.can_undo(labels)
     try:
         return dataclasses.replace(record, **values)
     except (TypeError, ValueError):
@@ -820,6 +822,7 @@ class BrowserWindow(QWidget):
             self.detail.show_none(text)
             return
         key = record_key(summary)
+        self.detail.live_labels = self._live_labels(summary)
         if key == self._detail_key and self._detail_state in ("loading", "shown"):
             self.detail.summary = summary
             self.detail.show_labels(summary)
@@ -858,6 +861,14 @@ class BrowserWindow(QWidget):
 
     def _running(self) -> ProxyRunningSession | None:
         return self._session_proxy if self.own_folder is not None else None
+
+    def _live_labels(self, summary: Any) -> Any:
+        """The labels that the core announced for this record of the running session, or
+        None."""
+        own = self.own_folder
+        if own is None or folder_key(summary.session_folder) != folder_key(own):
+            return None
+        return self._known_labels().get(summary.number)
 
     def _known_labels(self) -> dict[int, Any]:
         proxy = self._running()

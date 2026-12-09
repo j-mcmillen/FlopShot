@@ -66,6 +66,8 @@ def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
     words = command.split()
     first = words[0] if words else ""
     two = " ".join(words[:2])
+    if two == GATE_OPEN_COMMAND:
+        return GATE_OPEN_ACK_S + margin_s
     slow = first in SLOW_COMMANDS or two in SLOW_COMMANDS
     return (SLOW_ACK_S if slow else FAST_ACK_S) + margin_s
 
@@ -103,6 +105,20 @@ class CommandRefused(LinkError):
 ARM_WORDS = frozenset({"ready", "bench", "arm", "flash", "flashtest", "hold", "selftest"})
 #: The arm words that the holder of the arm key may send (the ArmLink of the arm manager).
 KEY_WORDS = frozenset({"ready"})
+#: Protocol 3 (issues #53 and #54): ``ball present`` opens the ball gate, so that a radar or
+#: microphone trigger can fire the strobe. Only the holder of the arm key may send it, and only
+#: as exactly these two words. The other ``ball`` lines that anybody may send: ``ball`` (show
+#: the gate) and ``ball absent`` (close the gate). Any other ``ball`` line is refused.
+#: This module is a guard: the source scan (tests/test_core_safety.py) allows exactly the text
+#: of the gate command here.
+GATE_WORD = "ball"
+GATE_OPEN_COMMAND = "ball present"
+GATE_OPEN = tuple(GATE_OPEN_COMMAND.split())
+GATE_FREE = frozenset({("ball",), ("ball", "absent")})
+#: ``ball present`` (protocol 3) waits for the end of the last watch frame and for the records
+#: of the sequencer before its ack (approximately 2.4 s on a slow link; the firmware refuses
+#: after 3 s): controller link 8.6. Its time-out without a margin.
+GATE_OPEN_ACK_S = 4.0
 #: With the arm guard, a line may contain only these characters: printable ASCII (0x21 to
 #: 0x7E) and the space, but no double quote and no backslash. The firmware can turn a line
 #: with other characters into an arm word that the guard does not see:
@@ -128,12 +144,36 @@ def _check_guard_chars(line: str) -> None:
         )
 
 
-def first_word(command: str) -> str:
-    """The command word of a line, in lower case, without a request number ``@<n>``."""
+def command_words(command: str) -> tuple[str, ...]:
+    """The words of a line, in lower case, without a request number ``@<n>``."""
     words = command.split()
     if words and words[0].startswith("@"):
         words = words[1:]
-    return words[0].lower() if words else ""
+    return tuple(w.lower() for w in words)
+
+
+def first_word(command: str) -> str:
+    """The command word of a line, in lower case, without a request number ``@<n>``."""
+    words = command_words(command)
+    return words[0] if words else ""
+
+
+def needs_arm_key(command: str) -> bool:
+    """True for a line that only the holder of the arm key may send: the arm and flash words
+    and each ``ball`` line except ``ball`` and ``ball absent`` (protocol 3)."""
+    words = command_words(command)
+    if not words:
+        return False
+    if words[0] == GATE_WORD:
+        return words not in GATE_FREE
+    return words[0] in ARM_WORDS
+
+
+def key_may_send(command: str) -> bool:
+    """True for the guarded lines that the holder of the arm key may send: ``ready ...`` and
+    exactly ``ball present``."""
+    words = command_words(command)
+    return bool(words) and (words[0] in KEY_WORDS or words == GATE_OPEN)
 
 
 # --- Items on the output queue -------------------------------------------------------------
@@ -289,8 +329,9 @@ class LinkClient:
         after a lost connection. Also the time before a failed handshake is tried again.
 
         ``arm_guard`` (the capture app sets it): ``request`` refuses the words of
-        ``ARM_WORDS`` unless the call gives the arm key (``arm_key()``, one holder only), and
-        then only ``ready``. ``send_console`` refuses them always.
+        ``ARM_WORDS`` and the ``ball`` lines other than ``ball`` and ``ball absent`` unless the
+        call gives the arm key (``arm_key()``, one holder only), and then only ``ready`` and
+        ``ball present``. ``send_console`` refuses them always.
         """
         self.transport = transport
         self.clock = clock or AppClock()
@@ -407,10 +448,10 @@ class LinkClient:
         if not self._arm_guard:
             return
         _check_guard_chars(command)
-        word = first_word(command)
-        if word not in ARM_WORDS:
+        if not needs_arm_key(command):
             return
-        if key is None or key is not self._arm_key or word not in KEY_WORDS:
+        if key is None or key is not self._arm_key or not key_may_send(command):
+            word = " ".join(command_words(command)[:2])
             raise CommandRefused(f"the arm guard refused '{word}': only the arm manager arms")
 
     def request(
@@ -465,8 +506,9 @@ class LinkClient:
             raise ValueError("a command must be one line")
         if self._arm_guard:
             _check_guard_chars(text)
-            if first_word(text) in ARM_WORDS:
-                raise CommandRefused(f"the arm guard refused '{first_word(text)}' on the console")
+            if needs_arm_key(text):
+                word = " ".join(command_words(text)[:2])
+                raise CommandRefused(f"the arm guard refused '{word}' on the console")
         self._send_line(text)
 
     def _send_line(self, line: str) -> int:

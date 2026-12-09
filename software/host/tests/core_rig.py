@@ -4,7 +4,7 @@ request) and manual job runners."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -15,10 +15,11 @@ from flopshot.cameras.interface import CameraId, CameraMode, DeviceIdentity, Fra
 from flopshot.cameras.ring import FrameRing, RingLimits
 from flopshot.cameras.service import FrameExpired
 from flopshot.core import outputs as out
+from flopshot.core.arm import StopsOut
 from flopshot.core.clock import ManualClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core, Current
-from flopshot.core.jobs import ManualJobs
+from flopshot.core.jobs import JobDone, ManualJobs
 from flopshot.link.client import LineReceived, LinkReady, Reply
 from flopshot.link.clock import ClockRelation
 from flopshot.link.protocol import Ack, Hello, dumps_record, parse_line
@@ -33,8 +34,8 @@ BOOT = 1234567
 S = 1_000_000_000  # ns in one second
 
 
-def make_hello(boot: int = BOOT, fw: str = "0.4.0") -> Hello:
-    line = dumps_record({"t": "hello", "fw": fw, "proto": 2, "now_us": 1000, "boot": boot})
+def make_hello(boot: int = BOOT, fw: str = "0.4.0", proto: int = 2) -> Hello:
+    line = dumps_record({"t": "hello", "fw": fw, "proto": proto, "now_us": 1000, "boot": boot})
     item = parse_line(line)
     assert isinstance(item, Hello)
     return item
@@ -164,6 +165,23 @@ class FakeFrames:
         return [f for ring in self.rings.values() for f in ring.remove_all()]
 
 
+class StopsWait(StopsOut):
+    """An arm job that waits for a ``stop`` on its way. In the app the stop runner is a
+    thread of its own and the core thread handles its result meanwhile: the rig runs the
+    queued stop jobs and gives their results to the core."""
+
+    def __init__(self, jobs: ManualJobs, handle: Callable[[JobDone], None]) -> None:
+        super().__init__()
+        self.jobs = jobs
+        self.handle = handle
+
+    def wait_clear(self, timeout: float) -> bool:
+        if not self.clear:
+            for done in self.jobs.run():
+                self.handle(done)
+        return super().wait_clear(0.0)
+
+
 class FakeWriter:
     """Keeps the submitted items in order. ``flush()`` runs them as the writer thread would:
     the records with the real writer code, the tasks by calling them."""
@@ -233,6 +251,7 @@ class Rig:
     modes: dict[CameraId, str] = field(default_factory=lambda: {"a": "trigger", "b": "trigger"})
     free_gb: float = 100.0
     ring: RingLimits | None = None
+    tee_factory: Any = None  # a fake TeeWatcherLike factory (tee watcher tests)
 
     def __post_init__(self) -> None:
         self.clock = ManualClock(start_ns=S)
@@ -245,6 +264,9 @@ class Rig:
         self.link_jobs = ManualJobs()
         self.disk_jobs = ManualJobs()
         self.arm_jobs = ManualJobs()
+        self.gate_jobs = ManualJobs()
+        self.stop_jobs = ManualJobs()
+        self.tee_jobs = ManualJobs()
         self.events: list[Any] = []
         self.core = Core(
             session=self.session,
@@ -259,9 +281,14 @@ class Rig:
             link_jobs=self.link_jobs,
             disk_jobs=self.disk_jobs,
             arm_jobs=self.arm_jobs,
+            gate_jobs=self.gate_jobs,
+            stop_jobs=self.stop_jobs,
+            tee_jobs=self.tee_jobs,
+            tee_factory=self.tee_factory,
             disk_usage=self._usage,
             keep_events=False,
         )
+        self.core.arm._stops = StopsWait(self.stop_jobs, self.core.handle)
         self._seq = {"a": 0, "b": 0}
         self.radar = SyntheticRadar(5)
 
@@ -280,17 +307,23 @@ class Rig:
 
     def run_jobs(self) -> None:
         for _ in range(20):
-            done = self.link_jobs.run() + self.disk_jobs.run() + self.arm_jobs.run()
-            if not done:
+            done = self.link_jobs.run() + self.disk_jobs.run()
+            # The stop runner (its own thread in the app): its results before the arm jobs
+            # run (an arm job waits for the result of a stop on its way).
+            stops = self.stop_jobs.run()
+            for d in done + stops:
+                self.core.handle(d)
+            more = self.arm_jobs.run() + self.gate_jobs.run() + self.tee_jobs.run()
+            if not done and not stops and not more:
                 return
-            for d in done:
+            for d in more:
                 self.core.handle(d)
 
-    def ready(self, boot: int = BOOT, offset_ns: int = 0) -> None:
+    def ready(self, boot: int = BOOT, offset_ns: int = 0, proto: int = 2) -> None:
         self.core.handle(
             LinkReady(
                 self.clock.now_ns(),
-                make_hello(boot),
+                make_hello(boot, "0.5.0" if proto >= 3 else "0.4.0", proto),
                 relation(boot, offset_ns, self.clock.now_ns()),
             )
         )

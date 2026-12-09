@@ -54,6 +54,7 @@ def start_app(
     s: SimSetup,
     config: CoreConfig | None = None,
     cameras: dict[str, CameraSetup] | None = None,
+    tee_factory: Any = None,
 ) -> tuple[CaptureApp, Events]:
     events = Events()
     app = CaptureApp(
@@ -65,6 +66,7 @@ def start_app(
         config=config or CoreConfig(),
         listeners=[events],
         link_options={"reconnect_s": 0.2},
+        tee_factory=tee_factory,
     )
     app.start()
     events.wait(out.LinkStatus, pred=lambda e: e.ready)

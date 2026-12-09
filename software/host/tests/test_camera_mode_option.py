@@ -1,0 +1,59 @@
+"""The camera mode option of the real cameras (``--camera-mode trigger|stream``) in
+``flopshot`` and ``flopshot-record``: trigger mode gives the watch frames of the tee watcher
+on the real cameras (after the camera probe, issue #26). The default stays stream."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+import flopshot.ui.app as ui_app
+from flopshot.__main__ import build_parser, ignored_options, main
+from flopshot.runner import cli
+
+
+class _Layer:
+    def __init__(self, locator: Any) -> None:
+        self.locator = locator
+
+
+@pytest.fixture
+def fake_layer(monkeypatch: pytest.MonkeyPatch) -> None:
+    import flopshot.cameras.opencv_layer as opencv_layer
+
+    monkeypatch.setattr(opencv_layer, "OpenCvCameraLayer", _Layer)
+
+
+def test_flopshot_option_default_and_trigger(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert build_parser().parse_args(["--port", "COM5"]).camera_mode == "stream"
+    args = build_parser().parse_args(["--port", "COM5", "--camera-mode", "trigger"])
+    assert args.camera_mode == "trigger"
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--port", "COM5", "--camera-mode", "fast"])
+    got: list[ui_app.AppOptions] = []
+    monkeypatch.setattr(ui_app, "run_app", lambda options: got.append(options) or 0)
+    assert main(["--port", "COM5", "--camera-mode", "trigger"]) == 0
+    assert got[-1].camera_mode == "trigger"
+    sim = build_parser().parse_args(["--sim", "--camera-mode", "trigger"])
+    assert any("--camera-mode" in text for text in ignored_options(sim))
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_real_cameras_use_the_mode() -> None:
+    stream = ui_app.real_cameras(ui_app.AppOptions(port="COM5"))
+    assert {c: s.mode for c, s in stream.items()} == {"a": "stream", "b": "stream"}
+    trigger = ui_app.real_cameras(ui_app.AppOptions(port="COM5", camera_mode="trigger"))
+    assert {c: s.mode for c, s in trigger.items()} == {"a": "trigger", "b": "trigger"}
+    assert ui_app.real_cameras(ui_app.AppOptions(port="COM5", no_cameras=True)) == {}
+    with pytest.raises(ValueError):
+        ui_app.real_cameras(ui_app.AppOptions(port="COM5", camera_mode="fast"))
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_flopshot_record_option() -> None:
+    args = cli.build_parser().parse_args(["--port", "COM5"])
+    assert args.camera_mode == "stream"
+    assert {s.mode for s in cli._cameras_real(args).values()} == {"stream"}
+    args = cli.build_parser().parse_args(["--port", "COM5", "--camera-mode", "trigger"])
+    assert {s.mode for s in cli._cameras_real(args).values()} == {"trigger"}

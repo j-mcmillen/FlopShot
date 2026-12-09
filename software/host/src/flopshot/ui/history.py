@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QWidget
 
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedButton
+from flopshot.ui.tee_settings import false_trigger_is_auto, tee_detail, tee_of, tee_text
 
 HISTORY_LENGTH = 10
 
@@ -56,6 +57,11 @@ class RecordSummary:
     bad_capture: bool = False
     note: str = ""
     pending: bool = False  # a label change waits for the writer
+    #: The false-trigger report came from the ball-gone check (history source "auto").
+    false_trigger_auto: bool = False
+    #: The result of the ball-gone check (``tee`` object of the record), or "".
+    tee_text: str = ""
+    tee_detail: str = ""
 
     @classmethod
     def from_completed(cls, event: Any) -> RecordSummary:
@@ -67,6 +73,7 @@ class RecordSummary:
         else:
             when = getattr(record, "created_utc", None)
             trigger = getattr(record, "trigger", None)
+        tee = tee_of(record, labels)
         return cls(
             number=event.number,
             kind=event.kind,
@@ -81,9 +88,18 @@ class RecordSummary:
             false_trigger=bool(labels and labels.false_trigger),
             bad_capture=bool(labels and labels.bad_capture),
             note="" if labels is None else labels.note,
+            false_trigger_auto=false_trigger_is_auto(labels),
+            tee_text=tee_text(tee),
+            tee_detail=tee_detail(tee),
         )
 
     def with_labels(self, labels: Any, pending: bool) -> RecordSummary:
+        # The result of the ball-gone check can come later, with the labels (contract
+        # section 3: the labels update path).
+        tee = tee_of(None, labels)
+        tee_parts = (
+            {} if tee is None else {"tee_text": tee_text(tee), "tee_detail": tee_detail(tee)}
+        )
         return replace(
             self,
             club=labels.club,
@@ -93,6 +109,8 @@ class RecordSummary:
             bad_capture=bool(labels.bad_capture),
             note=labels.note,
             pending=pending,
+            false_trigger_auto=false_trigger_is_auto(labels),
+            **tee_parts,
         )
 
     @property
@@ -115,7 +133,7 @@ class RecordSummary:
         elif self.club:
             parts.append(self.club)
         if self.false_trigger:
-            parts.append("FT")
+            parts.append("FT auto" if self.false_trigger_auto else "FT")
         if self.bad_capture:
             parts.append("BAD")
         return " ".join(parts)
@@ -192,6 +210,10 @@ class HistoryStrip(QFrame):
             tip = f"Record {summary.number}: {summary.verdict_text} {summary.time_text}"
             if summary.failed:
                 tip += "\nFailed: " + ", ".join(summary.failed)
+            if summary.tee_text:
+                tip += f"\n{summary.tee_text}"
+            if summary.false_trigger_auto:
+                tip += "\nFalse trigger: reported by the app (ball still on the tee)"
             button.setToolTip(tip)
             button.clicked.connect(lambda _=False, n=summary.number: self.selected.emit(n))
             self._layout.insertWidget(index, button)

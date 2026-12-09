@@ -34,6 +34,8 @@ class ShotRun:
     send_at_us: int
     settings: dict[str, Any]
     bank_mv: int
+    gate: str | None = None  # protocol 3: "open" if the ball gate opened this shot
+    proto: int = 2
 
 
 def radar_record(
@@ -189,6 +191,8 @@ def shot_records(
         "camera_trigger_us": [camera_us],
         "frame_flash_us": [flash_us],
     }
+    if run.proto >= 3:
+        record["gate"] = run.gate
     out.append(record)
     for k in range(chunks):
         a, b = k * CHUNK, min(n, (k + 1) * CHUNK)
