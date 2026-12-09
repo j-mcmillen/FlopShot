@@ -575,7 +575,7 @@ def test_restart_disarms_and_needs_ready(tmp_path: Path) -> None:
     rig.core.handle(ControllerRestart(rig.clock.now_ns(), 1234567, 9, make_hello(9), 1))
     rig.run_jobs()
     state = last_arm(rig)
-    assert not state.armed and "Push Ready again" in state.text
+    assert not state.armed and "Push R again" in state.text
     rig.core.handle(cmd.UserActivity())
     rig.core.arm.on_record("shot", {"results": [{"name": n, "pass": True} for n in REAL]})
     rig.run_jobs()

@@ -284,7 +284,7 @@ def test_arm_without_ack_and_without_state_record_is_possibly_armed(tmp_path: Pa
     state = last_arm(rig)
     assert state.armed and state.state == "armed" and state.unconfirmed
     assert state.arm_end_ns == 303 * S and not rig.core.arm.owned
-    assert any("Push Ready again" in m for m in rig.messages("warning"))
+    assert any("Push R again" in m for m in rig.messages("warning"))
     # A state record confirms the arm.
     rig.feed([dumps_record({"t": "state", "state": "ready", "mode": "normal", "seconds": 290})])
     assert not last_arm(rig).unconfirmed
@@ -378,7 +378,7 @@ def test_restart_drops_a_queued_ready(tmp_path: Path) -> None:
     assert rig.arm_jobs.queued == []
     rig.run_jobs()
     assert arm_commands(rig) == ["ready 300"] and not ctl.armed
-    assert "Push Ready again" in last_arm(rig).text
+    assert "Push R again" in last_arm(rig).text
 
 
 # ====================================================================== core-verify N1

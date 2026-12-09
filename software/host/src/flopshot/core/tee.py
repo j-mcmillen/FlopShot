@@ -7,29 +7,45 @@ The parts:
   configures the detector. The firmware settings (protocol 3) change only in IDLE: the core
   sends them in IDLE (after the stop of the session start, after a restart, after a change)
   and again in each arm job before the arm command (``arm_prep``), in the order of the
-  contract.
-  If a ``set`` is refused, the tee watcher is off for that arm and ``reason`` tells why.
+  contract. The firmware can wait up to 2.5 s before the ack of a watch ``set`` (just after a
+  ``stop``): the core waits ``TEE_ACK_S``. If a ``set`` fails, a last ``get`` must show the
+  complete "on" or the complete "off" settings; else the arm command does not go
+  (``ArmNotSent``): the user pushes R again.
 - **Watch frames (trigger mode).** The ``watch`` records give the schedule: frame i at
   ``start_us + i x period_us``. The core takes each frame of a camera ring whose time is in a
-  watch run (with the clock relation and the camera delay), gives it the index and the light
-  (lit: ``i mod flash_div = 0``), and feeds it to the detector. The core takes it from the
-  ring: a watch frame never goes into a shot record and never becomes an orphan frame.
+  watch run, gives it the index and the light (lit: ``i mod flash_div = 0``), and feeds it to
+  the detector. The index uses the phase of all frames of the run (``watch_phase``: the median
+  of the frame times modulo the period, with the clock relation of now) and the camera delay
+  (measured with the shot records, kept in session.json for the next session) for the whole
+  periods. Before the health check gives "Watch flash not seen", it tests the other indices:
+  if the frames that the core called unlit are the bright ones, it corrects the index. The
+  core takes the frames from the rings: a watch frame never goes into a shot record and never
+  becomes an orphan frame.
 - **Stream mode.** No watch frames from the firmware. The core feeds the newest stream frame
   of each camera (at most 20 each second) with ``lit`` None.
-- **The gate.** When the status is "placed" (the ball is in the zone and still), the core
-  asks the arm manager for ``ball present`` (only for the app's normal arm). In stream mode it
-  asks for ``ball absent`` when the status leaves "placed" for 0.5 s.
-  The ``state`` records give the gate and the watch.
-- **Health check** (trigger mode with watch flashes): no strobe light in the lit frames of
-  every camera with a zone for 2 s, or no watch frames for 1 s while the firmware counts
-  frames, after the first 2 s of a run: ``stop`` and a fault (the user must push Ready again).
+- **The gate.** When the status is "placed" (the ball is in the zone and still, a status of
+  this arm), the core asks the arm manager for ``ball present`` (only for the app's normal
+  arm). In stream mode it asks for ``ball absent`` when the status leaves "placed" for 0.5 s.
+  The ``state`` records give the gate and the watch. A ``state`` record with the gate "open"
+  shows the gate as open (the triggers are live), but the core does its work of the gate
+  opening only after the ok ack. No ack (time-out, lost link): ``ball absent`` and the gate
+  is not known (shown as open) until a ``state`` record or the ack of ``ball absent``.
+- **Health check** (trigger mode with watch flashes): after the first 2 s of a run, if the
+  lit frames of each camera with a zone show strobe light in less than 20 % of the last 2 s,
+  or no watch frames come for 1 s while the firmware counts frames: ``stop`` and a fault (the
+  user must push R again).
 - **After a shot.** At the gate opening (the ok ack of ``ball present``) the core resets
   the detector and keeps the status. A shot with the gate open gets the object ``tee`` in
   shot.json (``gone`` null). After the lock-out the first 0.5 s of frames go to the
   detector, then ``gone(before)``; the complete object goes into labels.json (the label
   update of the storage writer: shot.json is never written again). A ball that is still
   there gives the automatic false-trigger report (history source "auto"; key F or undo
-  removes it).
+  removes it), but only if the record had no false-trigger report.
+- **The frames at the gate opening.** A shot can start a few ms after the last watch frame.
+  The frames of a run that ``ball present`` closed, from a quarter period before the last
+  watch frame of the schedule, stay in the rings until the ``shot`` record (the frames near
+  a camera trigger of the shot stay for the shot) or until ``radar_post_ms`` + 0.5 s (then
+  they are watch frames).
 
 The detector runs in its own job thread (``tee_jobs``): the core thread does no image work.
 All calls of the detector go through that one thread, in order.
@@ -54,14 +70,32 @@ import numpy as np
 
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
 from flopshot.core import outputs as out
-from flopshot.core.arm import TAG_GATE_OPEN
+from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
 from flopshot.core.safety import SafeLink
-from flopshot.link.client import LinkError
+from flopshot.core.tee_fw import (
+    BALL_HOLD_S,
+    OLD_FIRMWARE,
+    TEE_ACK_S,
+    TEE_SETTINGS,
+    WATCH_HZ_TRIGGER,
+    TeePrep,
+    TeeWant,
+    apply_firmware_settings,
+    firmware_plan,
+)
+from flopshot.core.tee_phase import best_shift, camera_delay, watch_phase, zone_mean
+from flopshot.link.client import Reply
 from flopshot.link.protocol import Shot, State, Watch
 from flopshot.storage import labels as lab
 from flopshot.storage.model import Labels, ShotRecord, TeeInfo
-from flopshot.storage.tee import read_tee_settings, with_tee_settings
+from flopshot.storage.tee import (
+    latest_camera_delays,
+    read_camera_delays,
+    read_tee_settings,
+    with_camera_delays,
+    with_tee_settings,
+)
 from flopshot.teewatch.types import (
     GoneResult,
     TeeStatus,
@@ -76,26 +110,22 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 S_NS = 1_000_000_000
-
-# --- Firmware settings (contract sections 2.1 and 3) --------------------------------------
-#: The five settings of protocol 3 that the core sets. The design 7.2 restore skips them.
-TEE_SETTINGS = ("watch_hz", "watch_flash_div", "watch_flash_width_us", "ball_gate", "ball_hold_s")
-#: Contract section 7: 19 Hz and every 2nd frame lit (105.3 ms between the watch flashes,
-#: 9.5 each second). The firmware refuses exactly 10 each second (div x period >= 101000 us).
-WATCH_HZ_TRIGGER = 19
-WATCH_FLASH_DIV_LIT = 2
-WATCH_FLASH_WIDTH_US = 12
-BALL_HOLD_S = 120
+MS_NS = 1_000_000
 
 # --- Time values (first values: the real setup tunes them) -------------------------------
 #: The gone check uses the first 0.5 s of frames after the lock-out.
 GONE_FRAMES_S = 0.5
 #: The gone check runs also with fewer frames when this time after its start has passed.
 GONE_MAX_WAIT_S = 2.0
-#: Health check: no check in the first 2 s of a run; 2 s of lit frames without strobe light;
-#: 1 s without a watch frame while the firmware counts frames.
+#: Stream mode: the gone check starts at the latest this time after the end of the lock-out
+#: (from the shot record) if no ``state`` record told it.
+GONE_STREAM_LATE_S = 1.0
+#: Health check: no check in the first 2 s of a run; the lit frames of the last 2 s; a fault
+#: when less than this share of them shows strobe light on each camera with a zone; 1 s
+#: without a watch frame while the firmware counts frames.
 HEALTH_GRACE_S = 2.0
 HEALTH_DARK_S = 2.0
+HEALTH_MIN_SEEN = 0.2
 HEALTH_NO_FRAMES_S = 1.0
 #: Stream mode: at most 20 frames each second for each camera.
 STREAM_FEED_HZ = 20.0
@@ -104,122 +134,37 @@ ABSENT_AFTER_S = 0.5
 #: TeeEvent: at most 10 each second.
 EVENT_MIN_S = 0.1
 #: A status older than this does not count for ``ball present``.
-READY_FRESH_S = 0.5
+STATUS_FRESH_S = 0.5
 #: After a refused ``ball present``: wait this time before the next one.
 PRESENT_RETRY_S = 1.0
 #: The detector thread can fall behind: at most this many feed jobs wait; more frames are
 #: dropped (taken from the ring, not fed).
 MAX_FEEDS_OUT = 8
-#: A closed run: frames to this time after the last scheduled frame (plus the camera delay)
-#: are watch frames. Small, so that a frame of a shot right after the gate opened is not one.
-TAKE_MARGIN_NS = 15_000_000
+#: The frames of a run that ``ball present`` closed wait for the shot record this time after
+#: ``radar_post_ms`` (then they are watch frames).
+HOLD_AFTER_POST_S = 0.5
+#: ``radar_post_ms`` and ``lockout_ms`` if the settings do not give them (firmware defaults).
+DEFAULT_RADAR_POST_MS = 100
+DEFAULT_LOCKOUT_MS = 500
 #: The shot records give the camera delay (frame time minus camera trigger): their median.
 DELAY_SAMPLES = 10
+#: session.json gets the camera delay again when it changes by this much (ms).
+DELAY_WRITE_MS = 0.5
+#: The phase of a run: the frame times of the last frames of each camera.
+PHASE_FRAMES = 64
 #: Keep the recent runs (the frames that leave the rings late are still found).
 KEEP_RUNS = 16
 
-OLD_FIRMWARE = "The controller firmware is older than 0.5.0"
 NOT_AVAILABLE = "Tee watcher not available"
 FLASH_NOT_SEEN = "Watch flash not seen"
 NO_WATCH_FRAMES = "No watch frames"
+SWITCHED_OFF = "The tee watcher was switched off. Push R to arm again."
+MIXED_MODES = (
+    "The tee watcher needs the cameras with a zone in one mode (all trigger or all stream)."
+)
 
 
 # ========================================================================== pure parts
-
-
-def firmware_plan(
-    on: bool, lit: bool, mode: CameraMode, current: dict[str, Any] | None
-) -> list[tuple[str, int]]:
-    """The ``set`` commands of the contract (section 3), in their order.
-
-    On: ``watch_hz 0`` (only if a change), ``watch_flash_div`` (2 if lit, else 0),
-    ``watch_hz`` (19 in trigger mode, 0 in stream mode), ``watch_flash_width_us 12``,
-    ``ball_gate 1``, ``ball_hold_s 120``. Stream mode has no watch flashes. Off: ``ball_gate
-    0``, ``watch_hz 0``, ``watch_flash_div 0``, each only if a change (the defaults of the
-    firmware are off: a session without the tee watcher sends nothing more than ``get``).
-    """
-    if not on:
-        off = [("ball_gate", 0), ("watch_hz", 0), ("watch_flash_div", 0)]
-        return [(n, v) for n, v in off if current is None or current.get(n) != v]
-    plan: list[tuple[str, int]] = []
-    if current is None or current.get("watch_hz") != 0:
-        plan.append(("watch_hz", 0))
-    hz = WATCH_HZ_TRIGGER if mode == "trigger" else 0
-    plan += [
-        ("watch_flash_div", WATCH_FLASH_DIV_LIT if lit and hz else 0),
-        ("watch_hz", hz),
-        ("watch_flash_width_us", WATCH_FLASH_WIDTH_US),
-        ("ball_gate", 1),
-        ("ball_hold_s", BALL_HOLD_S),
-    ]
-    return plan
-
-
-@dataclass(frozen=True, slots=True)
-class TeeWant:
-    """What the core wants from the firmware for the next arm (made in the core thread)."""
-
-    on: bool
-    lit: bool
-    mode: CameraMode
-    reason: str  # why off ("" when on)
-    boot_id: int | None
-
-
-@dataclass(frozen=True, slots=True)
-class TeePrep:
-    """The result of the firmware settings: ``on`` is True only if each ``set`` was done."""
-
-    want: TeeWant
-    on: bool
-    reason: str
-    #: (name, value, ok, text, old value) for each ``set``.
-    sent: tuple[tuple[str, int, bool, str, Any], ...] = ()
-    settings: dict[str, Any] | None = None
-
-
-def apply_firmware_settings(
-    link: SafeLink, want: TeeWant, cancel: Callable[[], bool] = lambda: False
-) -> TeePrep:
-    """``get``, then the ``set`` commands of ``firmware_plan`` (job thread). Never raises.
-    ``cancel``: checked before each ``set`` (the session end: ``stop`` is the last command).
-
-    A refused ``set`` with the tee watcher on: the core sends the settings for "off" (the
-    gate must not block the shots of an arm without the tee watcher), and the result is off.
-    """
-    sent: list[tuple[str, int, bool, str, Any]] = []
-    try:
-        reply = link.request("get")
-        current = dict(reply.ack.settings or {}) if reply.ok else None
-        if current is not None and "ball_gate" not in current:
-            return TeePrep(want, False, OLD_FIRMWARE, (), current)
-        for name, value in firmware_plan(want.on, want.lit, want.mode, current):
-            if cancel():
-                return TeePrep(want, False, "The session ends.", tuple(sent), current)
-            old = None if current is None else current.get(name)
-            r = link.request(f"set {name} {value}")
-            sent.append((name, value, r.ok, r.text, old))
-            if r.ok:
-                if current is not None:
-                    current[name] = value
-                continue
-            reason = f"The controller refused 'set {name} {value}': {r.text}"
-            if want.on:
-                for off_name, off_value in firmware_plan(False, False, want.mode, current):
-                    if cancel():
-                        break
-                    old2 = None if current is None else current.get(off_name)
-                    r2 = link.request(f"set {off_name} {off_value}")
-                    sent.append((off_name, off_value, r2.ok, r2.text, old2))
-                    if r2.ok and current is not None:
-                        current[off_name] = off_value
-            return TeePrep(want, False, reason, tuple(sent), current)
-        return TeePrep(want, want.on, want.reason, tuple(sent), current)
-    except (LinkError, OSError) as exc:
-        return TeePrep(want, False, f"The tee watcher settings were not sent: {exc}", tuple(sent))
-    except Exception as exc:  # a job must not raise: the arm command still goes
-        log.exception("tee watcher settings")
-        return TeePrep(want, False, f"The tee watcher settings failed: {exc}", tuple(sent))
 
 
 def frame_image(frame: Frame) -> np.ndarray | None:
@@ -249,19 +194,34 @@ def make_tee_watcher() -> TeeWatcherLike:
 
 @dataclass(slots=True)
 class WatchRun:
-    """The watch frames between one ``watch`` start and its stop."""
+    """The watch frames between one ``watch`` start and its end."""
 
     boot_id: int | None
     start_us: int
     period_us: int
     flash_div: int
     created_ns: int
-    start_ns: int | None = None  # app time of frame 0 (the clock relation)
-    stop_ns: int | None = None  # app time when the run was known to be stopped
+    stop_ns: int | None = None  # app time of the first sign of the end
+    #: ``ball present`` ended the run: the frames at the end wait for the shot record.
+    hold: bool = False
+    hold_until_ns: int | None = None
+    resolved: bool = False
+    #: After the shot record: from this time on, the frames of a camera are for the shot.
+    split_ns: dict[CameraId, int] = field(default_factory=dict)
     cursor: dict[CameraId, int] = field(default_factory=dict)
-    first_ns: dict[CameraId, int] = field(default_factory=dict)
     last_ns: dict[CameraId, int] = field(default_factory=dict)
-    dark_since: dict[CameraId, float | None] = field(default_factory=dict)
+    #: The recent frame times of each camera (the phase).
+    times: dict[CameraId, deque[int]] = field(default_factory=dict)
+    #: The last camera delay of each camera in this run (ns).
+    delay: dict[CameraId, float] = field(default_factory=dict)
+    #: The index correction of the index test (a shift of whole frames).
+    shift: dict[CameraId, int] = field(default_factory=dict)
+    #: The recent frames of each camera for the index test: (time ns, zone mean).
+    means: dict[CameraId, deque[tuple[int, float]]] = field(default_factory=dict)
+    #: The recent lit views of each camera for the health check: (time s, strobe light seen).
+    seen: dict[CameraId, deque[tuple[float, bool]]] = field(default_factory=dict)
+    #: The health check judges the views from this time (s): the grace, or an index fix.
+    judge_from_s: float | None = None
     fw_frames: int = 0
     faulted: bool = False
     done: bool = False  # closed, and its last frames are in
@@ -283,6 +243,8 @@ class GoneCheck:
     before: TeeStatus | None
     mode: CameraMode
     boot_id: int | None
+    #: Stream mode: the estimated end of the lock-out (app time, from the shot record).
+    earliest_ns: int | None = None
     start_ns: int | None = None  # the first frame time that counts
     started_at_ns: int | None = None  # app time when the check started
     submitted: bool = False
@@ -293,6 +255,9 @@ class FeedResult:
     views: tuple[TeeView, ...]
     status: TeeStatus | None
     run_id: int | None
+    epoch: int = 0
+    #: (camera, frame time ns, zone mean) of each frame (the index test).
+    means: tuple[tuple[CameraId, int, float | None], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -324,7 +289,6 @@ class TeeManager:
     ) -> None:
         self.core = core
         self._factory = factory or make_tee_watcher
-        self._jobs_given = jobs
         self._jobs: Jobs | None = jobs
         self.enabled = False  # the session setting
         self.config = TeeWatchConfig()
@@ -338,11 +302,14 @@ class TeeManager:
         self._idle_key: tuple[Any, ...] | None = None
         self._settings_out = False
         # The settings in IDLE (link job thread) and before an arm (arm job thread) never run
-        # at the same time: the order of the contract holds.
+        # at the same time: the order of the contract holds. One lock for the session.
         self._fw_lock = threading.Lock()
+        self._arm_no_seen = core.arm.arm_no
 
         # From the controller (protocol 3 ``state`` and ``watch`` records).
-        self.gate: out.TeeGate | None = None
+        self.gate: out.TeeGate | None = None  # as shown: "open" also before the ack
+        self._gate_ok = False  # the ok ack of ``ball present`` for this opening
+        self._gate_unknown = False  # no ack of ``ball present``: not known until a record
         self.watch = False
         self.runs: deque[WatchRun] = deque(maxlen=KEEP_RUNS)
         self._run_ids: dict[int, WatchRun] = {}
@@ -352,6 +319,8 @@ class TeeManager:
         # The detector results.
         self.status: TeeStatus | None = None
         self.flash_ok: bool | None = None
+        self._epoch = 0  # one more at each end of an arm: older results do not count
+        self._status_since_s: float | None = None  # a status for ball present from this time
         self._feeds_out = 0
         self._dropped = 0
         self._stream_fed: dict[CameraId, int] = {}
@@ -365,11 +334,16 @@ class TeeManager:
         self.gone: GoneCheck | None = None
         self._infos: dict[int, TeeInfo] = {}  # record number -> the object tee
 
-        # The camera delay (frame time minus camera trigger) from the shot records.
+        # The camera delay (frame time minus camera trigger): the shot records of this
+        # session; the index test; session.json (also of an earlier session).
         self._delays: dict[CameraId, deque[int]] = {
             "a": deque(maxlen=DELAY_SAMPLES),
             "b": deque(maxlen=DELAY_SAMPLES),
         }
+        self._learned: dict[CameraId, float] = {}
+        self._stored: dict[CameraId, float] = {}  # ns
+        self._written_ms: dict[CameraId, float] = {}
+        self._trigger_hz: float | None = None
 
         # TeeEvent
         self._event_key: tuple[Any, ...] | None = None
@@ -383,9 +357,13 @@ class TeeManager:
         hello = self.core.hello
         return hello is not None and (hello.proto or 0) >= 3
 
+    def _zone_modes(self) -> set[CameraMode]:
+        cameras = self.zone_cameras() or CAMERA_IDS
+        modes = self.core.session_camera_modes
+        return {modes[c] for c in cameras if c in modes}
+
     def session_mode(self) -> CameraMode:
-        modes = set(self.core.session_camera_modes.values())
-        return "stream" if modes == {"stream"} else "trigger"
+        return "stream" if self._zone_modes() == {"stream"} else "trigger"
 
     def zone_cameras(self, config: TeeWatchConfig | None = None) -> tuple[CameraId, ...]:
         zones = (config or self.config).zones
@@ -406,6 +384,8 @@ class TeeManager:
             return self.unavailable
         if not self.zone_cameras():
             return "No tee zone: set a zone in the setup preview."
+        if len(self._zone_modes()) > 1:
+            return MIXED_MODES
         if self.core.hello is not None and not self.proto3:
             return OLD_FIRMWARE
         return ""
@@ -418,13 +398,14 @@ class TeeManager:
 
     def reason(self) -> str:
         reason = self.session_reason()
-        if reason:
+        armed = self.core.arm.armed
+        if reason and not (armed and self.active):
             return reason
         if not self.core.link_ready:
             return "The controller is not connected."
         if self.flash_ok is False:
-            return f"{FLASH_NOT_SEEN}: push Ready to arm again."
-        prep = self.arm_prep if self.core.arm.armed else self.idle_prep
+            return f"{FLASH_NOT_SEEN}. Push R to arm again."
+        prep = self.arm_prep if armed else self.idle_prep
         if prep is not None and not prep.on and prep.reason:
             return prep.reason
         if self.core.arm.controller == "bench":
@@ -434,8 +415,16 @@ class TeeManager:
     # ================================================================== settings
 
     def load(self) -> None:
-        """At the start: the settings of a session that the app opens again."""
-        stored = read_tee_settings(self.core.session.info)
+        """At the start: the settings of a session that the app opens again, and the camera
+        delays of this session or of the newest earlier session."""
+        info = self.core.session.info
+        delays = read_camera_delays(info)
+        if not delays:
+            folder = self.core.session.folder
+            delays = latest_camera_delays(folder.parent, exclude=folder)
+        self._stored = {c: v * MS_NS for c, v in delays.items()}
+        self._written_ms = dict(read_camera_delays(info))
+        stored = read_tee_settings(info)
         if stored is None:
             return
         enabled, config, problems = stored
@@ -444,10 +433,12 @@ class TeeManager:
         self._set(enabled, config)
 
     def set_tee_watch(self, enabled: bool, config: TeeWatchConfig) -> None:
-        """``SetTeeWatch``: save, configure, send the firmware settings if in IDLE."""
+        """``SetTeeWatch``: save, configure, send the firmware settings if in IDLE. Off while
+        the app's arm uses the tee watcher: ``stop`` (the arm ends; R arms again)."""
         if not isinstance(config, TeeWatchConfig):
             self.core.warn("tee", "SetTeeWatch: the config is not a TeeWatchConfig")
             return
+        was_active = self.active
         self._set(bool(enabled), config)
         session = self.core.session
         enabled_now, config_now = self.enabled, self.config
@@ -456,11 +447,11 @@ class TeeManager:
             session.update(extra=with_tee_settings(session.info.extra, enabled_now, config_now))
 
         self.core.write_task("session.json tee watcher", write)
-        self.core.info(
-            "tee",
-            "Tee watcher on." if self.enabled else "Tee watcher off.",
-        )
-        if self.core.arm.armed:
+        self.core.info("tee", "Tee watcher on." if self.enabled else "Tee watcher off.")
+        if was_active and self.session_reason():
+            self.core.arm.stop("the tee watcher was switched off")
+            self.core.warn("tee", SWITCHED_OFF)
+        elif self.core.arm.armed:
             self.core.info("tee", "The firmware settings change at the next arm.")
         self._idle_key = None  # send the firmware settings again in IDLE
         self.publish(force=True)
@@ -477,11 +468,18 @@ class TeeManager:
         self._configure()
 
     def _trigger_rate(self) -> None:
-        """The camera services permit the watch frames (20 each second) in trigger mode."""
+        """The camera services permit the watch frames (19 each second) in trigger mode, only
+        while the tee watcher can operate on protocol 3 (or the controller makes them)."""
         set_rate = getattr(self.core.frames, "set_trigger_rate", None)
         if not callable(set_rate):
             return
-        hz = WATCH_HZ_TRIGGER if self.enabled and self.session_mode() == "trigger" else 0
+        on = self.watch or (
+            self.proto3 and not self.session_reason() and self.session_mode() == "trigger"
+        )
+        hz = float(WATCH_HZ_TRIGGER) if on else 0.0
+        if hz == self._trigger_hz:
+            return
+        self._trigger_hz = hz
         for camera in CAMERA_IDS:
             try:
                 set_rate(camera, hz)
@@ -508,7 +506,8 @@ class TeeManager:
     # ------------------------------------------------------------------ firmware settings
 
     def arm_prep_fn(self) -> Callable[[SafeLink], object] | None:
-        """For the arm job (arm manager): the firmware settings before the arm command."""
+        """For the arm job (arm manager): the firmware settings before the arm command. The
+        job raises ``ArmNotSent`` if the settings of the controller are not known."""
         if self.core.hello is None or not self.proto3:
             return None
         want = self.want()
@@ -517,17 +516,23 @@ class TeeManager:
 
         def prep(link: SafeLink) -> TeePrep:
             with lock:
-                return apply_firmware_settings(link, want, lambda: core.ending)
+                result = apply_firmware_settings(link, want, lambda: core.ending)
+            if result.unknown:
+                raise ArmNotSent(result.reason, result)
+            return result
 
         return prep
 
     def on_arm_prep(self, prep: object) -> None:
         if not isinstance(prep, TeePrep):
             return
+        self.sync_arm()
         self.arm_prep = prep
+        if prep.unknown:
+            self.idle_prep = prep  # the reason shows in IDLE too (the arm did not go)
         # The arm job sent the settings of this want: no second send in IDLE after the arm.
         w = prep.want
-        self._idle_key = (w.boot_id, w.on, w.lit, w.mode)
+        self._idle_key = None if prep.unknown else (w.boot_id, w.on, w.lit, w.mode)
         self._report_prep(prep, "this arm")
         self.flash_ok = None
         self._configure()
@@ -541,14 +546,19 @@ class TeeManager:
                 if old != value:
                     self.core.jsonl_settings(name, old, value)
             else:
-                self.core.warn("controller", f"setting {name} {value} refused: {text}")
+                self.core.warn("controller", f"setting {name} {value} not done: {text}")
+        if prep.settings is not None:
+            values.update({k: v for k, v in prep.settings.items() if k in TEE_SETTINGS})
         self.core.controller_values(values)
-        if prep.want.on and not prep.on:
+        if prep.unknown:
+            self.core.warn("tee", prep.reason)
+        elif prep.want.on and not prep.on:
             self.core.warn("tee", f"The tee watcher is off for {when}: {prep.reason}")
 
     def _check_idle_settings(self) -> None:
         """In IDLE (after the stop of the session start, after a restart, after a change):
-        the firmware settings of the session, once for each state."""
+        the firmware settings of the session, once for each state. Not while an arm job
+        waits or runs (it sends the settings itself)."""
         core, arm = self.core, self.core.arm
         if (
             self._settings_out
@@ -558,6 +568,7 @@ class TeeManager:
             or arm.armed
             or arm.start_unknown
             or arm.stop_pending
+            or arm.arm_jobs_out
             or core.ending
         ):
             return
@@ -577,60 +588,77 @@ class TeeManager:
 
     def on_settings_job(self, done: JobDone) -> None:
         self._settings_out = False
-        # The settings in IDLE (link job thread) and before an arm (arm job thread) never run
-        # at the same time: the order of the contract holds.
-        self._fw_lock = threading.Lock()
         prep = done.result
         if done.error is not None or not isinstance(prep, TeePrep):
             self.core.warn("tee", f"the tee watcher settings were not sent: {done.error}")
+            self._idle_key = None
             return
+        if prep.unknown:
+            self._idle_key = None  # again at the next chance (and the arm job checks again)
         self.idle_prep = prep
         self._report_prep(prep, "the session")
         self.publish(force=True)
 
     # ================================================================== controller records
 
+    def sync_arm(self) -> None:
+        """A new arm session of the arm manager (a disarm, a stop ack, a restart, the end of
+        the arm time): the end of the arm for the tee watcher."""
+        arm_no = self.core.arm.arm_no
+        if arm_no != self._arm_no_seen:
+            self._arm_no_seen = arm_no
+            self._end_arm(self.core.now_ns())
+
     def on_state(self, t_ns: int, rec: State) -> None:
         # Only an armed state record (protocol 3) has the fields gate and watch.
         if rec.state == "idle":
-            self._end_arm(t_ns)
+            self.sync_arm()
+            self._close_runs(t_ns)
+            self.publish(force=True)
             return
+        if rec.state != "ready":
+            return
+        self._gate_unknown = False  # the record tells the gate
         if not rec.has_gate:
-            self.gate, self.watch = None, False
+            self.gate, self.watch, self._gate_ok = None, False, False
             self.publish()
             return
-        # Contract section 6: the state record with the gate "open" can come a little before
-        # the gate opens (a trigger then is still gated). The core treats the gate as open
-        # only after the ok ack of ``ball present`` (on_gate_job).
         if rec.gate == "open":
-            self.gate = "open" if self.gate == "open" else "closed"
+            # Contract section 6: the record can come a little before the gate opens. It is
+            # shown as open (the triggers are live); the work of the opening waits for the
+            # ok ack of ``ball present`` (on_gate_job).
+            self.gate = "open"
         else:
             self.gate = "closed" if rec.gate == "closed" else None
+            self._gate_ok = False
         self.watch = bool(rec.watch)
         if not self.watch:
-            self._close_runs(t_ns)
+            self._close_runs(t_ns, hold=rec.gate == "open")
         if self.gate != "open":
             self._absent_sent = False
+        if self.session_mode() == "stream" and self._status_since_s is None:
+            self._status_since_s = t_ns / 1e9  # stream mode: a status of this arm
         g = self.gone
-        if g is not None and g.start_ns is None:
-            if g.mode == "stream" and not self.watch:
-                self._start_gone(t_ns, t_ns)  # stream mode: the lock-out ended
-            elif g.mode == "trigger" and self.watch:
-                run = self._open_run()
-                if run is not None:
-                    self._start_ns(run)
-                start = run.start_ns if run is not None and run.start_ns is not None else t_ns
-                self._start_gone(start, t_ns)  # the watch frames started again
+        if (
+            g is not None
+            and g.start_ns is None
+            and g.mode == "stream"
+            and not self.watch
+            and g.earliest_ns is not None
+            and t_ns >= g.earliest_ns
+        ):
+            self._start_gone(t_ns, t_ns)  # stream mode: the lock-out ended
         self.publish(force=True)
 
     def _gate_opened(self) -> None:
         """The core resets the detector and keeps the status of this moment."""
         self._gate_before = self.status
-        prep = self.arm_prep
-        self._gate_lit = prep.want.lit if prep is not None else None
+        run = self.runs[-1] if self.runs else None
+        trigger = self.session_mode() == "trigger"
+        self._gate_lit = bool(trigger and run is not None and run.lit)
         self._not_placed_since = None
         self._absent_sent = False
-        if self.session_mode() == "trigger":
+        if trigger:
             self._reset_detector()
 
     def on_watch(self, t_ns: int, rec: Watch) -> None:
@@ -647,11 +675,15 @@ class TeeManager:
             while len(self._run_ids) > KEEP_RUNS:
                 self._run_ids.pop(next(iter(self._run_ids)))
             self.runs.append(run)
-            self._start_ns(run)
             self.watch = True
+            self._gate_ok = False
+            start = self._run_start(run)
+            if start is not None and self._status_since_s is None:
+                self._status_since_s = (start - run.period_ns // 4) / 1e9
             g = self.gone
-            if g is not None and g.start_ns is None and run.start_ns is not None:
-                self._start_gone(run.start_ns, t_ns)
+            if g is not None and g.start_ns is None and g.mode == "trigger" and start is not None:
+                self._start_gone(start, t_ns)  # the watch frames after the lock-out
+            self._trigger_rate()
             self.collect()
             self.publish()
         elif rec.ev == "tick":
@@ -661,18 +693,42 @@ class TeeManager:
                     self._check_no_frames(run, t_ns)
                 run.fw_frames = rec.frames
         elif rec.ev == "stop":
-            self._close_runs(t_ns)
+            self._close_runs(t_ns, hold=rec.why == "ball present")
             self.watch = False
             self.publish()
 
     def on_shot_line(self, t_ns: int, rec: Shot) -> None:
-        """A ``shot`` record (before the shot assembly): the watch frames ended before it."""
+        """A ``shot`` record (before the shot assembly): the watch frames ended before it. The
+        frames that wait at the end of a run go to the shot or are watch frames."""
         self._last_shot = rec
         relation = self.core.relation(self.core.boot_id)
         end = t_ns
         if relation is not None and rec.trigger_us is not None:
             end = min(end, relation.to_app_ns(rec.trigger_us))
-        self._close_runs(end)
+        self._close_runs(end, hold=True)
+        triggers = list(rec.camera_trigger_us) or (
+            [rec.camera_us] if rec.camera_us is not None else []
+        )
+        if relation is not None and triggers:
+            first = relation.to_app_ns(min(triggers))
+            for run in self.runs:
+                if run.hold and not run.resolved:
+                    self._split(run, first)
+        self.collect()
+
+    def _split(self, run: WatchRun, trigger_ns: int) -> None:
+        """The frames of each camera from the middle between the last watch frame and the
+        first camera trigger of the shot (both plus the camera delay) are for the shot."""
+        start = self._run_start(run)
+        run.resolved = True
+        if start is None or run.stop_ns is None:
+            return
+        p = run.period_ns
+        last = min((run.stop_ns - start) // p, (trigger_ns - start - 1) // p)
+        f_last = start + max(0, last) * p
+        for camera in CAMERA_IDS:
+            d = round(self._delay_ns(run, camera))
+            run.split_ns[camera] = d + (f_last + max(trigger_ns, f_last)) // 2
 
     def on_shot_started(self, number: int, shot_id: int | None) -> None:
         """A new shot record. With the gate open, it gets the object ``tee``."""
@@ -680,15 +736,27 @@ class TeeManager:
         gate = self.gate
         if shot is not None and shot.id == shot_id and "gate" in shot.raw:
             gate = "open" if shot.gate == "open" else None
+        confirmed = self._gate_ok
         self.gate = "closed" if self.gate is not None else None  # R12: closes at the shot
+        self._gate_ok = self._gate_unknown = False
         self.watch = False
         if gate != "open" or not self.active:
             self.publish()
             return
+        if not confirmed:
+            self._gate_opened()  # the ack did not come: the status of this moment
         before = self._gate_before
         if self.gone is not None and self.gone.started_at_ns is None:
             self.core.warn("tee", f"record {self.gone.number}: the gone check did not run")
-        self.gone = GoneCheck(number, before, self.session_mode(), self.core.boot_id)
+        self.gone = GoneCheck(
+            number,
+            before,
+            self.session_mode(),
+            self.core.boot_id,
+            earliest_ns=self._lockout_end_ns(
+                shot if shot is not None and shot.id == shot_id else None
+            ),
+        )
         self._infos[number] = TeeInfo(
             gate="open",
             lit=self._gate_lit,
@@ -700,13 +768,33 @@ class TeeManager:
             self._infos.pop(next(iter(self._infos)))
         self.publish(force=True)
 
+    def _setting_ms(self, shot: Shot | None, name: str, default: int) -> int:
+        for settings in (shot.settings if shot is not None else None, self.core.known_settings()):
+            value = (settings or {}).get(name)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                return value
+        return default
+
+    def _lockout_end_ns(self, shot: Shot | None) -> int:
+        """The end of the lock-out of the shot (app time): its trigger, ``radar_post_ms`` and
+        ``lockout_ms`` (the settings of the shot record)."""
+        now = self.core.now_ns()
+        relation = self.core.relation(self.core.boot_id)
+        trigger = now
+        if shot is not None and shot.trigger_us is not None and relation is not None:
+            trigger = relation.to_app_ns(shot.trigger_us)
+        post = self._setting_ms(shot, "radar_post_ms", DEFAULT_RADAR_POST_MS)
+        lockout = self._setting_ms(shot, "lockout_ms", DEFAULT_LOCKOUT_MS)
+        return trigger + (post + lockout) * MS_NS
+
     def record_tee(self, number: int) -> TeeInfo | None:
         """The object ``tee`` for shot.json when the core builds the record (the gone result
         is in it only if the check was done before; else it follows in labels.json)."""
         return self._infos.get(number)
 
     def on_shot_record(self, record: ShotRecord) -> None:
-        """The camera delay of each camera, from the frames of a shot record."""
+        """The camera delay of each camera, from the frames of a shot record. session.json
+        keeps it for the next session."""
         for camera in CAMERA_IDS:
             cam = record.cameras.get(camera)
             if cam is None:
@@ -715,91 +803,171 @@ class TeeManager:
                 delay = fr.frame_delay_ms
                 if fr.status == "ok" and isinstance(delay, int | float) and 0 <= delay < 1000:
                     self._delays[camera].append(round(delay * 1e6))
+        self._write_delays()
+
+    def _write_delays(self) -> None:
+        delays = {c: statistics.median(d) / MS_NS for c, d in self._delays.items() if d}
+        if all(abs(v - self._written_ms.get(c, -1e9)) < DELAY_WRITE_MS for c, v in delays.items()):
+            return
+        self._written_ms.update(delays)
+        values, session = dict(self._written_ms), self.core.session
+
+        def write() -> None:
+            session.update(extra=with_camera_delays(session.info.extra, values))
+
+        self.core.write_task("session.json camera delay", write)
 
     def _end_arm(self, t_ns: int) -> None:
-        """IDLE: no gate, no watch frames; a gone check that did not start does not run."""
+        """The end of the arm: no gate, no watch frames, a status of a new arm is needed for
+        ``ball present``; a gone check that did not start does not run."""
         self._close_runs(t_ns)
         self.gate, self.watch = None, False
+        self._gate_ok = self._gate_unknown = False
         self.arm_prep = None
-        if self.gone is not None and self.gone.started_at_ns is None:
+        g = self.gone
+        if g is not None and g.started_at_ns is None:
             self.gone = None
+        elif g is not None and not g.submitted:
+            self._submit_gone()  # with the frames that it has, before the reset
+        self._clear_status()
         self._configure()
+        self._trigger_rate()
         self.publish(force=True)
 
+    def _clear_status(self) -> None:
+        self.status = None
+        self._status_since_s = None
+        self._epoch += 1
+        self._not_placed_since = None
+        self._absent_sent = False
+        self._present_refused_ns = None
+        self._reset_detector()
+
     def on_restart(self) -> None:
+        self.sync_arm()
         self._end_arm(self.core.now_ns())
         self.gone = None
         self._idle_key = None
         self.idle_prep = None
 
     def on_link(self) -> None:
-        if not self.core.link_ready:
-            self._close_runs(self.core.now_ns())
+        # A lost link does not end the watch runs: the firmware can continue them (the frames
+        # still come). The records of the end (watch stop, state) close them.
+        self._trigger_rate()
         self.publish(force=True)
+
+    def on_camera_connected(self, camera: CameraId) -> None:
+        """A camera (re)connected: it can be another device; measure its delay again."""
+        self._delays[camera].clear()
+        self._learned.pop(camera, None)
 
     # ================================================================== watch runs
 
-    def _start_ns(self, run: WatchRun) -> None:
-        if run.start_ns is not None:
-            return
+    def _run_start(self, run: WatchRun) -> int | None:
+        """The app time of frame 0, with the clock relation of now (the clocks drift)."""
         relation = self.core.relation(run.boot_id)
-        if relation is not None:
-            run.start_ns = relation.to_app_ns(run.start_us)
+        return None if relation is None else relation.to_app_ns(run.start_us)
 
     def _open_run(self) -> WatchRun | None:
         run = self.runs[-1] if self.runs else None
         return run if run is not None and run.stop_ns is None else None
 
-    def _close_runs(self, t_ns: int) -> None:
+    def _close_runs(self, t_ns: int, hold: bool = False) -> None:
+        post = self._setting_ms(None, "radar_post_ms", DEFAULT_RADAR_POST_MS)
         for run in self.runs:
             if run.stop_ns is None:
                 run.stop_ns = t_ns
+                if hold:
+                    run.hold = True
+                    run.hold_until_ns = t_ns + post * MS_NS + round(HOLD_AFTER_POST_S * S_NS)
+            elif hold and not run.hold and not run.resolved and run is self.runs[-1]:
+                # A record of the gate after a first end (for example the state record).
+                run.hold = True
+                run.hold_until_ns = run.stop_ns + post * MS_NS + round(HOLD_AFTER_POST_S * S_NS)
 
-    def _delay_ns(self, run: WatchRun, camera: CameraId) -> int:
-        """The camera delay: measured with the shot records if known, else the first frame of
-        this run (frame 0 arrives first), else 0."""
+    def _known_delay(self, camera: CameraId) -> float | None:
         samples = self._delays[camera]
         if samples:
-            return int(statistics.median(samples))
-        first = run.first_ns.get(camera)
-        if first is not None and run.start_ns is not None:
-            return max(0, first - run.start_ns)
-        return 0
+            return float(statistics.median(samples))
+        if camera in self._learned:
+            return self._learned[camera]
+        return self._stored.get(camera)
 
-    def _window(self, run: WatchRun, camera: CameraId, margin_ns: int) -> tuple[int, int] | None:
-        start = run.start_ns
+    def _delay_ns(self, run: WatchRun, camera: CameraId) -> float:
+        """The camera delay of the run: the last value of the run, else the known delay."""
+        if camera in run.delay:
+            return run.delay[camera]
+        return camera_delay(None, self._known_delay(camera), run.period_ns)
+
+    def _update_delay(self, run: WatchRun, camera: CameraId, start: int) -> float:
+        """After a new frame: the phase of the recent frames, near the last value of the run
+        (a drift of the clocks moves it slowly), else near the known delay."""
+        times = run.times.get(camera)
+        phase = watch_phase(times, start, run.period_ns) if times else None
+        ref = run.delay.get(camera, self._known_delay(camera))
+        d = camera_delay(phase, ref, run.period_ns)
+        run.delay[camera] = d
+        return d
+
+    def _raw_index(self, run: WatchRun, camera: CameraId, t_ns: int, start: int) -> int:
+        return round((t_ns - start - self._delay_ns(run, camera)) / run.period_ns)
+
+    def _bounds(self, run: WatchRun, camera: CameraId, now: int) -> tuple[int, int, int] | None:
+        """(first, last, take up to) frame times of the run for a camera, or None."""
+        start = self._run_start(run)
         if start is None:
             return None
+        p = run.period_ns
+        lo = start - p // 4
         if run.stop_ns is None:
-            return start, 2**62
-        last = max(0, (run.stop_ns - start) // run.period_ns)
-        return start, start + last * run.period_ns + self._delay_ns(run, camera) + margin_ns
+            return lo, 2**62, 2**62
+        d = round(self._delay_ns(run, camera))
+        f_last = start + max(0, (run.stop_ns - start) // p) * p
+        if not run.hold:
+            hi = f_last + d + p // 4
+            return lo, hi, hi
+        hi = f_last + d + p // 2
+        if not run.resolved and run.hold_until_ns is not None and now >= run.hold_until_ns:
+            run.resolved = True  # no shot record: the waiting frames are watch frames
+        if not run.resolved:
+            return lo, hi, f_last + d - p // 4 - 1
+        split = run.split_ns.get(camera)
+        if split is not None:
+            hi = min(hi, split - 1)
+        return lo, hi, hi
 
     def is_watch_frame(self, frame: Frame) -> bool:
-        """A frame in a watch run (wide margin): it never becomes an orphan frame."""
+        """A frame in a watch run: it never becomes an orphan frame."""
+        now = self.core.now_ns()
         for run in self.runs:
-            self._start_ns(run)
-            window = self._window(run, frame.camera, run.period_ns)
-            if window is not None and window[0] <= frame.t_ns <= window[1]:
+            bounds = self._bounds(run, frame.camera, now)
+            if bounds is not None and bounds[0] <= frame.t_ns <= bounds[1]:
                 return True
         return False
 
     def collect(self) -> None:
-        """Trigger mode: take the watch frames from the camera rings and feed them."""
+        """Trigger mode: take the watch frames from the camera rings and feed them (one feed
+        job for each run)."""
         now = self.core.now_ns()
-        items: list[_Item] = []
-        for run in self.runs:
-            self._start_ns(run)
-            if run.start_ns is None or run.done:
+        for run in list(self.runs):
+            if run.done:
                 continue
-            if run.stop_ns is not None and now - run.stop_ns > 2 * S_NS:
+            start = self._run_start(run)
+            if start is None:
+                continue
+            if (
+                run.stop_ns is not None
+                and now - run.stop_ns > 2 * S_NS
+                and (not run.hold or run.resolved)
+            ):
                 run.done = True  # its last frames arrived long ago (they expire as watch frames)
+            items: list[_Item] = []
             for camera in CAMERA_IDS:
-                window = self._window(run, camera, min(run.period_ns // 2, TAKE_MARGIN_NS))
-                if window is None:
+                bounds = self._bounds(run, camera, now)
+                if bounds is None:
                     continue
-                lo = max(window[0], run.cursor.get(camera, window[0]))
-                hi = min(window[1], now + S_NS)
+                lo = max(bounds[0], run.cursor.get(camera, bounds[0]))
+                hi = min(bounds[2], now + S_NS)
                 while lo <= hi:
                     frame = self.core.frames.first_between(camera, lo, hi)
                     if frame is None:
@@ -808,19 +976,18 @@ class TeeManager:
                     lo = frame.t_ns + 1
                     if taken is None:
                         continue
-                    run.first_ns.setdefault(camera, taken.t_ns)
                     run.last_ns[camera] = taken.t_ns
-                    items.append(_Item(camera, taken, self._lit(run, camera, taken.t_ns)))
+                    run.times.setdefault(camera, deque(maxlen=PHASE_FRAMES)).append(taken.t_ns)
+                    self._update_delay(run, camera, start)
+                    items.append(_Item(camera, taken, self._lit(run, camera, taken.t_ns, start)))
                 run.cursor[camera] = lo
-        if items:
-            items.sort(key=lambda it: it.frame.t_ns)
-            run_id = self._run_id(self.runs[-1]) if self.runs else None
-            self._feed(items, run_id)
+            if items:
+                items.sort(key=lambda it: it.frame.t_ns)
+                self._feed(items, self._run_id(run))
 
-    def _lit(self, run: WatchRun, camera: CameraId, t_ns: int) -> bool:
-        assert run.start_ns is not None
-        i = round((t_ns - self._delay_ns(run, camera) - run.start_ns) / run.period_ns)
-        return run.flash_div > 0 and max(0, i) % run.flash_div == 0
+    def _lit(self, run: WatchRun, camera: CameraId, t_ns: int, start: int) -> bool:
+        i = self._raw_index(run, camera, t_ns, start) + run.shift.get(camera, 0)
+        return run.flash_div > 0 and i % run.flash_div == 0
 
     def _run_id(self, run: WatchRun) -> int | None:
         for k, v in self._run_ids.items():
@@ -888,9 +1055,12 @@ class TeeManager:
 
     def _submit_feed(self, watcher: TeeWatcherLike, items: list[_Item], run_id: int | None) -> None:
         self._feeds_out += 1
+        epoch = self._epoch
+        zones = dict(self.config.zones)
 
         def job() -> FeedResult:
             views: list[TeeView] = []
+            means: list[tuple[CameraId, int, float | None]] = []
             t_last = 0.0
             for it in items:
                 image = frame_image(it.frame)
@@ -898,9 +1068,11 @@ class TeeManager:
                     continue
                 t = it.frame.t_ns / 1e9
                 views.append(watcher.feed(it.camera, t, image, it.lit))
+                if it.lit is not None:
+                    means.append((it.camera, it.frame.t_ns, zone_mean(image, zones.get(it.camera))))
                 t_last = max(t_last, t)
             status = watcher.status(t_last) if views else None
-            return FeedResult(tuple(views), status, run_id)
+            return FeedResult(tuple(views), status, run_id, epoch, tuple(means))
 
         self._submit(TAG_FEED, job)
 
@@ -942,10 +1114,13 @@ class TeeManager:
             self.core.warn("tee", f"tee watcher {done.tag}: {done.error}")
 
     def _on_feed(self, result: FeedResult) -> None:
+        if result.epoch != self._epoch:
+            return  # frames of an arm that ended: the status does not count
         if result.status is not None:
             self.status = result.status
         run = self._run_ids.get(result.run_id) if result.run_id is not None else None
         if run is not None:
+            self._keep_means(run, result.means)
             self._check_flash(run, result.views)
         self._gate_decision()
         self.publish()
@@ -957,46 +1132,107 @@ class TeeManager:
             run.lit
             and not run.faulted
             and self.active
-            and run.start_ns is not None
             and self.session_mode() == "trigger"
+            and self._run_start(run) is not None
         )
 
+    def _keep_means(
+        self, run: WatchRun, means: tuple[tuple[CameraId, int, float | None], ...]
+    ) -> None:
+        for camera, t_ns, mean in means:
+            if mean is not None:
+                run.means.setdefault(camera, deque(maxlen=PHASE_FRAMES)).append((t_ns, mean))
+
     def _check_flash(self, run: WatchRun, views: tuple[TeeView, ...]) -> None:
+        """The lit views after the first 2 s of the run: a fault when each camera with a zone
+        shows strobe light in less than 20 % of its lit views of the last 2 s (a view
+        without a judgement counts as not seen)."""
         if not self._health_on(run):
             return
-        assert run.start_ns is not None
-        grace = run.start_ns / 1e9 + HEALTH_GRACE_S
+        start = self._run_start(run)
+        assert start is not None
+        grace = start / 1e9 + HEALTH_GRACE_S
         latest = 0.0
         for view in views:
-            if view.flash_seen is None or view.t < grace:
-                continue
             latest = max(latest, view.t)
-            if view.flash_seen:
-                run.dark_since[view.camera] = None
-                if self.flash_ok is not True:
+            if view.t < grace:
+                continue
+            seen = run.seen.setdefault(view.camera, deque())
+            if self._is_lit_view(run, view):
+                seen.append((view.t, view.flash_seen is True))
+                if view.flash_seen is True and self.flash_ok is not True:
                     self.flash_ok = True
-            elif run.dark_since.get(view.camera) is None:
-                run.dark_since[view.camera] = view.t
         cameras = self.zone_cameras(self._configured)
-        if not cameras or latest == 0.0:
+        judge_from = max(grace, run.judge_from_s or grace)
+        if not cameras or latest - judge_from < HEALTH_DARK_S:
             return
-        if all(
-            (since := run.dark_since.get(c)) is not None and latest - since >= HEALTH_DARK_S
-            for c in cameras
-        ):
+        shares: list[float] = []
+        for camera in cameras:
+            seen = run.seen.setdefault(camera, deque())
+            while seen and seen[0][0] < latest - HEALTH_DARK_S:
+                seen.popleft()
+            shares.append(sum(ok for _, ok in seen) / len(seen) if seen else 0.0)
+        if all(share < HEALTH_MIN_SEEN for share in shares):
+            if self._fix_index(run, cameras):
+                run.judge_from_s = latest  # 2 s more with the new index
+                return
             self._fault(run, FLASH_NOT_SEEN)
+
+    def _is_lit_view(self, run: WatchRun, view: TeeView) -> bool:
+        start = self._run_start(run)
+        if start is None:
+            return False
+        return self._lit(run, view.camera, round(view.t * 1e9), start)
+
+    def _fix_index(self, run: WatchRun, cameras: tuple[CameraId, ...]) -> bool:
+        """The index test: if other frames of a camera are the bright ones, correct the index
+        of that camera (once for each run and camera), log it, and do not fault now."""
+        start = self._run_start(run)
+        if start is None or run.flash_div < 2:
+            return False
+        delta = (self._configured or self.config).flash_min_delta
+        fixed = False
+        for camera in cameras:
+            if camera in run.shift:
+                continue  # corrected once: a second time is a fault
+            samples = [
+                (self._raw_index(run, camera, t, start), m) for t, m in run.means.get(camera, ())
+            ]
+            ranked = best_shift(samples, run.flash_div)
+            if not ranked or ranked[0][0] == 0 or ranked[0][1] < delta:
+                continue
+            shift = ranked[0][0]
+            run.shift[camera] = shift
+            run.seen.pop(camera, None)
+            # Index i + shift: the delay is shift periods shorter, or (div - shift) periods
+            # longer (the same index modulo div); a delay is not negative. The next runs use it.
+            d = self._delay_ns(run, camera)
+            p = run.period_ns
+            shorter = d - shift * p
+            self._learned[camera] = (
+                shorter if shorter >= -p / 4 else d + (run.flash_div - shift) * p
+            )
+            fixed = True
+            self.core.info(
+                "tee",
+                f"Watch frames of camera {camera.upper()}: the lit frames were not the "
+                f"frames of the calculated index. The app corrected the index by {shift} "
+                "frame(s).",
+            )
+        return fixed
 
     def _check_no_frames(self, run: WatchRun, now_ns: int) -> None:
         """A firmware tick with new frames: each camera with a zone needs a frame in 1 s."""
         if not self._health_on(run):
             return
-        assert run.start_ns is not None
-        if now_ns - run.start_ns < round(HEALTH_GRACE_S * S_NS):
+        start = self._run_start(run)
+        assert start is not None
+        if now_ns - start < round(HEALTH_GRACE_S * S_NS):
             return
         self.collect()
         limit = round(HEALTH_NO_FRAMES_S * S_NS)
         for camera in self.zone_cameras(self._configured):
-            last = run.last_ns.get(camera, run.start_ns)
+            last = run.last_ns.get(camera, start)
             if now_ns - last > limit:
                 self._fault(run, f"{NO_WATCH_FRAMES} (camera {camera.upper()})")
                 return
@@ -1005,8 +1241,8 @@ class TeeManager:
         run.faulted = True
         self.flash_ok = False
         full = (
-            f"{text}. The app stopped the strobe. Check the cameras, the zones and the strobe, "
-            "then push Ready again."
+            f"{text}. The app stopped the strobe. Check the cameras, the zones and the strobe. "
+            "Push R to arm again."
         )
         self.core.arm.app_fault("tee", full)
         self.publish(force=True)
@@ -1017,17 +1253,20 @@ class TeeManager:
         """Why ``ball present`` must not go now (empty: it may). Any thread: reads only."""
         if not self.active:
             return "The tee watcher does not operate for this arm."
+        if self._gate_unknown:
+            return "The ball gate is not known: no ack of the last request."
         if self.gate != "closed":
             return "The ball gate is not closed."
         if self.flash_ok is False:
             return FLASH_NOT_SEEN
-        g = self.gone
-        if g is not None:
+        if self.gone is not None:
             return "The check after the last shot is not complete."
-        status = self.status
+        status, since = self.status, self._status_since_s
         if status is None or status.state != "placed":
             return "The ball is not in the zone and still."
-        if self.core.now_ns() / 1e9 - status.t > READY_FRESH_S:
+        if since is None or status.t < since:
+            return "No tee watcher status of this arm yet."
+        if self.core.now_ns() / 1e9 - status.t > STATUS_FRESH_S:
             return "The tee watcher status is old."
         return ""
 
@@ -1051,32 +1290,68 @@ class TeeManager:
     def on_gate_job(self, done: JobDone) -> None:
         now = self.core.now_ns()
         if done.tag == TAG_GATE_OPEN:
+            self._on_present_done(done, now)
+        elif done.tag == TAG_GATE_CLOSE:
             reply = done.result
             if done.error is not None:
-                self._present_refused_ns = now
-                self.core.info("tee", f"'ball present' not done: {done.error}")
-            elif reply is not None and not reply.ok:
-                self._present_refused_ns = now
-                self.core.warn("controller", f"'ball present' refused: {reply.text}")
-            else:
-                self._present_refused_ns = None
-                same_arm = done.data.get("arm_no") == self.core.arm.arm_no
-                # Not after a disarm (its state record can come before this result).
-                if self.gate == "closed" and same_arm and self.core.arm.controller == "armed":
-                    self.gate = "open"  # the ack comes after the gate opened
-                    self._close_runs(now)
-                    self.watch = False
-                    self._gate_opened()
-                self.core.info("tee", reply.text if reply is not None else "Ball gate open.")
-        elif done.error is not None:
-            self.core.warn("link", f"'ball absent' was not done: {done.error}")
+                self.core.warn("link", f"'ball absent' was not done: {done.error}")
+            elif isinstance(reply, Reply) and reply.ok and self._gate_unknown:
+                # The console did it after the 'ball present' without an ack: closed now.
+                self._gate_unknown = self._gate_ok = False
+                if self.gate is not None:
+                    self.gate = "closed"
         self.publish(force=True)
+
+    def _on_present_done(self, done: JobDone, now: int) -> None:
+        reply = done.result
+        arm = self.core.arm
+        if isinstance(done.error, NOT_SENT_ERRORS):
+            self._present_refused_ns = now
+            self.core.info("tee", f"'ball present' not sent: {done.error}")
+        elif done.error is not None:
+            # No ack (a time-out, the link lost during the wait): the firmware possibly opened
+            # the gate. Close it; the gate is not known until a record tells it.
+            self._present_refused_ns = now
+            if arm.controller == "armed" and self.gate is not None:
+                self._gate_unknown = True
+                self.gate = "open"  # a doubt shows as open: a trigger is possibly live
+            arm.ball_absent("no ack for 'ball present'")
+            self.core.warn(
+                "tee",
+                f"'ball present': no answer ({done.error}). The app closes the ball gate "
+                "('ball absent').",
+            )
+        elif isinstance(reply, Reply) and not reply.ok:
+            self._present_refused_ns = now
+            self.core.warn("controller", f"'ball present' refused: {reply.text}")
+        else:
+            self._present_refused_ns = None
+            same_arm = done.data.get("arm_no") == arm.arm_no
+            # Not after a disarm (its state record can come before this result).
+            if (
+                self.gate is not None
+                and not self._gate_ok
+                and same_arm
+                and arm.controller == "armed"
+            ):
+                self.gate = "open"  # the ack comes after the gate opened
+                self._gate_ok = True
+                self._gate_unknown = False
+                self._close_runs(now, hold=True)
+                self.watch = False
+                self._gate_opened()
+            self.core.info("tee", reply.text if isinstance(reply, Reply) else "Ball gate open.")
 
     # ================================================================== the gone check
 
     def _check_gone_timeout(self, now_ns: int) -> None:
         g = self.gone
-        if g is None or g.submitted or g.started_at_ns is None:
+        if g is None or g.submitted:
+            return
+        if g.started_at_ns is None:
+            late = round(GONE_STREAM_LATE_S * S_NS)
+            if g.mode == "stream" and g.earliest_ns is not None and now_ns >= g.earliest_ns + late:
+                self._start_gone(now_ns, now_ns)  # no state record told the end of the lock-out
             return
         if now_ns - g.started_at_ns >= round(GONE_MAX_WAIT_S * S_NS):
             self._submit_gone()
@@ -1100,20 +1375,26 @@ class TeeManager:
             base, gone=result.state, gone_reason=result.reason, gone_frames=result.frames
         )
         self._infos[number] = tee
+        added: list[bool] = []
 
         def update(labels: Labels) -> Labels:
             labels = labels.with_tee(tee)
             if still and not labels.false_trigger:
                 labels = lab.set_field(labels, "reports.false_trigger", True, lab.AUTO, utc)
+                added.append(True)
             return labels
 
-        report = "false_trigger" if still else None
-        self.core.tee_label_change(number, update, "tee watcher", report)
-        if still:
+        # The update runs at once (the label book); ``added`` tells if the report is new.
+        self.core.tee_label_change(number, update, "tee watcher", lambda: bool(added))
+        if added:
             self.core.warn(
                 "tee",
                 f"Record {number}: the ball is still on the tee. The app marked it as a false "
                 "trigger (Ctrl+Z removes the mark).",
+            )
+        elif still:
+            self.core.info(
+                "tee", f"Record {number}: the ball is still on the tee (already reported)."
             )
         else:
             self.core.info("tee", f"Record {number}: ball {result.state} ({result.reason}).")
@@ -1121,6 +1402,7 @@ class TeeManager:
     # ================================================================== tick and events
 
     def on_tick(self, now_ns: int) -> None:
+        self.sync_arm()
         self._check_idle_settings()
         if self.runs:
             self.collect()
@@ -1128,16 +1410,37 @@ class TeeManager:
         self._check_gone_timeout(now_ns)
         if self.status is not None:
             self._gate_decision()
+        self._trigger_rate()
         if self._event_dirty:
             self.publish()
+
+    def _shown_lit(self) -> bool:
+        """The open run has watch flashes (firmware truth); stream mode: never."""
+        run = self._open_run()
+        return bool(self.watch and run is not None and run.lit and self.session_mode() == "trigger")
+
+    def _shown_enabled(self) -> bool:
+        """Armed: what the firmware does for this arm; else the session setting and the
+        protocol."""
+        core = self.core
+        if core.arm.armed:
+            return self.active or self.gate is not None or self.watch
+        return self.enabled and core.hello is not None and self.proto3
 
     def publish(self, force: bool = False) -> None:
         """A ``TeeEvent`` when a value changed, at most 10 each second."""
         core = self.core
-        enabled = self.enabled and core.hello is not None and self.proto3
-        prep = self.arm_prep if core.arm.armed else None
-        lit = prep.want.lit if prep is not None and prep.on else False
-        key = (enabled, self.reason(), self.status, self.gate, self.watch, lit, self.flash_ok)
+        key = (
+            self._shown_enabled(),
+            self.reason(),
+            self.status,
+            self.gate,
+            self.watch,
+            self._shown_lit(),
+            self.flash_ok,
+            self.config,
+            self.enabled,
+        )
         if key == self._event_key:
             self._event_dirty = False
             return
@@ -1167,12 +1470,16 @@ __all__ = [
     "FLASH_NOT_SEEN",
     "NO_WATCH_FRAMES",
     "OLD_FIRMWARE",
+    "TEE_ACK_S",
     "TEE_SETTINGS",
     "TEE_TAGS",
     "TeeManager",
     "TeePrep",
     "TeeWant",
     "apply_firmware_settings",
+    "best_shift",
+    "camera_delay",
     "firmware_plan",
     "make_tee_watcher",
+    "watch_phase",
 ]

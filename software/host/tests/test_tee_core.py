@@ -139,35 +139,110 @@ def test_firmware_plan_order() -> None:
 
 
 class _Link:
-    def __init__(self, refuse: str | None = None, settings: dict | None = None) -> None:
+    """A link with the settings of the controller: ``set`` changes them unless refused."""
+
+    def __init__(
+        self,
+        refuse: frozenset[str] = frozenset(),
+        settings: dict | None = None,
+        lost: frozenset[str] = frozenset(),
+    ) -> None:
         self.sent: list[str] = []
+        self.timeouts: list[float | None] = []
         self.refuse = refuse
+        self.lost = lost  # commands that the firmware does, but whose ack is lost
+        self.dropped: frozenset[str] = frozenset()  # commands that do not reach the firmware
         self.settings = settings if settings is not None else {"watch_hz": 20, "ball_gate": 1}
 
     def request(self, command: str, timeout: float | None = None) -> Any:
+        from flopshot.link.client import RequestTimeout
+
         self.sent.append(command)
+        self.timeouts.append(timeout)
         if command == "get":
             return reply("get", settings=dict(self.settings))
-        if self.refuse is not None and command == self.refuse:
+        if command in self.refuse:
             return reply("set", ok=False, text="Refused: change the watch settings while ...")
+        if command in self.dropped:
+            raise RequestTimeout(f"no ack for '{command}'")
+        _, name, value = command.split()
+        self.settings[name] = int(value)
+        if command in self.lost:
+            raise RequestTimeout(f"no ack for '{command}'")
         return reply("set")
 
 
 def test_apply_firmware_settings_refused_set_turns_the_tee_watcher_off() -> None:
     want = TeeWant(True, True, "trigger", "", 1)
-    link = _Link(refuse="set ball_gate 1")
+    link = _Link(refuse=frozenset({"set ball_gate 1"}))
     prep = apply_firmware_settings(link, want)  # type: ignore[arg-type]
-    assert isinstance(prep, TeePrep) and not prep.on
+    assert isinstance(prep, TeePrep) and not prep.on and not prep.unknown
     assert "set ball_gate 1" in prep.reason and "Refused" in prep.reason
-    # After the refusal: the settings for "off" (the gate must not block the shots).
+    # After the refusal: the settings for "off" (the gate must not block the shots), then a
+    # last get that confirms "off".
     i = link.sent.index("set ball_gate 1")
-    assert link.sent[i + 1 :] == ["set ball_gate 0", "set watch_hz 0", "set watch_flash_div 0"]
+    assert link.sent[i + 1 :] == [
+        "set ball_gate 0",
+        "set watch_hz 0",
+        "set watch_flash_div 0",
+        "get",
+    ]
+    # Controller link 8.1: the ack of a watch set can take 2.5 s (review finding A1).
+    assert all(t is not None and t >= 3.0 for t in link.timeouts)
     ok = apply_firmware_settings(_Link(), want)  # type: ignore[arg-type]
-    assert ok.on and ok.reason == ""
+    assert ok.on and ok.reason == "" and not ok.unknown
     old = apply_firmware_settings(_Link(settings={"flash_count": 3}), want)  # type: ignore[arg-type]
     assert not old.on and old.reason == OLD_FIRMWARE
     cancelled = apply_firmware_settings(_Link(), want, lambda: True)  # type: ignore[arg-type]
     assert not cancelled.on and [c for c in cancelled.sent] == []
+
+
+def test_apply_firmware_settings_unknown_when_not_on_and_not_off() -> None:
+    """Review finding A1: the set and the off plan are refused (the firmware still has the
+    settings of the last arm): the last get shows neither -> unknown (the arm must not go)."""
+    want = TeeWant(True, True, "trigger", "", 1)
+    last_arm = {"watch_hz": 19, "watch_flash_div": 2, "ball_gate": 1, "watch_flash_width_us": 12}
+    refuse = frozenset({"set watch_hz 0", "set ball_gate 0", "set watch_flash_div 0"})
+    prep = apply_firmware_settings(_Link(refuse, dict(last_arm)), want)  # type: ignore[arg-type]
+    assert prep.unknown and not prep.on
+    assert "not known" in prep.reason and "Push R to arm again" in prep.reason
+    # Off wanted, the off plan refused: unknown too (a closed gate would block the shots).
+    off = TeeWant(False, False, "trigger", "The tee watcher is off.", 1)
+    prep = apply_firmware_settings(_Link(refuse, dict(last_arm)), off)  # type: ignore[arg-type]
+    assert prep.unknown
+
+
+def test_apply_firmware_settings_lost_ack_and_the_last_get() -> None:
+    """A lost ack of a set (the firmware did it): the last get decides."""
+    want = TeeWant(True, True, "trigger", "", 1)
+    link = _Link(lost=frozenset({"set ball_gate 1"}))
+    prep = apply_firmware_settings(link, want)  # type: ignore[arg-type]
+    # The plan stopped at the lost ack; the off plan went; the get shows "off".
+    assert "set ball_gate 0" in link.sent and link.sent[-1] == "get"
+    assert not prep.on and not prep.unknown and "No answer" in prep.reason
+    # The off plan stops at its first lost ack: the watch frames and flashes stay -> unknown.
+    link = _Link(lost=frozenset({"set ball_hold_s 120", "set ball_gate 0"}))
+    prep = apply_firmware_settings(link, want)  # type: ignore[arg-type]
+    assert prep.unknown and not prep.on
+    # A lost ack of the last set of "on", and the off plan does not reach the controller:
+    # the last get shows the complete "on" -> on (the firmware truth).
+    link = _Link(lost=frozenset({"set ball_hold_s 120"}), settings={"watch_hz": 0, "ball_gate": 0})
+    link.dropped = frozenset({"set ball_gate 0"})
+    prep = apply_firmware_settings(link, want)  # type: ignore[arg-type]
+    assert prep.on and not prep.unknown and prep.reason == ""
+
+    class _NoGet(_Link):
+        def request(self, command: str, timeout: float | None = None) -> Any:
+            from flopshot.link.client import RequestTimeout
+
+            if command == "get" and self.sent:
+                self.sent.append(command)
+                raise RequestTimeout("no ack for 'get'")
+            return super().request(command, timeout)
+
+    link = _NoGet(lost=frozenset({"set watch_hz 19"}))
+    prep = apply_firmware_settings(link, want)  # type: ignore[arg-type]
+    assert prep.unknown  # no answer to the last get: not known
 
 
 # ====================================================================== settings
@@ -281,10 +356,15 @@ def test_watch_frames_ball_present_and_gate_open(tmp_path: Path) -> None:
     assert t.tee_events()[-1].gate == "open"
 
 
-def test_state_record_alone_does_not_open_the_gate(tmp_path: Path) -> None:
+def test_state_record_alone_shows_open_but_is_not_confirmed(tmp_path: Path) -> None:
+    """Contract section 6 and review finding A2: a state record with the gate open shows the
+    gate open (the triggers are live), but the work of the opening waits for the ok ack."""
     t = _armed_and_watching(tmp_path)
     t.state(gate="open", watch=False)
-    assert t.core.tee.gate == "closed"
+    assert t.core.tee.gate == "open" and t.tee_events()[-1].gate == "open"
+    assert not t.core.tee._gate_ok
+    assert t.w.count("reset") == 0  # no reset of the detector before the ack
+    assert t.core.tee.may_open()  # no ball present
 
 
 def test_ball_present_only_for_the_apps_arm(tmp_path: Path) -> None:

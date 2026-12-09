@@ -40,7 +40,13 @@ from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
-from flopshot.core.arm import GATE_TAGS, ArmManager, ArmPrep, check_arm_time
+from flopshot.core.arm import (
+    GATE_OPEN_TIMEOUT_S,
+    GATE_TAGS,
+    ArmManager,
+    ArmPrep,
+    check_arm_time,
+)
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
@@ -106,7 +112,7 @@ Listener = Callable[[out.CoreEvent], None]
 
 RESTART_TEXT = (
     "The controller restarted. The strobe is not armed. It uses its default settings until "
-    "the app sends the session settings again. Push Ready again."
+    "the app sends the session settings again. Push R again."
 )
 #: The setup preview changes the camera mode only this time after the last trigger-mode frame:
 #: the ``shot`` record of that frame arrives approximately 0.2 s to 0.5 s after the trigger
@@ -607,11 +613,18 @@ class Core:
         self._jsonl("settings", "controller", name, old, new)
 
     def tee_label_change(
-        self, number: int, update: Callable[[Labels], Labels], what: str, report: str | None
+        self,
+        number: int,
+        update: Callable[[Labels], Labels],
+        what: str,
+        reported: Callable[[], bool],
     ) -> None:
         """A label change of the tee watcher for record ``number`` (also an older record):
-        the object ``tee`` and the automatic false-trigger report (source "auto")."""
+        the object ``tee`` and the automatic false-trigger report (source "auto").
+        ``reported()`` (after ``update``): True if ``update`` added the report (then the
+        report event goes into events.jsonl)."""
         change = self.labels.change_record(number, update, what)
+        report = "false_trigger" if reported() else None
         if report is not None and change.action in ("open", "write"):
             events, utc = self.session.events, self.utc_text()
             self._write_task(
@@ -738,6 +751,7 @@ class Core:
             self.tee.on_gate_job(done)
         elif tag in ARM_TAGS:
             self.arm.on_job(done)
+            self.tee.sync_arm()  # a stop ack ends the arm also without a state record
         elif tag in TEE_TAGS:
             self.tee.on_job(done)
         elif tag == TAG_SETTINGS:
@@ -853,6 +867,7 @@ class Core:
             self.camera_modes[camera] = mode
         if ev.kind == "connected":
             self.camera_connected[camera] = True
+            self.tee.on_camera_connected(camera)
             self._camera_known(camera, ev.detail)
             # The service set all its controls at the connect (service._wait_and_open).
             while self._controls_wanted.get(camera):
@@ -1463,21 +1478,21 @@ class Core:
         # the arm manager closes its ArmLink (it waits for an arm command on its way) and
         # drops its queue; the link jobs that still wait are dropped (before and after the
         # grace time).
-        self.arm.shutdown()
+        # The ArmLink does not wait for a 'ball present' on its way (its ack can take seconds):
+        # then 'stop' goes at once, and again after it.
+        gate_busy = self.arm.shutdown()
         self._drop_link_jobs()
         # A shot that the stop ends still sends its records: take them during a short grace
         # time.
         if self._link is not None and self.link_ready:
-            ok = False
-            try:
-                reply = self._link.request("stop")
-                ok = reply.ok
-                if not reply.ok:
-                    self.warn("controller", f"'stop' refused: {reply.text}")
-            except LinkError as exc:
-                self.warn("link", f"'stop' at the session end was not done: {exc}")
-            self.arm.session_stop_done(ok)
+            self.arm.session_stop_done(self._session_stop())
             self._grace(self.config.end_grace_s)
+            if gate_busy:
+                done = self.arm.wait_gate(GATE_OPEN_TIMEOUT_S)
+                if not done:
+                    self.warn("link", "'ball present' did not end at the session end")
+                if self.link_ready:
+                    self.arm.session_stop_done(self._session_stop())  # stop is the last command
         self._drop_link_jobs()
         # The open shots and the dump: complete them now with the data that arrived.
         self.assembly.close_all(CLOSED_SESSION_END, force=True)
@@ -1499,6 +1514,18 @@ class Core:
         self.tee.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
+
+    def _session_stop(self) -> bool:
+        """``stop`` of the session end. True if the controller confirmed it."""
+        assert self._link is not None
+        try:
+            reply = self._link.request("stop")
+        except LinkError as exc:
+            self.warn("link", f"'stop' at the session end was not done: {exc}")
+            return False
+        if not reply.ok:
+            self.warn("controller", f"'stop' refused: {reply.text}")
+        return reply.ok
 
     def _drop_link_jobs(self) -> None:
         dropped = self._link_jobs.drop_queued()
