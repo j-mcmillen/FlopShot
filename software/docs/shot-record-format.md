@@ -1211,7 +1211,8 @@ Issue #70 is the record of this section.
 - The values are plain numbers, not value objects (section 12.4). A value that is not known or not defined is `null`. A number that is not finite is `null` (section 3).
 - Positions are lists of 3 numbers in metres. A rotation matrix is a list of 3 rows (vision frames, section 3.1).
 - Times of the controller are microseconds (`_us`), as in `shot.json`. The flash times are the times that the generator used for the images. They are equal to `flash_us` of the frame in `shot.json` and of the controller record.
-- A later task adds the truth of other objects of the scene (the club head, the legs and the shoes, a marked ball) in `objects`. This does not change `format_version`.
+- The truth of other objects of the scene (the club head, the legs and the shoes, a marked ball, a background) is in `objects` (section 13.4, task V2-T3). These fields did not change `format_version`.
+- Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the calibration record is not defined yet (issue #133), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
 - `format_version` increases only for a change that an older reader cannot read (section 10). A reader that cannot read the `format_version` of the file does not use it, and tells the user.
 
 ### 13.2 Fields
@@ -1230,9 +1231,9 @@ Issue #70 is the record of this section.
 | `geometry` | object | The position of the unit for this shot: `R_unit_fixture`, `t_unit_fixture` and `distance_m`, as in the session calibration ([vision design](vision-design.md), section 6.6). A different value in two records of one session is a unit that moved. |
 | `rig` | object | The two cameras: `cameras` (`a` and `b`: the fields of `CameraModel`, [vision design](vision-design.md), section 6.5: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist`, `width_px`, `height_px`), `R_unit_cam_b`, `t_unit_cam_b`, `baseline_m` (the length of `t_unit_cam_b`), `sensors` (`a` and `b`: the model of the sensor: size, pixel pitch, full well, gain, read noise, black level, bits) |
 | `model` | object | The model of the flight: `ball_radius_m`, `gravity_fixture_mps2` (the acceleration of gravity in the fixture frame, or `null` without gravity), `drag_k_per_m` (the factor of the air drag, 0 without drag) |
-| `scene` | object | The scene and the render: `noise_seed` (the seed of the noise of the two frames, `null` without noise), `tee`, `mat` (`true` if the scene has them), `extra` (the names of the other objects), `strobe` (`position_unit_m`, `e_per_us_at_ref`, `ref_distance_m`), `render` (`supersample`, `blur_samples`, `shading`) |
+| `scene` | object | The scene and the render: `noise_seed` (the seed of the noise of the two frames, `null` without noise), `tee`, `mat` (`true` if the scene has them), `ball` (the name of the object of the ball of the shot: `"ball"` for a plain ball, `"marked_ball"` for a ball with a pattern, section 13.4), `extra` (the names of the other objects), `strobe` (`position_unit_m`, `e_per_us_at_ref`, `ref_distance_m`), `render` (`supersample`, `blur_samples`, `shading`) |
 | `flashes` | list | One object for each flash of the frame, in the sequence of `flash_us` (table below) |
-| `objects` | object | The truth of other objects of the scene: the name of the object and an object with its values. Empty if the scene has no other object. Task V2-T3 gives the fields of each object. |
+| `objects` | object | The truth of other objects of the scene: the name of the object and an object with its values. Empty if the scene has no other object. Section 13.4 gives the fields of each object. |
 
 Fields of each object in `flashes`:
 
@@ -1297,7 +1298,7 @@ The first record of the session of `flopshot-synth session <data root> --seed 7`
                     "gain_dn_per_e": 0.0283, "read_noise_e": 4.0, "black_level_dn": 0.0, "bit_depth": 8},
               "b": {...}}},
  "model": {"ball_radius_m": 0.021335, "gravity_fixture_mps2": [0.0, 0.0, -9.81], "drag_k_per_m": 0.0},
- "scene": {"noise_seed": 604133646, "tee": true, "mat": true, "extra": [],
+ "scene": {"noise_seed": 604133646, "tee": true, "mat": true, "ball": "ball", "extra": [],
            "strobe": {"position_unit_m": [-0.1, -0.08, 0.0], "e_per_us_at_ref": 700.0, "ref_distance_m": 0.5},
            "render": {"supersample": 8, "blur_samples": 8, "shading": "lambert"}},
  "flashes": [
@@ -1318,3 +1319,62 @@ The first record of the session of `flopshot-synth session <data root> --seed 7`
 ```
 
 The ball at rest is at the reference point of the fixture, 30 mm above the mat. The horizontal launch angle is negative: the ball goes to the left of the target line (section 12.5). The image of the ball at rest in camera A is an ellipse: the circle `x` is 0.30 pixels from the image of the centre of the ball.
+
+### 13.4 Objects of the scene
+
+Task V2-T3 (issue #71) adds these objects. Each object is optional: `objects` has a key only for an object that is in the scene. The package `flopshot.synth.objects` gives the model of each object. A reader must accept other keys.
+
+Words in this section:
+
+- "The image of a point" has the fields `x_px`, `y_px` (the image of the point with the lens distortion, `null` if the point is behind the camera), `depth_m` (along the optical axis) and `in_image` (`true` if the point is in the image area).
+- "The image of a ball" has the fields of the table of the image of the ball in section 13.2.
+- A rotation `R_a_b` changes a vector of frame `b` to frame `a`: `p_a = R_a_b p_b` ([vision frames](vision-frames.md), section 3).
+
+**`club`**: the club head and the shaft. The reference point of the club is the centre of the face. At the impact it touches the ball at rest. The club turns on a circle (the arc) in the swing plane. The model has no contact time: the impact is at `times.launch_us`. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | text | The shape of the head: `"driver"` (also the woods and the hybrids), `"iron"` or `"wedge"` |
+| `hand` | text | `"right"` or `"left"`: the hand of the player, from the position of the unit |
+| `club_speed_mps` | number | The speed of the reference point before the impact. It is equal to `shot.club_speed_mps`. |
+| `speed_after_mps` | number | The speed of the reference point after the impact (less than the ball speed) |
+| `contact_us` | number | The time of the impact in the model (controller time) |
+| `arc` | object | `centre_fixture_m` (the centre of the arc), `axis_fixture` (the axis of the turn, a unit vector), `radius_m`, `plane_deg` (the angle of the swing plane above the horizontal) |
+| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
+| `flashes` | list | One object for each flash, in the sequence of `flash_us`: `flash`, `t_us`, `before_impact` (`true` if `t_us` is before the impact), `p_fixture_m` and `p_unit_m` (the reference point), `v_unit_mps` (its velocity), `cameras` (`a` and `b`: the image of the reference point, and `ball_covered`) |
+
+`ball_covered` is the part of the silhouette of the ball of that flash (0 to 1) that the club covers in that camera, at `t_us`. The club covers a point of the ball when it is nearer to the camera on the same line of sight. `null` if the ball is behind the camera. The benchmark can compare it with the quality flag `club_overlap` ([vision design](vision-design.md), sections 5 and 10.1).
+
+**`player`**: the legs and the shoes of the player, on the side of the player, behind the ball in the image.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `hand` | text | `"right"` or `"left"` |
+| `feet_fixture_m` | list | The centres of the two shoes on the mat, without the movement |
+| `leg_radius_m`, `leg_height_m` | number | The size of each leg (a vertical cylinder) |
+| `shoe_size_m` | list | Length, width and height of each shoe |
+| `sway_m`, `sway_hz` | number | The slow movement along the target line: `sway_m × sin(2π × sway_hz × t)`, with `t` the controller time in seconds. `sway_m` is 0 without a movement. |
+| `moves` | true or false | `true` if the legs move |
+| `flashes` | list | For each flash: `t_us` and `offset_fixture_m` (the movement at that time) |
+
+The movement is too slow to show in one frame (less than 0.1 mm in the flashes of one frame). The image shows the legs at the position of the middle of the frame.
+
+**`marked_ball`**: the ball of the shot with a pattern (a marked ball for the measured spin, Vision 8). It replaces the plain ball (`scene.ball` is `"marked_ball"`). The positions and the images of the ball are those of `flashes`. The orientation is `R_unit_ball(t) = Rot(ω, |ω| × (t − launch_us)) × R0_unit_ball` after the launch and `R0_unit_ball` before it. `ω` is `omega_unit_radps`, `Rot(a, φ)` is the turn by `φ` about `a`, and the time is in seconds.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pattern` | object | `kind` (`"dots"`, `"line"` or `"logo"`), `size_m` (the radius of a dot, the half width of the line, the half height of the logo), `mark_albedo`. For `"dots"`: `dot_directions_ball` (the direction of the centre of each dot in the frame of the ball). |
+| `omega_unit_radps` | list | The spin vector in the unit frame: `R_unit_fixture × launch.omega_target_radps` |
+| `R0_unit_ball` | list | The orientation of the ball at rest |
+| `flashes` | list | For each flash: `flash`, `t_us` and `R_unit_ball` (the orientation at `t_us`) |
+
+The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)ᵀ`: the angle is `|ω| × (t₂ − t₁)` about `ω` ([vision design](vision-design.md), section 8.7.1).
+
+**`background`**: objects that do not move, on the far side of the mat (the side of the player). They get the light of the strobe with the inverse-square falloff. Thus far objects are dim.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `wall` | object or `null` | A wall or a net: `y_fixture_m` (its plane), `width_m`, `height_m`, `albedo` |
+| `edges` | object or `null` | `mat_edge_y_fixture_m` (a light strip on the floor along the target line: the far edge of the mat) and `posts_fixture_m` (the bottom of two vertical posts in front of the wall) |
+| `round_objects` | list | Bright spheres, for example spare balls: `centre_fixture_m`, `radius_m`, `albedo`, `cameras` (`a` and `b`: the image of a ball) |
+| `glare_patches` | list | Discs on the wall that reflect the strobe strongly: `centre_fixture_m`, `radius_m`, `albedo` (more than 1) |

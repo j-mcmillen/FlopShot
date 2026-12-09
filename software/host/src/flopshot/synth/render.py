@@ -7,9 +7,13 @@ Method (ray casting, no rasteriser):
    that does not move gets the light of each flash: vision-design.md section 5, fact 1).
 2. For each flash, the rectangles (``bounds``) of the objects that are not static are merged
    into regions. In each region, all the objects are cast again at the times of the flash, and
-   the result replaces the static layer for that flash.
+   the result replaces the static layer for that flash. With more than one time, the static
+   objects of the region are cast one time and only the other objects at each time (the same
+   result: a static object does not move).
 3. Anti-aliasing. A pixel is an "edge pixel" if the object of its centre ray is different from
-   the object of a neighbour, or changes during the flash (and the pixels next to these). An
+   the object of a neighbour, or changes during the flash, or if its albedo is different from
+   the albedo of a neighbour (the edge of a pattern on one object: a marked ball, a target), and
+   the pixels next to these. An
    edge pixel gets ``supersample x supersample`` rays at stratified positions in the pixel, with
    a fixed pseudo-random jitter (no grid error along straight edges). The value of the pixel is
    the mean: the area of the pixel that each object covers (box filter).
