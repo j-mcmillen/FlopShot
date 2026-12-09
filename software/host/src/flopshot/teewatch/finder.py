@@ -22,9 +22,18 @@ shape test:
    level between the background and the ball (the edge of a blurred disc). The threshold of
    step 1 is low, so its region is a little larger than the ball.
 6. The bright area of the region that is not part of a ball (``Spot.extra``): the region
-   less its thin vertical parts (the tee: a horizontal opening as wide as
-   ``TEE_STEM_FRACTION`` of the radius) less the discs of its balls. A hand or fingers on
-   the ball give a large value; the tee gives almost none.
+   less its thin vertical parts (a horizontal opening as wide as ``TEE_STEM_FRACTION`` of
+   the radius), less the discs of its balls, less the tee stem under each ball. The stem is
+   followed down from the ball, row by row, while it is at most ``TEE_STEM_MAX_FRACTION``
+   of the radius wide (a wide rubber tee, review finding N3). A hand or fingers on the ball
+   give a large value; the tee gives almost none.
+7. A region that gives no ball (its largest disc is not round, or it is larger than a ball)
+   is tried again at half the level between the background and its brightest part (its
+   ``TEE_HIGH_PERCENTILE``). Thus dimmer parts that join a ball (bright specks of the mat,
+   review finding N3) do not hide it. Each part at that level gets steps 1 to 6. Only when
+   the dimmer parts are more than a band of ``TEE_RETRY_MIN_BAND_PX`` around the bright
+   part: a uniform object (a square) loses only its blurred edge, and its corners must not
+   become round.
 
 All thresholds are FIRST VALUES: tune them with images from the real cameras (850 nm filter,
 watch flash of 12 us). No I/O, no threads. numpy and OpenCV only.
@@ -72,6 +81,14 @@ TEE_RING_MIN_DARK_SMALL = 0.88
 # is not vertical).
 TEE_STEM_FRACTION = 0.45
 TEE_STEM_ADD_PX = 3
+# The widest tee stem (a rubber tee of a mat is approximately 0.7 R to 0.9 R wide), plus
+# ``TEE_STEM_ADD_PX``. The stem starts within ``TEE_STEM_CENTRE_FRACTION`` of the radius of
+# the ball centre (horizontally).
+TEE_STEM_MAX_FRACTION = 1.0
+TEE_STEM_CENTRE_FRACTION = 0.35
+# Step 7: the brightest part of a region is this percentile of its smoothed pixels.
+TEE_HIGH_PERCENTILE = 95.0
+TEE_RETRY_MIN_BAND_PX = 2.0
 # Pixels of the region within the ball radius plus max(a, b * R) count as the ball (the
 # threshold region is a little larger than the ball because of the blur).
 TEE_BALL_EDGE = (2.0, 0.15)
@@ -113,15 +130,46 @@ def ring_min_dark(r: float) -> float:
     return TEE_RING_MIN_DARK_SMALL if r < TEE_RING_SMALL_R_PX else TEE_RING_MIN_DARK
 
 
+def _runs(row: np.ndarray) -> list[tuple[int, int]]:
+    """The runs of non-zero pixels of a row: (first, last) column."""
+    padded = np.concatenate(([0], (row != 0).astype(np.int8), [0]))
+    edges = np.flatnonzero(np.diff(padded))
+    return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+
+
+def _remove_stem(rest: np.ndarray, spot: Spot) -> None:
+    """Remove the tee stem under ``spot`` from ``rest`` (step 6 of the module docstring)."""
+    h, _ = rest.shape
+    widest = TEE_STEM_MAX_FRACTION * spot.r + TEE_STEM_ADD_PX
+    half = TEE_STEM_CENTRE_FRACTION * spot.r
+    lo, hi = spot.x - half, spot.x + half  # the columns that the stem must touch
+    below = spot.y + spot.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * spot.r)
+    started = False
+    for y in range(max(0, math.floor(spot.y)), h):
+        runs = [(a, b) for a, b in _runs(rest[y]) if a <= hi + 1 and b >= lo - 1]
+        if not runs:
+            if started or y > below:
+                return
+            continue
+        a, b = min(runs, key=lambda run: abs((run[0] + run[1]) / 2.0 - spot.x))
+        if b - a + 1 > widest:
+            return  # wider than a tee: not a stem (a hand, a club)
+        rest[y, a : b + 1] = 0
+        started = True
+        lo, hi = float(a), float(b)
+
+
 def extra_area(comp: np.ndarray, spots: list[Spot]) -> int:
     """Pixels of ``comp`` (0/1, one region) outside the discs of ``spots`` after its thin
-    vertical parts are removed (step 6 of the module docstring)."""
+    vertical parts and the tee stems are removed (step 6 of the module docstring)."""
     r = max(s.r for s in spots)
     width = round(TEE_STEM_FRACTION * r) + TEE_STEM_ADD_PX
     rest = cv2.morphologyEx(comp, cv2.MORPH_OPEN, np.ones((1, width), np.uint8))
     for s in spots:
         edge = s.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * s.r)
         cv2.circle(rest, (round(s.x), round(s.y)), max(1, math.ceil(edge)), 0, thickness=-1)
+    for s in spots:
+        _remove_stem(rest, s)
     return int(np.count_nonzero(rest))
 
 
@@ -244,13 +292,51 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
         # One dark pixel around the region, so that the distance transform sees its edge.
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
-        whole = comp.copy()  # _peel changes comp
-        found = _peel(comp, r_min, r_max)
+        found = _region_spots(comp, r_min, r_max)
         if not found:
-            continue
-        extra = float(extra_area(whole, found))
+            # Step 7: the brighter part of the region.
+            region = smooth[y : y + h, x : x + w][comp[1:-1, 1:-1] != 0]
+            high = float(np.percentile(region, TEE_HIGH_PERCENTILE))
+            level = (background + high) / 2.0
+            if level > threshold:
+                bright = np.zeros_like(comp)
+                bright[1:-1, 1:-1] = smooth[y : y + h, x : x + w] >= level
+                bright &= comp
+                kept = int(np.count_nonzero(bright))
+                band = TEE_RETRY_MIN_BAND_PX * 2.0 * math.sqrt(math.pi * kept)  # x perimeter
+                if region.size - kept > band:
+                    found = _parts_spots(bright, r_min, r_max)
         for s in found:
             spot = Spot(s.x + x - 1, s.y + y - 1, s.r)
             r = _half_level_radius(image, background, spot)
-            spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r, extra))
+            spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r, s.extra))
     return FindResult(tuple(spots), background, threshold)
+
+
+def _region_spots(comp: np.ndarray, r_min: float, r_max: float) -> list[Spot]:
+    """The ball spots of one region (``comp`` with a dark border; steps 1 to 6), with their
+    ``extra`` area. Coordinates are those of ``comp``."""
+    whole = comp.copy()  # _peel changes comp
+    found = _peel(comp, r_min, r_max)
+    if not found:
+        return []
+    extra = float(extra_area(whole, found))
+    return [Spot(s.x, s.y, s.r, extra) for s in found]
+
+
+def _parts_spots(mask: np.ndarray, r_min: float, r_max: float) -> list[Spot]:
+    """The ball spots of each part of ``mask`` (step 7). Coordinates are those of ``mask``."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+    spots: list[Spot] = []
+    for label in range(1, n):
+        x = int(stats[label, cv2.CC_STAT_LEFT])
+        y = int(stats[label, cv2.CC_STAT_TOP])
+        w = int(stats[label, cv2.CC_STAT_WIDTH])
+        h = int(stats[label, cv2.CC_STAT_HEIGHT])
+        if stats[label, cv2.CC_STAT_AREA] < 0.8 * math.pi * r_min * r_min:
+            continue
+        comp = np.zeros((h + 2, w + 2), np.uint8)
+        comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
+        for s in _region_spots(comp, r_min, r_max):
+            spots.append(Spot(s.x + x - 1, s.y + y - 1, s.r, s.extra))
+    return spots
