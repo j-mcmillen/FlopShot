@@ -215,6 +215,288 @@ The app does the checks immediately after the shot. The design document gives th
 
 A later program can do the checks again with a newer check set. It writes the result in a new file, for example `checks_v2.json`. It does not change `shot.json`.
 
+### 5.8 annotations.json (image labels)
+
+This file contains the image labels of a shot record. An image label is a mark that tells where the ball or the club head is in a frame. The file also contains the image tags and the examinations of the images. The labelling tool (vision plan, milestone Vision 9), the first detector and the VLM labeller write it. A training set for a detector and the benchmark read it.
+
+This file is apart from `labels.json` (section 5.2). `labels.json` contains the labels of the shot: club, ball type, player, reports and note. `annotations.json` contains only the marks in the images.
+
+#### 5.8.1 Words in this section
+
+| Word | Meaning |
+| --- | --- |
+| Image | One frame of one camera: the file `cam_<camera>_<frame>` of section 5.4. The camera (`"a"` or `"b"`) and the frame number identify it. |
+| Item | One object in the list `items`: a ball circle, a club box, an image tag or an examination |
+| Ball circle | An image label for one image of the ball: a circle in image coordinates |
+| Club box | An image label for one image of the club head: a rectangle in image coordinates |
+| Image tag | A word that tells a condition of the image, for example glare |
+| Examination | A statement that a source looked for all the objects of a kind in one image. Thus an image with an examination and with no ball circle has no ball. |
+| Source | Who made an item: `"finder"`, `"human"` or `"vlm"` (section 5.8.4) |
+| Current item | An item with the state `"active"` (section 5.8.6) |
+| Image label store | The code that reads and writes this file (task V9-T1). No other code writes the file. |
+
+#### 5.8.2 The file
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | text | `"flopshot-annotations"` |
+| `format_version` | number | `1`. This is the version of this file. Section 10 gives the rules for a change. |
+| `items` | list | All the items of the record, in the sequence of their `id`. The image label store does not remove an item. |
+| `history` | list | Each change of the state of an item (section 5.8.7) |
+
+A record without this file has no image labels and no examinations: no source examined its images.
+
+Fields of each item. The column "Types" tells which item types have the field.
+
+| Field | Types | Type | Meaning |
+| --- | --- | --- | --- |
+| `id` | all | number | A positive integer. Unique in the file. The image label store gives the next id: the highest id in the file plus 1. It does not use an id again. |
+| `type` | all | text | `"ball"`, `"club"`, `"tag"` or `"examination"` |
+| `camera` | all | text | `"a"` or `"b"` |
+| `frame` | all | number | The frame number, as `frame` in `cameras.<camera>.frames` of `shot.json` (section 5.4). The image `cam_a_0.png` has `camera` `"a"` and `frame` `0`. |
+| `source` | all | text | `"finder"`, `"human"` or `"vlm"` (section 5.8.4) |
+| `source_version` | all | text | The version of the detector for `"finder"`, the name of the model for `"vlm"`. `null` for `"human"`. |
+| `prompt_version` | all | text | Optional, only for `"vlm"`: the version of the request text that the labeller sent to the model. `null` if not known. |
+| `person` | all | text | Optional, only for `"human"`: the name of the person. `null` if not known. |
+| `confidence` | ball, club, tag | number | 0 to 1, from the source. `null` if the source gives no confidence. Always `null` for `"human"`. |
+| `created_utc` | all | time | When the source made the item |
+| `state` | all | text | `"active"`, `"replaced"`, `"removed"` or `"outdated"` (section 5.8.6) |
+| `replaces` | ball, club, tag | list | Only for `"human"`: the ids of the items that this item replaces (section 5.8.5). Empty for a new item. |
+| `confirmed_from` | ball, club, tag | number | Only for `"human"`: the id of the item that the person confirmed without a change (section 5.8.5). `null` for a new or a corrected item. |
+| `x`, `y`, `r` | ball | number | The ball circle (section 5.8.3) |
+| `flash` | ball, club | number | The flash that made this image of the object (section 5.8.3). `null` if not known, or if more than one flash made it. |
+| `at_rest` | ball | true or false | `true`: the ball did not move during the exposure (the ball before the impact). `null` if not known. |
+| `partial` | ball, club | true or false | `true`: a part of the object image is hidden (for example by the club) or outside the image (section 5.8.3) |
+| `x_min`, `y_min`, `x_max`, `y_max` | club | number | The club box (section 5.8.3) |
+| `ref_x`, `ref_y` | club | number | Optional: the reference point of the club head (section 5.8.3). `null` if not given. |
+| `tag` | tag | text | The name of the image tag (section 5.8.8) |
+| `note` | tag | text | Optional: a note in words. Empty if none. |
+| `kinds` | examination | list | The kinds of image label that the source looked for in the image: `"ball"`, `"club"`, or both |
+
+A field that is "only for" a source is `null` (or empty, for a list) for the other sources. A reader accepts an item without an optional field.
+
+#### 5.8.3 Geometry
+
+All positions are in image coordinates, as the vision frames document defines them (`vision-frames.md`, task V1-T2, issue #64): pixels, `x` to the right, `y` down. The point (0, 0) is the centre of the top-left pixel. The values are decimal numbers. The image size is in `width` and `height` of the frame in `shot.json` (1280 by 800 at this time). The analysis uses the same geometry for a ball (`vision-design.md`, task V1-T1, issue #63).
+
+**Ball circle.** `x`, `y`: the centre of the image of the ball. `r`: the radius of the image of the ball, in pixels. The circle goes along the edge of the ball image. `r` is more than 0. The radius of a ball image is approximately 28 pixels at 1.0 m and 57 pixels at 0.5 m.
+
+- One ball circle is for one image of the ball. A frame with 3 flashes after the impact shows the ball 3 times. Thus it gets 3 ball circles.
+- `flash` is the index of the flash in the list `flash_us` of the frame in `shot.json` (section 5.4), from 0. Thus the image label tells which flash made the image. The first detector does not know the flash. The association step of the analysis finds it (vision plan, section 4.2). A source that does not know it writes `null`.
+- The ball before the impact does not move. It gets the light of all the flashes before the impact, thus one image shows it. It gets one ball circle with `at_rest` `true` and `flash` `null`.
+- If a part of the ball image is hidden or outside the image, `partial` is `true`. The circle then shows the full ball, as well as the source can estimate it. The centre can then be outside the image.
+
+**Club box.** `x_min`, `y_min`, `x_max`, `y_max`: the edges of the smallest rectangle, parallel to the image edges, that contains the visible part of one image of the club head. The shaft is not in the box. The edges are on the outer side of the outer pixels: a box around the pixels 10 to 20 has `x_min` 9.5 and `x_max` 20.5. Thus `x_min` is less than `x_max` and `y_min` is less than `y_max`. The box stays in the image: -0.5 to `width` - 0.5, and -0.5 to `height` - 0.5.
+
+- One club box is for one image of the club head, with the `flash` that made it. If the images of two flashes touch and the source cannot separate them, one box contains them and `flash` is `null`.
+- `ref_x`, `ref_y` (optional): the point of the club head that is most forward in the direction of its movement. The speed of the club (task V6-T2) can use it. The box alone has a centre that moves when a part of the club head is hidden.
+
+The geometry of the club head is a box, not a point and not an outline. The reasons:
+
+1. A box is the label of the standard formats for detectors (task V9-T5), thus the export can use it without a change.
+2. A person marks a box with two points. An outline needs many points. The first target of the labelling tool is 100 images in 20 minutes (vision plan, Vision 9).
+3. A point alone does not tell the size of the club head. Thus a detector cannot learn from it. The optional point `ref_x`, `ref_y` gives the point that the speed calculation needs.
+
+#### 5.8.4 Sources
+
+| Source | Who makes the item | `source_version` | `confidence` |
+| --- | --- | --- | --- |
+| `"finder"` | A detector of the vision software, for example the first detector (task V4-T1) or a trained detector (task V11-T3) | The name and the version of the detector, for example `"first-detector 0.1.0"`. The detector gives it. | The confidence of the detector |
+| `"human"` | A person, in the labelling tool | `null` | `null` |
+| `"vlm"` | A vision language model, through the VLM labeller (task V10-T1) | The name of the model, as the API gives it, for example `"claude-sonnet-4-5"` | The confidence that the model gives, or `null` |
+
+An item has one source. The image label store does not merge the items of two sources. Thus the items of two sources for the same object stay apart (section 5.8.5).
+
+#### 5.8.5 Changes: correction, confirmation, removal
+
+The image label store does not change the geometry, the tag or the source of an item after it wrote the item. It changes only the field `state`. Each change of `state` gets an entry in `history` (section 5.8.7). Thus the file keeps each value that a source gave.
+
+| Action | What the image label store writes |
+| --- | --- |
+| A source adds an item | A new item with the state `"active"` |
+| A person corrects an item (for example moves a ball circle of the finder) | A new item with the source `"human"`, the new geometry and `replaces` = the id of the old item. The old item gets the state `"replaced"`. The old item can be from any source, also from `"human"`. |
+| A person confirms an item without a change | A new item with the source `"human"`, a copy of the geometry (or of the tag) and of `flash`, `at_rest` and `partial`, `replaces` = the id of the old item and `confirmed_from` = the id of the old item. The old item gets the state `"replaced"`. |
+| Two sources marked the same object, and a person corrects or confirms it | One new human item. `replaces` contains the ids of all the items of that object. Each of these items gets the state `"replaced"`. For a confirmation, `confirmed_from` is the id of the item that the person selected. |
+| A person removes an item (the object is not there) | The item gets the state `"removed"` |
+| A source examines an image again (section 5.8.6) | The older items of that source get the state `"outdated"` |
+
+Thus:
+
+- The current image labels of a person are the current items with the source `"human"`.
+- A confirmation and a correction are different: a confirmation has `confirmed_from`. The accuracy of a source is the difference between its items and the human items that replace them (task V10-T3).
+- Two sources for the same object stay apart until a person decides. The review queue (task V9-T4) compares the current items of the different sources in one image. Two ball circles "agree" if their centres and their radii are near. Task V9-T4 gives the limits. First values: 3 pixels for the centre, 2 pixels for the radius.
+
+#### 5.8.6 States of an item and of an image
+
+States of an item:
+
+| State | Meaning | Current |
+| --- | --- | --- |
+| `"active"` | The item is valid | Yes |
+| `"replaced"` | A human item replaced it. That item has its id in `replaces`. | No |
+| `"removed"` | A person removed it: the object is not there, or a person removed an item of its own | No |
+| `"outdated"` | A newer examination of the same source replaced it (below) | No |
+
+An examination tells that the source looked for all the objects of the kinds in `kinds` in the image. Its result is the current items of the same source in that image. Thus an empty result is a result. An image without an examination of a kind is not examined for that kind.
+
+States of an image, for each kind (`"ball"` or `"club"`). The labelling tool and the review queue use them:
+
+| State of the image | Condition |
+| --- | --- |
+| Not examined | No current examination of the kind |
+| Examined by a source, not by a person | A current examination of the kind from `"finder"` or `"vlm"`, and none from `"human"` |
+| Examined by a person, with labels | A current examination of the kind from `"human"`, and current human items of the kind |
+| Examined by a person, no object | A current examination of the kind from `"human"`, and no current human item of the kind. For a ball: the image has no ball. |
+
+Rules:
+
+- When a person ends an image, the labelling tool writes one examination with the source `"human"` and the kinds that the person examined. In the same command, it resolves each current item of these kinds from a different source: the person confirms, corrects or removes it. Thus after the human examination, the image has no current item of these kinds from a different source that is older than the examination.
+- A new examination of a source in an image changes the state of the older current items of that source in that image to `"outdated"`: the items of the kinds in its `kinds`, and the older examination. For `"vlm"`, this applies only to the items with the same `source_version`. Thus the labels of two models stay apart. A new examination does not change a human item.
+- After a human examination, a source can examine the image again (for example a newer detector). Its new items stay current. The image stays "examined by a person". The review queue can show the image again if the new items do not agree with the human items.
+- An image tag does not have an examination. An image without a tag is not a statement that the condition is absent.
+
+#### 5.8.7 History
+
+Each entry of `history`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `utc` | time | When the change occurred |
+| `id` | number | The id of the item |
+| `old` | text | The state before the change. `null` for a new item. |
+| `new` | text | The state after the change |
+| `source` | text | Who made the change: `"finder"`, `"human"` or `"vlm"` |
+| `person` | text | Optional, only for `"human"`: the name of the person. `null` if not known. |
+
+This is the method of `labels.json` (section 5.2): `old` and `new` for each change.
+
+- One command can change more than one item. For example, a correction adds one item and replaces one or more items. The image label store writes one entry for each item. These entries have the same `utc`, the same `source` and the same `person`. They are one change.
+- The `state` of each item is equal to the `new` value of its last entry. If they do not agree, a reader uses `state` and tells the problem.
+- The command "undo" of the labelling tool uses the method of section 5.2. It finds the last change with the source `"human"` and ignores the entries of other sources. For each entry of that change, from the last entry to the first, it sets the state of the item to `old`. If `old` is `null` (a new item), it sets `"removed"`. It adds one entry for each item, with the source `"human"` and one `utc`. It does not remove entries. A second undo sets all the states back ("redo").
+- The image label store refuses an undo that would make an item current while an item that replaced it is current. This can occur only if a different command changed the same items between the two.
+
+#### 5.8.8 Image tags
+
+Start list:
+
+| Tag | The image shows this condition |
+| --- | --- |
+| `glare` | A bright reflection or an area with the maximum pixel value hides or changes a part of an object |
+| `club_covers_ball` | The club head covers a part or all of an image of the ball |
+| `balls_overlap` | Two images of the ball (two flashes) touch or overlap, for example in a slow shot |
+| `ball_at_edge` | An image of the ball is cut by the edge of the image |
+| `player_visible` | The legs, the shoes or the hands of the player are in the image |
+| `dark` | The frame has no strobe light |
+| `not_usable` | Do not use this image for training. The `note` tells why. |
+
+"Ball not in the frame" is not a tag. The examination gives it (section 5.8.6): a human examination with the kind `"ball"` and no current human ball circle. Thus two different methods cannot give two different answers.
+
+To add a tag:
+
+- A tag name has lower-case letters, digits and underscores only, maximum 32 characters.
+- A new standard tag goes into the table above, with one row in section 11. This does not change `format_version`.
+- A user can add a tag in the settings of the labelling tool. Such a tag starts with `user_`, for example `user_wet_ball`. Thus it cannot be the same as a later standard tag.
+- A reader keeps a tag that it does not know. The labelling tool shows its name.
+
+#### 5.8.9 Write rules
+
+- **When.** This file changes after the record is complete. The storage writer does not write it when it writes the record. The image label store makes the file at the first item. It never writes the file in a `.partial` folder. A missed-shot record (section 8) has no images, thus it has no `annotations.json`.
+- **Who.** Only the image label store writes the file. The labelling tool (tasks V9-T2 and V9-T3), the VLM batch run (task V10-T2) and a detector run use it. The analysis does not write this file.
+- **A session that the app records now.** The change goes through the storage writer, in the sequence of its queue, as a change of `labels.json` (capture app design, section 16). If the rename of the record folder waits (section 3), the change waits too.
+- **A different session.** The program takes the session lock (section 6.1) for the time of the write. If a different app holds the lock, the program does not change the record and tells the user. A long VLM run does not hold the lock while it waits for the model. It takes the lock for each write.
+- **One command, one write.** The image label store reads the file from the disk, applies all the changes of one command, and writes the file. It examines each change of state: the state on the disk must be equal to `old`. If not, a different program changed the item. The image label store then refuses the full command and the file does not change. The tool reads the file again and tells the user.
+- **Safe write.** The method of section 3 ("Safe change of a file"): the image label store writes a temporary file `annotations.json.<id>.tmp` in the record folder, then replaces the old file with it. When the app opens a session again, it removes these temporary files, as for `labels.json`. The data set export does not copy them.
+- **JSON.** The JSON style of the other files of the record. Each coordinate must be a finite number. A reader ignores an item with a coordinate that is `null` or that is not a number, and tells the problem.
+- **Unknown fields.** The rule of section 3 applies: the image label store keeps the fields that it does not know, also in the items and in the entries of `history`. A reader ignores an item of a `type` that it does not know. It keeps the item when it writes the file.
+- **Wrong references.** A reader ignores an item whose camera or frame is not in `shot.json`, or whose frame has no image file, and tells the problem. A reader ignores an id in `replaces` that is not in the file.
+- **Size.** Less than 50 KB for one record (first estimate). Section 9 does not change.
+
+#### 5.8.10 What the export for training needs
+
+The export of the image labels (task V9-T5) is not designed here. This file gives it the data to select:
+
+- by `source`, and by `source_version` for `"finder"` and `"vlm"`;
+- the current items only (`state` `"active"`), or all items for a comparison of the sources;
+- the images that a person examined, also the images with no object (examples without a ball for the training);
+- the images to leave out, from the tags, for example `not_usable`;
+- for each human item, the items of other sources that it replaced (`replaces`) and if the person changed them (`confirmed_from`).
+
+The image size comes from `shot.json`. The field `person` is a name: the export can leave it out.
+
+#### 5.8.11 Example
+
+The shot of record 0001 has one frame from each camera, with 4 flashes. Flashes 0 and 1 occurred before the impact, flashes 2 and 3 after the impact. The finder examined both images for balls. A VLM examined the image of camera A for balls and the club. Then a person examined the image of camera A:
+
+- The finder ball circle of flash 3 (item 4) and the VLM ball circle of the same ball (item 11) are not correct: the club covers a part of the ball. The person corrects them with one human item (item 14).
+- The person adds the tag `club_covers_ball` (item 15).
+- The person ends the image. The tool confirms the VLM club box (item 16 from item 13), the finder ball circle at rest (item 17 from item 2, and the VLM circle 12 of the same ball) and the finder ball circle of flash 2 (item 18 from item 3, and the VLM circle 10). It writes the human examination (item 19).
+
+The image of camera B has the finder items only: it is "examined by a source, not by a person". The values are an example. The ball images are for a unit at approximately 0.75 m. The example is shown with fewer line breaks than the app writes.
+
+```json
+{
+ "format": "flopshot-annotations",
+ "format_version": 1,
+ "items": [
+  {"id": 1, "type": "examination", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "created_utc": "2026-12-21T09:00:00.104211Z", "state": "active", "kinds": ["ball"]},
+  {"id": 2, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.98, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 402.0, "y": 561.5, "r": 37.2, "flash": null, "at_rest": true, "partial": false},
+  {"id": 3, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.95, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 590.4, "y": 528.9, "r": 37.0, "flash": null, "at_rest": false, "partial": false},
+  {"id": 4, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.41, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 781.9, "y": 499.3, "r": 33.1, "flash": null, "at_rest": false, "partial": false},
+  {"id": 5, "type": "examination", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "kinds": ["ball"]},
+  {"id": 6, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.97, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 470.8, "y": 572.0, "r": 35.0, "flash": null, "at_rest": true, "partial": false},
+  {"id": 7, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.93, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 655.2, "y": 540.3, "r": 34.8, "flash": null, "at_rest": false, "partial": false},
+  {"id": 8, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.91, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 846.0, "y": 507.1, "r": 34.6, "flash": null, "at_rest": false, "partial": false},
+  {"id": 9, "type": "examination", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "created_utc": "2026-12-21T09:05:12.550031Z", "state": "active", "kinds": ["ball", "club"]},
+  {"id": 10, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.8, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 591.0, "y": 529.5, "r": 36.4, "flash": null, "at_rest": false, "partial": false},
+  {"id": 11, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.6, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 780.0, "y": 498.0, "r": 36.0, "flash": null, "at_rest": false, "partial": true},
+  {"id": 12, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.9, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 403.0, "y": 562.0, "r": 37.5, "flash": null, "at_rest": true, "partial": false},
+  {"id": 13, "type": "club", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.7, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x_min": 296.5, "y_min": 518.5, "x_max": 360.5, "y_max": 592.5, "ref_x": null, "ref_y": null, "flash": null, "partial": false},
+  {"id": 14, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:10.020400Z", "state": "active", "replaces": [4, 11], "confirmed_from": null, "x": 777.6, "y": 497.0, "r": 37.1, "flash": 3, "at_rest": false, "partial": true},
+  {"id": 15, "type": "tag", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:18.731002Z", "state": "active", "replaces": [], "confirmed_from": null, "tag": "club_covers_ball", "note": ""},
+  {"id": 16, "type": "club", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [13], "confirmed_from": 13, "x_min": 296.5, "y_min": 518.5, "x_max": 360.5, "y_max": 592.5, "ref_x": null, "ref_y": null, "flash": null, "partial": false},
+  {"id": 17, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [2, 12], "confirmed_from": 2, "x": 402.0, "y": 561.5, "r": 37.2, "flash": null, "at_rest": true, "partial": false},
+  {"id": 18, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [3, 10], "confirmed_from": 3, "x": 590.4, "y": 528.9, "r": 37.0, "flash": null, "at_rest": false, "partial": false},
+  {"id": 19, "type": "examination", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "kinds": ["ball", "club"]}
+ ],
+ "history": [
+  {"utc": "2026-12-21T09:00:00.104211Z", "id": 1, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.104211Z", "id": 2, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.104211Z", "id": 3, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.104211Z", "id": 4, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.131870Z", "id": 5, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.131870Z", "id": 6, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.131870Z", "id": 7, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:00:00.131870Z", "id": 8, "old": null, "new": "active", "source": "finder"},
+  {"utc": "2026-12-21T09:05:12.550031Z", "id": 9, "old": null, "new": "active", "source": "vlm"},
+  {"utc": "2026-12-21T09:05:12.550031Z", "id": 10, "old": null, "new": "active", "source": "vlm"},
+  {"utc": "2026-12-21T09:05:12.550031Z", "id": 11, "old": null, "new": "active", "source": "vlm"},
+  {"utc": "2026-12-21T09:05:12.550031Z", "id": 12, "old": null, "new": "active", "source": "vlm"},
+  {"utc": "2026-12-21T09:05:12.550031Z", "id": 13, "old": null, "new": "active", "source": "vlm"},
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 14, "old": null, "new": "active", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 4, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 11, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:18.731002Z", "id": 15, "old": null, "new": "active", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 16, "old": null, "new": "active", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 13, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 17, "old": null, "new": "active", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 2, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 12, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 18, "old": null, "new": "active", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 3, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 10, "old": "active", "new": "replaced", "source": "human", "person": null},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 19, "old": null, "new": "active", "source": "human", "person": null}
+ ]
+}
+```
+
+What the example shows:
+
+- Camera A, kind `"ball"`: examined by a person, with labels: items 14, 17 and 18. Kind `"club"`: examined by a person, with labels: item 16.
+- Camera B, kind `"ball"`: examined by the finder only (items 6, 7 and 8). Kind `"club"`: not examined.
+- Item 14 is a correction: `confirmed_from` is `null`, and the person gave the flash (3). Items 16, 17 and 18 are confirmations without a change.
+- The finder and the VLM items stay in the file, with the state `"replaced"`. Thus the accuracy of each source can be measured against items 14, 16, 17 and 18.
+- An undo after the end of the image restores the state `"active"` of items 2, 3, 10, 12 and 13, and sets `"removed"` for items 16, 17, 18 and 19.
+
 ## 6. Files of a session
 
 ### 6.1 session.json
