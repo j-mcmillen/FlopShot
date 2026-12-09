@@ -141,6 +141,11 @@ bool watch_frame_too_late(int64_t due_us, uint32_t period_us, int64_t now_us)
     return now_us - due_us > (int64_t)(period_us / WATCH_LATE_DIV);
 }
 
+int64_t watch_radar_rearm_us(watch_gate_t gate, int64_t now_us, uint32_t holdoff_us)
+{
+    return gate == WATCH_GATE_CLOSED ? now_us + (int64_t)holdoff_us : now_us;
+}
+
 bool watch_frame_lit(int64_t idx, uint32_t flash_div)
 {
     return flash_div > 0 && idx >= 0 && idx % (int64_t)flash_div == 0;

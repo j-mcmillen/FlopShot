@@ -883,6 +883,11 @@ static void test_gate(void)
     CHECK(watch_ball_present(false, false, STROBE_MODE_NORMAL, 1, WATCH_GATE_CLOSED, &why) == WATCH_BALL_REFUSE &&
           strstr(why, "lock-out"));
     CHECK(watch_ball_present(false, true, STROBE_MODE_NORMAL, 1, WATCH_GATE_NONE, &why) == WATCH_BALL_REFUSE);
+
+    /* recheck R1: the radar hold-off after a gated trigger applies only while the gate is closed */
+    CHECK(watch_radar_rearm_us(WATCH_GATE_CLOSED, 5 * S, 250000) == 5 * S + 250000);
+    CHECK(watch_radar_rearm_us(WATCH_GATE_OPEN, 5 * S, 250000) == 5 * S);    /* a trigger from before the opening */
+    CHECK(watch_radar_rearm_us(WATCH_GATE_NONE, 5 * S, 250000) == 5 * S);
 }
 
 static void test_schedule(void)

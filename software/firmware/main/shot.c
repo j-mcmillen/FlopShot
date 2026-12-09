@@ -71,6 +71,7 @@
 #define RADAR_GATED_HOLDOFF_US 250000   /* X1: after a gated radar trigger, the detector listens again after this
                                          * time (first value), so that a person at the tee gives few gated triggers */
 #define BALL_DONE_WAIT_MS   3000        /* 'ball present': the task took the request; its records can wait */
+#define BALL_LAST_WAIT_MS   50          /* recheck R4: after a failed cancel, the answer of the task comes soon */
 #define BALL_STOP_TEXT      "The command 'stop' or 'disarm' came first. The ball gate stays closed."
 
 typedef enum { SQ_IDLE, SQ_READY, SQ_TRIGGERED, SQ_WAIT_SHUTTER, SQ_FLASH, SQ_COLLECT, SQ_SEND, SQ_LOCKOUT } sq_t;
@@ -93,7 +94,8 @@ static bool s_have_last;
 static volatile int64_t s_manual_us = INT64_MIN;
 static atomic_uint s_ignored;
 /* 0.5.0: 'stop' or 'disarm' came. The busy waits of the watch frames end at once. Cleared at the next arm. */
-static atomic_bool s_halt;
+enum { HALT_NONE = 0, HALT_STOP, HALT_DISARM };
+static atomic_int s_halt;               /* HALT_STOP or HALT_DISARM: which one came (the 'why' of a watch stop) */
 
 /*
  * 0.5.0: the ball gate (R12) and the state of the watch frames, under s_gate_mux (a spinlock: the task reads it
@@ -118,7 +120,7 @@ static int64_t s_wtick_next_us;             /* s_wrec_mx */
 
 /* 0.5.0: 'ball present'. The console sets PENDING; the task takes it (TAKEN) at the end of a watch frame, or the
  * console cancels it after its wait. Only one of the two compare-and-swap operations can succeed. */
-enum { BREQ_NONE = 0, BREQ_PENDING, BREQ_TAKEN, BREQ_CANCELLED };
+enum { BREQ_NONE = 0, BREQ_PENDING, BREQ_TAKEN, BREQ_OPENED, BREQ_CANCELLED, BREQ_DONE };
 static atomic_int s_breq;
 static SemaphoreHandle_t s_ball_done;
 static StaticSemaphore_t s_ball_done_buf;
@@ -319,10 +321,21 @@ static uint32_t trigger_src(uint32_t bit)
 static void rearm_detector(uint32_t bit)
 {
     if (bit == BIT_RADAR && s_radar_on) {
-        /* X1: not at once. A person who puts the ball on the tee moves in the beam; the detector listens again
-         * after RADAR_GATED_HOLDOFF_US (ready_housekeeping). Thus 'gated' counts detections, not every block. */
-        s_radar_rearm_us = esp_timer_get_time() + RADAR_GATED_HOLDOFF_US;
-        if (s_radar_rearm_us == 0) s_radar_rearm_us = 1;
+        /* X1: with the gate closed, not at once. A person who puts the ball on the tee moves in the beam; the
+         * detector listens again after RADAR_GATED_HOLDOFF_US (ready_housekeeping). Thus 'gated' counts
+         * detections. Recheck R1: with the gate open (a trigger from before the opening), at once, as 0.4.0. */
+        watch_gate_state_t g;
+        gate_copy(&g, NULL);
+        int64_t now = esp_timer_get_time();
+        int64_t at = watch_radar_rearm_us(g.gate, now, RADAR_GATED_HOLDOFF_US);
+        if (at <= now) {
+            s_radar_rearm_us = 0;
+            settings_t s;
+            settings_get(&s);
+            radar_detect_arm(s.radar_threshold, s.radar_blocks);
+        } else {
+            s_radar_rearm_us = at;
+        }
     } else if (bit == BIT_MIC && s_mic_on) {
         mic_enable();
     }
@@ -411,6 +424,11 @@ static void watch_stop(const char *why)
     s_watch_on = false;
     portEXIT_CRITICAL(&s_gate_mux);
     xSemaphoreTake(s_wrec_mx, portMAX_DELAY);
+    /* Recheck R5: a 'stop' or 'disarm' that came during a 'ball present' gives its own why. */
+    int halt = atomic_load(&s_halt);
+    if (strcmp(why, "ball present") == 0 && halt != HALT_NONE) {
+        why = (halt == HALT_STOP) ? "stop" : "disarm";
+    }
     s_wtick_on = false;
     link_watch_counts_t c;
     portENTER_CRITICAL(&s_wc_mux);
@@ -471,11 +489,13 @@ static bool ball_take(void)
     return atomic_compare_exchange_strong(&s_breq, &expected, BREQ_TAKEN);
 }
 
+/* Recheck R4: DONE, not NONE: the console sets NONE after it read the answer, so a new request of the console is
+ * never overwritten by the task. */
 static void ball_answer(watch_ball_t act, const char *why)
 {
     s_ball_act = act;
     s_ball_why = why;
-    atomic_store(&s_breq, BREQ_NONE);
+    atomic_store(&s_breq, BREQ_DONE);
     xSemaphoreGive(s_ball_done);
 }
 
@@ -520,13 +540,25 @@ static void ball_present_task(void)
         /* F3, F5: the records can wait for the link. Open only if no 'stop' or 'disarm' came in this time
          * (stop_now() and shot_on_disarm() set s_halt before they close the gate) and the console still waits. */
         bool opened = false;
+        int taken = BREQ_TAKEN;
         portENTER_CRITICAL(&s_gate_mux);
-        if (!atomic_load(&s_halt) && atomic_load(&s_breq) == BREQ_TAKEN) {
+        /* Recheck R4: TAKEN -> OPENED by compare-and-swap, so the console cannot cancel after this point. */
+        if (atomic_load(&s_halt) == HALT_NONE && atomic_compare_exchange_strong(&s_breq, &taken, BREQ_OPENED)) {
             watch_gate_open(&s_gate, esp_timer_get_time(), s_sess.ball_hold_s);
             opened = (s_gate.gate == WATCH_GATE_OPEN);
         }
         portEXIT_CRITICAL(&s_gate_mux);
-        if (!opened) {
+        if (opened) {
+            /* Recheck R1: no radar hold-off with the gate open: the detector listens at once. */
+            if (s_radar_rearm_us != 0) {
+                s_radar_rearm_us = 0;
+                if (s_radar_on) {
+                    settings_t rs;
+                    settings_get(&rs);
+                    radar_detect_arm(rs.radar_threshold, rs.radar_blocks);
+                }
+            }
+        } else {
             act = WATCH_BALL_REFUSE;
             why = BALL_STOP_TEXT;
             if (!atomic_load(&s_halt)) {
@@ -992,7 +1024,7 @@ static void task(void *arg)
             uint32_t seconds = s_ready_seconds;
             xSemaphoreGive(s_mx);
             if (ready) {
-                atomic_store(&s_halt, false);
+                atomic_store(&s_halt, HALT_NONE);
                 /* 0.5.0: the session. The gate starts closed in a normal arm with ball_gate 1 (R12). */
                 s_sess_mode = mode;
                 settings_get(&s_sess);
@@ -1032,6 +1064,7 @@ static void task(void *arg)
         watch_gate_state_t g;
         gate_copy(&g, NULL);
         if (g.gate == WATCH_GATE_OPEN && g.until_us < wake) wake = g.until_us;
+        if (s_radar_rearm_us != 0 && s_radar_rearm_us < wake) wake = s_radar_rearm_us;   /* recheck R1 */
         absorb(ticks_until(wake, READY_POLL_MS));
         if (s_pend & BIT_STOP) {
             go_idle("The command 'stop' was given.", "stop");
@@ -1176,7 +1209,7 @@ esp_err_t shot_init(void)
     s_wrec_mx = xSemaphoreCreateMutexStatic(&s_wrec_mx_buf);
     s_ball_done = xSemaphoreCreateBinaryStatic(&s_ball_done_buf);
     atomic_store(&s_ignored, 0);
-    atomic_store(&s_halt, false);
+    atomic_store(&s_halt, HALT_NONE);
     atomic_store(&s_breq, BREQ_NONE);
     s_task = xTaskCreateStaticPinnedToCore(task, "shot", TASK_STACK, NULL, TASK_PRIO, s_stack, &s_tcb, 1);
     if (s_task == NULL) {
@@ -1293,7 +1326,7 @@ static int cmd_ready(int argc, char **argv)
 static void stop_now(void)
 {
     strobe_disarm();   /* first, and always: flash command low, then ARM low */
-    atomic_store(&s_halt, true);   /* 0.5.0: the watch frames stop at once (also a busy wait) */
+    atomic_store(&s_halt, HALT_STOP);   /* 0.5.0: the watch frames stop at once (also a busy wait) */
     camera_idle();
     (void)gate_close_now();        /* R12 */
     if (s_task != NULL) {
@@ -1303,7 +1336,7 @@ static void stop_now(void)
 
 void shot_on_disarm(void)
 {
-    atomic_store(&s_halt, true);
+    if (atomic_load(&s_halt) != HALT_STOP) atomic_store(&s_halt, HALT_DISARM);
     (void)gate_close_now();        /* R12: 'disarm' closes the gate */
     if (s_task != NULL) {
         xTaskNotify(s_task, BIT_DISARM, eSetBits);
@@ -1477,7 +1510,7 @@ static int ball_present(void)
         return 0;
     }
     (void)xSemaphoreTake(s_ball_done, 0);   /* an old answer */
-    atomic_store(&s_breq, BREQ_PENDING);
+    atomic_store(&s_breq, BREQ_PENDING);    /* the task stores DONE, never NONE: this request stays (recheck R4) */
     xTaskNotify(s_task, BIT_BALL, eSetBits);
     /* The task answers at the end of the running watch frame. 'stop' and 'disarm' act during the wait. */
     bool got = cmd_wait(s_ball_done, watch_ball_wait_ms(&s));
@@ -1496,9 +1529,14 @@ static int ball_present(void)
         if (atomic_compare_exchange_strong(&s_breq, &taken, BREQ_CANCELLED)) {
             return refused("The sequencer did not answer. Type 'ball' to see the gate.");
         }
-        got = (xSemaphoreTake(s_ball_done, 0) == pdTRUE);
-        if (!got) return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+        /* Recheck R4: the task opened the gate (OPENED) or answered just now: its answer comes in some ms. */
+        got = cmd_wait(s_ball_done, BALL_LAST_WAIT_MS);
+        if (!got) {
+            atomic_store(&s_breq, BREQ_NONE);
+            return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+        }
     }
+    atomic_store(&s_breq, BREQ_NONE);       /* the answer is read below; DONE -> NONE */
     if (atomic_load(&s_halt)) {
         return refused(BALL_STOP_TEXT);   /* F3: a 'stop' or 'disarm' during the wait wins, also after the opening */
     }

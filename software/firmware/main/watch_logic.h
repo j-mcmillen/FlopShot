@@ -122,6 +122,13 @@ const char *watch_check_rate(uint32_t watch_hz, uint32_t flash_div);
  */
 bool watch_is_watch_setting(const char *name);
 
+/*
+ * Recheck R1: the time to arm the radar detector again after a gated radar trigger. The hold-off applies only while
+ * the gate is closed (a person moves at the tee): returns now_us + holdoff_us. With the gate open (a trigger from
+ * before the opening, served late) or without a gate: returns now_us (at once, as 0.4.0).
+ */
+int64_t watch_radar_rearm_us(watch_gate_t gate, int64_t now_us, uint32_t holdoff_us);
+
 /* The reason of the refusal (section 8.1). */
 #define WATCH_SETTING_REFUSAL  "change the watch settings while the strobe is disarmed."
 

@@ -59,7 +59,7 @@ static const sdesc_t DESC[] = {
     /* 0.5.0, controller-link.md section 8.1 (R11, R12, R13). Only in IDLE (settings_check_when). */
     U32(watch_hz, 0, WATCH_HZ_MAX, "Hz", "watch frames per second; 0: none"),
     U32(watch_flash_div, 0, WATCH_DIV_MAX, "", "a watch flash on every Nth watch frame; 0: none; "
-        "watch_hz / watch_flash_div <= 10"),
+        "watch_flash_div x 1000000 / watch_hz >= 101000 us"),
     U32(watch_flash_width_us, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "us", "time of one watch flash"),
     U32(ball_gate, 0, 1, "", "1: in a normal arm, a trigger starts a shot only while the ball gate is open"),
     U32(ball_hold_s, WATCH_HOLD_MIN_S, WATCH_HOLD_MAX_S, "s", "the ball gate closes after this time"),
