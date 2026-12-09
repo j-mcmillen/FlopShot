@@ -164,6 +164,7 @@ class Core:
         disk_jobs: Jobs | None = None,
         arm_jobs: Jobs | None = None,
         gate_jobs: Jobs | None = None,
+        stop_jobs: Jobs | None = None,
         tee_jobs: Jobs | None = None,
         tee_factory: WatcherFactory | None = None,
         disk_usage: UsageFunction | None = None,
@@ -242,6 +243,8 @@ class Core:
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
             _stored_arm_time(session) or self.config.arm_time_s,
             gate_jobs=gate_jobs or JobRunner(self.put, "core-gate-jobs"),
+            # Owner rule: stop always goes at once (its own runner, review N10 and N11).
+            stop_jobs=stop_jobs or JobRunner(self.put, "core-stop-jobs"),
         )
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)

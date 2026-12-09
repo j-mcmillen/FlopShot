@@ -79,7 +79,7 @@ def test_a_new_session_does_not_say_not_armed_before_the_start_stop(tmp_path: Pa
     assert (state.state, state.armed, state.unconfirmed) == ("stopped", False, True)
     assert not state.can_arm and "not known" in state.text
     rig.ready()
-    assert rig.arm_jobs.tags == [TAG_STOP]  # the first command of the arm runner
+    assert rig.stop_jobs.tags == [TAG_STOP] and rig.arm_jobs.tags == []  # the first command
     assert rig.link.commands == ["get", "stop"] and not ctl.armed
     state = last_arm(rig)
     assert (state.state, state.armed, state.unconfirmed) == ("idle", False, False)
@@ -109,7 +109,8 @@ def test_r_before_the_confirmation_sends_the_start_stop_first(tmp_path: Path) ->
     state = last_arm(rig)
     assert state.state == "stopped" and state.unconfirmed  # not known yet: no "NOT ARMED"
     rig.run_jobs()
-    assert rig.arm_jobs.tags == [TAG_STOP, TAG_ARM]
+    assert rig.stop_jobs.tags == [TAG_STOP] and rig.arm_jobs.tags == [TAG_ARM]
+    assert rig.link.commands[-2:] == ["stop", "ready 300"]  # the stop first on the wire
     assert after_start(rig) == ["ready 300"] and ctl.armed
     state = last_arm(rig)
     assert (state.state, state.armed, state.unconfirmed) == ("armed", True, False)
@@ -120,7 +121,7 @@ def test_the_start_stop_fails_then_goes_again_at_the_next_link_ready(tmp_path: P
     ctl = _armed_by_an_earlier_app(rig)
     ctl.stop_error = RequestTimeout("no ack for 'stop'")
     rig.ready()
-    assert rig.arm_jobs.tags == [TAG_STOP, TAG_STOP]  # one more at once, then it waits
+    assert rig.stop_jobs.tags == [TAG_STOP, TAG_STOP]  # one more at once, then it waits
     state = last_arm(rig)
     assert (state.state, state.armed, state.unconfirmed) == ("stopped", False, True)
     ctl.stop_error = None
@@ -313,8 +314,12 @@ def test_an_arm_ack_during_a_stop_intention_is_not_the_apps_arm(tmp_path: Path) 
     rig.core.handle(arm_done)
     assert rig.core.arm.stop_pending and not rig.core.arm.owned
     assert last_arm(rig).auto_end_ns is None
-    for d in rest + rig.arm_jobs.run():
+    for d in rest:
         rig.core.handle(d)
+    rig.run_jobs()
+    # The arm command crossed the stop (review N10 and N11: stop does not wait for it): one
+    # more 'stop' after its ack.
+    assert after_start(rig) == ["ready 300", "stop", "stop"]
     assert not ctl.armed and last_arm(rig).state == "idle"
 
 

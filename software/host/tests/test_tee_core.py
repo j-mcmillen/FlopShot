@@ -337,6 +337,7 @@ def _armed_and_watching(tmp_path: Path, start_s: float = 2.0) -> TeeRig:
 
 def test_watch_frames_ball_present_and_gate_open(tmp_path: Path) -> None:
     t = _armed_and_watching(tmp_path)
+    assert t.w.count("reset") == 1  # the arm start (review X1)
     t.watch_frames(0.5)
     assert "ball present" not in t.sent()  # not still for 1 s yet
     t.watch_frames(1.0)
@@ -350,7 +351,7 @@ def test_watch_frames_ball_present_and_gate_open(tmp_path: Path) -> None:
     assert lits[0] is True and lits[1] is False and lits[2] is True
     # The gate is open only after the ok ack (contract section 6).
     assert t.core.tee.gate == "open"
-    assert t.w.count("reset") == 1
+    assert t.w.count("reset") == 2  # and the gate opening
     t.watch_stop()
     t.state(gate="open", watch=False)
     assert t.tee_events()[-1].gate == "open"
@@ -363,7 +364,7 @@ def test_state_record_alone_shows_open_but_is_not_confirmed(tmp_path: Path) -> N
     t.state(gate="open", watch=False)
     assert t.core.tee.gate == "open" and t.tee_events()[-1].gate == "open"
     assert not t.core.tee._gate_ok
-    assert t.w.count("reset") == 0  # no reset of the detector before the ack
+    assert t.w.count("reset") == 1  # the arm start only: no reset before the ack
     assert t.core.tee.may_open()  # no ball present
 
 
@@ -388,9 +389,7 @@ def test_stop_drops_a_queued_ball_present(tmp_path: Path) -> None:
     assert t.core.arm.ball_present()
     t.core.handle(cmd.Stop())
     assert "gate_open" not in [tag for tag, *_ in t.rig.gate_jobs.queued]
-    assert "stop" in [tag for tag, *_ in t.rig.arm_jobs.queued] or "arm_stop" in [
-        tag for tag, *_ in t.rig.arm_jobs.queued
-    ]
+    assert "arm_stop" in [tag for tag, *_ in t.rig.stop_jobs.queued]
 
 
 def test_watch_frames_expire_without_orphans(tmp_path: Path) -> None:

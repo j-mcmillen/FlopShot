@@ -100,6 +100,9 @@ class TeePrep:
     sent: tuple[tuple[str, int, bool, str, Any], ...] = ()
     settings: dict[str, Any] | None = None
     unknown: bool = False
+    #: The job stopped before the end (a stop intention, the session end): the settings of
+    #: the controller can be a mix; the core sends them again in IDLE.
+    cancelled: bool = False
 
 
 def _get(link: SafeLink) -> dict[str, Any] | None:
@@ -109,15 +112,16 @@ def _get(link: SafeLink) -> dict[str, Any] | None:
     return dict(reply.ack.settings)
 
 
-#: ``_send_plan``: the session ends (``stop`` is the last command).
-_CANCELLED = "The session ends."
+#: ``_send_plan``: a stop came, or the session ends (``stop`` is the last command).
+_CANCELLED = "Cancelled: a stop came, or the session ends."
 
 
 def apply_firmware_settings(
     link: SafeLink, want: TeeWant, cancel: Callable[[], bool] = lambda: False
 ) -> TeePrep:
     """``get``, then the ``set`` commands of ``firmware_plan`` (job thread). Never raises.
-    ``cancel``: checked before each ``set`` (the session end: ``stop`` is the last command).
+    ``cancel``: checked before each ``set`` (a stop intention, the session end: ``stop`` is
+    the last command). A cancelled job gives ``cancelled`` True.
 
     If a ``set`` fails (refused, no ack, an error) with the tee watcher on, the core sends the
     settings for "off" (the gate must not block the shots of an arm without the tee watcher).
@@ -136,18 +140,18 @@ def apply_firmware_settings(
         if failed is None:
             return TeePrep(want, want.on, want.reason, tuple(sent), current)
         if failed == _CANCELLED:
-            return TeePrep(want, False, _CANCELLED, tuple(sent), current)
+            return TeePrep(want, False, _CANCELLED, tuple(sent), current, cancelled=True)
         reason = failed
         if want.on:
             off = firmware_plan(False, False, want.mode, current)
             if _send_plan(link, off, current, sent, cancel, stop_at_refusal=False) == _CANCELLED:
-                return TeePrep(want, False, _CANCELLED, tuple(sent), current)
+                return TeePrep(want, False, _CANCELLED, tuple(sent), current, cancelled=True)
     except Exception as exc:  # a job must not raise: the last ``get`` decides
         if not isinstance(exc, LinkError | OSError):
             log.exception("tee watcher settings")
         reason = reason or f"The tee watcher settings were not sent: {exc}"
     if cancel():
-        return TeePrep(want, False, _CANCELLED, tuple(sent), current)
+        return TeePrep(want, False, _CANCELLED, tuple(sent), current, cancelled=True)
     return _confirm(link, want, reason, sent, current)
 
 

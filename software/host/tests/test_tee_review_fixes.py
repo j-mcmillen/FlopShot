@@ -699,8 +699,11 @@ def test_session_end_stops_first_with_a_ball_present_on_its_way(tmp_path: Path) 
     while "ball present" not in t.rig.link.commands:
         time.sleep(0.001)
 
+    # Review N12: the stop of the session start is in the list already: wait for one more.
+    stops_before = t.rig.link.commands.count("stop")
+
     def release_after_stop() -> None:
-        while "stop" not in t.rig.link.commands:
+        while t.rig.link.commands.count("stop") <= stops_before:
             time.sleep(0.001)
         release.set()
 

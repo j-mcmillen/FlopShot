@@ -13,8 +13,13 @@ tee watcher build have no ``ball_r_ref_px`` and no ``image_sizes``: empty.
 
 The camera delay of the watch frames (frame time minus camera trigger, measured with the shot
 records) is a separate key, ``settings.tee_watch_camera_delay_ms`` (``{"a": 30.2}``), so that
-a change of the tee watcher settings does not remove it. The core uses it in the next session
-too (``latest_camera_delays``).
+a change of the tee watcher settings does not remove it. Its source is in
+``settings.tee_watch_camera_delay_source`` (``{"a": {"mode": "trigger", "camera": "..."}}``:
+the camera mode and the camera identity, serial, USB path or name). The core uses a delay in
+the next session too (``latest_camera_delays``), but only for the same camera mode and the
+same camera (review N7). A delay without a source is not used in another session.
+
+The still time is clamped to the range of the detector (``teewatch.limits``, review N17).
 """
 
 from __future__ import annotations
@@ -22,12 +27,14 @@ from __future__ import annotations
 import dataclasses
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from flopshot.storage import names
 from flopshot.storage.model import SessionInfo
+from flopshot.teewatch.limits import STILL_S_MAX, STILL_S_MIN
 from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 
 #: The key in session.json ``settings``.
@@ -44,6 +51,8 @@ NUMBER_FIELDS = (
 CAMERAS: tuple[CameraId, ...] = ("a", "b")
 #: The key of the camera delays in session.json ``settings`` (milliseconds, per camera).
 CAMERA_DELAY_KEY = "tee_watch_camera_delay_ms"
+#: The key of their sources (camera mode and camera identity, per camera).
+CAMERA_DELAY_SOURCE_KEY = "tee_watch_camera_delay_source"
 #: A camera delay outside this range (ms) is not used.
 CAMERA_DELAY_MAX_MS = 1000.0
 #: ``latest_camera_delays`` reads at most this many earlier sessions.
@@ -115,6 +124,11 @@ def tee_settings_from_json(d: Any) -> tuple[bool, TeeWatchConfig, list[str]]:
         if value is None or value <= 0:
             problems.append(f"{TEE_SETTINGS_KEY}.{name} is not a number above 0")
             continue
+        if name == "still_s" and not STILL_S_MIN <= value <= STILL_S_MAX:
+            # As the detector (review N17): the shown value is the value that it uses.
+            clamped = min(max(value, STILL_S_MIN), STILL_S_MAX)
+            problems.append(f"{TEE_SETTINGS_KEY}.still_s {value} is out of range: {clamped}")
+            value = clamped
         changes[name] = value
     if "lit" in d:
         if isinstance(d.get("lit"), bool):
@@ -213,19 +227,74 @@ def read_camera_delays(info: SessionInfo) -> dict[CameraId, float]:
     return camera_delays_from_json(settings.get(CAMERA_DELAY_KEY))
 
 
-def with_camera_delays(extra: Mapping[str, Any], delays: Mapping[str, float]) -> dict[str, Any]:
-    """A copy of ``SessionInfo.extra`` with ``settings.tee_watch_camera_delay_ms``."""
+@dataclass(frozen=True, slots=True)
+class DelaySource:
+    """Where a camera delay was measured: the camera mode and the camera identity (serial,
+    USB path or name; None if not known)."""
+
+    mode: str
+    camera: str | None
+
+
+def camera_delay_sources_from_json(d: Any) -> dict[CameraId, DelaySource]:
+    """The sources of ``settings.tee_watch_camera_delay_source``; bad values are left out."""
+    out: dict[CameraId, DelaySource] = {}
+    if not isinstance(d, Mapping):
+        return out
+    for camera, value in d.items():
+        if camera not in CAMERAS or not isinstance(value, Mapping):
+            continue
+        mode, ident = value.get("mode"), value.get("camera")
+        if not isinstance(mode, str) or not (ident is None or isinstance(ident, str)):
+            continue
+        out["a" if camera == "a" else "b"] = DelaySource(mode, ident)
+    return out
+
+
+def read_camera_delay_sources(info: SessionInfo) -> dict[CameraId, DelaySource]:
+    settings = info.extra.get("settings")
+    if not isinstance(settings, Mapping):
+        return {}
+    return camera_delay_sources_from_json(settings.get(CAMERA_DELAY_SOURCE_KEY))
+
+
+def with_camera_delays(
+    extra: Mapping[str, Any],
+    delays: Mapping[str, float],
+    sources: Mapping[str, DelaySource] | None = None,
+) -> dict[str, Any]:
+    """A copy of ``SessionInfo.extra`` with ``settings.tee_watch_camera_delay_ms`` (and
+    ``settings.tee_watch_camera_delay_source`` if ``sources`` is given)."""
     new = dict(extra)
     settings = dict(new.get("settings") or {})
     settings[CAMERA_DELAY_KEY] = {c: round(float(v), 3) for c, v in sorted(delays.items())}
+    if sources is not None:
+        settings[CAMERA_DELAY_SOURCE_KEY] = {
+            c: {"mode": src.mode, "camera": src.camera} for c, src in sorted(sources.items())
+        }
     new["settings"] = settings
     return new
 
 
-def latest_camera_delays(data_root: Path, exclude: Path | None = None) -> dict[CameraId, float]:
-    """The camera delays of the newest earlier session in ``data_root`` that has them (the
-    session folder names start with the date and time). Reads at most
-    ``DELAY_SEARCH_SESSIONS`` session.json files. Empty if none; never raises."""
+DelayFilter = Callable[[CameraId, DelaySource | None], bool]
+
+
+def camera_delay_candidates(
+    data_root: Path, exclude: Path | None = None
+) -> dict[CameraId, list[tuple[float, DelaySource | None]]]:
+    """The camera delays (ms) and their sources of the earlier sessions in ``data_root``, for
+    each camera, the newest first. Reads at most ``DELAY_SEARCH_SESSIONS`` session.json
+    files. Never raises."""
+    out: dict[CameraId, list[tuple[float, DelaySource | None]]] = {}
+    for settings in _recent_settings(data_root, exclude):
+        delays = camera_delays_from_json(settings.get(CAMERA_DELAY_KEY))
+        sources = camera_delay_sources_from_json(settings.get(CAMERA_DELAY_SOURCE_KEY))
+        for camera, value in delays.items():
+            out.setdefault(camera, []).append((value, sources.get(camera)))
+    return out
+
+
+def _recent_settings(data_root: Path, exclude: Path | None) -> list[Mapping[str, Any]]:
     try:
         folders = sorted(
             (p for p in Path(data_root).iterdir() if p.is_dir() and p != exclude),
@@ -233,7 +302,8 @@ def latest_camera_delays(data_root: Path, exclude: Path | None = None) -> dict[C
             reverse=True,
         )
     except OSError:
-        return {}
+        return []
+    out: list[Mapping[str, Any]] = []
     for folder in folders[:DELAY_SEARCH_SESSIONS]:
         try:
             data = json.loads((folder / names.SESSION_JSON).read_text(encoding="utf-8"))
@@ -241,7 +311,21 @@ def latest_camera_delays(data_root: Path, exclude: Path | None = None) -> dict[C
             continue
         settings = data.get("settings") if isinstance(data, dict) else None
         if isinstance(settings, Mapping):
-            delays = camera_delays_from_json(settings.get(CAMERA_DELAY_KEY))
-            if delays:
-                return delays
-    return {}
+            out.append(settings)
+    return out
+
+
+def latest_camera_delays(
+    data_root: Path, exclude: Path | None = None, accept: DelayFilter | None = None
+) -> dict[CameraId, float]:
+    """For each camera, the camera delay of the newest earlier session in ``data_root`` that
+    has one (the session folder names start with the date and time) and whose source
+    ``accept`` accepts (without ``accept``: all). Reads at most ``DELAY_SEARCH_SESSIONS``
+    session.json files. Empty if none; never raises."""
+    found: dict[CameraId, float] = {}
+    for camera, items in camera_delay_candidates(data_root, exclude).items():
+        for value, source in items:
+            if accept is None or accept(camera, source):
+                found[camera] = value
+                break
+    return found

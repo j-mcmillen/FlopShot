@@ -408,7 +408,7 @@ def test_stop_that_fails_keeps_the_armed_state_and_the_stop_intention(tmp_path: 
     rig.run_jobs()
     state = last_arm(rig)
     # The first failure: one more stop at once (the link is ready). Then the intention waits.
-    assert rig.arm_jobs.tags.count("arm_stop") == 1 + 2  # 1: the stop of the session start
+    assert rig.stop_jobs.tags.count("arm_stop") == 1 + 2  # 1: the stop of the session start
     assert state.armed and state.state == "stopped" and state.unconfirmed
     assert state.arm_end_ns == end
     assert any("stays armed" in m for m in rig.messages("warning"))

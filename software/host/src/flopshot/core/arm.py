@@ -6,7 +6,8 @@ R10). This module does not replace them, and it must not make them weaker.
 
 This is the only module that makes the text of ``ready``, ``ready auto`` and ``ready bench``.
 It sends them only through its own ``ArmLink`` (safety.py), in its own job runner. ``stop``
-goes through the same runner (in order with the arm commands), through a ``SafeLink``.
+goes through a ``SafeLink`` in a runner of its own (``stop_jobs``): it never waits behind an
+arm command, the settings before an arm, or a ``ball present`` that waits for its ack.
 
 The principle: check the rules at the send, not only at the queue; an arm command without an
 answer counts as done; a stop intention stays until the controller confirms the disarm.
@@ -39,13 +40,21 @@ The rules (design 9 and 9.1):
 - An arm command without an answer (ack time-out, link lost) is "possibly done": the state
   is armed until the end of the arm time of that command, ``unconfirmed`` is True, and the
   user is told to push R again.
-- ``Stop``: the queued arm commands and the queued ``trig`` are dropped, then ``stop`` goes
-  at once. A command that is on its way completes first (at most its ack time-out), so the
-  order on the wire is correct. The stop intention (``stop_pending``) stays until the
-  controller confirms the disarm: the ack of ``stop``, a ``state`` record with ``idle``, a
-  restart, or the end of the arm time. A ``stop`` that fails goes one more time at once if
-  the link is ready, and again each time the link becomes ready. Only ``Ready`` and a bench
-  arm end the intention (the runner sends the waiting ``stop`` first).
+- ``Stop`` (owner rule: ``stop`` always goes at once): the stop intention is set, the queued
+  arm commands and the queued ``trig`` are dropped, and ``stop`` goes at once in its own
+  runner. It does not wait for an arm job that runs (the tee watcher settings before the arm
+  stop at the stop intention), nor for a command that waits for its ack (the link client
+  writes each line at once; only the wait for the ack takes time). The order on the wire:
+  an arm job checks the rules again just before its write, with the send lock of the ArmLink
+  held, and an arm job waits until no ``stop`` is on its way. An arm job that was on its way
+  when ``stop`` came "crossed" the stop: its arm command can reach the controller after the
+  ``stop``. If it was possibly done (an ok ack or no answer), the manager sends ``stop`` again,
+  and until its result the stop intention stays (a doubt shows as armed). The stop intention
+  (``stop_pending``) stays until the controller confirms the disarm: the ack of ``stop``, a
+  ``state`` record with ``idle``, a restart, or the end of the arm time. A ``stop`` that fails
+  goes one more time at once if the link is ready, and again each time the link becomes
+  ready. Only ``Ready`` and a bench arm end the intention (their job waits for the ``stop``
+  on its way first).
 - At each sign of an arm (the ack of an arm command or its "possibly done", a ``state``
   record with ``ready``, the link ready again) the manager checks again (``_enforce``): an
   arm while the fault window or the setup preview is open, or while a stop intention has no
@@ -84,6 +93,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
@@ -121,6 +131,10 @@ AUTO_LIMIT_DEFAULT_S = 3600
 #: After the end of the arm time, the firmware disarms by itself (a shot in progress ends
 #: first). If no ``state`` record tells it, the app shows "idle" this time after the end.
 ARM_END_GRACE_NS = 2_000_000_000
+
+#: An arm job waits at most this time for a ``stop`` on its way (its ack time-out is 0.5 s),
+#: so that the ``stop`` is first on the wire. Then the arm command does not go.
+STOP_WAIT_S = 2.0
 
 #: The job tags of the arm runner (the core gives their results to ``on_job``).
 TAG_ARM = "arm_ready"
@@ -210,6 +224,43 @@ def granted_seconds(text: str) -> int | None:
     return int(m.group(1)) if m else None
 
 
+@dataclass(slots=True)
+class _ArmJob:
+    """One arm command job of the arm runner (core thread only)."""
+
+    #: ``stop`` came while the job was on its way: its command can follow the stop.
+    crossed: bool = False
+
+
+class StopsOut:
+    """The ``stop`` jobs whose result the core does not have yet, for the arm job threads: an
+    arm job waits until none is (then the core knows the result of the stop before the arm
+    command goes). Thread-safe."""
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._out = 0
+
+    def add(self) -> None:
+        with self._cond:
+            self._out += 1
+
+    def done(self) -> None:
+        with self._cond:
+            self._out = max(0, self._out - 1)
+            self._cond.notify_all()
+
+    @property
+    def clear(self) -> bool:
+        with self._cond:
+            return self._out == 0
+
+    def wait_clear(self, timeout: float) -> bool:
+        """Wait until no ``stop`` is on its way. True if none is."""
+        with self._cond:
+            return self._cond.wait_for(lambda: self._out == 0, timeout)
+
+
 class ArmHost(Protocol):
     """What the arm manager needs from the core."""
 
@@ -264,6 +315,7 @@ class ArmManager:
         jobs: Jobs,
         arm_time_s: int = ARM_TIME_DEFAULT_S,
         gate_jobs: Jobs | None = None,
+        stop_jobs: Jobs | None = None,
     ) -> None:
         self._host = host
         # The only ArmLink of the session. Nobody else gets it.
@@ -272,6 +324,13 @@ class ArmManager:
         self._jobs = jobs
         # The ball gate commands: their own runner (a stop must not wait for their ack).
         self._gate_jobs = gate_jobs if gate_jobs is not None else jobs
+        # ``stop``: its own runner (owner rule: stop always goes at once). Without one, the
+        # arm runner (then the queue gives the order on the wire).
+        self._stop_jobs = stop_jobs if stop_jobs is not None else jobs
+        self._stops = StopsOut() if self._stop_jobs is not jobs else None
+        # The arm command jobs in the queue or on their way, in their order (the runner runs
+        # them in order: the jobs that a drop does not remove are on their way).
+        self._arm_running: list[_ArmJob] = []
         self.arm_time_s = check_arm_time(arm_time_s)
 
         self.controller: ControllerArm = "idle"
@@ -303,6 +362,8 @@ class ArmManager:
         self._gate_open_out = 0  # ball present jobs in the queue or on their way
         self._gate_close_out = 0
         self._idle_reported = False  # a state record with "idle" since the last arm
+        # The stop intention stays only for an arm command that crossed the stop.
+        self._held_by_crossing = False
         self._note = ""
         self._published: tuple[Any, ...] | None = None
 
@@ -475,9 +536,12 @@ class ArmManager:
         self.publish("Bench arm requested.")
 
     def _end_stop_intention(self) -> None:
-        """The user wants to arm: a stop that waits in the queue still goes first."""
-        self.stop_pending = False
+        """The user wants to arm: a stop that waits in the queue still goes first. An arm
+        command on its way that crossed the stop is what the user wants now."""
+        self.stop_pending = self._held_by_crossing = False
         self._stop_failures = 0
+        for job in self._arm_running:
+            job.crossed = False
 
     def stop(self, why: str) -> None:
         """``stop`` at once: drop the queued arm commands (and ``trig``) first.
@@ -492,11 +556,16 @@ class ArmManager:
         self._user_pending = False
         if self.ended or self._stop_link is None:
             return  # the session end sends its own stop
+        # The intention first: an arm job that runs checks it before its write, and the tee
+        # watcher settings of an arm job stop at it.
+        self.stop_pending = True
+        self._held_by_crossing = False
+        self._stop_failures = 0
         self._drop_queued(ARM_COMMAND_TAGS, f"stop ({why})")
         self._drop_gate_open(f"stop ({why})")
         self._host.drop_queued_trig()
-        self.stop_pending = True
-        self._stop_failures = 0
+        for job in self._arm_running:
+            job.crossed = True  # on its way: its command can follow the stop on the wire
         if self._stops_out == 0:
             self._submit_stop(why)
         self.publish("")
@@ -625,7 +694,16 @@ class ArmManager:
                 reason = host.tee_may_open()
             if reason:
                 raise ArmNotSent(reason)
-            return link.request("ball present", GATE_OPEN_TIMEOUT_S)
+
+            def last_check() -> None:
+                # With the send lock of the ArmLink held (an arm command can be on its way).
+                why = self.gate_reason()
+                if not why and arm_no != self._arm_no:
+                    why = "The arm session of this request ended."
+                if why:
+                    raise ArmNotSent(why)
+
+            return link.request("ball present", GATE_OPEN_TIMEOUT_S, check=last_check)
 
         self._gate_open_out += 1
         self._gate_jobs.submit(TAG_GATE_OPEN, job, arm_no=arm_no)
@@ -651,6 +729,11 @@ class ArmManager:
     def arm_no(self) -> int:
         """The arm session: one more at each disarm."""
         return self._arm_no
+
+    @property
+    def gate_close_out(self) -> bool:
+        """A ``ball absent`` is in the queue or on its way."""
+        return self._gate_close_out > 0
 
     @property
     def gate_open_out(self) -> bool:
@@ -770,13 +853,20 @@ class ArmManager:
         self.arm_end_ns = None
         self.owned = False
         self.last_user_ns = None
-        self.stop_pending = False
+        # An arm command that crossed a stop can still arm the controller: the intention
+        # stays until its result (a doubt shows as armed).
+        self.stop_pending = self._held_by_crossing = self.crossing
         self.stop_after_record = False
         self._assumed = False
         self._stop_failures = 0
         self._arm_no += 1
 
     # ================================================================== jobs
+
+    @property
+    def crossing(self) -> bool:
+        """An arm command job that was on its way when ``stop`` came has no result yet."""
+        return any(job.crossed for job in self._arm_running)
 
     def _submit(self, tag: str, seconds: int, command: str) -> None:
         link = self._arm_link
@@ -785,8 +875,10 @@ class ArmManager:
         arm_no = self._arm_no
         now_ns = self._host.now_ns
         stop_link = self._stop_link
+        stops = self._stops
         # An arm from IDLE: the tee watcher settings go first (firmware: only in IDLE).
         prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
+        token = _ArmJob()
 
         def job() -> Sent:
             # The runner thread, just before the send (core-verify rule 1).
@@ -795,17 +887,36 @@ class ArmManager:
                 raise ArmNotSent(reason)
             prep: object = None
             if prep_fn is not None and stop_link is not None:
-                prep = prep_fn(stop_link)  # only "get" and "set": nothing that arms
-                reason = self._send_check(tag, arm_no)  # again: the settings took time
-                if reason:
-                    raise ArmNotSent(reason, prep)
+                # Only "get" and "set": nothing that arms. They stop at a stop intention.
+                prep = prep_fn(stop_link)
+            # A stop on its way goes first on the wire.
+            if stops is not None and not stops.wait_clear(STOP_WAIT_S):
+                raise ArmNotSent("A stop is on its way.", prep)
+
+            def last_check() -> None:
+                # With the send lock of the ArmLink held, just before the write: the rules,
+                # and no stop on its way (the arm command can wait there for a 'ball
+                # present' that waits for its ack).
+                why = self._send_check(tag, arm_no)
+                if not why and stops is not None and not stops.clear:
+                    why = "A stop is on its way."
+                if why:
+                    raise ArmNotSent(why, prep)
+
             sent_ns = now_ns()
-            return Sent(link.request(command), sent_ns, prep)
+            try:
+                reply = link.request(command, check=last_check)
+            except BaseException as exc:
+                if getattr(exc, "prep", None) is None:
+                    exc.prep = prep  # type: ignore[attr-defined]  # review X2: every outcome
+                raise
+            return Sent(reply, sent_ns, prep)
 
         if tag in READY_TAGS:
             self._ready_jobs_out += 1
         self._arm_jobs_out += 1
-        self._jobs.submit(tag, job, t_ns=now_ns(), seconds=seconds, arm_no=arm_no)
+        self._arm_running.append(token)
+        self._jobs.submit(tag, job, t_ns=now_ns(), seconds=seconds, arm_no=arm_no, job=token)
 
     def _send_check(self, tag: str, arm_no: int) -> str:
         """Why the arm job must not send now (empty: it can). Reads the state only."""
@@ -825,10 +936,21 @@ class ArmManager:
         if link is None:
             return
         self._stops_out += 1
-        self._jobs.submit(TAG_STOP, lambda: link.request("stop"), why=why)
+        if self._stops is not None:
+            self._stops.add()  # done() when the core has its result (on_job)
+        self._stop_jobs.submit(TAG_STOP, lambda: link.request("stop"), why=why)
 
     def _drop_queued(self, tags: frozenset[str] | None, why: str) -> None:
         dropped = self._jobs.drop_queued(tags)
+        if tags is None and self._stops is not None:
+            stops = self._stop_jobs.drop_queued(None)
+            for _ in stops:
+                self._stops.done()
+            dropped += stops
+        n_arm = sum(1 for tag in dropped if tag in ARM_COMMAND_TAGS)
+        if n_arm:
+            # The runner runs its jobs in order: the dropped ones are the last ones.
+            del self._arm_running[max(0, len(self._arm_running) - n_arm) :]
         for tag in dropped:
             if tag == TAG_STOP:
                 self._stops_out = max(0, self._stops_out - 1)
@@ -846,10 +968,14 @@ class ArmManager:
         if done.tag in GATE_TAGS:
             self.on_gate_job(done)
             return
+        crossed = False
         if done.tag in READY_TAGS:
             self._ready_jobs_out = max(0, self._ready_jobs_out - 1)
         if done.tag in ARM_COMMAND_TAGS:
             self._arm_jobs_out = max(0, self._arm_jobs_out - 1)
+            token = done.data.get("job")
+            crossed = isinstance(token, _ArmJob) and token.crossed
+            self._arm_running = [j for j in self._arm_running if j is not token]
         if done.tag == TAG_USER:
             self._user_pending = False
         if done.tag == TAG_STOP:
@@ -861,9 +987,14 @@ class ArmManager:
             if prep is not None:
                 self._host.tee_arm_prepared(prep)
         if self.ended:
+            if done.tag == TAG_STOP and self._stops is not None:
+                self._stops.done()
             return
         if done.tag == TAG_STOP:
             self._on_stop_done(done)
+            if self._stops is not None:
+                # After the core has the result: an arm job that waits for it goes now.
+                self._stops.done()
             return
         what = {
             TAG_ARM: "Ready",
@@ -873,17 +1004,28 @@ class ArmManager:
         }.get(done.tag, done.tag)
         if isinstance(done.error, NOT_SENT_ERRORS):
             self._host.info("arm", f"{what} not sent: {done.error}")
-            self.publish()
+            self._crossing_ended()
+            # The reason shows in the arm state (not "Arm requested.").
+            self.publish(f"{what} not sent: {done.error}" if done.tag in READY_TAGS else None)
             return
         if done.error is not None:
             self._possibly_done(done, what)
+            if crossed:
+                self._crossed_stop(what)
             self._enforce()
             return
         sent = done.result
         if not isinstance(sent, Sent):
             return
         reply = sent.reply
+        if reply.ok and crossed:
+            # The command was on its way when stop came: it possibly armed after the stop.
+            self.controller = "bench" if done.tag == TAG_BENCH else "armed"
+            self._extend_end(self._host.now_ns() + int(done.data.get("seconds", 0)) * S_NS)
+            self._crossed_stop(what)
+            return
         if not reply.ok:
+            self._crossing_ended()
             if done.tag == TAG_AUTO:
                 self._host.info("arm", f"{what} refused by the controller: {reply.text}")
             else:
@@ -916,6 +1058,26 @@ class ArmManager:
             self._extend_end(self._host.now_ns() + seconds * S_NS)
         self.publish("")
         self._enforce()
+
+    def _crossed_stop(self, what: str) -> None:
+        """An arm command that crossed a ``stop`` was possibly done after it: stop again."""
+        self._host.warn(
+            "arm",
+            f"{what} was on its way when 'stop' came: the controller possibly armed after the "
+            "stop. The app sends 'stop' again.",
+        )
+        out_before = self._stops_out
+        self.stop("an arm command crossed the stop")
+        if out_before and self._stop_link is not None and not self.ended:
+            # The stop on its way possibly went before the arm command: one more after it.
+            self._submit_stop("an arm command crossed the stop")
+
+    def _crossing_ended(self) -> None:
+        """A crossing arm command did not arm: a stop that the controller confirmed while it
+        was on its way is enough now."""
+        if self._held_by_crossing and not self.crossing:
+            self._held_by_crossing = False
+            self.stop_pending = False
 
     def _extend_end(self, end: int) -> None:
         self.arm_end_ns = end if self.arm_end_ns is None else max(self.arm_end_ns, end)
@@ -1009,6 +1171,8 @@ class ArmManager:
         self._jobs.close(timeout)
         if self._gate_jobs is not self._jobs:
             self._gate_jobs.close(timeout)
+        if self._stop_jobs is not self._jobs:
+            self._stop_jobs.close(timeout)
 
     def session_stop_done(self, ok: bool) -> None:
         if ok:

@@ -71,3 +71,15 @@ def best_shift(samples: list[tuple[int, float]], div: int) -> list[tuple[int, fl
             return []
         result.append((s, statistics.fmean(lit) - statistics.fmean(dark)))
     return sorted(result, key=lambda x: -x[1])
+
+
+def shift_noise(samples: list[tuple[int, float]], div: int, shift: int) -> float:
+    """The noise of the difference of ``best_shift`` for ``shift``: the standard error of
+    (mean of the lit class - mean of the others), from the spread in each class. inf if a
+    class has fewer than 2 frames."""
+    lit = [m for i, m in samples if (i + shift) % div == 0]
+    dark = [m for i, m in samples if (i + shift) % div != 0]
+    if len(lit) < 2 or len(dark) < 2:
+        return math.inf
+    var = statistics.variance(lit) / len(lit) + statistics.variance(dark) / len(dark)
+    return math.sqrt(var)
