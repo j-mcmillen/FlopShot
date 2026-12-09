@@ -16,9 +16,10 @@ section 12; vision-frames.md section 8), so that the benchmark can compare key b
 - ``ball_at_rest``: ``position_unit_m`` (``p0_unit``), ``position_fixture_m`` and, for each
   camera, the circle ``x``, ``y``, ``r`` of the ball image (section 12.6), with more truth.
 
-A later task adds the truth of other scene objects (club head, legs, a marked ball) as a plain
-JSON-ready dict under ``objects``. ``format_version`` increases only for a change that an older
-reader cannot read (shot record format, section 10).
+Task V2-T3 adds the truth of other scene objects (club head, legs and shoes, a marked ball, a
+background) as a plain JSON-ready dict under ``objects`` (``flopshot.synth.objects``).
+``format_version`` increases only for a change that an older reader cannot read (shot record
+format, section 10).
 """
 
 from __future__ import annotations
@@ -186,6 +187,7 @@ def _scene_json(
     mat: bool,
     extra_names: Sequence[str],
     settings: RenderSettings | None,
+    ball_name: str | None = None,
 ) -> dict[str, Any]:
     s = strobe or Strobe()
     r = settings or RenderSettings()
@@ -193,6 +195,7 @@ def _scene_json(
         "noise_seed": seed,
         "tee": bool(tee),
         "mat": bool(mat),
+        "ball": ball_name or "ball",
         "extra": list(extra_names),
         "strobe": {
             "position_unit_m": _vec(s.position_unit_m),
@@ -229,11 +232,13 @@ def truth_json(
     extra_names: Sequence[str] = (),
     settings: RenderSettings | None = None,
     objects: Mapping[str, Any] | None = None,
+    ball_name: str | None = None,
 ) -> dict[str, Any]:
     """The ``truth.json`` object of one record (shot record format, section 13).
 
     ``seed``: the seed of the noise of the two frames (None: no noise). ``objects``: the truth
-    of other scene objects, object name to a JSON-ready dict (task V2-T3).
+    of other scene objects, object name to a JSON-ready dict (task V2-T3). ``ball_name``: the
+    name of the ball object (None: ``"ball"``, the plain ball).
     """
     d = truth.data
     objs = dict(objects or {})
@@ -280,6 +285,7 @@ def truth_json(
             mat=mat,
             extra_names=extra_names,
             settings=settings,
+            ball_name=ball_name,
         ),
         "flashes": [_flash_json(f) for f in truth.flashes],
         "objects": objs,

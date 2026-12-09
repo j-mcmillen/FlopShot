@@ -131,6 +131,8 @@ class RecordSpec:
       ``extra`` takes the objects of task V2-T3.
     - ``objects_truth``: the truth of the ``extra`` objects, object name to a JSON-ready dict.
       It goes into ``objects`` of ``truth.json``.
+    - ``ball_object``: the object of the ball of the shot (``build_scene(ball=...)``), for
+      example a marked ball (task V2-T3). None: the plain ball.
     - ``noise``: False gives frames without noise. ``seed``: the seed of the noise. None: a
       seed from the session seed and the position of the item.
     - ``club``, ``ball``, ``player``: the labels at the start of the record.
@@ -144,6 +146,7 @@ class RecordSpec:
     mat: bool = True
     extra: tuple[SceneObject, ...] = ()
     objects_truth: Mapping[str, Any] = field(default_factory=dict)
+    ball_object: SceneObject | None = None
     noise: bool = True
     seed: int | None = None
     club: str | None = None
@@ -296,9 +299,15 @@ def _camera_settings(rig: StereoRig, camera: str) -> dict[str, Any]:
     }
 
 
+def strobe_latency_us(flash_delay_us: int) -> int:
+    """The time from a camera trigger to the start of its first flash in ``camera_sync``
+    "strobe" mode (``flopshot.sim.records``). The watch frames use it too (V2-T3)."""
+    return _STROBE_LATENCY_US + int(flash_delay_us)
+
+
 def _trigger_us(pattern: FlashPattern, settings: Mapping[str, Any]) -> int:
     """The trigger time that gives the first flash at ``pattern.first_us`` (sim records)."""
-    return int(pattern.first_us) - _STROBE_LATENCY_US - int(settings["flash_delay_us"])
+    return int(pattern.first_us) - strobe_latency_us(int(settings["flash_delay_us"]))
 
 
 def _apply_offsets(record: dict[str, Any], pattern: FlashPattern) -> None:
@@ -557,6 +566,7 @@ class _Writer:
             tee=rec.tee,
             mat=rec.mat,
             extra=tuple(rec.extra),
+            ball=rec.ball_object,
             renderer=self._renderer(),
         )
         assert frames.truth is not None
@@ -602,6 +612,7 @@ class _Writer:
             tee=rec.tee,
             mat=rec.mat,
             extra_names=[o.name for o in rec.extra],
+            ball_name=None if rec.ball_object is None else rec.ball_object.name,
             settings=spec.settings,
             objects=rec.objects_truth,
         )
@@ -653,5 +664,6 @@ __all__ = [
     "SynthSession",
     "controller_lines",
     "item_seed",
+    "strobe_latency_us",
     "write_session",
 ]

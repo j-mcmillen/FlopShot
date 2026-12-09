@@ -53,6 +53,10 @@ class RenderSettings:
             raise ValueError(f"unknown shading {self.shading!r}")
 
 
+_Hits = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+"""Distance, object index, normal and albedo of N rays."""
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class _Patterns:
     """Fixed sub-pixel positions (P, S, 2) in [0, 1) and time fractions (P, S) in [0, 1)."""
@@ -153,16 +157,37 @@ class Renderer:
         dirs: np.ndarray,
         t_us: np.ndarray,
         grid: Rect | None = None,
+        start: _Hits | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """Electrons per microsecond of flash, and the object index (-1: none), for N rays at
         pixel positions ``xs``, ``ys``. ``grid``: the rays are the pixel centres of this
-        rectangle, row by row (a faster selection of the rays of each object)."""
+        rectangle, row by row (a faster selection of the rays of each object). ``start``: the
+        hits of objects that come before ``objects`` in the list of the scene (``_hits``)."""
+        best, ids, normal, albedo = self._hits(cam, objects, xs, ys, dirs, t_us, grid, start)
+        return self._shade(scene, cam, dirs, best, normal, albedo), ids
+
+    def _hits(
+        self,
+        cam: Cam,
+        objects: list[tuple[int, SceneObject, Rect]],
+        xs: np.ndarray,
+        ys: np.ndarray,
+        dirs: np.ndarray,
+        t_us: np.ndarray,
+        grid: Rect | None = None,
+        start: _Hits | None = None,
+    ) -> _Hits:
+        """The nearest hit of ``objects`` for each ray: distance, object index, normal and
+        albedo. The first object with the smallest distance wins (the order of the list)."""
         n = dirs.shape[0]
         origin = self.rig.pose(cam)[1]
-        best = np.full(n, np.inf)
-        ids = np.full(n, -1, dtype=np.int32)
-        normal = np.zeros((n, 3))
-        albedo = np.zeros(n)
+        if start is None:
+            best = np.full(n, np.inf)
+            ids = np.full(n, -1, dtype=np.int32)
+            normal = np.zeros((n, 3))
+            albedo = np.zeros(n)
+        else:
+            best, ids, normal, albedo = (a.copy() for a in start)
         for idx, obj, (x0, y0, x1, y1) in objects:
             if grid is not None:
                 gx0, gy0, gx1, gy1 = grid
@@ -201,7 +226,7 @@ class Renderer:
             ids[k] = idx
             normal[k] = hit.normal_unit[closer]
             albedo[k] = hit.albedo[closer]
-        return self._shade(scene, cam, dirs, best, normal, albedo), ids
+        return best, ids, normal, albedo
 
     def _shade(
         self,
@@ -245,11 +270,27 @@ class Renderer:
         ys = ys.ravel().astype(np.float64)
         dirs = self._centre_rays(cam)[y0:y1, x0:x1].reshape(-1, 3)
         local = [(i, o, r) for i, o, r in objects if _overlap(r, rect)]
+        # The static objects do not move: with more than one time, cast them one time. They
+        # come first in the list (``render_electrons``), thus the result is the same.
+        n_static = 0
+        while n_static < len(local) and local[n_static][1].static:
+            n_static += 1
+        pre: _Hits | None = None
+        cast_list = local
+        if len(times) > 1 and 0 < n_static < len(local):
+            if all(o.static for _, o, _ in local[:n_static]) and not any(
+                o.static for _, o, _ in local[n_static:]
+            ):
+                t_mid = np.full(xs.size, float(np.mean(times)))
+                pre = self._hits(cam, local[:n_static], xs, ys, dirs, t_mid, rect)
+                cast_list = local[n_static:]
         acc = np.zeros(h * w)
         edge = np.zeros((h, w), dtype=bool)
         first_ids: np.ndarray | None = None
         for t in times:
-            rad, ids = self._cast(scene, cam, local, xs, ys, dirs, np.full(xs.size, t), rect)
+            rad, ids = self._cast(
+                scene, cam, cast_list, xs, ys, dirs, np.full(xs.size, t), rect, start=pre
+            )
             acc += rad
             ids2 = ids.reshape(h, w)
             edge |= _id_edges(ids2)
