@@ -217,14 +217,18 @@ Vision 12 adjusts the analysis with real shots until the "complete when" targets
 | Image labels and the trained detector | Vision 9, Vision 10 and Vision 11 |
 | Real shots (step 12) | Vision 12 |
 
-These decisions of the owner apply to this stage (the vision plan, section 3):
+These decisions of the owner apply to this stage (the vision plan, section 3, and the decisions of the owner on 8 December 2026):
 
 - The types of shot are full swings and chips. Putts are later work.
 - Right-handed players only at this time. Left-handed players are later work.
-- The unit is 0.5 m to 1.0 m from the ball. The distance can be different in each session.
-- The camera calibration occurs one time. The session calibration occurs at the start of each session, with the calibration fixture. It gives the aim, the level and the distance from the unit to the ball, and it examines the scale.
+- The unit is 0.5 m to 0.7 m from the ball. The distance can be different in each session. The owner made this range smaller on 8 December 2026 (it was 0.5 m to 1.0 m).
+- The camera calibration occurs one time. Do it again if the session calibration finds a large scale error, or if the cameras move in the enclosure.
+- The session calibration occurs at the start of each session, with the calibration fixture. It gives the aim, the level and the distance from the unit to the ball, and it examines the scale.
+- The calibration fixture has a spirit level. The app asks the user if the mat was made level.
+- The session calibration uses calibration flashes. No person uses them before task V3-T9 gives the exposure values and the safe distance in [the safety document](safety.md) (the vision plan, section 4.4).
+- Until the milestone Vision 8 measures the spin, the analysis gives an estimated spin rate from a model (task V4-T8). It never gives this value as a measured value.
 - The movement check is best effort.
-- The accuracy check uses synthetic shot data, the comparison with the side radar and the check with the calibration fixture.
+- The vision plan, section 3, gives the accuracy check. The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds the shot data of a second launch monitor as reference data. Issue #138 changes the vision plan for it.
 
 ### Work
 
@@ -249,6 +253,8 @@ The side radar is the only second source for a real ball that moves.
 The side radar looks across the ball, thus its speed values need a correction for the direction.
 The accuracy of the shot data is thus an estimate, not a proven value.
 Write the difference between the two sources in the results.
+
+The milestone "Reference data: Rapsodo MLM2PRO comparison" (issue #138) adds the shot data of a second launch monitor as reference data. Its values are not true values. This section changes when issue #138 changes the vision plan.
 
 Two more checks do not use a ball that moves (the vision plan, section 7):
 
