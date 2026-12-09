@@ -270,7 +270,7 @@ Fields of each item. The column "Types" tells which item types have the field.
 | `at_rest` | ball | true or false | `true`: the ball did not move during the exposure (the ball before the impact). `null` if not known. |
 | `partial` | ball, club | true or false | `true`: a part of the ball image or club head image is hidden or outside the frame (section 5.9.3) |
 | `box_x_min`, `box_y_min`, `box_x_max`, `box_y_max` | club | number | The box of the club head image (section 5.9.3) |
-| `x`, `y` | club | number | The reference point of the club head (section 5.9.3) |
+| `x`, `y` | club | number | The club point (section 5.9.3) |
 | `tag` | tag | text | The name of the image tag (section 5.9.8) |
 | `note` | tag | text | Optional: a note in words. Empty if none. |
 | `kind` | examination | text | The kind of image label that the source looked for in the frame: `"ball"` or `"club"` |
@@ -291,7 +291,7 @@ All positions are in image coordinates, as the vision frames document defines th
 
 **Club box.** `box_x_min`, `box_y_min`, `box_x_max`, `box_y_max`: the edges of the smallest rectangle, parallel to the frame edges, that contains the visible part of one club head image. The shaft is not in the box. The edges are on the outer side of the outer pixels. Thus `box_x_min` is less than `box_x_max`, and `box_y_min` is less than `box_y_max`. The box stays in the frame: -0.5 to `width` - 0.5, and -0.5 to `height` - 0.5.
 
-`x`, `y`: the reference point of the club head: the centre of the region of the club head, without the shaft. The speed of the club (task V6-T2) uses this point. The labelling tool puts the point at the centre of the box first. The person moves it to the centre of the region if necessary.
+`x`, `y`: the club point: the centre of the region of the club head, without the shaft. The speed of the club (task V6-T2) uses this point. The labelling tool puts the point at the centre of the box first. The person moves it to the centre of the region if necessary.
 
 Conversion rules:
 
