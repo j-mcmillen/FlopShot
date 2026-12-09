@@ -65,85 +65,132 @@ def synthetic_image(camera: str, flash_x: list[int]) -> np.ndarray:
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
 
 
-MPH = 0.44704   # 1 mph = 0.44704 m/s exactly (vision frames, section 10.1)
+# ---- analysis result (format section 12). INVENTED values: no analysis program made them. ----
+# The confidences use the limits and the flag factors of the vision design (first values).
+LIMITS = {  # key: (measured limit, estimated limit, relative to the value)
+    "ball_speed_mps": (0.005, 0.03, True), "vla_deg": (0.25, 5.0, False), "hla_deg": (0.25, 5.0, False),
+    "club_speed_mps": (0.015, 0.06, True), "spin_rate_rpm": (0.05, 0.25, True),
+    "spin_axis_deg": (1.5, 10.0, False),
+}
+FLAG_KEYS = {  # format section 12.6
+    "one_camera": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"],
+    "club_overlap": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps", "spin_rate_rpm",
+                     "spin_axis_deg"],
+    "movement_not_known": ["vla_deg", "hla_deg", "spin_axis_deg"],
+    "level_not_confirmed": ["vla_deg", "hla_deg", "spin_axis_deg"],
+}
+FLAG_FACTORS = {  # flag: {key: factor of the confidence}
+    "one_camera": {"ball_speed_mps": 0.8, "vla_deg": 0.8},
+    "club_overlap": dict.fromkeys(FLAG_KEYS["club_overlap"], 0.9),
+    "movement_not_known": dict.fromkeys(FLAG_KEYS["movement_not_known"], 0.95),
+    "level_not_confirmed": dict.fromkeys(FLAG_KEYS["level_not_confirmed"], 0.95),
+}
+FLAG_TEXT = {
+    "one_camera": "Only camera A gave the ball positions. The horizontal launch angle is not measured.",
+    "club_overlap": "The club head covers the ball in camera B.",
+    "movement_not_known": "The frames show no background. The movement check cannot tell if the unit moved.",
+    "level_not_confirmed": "The fixture was on the mat. Nobody confirmed that the mat is level.",
+}
+QUALITY_EXAMINED = ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images",
+                    "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved",
+                    "movement_not_known", "level_not_confirmed", "calibration_scale_warning",
+                    "radar_disagrees"]
+NONE_VALUE = {"value": None, "uncertainty": None, "status": "none", "confidence": None, "method": None}
+
+# Nominal lens (vision design): focal length 4 mm / 3 um = 1333.3 px, centre of the 1280 x 800 image.
+F_PX, CX, CY = 4.0 / 0.003, 639.5, 399.5
+BALL_R_M = 0.042670 / 2
 
 
-def shot_value(value, uncertainty, status, confidence, method) -> dict:
-    """One value object of analysis.json (format section 12.3). Status "none": all null."""
-    if status == "none":
-        return {"value": None, "uncertainty": None, "status": "none", "confidence": None, "method": None}
-    return {"value": value, "uncertainty": uncertainty, "status": status, "confidence": confidence,
-            "method": method}
+def confidence(key: str, value: float, sigma: float, flags: list[str]) -> float:
+    """Vision design: c_u from the two limits, times the factors of the flags that are set."""
+    m, e, relative = LIMITS[key]
+    if relative:
+        m, e = m * value, e * value
+    c = 1.0 if sigma <= m else (1 - 0.5 * (sigma - m) / (e - m) if sigma <= e else 0.0)
+    for f in flags:
+        c *= FLAG_FACTORS.get(f, {}).get(key, 1.0)
+    return round(c, 2)
 
 
-QUALITY_EXAMINED = ["one_camera", "few_ball_images", "club_overlap", "ball_not_found", "saturated",
-                    "no_session_calibration", "unit_moved", "movement_not_known",
-                    "calibration_scale_warning"]
+def shot_value(key: str, value, sigma, status: str, method: str, flags: list[str]) -> dict:
+    """One value object (format section 12.4)."""
+    return {"value": value, "uncertainty": sigma, "status": status,
+            "confidence": confidence(key, value, sigma, flags), "method": method}
+
+
+def radar_value(value: float, sigma: float) -> dict:
+    """A radar value: "measured" or "none", confidence null (format section 12.7)."""
+    return {"value": value, "uncertainty": sigma, "status": "measured", "confidence": None, "method": "radar"}
+
+
+def circle(x: float, y: float, z_m: float) -> dict:
+    return {"x": x, "y": y, "r": round(F_PX * BALL_R_M / z_m, 1)}
+
+
+def analysis_result(record: int, session_id: str, app: dict, created_utc: str, cams: dict,
+                    cameras_used: list[str], times: dict, ball_at_rest: dict, shot: dict, radar: dict,
+                    flags: list[str]) -> dict:
+    def diff(a: dict, b: dict):
+        if a["status"] == "none" or b["status"] == "none":
+            return None
+        return round((a["value"] - b["value"]) / b["value"], 4)
+
+    return {
+        "format": "flopshot-analysis", "format_version": 1, "record": record, "session_id": session_id,
+        "run": 1, "origin": "live", "created_utc": created_utc, "app": app,
+        "analysis_version": "0.1.0", "settings_version": "0.1.0", "detector": "classic",
+        "detector_version": "0.1.0",
+        "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
+        "level_reference": "mat", "pointing_sigma_deg": 0.4,
+        "result": "ok" if all(shot[k]["status"] == "measured" for k in ("ball_speed_mps", "vla_deg")) else "partial",
+        "error": None, "cameras_used": cameras_used, "cameras": cams, "times": times,
+        "ball_at_rest": ball_at_rest, "shot": shot, "radar": radar,
+        "comparison": {"radar_ball_difference": diff(shot["ball_speed_mps"], radar["ball_speed_mps"]),
+                       "radar_club_difference": diff(shot["club_speed_mps"], radar["club_speed_mps"])},
+        "quality": {"examined": QUALITY_EXAMINED,
+                    "flags": [{"name": f, "keys": FLAG_KEYS[f], "value": None, "text": FLAG_TEXT[f]}
+                              for f in QUALITY_EXAMINED if f in flags]},
+    }
+
+
+def two_camera_example(session_id: str, app: dict, end_us: int, trigger_us: int,
+                       flash_us: list[int]) -> dict:
+    flags = ["movement_not_known", "level_not_confirmed"]
+    launch_us = trigger_us + 2875        # between flash 0 (ball at rest) and flash 1 (ball moves)
+    impact_us = launch_us - 225          # vision design: half the contact time
+    z = 0.598                            # distance along the optical axis of camera A
+    xa, ya = 600.0, 430.0                # the ball at rest in the example image of camera A
+    shot = {
+        "ball_speed_mps": shot_value("ball_speed_mps", 52.3, 0.20, "measured", "stereo", flags),
+        "vla_deg": shot_value("vla_deg", 17.8, 0.20, "measured", "stereo", flags),
+        "hla_deg": shot_value("hla_deg", -1.6, 0.62, "estimated", "stereo", flags),
+        "club_speed_mps": shot_value("club_speed_mps", 38.1, 0.50, "measured", "stereo", flags),
+        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 1500, "estimated", "model", flags),
+        "spin_axis_deg": NONE_VALUE,
+    }
+    result = analysis_result(
+        1, session_id, app, ctrl_to_utc(end_us + 180_000 + 412_000),
+        {"a": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""},
+         "b": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""}},
+        ["a", "b"],
+        {"flash_us": flash_us, "launch_us": launch_us, "impact_us": impact_us,
+         "impact_utc": ctrl_to_utc(impact_us), "mic_difference_us": None, "duration_ms": 412},
+        {"position_unit_m": [round((xa - CX) / F_PX * z, 4), round((ya - CY) / F_PX * z, 4), z],
+         "position_fixture_m": [0.004, -0.003, 0.0215], "uncertainty_m": 0.0008, "status": "measured",
+         "method": "stereo", "cameras": {"a": circle(xa, ya, z), "b": circle(640.0, 410.0, 0.606)}},
+        shot,
+        {"club_speed_mps": radar_value(37.5, 0.8), "ball_speed_mps": radar_value(51.6, 0.9)},
+        flags)
+    result["_example"] = "INVENTED VALUES. No analysis program made this file."
+    return result
 
 
 def write_analysis(rec_dir: Path, session_id: str, app: dict, end_us: int, trigger_us: int,
                    flash_us: list[int]) -> None:
-    """analysis.json and output.json (format section 12). INVENTED values: no analysis program
-    made them, and they do not come from the example images or the example radar data."""
-    started_us = end_us + 180_000            # the record is complete (created_utc of shot.json)
-    done_us = started_us + 412_000           # the analysis took 412 ms
-    shot = {
-        "ball_speed_mps": shot_value(52.3, 0.25, "measured", 0.97, "two_cameras"),
-        "vla_deg": shot_value(17.8, 0.2, "measured", 0.95, "two_cameras"),
-        "hla_deg": shot_value(-1.6, 0.35, "measured", 0.9, "two_cameras"),
-        "club_speed_mps": shot_value(38.1, 0.6, "measured", 0.85, "two_cameras"),
-        "spin_rate_rpm": shot_value(7100, 1500, "estimated", 0.4, "model"),
-        "spin_axis_deg": shot_value(None, None, "none", None, None),
-    }
-    analysis = {
-        "format": "flopshot-analysis", "format_version": 1, "record": 1, "session_id": session_id,
-        "run": 1, "origin": "live", "created_utc": ctrl_to_utc(done_us), "app": app,
-        "analysis_version": "0.1.0", "detector": "classic",
-        "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
-        "result": "ok", "error": None,
-        "cameras_used": ["a", "b"],
-        "cameras": {
-            "a": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""},
-            "b": {"frames": [0], "ball_images": 3, "club_images": 1, "text": ""},
-        },
-        "times": {"flash_us": flash_us, "impact_us": trigger_us + 2650,
-                  "impact_utc": ctrl_to_utc(trigger_us + 2650), "duration_ms": 412},
-        "shot": shot,
-        "radar": {
-            "club_speed_mps": shot_value(37.5, 0.8, "measured", 0.8, "radar"),
-            "ball_speed_mps": shot_value(51.6, 1.0, "measured", 0.75, "radar"),
-        },
-        "quality": {"examined": QUALITY_EXAMINED, "flags": [
-            {"name": "movement_not_known", "camera": None, "keys": ["vla_deg", "hla_deg"], "value": None,
-             "text": "The frames show no background. The movement check cannot tell if the unit moved."},
-        ]},
-        "_example": "INVENTED VALUES. No analysis program made this file.",
-    }
-    (rec_dir / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8",
+    result = two_camera_example(session_id, app, end_us, trigger_us, flash_us)
+    (rec_dir / "analysis.json").write_text(json.dumps(result, indent=1) + "\n", encoding="utf-8",
                                            newline="\n")
-
-    # The OpenGolfSim output (format section 12.8): spin axis "none" -> 0.
-    message = {"type": "shot", "unit": "imperial", "shot": {
-        "ballSpeed": shot["ball_speed_mps"]["value"] / MPH,
-        "verticalLaunchAngle": shot["vla_deg"]["value"],
-        "horizontalLaunchAngle": shot["hla_deg"]["value"],
-        "spinSpeed": float(shot["spin_rate_rpm"]["value"]),
-        "totalSpin": float(shot["spin_rate_rpm"]["value"]),
-        "spinAxis": 0.0,
-    }}
-    output = {
-        "format": "flopshot-output", "format_version": 1, "record": 1, "session_id": session_id,
-        "target": "opengolfsim", "analysis_file": "analysis.json", "analysis_run": 1,
-        "decision": "sent", "reason": None,
-        "replaced": [{"key": "spin_axis_deg", "status": "none", "field": "spinAxis", "sent": 0.0}],
-        "host": "127.0.0.1", "port": 3111, "message": message,
-        "sent_utc": ctrl_to_utc(done_us + 3_000), "outcome": "acknowledged",
-        "response": {"status": 200, "message": "Shot received"}, "error": None,
-        "created_utc": ctrl_to_utc(done_us + 41_000),
-        "_example": "INVENTED VALUES. No output program made this file.",
-    }
-    (rec_dir / "output.json").write_text(json.dumps(output, indent=1) + "\n", encoding="utf-8",
-                                         newline="\n")
 
 
 def main() -> None:

@@ -6,6 +6,7 @@ a failed callback, a fault at each file, a refused rename (rename pending), neve
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import queue
@@ -15,7 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import EXAMPLE
+from conftest import ANALYSIS_FILE_PATTERNS, EXAMPLE
 from test_storage_factory import shot_record
 
 from flopshot.storage import fileio
@@ -179,11 +180,16 @@ def test_example_record_with_nan_and_bad_n_is_kept(session: Session) -> None:
     assert second.ok and len(second.warnings) == 1 and f"n = {rows - 1}" in second.warnings[0]
     back = read_shot(second.path)
     assert back.radar.n == rows and back.radar.samples.shape == (rows, 2)
-    # The analysis adds its files after the record (format section 12); the writer does not.
-    added_later = {"analysis.json", "output.json"}
-    assert sorted(p.name for p in second.path.iterdir()) == sorted(
-        p.name for p in (EXAMPLE / "records/0001_shot").iterdir() if p.name not in added_later
-    )
+    # The storage writer writes the record files. The analysis result files come later, as a
+    # task of the writer after the rename (format section 12.1). Each pattern must match a file
+    # of the example, so that the comparison does not leave out a file without a reason.
+    example = sorted(p.name for p in (EXAMPLE / "records/0001_shot").iterdir())
+    for pattern in ANALYSIS_FILE_PATTERNS:
+        assert fnmatch.filter(example, pattern), pattern
+    record_files = [
+        n for n in example if not any(fnmatch.fnmatch(n, p) for p in ANALYSIS_FILE_PATTERNS)
+    ]
+    assert sorted(p.name for p in second.path.iterdir()) == record_files
 
 
 def test_payload_is_written_before_a_bad_main_json(

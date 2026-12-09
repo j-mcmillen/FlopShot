@@ -26,6 +26,10 @@ EXAMPLE = (
     / "2026-12-20_143005_example"
 )
 
+#: Name patterns of the files that the analysis adds to a complete record (shot record format,
+#: section 12). The storage writer does not write them with the record.
+ANALYSIS_FILE_PATTERNS = ("analysis*.json",)
+
 
 @pytest.fixture
 def sim() -> Iterator[SimServer]:
