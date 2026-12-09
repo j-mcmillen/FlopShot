@@ -13,8 +13,15 @@
 #include "strobe_logic.h"
 #include "settings.h"
 
-/* R11: at most 10 watch flashes per second. watch_hz / watch_flash_div must be 10 or less. */
-#define WATCH_FLASH_RATE_MAX    10u
+/* R11 with slack (contract section 7): if both are above 0, watch_flash_div x period_us must be 101000 us or more,
+ * so that the lit frames are more than 100 ms apart (exactly 10 per second is refused). */
+#define WATCH_LIT_SPACING_MIN_US  101000u
+/* Contract section 7: a watch flash is never later than this after its planned time; else no flash ('late'). */
+#define WATCH_FLASH_LATE_MAX_US   200u
+/* R11: the margin over 100 ms from the start of the last watch flash (the start estimate is late by some us). */
+#define WATCH_FLASH_MARGIN_US     50u
+/* Contract section 7: a frame that would be triggered more than period_us / WATCH_LATE_DIV late is skipped. */
+#define WATCH_LATE_DIV            4u
 #define WATCH_HZ_MAX            20u
 #define WATCH_DIV_MAX           20u
 #define WATCH_HOLD_MIN_S        10u
@@ -89,22 +96,23 @@ uint32_t watch_period_us(uint32_t hz);
 int64_t watch_frame_due_us(int64_t start_us, uint32_t period_us, int64_t idx);
 
 /*
- * Section 8.3 and contract section 6: the index of the next frame after frame 'after' (-1 before frame 0). A frame
- * that is late by more than half a period (period_us / 2) at now_us is skipped: the result is the first index
- * above 'after' whose trigger time is now_us - period_us / 2 or later. The frames are never caught up; the index
- * counts by the schedule. Thus round((frame time - start_us) / period_us) gives the right index.
+ * Section 8.3 and contract section 7: the index of the next frame after frame 'after' (-1 before frame 0). A frame
+ * that is late by more than a quarter period (period_us / WATCH_LATE_DIV) at now_us is skipped: the result is the
+ * first index above 'after' whose trigger time is now_us - period_us / 4 or later. The frames are never caught up;
+ * the index counts by the schedule. Thus round((frame time - start_us) / period_us) gives the right index with a
+ * margin of a quarter period for the clock error of the app.
  */
 int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, int64_t now_us);
 
-/* True if a frame with the trigger time due_us is late by more than period_us / 2 at now_us (skip it). */
+/* True if a frame with the trigger time due_us is late by more than period_us / 4 at now_us (skip it). */
 bool watch_frame_too_late(int64_t due_us, uint32_t period_us, int64_t now_us);
 
 /* Section 8.3: frame idx gets a watch flash if flash_div > 0 and idx mod flash_div = 0. */
 bool watch_frame_lit(int64_t idx, uint32_t flash_div);
 
 /*
- * Section 8.1: the rate rule. If both values are above 0, watch_hz / watch_flash_div must be 10 or less.
- * Returns NULL or the reason.
+ * Section 8.1 and contract section 7: the rate rule. If both values are above 0, watch_flash_div x period_us
+ * (period_us = 1000000 / watch_hz) must be WATCH_LIT_SPACING_MIN_US (101000 us) or more. Returns NULL or the reason.
  */
 const char *watch_check_rate(uint32_t watch_hz, uint32_t flash_div);
 
@@ -125,9 +133,11 @@ bool watch_is_watch_setting(const char *name);
 uint32_t watch_ball_wait_ms(const settings_t *s);
 
 /*
- * R11 and section 8.3: the earliest start of the watch flash of a frame. nominal_us: the time from the camera
- * timing (both shutters open + flash_delay_us, or the camera trigger + camera_delay_us). If a watch flash
- * started at last_start_us (have_last true), the flash waits until last_start_us + 100 ms + margin_us, so that
- * the jitter of the shutter signals does not make the strobe module refuse it.
+ * R11 and contract section 7: the time of the watch flash of a lit frame. nominal_us: the planned time from the
+ * camera timing (both shutters open + flash_delay_us, or the camera trigger + camera_delay_us). If a watch flash
+ * started at last_start_us (have_last true), R11 needs the start at last_start_us + 100 ms + WATCH_FLASH_MARGIN_US
+ * or later. If that is more than WATCH_FLASH_LATE_MAX_US (200 us) after nominal_us, the frame gets no flash:
+ * returns false (the caller counts it as 'late'). Else returns true and *at_us is the later of the two times.
+ * The flash never moves more than 200 us, so a lit frame is never lit outside its own slot, and nothing drifts.
  */
-int64_t watch_flash_at_us(int64_t nominal_us, bool have_last, int64_t last_start_us, uint32_t margin_us);
+bool watch_flash_plan(int64_t nominal_us, bool have_last, int64_t last_start_us, int64_t *at_us);

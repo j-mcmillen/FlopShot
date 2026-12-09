@@ -60,6 +60,7 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 | Failure: the switch stays on | 100 mm | 60 % of the limit for the cornea |
 | Failure: the switch stays on | 77 mm | 100 % of the limit for the cornea |
 | Failure: the switch stays on | 50 mm | More than the limit for the cornea after 6 to 11 minutes |
+| Watch flashes, 9.5 per second, the setting of the capture app (section 2.3) | 100 mm | 1.6 % of the limit for the cornea (3 % of the failure condition) |
 | Watch flashes, 10 per second (section 2.3) | 100 mm | 1.7 % of the limit for the cornea (3 % of the failure condition) |
 | Watch flashes, 10 per second (section 2.3) | 13 mm | 100 % of the limit for the cornea |
 | Watch flashes, 40 per second (comparison only) | 100 mm | 6.9 % of the limit for the cornea (11 % of the failure condition) |
@@ -78,20 +79,26 @@ An independent reviewer did the calculation again on 6 December 2026 and got the
 
 Firmware 0.5.0 can give watch flashes while it waits for a ball. A watch flash lets the cameras see the ball through the 850 nm filter ([controller link](../software/docs/controller-link.md), section 8).
 
+**CAUTION: THE WATCH FLASHES OCCUR WHILE A PERSON PUTS THE BALL ON THE TEE. THE HANDS AND POSSIBLY THE HEAD OF THIS PERSON ARE NEAR THE EMITTERS AT THIS TIME. CHILDREN AND ANIMALS CAN ALSO BE NEAR THE TEE.**
+
 - The firmware gives watch flashes only after the user arms the strobe (key R in the capture app). The detection of the ball never arms the strobe.
 - The firmware gives watch flashes only in a normal arm. It does not give them in bench arm or when the strobe is disarmed.
-- The firmware gives a maximum of 10 watch flashes per second (rule R11). The strobe module enforces this limit itself. The settings cannot change it.
+- The firmware gives a maximum of 10 watch flashes per second (rule R11). The strobe module enforces this limit itself. The settings cannot change it. The settings permit less than 10 watch flashes per second. The capture app uses 9.5 watch flashes per second.
 - Each watch flash is 40 microseconds or less. The hardware stops a flash after a maximum of 52 microseconds.
 - The watch flashes stop when the app finds the ball and opens the ball gate, during a shot and the lock-out, and at `stop` or `disarm`. They also stop at the end of the arm time.
+- The watch flashes continue while the gate is closed. This can be all of the arm time: 600 seconds after the last arm or extension, and with automatic extensions up to `auto_limit_s` (3600 seconds as standard).
 - During the watch flashes, the lamp IR ON (D8) blinks at the rate of the watch flashes. At 10 flashes per second you can see each blink. A continuous light still shows a fault (section 2.1). Disconnect the USB-C power supply immediately.
 
-The calculation uses the method of section 2.2 and the worst-case values: each flash is 52 microseconds (the hardware limit), the current is 2.9 A (the worst corner), and the emitter is the brightest part (30 % more radiation than the typical value). The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation (the lines "watch flashes"). The value for 40 flashes per second is only for comparison. The firmware does not permit it.
+The calculation uses the method of section 2.2. It uses the worst-case values. Each flash is 52 microseconds (the hardware limit). The current is 2.9 A (the worst corner), and the emitter is the brightest part (30 % more radiation than the typical value). The file `hardware/timing-strobe-board/generator/eye_safety_revJ.py` gives the calculation (the lines "watch flashes"). The value for 40 flashes per second is only for comparison. The firmware does not permit it.
 
 | Watch flashes | Cornea at 100 mm | Part of the exposure of the failure condition | Distance for 100 W/m2 (limit for a long exposure) | Retina, long exposure |
 | --- | --- | --- | --- | --- |
-| 10 per second (the firmware limit) | 1.7 W/m2 of 100 W/m2 (approximately 2 %) | Approximately 3 % | 13 mm | 0.12 % of the limit |
-| 40 per second (comparison) | 6.9 W/m2 of 100 W/m2 | Approximately 11 % | 26 mm | 0.46 % of the limit |
+| 9.5 per second (the setting of the capture app) | 1.6 W/m2 of 100 W/m2 (1.6 %) | Approximately 3 % | 13 mm | 0.11 % of the limit |
+| 10 per second (the firmware limit) | 1.7 W/m2 of 100 W/m2 (1.7 %) | Approximately 3 % | 13 mm | 0.12 % of the limit |
+| 40 per second (comparison) | 6.9 W/m2 of 100 W/m2 (6.9 %) | Approximately 11 % | 26 mm | 0.46 % of the limit |
 
+- The limits in the table are the limits for a long exposure (more than 1000 seconds for the cornea, more than 10 seconds for the retina). Thus the time of the watch flashes does not change the result.
+- Keep the rules of section 2: 100 mm or more between the emitters and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1).
 - The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change.
 - The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition.
 - No person measured the radiation.

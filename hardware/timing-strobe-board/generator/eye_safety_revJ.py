@@ -52,9 +52,9 @@ print('\nbank energy %.2f J; if half reaches the emitters at 46%% efficiency: %.
 # watch flashes (firmware 0.5.0, rule R11): one flash for each lit watch frame, at most 10 per second. Worst case:
 # each flash at the hardware limit (52 us), worst corner current (2.9 A), brightest part. 40 per second for comparison.
 E_FAULT_100 = N * I_AVG_FAULT * 1.0 / 0.1 ** 2
-for rate in (10, 40):
+for rate in (9.5, 10, 40):   # 9.5: the app setting (watch_hz 19, watch_flash_div 2)
     duty = rate * T_FLASH
     Iavg = I_HIGH * IE_PER_A_MAX * duty
     E = N * Iavg / 0.1 ** 2
     L = Iavg / A_APP * R850
-    print('watch flashes %2d per second (52 us, 2.9 A, brightest part): duty %.1e, cornea at 100 mm %.1f W/m2 of 100 (%.1f%%, %.0f%% of the failure case), 100 W/m2 at %.0f mm; retina (>10 s) %.2e of %.2e (%.2f%%)' % (rate, duty, E, E, 100 * E / E_FAULT_100, 1e3 * math.sqrt(N * Iavg / 100), L, 6000 / 0.011, 100 * L / (6000 / 0.011)))
+    print('watch flashes %4.1f per second (52 us, 2.9 A, brightest part): duty %.1e, cornea at 100 mm %.1f W/m2 of 100 (%.1f%%, %.0f%% of the failure case), 100 W/m2 at %.0f mm; retina (>10 s) %.2e of %.2e (%.2f%%)' % (rate, duty, E, E, 100 * E / E_FAULT_100, 1e3 * math.sqrt(N * Iavg / 100), L, 6000 / 0.011, 100 * L / (6000 / 0.011)))

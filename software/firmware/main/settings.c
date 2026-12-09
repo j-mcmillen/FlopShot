@@ -6,11 +6,16 @@
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_console.h"
 #include "cmdline.h"
 #include "shot.h"
 #include "strobe.h"
 #include "watch_logic.h"
+#include "esp_timer.h"
+
+/* Review M2: the longest wait of a watch 'set' for the IDLE state after 'stop'. */
+#define SETTINGS_IDLE_WAIT_MS  2500
 
 /* ---------------------------------------------------------------------------------------------------------- */
 /* Store and console commands                                                                                 */
@@ -39,7 +44,20 @@ const char *settings_set(const char *name, const char *value)
     /* 0.5.0, section 8.1: the watch settings only in IDLE with the strobe disarmed. The console is the only task
      * that starts an arm ('ready', 'arm'), and it also runs this function, so the state cannot change between the
      * check and the store. */
-    const char *when = settings_check_when(name, shot_is_idle(), strobe_is_armed());
+    bool idle = shot_is_idle();
+    bool armed = strobe_is_armed();
+    if (settings_check_when(name, idle, armed) != NULL && !armed) {
+        /* Review M2: after 'stop' the sequencer sends its last records before it is IDLE (a slow link: about
+         * 1.6 s). If the only reason is "not IDLE" and the strobe is disarmed, wait for IDLE. Nothing can arm in this
+         * time: only the console arms, and the console is here. */
+        int64_t end = esp_timer_get_time() + (int64_t)SETTINGS_IDLE_WAIT_MS * 1000;
+        while (!shot_is_idle() && esp_timer_get_time() < end) {
+            vTaskDelay(pdMS_TO_TICKS(10));
+        }
+        idle = shot_is_idle();
+        armed = strobe_is_armed();
+    }
+    const char *when = settings_check_when(name, idle, armed);
     if (when != NULL) {
         return when;
     }

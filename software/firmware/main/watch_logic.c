@@ -124,9 +124,9 @@ int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, in
     if (period_us == 0) {
         return next;
     }
-    /* First index i with start + i x period >= now - period / 2: i >= (now - period / 2 - start) / period,
+    /* First index i with start + i x period >= now - period / 4: i >= (now - period / 4 - start) / period,
      * rounded up. */
-    int64_t num = now_us - (int64_t)(period_us / 2u) - start_us;
+    int64_t num = now_us - (int64_t)(period_us / WATCH_LATE_DIV) - start_us;
     if (num > 0) {
         int64_t first = (num + (int64_t)period_us - 1) / (int64_t)period_us;
         if (first > next) {
@@ -138,7 +138,7 @@ int64_t watch_next_index(int64_t start_us, uint32_t period_us, int64_t after, in
 
 bool watch_frame_too_late(int64_t due_us, uint32_t period_us, int64_t now_us)
 {
-    return now_us - due_us > (int64_t)(period_us / 2u);
+    return now_us - due_us > (int64_t)(period_us / WATCH_LATE_DIV);
 }
 
 bool watch_frame_lit(int64_t idx, uint32_t flash_div)
@@ -148,10 +148,10 @@ bool watch_frame_lit(int64_t idx, uint32_t flash_div)
 
 const char *watch_check_rate(uint32_t watch_hz, uint32_t flash_div)
 {
-    /* watch_hz / flash_div <= 10, without a division: watch_hz <= 10 x flash_div. */
-    if (watch_hz > 0 && flash_div > 0 && watch_hz > WATCH_FLASH_RATE_MAX * flash_div) {
-        return "watch_hz / watch_flash_div must be 10 or less (rule R11: 10 watch flashes per second at most). "
-               "Lower the rate first.";
+    /* The lit frames are flash_div x period_us apart: more than 100 ms with a margin (contract section 7). */
+    if (watch_hz > 0 && flash_div > 0 && (uint64_t)flash_div * watch_period_us(watch_hz) < WATCH_LIT_SPACING_MIN_US) {
+        return "watch_flash_div x 1000000 / watch_hz must be 101000 us or more (rule R11: less than 10 watch flashes "
+               "per second). Lower the rate first.";
     }
     return NULL;
 }
@@ -177,11 +177,19 @@ uint32_t watch_ball_wait_ms(const settings_t *s)
     return (uint32_t)((us + 999u) / 1000u) + WATCH_BALL_MARGIN_MS;
 }
 
-int64_t watch_flash_at_us(int64_t nominal_us, bool have_last, int64_t last_start_us, uint32_t margin_us)
+bool watch_flash_plan(int64_t nominal_us, bool have_last, int64_t last_start_us, int64_t *at_us)
 {
+    *at_us = nominal_us;
     if (!have_last) {
-        return nominal_us;
+        return true;
     }
-    int64_t earliest = last_start_us + (int64_t)STROBE_WATCH_PERIOD_MIN_US + margin_us;
-    return nominal_us > earliest ? nominal_us : earliest;
+    int64_t earliest = last_start_us + (int64_t)STROBE_WATCH_PERIOD_MIN_US + WATCH_FLASH_MARGIN_US;
+    if (earliest <= nominal_us) {
+        return true;
+    }
+    if (earliest - nominal_us > (int64_t)WATCH_FLASH_LATE_MAX_US) {
+        return false;   /* never a late flash: no flash on this frame */
+    }
+    *at_us = earliest;
+    return true;
 }

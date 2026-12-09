@@ -553,7 +553,9 @@ The capture app uses version 3 for the tee watcher: it finds the ball on the tee
 | `ball_hold_s` | 120 | 10 to 600 | s | The gate closes after this time if no shot starts |
 
 - These five settings change only in IDLE. Otherwise the firmware refuses the `set` with the text "Refused: change the watch settings while the strobe is disarmed."
-- If `watch_hz` and `watch_flash_div` are both more than 0, `watch_hz` / `watch_flash_div` must be 10 or less. The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. For example, from `watch_hz` 20 and `watch_flash_div` 0, the firmware refuses `set watch_flash_div 1` and accepts `set watch_flash_div 2`.
+- If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` must be 101000 us or more (`period_us` = 1000000 / `watch_hz`, an integer). Thus the lit frames are more than 100 ms apart, and exactly 10 watch flashes per second is refused. The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. For example, from `watch_hz` 19 and `watch_flash_div` 0, the firmware refuses `set watch_flash_div 1` and accepts `set watch_flash_div 2` (105262 us, 9.5 watch flashes per second). It refuses `watch_hz` 20 with `watch_flash_div` 2 (100000 us).
+- The app uses `watch_hz` 19 and `watch_flash_div` 2.
+- After `stop`, the sequencer sends its last records before it is IDLE. A `set` of a watch setting in this time waits up to 2.5 s for IDLE, if the strobe is disarmed. Then the firmware does the `set`, or refuses it.
 - The defaults switch the functions off.
 
 ### 8.2 New strobe rules
@@ -572,15 +574,16 @@ The new function of the strobe module is `const char *strobe_watch_flash(uint32_
 - The camera trigger is the camera trigger of a shot: both pins with one register write, high for `trigger_high_us`.
 - Frame i gets a watch flash if `watch_flash_div` is more than 0 and i mod `watch_flash_div` is 0. The time of the flash follows the rules of a shot:
   - `camera_sync strobe`: `flash_delay_us` after both shutters are open. If the shutters do not open in `shutter_timeout_us`, the frame gets no flash. The count `no_shutter` increases.
+- Rule R11 needs 100 ms from the start of the last watch flash. If the planned time of the flash is too early for this rule, the firmware moves the flash a maximum of 200 us later. If it must move the flash more than 200 us, the frame gets no flash. The count `late` increases. Thus a flash never comes outside the exposure of its frame, and the time of the flashes does not drift.
   - `camera_sync delay`: `camera_delay_us` after the camera trigger.
 - The microphone and the radar ignore the triggers from the start of each watch flash to 1.5 ms after it, as for a shot flash.
-- If the firmware would trigger frame i more than half a period (`period_us` / 2) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus round((frame time - `start_us` - camera delay) / `period_us`) always gives the correct index, and the app can find the lit frames by their time.
+- If the firmware would trigger frame i more than a quarter period (`period_us` / 4) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus round((frame time - `start_us` - camera delay) / `period_us`) gives the correct index, with a margin of a quarter period for the clock error of the app. The app can find the lit frames by their time.
 
 ### 8.4 New commands
 
 | Command | Where | Result |
 | --- | --- | --- |
-| `ball present` | Normal arm, READY, `ball_gate` 1, gate closed | Stops the watch frames. Waits for the end of the last watch frame (its trigger is low, and its shutters are closed or `shutter_timeout_us` has passed). Then opens the gate for `ball_hold_s`. Sends the `watch` stop record and a `state` record. The `ack` comes after the gate opened: "Ball gate open for <n> s." |
+| `ball present` | Normal arm, READY, `ball_gate` 1, gate closed | Stops the watch frames. Waits for the end of the last watch frame (its trigger is low, and its shutters are closed or `shutter_timeout_us` has passed). Then opens the gate for `ball_hold_s`. Sends the `watch` stop record (if the watch frames run) and a `state` record. The `ack` comes after the gate opened: "Ball gate open for <n> s." |
 | `ball present` | Gate already open | `ok` `true`, no change: "The ball gate is already open." It does not start `ball_hold_s` again. |
 | `ball present` | IDLE, bench arm, `ball_gate` 0, a shot or the lock-out | Refused, with the reason |
 | `ball absent` | Anywhere | Closes the gate if it is open. Then the watch frames start again, and a `state` record follows. `ok` `true` also if the gate was already closed. |
@@ -607,9 +610,9 @@ Examples:
 
 New record `watch`:
 
-    @{"t":"watch","ev":"start","start_us":123456789,"period_us":50000,"flash_div":2,"width_us":12}
-    @{"t":"watch","ev":"tick","frames":20,"flashes":10,"no_shutter":0,"gated":0}
-    @{"t":"watch","ev":"stop","frames":57,"flashes":29,"no_shutter":0,"gated":1,"why":"ball present"}
+    @{"t":"watch","ev":"start","start_us":123456789,"period_us":52631,"flash_div":2,"width_us":12}
+    @{"t":"watch","ev":"tick","frames":19,"flashes":10,"no_shutter":0,"late":0,"gated":0}
+    @{"t":"watch","ev":"stop","frames":57,"flashes":29,"no_shutter":0,"late":0,"gated":1,"why":"ball present"}
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
@@ -621,7 +624,8 @@ New record `watch`:
 | `frames` | - | `tick` and `stop`. Watch frames since the `start` record |
 | `flashes` | - | `tick` and `stop`. Watch flashes since the `start` record |
 | `no_shutter` | - | `tick` and `stop`. Lit frames without a flash, because the shutters did not open in `shutter_timeout_us` |
-| `gated` | - | `tick` and `stop`. Triggers that the gate blocked since the `start` record |
+| `late` | - | `tick` and `stop`. Lit frames without a flash, because rule R11 would move the flash more than 200 us (section 8.3) |
+| `gated` | - | `tick` and `stop`. Triggers that the gate blocked since the `start` record. For the radar this is a count of detections (section 8.6). |
 | `why` | - | `stop` only. `"ball present"`, `"disarm"` (also the end of the arm time), `"stop"` or `"fault"` |
 
 New record `dump_gated` (protocol 3): the gated triggers in the window of a dump. The `dump` record does not change: it has no gated triggers, and the list `ignored` does not change.
@@ -647,9 +651,11 @@ Order of the records:
 
 - At the start of an arm with watch frames: `state` `"ready"` (`"gate":"closed","watch":true`), then `watch` `start`. Frame 0 is 5 ms after the firmware makes the `start` record (first value). If the link is slow, the first frames can be late or skipped.
 - At `ball present`: `watch` `stop` (`"why":"ball present"`), then `state` (`"gate":"open","watch":false`), then the gate opens, then the `ack`. Thus the `watch` stop record and the `state` record can come a little before the gate opens. A trigger in this short time is gated, also if the `state` record came first. With a free link, this time is some microseconds. With a slow link (a dump), the `watch` stop record and the `state` record can take approximately 2.4 s. **The app treats the gate as open only after the `ack` of `ball present` with `ok` `true`.**
-- At `ball absent`, at the end of `ball_hold_s` and after the lock-out of a shot: `state` (`"gate":"closed","watch":true`), then `watch` `start`. Each `start` record starts new counts and a new frame index (from 0).
+- At `ball absent`, at the end of `ball_hold_s` and after the lock-out of a shot: `state` (`"gate":"closed","watch":true`), then `watch` `start`. Each `start` record starts new counts and a new frame index (from 0). With a gate, the `state` record after the lock-out always comes, also when an extension record during the shot showed the same pair.
+- `ball absent`: the console closes the gate, and the sequencer then sends the `state` record. Usually the `state` record comes before the `ack`. If the sequencer waits for the link, the `ack` can come first.
+- `trig`: the console decides with the gate of that time and answers "Manual trigger.". The sequencer decides again with the time of the command. If the gate closed between the two (the end of `ball_hold_s`, or `ball absent`), the trigger is gated and counted once. Use the `shot` record, not the `ack` of `trig`, to know that a shot started.
 - At `stop`, `disarm`, a fault or the end of the arm time: `watch` `stop`, then `state` `"idle"`.
-- The `state` record of an extension of the arm time (section 7.4) has the pair of that time. It does not count as a change.
+- The `state` record of an extension of the arm time (section 7.4) has the pair of that time.
 - The firmware sends the `tick` records from a task of low priority. A `tick` record never comes after the `stop` record of the same watch frames.
 
 Settings:
@@ -659,22 +665,24 @@ Settings:
 The ball gate:
 
 - The firmware decides each trigger with the time of the event (the radar detection, the microphone edge, or the time of `trig`). A trigger starts a shot only if its time is at or after the opening of the gate and before the end of `ball_hold_s`.
-- A gated trigger: the firmware records its time and source (the last 64), counts it, and the detector listens again. It does not count the trigger in `ignored_triggers` and does not put it in the list `ignored`.
+- A gated trigger: the firmware records its time and source (the last 64) and counts it. The microphone listens again at once (it has its own hold-off of 20 ms). The radar detector listens again 250 ms later (first value), so that a person who puts the ball on the tee gives few gated triggers. Thus `gated` is a count of detections, not of shots. The firmware does not count a gated trigger in `ignored_triggers` and does not put it in the list `ignored`.
 - `trig` with the gate closed gives `ok` `false`: "Refused: The ball gate is closed. The trigger is gated and counted."
 - The sequencer finds the end of the arm time within 50 ms (as 0.4.0). A trigger in this time with the gate open starts a shot without a flash.
 
 `ball present`:
 
 - The console waits a maximum of `trigger_high_us` + `shutter_timeout_us` + the time to the flash (`flash_delay_us` with `camera_sync strobe`, `camera_delay_us` with `camera_sync delay`) + `watch_flash_width_us` + 50 ms for the end of the last watch frame. With the default settings this is 72 ms. If the frame does not end in this time, the command is refused: "Refused: The last watch frame did not end in time. The ball gate stays closed." When the sequencer accepts the request, the console waits for the records of the sequencer (at most approximately 2.4 s if the link is slow).
-- While the console waits, it reads the port. If a `stop` or `disarm` line arrives (also `@N stop`), the firmware disarms at once. The gate does not open: "Refused: The command 'stop' or 'disarm' came first. The ball gate stays closed." Then the `stop` or `disarm` line runs again as usual, with its own `ack` record.
-- Other texts of a refusal: "The sequencer is IDLE. The ball gate is only in a normal arm.", "A bench arm has no ball gate.", "The ball gate is off (ball_gate 0).", "A shot or the lock-out is in progress.", "The strobe is not armed. The ball gate stays closed.", "The sequencer went to IDLE. The ball gate stays closed.".
+- While the console waits, it reads the port. If a `stop` or `disarm` line arrives (also `@N stop`), the firmware disarms at once. The gate does not open: "Refused: The command 'stop' or 'disarm' came first. The ball gate stays closed." Then the `stop` or `disarm` line runs again as usual, with its own `ack` record. The console clears a line at Ctrl-C and refuses a line of more than 127 characters, as the line reader.
+- If the sequencer accepted the request but does not answer in 3 s, the console refuses the command. The sequencer then does not open the gate, and it sends a `state` record with the closed gate (it corrects its `state` record with `"gate":"open"`).
+- Other texts of a refusal: "The sequencer is IDLE. The ball gate is only in a normal arm.", "A bench arm has no ball gate.", "The ball gate is off (ball_gate 0).", "A shot or the lock-out is in progress.", "The strobe is not armed. The ball gate stays closed.", "The sequencer went to IDLE. The ball gate stays closed.", "The sequencer is IDLE.", "The ball gate is not active in this arm.", "The arm mode of the session is not known.", "The sequencer did not start.", "The sequencer did not answer. Type 'ball' to see the gate.", "Not known.".
+- The app uses `ok`, not the text.
 - `ball absent` gives "The ball gate is closed." or "The ball gate was not open.".
 
 Watch frames:
 
-- The firmware triggers a frame that is late by half a period or less. It comes late. It does not trigger a frame that is late by more than half a period (section 8.3). The firmware checks this when it selects the next frame and again immediately before the camera trigger. Frames are late only if the work of one frame takes longer than one period (for example `shutter_timeout_us` near `period_us`), or if a slow link delays a `state` or `watch` record of the sequencer. Then the firmware skips frames; the counts `frames` show how many frames it triggered.
-- After each frame, the firmware waits for the end of the frame: the trigger is low, and both shutters are closed or `shutter_timeout_us` has passed. With the default settings (`trigger_high_us` 1000, `shutter_timeout_us` 20000) and 20 Hz, the frames are on time.
-- The watch flash of a lit frame starts a minimum of 100 ms plus 50 us after the start of the last watch flash. Thus the jitter of the shutter signals does not cause the strobe module to refuse a flash (rule R11). The delay is some microseconds at most.
+- The firmware triggers a frame that is late by a quarter period or less. It comes late. It does not trigger a frame that is late by more than a quarter period (section 8.3). The firmware checks this when it selects the next frame and again immediately before the camera trigger. Frames are late only if the work of one frame takes longer than one period (for example `shutter_timeout_us` near `period_us`), or if a slow link delays a `state` or `watch` record of the sequencer. Then the firmware skips frames; the counts `frames` show how many frames it triggered.
+- After each frame, the firmware waits for the end of the frame: the trigger is low, and both shutters are closed or `shutter_timeout_us` has passed. With the default settings (`trigger_high_us` 1000, `shutter_timeout_us` 20000) and 19 Hz, the frames are on time.
+- The watch flash of a lit frame starts a minimum of 100 ms plus 50 us after the start of the last watch flash. With the rate rule of section 8.1 the lit frames are 101 ms or more apart, so the flash is normally not moved. If it must move more than 200 us, the frame gets no flash (`late`). A host test models 10 minutes at 19 Hz and `watch_flash_div` 2: no flash is late or moved.
 - If the strobe module refuses a watch flash (for example after the end of the arm time), the frame has no flash. The command `ball` shows the number and the last reason.
 - `watch_hz` 0 with `ball_gate` 1: no watch frames, but the gate operates. `ball present` then opens the gate at once and sends no `watch` record.
 

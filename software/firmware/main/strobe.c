@@ -106,7 +106,6 @@ static char s_fault_msg[320];               /* 0.4.0: the last message that the 
 static volatile uint32_t s_fault_count;     /* 0.4.0: written with s_lock held; read without it */
 static bool s_any_watch;                    /* R11, 0.5.0: true after the first watch flash */
 static int64_t s_last_watch_us;             /* R11, 0.5.0: start of the last watch flash (estimate, never early) */
-static bool s_tx_active;                    /* 0.5.0: an RMT transmission is in progress (R11 decision input) */
 static const char *s_log_what;              /* review F2: an error to log after s_lock is released, or NULL */
 static esp_err_t s_log_err;
 
@@ -328,7 +327,6 @@ static const char *transmit_locked(size_t n, uint32_t duration_us)
     }
     (void)xSemaphoreTake(s_tx_done, 0);   /* clear an old event */
     s_tx_done_us = 0;
-    s_tx_active = true;
     rmt_transmit_config_t cfg = { .loop_count = 0, .flags = { .eot_level = 0 } };   /* R10: low at the end */
     esp_err_t err = rmt_transmit(s_tx, s_copy, s_symbols, n * sizeof(s_symbols[0]), &cfg);
     if (err == ESP_OK) {
@@ -343,7 +341,6 @@ static const char *transmit_locked(size_t n, uint32_t duration_us)
     if (err == ESP_OK && gpio_get_level(PIN_FLASH) != 0) {
         err = ESP_ERR_INVALID_STATE;   /* R10: the pin must be low after the sequence */
     }
-    s_tx_active = false;
     if (err != ESP_OK) {
         pulse_output_failed_locked("The pulse generator failed.");   /* R9: the pins first */
         log_later_locked("transmission failed", err);                /* review F2: logged by unlock() */
@@ -702,7 +699,9 @@ const char *strobe_watch_flash(uint32_t width_us, strobe_record_t *rec)
         /* R11: the decision with the state of this module. The time is read immediately before the build and the
          * transmission, so the flash starts at this time or some microseconds later (never earlier). */
         int64_t now = esp_timer_get_time();
-        why = strobe_check_watch_flash(s_state == ST_ARMED, s_mode, s_tx_active, width_us, now, s_any_pulse,
+        /* seq_running is false: every transmission holds s_lock from its start to its end, so none is in progress
+         * while this function holds it. The mutex is the protection (one flash at a time). */
+        why = strobe_check_watch_flash(s_state == ST_ARMED, s_mode, false, width_us, now, s_any_pulse,
                                        s_last_end_us, s_any_watch, s_last_watch_us);
     }
     size_t n = 0;

@@ -142,9 +142,9 @@ const char *strobe_extend(uint32_t seconds, bool user, uint32_t auto_limit_s, ui
  *
  * strobe_watch_flash(): one watch flash of width_us for one watch frame of the sequencer. The decision is
  * strobe_check_watch_flash() (strobe_logic.c), made under the mutex with the state of this module: armed, normal
- * arm only (never bench arm), no sequence running, width 1 us to 40 us, 400 us or more after the end of the last
- * flash of any kind (R3), and 100 ms or more after the start of the last watch flash (R11). The module enforces
- * these rules itself; the settings are not the protection. The pulse comes from the RMT, as every other flash.
+ * arm only (never bench arm), no sequence running (the mutex), width 1 us to 40 us, 400 us or more after the end
+ * of the last flash of any kind (R3), and 100 ms or more after the start of the last watch flash (R11). The
+ * module enforces these rules itself; the settings are not the protection. The pulse comes from the RMT, as every other flash.
  * Blocks until the pulse is sent (some tens of microseconds). rec can be NULL; else it gets count 1, the width and
  * the estimated start (as strobe_flash()). The caller blanks the triggers (blank.h), as for every flash.
  * Returns NULL on success, otherwise the reason.

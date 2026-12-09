@@ -141,8 +141,9 @@ static void in_read_now(size_t *scan)
 bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms)
 {
     /* The bytes after the line of the running command start at s_in_head, at the start of a line. */
-    static char acc[CMDREQ_LINE_MAX + 2];
+    static char acc[IN_BUF];
     size_t acc_n = 0;
+    bool acc_over = false;     /* review F4: more raw bytes than acc holds: the line reader also refuses it */
     size_t scan = s_in_head;
     int64_t end = esp_timer_get_time() + (int64_t)ms * 1000;
     for (;;) {
@@ -153,13 +154,19 @@ bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms)
         for (; scan < s_in_len; scan++) {
             char c = s_in[scan];
             if (c == '\r' || c == '\n') {
-                cmdreq_urgent_t kind = cmdreq_urgent(acc, acc_n);
+                cmdreq_urgent_t kind = acc_over ? CMDREQ_URGENT_NONE : cmdreq_urgent(acc, acc_n);
                 if (kind != CMDREQ_URGENT_NONE && s_urgent != NULL) {
                     s_urgent(kind);   /* at once; the line itself runs later, as usual, with its ack */
                 }
                 acc_n = 0;
+                acc_over = false;
+            } else if (c == 0x03) {
+                acc_n = 0;            /* review F4: Ctrl-C clears the line, as the line reader */
+                acc_over = false;
             } else if (acc_n < sizeof(acc)) {
-                acc[acc_n++] = c;     /* a longer line gives NONE in cmdreq_urgent() */
+                acc[acc_n++] = c;
+            } else {
+                acc_over = true;
             }
         }
         if (esp_timer_get_time() >= end) {

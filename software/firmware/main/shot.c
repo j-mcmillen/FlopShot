@@ -68,8 +68,10 @@
 #define RADAR_WAIT_EXTRA_US 300000      /* longest wait for radar data after the window end */
 #define FRAME_SPIN_US       1500        /* watch frames: the last part of the wait for a frame is a busy wait */
 #define WATCH_LEAD_US       5000        /* frame 0 is this long after the watch start (first value) */
-#define WATCH_FLASH_MARGIN_US 50        /* R11: margin over 100 ms from the last watch flash (jitter) */
+#define RADAR_GATED_HOLDOFF_US 250000   /* X1: after a gated radar trigger, the detector listens again after this
+                                         * time (first value), so that a person at the tee gives few gated triggers */
 #define BALL_DONE_WAIT_MS   3000        /* 'ball present': the task took the request; its records can wait */
+#define BALL_STOP_TEXT      "The command 'stop' or 'disarm' came first. The ball gate stays closed."
 
 typedef enum { SQ_IDLE, SQ_READY, SQ_TRIGGERED, SQ_WAIT_SHUTTER, SQ_FLASH, SQ_COLLECT, SQ_SEND, SQ_LOCKOUT } sq_t;
 
@@ -166,6 +168,7 @@ static uint32_t s_w_period_us;
 static int64_t s_w_last_idx;
 static bool s_w_have_flash;
 static int64_t s_w_last_flash_us;
+static int64_t s_radar_rearm_us;        /* X1: 0, or the time to arm the radar detector again after a gated trigger */
 
 /*
  * Bank voltage before the shot: a low-priority task (core 0) measures it every BANK_PERIOD_US while the
@@ -316,9 +319,10 @@ static uint32_t trigger_src(uint32_t bit)
 static void rearm_detector(uint32_t bit)
 {
     if (bit == BIT_RADAR && s_radar_on) {
-        settings_t s;
-        settings_get(&s);
-        radar_detect_arm(s.radar_threshold, s.radar_blocks);
+        /* X1: not at once. A person who puts the ball on the tee moves in the beam; the detector listens again
+         * after RADAR_GATED_HOLDOFF_US (ready_housekeeping). Thus 'gated' counts detections, not every block. */
+        s_radar_rearm_us = esp_timer_get_time() + RADAR_GATED_HOLDOFF_US;
+        if (s_radar_rearm_us == 0) s_radar_rearm_us = 1;
     } else if (bit == BIT_MIC && s_mic_on) {
         mic_enable();
     }
@@ -448,6 +452,11 @@ static void watch_update(const char *stop_why)
     bool want = watch_frames_run(s_sess_mode, true, s_sess.ball_gate, g.gate, s_sess.watch_hz);
     if (!want) {
         watch_stop(stop_why);
+    } else {
+        /* M3 (b): an extension record between the 'state' record and watch_start() shows watch true. */
+        portENTER_CRITICAL(&s_gate_mux);
+        s_watch_on = true;
+        portEXIT_CRITICAL(&s_gate_mux);
     }
     send_state_if_changed(to_link_gate(g.gate), want);
     if (want && !s_w_on) {
@@ -496,7 +505,7 @@ static void ball_present_task(void)
     watch_ball_t act = watch_ball_present(false, true, s_sess_mode, s_sess.ball_gate, g.gate, &why);
     if (act == WATCH_BALL_OPEN && ((s_pend & (BIT_STOP | BIT_DISARM)) || atomic_load(&s_halt))) {
         act = WATCH_BALL_REFUSE;
-        why = "The command 'stop' or 'disarm' came first. The ball gate stays closed.";
+        why = BALL_STOP_TEXT;
     }
     if (act == WATCH_BALL_OPEN && !strobe_is_armed()) {
         act = WATCH_BALL_REFUSE;
@@ -505,9 +514,25 @@ static void ball_present_task(void)
     if (act == WATCH_BALL_OPEN) {
         watch_stop("ball present");
         send_state_if_changed(LINK_GATE_OPEN, false);
+        /* F1: no stale shutter bits of the watch frames into the next shot. */
+        absorb(0);
+        s_pend &= ~BITS_SHUT;
+        /* F3, F5: the records can wait for the link. Open only if no 'stop' or 'disarm' came in this time
+         * (stop_now() and shot_on_disarm() set s_halt before they close the gate) and the console still waits. */
+        bool opened = false;
         portENTER_CRITICAL(&s_gate_mux);
-        watch_gate_open(&s_gate, esp_timer_get_time(), s_sess.ball_hold_s);
+        if (!atomic_load(&s_halt) && atomic_load(&s_breq) == BREQ_TAKEN) {
+            watch_gate_open(&s_gate, esp_timer_get_time(), s_sess.ball_hold_s);
+            opened = (s_gate.gate == WATCH_GATE_OPEN);
+        }
         portEXIT_CRITICAL(&s_gate_mux);
+        if (!opened) {
+            act = WATCH_BALL_REFUSE;
+            why = BALL_STOP_TEXT;
+            if (!atomic_load(&s_halt)) {
+                watch_update("stop");   /* F5: the console gave up: a 'state' record corrects the "open" record */
+            }
+        }
     }
     ball_answer(act, why);
 }
@@ -555,8 +580,14 @@ static void watch_frame(int64_t idx, int64_t due_us)
         } else {
             flash_at = t_cam + s.camera_delay_us;
         }
+        if (flash_at != INT64_MIN && !watch_flash_plan(flash_at, s_w_have_flash, s_w_last_flash_us, &flash_at)) {
+            /* Contract section 7: R11 would move the flash more than 200 us: no flash on this frame. */
+            portENTER_CRITICAL(&s_wc_mux);
+            s_wc.late++;
+            portEXIT_CRITICAL(&s_wc_mux);
+            flash_at = INT64_MIN;
+        }
         if (flash_at != INT64_MIN) {
-            flash_at = watch_flash_at_us(flash_at, s_w_have_flash, s_w_last_flash_us, WATCH_FLASH_MARGIN_US);
             if (watch_wait_until(flash_at)) {
                 strobe_record_t sr;
                 blank_begin();   /* the microphone and the radar ignore the watch flash too (1.5 ms) */
@@ -593,6 +624,8 @@ static void watch_frame(int64_t idx, int64_t due_us)
         absorb(pdMS_TO_TICKS(1));
     }
     camera_window_close(&a, &b);
+    absorb(0);                 /* F1: the shutter bits of this frame do not go into a later shot */
+    s_pend &= ~BITS_SHUT;
 }
 
 /* ---------------------------------------------------------------------------------------------------------- */
@@ -720,6 +753,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     const settings_t *s = &r->set;
 
     /* TRIGGERED: the camera trigger first (no lock on this path), the record after. */
+    s_pend &= ~BITS_SHUT;   /* F1: no stale shutter bit (watch_frame() and ball_present_task() also absorb them) */
     camera_window_open(s->shutter_open_level);
     r->t_camera_us = camera_trigger(s->trigger_high_us);
     set_state(SQ_TRIGGERED);
@@ -880,6 +914,12 @@ static void ready_housekeeping(void)
     settings_t s;
     settings_get(&s);
     detectors_update(&s);
+    if (s_radar_rearm_us != 0 && now >= s_radar_rearm_us) {
+        s_radar_rearm_us = 0;
+        if (s_radar_on) {
+            radar_detect_arm(s.radar_threshold, s.radar_blocks);   /* X1: the end of the hold-off */
+        }
+    }
     if (now >= s_next_cal_us) {
         (void)camera_calibrate();
         s_next_cal_us = now + CAL_PERIOD_US;
@@ -959,8 +999,10 @@ static void task(void *arg)
                 portENTER_CRITICAL(&s_gate_mux);
                 watch_gate_start(&s_gate, mode, s_sess.ball_gate);
                 watch_gate_t gate = s_gate.gate;
-                portEXIT_CRITICAL(&s_gate_mux);
                 bool watch = watch_frames_run(mode, true, s_sess.ball_gate, gate, s_sess.watch_hz);
+                s_watch_on = watch;   /* M3 (b): before the record, for an extension record in between */
+                portEXIT_CRITICAL(&s_gate_mux);
+                s_radar_rearm_us = 0;
                 /* Review F1: the record first, then the detectors listen. The record can wait for the link (up to
                  * LINK_LOCK_WAIT_MS + LINK_WRITE_MS during a slow dump). While the task waits here, it cannot serve
                  * a trigger; with the detectors off, no trigger can come and start a shot late. A 'stop' or the end
@@ -1067,6 +1109,17 @@ static void task(void *arg)
         } else if (!armed || !strobe_is_armed()) {
             go_idle(disarm_reason(), "disarm");
         } else {
+            watch_gate_state_t gl;
+            gate_copy(&gl, NULL);
+            if (gl.gate != WATCH_GATE_NONE) {
+                /* M3 (a): with a gate, the 'state' record after the lock-out always comes (section 8.5), also if an
+                 * extension record during the shot sent the same pair. (open, watch) never occurs, so it differs. */
+                xSemaphoreTake(s_rec_mx, portMAX_DELAY);
+                s_sent_gate = LINK_GATE_OPEN;
+                s_sent_watch = true;
+                xSemaphoreGive(s_rec_mx);
+            }
+            s_radar_rearm_us = 0;   /* detectors_arm() in enter_ready() arms the radar detector */
             enter_ready();
         }
     }
@@ -1111,7 +1164,9 @@ uint32_t shot_gated(int64_t from_us, int64_t to_us, int64_t *us, uint32_t *src, 
     portENTER_CRITICAL(&s_hist_mux);
     copy = s_gated_ring;
     portEXIT_CRITICAL(&s_hist_mux);
-    return evring_window(&copy, from_us, to_us, us, src, max < EVRING_N ? max : EVRING_N);
+    uint32_t n = evring_window(&copy, from_us, to_us, us, src, max < EVRING_N ? max : EVRING_N);
+    evring_sort(us, src, n);   /* M4: time order, the oldest first (the pushes are in the order of the decision) */
+    return n;
 }
 
 esp_err_t shot_init(void)
@@ -1391,8 +1446,9 @@ void shot_print_ball(void)
         cmd_printf("Watch frames         not running (settings: watch_hz %u, watch_flash_div %u, ball_gate %u)\n",
                    (unsigned)s.watch_hz, (unsigned)s.watch_flash_div, (unsigned)s.ball_gate);
     }
-    cmd_printf("Watch counts         %u frames, %u flashes, %u no shutter, %u gated (from the last watch start)\n",
-               (unsigned)c.frames, (unsigned)c.flashes, (unsigned)c.no_shutter, (unsigned)c.gated);
+    cmd_printf("Watch counts         %u frames, %u flashes, %u no shutter, %u late, %u gated (from the last watch "
+               "start)\n", (unsigned)c.frames, (unsigned)c.flashes, (unsigned)c.no_shutter, (unsigned)c.late,
+               (unsigned)c.gated);
     cmd_printf("Gated triggers       %u since start-up\n", (unsigned)g.gated);
     if (refusedn > 0) {
         cmd_printf("Watch flash refused  %u times. Last reason: %s\n", (unsigned)refusedn,
@@ -1433,7 +1489,19 @@ static int ball_present(void)
         }
         got = cmd_wait(s_ball_done, BALL_DONE_WAIT_MS);   /* the task took it: its records can wait for the link */
     }
-    if (!got) return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+    if (!got) {
+        /* F5: the console gives up. The task then does not open the gate (it checks TAKEN) and sends a 'state'
+         * record that corrects its "open" record. If the task answered just now, use its answer. */
+        int taken = BREQ_TAKEN;
+        if (atomic_compare_exchange_strong(&s_breq, &taken, BREQ_CANCELLED)) {
+            return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+        }
+        got = (xSemaphoreTake(s_ball_done, 0) == pdTRUE);
+        if (!got) return refused("The sequencer did not answer. Type 'ball' to see the gate.");
+    }
+    if (atomic_load(&s_halt)) {
+        return refused(BALL_STOP_TEXT);   /* F3: a 'stop' or 'disarm' during the wait wins, also after the opening */
+    }
     if (s_ball_act == WATCH_BALL_REFUSE) return refused(s_ball_why != NULL ? s_ball_why : "Not known.");
     if (s_ball_act == WATCH_BALL_ALREADY) {
         cmd_printf("The ball gate is already open.\n");

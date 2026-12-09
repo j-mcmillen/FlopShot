@@ -67,6 +67,7 @@ typedef struct {
     uint32_t frames;       /* watch frames triggered */
     uint32_t flashes;      /* watch flashes given */
     uint32_t no_shutter;   /* lit frames without a flash: the two shutters were not open within shutter_timeout_us */
+    uint32_t late;         /* lit frames without a flash: R11 would move the flash more than 200 us (contract 7) */
     uint32_t gated;        /* triggers that the gate blocked */
 } link_watch_counts_t;
 

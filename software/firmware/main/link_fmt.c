@@ -69,8 +69,8 @@ _Static_assert(FITS(STATE_READY_LINE_MAX), "the state ready record must fit in o
 #define WATCH_START_LINE_MAX \
     (LIT("{\"t\":\"watch\",\"ev\":\"start\",\"start_us\":,\"period_us\":,\"flash_div\":,\"width_us\":}") + I64 + 3u * U32)
 #define WATCH_STOP_LINE_MAX \
-    (LIT("{\"t\":\"watch\",\"ev\":\"stop\",\"frames\":,\"flashes\":,\"no_shutter\":,\"gated\":,\"why\":\"\"}") \
-     + 4u * U32 + LINK_WATCH_WHY_MAX)
+    (LIT("{\"t\":\"watch\",\"ev\":\"stop\",\"frames\":,\"flashes\":,\"no_shutter\":,\"late\":,\"gated\":," \
+         "\"why\":\"\"}") + 5u * U32 + LINK_WATCH_WHY_MAX)
 _Static_assert(FITS(WATCH_START_LINE_MAX), "the watch start record must fit in one line");
 _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must fit in one line");
 
@@ -386,6 +386,7 @@ static void watch_counts(jsonw_t *w, const link_watch_counts_t *c)
     jsonw_key(w, "frames");     jsonw_u32(w, c->frames);
     jsonw_key(w, "flashes");    jsonw_u32(w, c->flashes);
     jsonw_key(w, "no_shutter"); jsonw_u32(w, c->no_shutter);
+    jsonw_key(w, "late");       jsonw_u32(w, c->late);   /* contract section 7 */
     jsonw_key(w, "gated");      jsonw_u32(w, c->gated);
 }
 
