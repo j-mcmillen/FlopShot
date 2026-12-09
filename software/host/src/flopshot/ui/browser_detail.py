@@ -1,0 +1,130 @@
+"""The detail of the selected record in the shot browser.
+
+It uses the widgets of the last-shot view (design 10.1): the two images with zoom, the checks
+list and the radar plot. The window reads the record from the disk in a worker thread
+(``read_detail``, ``flopshot.storage.reader``) and gives the result to ``show_record``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QSplitter, QVBoxLayout, QWidget
+
+from flopshot.storage import reader
+from flopshot.ui import style
+from flopshot.ui.browser_model import local_text, reports_text, verdict_colour, verdict_text
+from flopshot.ui.fit import ElidedLabel
+from flopshot.ui.last_shot import TRIGGER_TEXT, ChecksList, ImagePair
+from flopshot.ui.radar_plot import RadarPlot
+
+
+@dataclass(frozen=True, slots=True)
+class Detail:
+    """A record read from the disk, with its images (worker thread, no Qt)."""
+
+    record: Any
+
+
+def read_detail(folder: Path) -> Detail:
+    """Worker thread: the record with its images and radar data."""
+    return Detail(reader.read_record(Path(folder), load_images=True))
+
+
+class DetailPanel(QWidget):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.summary: Any = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        header = QHBoxLayout()
+        self.badge = QLabel("-")
+        style.set_font(self.badge, 18, bold=True)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setMinimumWidth(110)
+        self.info = ElidedLabel()
+        style.set_font(self.info, 13, bold=True)
+        header.addWidget(self.badge)
+        header.addWidget(self.info, 1)
+        layout.addLayout(header)
+        self.labels = ElidedLabel()
+        layout.addWidget(self.labels)
+        self.image_pair = ImagePair()
+        self.checks_list = ChecksList()
+        self.checks_list.setMinimumWidth(260)
+        self.radar_plot = RadarPlot()
+        top = QSplitter(Qt.Orientation.Horizontal)
+        top.addWidget(self.image_pair)
+        top.addWidget(self.checks_list)
+        top.setStretchFactor(0, 3)
+        top.setStretchFactor(1, 1)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.addWidget(top)
+        split.addWidget(self.radar_plot)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        layout.addWidget(split, 1)
+        self.show_none("No record selected")
+
+    def _header(self, summary: Any) -> None:
+        self.summary = summary
+        self.badge.setText(verdict_text(summary))
+        self.badge.setStyleSheet(style.badge_css(verdict_colour(summary)))
+        info = [f"#{summary.number:04d}", str(summary.session_name)]
+        if summary.trigger:
+            info.append(TRIGGER_TEXT.get(summary.trigger, f"{summary.trigger} trigger"))
+        when = local_text(summary.created_utc)
+        if when:
+            info.append(when)
+        self.info.setText("   ".join(info))
+        self.show_labels(summary)
+
+    def show_labels(self, summary: Any) -> None:
+        parts = [
+            f"Club {summary.club or '-'}",
+            f"Ball {summary.ball or '-'}",
+            summary.player or "no player",
+        ]
+        reports = reports_text(summary)
+        if reports:
+            parts.append(reports.upper())
+        if summary.note:
+            parts.append(f"Note: {summary.note}")
+        self.labels.setText("   ".join(parts))
+
+    def show_none(self, text: str) -> None:
+        self.summary = None
+        self.badge.setText("-")
+        self.badge.setStyleSheet(style.badge_css(style.NEUTRAL))
+        self.info.setText(text)
+        self.labels.setText("")
+        self.image_pair.show_text("no record")
+        self.checks_list.show_checks(None, "No record")
+        self.radar_plot.clear_plot("No record")
+
+    def show_loading(self, summary: Any) -> None:
+        self._header(summary)
+        self.image_pair.show_text("loading")
+        self.checks_list.show_checks(None, "Loading")
+        self.radar_plot.clear_plot("Loading")
+
+    def show_record(self, summary: Any, detail: Detail) -> None:
+        self._header(summary)
+        record = detail.record
+        if summary.kind == "missed":
+            self.image_pair.show_text("a missed-shot record has no images")
+            status = getattr(record, "status", None) or "-"
+            self.checks_list.show_checks(None, f"Missed-shot record: status {status}")
+        else:
+            self.image_pair.show_record(record)
+            self.checks_list.show_checks(getattr(record, "checks", None))
+        self.radar_plot.show_record(record)
+
+    def show_error(self, summary: Any, text: str) -> None:
+        self._header(summary)
+        self.image_pair.show_text("the record cannot be read")
+        self.checks_list.show_checks(None, text)
+        self.radar_plot.clear_plot(f"The record cannot be read: {text}")

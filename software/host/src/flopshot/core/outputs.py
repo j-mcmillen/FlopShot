@@ -206,6 +206,33 @@ class LabelsChanged:
 
 
 @dataclass(frozen=True, slots=True)
+class LabelEditResult:
+    """The answer to one ``EditRecordLabels`` of the shot browser (``request``: its number).
+
+    ``ok``: the core accepted the change (``LabelsChanged`` came before this answer) or the
+    labels had the change already. False: the core refused it (``text`` tells why)."""
+
+    t_ns: int
+    number: int
+    request: int
+    ok: bool
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
+class LabelsNotWritten:
+    """The storage writer could not write labels.json of a record (the labels that
+    ``LabelsChanged`` gave are not on the disk). ``forgotten``: the core does not keep the
+    labels of the record any more (a record outside the label book): the shot browser reads
+    them from the disk again."""
+
+    t_ns: int
+    number: int
+    forgotten: bool
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class CurrentValues:
     t_ns: int
     club: str | None
@@ -249,6 +276,8 @@ CoreEvent = (
     | RecordWritten
     | DumpProgress
     | LabelsChanged
+    | LabelEditResult
+    | LabelsNotWritten
     | CurrentValues
     | DiskStatusEvent
     | Message

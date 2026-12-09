@@ -51,7 +51,7 @@ With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while 
 | History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
 | Messages | The warnings and the errors of the app. Errors are red. |
 
-The menu "Tools" opens the settings window and the setup preview. The menu "Connection" connects the controller or a camera again.
+The menu "Tools" opens the settings window, the setup preview and the shot browser. The menu "Connection" connects the controller or a camera again.
 
 The arm state shows "ARMED" only when the controller reported the arm. It never shows "NOT ARMED" when the strobe can be armed:
 
@@ -105,6 +105,29 @@ The menu "Tools" opens these windows.
 
 - Settings: the controller settings (with their ranges), the camera controls, the arm time and the bench arm. The bench arm is only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on the bench arm button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm: Enter, Space, Esc and Y give "No". Without a session, the window shows "No session: not sent." for each change. It reads the controller settings when the next session starts.
 - Setup preview: the live image of each camera, with a centre cross and a focus value. It opens only while a session runs. The app disarms the strobe when the preview opens, and it does not arm while the preview is open. Close the preview before you push R. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames.
+
+### Shot browser
+
+The shot browser shows the recorded sessions and records. Use it to examine the records, to change the labels, to see the statistics and to export a data set. Select "Shot browser" in the menu "Tools". The browser opens also without a session and while a session records.
+
+1. Select one or more sessions in the list at the left. To find a session, type a part of its name.
+2. Set the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range, and a text of the note. "Clear filters" removes all the filters. The count shows the number of records that the filters let through.
+3. Click a record in the table. The tab "Record" shows its images, its checks and its radar data. Turn the mouse wheel on an image to zoom. Click a column title to sort the table.
+4. To change the labels of one record, select the record. Select a club, a ball type or a player in the list, or type a value and push Enter. Type the note and push Enter (or "Save note"). Click "False trigger" or "Bad capture". Each change goes into the history of `labels.json`. "Undo" sets the last change back.
+5. To change more than one record, select the records (Ctrl+click or Shift+click). Select the club, the ball type or the player: the browser asks, then changes all the selected records. "Mark bad" and "Mark good" set or clear the bad-capture report of the selected records. The browser does not delete a record.
+6. To find the records without a club, a ball type or a player, select "(none)" in that filter.
+
+The tab "Statistics" shows the statistics of the selected sessions. "Save CSV..." writes a CSV file with one row for each session. "Save report..." writes an HTML page with charts. The default folder is `reports` in the data root.
+
+"Export the shown records..." exports the records that the filters show. Select "Manifest only" (the manifest gives the paths of the original files) or "Manifest and a copy of the files". Give a new folder (the default is a new folder in `exports` in the data root). Push "Export". Wait until the window shows the result.
+
+- A change of a record of the session that the app records goes to the capture core. The core writes it in sequence with the label keys of the main window. If the core refuses the change (for example, the labels changed at the same time), the message line of the browser shows it in red. Do the change again.
+- If the session ended before the browser sent a change, the browser shows "The session ended. Do the change again.".
+- The browser does not close while an export runs or while a label change is not complete. Wait, then close it again. The app does not close then either.
+- The questions and the file windows of the browser do not block the Stop button of the main window.
+- A session that a different FlopShot app has open is locked. The browser shows an error and does not change its records. Close the other app, then try again.
+- The browser does its file work in its own threads. Thus the capture does not wait for the browser. It reads the session that the app records again after each record.
+- The keys of the main window do not operate in the browser. Esc in the browser sends stop to the controller, as in the other windows of the app. The browser stays open.
 
 ### Fault
 
@@ -223,6 +246,19 @@ The app keeps the sessions in the data root. The default data root is `%USERPROF
 - The app shows a warning when the free space on the disk of the data root is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB. These limits use the GB unit of Windows Explorer (1024 x 1024 x 1024 bytes).
 - To read a session in Python, use `flopshot.storage.read_session` and `flopshot.storage.read_record`.
 - For programmers: while a session is open, the storage writer (`flopshot.storage.StorageWriter`) writes the records, `labels.json`, `session.json` and `events.jsonl`. The link package writes `link.log`. Give it the records, the `labels.json` changes (`submit_labels`), the `session.json` changes (`submit_session_update`) and the events (`submit_event`). It calls the result callback in its own thread. Do not call `wait_idle` or `close` in the result callback: the writer thread would wait for itself. Close the writer before `Session.end`, and do not call `Session.end` in the core thread.
+
+## Dataset tools
+
+The package `flopshot.dataset` reads the sessions of the data root. The shot browser of the app (menu item "Shot browser") uses it. The design is in [the capture app design](../docs/capture-app-design.md), section 16.
+
+- **Index.** `DataIndex(data_root)` lists the sessions and a summary of each finished record. It reads only the JSON files, not the images. It ignores the `.partial` folders and skips a damaged record (`problems`). `Filter` and `apply` select records.
+- **Labels.** `Editor` changes `labels.json` of one record or of many records, with undo. "Mark as bad" sets the report `bad_capture`. The editor never deletes a file. It does not change a session that another app has open. A record of the session that the app records goes through the core.
+- **Statistics.** `stats_by_session` gives the counts of each session (the same counts as the session row). `write_csv` writes one row for each session. `write_report` writes an HTML page with charts. The default folder is `<data root>\reports`.
+- **Export.** `export_manifest` writes `manifest.jsonl` and `export.json`, with or without a copy of the record folders. [The data set export](../docs/dataset-export.md) gives the format. The export never changes the data root. On the disk of the data root, a copy must leave 10 GB free.
+
+To measure the time of the index for 50 sessions of 500 records, do the command (the last number is the number of read threads; the shot browser uses 4):
+
+    uv run python tests/bench_dataset_index.py 50 500 4
 
 ## Make the example session again
 

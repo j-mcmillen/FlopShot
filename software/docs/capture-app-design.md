@@ -340,7 +340,7 @@ A request that fails because the link was not connected before the write is not 
 
 ## 10. Screens
 
-The app has a main window and these other windows: the start-session window, the settings window, the setup preview and the fault window. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
+The app has a main window and these other windows: the start-session window, the settings window, the setup preview, the fault window and the shot browser. All windows show the events of the core. They send commands only to the core (section 9.1). They never send a link command.
 
 ### 10.1 Main window
 
@@ -411,6 +411,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
 | Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
+| Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 
 The tabs of the settings window:
 
@@ -434,6 +435,22 @@ The setup preview:
 - The app does not decode a JPEG frame when the size in its header is not the size of the frame.
 
 Esc in the setup preview sends `stop` and closes the preview.
+
+The shot browser:
+
+- The menu "Tools" opens it. It opens also without a session and while a session records. The app opens one shot browser only.
+- Left: the sessions (select one or more) and the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range and the text of the note. Each filter field lets through the records that have one of its selected values. All filter fields must agree. The entry "(none)" of club, ball and player lets through the records without a value. The count gives the shown records and the records of the selected sessions. The Find box shows only the sessions with its text. A session that the Find box hides is not part of the selection.
+- Middle: the records table. Click a column title to sort. Select one or more rows.
+- Tab "Record": the images (with zoom), the checks and the radar plot of the selected record, read from the disk. The labels of the selected record: club, ball, player, note, false trigger, bad capture and Undo. Undo is available only when the record has a change of the user. With more than one row selected: club, ball and player for all of them, "Mark bad" and "Mark good" (`reports.bad_capture`). The app asks before a change of more than one record. The browser does not delete a record. The record tab never shows a record that is not selected.
+- The browser reads the records again after each new record and label change of the session that this app records. This read never changes a label field that the user edits: a field with the keyboard focus, a text that the user changed and did not send, or a value that waits for its change.
+- A change of a record of the session that this app records goes to the core (command `EditRecordLabels` with a request number). The storage writer writes it, in sequence with the label keys. The core sends one answer for each command (`LabelEditResult`). The browser shows a refusal of the core in its message line, and the field shows the stored value again. A change of the running session waits until the core answered the change before it. Thus the change starts from the labels that the core accepted. The browser shows the labels of `LabelsChanged` until `labels.json` has them.
+- For a record of a different session, the browser takes the session lock for the time of the change. If a different app holds the lock, the browser shows an error and does not change the record.
+- Tab "Statistics": the statistics of the selected sessions, one row for each count. "Save CSV" writes one row for each session (UTF-8 with a byte order mark for Excel). "Save report" writes an HTML page with charts. The default folder is `<data root>\reports`.
+- "Export the shown records": the export takes the records that the filter shows. Select "Manifest only" or "Manifest and a copy of the files", and a new folder. The default folder is `<data root>\exports`. The window shows the progress and the result.
+- The questions and the file windows of the browser are not modal. Thus the Stop button of the main window operates while they are open.
+- The browser does its file work in its own threads. Thus the capture does not wait for the browser. After a record of the session that this app records, the browser calculates the statistics again only for that session and for the total. A burst of label changes (a change of many records) changes the table one time.
+- The browser does not close while an export runs or while a label change is not complete. The main window asks the browser before it closes. If the browser cannot close, the main window does not close.
+- The keys of the main window do not operate in the browser. Esc in the browser sends `stop`. The browser stays open.
 
 ## 11. Keyboard
 
@@ -551,6 +568,8 @@ The core sends each completed record to a list of "record consumers". At this ti
 - **Outputs** get the shot data. The first output is the link to OpenGolfSim.
 
 These later parts do not change the capture, the record format or the link.
+
+**Dataset tools (milestone 6, issues #39 and #40).** The package `flopshot.dataset` reads the data root for the shot browser and makes the statistics and the export. It does not import Qt. The index reads only `session.json`, `shot.json`, `missed.json` and `labels.json`. It ignores the `.partial` folders and skips a damaged record (the browser shows the problem). The shot browser changes only `labels.json` (history source `"browser"`; "mark as bad" sets `reports.bad_capture`, and nothing is deleted). A record of the session that the app records now goes through the core (command `EditRecordLabels`, then `submit_labels` of the storage writer), so the change is in order with the label keys. The core refuses the change if the labels changed after the browser read them: the history of the new labels must start with the history that the core knows. For a record in the label book, the core knows the labels of the book. For an older record, the core keeps the labels that it accepted from the browser in this run. The core answers each command with `LabelEditResult` (accepted, no change, or refused). If the storage writer cannot write `labels.json`, the core sends `LabelsNotWritten`, and it forgets the labels of an older record. For a record of another session, the browser takes the session lock for the time of the write and uses the atomic rewrite of `labels.json`. If another app has the session open, the browser does not change it. The index reads a record again if a file could not be read for a moment (for example, a different program had the file open). The statistics use the counts of the session row (`core.counts`). The total of more than one session counts each record one time. The app writes them as a CSV file and as an HTML page with inline SVG charts (`<data root>\reports`). [The data set export](dataset-export.md) gives the manifest of the export.
 
 ## 17. Items that are open
 

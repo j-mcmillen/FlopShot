@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
+from flopshot.storage.model import Labels
+
 Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
 CameraName = Literal["a", "b"]
@@ -55,6 +57,26 @@ class SetNote:
     """Key N: the note of the last record."""
 
     text: str
+
+
+@dataclass(frozen=True, slots=True)
+class EditRecordLabels:
+    """The shot browser (milestone 6) changed the labels of a record of this session.
+
+    ``labels``: the complete new labels (the browser read labels.json and applied its change).
+    The core gives them to the storage writer (``submit_labels``), in order with the label
+    changes of the keys, and answers with ``LabelsChanged``. It refuses the change (a warning)
+    if the labels of the record changed after the browser read them: the history of the new
+    labels must start with the history that the core knows.
+
+    ``request``: a number of the browser. The core answers each command with exactly one
+    ``LabelEditResult`` with this number (accepted, no change, or refused).
+    """
+
+    number: int
+    kind: str
+    labels: Labels
+    request: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,6 +184,7 @@ Command = (
     | SetCurrent
     | ApplyCurrent
     | SetNote
+    | EditRecordLabels
     | ManualTrigger
     | StopController
     | EndSession

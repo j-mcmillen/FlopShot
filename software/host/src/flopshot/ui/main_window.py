@@ -7,8 +7,9 @@ Keys (design 11): they operate when the main window has the focus and no text fi
 active. Exception (safety): Esc always sends ``Stop()`` in the main window, also from a text
 field. Esc in a dialog of the main window also sends ``Stop()``; the dialog then gets the key
 as usual (the setup preview closes, the fault window stays open). A window that sends
-``Stop()`` for Esc itself (the settings window, ``SENDS_STOP_ON_ESC``) gets no second one. The
-Stop button always operates. The Stop path never raises: a failure is shown as a message.
+``Stop()`` for Esc itself (the settings window and the shot browser, ``SENDS_STOP_ON_ESC``) gets
+no second one. The Stop button always operates. The Stop path never raises: a failure is shown
+as a message.
 """
 
 from __future__ import annotations
@@ -39,7 +40,8 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
-from flopshot.ui import preview_window, settings_window, style
+from flopshot.storage.session import default_data_root
+from flopshot.ui import browser_window, preview_window, settings_window, style
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.fit import ElidedButton
@@ -230,8 +232,12 @@ class MainWindow(QMainWindow):
         self.settings_action.triggered.connect(self.open_settings)
         self.preview_action = QAction("Setup preview...", self)
         self.preview_action.triggered.connect(self.open_preview)
+        # The shot browser opens also without a session and while a session records.
+        self.browser_action = QAction("Shot browser...", self)
+        self.browser_action.triggered.connect(self.open_browser)
         tools.addAction(self.settings_action)
         tools.addAction(self.preview_action)
+        tools.addAction(self.browser_action)
         connection = bar.addMenu("&Connection")
         for target, text in (
             ("controller", "Connect the controller again"),
@@ -444,8 +450,21 @@ class MainWindow(QMainWindow):
         return ok
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt name)
+        # The shot browser first: it refuses while an export runs or a label change is not
+        # complete. Then the app does not close (no hidden window keeps the app running).
+        browser = browser_window.find_browser(self)
+        reason = None if browser is None else browser.close_refusal()
+        if browser is not None and reason is not None:
+            event.ignore()
+            self.close_after_end = False
+            self.messages.add("info", "", f"Shot browser: {reason}")
+            browser.show()
+            browser.raise_()
+            return
         state = self.proxy.state
         if state == "none":
+            if browser is not None:
+                browser.close()
             self.countdown.stop()
             app = QApplication.instance()
             if app is not None:
@@ -523,6 +542,14 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         settings_window.open_settings(self, self.proxy)
+
+    def open_browser(self) -> None:
+        root = self.data_root if self.data_root is not None else default_data_root()
+        try:
+            browser_window.open_browser(self, self.proxy, root)
+        except Exception as exc:  # for example a damaged data root: the capture continues
+            log.exception("shot browser")
+            self.messages.add("error", "app", f"The shot browser did not open: {exc}")
 
     def open_preview(self) -> None:
         if self.proxy.state != "running":
