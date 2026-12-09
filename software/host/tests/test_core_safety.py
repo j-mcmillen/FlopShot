@@ -35,6 +35,9 @@ ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench)\b",
 #: ``arm``, ``arm bench``, ``flash``, ``flashtest``, ``hold``, ``selftest``). The firmware
 #: compares the command word with strcmp: lower case only.
 CONSOLE_ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(arm|flash|flashtest|hold|selftest)\b")
+#: Protocol 3 (issues #53 and #54): the command that opens the ball gate, so that a trigger
+#: can fire the strobe. Only the arm manager sends it (through its ArmLink).
+GATE_TEXT = re.compile(r"^\s*(@\d+\s+)?ball\s+present\b", re.IGNORECASE)
 #: Word constants that are not commands: the ``flash`` key of a controller record (the checks,
 #: the fake shot record and the radar plot of the UI), and the word lists of the link client
 #: (the ack time-outs and the arm guard). Exact text, file by file: "flash 1" is still found.
@@ -51,7 +54,11 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
 def is_arm_command(line: str) -> bool:
     """True for a line that would arm, extend the arm or fire the emitters: ``ready ...``,
     ``bench``, or a firmware console command (``arm``, ``flash``, ``hold``, ...)."""
-    return ARM_TEXT.search(line) is not None or CONSOLE_ARM_TEXT.search(line) is not None
+    return (
+        ARM_TEXT.search(line) is not None
+        or CONSOLE_ARM_TEXT.search(line) is not None
+        or GATE_TEXT.search(line) is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -69,6 +76,7 @@ def is_arm_command(line: str) -> bool:
         "hold",
         "selftest",
         "arm",
+        "ball present",
         "",
     ],
 )
@@ -171,6 +179,7 @@ def test_the_arm_manager_has_the_three_arm_commands() -> None:
     texts = [t for _, t in _string_constants(ARM_MODULE)]
     for prefix in ("ready ", "ready auto ", "ready bench "):
         assert prefix in texts
+    assert "ball present" in texts  # the gate command: only the arm manager has its text
     # The manager sends them only through its ArmLink: no other module makes one.
     makers = []
     key_users: set[str] = set()

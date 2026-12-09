@@ -40,8 +40,8 @@ from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.arm import GATE_TAGS, ArmManager, ArmPrep, check_arm_time
 from flopshot.core.arm import TAGS as ARM_TAGS
-from flopshot.core.arm import ArmManager, check_arm_time
 from flopshot.core.assembly import ShotAssembly
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
@@ -53,6 +53,7 @@ from flopshot.core.labelling import FAILED, OPEN, WRITING, Change, LabelBook
 from flopshot.core.missed import OpenDump
 from flopshot.core.safety import Requester, SafeLink
 from flopshot.core.shots import CLOSED_SESSION_END, ShotContext
+from flopshot.core.tee import TAG_SETTINGS, TEE_SETTINGS, TEE_TAGS, TeeManager, WatcherFactory
 from flopshot.link.client import (
     ClockMeasured,
     ControllerRestart,
@@ -71,6 +72,7 @@ from flopshot.link.protocol import (
     Dump,
     DumpDet,
     DumpEnd,
+    DumpGated,
     DumpRadar,
     Fault,
     Hello,
@@ -79,6 +81,7 @@ from flopshot.link.protocol import (
     ShotDet,
     ShotEnd,
     State,
+    Watch,
 )
 from flopshot.storage import labels as lab
 from flopshot.storage import names
@@ -154,6 +157,9 @@ class Core:
         link_jobs: Jobs | None = None,
         disk_jobs: Jobs | None = None,
         arm_jobs: Jobs | None = None,
+        gate_jobs: Jobs | None = None,
+        tee_jobs: Jobs | None = None,
+        tee_factory: WatcherFactory | None = None,
         disk_usage: UsageFunction | None = None,
         data_root: Path | None = None,
         app: AppInfo | None = None,
@@ -229,7 +235,11 @@ class Core:
             link,
             arm_jobs or JobRunner(self.put, "core-arm-jobs"),
             _stored_arm_time(session) or self.config.arm_time_s,
+            gate_jobs=gate_jobs or JobRunner(self.put, "core-gate-jobs"),
         )
+        # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
+        self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
+        self.tee.load()  # a session that the app opens again keeps its settings
         # SetPreview(True) while a shot record is open (or its trigger-mode frames wait for
         # the shot record): the stream mode waits for the end of the record.
         self._preview_mode_pending = False
@@ -309,8 +319,11 @@ class Core:
             self._on_line(item)
         elif isinstance(item, Frame):
             # Only a wake-up: the frame stays in the ring of the camera service, and the
-            # matching takes it from there (frames.py).
+            # matching takes it from there (frames.py). The watch frames of the tee watcher
+            # go first: they never go into a shot record.
             self._last_trigger_frame_ns = self.clock.now_ns()
+            if self.tee.runs:
+                self.tee.collect()
             self.assembly.try_complete()
         elif isinstance(item, FrameExpired):
             self._on_expired(item.frame)
@@ -354,6 +367,7 @@ class Core:
             self.assembly.on_tick(now)
             self.dumps.on_tick(now)
             self.arm.on_tick(now)
+            self.tee.on_tick(now)
             self._preview_mode_after_record()
             self._camera_settings_after_first_frame()
             self._check_stale(now)
@@ -374,6 +388,10 @@ class Core:
                 listener(event)
             except Exception:
                 log.exception("core: a listener failed")
+
+    def write_task(self, name: str, fn: Callable[[], object]) -> None:
+        """A file write in the storage writer thread, in order with the records."""
+        self._write_task(name, fn)
 
     def _write_task(self, name: str, fn: Callable[[], object]) -> None:
         """A file write in the storage writer thread, in order with the records."""
@@ -464,6 +482,7 @@ class Core:
 
     def shot_started(self, number: int, shot_id: int | None) -> None:
         self.emit(out.ShotStarted(self.clock.now_ns(), number, shot_id))
+        self.tee.on_shot_started(number, shot_id)
 
     def shot_finished(self, record: ShotRecord, problems: list[str], reason: str) -> None:
         if problems:
@@ -471,6 +490,8 @@ class Core:
         relation = self.relation(record.controller.boot_id)
         if relation is not None:
             self._warn_if_stale(relation)
+        self.tee.on_shot_record(record)  # the camera delay for the watch frames
+        record.tee = self.tee.record_tee(record.number)
         checks = record.checks or {}
         failed = tuple(
             r.get("name", "")
@@ -557,6 +578,50 @@ class Core:
 
     # ================================================================== link
 
+    # ------------------------------------------------------------------ tee watcher host
+
+    def tee_may_open(self) -> str:
+        """For the arm manager (any thread): why ``ball present`` must not go now."""
+        return self.tee.may_open()
+
+    def tee_arm_prep(self) -> ArmPrep | None:
+        return self.tee.arm_prep_fn()
+
+    def tee_arm_prepared(self, prep: object) -> None:
+        self.tee.on_arm_prep(prep)
+
+    def submit_link_job(self, tag: str, fn: Callable[[SafeLink], object]) -> None:
+        """A job with the SafeLink of the core in the link job thread (no arm command)."""
+        link = self._link
+        if link is None:
+            self.put(JobDone(tag, None, LinkError("no link")))
+            return
+        self._link_jobs.submit(tag, lambda: fn(link))
+
+    def controller_values(self, values: dict[str, Any]) -> None:
+        """New values of controller settings that the core set (the tee watcher)."""
+        if self.controller_settings is not None:
+            self.controller_settings.update(values)
+
+    def jsonl_settings(self, name: str, old: object, new: object) -> None:
+        self._jsonl("settings", "controller", name, old, new)
+
+    def tee_label_change(
+        self, number: int, update: Callable[[Labels], Labels], what: str, report: str | None
+    ) -> None:
+        """A label change of the tee watcher for record ``number`` (also an older record):
+        the object ``tee`` and the automatic false-trigger report (source "auto")."""
+        change = self.labels.change_record(number, update, what)
+        if report is not None and change.action in ("open", "write"):
+            events, utc = self.session.events, self.utc_text()
+            self._write_task(
+                "events.jsonl report",
+                lambda: events.report(number, report, utc=utc, source=lab.AUTO),
+            )
+        if change.action == "none":
+            return
+        self._apply_change(change)
+
     def drop_queued_trig(self) -> None:
         """Each ``stop`` (arm manager): a ``trig`` that waits must not follow a new arm."""
         dropped = self._link_jobs.drop_queued({"trig"})
@@ -576,15 +641,20 @@ class Core:
 
     def _on_line(self, item: LineReceived) -> None:
         rec = item.item
+        if isinstance(rec, Shot):
+            self.tee.on_shot_line(item.t_ns, rec)  # the watch frames end before a shot
         if isinstance(rec, Shot | Radar | ShotDet | ShotEnd):
             self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
-        elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd):
+        elif isinstance(rec, Watch):
+            self.tee.on_watch(item.t_ns, rec)
+        elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
             self.dumps.on_ack_line(item.line, rec)
         elif isinstance(rec, State):
             self._jsonl("state", dict(rec.raw))
             self.arm.on_state(item.t_ns, rec.state, rec.mode, rec.seconds, rec.fault, rec.reason)
+            self.tee.on_state(item.t_ns, rec)
         elif isinstance(rec, Fault):
             self._jsonl("fault", dict(rec.raw))
             self.arm.on_fault(item.t_ns, rec.text or "fault (no text)")
@@ -620,6 +690,7 @@ class Core:
             self._link_job("get_initial", "get")
         self._retry_restore()
         self.arm.on_link()
+        self.tee.on_link()
 
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
@@ -628,12 +699,14 @@ class Core:
         self.warn("link", DISCONNECT_TEXT)
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
+        self.tee.on_link()
 
     def _on_restart(self, item: ControllerRestart) -> None:
         """Design 7.2, steps 1 to 6."""
         old_boot_id = self.boot_id
         # 1. Not armed: the controller is disarmed after a restart.
         self.arm.on_restart()
+        self.tee.on_restart()
         self._restore_retry = None
         # 2. Complete the open shots and the dump as incomplete (with the old start-up).
         self.assembly.close_all("restart")
@@ -660,8 +733,15 @@ class Core:
 
     def _on_job(self, done: JobDone) -> None:
         tag = done.tag
-        if tag in ARM_TAGS:
+        if tag in GATE_TAGS:
             self.arm.on_job(done)
+            self.tee.on_gate_job(done)
+        elif tag in ARM_TAGS:
+            self.arm.on_job(done)
+        elif tag in TEE_TAGS:
+            self.tee.on_job(done)
+        elif tag == TAG_SETTINGS:
+            self.tee.on_settings_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -699,6 +779,9 @@ class Core:
             self.session_settings = dict(settings)
 
     def _submit_restore(self, wanted: dict[str, Any], attempt: int) -> None:
+        # The tee watcher settings are not restored: the tee watcher sends them in IDLE and
+        # before each arm, in the order of the rate rule (contract section 3).
+        wanted = {k: v for k, v in wanted.items() if k not in TEE_SETTINGS}
         link = self._link
         if link is not None:
             self._link_jobs.submit(
@@ -739,7 +822,10 @@ class Core:
         """A trigger-mode frame that nobody took: an orphan frame (design 7, format 6.4).
 
         The core takes each frame that it uses from the ring, so such a frame never expires.
+        A watch frame of the tee watcher is never an orphan frame: it is dropped.
         """
+        if self.tee.is_watch_frame(frame):
+            return
         self._submit_orphan(frame)
 
     def _submit_orphan(self, frame: Frame) -> None:
@@ -983,6 +1069,8 @@ class Core:
             self._set_camera_controls(c.camera, c.controls)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
+        elif isinstance(c, cmd.SetTeeWatch):
+            self.tee.set_tee_watch(c.enabled, c.config)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -1047,7 +1135,9 @@ class Core:
                 return self._refuse_labels(f"{what} was not written; its labels cannot change")
             if not _continues(labels, entry.labels):
                 return self._refuse_labels(stale)
-            if labels == entry.labels:
+            # The object "tee" belongs to the app (the tee watcher), not to the browser.
+            labels = labels.with_tee(entry.labels.tee)
+            if labels == entry.labels and dict(labels.extra) == dict(entry.labels.extra):
                 self.info("labels", f"{what}: no change")
                 return True, f"{what}: no change"
             entry.labels = labels
@@ -1065,6 +1155,7 @@ class Core:
             if known is not None:
                 if not _continues(labels, known):
                     return self._refuse_labels(stale)
+                labels = labels.with_tee(known.tee)
                 if labels == known:
                     self.info("labels", f"{what}: no change")
                     return True, f"{what}: no change"
@@ -1400,10 +1491,12 @@ class Core:
             elif isinstance(item, cmd.EditRecordLabels):
                 self._edit_record_labels(item)  # the writer is still open
         for frame in leftovers:  # the frames that the core took are not in the rings
-            self._submit_orphan(frame)
+            if not self.tee.is_watch_frame(frame):
+                self._submit_orphan(frame)
         self._disk_jobs.close(5.0)
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
+        self.tee.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 

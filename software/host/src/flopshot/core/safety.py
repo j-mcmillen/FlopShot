@@ -7,8 +7,10 @@ Two paths to the controller:
   fault, Esc). This list must not get wider.
 - ``ArmLink`` (milestone 4): the separate path for the arm commands. The arm manager
   (core/arm.py) creates the only one, for its own use. It lets through only ``ready <s>``,
-  ``ready auto <s>`` and ``ready bench <s>`` with 1 to 600 s (firmware rule R5), nothing
-  else. After ``close()`` (session end) it refuses all commands. ``close()`` waits for a
+  ``ready auto <s>`` and ``ready bench <s>`` with 1 to 600 s (firmware rule R5), and the gate
+  command of protocol 3 that lets a trigger start a shot (issues #53 and #54), nothing
+  else. ``ball absent`` (close the gate) is on the ``SafeLink`` list: anybody may close it.
+  After ``close()`` (session end) it refuses all commands. ``close()`` waits for a
   request that is in progress, so no arm command can reach the controller after it.
 - The runtime guard (link/client.py, ``arm_guard``): the ``LinkClient`` of the capture app
   refuses the arm and flash words unless the request carries the private arm key, which only
@@ -27,7 +29,13 @@ from typing import Protocol
 from flopshot.link.client import Reply
 
 #: The first words that the core may send. Everything else is refused before it is sent.
-ALLOWED_COMMANDS = frozenset({"clock", "dump", "get", "info", "set", "status", "stop", "trig"})
+ALLOWED_COMMANDS = frozenset(
+    {"ball", "clock", "dump", "get", "info", "set", "status", "stop", "trig"}
+)
+#: The only ``ball`` lines of the ``SafeLink`` (protocol 3): show the gate, close the gate.
+ALLOWED_BALL = frozenset({("ball",), ("ball", "absent")})
+#: The gate command of the ``ArmLink`` (protocol 3): two words, exactly.
+GATE_OPEN_WORDS = ("ball", "present")
 
 #: Firmware rule R5: the arm time of one command is 1 s to 600 s.
 FIRMWARE_ARM_MIN_S = 1
@@ -47,7 +55,14 @@ def check_command(command: str) -> str:
         raise SafetyError("the core gives commands without a request number")
     if first not in ALLOWED_COMMANDS:
         raise SafetyError(f"the command {first!r} is not allowed on this path (no arm)")
+    if first == "ball" and tuple(w.lower() for w in words) not in ALLOWED_BALL:
+        raise SafetyError(f"only 'ball' and 'ball absent' are allowed on this path: {text!r}")
     return text
+
+
+def is_gate_open_command(command: str) -> bool:
+    """True for the gate command of the arm manager (exactly two words, lower case)."""
+    return tuple(command.split()) == GATE_OPEN_WORDS
 
 
 def check_arm_command(command: str) -> str:
@@ -107,7 +122,9 @@ class ArmLink:
         return self._closed
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
-        text = check_arm_command(command)
+        text = " ".join(command.split()) if is_gate_open_command(command) else None
+        if text is None:
+            text = check_arm_command(command)
         # The lock covers the send and the wait for the ack: close() cannot return while an
         # arm command is on its way, so the stop of the session end comes after it.
         with self._lock:

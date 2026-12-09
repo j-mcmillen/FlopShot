@@ -42,7 +42,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-sim",
         description="Simulated FlopShot controller on a TCP port. "
-        "NOT THE FIRMWARE: it follows controller-link.md section 7 (protocol version 2).",
+        "NOT THE FIRMWARE: it follows controller-link.md (protocol version 3, firmware "
+        "0.5.0; --proto 2 for firmware 0.4.0).",
     )
     p.add_argument("--host", default="127.0.0.1", help="address to listen on (default 127.0.0.1)")
     p.add_argument(
@@ -56,6 +57,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--bank-mv", type=int, default=14_980, help="simulated bank voltage in mV")
     p.add_argument("--no-cameras", action="store_true", help="no shutter signals")
     p.add_argument("--shot-every", type=float, metavar="S", help="a radar shot every S s in READY")
+    p.add_argument(
+        "--proto",
+        type=int,
+        choices=(2, 3),
+        default=3,
+        help="protocol version: 3 (firmware 0.5.0, default) or 2 (old firmware 0.4.0)",
+    )
     p.add_argument(
         "--reset-on-connect",
         action="store_true",
@@ -140,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         bank_mv=args.bank_mv,
         cameras=not args.no_cameras,
         shot_every_s=args.shot_every,
+        proto=args.proto,
     )
     server.start()
     print(f"flopshot-sim: SIMULATED controller (not the firmware) on {server.address}")

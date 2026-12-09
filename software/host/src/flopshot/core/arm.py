@@ -62,6 +62,17 @@ The rules (design 9 and 9.1):
   itself); then "idle".
 - Session end: ``shutdown()`` closes the ArmLink and drops the queued arm commands. The core
   then sends ``stop`` as the last command.
+- The ball gate (protocol 3, issues #53 and #54): only this module sends ``ball present``,
+  through its ArmLink (the client lets only the holder of the arm key send it). It goes in
+  its own job runner (``gate_jobs``), so that a ``stop`` never waits for its ack (the firmware
+  waits for the end of the last watch frame before the ack). It goes only for the app's
+  normal arm, with no stop intention and no fault, in the same arm session, and only while
+  the tee watcher of the core says "ready" (``ArmHost.tee_may_open``): the check is done
+  again just before the send. ``stop`` drops a queued ``ball present``. ``ball absent`` (close
+  the gate) goes through the SafeLink. The gate never arms: the gate only restricts the
+  triggers of an arm that the user started.
+- Before each arm from IDLE (``Ready``), the job first sends the tee watcher settings of the
+  core (``ArmHost.tee_arm_prep``; ``set`` only, through the SafeLink), then the arm command.
 
 The arm state comes from the controller: ``state`` records (with the granted seconds) and the
 acks of the arm commands (controller link 7.4, 7.10). The app clock gives ``arm_end_ns``.
@@ -71,7 +82,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
@@ -115,7 +126,11 @@ TAG_USER = "arm_user"
 TAG_AUTO = "arm_auto"
 TAG_BENCH = "arm_bench"
 TAG_STOP = "arm_stop"
-TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH, TAG_STOP})
+#: The ball gate (protocol 3): ``ball present`` (ArmLink) and ``ball absent`` (SafeLink).
+TAG_GATE_OPEN = "gate_open"
+TAG_GATE_CLOSE = "gate_close"
+GATE_TAGS = frozenset({TAG_GATE_OPEN, TAG_GATE_CLOSE})
+TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH, TAG_STOP}) | GATE_TAGS
 #: The jobs that send an arm command (all but ``stop``).
 ARM_COMMAND_TAGS = frozenset({TAG_ARM, TAG_USER, TAG_AUTO, TAG_BENCH})
 #: The jobs of the Ready key: an arm in IDLE, a user extension while armed.
@@ -140,7 +155,13 @@ _EXTENSION = re.compile(r"\bextension\b", re.IGNORECASE)
 
 
 class ArmNotSent(RuntimeError):
-    """The rules did not permit the arm command at the time of the send: nothing was sent."""
+    """The rules did not permit the arm command at the time of the send: nothing was sent.
+
+    ``prep``: the result of the tee watcher settings that the job sent before (or None)."""
+
+    def __init__(self, reason: str, prep: object = None) -> None:
+        super().__init__(reason)
+        self.prep = prep
 
 
 #: The errors of an arm job that show that the command did not go to the controller (also
@@ -158,10 +179,18 @@ NOT_SENT_ERRORS: tuple[type[BaseException], ...] = (
 
 @dataclass(frozen=True, slots=True)
 class Sent:
-    """The result of an arm job: the reply and the app time just before the send."""
+    """The result of an arm job: the reply and the app time just before the send.
+
+    ``prep``: the result of the tee watcher settings that the job sent first (or None)."""
 
     reply: Reply
     sent_ns: int
+    prep: object = None
+
+
+#: The prepare step of an arm job (tee watcher settings): runs in the arm runner thread with
+#: the SafeLink of the arm manager, before the arm command. It must not raise.
+ArmPrep = Callable[[SafeLink], object]
 
 
 def needs_power_off(text: str) -> bool:
@@ -203,6 +232,18 @@ class ArmHost(Protocol):
         """Remove the ``trig`` jobs that wait in the link queue (each ``stop``)."""
         ...
 
+    def tee_may_open(self) -> str:
+        """Why ``ball present`` must not go now (empty: it may). Any thread: reads only."""
+        ...
+
+    def tee_arm_prep(self) -> ArmPrep | None:
+        """The tee watcher settings to send before an arm from IDLE (core thread), or None."""
+        ...
+
+    def tee_arm_prepared(self, prep: object) -> None:
+        """The result of ``tee_arm_prep`` (core thread)."""
+        ...
+
 
 class ArmManager:
     """The arm state and the arm commands. Runs in the core thread (no locks).
@@ -216,12 +257,15 @@ class ArmManager:
         link: Requester | None,
         jobs: Jobs,
         arm_time_s: int = ARM_TIME_DEFAULT_S,
+        gate_jobs: Jobs | None = None,
     ) -> None:
         self._host = host
         # The only ArmLink of the session. Nobody else gets it.
         self._arm_link = ArmLink(link) if link is not None else None
         self._stop_link = SafeLink(link) if link is not None else None
         self._jobs = jobs
+        # The ball gate commands: their own runner (a stop must not wait for their ack).
+        self._gate_jobs = gate_jobs if gate_jobs is not None else jobs
         self.arm_time_s = check_arm_time(arm_time_s)
 
         self.controller: ControllerArm = "idle"
@@ -249,6 +293,8 @@ class ArmManager:
         self._fault_disarm_seen = False  # the controller reported the disarm of that fault
         self._fault_texts: set[str] = set()
         self._user_pending = False  # a user extension waits in the queue or is on its way
+        self._gate_open_out = 0  # ball present jobs in the queue or on their way
+        self._gate_close_out = 0
         self._note = ""
         self._published: tuple[Any, ...] | None = None
 
@@ -433,6 +479,7 @@ class ArmManager:
         if self.ended or self._stop_link is None:
             return  # the session end sends its own stop
         self._drop_queued(ARM_COMMAND_TAGS, f"stop ({why})")
+        self._drop_gate_open(f"stop ({why})")
         self._host.drop_queued_trig()
         self.stop_pending = True
         self._stop_failures = 0
@@ -516,10 +563,95 @@ class ArmManager:
         self._host.emit(out.FaultRaised(t_ns, text, needs_power_off(text)))
         self.stop("fault")
 
+    def app_fault(self, source: str, text: str) -> None:
+        """A fault that the app found (the health check of the tee watcher: no watch flash
+        seen). As a fault of the controller: one fault window and one ``stop``; no arm until
+        ``AcknowledgeFault``. The user must push Ready again."""
+        if text not in self._fault_texts:
+            self._fault_texts.add(text)
+            self._host.error(source, text)
+        if self.fault_active and self._fault_episode_open:
+            return
+        self.fault_active = True
+        self._fault_episode_open = True
+        self._fault_disarm_seen = self.controller == "idle"
+        self._host.emit(out.FaultRaised(self._host.now_ns(), text, False))
+        self.stop("fault")
+
+    # ================================================================== the ball gate
+
+    def gate_reason(self) -> str:
+        """Why ``ball present`` cannot go now (empty: it can). Reads the state only."""
+        reason = self.block_reason()
+        if reason:
+            return reason
+        if self.stop_pending:
+            return "A stop waits for the confirmation of the controller."
+        if self.controller != "armed" or not self.owned:
+            return "The app does not own a normal arm."
+        return ""
+
+    def ball_present(self) -> bool:
+        """Open the ball gate (protocol 3). Only for the app's normal arm; never arms.
+        True if the command is in the queue."""
+        link = self._arm_link
+        if link is None or self.ended or self._gate_open_out or self.gate_reason():
+            return False
+        arm_no = self._arm_no
+        host = self._host
+
+        def job() -> Reply:
+            # The runner thread, just before the send.
+            reason = self.gate_reason()
+            if not reason and arm_no != self._arm_no:
+                reason = "The arm session of this request ended."
+            if not reason:
+                reason = host.tee_may_open()
+            if reason:
+                raise ArmNotSent(reason)
+            return link.request("ball present")
+
+        self._gate_open_out += 1
+        self._gate_jobs.submit(TAG_GATE_OPEN, job, arm_no=arm_no)
+        return True
+
+    def ball_absent(self, why: str) -> bool:
+        """Close the ball gate (anybody may). True if the command is in the queue."""
+        link = self._stop_link
+        if link is None or self.ended or self._gate_close_out:
+            return False
+        self._gate_close_out += 1
+        self._gate_jobs.submit(TAG_GATE_CLOSE, lambda: link.request("ball absent"), why=why)
+        return True
+
+    def on_gate_job(self, done: JobDone) -> None:
+        """The result of a ball gate job (the core gives it to the tee watcher after this)."""
+        if done.tag == TAG_GATE_OPEN:
+            self._gate_open_out = max(0, self._gate_open_out - 1)
+        elif done.tag == TAG_GATE_CLOSE:
+            self._gate_close_out = max(0, self._gate_close_out - 1)
+
+    @property
+    def arm_no(self) -> int:
+        """The arm session: one more at each disarm."""
+        return self._arm_no
+
+    @property
+    def gate_open_out(self) -> bool:
+        """A ``ball present`` is in the queue or on its way."""
+        return self._gate_open_out > 0
+
+    def _drop_gate_open(self, why: str) -> None:
+        dropped = self._gate_jobs.drop_queued({TAG_GATE_OPEN})
+        self._gate_open_out = max(0, self._gate_open_out - len(dropped))
+        if dropped:
+            log.info("%s: 'ball present' not sent", why)
+
     def on_restart(self) -> None:
         """Design 7.2 step 1: the controller is disarmed after a restart. An arm command in
         the queue is dropped: the user must push Ready again."""
         self._drop_queued(ARM_COMMAND_TAGS, "controller restart")
+        self._drop_gate_open("controller restart")
         self._set_idle()
         self._fault_episode_open = False  # a new fault after the restart is a new fault
         self.publish("The controller restarted. Push Ready again.")
@@ -636,14 +768,23 @@ class ArmManager:
             return
         arm_no = self._arm_no
         now_ns = self._host.now_ns
+        stop_link = self._stop_link
+        # An arm from IDLE: the tee watcher settings go first (firmware: only in IDLE).
+        prep_fn = self._host.tee_arm_prep() if tag == TAG_ARM else None
 
         def job() -> Sent:
             # The runner thread, just before the send (core-verify rule 1).
             reason = self._send_check(tag, arm_no)
             if reason:
                 raise ArmNotSent(reason)
+            prep: object = None
+            if prep_fn is not None and stop_link is not None:
+                prep = prep_fn(stop_link)  # only "get" and "set": nothing that arms
+                reason = self._send_check(tag, arm_no)  # again: the settings took time
+                if reason:
+                    raise ArmNotSent(reason, prep)
             sent_ns = now_ns()
-            return Sent(link.request(command), sent_ns)
+            return Sent(link.request(command), sent_ns, prep)
 
         if tag in READY_TAGS:
             self._ready_jobs_out += 1
@@ -682,13 +823,22 @@ class ArmManager:
             log.info("%s: arm runner jobs not sent: %s", why, ", ".join(dropped))
 
     def on_job(self, done: JobDone) -> None:
-        """The result of an arm runner job."""
+        """The result of an arm runner job (or of a ball gate job)."""
+        if done.tag in GATE_TAGS:
+            self.on_gate_job(done)
+            return
         if done.tag in READY_TAGS:
             self._ready_jobs_out = max(0, self._ready_jobs_out - 1)
         if done.tag == TAG_USER:
             self._user_pending = False
         if done.tag == TAG_STOP:
             self._stops_out = max(0, self._stops_out - 1)
+        if done.tag == TAG_ARM and not self.ended:
+            prep = done.result.prep if isinstance(done.result, Sent) else None
+            if prep is None:
+                prep = getattr(done.error, "prep", None)
+            if prep is not None:
+                self._host.tee_arm_prepared(prep)
         if self.ended:
             return
         if done.tag == TAG_STOP:
@@ -814,9 +964,13 @@ class ArmManager:
         if self._arm_link is not None:
             self._arm_link.close()  # waits for an arm command that is on its way
         self._drop_queued(None, "session end")
+        if self._gate_jobs is not self._jobs:
+            self._gate_jobs.drop_queued(None)
 
     def close_jobs(self, timeout: float) -> None:
         self._jobs.close(timeout)
+        if self._gate_jobs is not self._jobs:
+            self._gate_jobs.close(timeout)
 
     def session_stop_done(self, ok: bool) -> None:
         if ok:

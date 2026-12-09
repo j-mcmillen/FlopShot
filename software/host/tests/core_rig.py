@@ -33,8 +33,8 @@ BOOT = 1234567
 S = 1_000_000_000  # ns in one second
 
 
-def make_hello(boot: int = BOOT, fw: str = "0.4.0") -> Hello:
-    line = dumps_record({"t": "hello", "fw": fw, "proto": 2, "now_us": 1000, "boot": boot})
+def make_hello(boot: int = BOOT, fw: str = "0.4.0", proto: int = 2) -> Hello:
+    line = dumps_record({"t": "hello", "fw": fw, "proto": proto, "now_us": 1000, "boot": boot})
     item = parse_line(line)
     assert isinstance(item, Hello)
     return item
@@ -233,6 +233,7 @@ class Rig:
     modes: dict[CameraId, str] = field(default_factory=lambda: {"a": "trigger", "b": "trigger"})
     free_gb: float = 100.0
     ring: RingLimits | None = None
+    tee_factory: Any = None  # a fake TeeWatcherLike factory (tee watcher tests)
 
     def __post_init__(self) -> None:
         self.clock = ManualClock(start_ns=S)
@@ -245,6 +246,8 @@ class Rig:
         self.link_jobs = ManualJobs()
         self.disk_jobs = ManualJobs()
         self.arm_jobs = ManualJobs()
+        self.gate_jobs = ManualJobs()
+        self.tee_jobs = ManualJobs()
         self.events: list[Any] = []
         self.core = Core(
             session=self.session,
@@ -259,6 +262,9 @@ class Rig:
             link_jobs=self.link_jobs,
             disk_jobs=self.disk_jobs,
             arm_jobs=self.arm_jobs,
+            gate_jobs=self.gate_jobs,
+            tee_jobs=self.tee_jobs,
+            tee_factory=self.tee_factory,
             disk_usage=self._usage,
             keep_events=False,
         )
@@ -280,17 +286,23 @@ class Rig:
 
     def run_jobs(self) -> None:
         for _ in range(20):
-            done = self.link_jobs.run() + self.disk_jobs.run() + self.arm_jobs.run()
+            done = (
+                self.link_jobs.run()
+                + self.disk_jobs.run()
+                + self.arm_jobs.run()
+                + self.gate_jobs.run()
+                + self.tee_jobs.run()
+            )
             if not done:
                 return
             for d in done:
                 self.core.handle(d)
 
-    def ready(self, boot: int = BOOT, offset_ns: int = 0) -> None:
+    def ready(self, boot: int = BOOT, offset_ns: int = 0, proto: int = 2) -> None:
         self.core.handle(
             LinkReady(
                 self.clock.now_ns(),
-                make_hello(boot),
+                make_hello(boot, "0.5.0" if proto >= 3 else "0.4.0", proto),
                 relation(boot, offset_ns, self.clock.now_ns()),
             )
         )

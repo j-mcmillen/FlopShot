@@ -119,6 +119,13 @@ class ServiceFrames:
             raise ValueError(f"camera {camera.upper()} has no camera service")
         service.set_controls(controls)
 
+    def set_trigger_rate(self, camera: CameraId, hz: float) -> None:
+        """The watch frames (tee watcher): the trigger rate that is not a shot. Optional in a
+        ``FrameSource``: the core calls it only if the source has it."""
+        service = self._services.get(camera)
+        if service is not None:
+            service.set_trigger_rate(hz)
+
     def reconnect(self, camera: CameraId) -> None:
         service = self._services.get(camera)
         if service is None:

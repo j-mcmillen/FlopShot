@@ -16,6 +16,7 @@ shot.json and missed.json are never rewritten: their nested objects keep only th
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
@@ -386,7 +387,7 @@ class DetectorInfo:
 LABEL_FIELDS = ("club", "ball", "player", "note", "reports.false_trigger", "reports.bad_capture")
 REPORT_FIELDS = ("reports.false_trigger", "reports.bad_capture")
 BALL_TYPES = ("normal", "radar")
-SOURCES = ("capture", "key", "browser")
+SOURCES = ("capture", "key", "browser", "auto")
 
 
 @dataclass(frozen=True, slots=True)
@@ -397,7 +398,7 @@ class LabelChange:
     field: str
     old: Any
     new: Any
-    source: str  # "capture", "key", "browser"
+    source: str  # "capture", "key", "browser", "auto"
     extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     _KNOWN: ClassVar[tuple[str, ...]] = ("utc", "field", "old", "new", "source")
@@ -427,8 +428,91 @@ class LabelChange:
 
 
 @dataclass(frozen=True, slots=True)
+class TeeInfo:
+    """The object ``tee`` of a shot record (issues #53 and #54): the tee watcher for this
+    shot. Only for a shot record of a protocol 3 session with the tee watcher on, when the
+    ball gate opened for the shot.
+
+    shot.json has it as the app knew it when it wrote the record (``gone`` is null: the check
+    after the shot comes later). When the check is done, the app writes the complete object
+    into labels.json (``tee``, through the label update of the storage writer; shot.json is
+    never written again). The newest is correct: labels.json, else shot.json (``tee_of``).
+
+    ``gate``: "open" (the ball gate opened for this shot). ``lit``: the watch frames had watch
+    flashes. ``ready_dx_mm``, ``ready_dy_mm``: the offset of the ball from the zone centre
+    when the gate opened (None if not known). ``still_s``: the time that the ball was still.
+    ``gone``: the result of the check after the shot ("gone", "still_there", "unknown"), or
+    None when the check did not run (yet). ``gone_reason``, ``gone_frames``: its reason and
+    the frames that it used.
+    """
+
+    gate: str | None = "open"
+    lit: bool | None = None
+    ready_dx_mm: float | None = None
+    ready_dy_mm: float | None = None
+    still_s: float | None = None
+    gone: str | None = None
+    gone_reason: str | None = None
+    gone_frames: int | None = None
+    extra: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    _KNOWN: ClassVar[tuple[str, ...]] = _keys(
+        "gate lit ready_dx_mm ready_dy_mm still_s gone gone_reason gone_frames"
+    )
+
+    def to_json(self) -> Json:
+        return _with_extra(
+            {
+                "gate": self.gate,
+                "lit": self.lit,
+                "ready_dx_mm": self.ready_dx_mm,
+                "ready_dy_mm": self.ready_dy_mm,
+                "still_s": self.still_s,
+                "gone": self.gone,
+                "gone_reason": self.gone_reason,
+                "gone_frames": self.gone_frames,
+            },
+            self.extra,
+        )
+
+    @classmethod
+    def from_json(cls, d: Any) -> TeeInfo | None:
+        """None if ``d`` is not an object (an old record has no ``tee``)."""
+        if not isinstance(d, Mapping):
+            return None
+
+        def num(key: str) -> float | None:
+            v = d.get(key)
+            return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+        def text(key: str) -> str | None:
+            v = d.get(key)
+            return v if isinstance(v, str) else None
+
+        lit = d.get("lit")
+        frames = d.get("gone_frames")
+        return cls(
+            gate=text("gate"),
+            lit=lit if isinstance(lit, bool) else None,
+            ready_dx_mm=num("ready_dx_mm"),
+            ready_dy_mm=num("ready_dy_mm"),
+            still_s=num("still_s"),
+            gone=text("gone"),
+            gone_reason=text("gone_reason"),
+            gone_frames=frames
+            if isinstance(frames, int) and not isinstance(frames, bool)
+            else None,
+            extra=_unknown(d, cls._KNOWN),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class Labels:
-    """labels.json (section 5.2). Immutable: the functions of ``labels.py`` give new objects."""
+    """labels.json (section 5.2). Immutable: the functions of ``labels.py`` give new objects.
+
+    The optional object ``tee`` (the result of the tee watcher after the shot) is in
+    ``extra["tee"]`` as JSON: the app writes it, not the user (``TeeInfo``, ``tee_of``).
+    """
 
     club: str | None = None
     ball: str | None = None
@@ -447,22 +531,20 @@ class Labels:
         return getattr(self, name.removeprefix("reports."))
 
     def to_json(self) -> Json:
-        return _with_extra(
-            {
-                "format": FORMAT_LABELS,
-                "format_version": FORMAT_VERSION,
-                "club": self.club,
-                "ball": self.ball,
-                "player": self.player,
-                "reports": _with_extra(
-                    {"false_trigger": self.false_trigger, "bad_capture": self.bad_capture},
-                    self.reports_extra,
-                ),
-                "note": self.note,
-                "history": [h.to_json() for h in self.history],
-            },
-            self.extra,
-        )
+        known: Json = {
+            "format": FORMAT_LABELS,
+            "format_version": FORMAT_VERSION,
+            "club": self.club,
+            "ball": self.ball,
+            "player": self.player,
+            "reports": _with_extra(
+                {"false_trigger": self.false_trigger, "bad_capture": self.bad_capture},
+                self.reports_extra,
+            ),
+            "note": self.note,
+            "history": [h.to_json() for h in self.history],
+        }
+        return _with_extra(known, self.extra)
 
     _KNOWN: ClassVar[tuple[str, ...]] = _keys(
         "format format_version club ball player reports note history"
@@ -482,6 +564,18 @@ class Labels:
             extra=_unknown(d, cls._KNOWN),
             reports_extra=_unknown(reports, ("false_trigger", "bad_capture")),
         )
+
+    @property
+    def tee(self) -> TeeInfo | None:
+        """The object ``tee`` of labels.json (the result after the shot), or None."""
+        return TeeInfo.from_json(self.extra.get("tee"))
+
+    def with_tee(self, tee: TeeInfo | None) -> Labels:
+        """A copy with the object ``tee`` (None: without it)."""
+        extra = {k: v for k, v in self.extra.items() if k != "tee"}
+        if tee is not None:
+            extra["tee"] = tee.to_json()
+        return dataclasses.replace(self, extra=extra)
 
 
 # ---------------------------------------------------------------- records
@@ -515,6 +609,8 @@ class ShotRecord:
     link_lines: list[str] = field(default_factory=list, repr=False)
     labels: Labels = field(default_factory=Labels)
     extra: dict[str, Any] = field(default_factory=dict)
+    #: The tee watcher, as known when the app wrote the record (optional; issues #53, #54).
+    tee: TeeInfo | None = None
 
     @property
     def kind(self) -> str:
@@ -527,37 +623,37 @@ class ShotRecord:
     def to_json(self) -> Json:
         """The shot.json object."""
         cams = {c: self.cameras.get(c) for c in names.CAMERAS}
-        return _with_extra(
-            {
-                "format": FORMAT_RECORD,
-                "format_version": FORMAT_VERSION,
-                "kind": self.KIND,
-                "record": self.number,
-                "session_id": self.session_id,
-                "created_utc": self.created_utc,
-                "app": self.app.to_json(),
-                "controller": self.controller.to_json(),
-                "trigger": self.trigger,
-                "clock": self.clock.to_json() if self.clock else None,
-                "pc_times": self.pc_times.to_json(),
-                "controller_record": self.controller_record,
-                "settings": {
-                    "controller": self.controller_settings,
-                    "cameras": {c: self.camera_settings.get(c) for c in names.CAMERAS},
-                },
-                "cameras": {
-                    c: (r.to_json(c) if r is not None else CameraRecord.from_json(None).to_json(c))
-                    for c, r in cams.items()
-                },
-                "radar": self.radar.to_json(with_det=True),
-                "checks": self.checks,
+        known: Json = {
+            "format": FORMAT_RECORD,
+            "format_version": FORMAT_VERSION,
+            "kind": self.KIND,
+            "record": self.number,
+            "session_id": self.session_id,
+            "created_utc": self.created_utc,
+            "app": self.app.to_json(),
+            "controller": self.controller.to_json(),
+            "trigger": self.trigger,
+            "clock": self.clock.to_json() if self.clock else None,
+            "pc_times": self.pc_times.to_json(),
+            "controller_record": self.controller_record,
+            "settings": {
+                "controller": self.controller_settings,
+                "cameras": {c: self.camera_settings.get(c) for c in names.CAMERAS},
             },
-            self.extra,
-        )
+            "cameras": {
+                c: (r.to_json(c) if r is not None else CameraRecord.from_json(None).to_json(c))
+                for c, r in cams.items()
+            },
+            "radar": self.radar.to_json(with_det=True),
+            "checks": self.checks,
+        }
+        if self.tee is not None:  # optional: a record without the tee watcher has none
+            known["tee"] = self.tee.to_json()
+        return _with_extra(known, self.extra)
 
     _KNOWN: ClassVar[tuple[str, ...]] = _keys(
         "format format_version kind record session_id created_utc app controller "
-        "trigger clock pc_times controller_record settings cameras radar checks"
+        "trigger clock pc_times controller_record settings cameras radar checks tee"
     )
 
     @classmethod
@@ -580,8 +676,21 @@ class ShotRecord:
             cameras={c: CameraRecord.from_json(cams.get(c)) for c in names.CAMERAS},
             radar=RadarInfo.from_json(d.get("radar")),
             checks=_opt_dict(d.get("checks")),
-            extra=_unknown(d, cls._KNOWN),
+            extra=_unknown(d, cls._KNOWN) | _bad_tee(d),
+            tee=TeeInfo.from_json(d.get("tee")),
         )
+
+
+def _bad_tee(d: Mapping[str, Any]) -> dict[str, Any]:
+    """A ``tee`` value that is not an object stays as it is (an unknown field)."""
+    value = d.get("tee")
+    return {"tee": value} if value is not None and not isinstance(value, Mapping) else {}
+
+
+def tee_of(record: ShotRecord) -> TeeInfo | None:
+    """The tee watcher result of a record: labels.json (newest) if it has one, else
+    shot.json."""
+    return record.labels.tee or record.tee
 
 
 @dataclass(kw_only=True, slots=True)

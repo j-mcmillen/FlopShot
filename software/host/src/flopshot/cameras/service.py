@@ -27,7 +27,9 @@ The mode of the service (`mode`, and the mode that the frames are filed with) ch
 when the layer set the mode without an error and did not report it as not confirmed
 (verified False). A camera that sends more than `trigger_stream_fps` frames each second in
 trigger mode streams: the service sends one error event, and its frames are filed as
-stream frames (they do not become orphans).
+stream frames (they do not become orphans). The watch frames of the tee watcher (protocol 3,
+issues #53 and #54) trigger the camera up to 20 times each second: the core tells the rate
+with `set_trigger_rate`, and the limit is `trigger_stream_fps` plus that rate.
 
 If the camera disconnects, the service tells the core, closes the layer and tries to open
 it again each `reconnect_s` (2 s). It keeps running. It never encodes or writes images.
@@ -184,6 +186,7 @@ class CameraService:
         self._output_reported: str | None = None
         # Trigger-mode guard: the times of the recent trigger-mode frames.
         self._trigger_times: deque[int] = deque()
+        self._watch_fps = 0.0  # the watch frames of the controller (set_trigger_rate)
         self._streams_in_trigger = False
         self._stream_warned = False
         # Log limit of a failing sink.
@@ -213,6 +216,13 @@ class CameraService:
 
     def set_controls(self, controls: Mapping[str, float]) -> None:
         self._commands.put(_SetControls(dict(controls)))
+
+    def set_trigger_rate(self, hz: float) -> None:
+        """The controller triggers the camera up to ``hz`` times each second without a shot
+        (the watch frames). The trigger-mode guard permits this rate more. 0: none."""
+        if not hz >= 0:
+            raise ValueError(f"bad trigger rate {hz!r}")
+        self._watch_fps = float(hz)
 
     def reconnect_now(self) -> None:
         """Try to open the camera now (design 12: connect again without a restart of the
@@ -386,7 +396,7 @@ class CameraService:
         times.append(t_ns)
         while times[0] <= t_ns - 1_000_000_000:
             times.popleft()
-        streams = len(times) > self.config.trigger_stream_fps
+        streams = len(times) > self.config.trigger_stream_fps + self._watch_fps
         if streams and not self._streams_in_trigger:
             # The frames of the last second are not orphans either.
             self.ring.stop_reports(times[0])
