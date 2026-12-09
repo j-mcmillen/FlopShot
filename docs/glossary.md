@@ -45,3 +45,13 @@ These names are the technical names that those rules permit.
 | Computer software | The programs in the computer that get the images and calculate the shot data |
 | Vision software | The part of the computer software that finds the ball in the images |
 | Shot data | The speed, the launch angles and the spin of the ball for one shot |
+| Analysis | The part of the vision software that calculates the shot data of one record |
+| Detector | The part of the analysis that finds the images of the ball and of the club head in a frame |
+| Camera calibration | The measurement of the lens of each camera and of the position of camera B relative to camera A. The user does it one time. |
+| Calibration fixture | A 3D-printed part that holds golf balls at known positions. The user puts it on the mat at the start of a session. |
+| Session calibration | The measurement of the aim and the level with the calibration fixture, at the start of a session |
+| Aim | The direction of the target line relative to the unit |
+| Movement check | The function that finds out if the unit moved after the session calibration |
+| Synthetic session | A session with images that a program calculated from known shot data |
+| Benchmark | The comparison of the analysis with the known shot data of synthetic sessions and with labelled images |
+| Image label | A mark that tells where the ball or the club head is in a frame |
