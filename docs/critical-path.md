@@ -65,9 +65,9 @@ A shot from the second trigger has no speed of the club.
 - Revision N has twelve emitters. The radar channel Q is the left channel of the converter and channel I is the right channel.
 - The controller of revision N is an ESP32-S3 development board. It has two processor cores. The controller boards are available.
 - The two cameras and the two lenses are available.
-- The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The radar detection of version 0.4.0 is a placeholder: it does not find a club. [The firmware README](../software/firmware/README.md) gives the status.
+- The controller firmware exists at version 0.5.0, with protocol version 3 of [the controller link](../software/docs/controller-link.md) (section 8). No person operated it with the board at this time. The radar detection of version 0.5.0 is a placeholder: it does not find a club. [The firmware README](../software/firmware/README.md) gives the status.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
-- The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
+- The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
 - The vision software (the analysis) and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](../software/docs/vision-plan.md) gives the milestones Vision 1 to Vision 12. Pull request #62 (not merged) adds the first OpenGolfSim output.
 
 ## 5. Stage 1: capture hardware
@@ -319,9 +319,9 @@ Do this work only when it does not delay a stage.
 
 This work does not need the board. It can start before stage 1 is complete.
 
-| Work | Stage | Status on 8 December 2026 |
+| Work | Stage | Status on 9 December 2026 |
 | --- | --- | --- |
-| Select the development framework and write the structure of the firmware | 2 | Done. The framework is ESP-IDF. The firmware is at version 0.4.0 and no person operated it with the board. |
+| Select the development framework and write the structure of the firmware | 2 | Done. The framework is ESP-IDF. The firmware is at version 0.5.0 and no person operated it with the board. |
 | Write the recorder program with the two cameras | 3 | The capture app records sessions ([software/host/](../software/host/)). The final camera mode needs milestone 5 of the capture app. |
 | Write the camera calibration and the session calibration | 4 | No code exists. Milestone Vision 3. |
 | Write the analysis with synthetic sessions | 4 | The design documents of Vision 1 are written: [the vision design](../software/docs/vision-design.md), [the vision frames](../software/docs/vision-frames.md), [the calibration fixture specification](../software/docs/calibration-fixture-spec.md), and [the shot record format](../software/docs/shot-record-format.md), sections 5.9 and 12. No code exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |

@@ -40,7 +40,7 @@ Each portion has its own folder, its own README file and its own documents.
 | --- | --- |
 | Full system | The plan and the requirements are written. No system exists at this time. |
 | Hardware | The design of the electronics is complete. The first boards are ordered (6 December 2026). No board exists at this time. See [hardware/](hardware/). |
-| Software | The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The capture app records the shots, but it does not calculate the shot data at this time. The vision software (the analysis) is a plan: [software/docs/vision-plan.md](software/docs/vision-plan.md). See [software/](software/). |
+| Software | The controller firmware exists at version 0.5.0. No person operated it with the board at this time. The capture app records the shots and has the tee watcher, but it does not calculate the shot data at this time. The vision software (the analysis) is a plan: [software/docs/vision-plan.md](software/docs/vision-plan.md). See [software/](software/). |
 
 ## Documents
 

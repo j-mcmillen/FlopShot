@@ -9,8 +9,8 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-The controller firmware exists at version 0.4.0. No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
-The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
+The controller firmware exists at version 0.5.0, with protocol version 3 of [the controller link](controller-link.md) (section 8). No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
+The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. [The capture app design](capture-app-design.md), sections 7.3, 9.2 and 18, gives the tee watcher. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
 The vision software and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](vision-plan.md) gives their design outline and their milestones.
 This document gives the functions that the software must have.
 

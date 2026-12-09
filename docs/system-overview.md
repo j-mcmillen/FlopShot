@@ -32,7 +32,7 @@ FlopShot has a hardware portion and a software portion.
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
 | Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision N. The first boards are ordered. No board exists at this time. |
-| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The computer software is the capture app. It records the shots, but it does not calculate the shot data at this time. The vision software is a plan ([software/docs/vision-plan.md](../software/docs/vision-plan.md)). |
+| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.5.0. No person operated it with the board at this time. The computer software is the capture app. It records the shots and has the tee watcher, but it does not calculate the shot data at this time. The vision software is a plan ([software/docs/vision-plan.md](../software/docs/vision-plan.md)). |
 
 ## 4. Parts of the system
 

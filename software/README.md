@@ -4,8 +4,8 @@ This folder is for the software portion of FlopShot.
 
 ## Status
 
-The controller firmware exists at version 0.4.0 (strobe control and capture sequence, protocol version 2 of the controller link). No person operated it with the timing and strobe board.
-The computer software is the capture app. Its design is a draft. The app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time.
+The controller firmware exists at version 0.5.0 (strobe control, capture sequence, watch frames and ball gate, protocol version 3 of the controller link). No person operated it with the timing and strobe board.
+The computer software is the capture app. Its design is a draft. The app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. It does not calculate the shot data at this time.
 The vision software (the analysis) and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](docs/vision-plan.md) gives the design outline and the milestones Vision 1 to Vision 12.
 The documents give the functions that the software must have and the rules from the hardware.
 
@@ -15,7 +15,7 @@ The documents give the functions that the software must have and the rules from 
 | --- | --- |
 | [docs/software-overview.md](docs/software-overview.md) | Parts of the software, necessary functions, open decisions |
 | [docs/hardware-interface.md](docs/hardware-interface.md) | Controller pins and the rules that the firmware must obey |
-| [docs/controller-link.md](docs/controller-link.md) | Records and commands between the controller and the computer. Section 7 is the plan for protocol version 2. |
+| [docs/controller-link.md](docs/controller-link.md) | Records and commands between the controller and the computer. Section 7 gives protocol version 2. Section 8 gives protocol version 3 (watch frames and ball gate). |
 | [docs/capture-app-design.md](docs/capture-app-design.md) | Design of the capture app (draft) |
 | [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session. Section 5.9: the image labels (`annotations.json`). Section 12: the analysis result (`analysis.json`). |
 | [docs/dataset-export.md](docs/dataset-export.md) | Format of the data set export of the shot browser |
@@ -23,7 +23,7 @@ The documents give the functions that the software must have and the rules from 
 | [docs/vision-design.md](docs/vision-design.md) | Design of the analysis: steps, data types, detector interface, error model, quality flags (draft) |
 | [docs/vision-frames.md](docs/vision-frames.md) | Coordinate frames, sign conventions, relation to the OpenGolfSim values, worked examples (draft) |
 | [docs/calibration-fixture-spec.md](docs/calibration-fixture-spec.md) | Calibration fixture: ball positions, tolerances, sight line, spirit level, fixture definition, what the app examines (draft) |
-| [firmware/](firmware/) | Controller firmware for the ESP32-S3 controller board (ESP-IDF). Version 0.4.0 has the strobe control and the capture sequence for one shot (radar, microphone, cameras, flashes, record to the computer). No person operated it with the timing and strobe board. The radar detection is a placeholder. |
-| [host/](host/) | Computer software: the capture app (Python 3.13, PySide6). It records sessions and has the shot browser. [The capture app README](host/README.md) gives the status. The analysis (`flopshot.analysis`) is a plan: [the vision plan](docs/vision-plan.md). |
+| [firmware/](firmware/) | Controller firmware for the ESP32-S3 controller board (ESP-IDF). Version 0.5.0 has the strobe control, the capture sequence for one shot (radar, microphone, cameras, flashes, record to the computer), the watch frames and the ball gate. No person operated it with the timing and strobe board. The radar detection is a placeholder. |
+| [host/](host/) | Computer software: the capture app (Python 3.13, PySide6). It records sessions and has the shot browser and the tee watcher. [The capture app README](host/README.md) gives the status. The analysis (`flopshot.analysis`) is a plan: [the vision plan](docs/vision-plan.md). |
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU OPERATE FIRMWARE THAT CONTROLS THE STROBE.**
