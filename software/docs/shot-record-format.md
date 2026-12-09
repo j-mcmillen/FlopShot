@@ -269,7 +269,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
-| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms`: the camera delay of the watch frames (below). |
+| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms` and `tee_watch_camera_delay_source`: the camera delay of the watch frames and its source (below). |
 
 The object `settings.tee_watch` (issues #53 and #54):
 
@@ -283,7 +283,7 @@ The object `settings.tee_watch` (issues #53 and #54):
 | `enabled` | true or false | The tee watcher is on for the session. Default: `false`. |
 | `zones` | object | `a` and `b` (optional): the tee zone on the image of the camera, a circle in pixels (`cx`, `cy`: the centre, origin top left; `r`: the radius). A camera without a zone does not take part. |
 | `ball_r_min_px`, `ball_r_max_px` | number | The range of the radius of the ball image, in pixels |
-| `still_s` | number | The ball must be still for this time (seconds) before the app opens the ball gate. The owner value is 1 s. |
+| `still_s` | number | The ball must be still for this time (seconds) before the app opens the ball gate. The owner value is 1 s. The range is 0.5 s to 3 s: the app uses the nearest limit for a value outside the range, and tells the user. |
 | `still_px` | number | "Still": the ball stays within this distance (pixels) |
 | `stale_s` | number | A camera with a zone and no frame for this time makes the status "stale" |
 | `lit` | true or false | `true`: the controller gives a watch flash on every second watch frame (trigger mode) |
@@ -293,9 +293,15 @@ The object `settings.tee_watch` (issues #53 and #54):
 
 A field that is not there, or that has a value that is not correct, gets its default value. The app tells the user about a value that is not correct when it opens the session. A file of the first version of the tee watcher has no `ball_r_ref_px` and no `image_sizes`: the app reads them as empty.
 
-The object `settings.tee_watch_camera_delay_ms` (optional): the camera delay of each camera (the frame time minus the camera trigger, in milliseconds: the median `frame_delay_ms` of the recent shot records, or the delay that the app found from the watch flashes). The app writes it when the value changes by 0.5 ms or more. The core uses it to find the index of the watch frames (capture app design, section 7.3). A new session uses the value of the newest earlier session in the same data root that has it.
+The object `settings.tee_watch_camera_delay_ms` (optional): the camera delay of each camera (the frame time minus the camera trigger, in milliseconds: the median `frame_delay_ms` of the recent shot records, or the delay that the app found from the watch flashes). The app writes it when the value changes by 0.5 ms or more. The core uses it to find the index of the watch frames (capture app design, section 7.3).
 
-    "tee_watch_camera_delay_ms": {"a": 30.2, "b": 34.1}
+The object `settings.tee_watch_camera_delay_source` (optional): the source of the delay of each camera. `mode`: the camera mode (always `"trigger"`). `camera`: the identity of the camera (its serial number, else its USB path, else its name), or `null` if not known.
+
+    "tee_watch_camera_delay_ms": {"a": 30.2, "b": 34.1},
+    "tee_watch_camera_delay_source": {"a": {"mode": "trigger", "camera": "SN0001"},
+                                      "b": {"mode": "trigger", "camera": "SN0002"}}
+
+The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
 
 ### 6.2 events.jsonl
 
@@ -409,3 +415,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Clarifications, no change of the data: `cameras.<x>.settings` changes when the user changes a camera control; a session that the app opens again keeps `settings.arm_time_s` (section 6.1). |
 | 1 | 2026-12 | Tee watcher (issues #53 and #54). New optional fields: `tee` in `shot.json` (section 5.1) and in `labels.json` (section 5.2), section 5.8; `settings.tee_watch` in `session.json` (section 6.1); `source` of the `report` event (section 6.2). New history source `"auto"` (section 5.2). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Tee watcher, after the app review. New optional fields: `ball_r_ref_px` and `image_sizes` in `settings.tee_watch`, and `settings.tee_watch_camera_delay_ms` (section 6.1). Clarifications: `gone` of `shot.json` can have a value (section 5.8); no automatic report if the user reported first (section 5.8); the sections 5.5 to 5.8 are in their order. No change of `format_version` (section 10). |
+| 1 | 2026-12 | Tee watcher, second app review. New optional field: `settings.tee_watch_camera_delay_source` (section 6.1). The range of `settings.tee_watch.still_s` (0.5 s to 3 s). No change of `format_version` (section 10). |
