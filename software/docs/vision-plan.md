@@ -403,7 +403,7 @@ Complete when: The lists "complete when" of critical path stage 4 and stage 5 ar
 The table comes from the dependencies of the tasks. A task can start when all the tasks that it depends on are complete.
 All the tasks of one group can occur at the same time. A task with "(board)" needs the timing and strobe board.
 
-Some tasks also depend on work that is not in this plan: the tee watcher (#53, #54, pull requests #55 and #56), the OpenGolfSim output (#59, pull request #62) and the firmware issue #42. The issues give these dependencies.
+Some tasks also depend on work that is not in this plan: the tee watcher (#53, #54; merged on 9 December 2026), the OpenGolfSim output (#59, pull request #62) and the firmware issue #42. The issues give these dependencies.
 
 | Group | Tasks that can start |
 | --- | --- |
@@ -444,6 +444,5 @@ All the tasks without "(board)" can occur before the board is available. The tas
 | Record files | The files of a record do not change after the record is complete. A newer analysis and the image labels need a rule. | Tasks V1-T3 and V1-T4. |
 | Sessions without a session calibration | A session of real shots without a session calibration has no aim. The aim cannot be calculated later. | Task V12-T1: do a session calibration at the start of each session of real shots. |
 | OpenGolfSim output | These items are open for the OpenGolfSim output: it sends a spin of 0 RPM at this time (the critical path tells to send an estimated spin), the signs of the horizontal launch angle and of the spin axis are not examined, a vertical launch angle can be above 45 degrees or below 0 degrees, and the device status and the events need a connection that stays open. | The review comments of pull request #62. This plan has no tasks for them. |
-| The tee watcher is not merged | The session calibration uses the ball gate. The synthetic sessions include the watch frames. | Merge the pull requests #55 and #56 before the tasks V2-T7, V3-T9 and V3-T10 start. |
 | Left-handed players | The plan does not include them. The unit is then on the other side of the ball, and the ball moves in the other direction in the image. | Task V1-T2 writes what changes, for later work. |
 | Training hardware | The computer of the app has an AMD graphics card. Most training tools use NVIDIA cards. | Task V11-T2. |
