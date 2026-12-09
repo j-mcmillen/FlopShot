@@ -55,7 +55,12 @@ These names are the technical names that those rules permit.
 | Target line | The line from the ball to the target on the screen of the simulator |
 | Aim | The direction of the target line relative to the unit |
 | Level | The direction of the horizontal plane relative to the unit |
+| Unit frame | The coordinate frame of the unit (identifier `unit`). It is equal to the frame of camera A: the origin is at the optical centre of camera A, X is to the right in the image, Y is down in the image, and Z goes out of the lens along the optical axis. The values are in metres. |
+| Fixture frame | The coordinate frame of the calibration fixture (identifier `fixture`). The origin is at the reference point of the fixture, which the user puts at the tee position. +X is along the target line to the target. +Z is up, perpendicular to the base of the fixture. +Y is to the left of the target line. The values are in metres. |
+| Target frame | The coordinate frame of the launch angles (identifier `target`). Its axes are parallel to the fixture frame of the session calibration. Its origin is at the centre of the ball before the impact, for each shot. |
 | Movement check | The function that finds out if the unit moved after the session calibration |
 | Synthetic session | A session with images that a program calculated from known shot data |
+| Analysis result | The shot data, the uncertainty of each value and the quality flags that the analysis calculates for one record. It is in the file `analysis.json` in the record folder. The analysis does not change the raw files. |
+| Value status | The status of one value of the analysis result: `measured`, `estimated` or `none`. Example: a result from one camera only has no measured horizontal launch angle. |
 | Benchmark | The comparison of the analysis with the known shot data of synthetic sessions and with labelled images |
 | Image label | A mark that tells where the ball or the club head is in a frame. It is in the file `annotations.json`. The labels of a shot (club, ball type, player) are in the file `labels.json`. |
