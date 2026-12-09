@@ -775,24 +775,27 @@ The vision design owns the rules (the status, the flags, the confidence). Sectio
 
 ## 9. Error model
 
-This section tells how an error of a ball centre in pixels changes the ball speed and the two launch angles, at 0.5 m and at 1.0 m from the unit. It gives the formulas and the numbers. The numbers are calculations, not measurements. The camera geometry study (task V2-T6) and the benchmark (task V2-T5) examine them with synthetic images.
+This section tells how an error of a ball centre in pixels changes the ball speed and the two launch angles, from 0.5 m to 0.7 m from the unit (owner decision, 8 December 2026). Section 9.9 gives the numbers for 1.0 m, the reason for that decision. The numbers are calculations, not measurements. A script calculated each number. The camera geometry study (task V2-T6) and the benchmark (task V2-T5) examine them with synthetic images.
 
 ### 9.1 Assumptions of the error model
 
 | Symbol | Meaning | Value in the tables |
 | --- | --- | --- |
 | `f` | Focal length | 1333.3 px (interface note) |
-| `R` | Radius of the ball | 21.34 mm |
-| `D` | Distance from camera A to the ball | 0.5 m and 1.0 m |
-| `σ_c` | Random error of one ball centre, one standard deviation, the same in `x` and `y`, independent for each image and each camera | 0.5 px (first target, assumption A1). The results are linear in `σ_c`: for 1 px, multiply each value by 2. |
-| `σ_r` | Random error of one radius | 0.5 px (assumption A1) |
+| `R` | Radius of the ball | 21.335 mm |
+| `D` | Distance from camera A to the ball | 0.5 m, 0.6 m and 0.7 m |
+| `σ_c` | Random error of one ball centre, one standard deviation, the same in `x` and `y`, independent for each image and each camera | 0.25 px, the design value of a moving ball image (section 7.3, assumption A1). The tables also show 0.1 px and 0.5 px. The results are in proportion to `σ_c`. |
+| `σ_r` | Random error of one radius | 0.25 px (assumption A1) |
 | `Δt` | Time between the flashes | 1500 µs (interface note) |
-| `N` | Number of moving ball images in the fit | 3 (firmware default `flash_count` 3, all after the impact) and 2 (one image covered or before the impact) |
+| `N` | Number of moving ball images in the fit | 3 and 2 (one image covered or before the impact) |
 | `v` | Ball speed | 60 m/s (a driver of an amateur player) and 35 m/s (a short iron, above the limit of 33 m/s for separate images) |
-| `b` | Baseline: the distance between the optical centres of the two cameras | Not designed. 0.05 m, 0.10 m and 0.20 m are assumptions for the tables only (assumption A2). |
-| `γ` | Angle between the two lines of sight at the ball | For two parallel cameras: `γ = 2 · atan(b / (2D))` (assumption A2) |
+| `vla` | Vertical launch angle | 0 degrees in the formulas, 12 degrees in sections 9.7 and 9.8 |
+| `b` | Baseline: the distance between the optical centres of the two cameras | Not designed. 0.1 m, 0.2 m and 0.3 m are assumptions for the tables only (assumption A2). |
+| `γ` | Angle between the two lines of sight at the ball | `γ ≈ 2 · atan(b / (2D))` (assumption A2) |
 
 Assumption A3: camera A looks approximately perpendicular to the target line and approximately horizontal (the nominal orientation of [the coordinate frames document](vision-frames.md), section 12). Thus the image plane is approximately the X-Z plane of the target frame, and the depth is approximately the Y axis of the target frame.
+
+The calculations are first order. A check with an exact model of two parallel cameras (linear propagation of the pixel errors through the triangulation and the fit) agrees for the horizontal launch angle within 2 %. For the vertical launch angle the exact model gives approximately 30 % less, because it uses the two cameras. Thus the tables are a little pessimistic.
 
 ### 9.2 Error of a position in the image plane
 
@@ -800,10 +803,11 @@ One pixel at the distance `D` is `D / f` metres:
 
     σ_l = D · σ_c / f
 
-| `D` | One pixel | `σ_l` for `σ_c` = 0.5 px |
-| --- | --- | --- |
-| 0.5 m | 0.375 mm | 0.19 mm |
-| 1.0 m | 0.75 mm | 0.38 mm |
+| `D` | One pixel | `σ_l` for `σ_c` = 0.1 px | 0.25 px | 0.5 px |
+| --- | --- | --- | --- | --- |
+| 0.5 m | 0.375 mm | 0.038 mm | 0.094 mm | 0.19 mm |
+| 0.6 m | 0.45 mm | 0.045 mm | 0.11 mm | 0.23 mm |
+| 0.7 m | 0.525 mm | 0.052 mm | 0.13 mm | 0.26 mm |
 
 ### 9.3 Ball speed and vertical launch angle
 
@@ -813,21 +817,30 @@ The fit is a straight line in time (section 8.4). The error of the slope of a st
 
 `S_2` = 0.5, `S_3` = 2, `S_4` = 5, `S_6` = 17.5.
 
-The ball moves approximately in the image plane (assumption A3). Thus:
+- **Vertical launch angle:** the vertical and the forward velocities are both in the image plane. `σ_vla ≈ σ_v / v` (radians). It does not depend on `b`.
+- **Ball speed:** the forward velocity is in the image plane, but the depth error also goes into the speed. The depth error of a stereo position is along the line of sight from the centre of the baseline. For the images away from that line, a part of the depth error is along the movement:
 
-- **Ball speed:** `σ_speed ≈ σ_v`. The error of the depth velocity adds only `sin(hla) · σ_vy` (section 9.4). At a horizontal launch angle of 0, it adds nothing.
-- **Vertical launch angle:** the vertical and the forward velocities are both in the image plane. `σ_vla ≈ σ_v / v` (radians).
+        σ_speed² ≈ σ_v² + (sin θ_e · σ_vZ)²
 
-For `σ_c` = 0.5 px (for 1 px, multiply by 2):
+  `θ_e` is the angle of the first and the last moving image from the line of sight from the centre of the baseline. `σ_vZ` is the error of the depth velocity (section 9.4). Thus the ball speed depends a little on `b` and on the position of the ball in the image.
+
+First-order values without the depth term, `σ_c` = 0.25 px (for 0.1 px multiply by 0.4, for 0.5 px multiply by 2):
 
 | `D` | `N` | `σ_v` (m/s) | Ball speed at 60 m/s | Ball speed at 35 m/s | `σ_vla` at 60 m/s | `σ_vla` at 35 m/s |
 | --- | --- | --- | --- | --- | --- | --- |
-| 0.5 m | 3 | 0.088 | 0.15 % | 0.25 % | 0.08° | 0.14° |
-| 0.5 m | 2 | 0.177 | 0.29 % | 0.51 % | 0.17° | 0.29° |
-| 1.0 m | 3 | 0.177 | 0.29 % | 0.51 % | 0.17° | 0.29° |
-| 1.0 m | 2 | 0.354 | 0.59 % | 1.01 % | 0.34° | 0.58° |
+| 0.5 m | 3 | 0.044 | 0.07 % | 0.13 % | 0.04° | 0.07° |
+| 0.5 m | 2 | 0.088 | 0.15 % | 0.25 % | 0.08° | 0.14° |
+| 0.7 m | 3 | 0.062 | 0.10 % | 0.18 % | 0.06° | 0.10° |
+| 0.7 m | 2 | 0.124 | 0.21 % | 0.35 % | 0.12° | 0.20° |
 
-The error is in proportion to `D`. It does not depend on `b`. The targets of Vision 4 (1 % and 0.5 degrees for 95 of 100 shots, thus approximately 2 standard deviations) are possible for the ball speed and the vertical launch angle with two cameras, except for slow shots with 2 images at 1.0 m.
+The ball speed with the depth term, from the exact model of two parallel cameras (`σ_c` = 0.25 px, `N` = 3, `vla` = 12°). The first value is for images that are centred between the two cameras. The second value is for images 0.1 m to the side of that centre:
+
+| `D` | `b` = 0.1 m, 60 / 35 m/s | `b` = 0.2 m | `b` = 0.3 m |
+| --- | --- | --- | --- |
+| 0.5 m | 0.11–0.15 % / 0.13–0.22 % | 0.07–0.09 % / 0.10–0.13 % | 0.06–0.07 % / 0.10–0.11 % |
+| 0.7 m | 0.15–0.21 % / 0.18–0.30 % | 0.10–0.12 % / 0.14–0.19 % | 0.09–0.10 % / 0.13–0.16 % |
+
+Result: with `σ_c` = 0.25 px, the ball speed and the vertical launch angle are below their measured limits (section 10.2: 0.5 % and 0.25 degrees) over the full range, also with 2 images. With `σ_c` = 0.5 px and 2 images at 0.7 m and 35 m/s, they are not: 0.71 % and 0.41 degrees.
 
 ### 9.4 Horizontal launch angle (depends on the depth)
 
@@ -835,43 +848,54 @@ The horizontal launch angle comes from the velocity along the depth (toward or a
 
     σ_Z = σ_l / (√2 · sin(γ / 2))
 
-For two parallel cameras, `sin(γ/2) ≈ b / (2D)`, thus:
+The angle `γ` comes only from the baseline and the distance: `γ ≈ 2 · atan(b / (2D))`. A turn of the cameras toward each other keeps the common view of the two cameras. It does not make `γ` larger. For two parallel cameras, `sin(γ/2) ≈ b / (2D)`, thus:
 
     σ_Z ≈ √2 · D² · σ_c / (f · b)
 
 The depth velocity and the angle:
 
-    σ_vy  = σ_Z / (Δt · √S_N)
-    σ_hla ≈ σ_vy / (v · cos(vla))        (radians)
+    σ_vZ  = σ_Z / (Δt · √S_N)
+    σ_hla ≈ σ_vZ / (v · cos(vla))        (radians)
 
 For `N` = 3 and parallel cameras, this becomes `σ_hla ≈ D² · σ_c / (f · b · Δt · v · cos(vla))`.
 
-For `σ_c` = 0.5 px, `vla` ≈ 0 (for 1 px, multiply by 2; for `N` = 2, multiply by 2):
+`σ_hla` from the fit, `N` = 3, `vla` = 0, in degrees, at 60 m/s / 35 m/s (for `N` = 2, multiply by 2):
 
-| `D` | `b` (assumption) | `γ` | `σ_Z` | `σ_hla` at 60 m/s, `N` = 3 | `σ_hla` at 35 m/s, `N` = 3 |
-| --- | --- | --- | --- | --- | --- |
-| 0.5 m | 0.05 m | 5.7° | 2.65 mm | 1.20° | 2.05° |
-| 0.5 m | 0.10 m | 11.4° | 1.33 mm | 0.60° | 1.03° |
-| 0.5 m | 0.20 m | 22.6° | 0.68 mm | 0.30° | 0.52° |
-| 1.0 m | 0.05 m | 2.9° | 10.6 mm | 4.78° | 8.19° |
-| 1.0 m | 0.10 m | 5.7° | 5.31 mm | 2.39° | 4.10° |
-| 1.0 m | 0.20 m | 11.4° | 2.66 mm | 1.20° | 2.06° |
+| `σ_c` | `D` | `b` = 0.1 m | `b` = 0.2 m | `b` = 0.3 m |
+| --- | --- | --- | --- | --- |
+| 0.1 px | 0.5 m | 0.12 / 0.21 | 0.06 / 0.10 | 0.04 / 0.07 |
+| 0.1 px | 0.7 m | 0.23 / 0.40 | 0.12 / 0.20 | 0.08 / 0.14 |
+| 0.25 px | 0.5 m | 0.30 / 0.51 | 0.15 / 0.26 | 0.10 / 0.18 |
+| 0.25 px | 0.7 m | 0.59 / 1.01 | 0.30 / 0.51 | 0.20 / 0.34 |
+| 0.5 px | 0.5 m | 0.60 / 1.03 | 0.30 / 0.52 | 0.21 / 0.36 |
+| 0.5 px | 0.7 m | 1.17 / 2.01 | 0.59 / 1.01 | 0.40 / 0.68 |
 
-The angle `γ` that gives `σ_hla` = 0.25 degrees (approximately the target of Vision 4 at 2 standard deviations), with `σ_c` = 0.5 px and `N` = 3:
+**Error budget.** The first target of Vision 4 is 0.5 degrees for 95 of 100 shots: approximately 0.25 degrees for one standard deviation. The aim uncertainty of the session calibration (first value 0.1 degrees) also goes into it (section 8.5). Thus the fit can use `σ_b` = √(0.25² − 0.1²) = 0.23 degrees (0.0040 rad).
 
-| `D` | At 60 m/s | At 35 m/s |
-| --- | --- | --- |
-| 0.5 m | `γ` = 28° (parallel cameras: `b` = 0.25 m) | `γ` = 48° |
-| 1.0 m | `γ` = 57° | Not possible with these values |
+**Rule for the largest distance.** For `N` = 3, the horizontal launch angle is in the budget up to:
 
-**Result: the horizontal launch angle is the value that depends most on the camera arrangement.** Its error is in proportion to `D²` and to `1 / sin(γ/2)` (approximately `1 / b`). The ball speed and the vertical launch angle are in proportion to `D` and do not depend on `b`. With the first flash pattern and parallel cameras at a small baseline, the target of Vision 4 for the horizontal launch angle is not possible at 1.0 m.
+    D_max = √(σ_b · f · b · Δt · v · cos(vla) / σ_c)
+
+`D_max` in metres, at 60 m/s / 35 m/s:
+
+| `σ_c` | `b` = 0.1 m | `b` = 0.2 m | `b` = 0.3 m |
+| --- | --- | --- | --- |
+| 0.1 px | 0.69 / 0.53 | 0.98 / 0.75 | 1.20 / 0.92 |
+| 0.25 px | 0.44 / 0.33 | 0.62 / 0.47 | 0.76 / 0.58 |
+| 0.5 px | 0.31 / 0.24 | 0.44 / 0.33 | 0.54 / 0.41 |
+
+In the other direction: at 0.7 m the centre error must be `0.98 · b` px or less at 60 m/s and `0.57 · b` px or less at 35 m/s (`b` in metres). At 0.5 m: `1.92 · b` px and `1.12 · b` px.
+
+**Result: the horizontal launch angle is the value that depends most on the camera arrangement.** Its error is in proportion to `D²` and to approximately `1 / b`. With the design value 0.25 px, a measured horizontal launch angle at 0.7 m for all shots from 35 m/s needs a baseline of more than 0.3 m, or a smaller centre error.
 
 These items decrease `σ_hla`. The camera geometry study (task V2-T6) selects them. This document does not:
 
-- A larger angle `γ`: a larger baseline, or two cameras that turn toward each other.
-- More moving images: `N` = 6 gives `√S_6 / √S_3` = 2.96 times less error than `N` = 3. But the images must stay in the field of view of the two cameras. At 60 m/s and 1500 µs, 6 images cover 0.45 m. The field of view at 0.5 m is approximately 0.48 m wide.
-- A longer time between the flashes: the error decreases with `Δt`. The same limit of the field of view applies.
-- A smaller `σ_c`: a better circle fit, or a shorter distance.
+- A larger baseline `b`.
+- More moving images: `N` = 6 gives `√S_6 / √S_3` = 2.96 times less error than `N` = 3. The images must stay in the common view of the two cameras. At 60 m/s and 1500 µs, 6 images cover 0.45 m. The view of one camera is 0.48 m wide at 0.5 m and 0.67 m wide at 0.7 m.
+- A longer time between the flashes: the error decreases with `Δt`. The same limit of the view applies, and the spin limit 30 / Δt RPM (section 8.7.1).
+- A smaller `σ_c`: a better circle fit.
+
+A flash pattern that changes with the session distance is not a requirement for the range 0.5 m to 0.7 m. It is an option if a later decision makes the range larger (section 9.9). The flash budget of section 5.1 stays a requirement.
 
 ### 9.5 One camera
 
@@ -879,10 +903,13 @@ With one camera, the depth comes from the radius of the ball image: `Z ≈ f · 
 
     σ_Z = Z · σ_r / r = D² · σ_r / (f · R)
 
-| `D` | `r` | `σ_Z` (`σ_r` = 0.5 px) | Scale error of the ball speed (mean of 3 radii: `σ_r / (r · √3)`) | `σ_hla` at 60 m/s, `N` = 3 | `σ_hla` at 35 m/s, `N` = 3 |
+`σ_r` = 0.25 px (for 0.5 px, multiply by 2):
+
+| `D` | `r` | `σ_Z` | Scale error of the ball speed (mean of 3 radii: `σ_r / (r · √3)`) | `σ_hla` at 60 m/s, `N` = 3 | `σ_hla` at 35 m/s, `N` = 3 |
 | --- | --- | --- | --- | --- | --- |
-| 0.5 m | 57 px | 4.4 mm | 0.51 % | 2.0° | 3.4° |
-| 1.0 m | 28 px | 17.6 mm | 1.0 % | 7.9° | 13.6° |
+| 0.5 m | 57 px | 2.2 mm | 0.25 % | 0.99° | 1.70° |
+| 0.6 m | 47 px | 3.2 mm | 0.30 % | 1.42° | 2.44° |
+| 0.7 m | 41 px | 4.3 mm | 0.36 % | 1.94° | 3.32° |
 
 Thus a result from one camera has no measured horizontal launch angle (section 5). The ball speed of one camera has an added scale error. The vertical launch angle of one camera is approximately as good as with two cameras.
 
@@ -890,39 +917,68 @@ Thus a result from one camera has no measured horizontal launch angle (section 5
 
 | Source | Effect | Size |
 | --- | --- | --- |
-| Error of the aim `δ` | Offset of each horizontal launch angle | 1 to 1. First target of the session calibration: 0.2 degrees (vision plan, Vision 3). |
-| Error of the level: tilt along the target line `δ` | Offset of each vertical launch angle | 1 to 1. First target: 0.2 degrees. |
-| Error of the level: tilt about the target line `δ` | Error of the horizontal launch angle | `δ · tan(vla)`: 0.04 degrees for `δ` = 0.2 degrees and `vla` = 12 degrees |
-| Scale error `ε` (baseline length, or fixture dimensions) | All positions change by the factor (1 + ε). Ball speed and club speed change by `ε`. The angles do not change. | The session calibration check finds 0.5 % (first target) |
-| Error of the direction of the baseline | Depth error that changes across the image. It goes mostly into the horizontal launch angle. | The camera calibration and the session calibration check |
+| Error of the aim `δ` (the fit of the fixture solver) | Offset of each horizontal launch angle | 1 to 1. The limits are in [the calibration fixture specification](calibration-fixture-spec.md). |
+| Pointing error of the user | Offset of each horizontal launch angle of the session | 1 to 1. `pointing_sigma_deg`, first value 0.4 degrees. Not in the uncertainty (section 8.5). |
+| Error of the level: tilt along the target line `δ` | Offset of each vertical launch angle | 1 to 1. A mat slope of 1 degree gives 1.00 degree, if the user did not make the mat level (flag `level_not_confirmed`). |
+| Error of the level: tilt about the target line `δ` | Error of the horizontal launch angle | `δ · tan(vla)`: 0.02 degrees for `δ` = 0.1 degrees and `vla` = 12 degrees |
+| Scale error `ε` (baseline length, or fixture dimensions) | All positions change by the factor (1 + ε). Ball speed and club speed change by `ε`. The angles do not change. | The fixture solver finds it and corrects it ([calibration fixture specification](calibration-fixture-spec.md)) |
+| Error of the direction of the baseline | Depth error that changes across the image. It goes mostly into the horizontal launch angle. | The camera calibration and the epipolar check of the fixture solver |
 | Error of the flash intervals | Speed error | 0.1 µs in 1500 µs: 0.007 %. Not important. |
 | Latency of the first flash time | All times move by the same value | No effect on a speed. A few microseconds on `impact_us`. |
-| Image of a sphere off the axis | The centre of the ellipse is not the image of the centre of the sphere | 0.6 px at 320 px from the image centre and 1.2 px at 640 px, at 0.5 m. 0.15 px and 0.3 px at 1.0 m. The position step corrects it (section 8.3). |
-| Movement during a flash (12 µs) | The image is longer along the movement: 1.9 px at 0.5 m and 1.0 px at 1.0 m at 60 m/s | No error of the centre if the time of the image is the centre of the flash (section 6.3) |
+| Image of a sphere off the axis | The centre of the ellipse is not the image of the centre of the sphere | 0.58 px at 320 px from the image centre and 1.17 px at 640 px, at 0.5 m. 0.30 px and 0.60 px at 0.7 m. The position step corrects it (section 8.3). |
+| Movement during a flash (12 µs) | The image is longer along the movement: 1.9 px at 0.5 m and 1.4 px at 0.7 m at 60 m/s | No error of the centre if the time of the image is the centre of the flash (section 6.3) |
 | Gravity | 0.044 mm in 3 ms | The fit includes it (section 8.4) |
 | Air drag | Approximately 0.1 % of the speed in 3 ms at 60 m/s (assumption A10) | Not corrected in the first version |
 | Residual error of the lens model | Errors that change across the image | The reprojection error of the camera calibration (`rms_px`). It adds to `σ_c` for the positions far from the centre. |
 
-### 9.7 Summary: which values depend on `b`
+### 9.7 Summary and the expected status
 
-| Value | Depends on `D` | Depends on `b` (or `γ`) | Depends on the session calibration |
+| Value | Depends on `D` | Depends on `b` | Depends on the session calibration |
 | --- | --- | --- | --- |
-| Ball speed | In proportion to `D` | Only through `sin(hla)` and the scale of the baseline | No |
+| Ball speed | In proportion to `D` | A little, through the depth term (section 9.3) and the scale of the baseline | No |
 | Vertical launch angle | In proportion to `D` | No (first order) | Level |
 | Horizontal launch angle | In proportion to `D²` | **Yes, approximately `1 / b`** | Aim, and the level through `tan(vla)` |
-| Club speed | In proportion to `D` | Only for the stereo method | No |
+| Club speed | In proportion to `D` | Only for the method `stereo` | No |
 | Spin rate | Through the size of the ball image | No | No |
 | Spin axis | Through the size of the ball image | No | Aim and level |
 
+Expected status of each value from the uncertainty (section 10.2), without flags. `σ_c` = 0.25 px, `N` = 3, `vla` = 12°, `aim_sigma_deg` = `level_sigma_deg` = 0.1. M = `measured`, E = `estimated`. The number is the standard uncertainty with the session calibration (ball speed in %, angles in degrees):
+
+| `D` | `b` | Ball speed 60 / 35 m/s | VLA 60 / 35 m/s | HLA 60 / 35 m/s |
+| --- | --- | --- | --- | --- |
+| 0.5 m | 0.1 m | M 0.11 / M 0.13 | M 0.10 / M 0.11 | E 0.32 / E 0.53 |
+| 0.5 m | 0.2 m | M 0.07 / M 0.10 | M 0.10 / M 0.11 | M 0.18 / E 0.28 |
+| 0.5 m | 0.3 m | M 0.06 / M 0.09 | M 0.10 / M 0.11 | M 0.14 / M 0.20 |
+| 0.7 m | 0.1 m | M 0.15 / M 0.18 | M 0.11 / M 0.12 | E 0.61 / E 1.03 |
+| 0.7 m | 0.2 m | M 0.10 / M 0.14 | M 0.11 / M 0.12 | E 0.32 / E 0.52 |
+| 0.7 m | 0.3 m | M 0.09 / M 0.13 | M 0.11 / M 0.12 | M 0.22 / E 0.36 |
+
+The ball speed in this table comes from the exact model with images centred between the cameras. The angles come from the first-order formulas.
+
 ### 9.8 Worked example
 
-A shot at `D` = 0.5 m, `b` = 0.10 m (assumption), parallel cameras, `N` = 3, `σ_c` = 0.5 px, `v` = 60 m/s, `vla` = 12°, `hla` = 2°. The session calibration has `aim_sigma_deg` = 0.1 and `level_sigma_deg` = 0.1.
+A shot at `D` = 0.6 m, `b` = 0.2 m (assumption), parallel cameras, `N` = 3, `σ_c` = 0.25 px, `v` = 60 m/s, `vla` = 12°, `hla` = 0°. The session calibration has `aim_sigma_deg` = 0.1 and `level_sigma_deg` = 0.1, and `level_reference` `"mat"`. The movement status is `"not_known"`.
 
-1. `σ_l` = 0.5 × 0.5 / 1333.3 = 0.19 mm. `σ_v` = 0.00019 / (0.0015 × √2) = 0.088 m/s.
-2. Ball speed: `σ_speed` = √(0.088² + (sin 2° × 0.63)²) = 0.091 m/s = 0.15 %.
-3. Vertical launch angle: `σ_fit` = 0.088 / 60 = 0.0015 rad = 0.084°. With the level: √(0.084² + 0.1²) = 0.13°.
-4. Horizontal launch angle: `σ_Z` = √2 × 0.25 × 0.5 / (1333.3 × 0.10) = 1.33 mm. `σ_vy` = 0.00133 / (0.0015 × √2) = 0.63 m/s. `σ_fit` = 0.63 / (60 × cos 12°) = 0.0107 rad = 0.61°. With the reference: √(0.61² + 0.1² + (0.1 × tan 12°)²) = 0.62°.
-5. With the limits of section 10.2: the ball speed (0.15 % ≤ 0.5 %) and the vertical launch angle (0.13° ≤ 0.25°) are `measured`. The horizontal launch angle (0.62° > 0.25°) is `estimated`.
+1. `σ_l` = 0.6 × 0.25 / 1333.3 = 0.1125 mm. `σ_v` = 0.0001125 / (0.0015 × √2) = 0.053 m/s.
+2. `γ` = 2 × atan(0.2 / 1.2) = 18.9°. `σ_Z` = 0.1125 / (√2 × sin 9.46°) = 0.484 mm. `σ_vZ` = 0.000484 / (0.0015 × √2) = 0.228 m/s.
+3. Ball speed: the 3 images cover 0.176 m. The first and the last image are 0.088 m from the centre line: `θ_e` = atan(0.088 / 0.6) = 8.3°, sin `θ_e` = 0.145. `σ_speed` = √(0.053² + (0.145 × 0.228)²) = 0.063 m/s = 0.10 %. (The exact model gives 0.050 m/s.)
+4. Vertical launch angle: `σ_fit` = 0.053 / 60 = 0.00088 rad = 0.051°. With the level: √(0.051² + 0.1²) = 0.11°.
+5. Horizontal launch angle: `σ_fit` = 0.228 / (60 × cos 12°) = 0.0039 rad = 0.22°. With the aim and the tilt: √(0.22² + 0.1² + (0.1 × tan 12°)²) = 0.25°.
+6. Status (section 10.3): the ball speed (0.10 % ≤ 0.5 %), the vertical launch angle (0.11° ≤ 0.25°) and the horizontal launch angle (0.245° ≤ 0.25°) are `measured`. With `b` = 0.1 m, the same shot gives approximately 0.45° for the horizontal launch angle: `estimated`.
+7. Flags: `movement_not_known` (factor 0.95) and `level_not_confirmed` (factor 0.95) on VLA, HLA and SA. Confidence of the HLA (section 10.4): `c_u` = 1 (0.245 ≤ 0.25), thus 1 × 0.95 × 0.95 = 0.90. The status stays `measured`.
+
+### 9.9 Reason for the range 0.5 m to 0.7 m
+
+The owner made the range smaller on 8 December 2026 (it was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. The numbers at 1.0 m (ball image radius 28 px, `N` = 3, 1500 µs):
+
+| Item | Value at 1.0 m |
+| --- | --- |
+| `σ_hla` from the fit, `σ_c` = 0.25 px, at 60 / 35 m/s | 1.20 / 2.05° (`b` = 0.1 m), 0.60 / 1.03° (`b` = 0.2 m), 0.40 / 0.69° (`b` = 0.3 m) |
+| Centre error necessary for the budget of 0.23° | `0.48 · b` px or less at 60 m/s, `0.28 · b` px or less at 35 m/s |
+| One camera, `σ_r` = 0.25 px | `σ_Z` = 8.8 mm, `σ_hla` = 4.0 / 6.8° |
+| A longer flash pattern | 6 flashes at 2000 µs give approximately 0.30° at 60 m/s (`b` = 0.2 m, `σ_c` = 0.5 px). The images then cover 0.60 m. The spin limit becomes 15 000 RPM. |
+
+If a later decision makes the range larger, a flash pattern that changes with the session distance is the most effective change.
 
 ## 10. Quality flags and confidence
 
