@@ -54,13 +54,13 @@ class FlashPattern:
     def __post_init__(self) -> None:
         offsets = self.offsets()
         if not 1 <= len(offsets) <= FLASH_COUNT_MAX:
-            raise ValueError(f"flash count must be 1 to {FLASH_COUNT_MAX}")
+            raise ValueError(f"the flash count must be 1 to {FLASH_COUNT_MAX}")
         if self.offsets_us is not None and len(self.offsets_us) != self.count:
             object.__setattr__(self, "count", len(self.offsets_us))
         if offsets[0] != 0:
             raise ValueError("the first offset must be 0")
         if self.width_us < 1:
-            raise ValueError("flash width must be 1 us or more")
+            raise ValueError("the flash width must be 1 us or more")
         for a, b in zip(offsets, offsets[1:], strict=False):
             if b - (a + self.width_us) < FLASH_GAP_MIN_US:
                 raise ValueError(
