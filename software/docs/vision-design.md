@@ -666,39 +666,52 @@ Cases that fail:
 
 | Item | Value |
 | --- | --- |
-| Input | The moving ball images and their pixels, the `BallPositions`, the reference (`R`), the ball type of the labels, the definition of the marking pattern (task V8-T1) |
+| Input | The moving ball images and their pixels, the `BallPositions`, the `BallFit`, the orientation (`R`), the ball type and the club of the labels, the definition of the marking pattern (task V8-T1) |
 | Output | `SpinResult` |
+
+Definition (owner decision, 8 December 2026): FlopShot gives the spin as OpenGolfSim takes it, a spin speed and a spin axis. `spin_rate_rpm` is the part of the spin vector `ω` that is perpendicular to the direction of the ball `u = v / ‖v‖`: back spin and side spin, without the spin about the direction of travel:
+
+    spin_rate_rpm = √(‖ω‖² − (ω · u)²) × 60 / (2π)
+
+`spin_axis_deg` is the direction of that part ([coordinate frames](vision-frames.md), section 8.3; positive is a hook, as OpenGolfSim). The pair goes to OpenGolfSim with no conversion. The synthetic truth (task V2-T2) and the comparison with reference data use the same definition. For a usual shot, the difference from the full length `‖ω‖` is less than 0.5 %.
 
 `SpinResult`:
 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `spin_rate_rpm`, `spin_rate_sigma_rpm` | float or `None` | RPM | The spin rate and its standard uncertainty |
+| `spin_rate_rpm`, `spin_rate_sigma_rpm` | float or `None` | RPM | The spin rate (the definition above) and its standard uncertainty |
 | `spin_axis_deg`, `spin_axis_sigma_deg` | float or `None` | deg | The spin axis and its standard uncertainty |
-| `omega_target_radps` | `Vec3` or `None` | rad/s | The spin vector in the target frame ([coordinate frames](vision-frames.md), section 8.1) |
-| `method` | text | - | `"pattern"` or `"none"` |
-| `orientations` | tuple of (`flash`, quaternion, `sigma_deg`) | - | The orientation of the ball for each flash, in the unit frame |
+| `omega_target_radps` | `Vec3` or `None` | rad/s | The full spin vector in the target frame ([coordinate frames](vision-frames.md), section 8.1). Not in the file. |
+| `method` | text | - | `"pattern"` (measured from a marked ball), `"model"` (section 8.7.2) or `"none"` |
+| `orientations` | tuple of (`flash`, quaternion, `sigma_deg`) | - | The orientation of the ball for each flash, in the unit frame. Not in the file. |
 
-Method (Vision 8, tasks V8-T2 and V8-T3):
+#### 8.7.1 Spin from a marked ball (Vision 8, tasks V8-T2 and V8-T3)
 
-1. Only a ball with a known pattern (the ball type of task V8-T5). For a different ball, the result is `method` `"none"` and the status of the two spin values is `none`.
+1. Only a ball with a known pattern (the ball type of task V8-T5). For a different ball, the analysis uses the model of section 8.7.2.
 2. For each moving ball image, find the orientation of the ball: compare the image with the known pattern, seen along the line of sight of the position of that flash. The pattern makes the orientation unique.
 3. For two consecutive flashes, the relative rotation `q₂ · q₁⁻¹` gives an angle `φ` and an axis `n`. The spin vector is `ω = φ · n / Δt`. The relative rotation is in the unit frame. Thus the change of the line of sight between the flashes does not go into the spin.
-4. The rotation between two flashes must be less than 180 degrees, else it is ambiguous. With 1500 µs between the flashes, the maximum spin rate is 30 / Δt = 20 000 RPM.
-5. With 3 images or more, a weighted mean of `ω`. Then `omega_target_radps = Rᵀ · ω`. The spin rate and the spin axis come from the formulas of [the coordinate frames document](vision-frames.md), sections 8.2 and 8.3.
-6. The spin axis is not defined if the part of `ω` perpendicular to the direction of the ball is less than 100 RPM (first value). Its status is then `none`.
+4. The rotation between two flashes must be less than 180 degrees, else it is ambiguous. With 1500 µs between the flashes, the maximum spin is 30 / Δt = 20 000 RPM (with 2000 µs: 15 000 RPM; with 2500 µs: 12 000 RPM).
+5. With 3 images or more, a weighted mean of `ω`. Then `omega_target_radps = Rᵀ · ω`, and `spin_rate_rpm` and `spin_axis_deg` with the definition above.
+6. The spin axis is not defined if `spin_rate_rpm` is less than 100 RPM (first value). Its status is then `none`.
 
 Uncertainty: with an orientation error `σ_o` (degrees) for each image, `σ_rate ≈ √2 · σ_o / (360 · Δt) × 60` RPM for 2 images. For `σ_o` = 2 degrees and Δt = 1.5 ms, this is 314 RPM. With 3 images, approximately 157 RPM.
 
 Cases that fail:
 
-- A ball without a pattern. Before Vision 8, all balls.
-- Marks that do not show: saturated images, an ink that does not show in infrared light (vision plan, section 7), a small image at 1.0 m (a radius of 28 px).
+- Marks that do not show: saturated images, an ink that does not show in infrared light (vision plan, section 7), a small image at 0.7 m (a radius of 41 px).
 - Fewer than 2 moving images.
-- A spin rate of more than 20 000 RPM: the result is wrong (aliasing). No golf shot gives this. 
-- A top spin result (a spin axis of more than 90 degrees from back spin): not possible for a full swing or a chip. The status of the two spin values becomes `estimated` at best.
+- A spin of more than 30 / Δt: the result is wrong (aliasing).
+- A top spin result (a spin axis of more than 90 degrees from back spin): not possible for a full swing or a chip. The two spin values then get `estimated` as their best status.
 
-Critical path stage 5 tells to send an estimated spin until the system measures the spin. This document does not design that estimate (section 14, open item 3).
+#### 8.7.2 Spin from a model (until Vision 8, task V4-T8)
+
+Until Vision 8 measures the spin, the analysis gives a spin rate from a model (owner decision). Thus the output does no physics. Module `flopshot/analysis/spinmodel.py`.
+
+- Inputs: the club of the labels (`labels.club`), the ball speed and the vertical launch angle of this record.
+- Output: `spin_rate_rpm` and its uncertainty, with `method` `"model"`. Its best status is `estimated`. It is never `measured`.
+- `spin_axis_deg` gets the status `none`.
+- The task V4-T8 makes the model, its values and its uncertainty. It also tells what the model gives without a club label.
+- The model does not run if the ball speed or the vertical launch angle has the status `none`.
 
 ### 8.8 Step 8: quality
 
@@ -713,18 +726,52 @@ Critical path stage 5 tells to send an estimated spin until the system measures 
 | --- | --- | --- | --- |
 | `key` | text | - | One of `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg` |
 | `value` | float or `None` | the unit of the key | The value. `None` if the status is `none`. |
-| `uncertainty` | float or `None` | the unit of the key | The standard uncertainty (k = 1) |
-| `status` | text | - | `measured`, `estimated` or `none` |
-| `confidence` | float | 0 to 1 | Section 10.4 |
+| `uncertainty` | float or `None` | the unit of the key | The standard uncertainty (k = 1). `None` if the status is `none`. |
+| `status` | text | - | `measured`, `estimated` or `none` (section 10.3) |
+| `confidence` | float or `None` | 0 to 1 | Section 10.4. `None` if the status is `none`. |
+| `method` | text or `None` | - | `"stereo"`, `"radius"`, `"ball_depth"`, `"pattern"` or `"model"`. `None` if the status is `none`. |
+
+`QualityFlag`: one quality flag. A flag is for the full result. The notes for one camera go to `cameras.<x>.text` of `analysis.json`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `name` | text | The name of the flag (section 10.1) |
+| `keys` | tuple of text | The shot data keys that the flag affects (section 10.1). Empty: all the result. |
+| `value` | float, int, text or `None` | A value that tells more (section 10.1) |
+| `text` | text | The flag in words, for the user |
 
 `Quality`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `flags` | tuple of text | The flags of section 10.1 that apply, in the sequence of that table |
+| `flags` | tuple of `QualityFlag` | The flags that apply, in the sequence of the table of section 10.1 |
+| `examined` | tuple of text | The names of all the flags that this version of the analysis examined |
 | `values` | dict of key to `ShotValue` | The six values of the shot data |
+| `result` | text | `"ok"`: `ball_speed_mps` and `vla_deg` are `measured`. `"partial"`: one value or more is not `none`, but not the two values of `"ok"`. `"failed"`: no value. |
 
-Section 12 of the shot record format gives the encoding of the values and of the flags in `analysis.json`. Section 10 of this document gives the rules.
+Section 10 gives the rules.
+
+### 8.9 From the data types to `analysis.json`
+
+The vision design owns the rules (the status, the flags, the confidence). Section 12 of the shot record format owns the encoding and the file mechanics. The result file does not keep the outputs of the steps (detections, association, positions, details of the fit). The analysis gives the same result for the same input (section 4.3). Thus the debug view and the benchmark calculate them again.
+
+| `analysis.json` field (shot record format, section 12) | From |
+| --- | --- |
+| `analysis_version`, `settings_version`, `detector`, `detector_version` | `AnalysisResult` (section 12.2) |
+| `calibration_id`, `session_calibration_id` | The calibrations that the analysis used (section 11.1) |
+| `level_reference`, `pointing_sigma_deg` | Copies from the session calibration that applies (section 6.6). `null` without one. |
+| `result` | `Quality.result` |
+| `shot.<key>` (`value`, `uncertainty`, `status`, `confidence`, `method`) | `Quality.values[key]` (`ShotValue`) |
+| `radar.<key>` | `RadarValues` (section 8.6). Status `measured` or `none`, confidence `null`, until task V6-T3 gives a rule. |
+| `comparison.radar_ball_difference`, `comparison.radar_club_difference` | `ClubResult` |
+| `times.flash_us` | The `Flash.start_us` values that the positions used |
+| `times.impact_us`, `times.launch_us`, `times.mic_difference_us` | `ClubResult.impact_us`, `BallFit.launch_us`, `ClubResult.mic_difference_us` |
+| `times.impact_utc`, `times.duration_ms` | The caller (the clock relation of the record, and the time of the calculation) |
+| `cameras_used` | The cameras of the positions of the fit (`BallPositions`) |
+| `cameras.<x>.frames`, `ball_images`, `club_images`, `text` | `FrameDetections` and `Association` of camera x. `text`: the notes for that camera, for example "No ball image in the frame." |
+| `ball_at_rest` (`position_unit_m`, `position_fixture_m`, `uncertainty_m`, `status`, `method`, the circle `x`, `y`, `r` of each camera) | `BallAtRest` (section 8.3) |
+| `quality.flags` (`name`, `keys`, `value`, `text`), `quality.examined` | `Quality.flags`, `Quality.examined` |
+| `run`, `origin`, `created_utc`, `app`, `record`, `session_id` | The caller and the writer (section 12) |
 
 ## 9. Error model
 
