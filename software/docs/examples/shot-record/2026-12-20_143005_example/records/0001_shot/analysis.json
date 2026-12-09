@@ -1,0 +1,188 @@
+{
+ "format": "flopshot-analysis",
+ "format_version": 1,
+ "record": 1,
+ "session_id": "05eb487d-beff-4607-a4be-a47777c7da46",
+ "run": 1,
+ "origin": "live",
+ "created_utc": "2026-12-20T19:30:36.238767Z",
+ "app": {
+  "version": "0.1.0",
+  "commit": null
+ },
+ "analysis_version": "0.1.0",
+ "settings_version": "0.1.0",
+ "detector": "classic",
+ "detector_version": "0.1.0",
+ "calibration_id": "cam-2026-12-14-1",
+ "session_calibration_id": "sess-2026-12-20-1",
+ "level_reference": "mat",
+ "pointing_sigma_deg": 0.4,
+ "result": "ok",
+ "error": null,
+ "cameras_used": [
+  "a",
+  "b"
+ ],
+ "cameras": {
+  "a": {
+   "frames": [
+    0
+   ],
+   "ball_images": 3,
+   "club_images": 1,
+   "text": ""
+  },
+  "b": {
+   "frames": [
+    0
+   ],
+   "ball_images": 3,
+   "club_images": 1,
+   "text": ""
+  }
+ },
+ "times": {
+  "flash_us": [
+   41205431,
+   41206931,
+   41208431
+  ],
+  "launch_us": 41206186,
+  "impact_us": 41205961,
+  "impact_utc": "2026-12-20T19:30:35.179417Z",
+  "mic_difference_us": null,
+  "duration_ms": 412
+ },
+ "ball_at_rest": {
+  "position_unit_m": [
+   -0.0177,
+   0.0137,
+   0.598
+  ],
+  "position_fixture_m": [
+   0.004,
+   -0.003,
+   0.0215
+  ],
+  "uncertainty_m": 0.0008,
+  "status": "measured",
+  "method": "stereo",
+  "cameras": {
+   "a": {
+    "x": 600.0,
+    "y": 430.0,
+    "r": 47.6
+   },
+   "b": {
+    "x": 640.0,
+    "y": 410.0,
+    "r": 46.9
+   }
+  }
+ },
+ "shot": {
+  "ball_speed_mps": {
+   "value": 52.3,
+   "uncertainty": 0.2,
+   "status": "measured",
+   "confidence": 1.0,
+   "method": "stereo"
+  },
+  "vla_deg": {
+   "value": 17.8,
+   "uncertainty": 0.2,
+   "status": "measured",
+   "confidence": 0.9,
+   "method": "stereo"
+  },
+  "hla_deg": {
+   "value": -1.6,
+   "uncertainty": 0.62,
+   "status": "estimated",
+   "confidence": 0.87,
+   "method": "stereo"
+  },
+  "club_speed_mps": {
+   "value": 38.1,
+   "uncertainty": 0.5,
+   "status": "measured",
+   "confidence": 1.0,
+   "method": "stereo"
+  },
+  "spin_rate_rpm": {
+   "value": 7100,
+   "uncertainty": 1500,
+   "status": "estimated",
+   "confidence": 0.82,
+   "method": "model"
+  },
+  "spin_axis_deg": {
+   "value": null,
+   "uncertainty": null,
+   "status": "none",
+   "confidence": null,
+   "method": null
+  }
+ },
+ "radar": {
+  "club_speed_mps": {
+   "value": 37.5,
+   "uncertainty": 0.8,
+   "status": "measured",
+   "confidence": null,
+   "method": "radar"
+  },
+  "ball_speed_mps": {
+   "value": 51.6,
+   "uncertainty": 0.9,
+   "status": "measured",
+   "confidence": null,
+   "method": "radar"
+  }
+ },
+ "comparison": {
+  "radar_ball_difference": 0.0136,
+  "radar_club_difference": 0.016
+ },
+ "quality": {
+  "examined": [
+   "ball_not_found",
+   "one_camera",
+   "no_camera_calibration",
+   "few_ball_images",
+   "club_overlap",
+   "saturated",
+   "fit_rejected",
+   "no_session_calibration",
+   "unit_moved",
+   "movement_not_known",
+   "level_not_confirmed",
+   "calibration_scale_warning",
+   "radar_disagrees"
+  ],
+  "flags": [
+   {
+    "name": "movement_not_known",
+    "keys": [
+     "vla_deg",
+     "hla_deg",
+     "spin_axis_deg"
+    ],
+    "value": "not_known",
+    "text": "The frames show no background. The movement check cannot tell if the unit moved."
+   },
+   {
+    "name": "level_not_confirmed",
+    "keys": [
+     "vla_deg",
+     "hla_deg",
+     "spin_axis_deg"
+    ],
+    "value": "mat",
+    "text": "The fixture was on the mat. Nobody confirmed that the mat is level."
+   }
+  ]
+ },
+ "_example": "INVENTED VALUES. No analysis program made this file."
+}
