@@ -145,3 +145,45 @@ def test_session_settings_bad_values_and_absent() -> None:
     assert len(problems) == 5
     _, _, problems = tee_settings_from_json("off")
     assert problems
+
+
+def test_tee_settings_reference_radius_and_image_sizes(tmp_path: Path) -> None:
+    """Review M2/m3 (the shared fields): stored, read back; old files read as empty; bad
+    values are left out with a text."""
+    config = TeeWatchConfig(
+        zones={"a": TeeZone(640, 520, 60)},
+        ball_r_ref_px={"a": 21.5, "b": 19.0},
+        image_sizes={"a": (1280, 800)},
+    )
+    d = tee_settings_to_json(True, config)
+    assert d["ball_r_ref_px"] == {"a": 21.5, "b": 19.0}
+    assert d["image_sizes"] == {"a": [1280, 800]}
+    enabled, back, problems = tee_settings_from_json(json.loads(json.dumps(d)))
+    assert enabled and back == config and problems == []
+    old = {k: v for k, v in d.items() if k not in ("ball_r_ref_px", "image_sizes")}
+    _, back, problems = tee_settings_from_json(old)
+    assert back.ball_r_ref_px == {} and back.image_sizes == {} and problems == []
+    bad = dict(d, ball_r_ref_px={"a": -1, "c": 3}, image_sizes={"a": [0, 5], "b": "x"})
+    _, back, problems = tee_settings_from_json(bad)
+    assert back.ball_r_ref_px == {} and back.image_sizes == {} and len(problems) == 4
+
+
+def test_camera_delays_in_session_json(tmp_path: Path) -> None:
+    from flopshot.storage.tee import (
+        camera_delays_from_json,
+        latest_camera_delays,
+        read_camera_delays,
+        with_camera_delays,
+    )
+
+    assert camera_delays_from_json({"a": 30.2, "b": -1, "c": 3, "x": "y"}) == {"a": 30.2}
+    assert camera_delays_from_json(None) == {}
+    older = Session.create(tmp_path, "older")
+    older.update(extra=with_camera_delays(older.info.extra, {"a": 31.0}))
+    older.update(extra=with_tee_settings(older.info.extra, True, TeeWatchConfig()))
+    assert read_camera_delays(older.info) == {"a": 31.0}  # the tee settings keep it
+    older.close()
+    newer = Session.create(tmp_path, "newer")
+    assert latest_camera_delays(tmp_path, exclude=newer.folder) == {"a": 31.0}
+    assert latest_camera_delays(tmp_path / "missing") == {}
+    newer.close()

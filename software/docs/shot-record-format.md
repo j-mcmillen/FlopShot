@@ -173,42 +173,6 @@ Fields of each object in `frames`:
 
 The camera settings are in `settings.cameras.a` and `settings.cameras.b`: `mode`, `width`, `height`, `format`, `exposure`, `gain`, and the other controls that the camera layer can read. The units are the units of the camera driver. The camera probe (issue #26) gives them.
 
-### 5.7 More than one frame for each shot
-
-One frame is sufficient for the speed of the ball and the club: the flashes in one exposure show each object at known times. More frames from each camera cannot show the ball again: the minimum time between two frames is approximately 8 ms to 10 ms, and a ball at 70 m/s moves approximately 0.6 m in that time.
-
-A second frame can help for the club. The first frame shows the club before the impact, with a trigger from the radar. The second frame shows the ball after the impact. Thus the images of the club and the ball do not overlap. The controller link, section 7.7, gives the settings `frames` and `frame_period_us` for this test. The firmware does not have them at this time.
-
-The format permits more frames now. Thus a test with more frames does not need a new format version.
-
-### 5.8 Tee watcher
-
-The tee watcher (issues #53 and #54, capture app design section 7.3) finds the ball on the tee before the shot and checks after the shot that the ball has gone. A shot record gets the object `tee` only when the ball gate opened for the shot.
-
-    "tee": {"gate": "open", "lit": true, "ready_dx_mm": -3.2, "ready_dy_mm": 1.0, "still_s": 1.4,
-            "gone": "gone", "gone_reason": "No ball in the zone in 10 frames", "gone_frames": 10}
-
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `gate` | text | `"open"`: the ball gate opened for this shot |
-| `lit` | true or false | `true`: the watch frames had watch flashes (trigger mode). `false`: no watch flashes (stream mode, or the setting is off). |
-| `ready_dx_mm`, `ready_dy_mm` | number | The offset of the ball from the centre of the tee zone when the gate opened, in millimetres. +x is right in the image, +y is down in the image. The mean of the cameras that saw the ball. `null` if not known. |
-| `still_s` | number | The time in seconds that the ball was still when the gate opened. `null` if not known. |
-| `gone` | text | The check after the shot: `"gone"` (the ball left the tee), `"still_there"` (the ball is still on the tee: a false trigger), `"unknown"` (the frames could not tell). `null`: the check did not run (yet). |
-| `gone_reason` | text | The reason of the result, in words. `null` if the check did not run. |
-| `gone_frames` | number | The number of frames that the check used. `null` if the check did not run. |
-
-The check runs after the lock-out of the controller, with the first 0.5 s of the watch frames. Thus the app writes the record before the result is known. `shot.json` is not written again (section 3). Thus:
-
-- `shot.json` has `tee` as the app knew it when it wrote the record. `gone`, `gone_reason` and `gone_frames` are `null` there.
-- When the check is complete, the app writes the complete object (all the fields) into `labels.json` (`tee`), through the storage writer in order with the other label changes.
-- A reader uses `tee` of `labels.json` if it is there, else `tee` of `shot.json`.
-- If the check did not run (for example the session ended, the controller restarted or the arm ended before the watch frames started again), `labels.json` has no `tee`. Then `gone` of `shot.json` stays `null`.
-
-If the result is `"still_there"`, the app also sets `reports.false_trigger` to `true` in `labels.json` with the history source `"auto"` (section 5.2), and adds a `report` event with `"source": "auto"` (section 6.2). The result `"gone"` or `"unknown"` gives no report.
-
-A record without `tee` (an older record, or a session without the tee watcher) is correct. A reader must accept it.
-
 ### 5.5 Radar data
 
 `radar.npy` is a NumPy array file (format version 1.0, see the NumPy documentation for `.npy`). Other languages can read it: the header is text, the data is a plain array.
@@ -245,6 +209,42 @@ The app does the checks immediately after the shot. The design document gives th
 
 A later program can do the checks again with a newer check set. It writes the result in a new file, for example `checks_v2.json`. It does not change `shot.json`.
 
+### 5.7 More than one frame for each shot
+
+One frame is sufficient for the speed of the ball and the club: the flashes in one exposure show each object at known times. More frames from each camera cannot show the ball again: the minimum time between two frames is approximately 8 ms to 10 ms, and a ball at 70 m/s moves approximately 0.6 m in that time.
+
+A second frame can help for the club. The first frame shows the club before the impact, with a trigger from the radar. The second frame shows the ball after the impact. Thus the images of the club and the ball do not overlap. The controller link, section 7.7, gives the settings `frames` and `frame_period_us` for this test. The firmware does not have them at this time.
+
+The format permits more frames now. Thus a test with more frames does not need a new format version.
+
+### 5.8 Tee watcher
+
+The tee watcher (issues #53 and #54, capture app design section 7.3) finds the ball on the tee before the shot and checks after the shot that the ball has gone. A shot record gets the object `tee` only when the ball gate opened for the shot.
+
+    "tee": {"gate": "open", "lit": true, "ready_dx_mm": -3.2, "ready_dy_mm": 1.0, "still_s": 1.4,
+            "gone": "gone", "gone_reason": "No ball in the zone in 10 frames", "gone_frames": 10}
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `gate` | text | `"open"`: the ball gate opened for this shot |
+| `lit` | true or false | `true`: the watch frames had watch flashes (trigger mode). `false`: no watch flashes (stream mode, or the setting is off). |
+| `ready_dx_mm`, `ready_dy_mm` | number | The offset of the ball from the centre of the tee zone when the gate opened, in millimetres. +x is right in the image, +y is down in the image. The mean of the cameras that saw the ball. `null` if not known. |
+| `still_s` | number | The time in seconds that the ball was still when the gate opened. `null` if not known. |
+| `gone` | text | The check after the shot: `"gone"` (the ball left the tee), `"still_there"` (the ball is still on the tee: a false trigger), `"unknown"` (the frames could not tell). `null`: the check did not run (yet). |
+| `gone_reason` | text | The reason of the result, in words. `null` if the check did not run. |
+| `gone_frames` | number | The number of frames that the check used. `null` if the check did not run. |
+
+The check runs after the lock-out of the controller, with the first 0.5 s of the watch frames. Thus the app usually writes the record before the result is known. `shot.json` is not written again (section 3). Thus:
+
+- `shot.json` has `tee` as the app knew it when it wrote the record. Usually `gone`, `gone_reason` and `gone_frames` are `null` there. If the check was complete before the app wrote the record (for example a record that waited for a frame until its time limit), `shot.json` has the complete object.
+- When the check is complete, the app writes the complete object (all the fields) into `labels.json` (`tee`), through the storage writer in order with the other label changes.
+- A reader uses `tee` of `labels.json` if it is there, else `tee` of `shot.json`.
+- If the check did not run (for example the session ended, the controller restarted or the arm ended before the watch frames started again), `labels.json` has no `tee`. Then `gone` of `shot.json` stays `null`.
+
+If the result is `"still_there"` and the record has no false-trigger report, the app also sets `reports.false_trigger` to `true` in `labels.json` with the history source `"auto"` (section 5.2), and adds a `report` event with `"source": "auto"` (section 6.2). If the user reported the false trigger first, the app changes only `tee`: no second report and no event. The result `"gone"` or `"unknown"` gives no report.
+
+A record without `tee` (an older record, or a session without the tee watcher) is correct. A reader must accept it.
+
 ## 6. Files of a session
 
 ### 6.1 session.json
@@ -269,13 +269,14 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
-| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. |
+| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms`: the camera delay of the watch frames (below). |
 
 The object `settings.tee_watch` (issues #53 and #54):
 
     "tee_watch": {"enabled": true, "zones": {"a": {"cx": 640.0, "cy": 520.0, "r": 60.0}},
                   "ball_r_min_px": 6.0, "ball_r_max_px": 60.0, "still_s": 1.0, "still_px": 2.0,
-                  "stale_s": 0.5, "lit": true, "flash_min_delta": 8.0}
+                  "stale_s": 0.5, "lit": true, "flash_min_delta": 8.0,
+                  "ball_r_ref_px": {"a": 21.5}, "image_sizes": {"a": [1280, 800]}}
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -287,8 +288,14 @@ The object `settings.tee_watch` (issues #53 and #54):
 | `stale_s` | number | A camera with a zone and no frame for this time makes the status "stale" |
 | `lit` | true or false | `true`: the controller gives a watch flash on every second watch frame (trigger mode) |
 | `flash_min_delta` | number | The mean difference (8-bit grey levels) in the zone between a lit frame and the unlit frame before it that shows the strobe light |
+| `ball_r_ref_px` | object | `a` and `b` (optional): the radius of the ball image (pixels) that the setup preview measured when the user saved the zone. The detector then accepts only a ball of approximately this size. Empty: the range `ball_r_min_px` to `ball_r_max_px` applies. |
+| `image_sizes` | object | `a` and `b` (optional): the image size `[width, height]` (pixels) of the camera when the user saved its zone. A frame of another size does not agree with the zone. |
 
-A field that is not there, or that has a value that is not correct, gets its default value. The app tells the user about a value that is not correct when it opens the session.
+A field that is not there, or that has a value that is not correct, gets its default value. The app tells the user about a value that is not correct when it opens the session. A file of the first version of the tee watcher has no `ball_r_ref_px` and no `image_sizes`: the app reads them as empty.
+
+The object `settings.tee_watch_camera_delay_ms` (optional): the camera delay of each camera (the frame time minus the camera trigger, in milliseconds: the median `frame_delay_ms` of the recent shot records, or the delay that the app found from the watch flashes). The app writes it when the value changes by 0.5 ms or more. The core uses it to find the index of the watch frames (capture app design, section 7.3). A new session uses the value of the newest earlier session in the same data root that has it.
+
+    "tee_watch_camera_delay_ms": {"a": 30.2, "b": 34.1}
 
 ### 6.2 events.jsonl
 
@@ -401,3 +408,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | New optional field: `settings` (`arm_time_s`) in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarifications, no change of the data: `cameras.<x>.settings` changes when the user changes a camera control; a session that the app opens again keeps `settings.arm_time_s` (section 6.1). |
 | 1 | 2026-12 | Tee watcher (issues #53 and #54). New optional fields: `tee` in `shot.json` (section 5.1) and in `labels.json` (section 5.2), section 5.8; `settings.tee_watch` in `session.json` (section 6.1); `source` of the `report` event (section 6.2). New history source `"auto"` (section 5.2). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Tee watcher, after the app review. New optional fields: `ball_r_ref_px` and `image_sizes` in `settings.tee_watch`, and `settings.tee_watch_camera_delay_ms` (section 6.1). Clarifications: `gone` of `shot.json` can have a value (section 5.8); no automatic report if the user reported first (section 5.8); the sections 5.5 to 5.8 are in their order. No change of `format_version` (section 10). |
