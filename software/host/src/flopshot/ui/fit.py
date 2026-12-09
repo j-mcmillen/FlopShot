@@ -8,11 +8,13 @@ text and an ellipsis ("..."), and the tooltip gives the full text first.
 makes the window wider than the screen.
 
 ``two_line_width`` gives the width that a word-wrapped label needs to show a text in no more
-than two lines (the arm badge: it can wrap, but it is never cut).
+than two lines (the arm badge: it can wrap, but it is never cut). ``wrap_words`` and
+``lines_width`` do the same for a label that puts its lines itself (the tee badge).
 """
 
 from __future__ import annotations
 
+import itertools
 from typing import TYPE_CHECKING, cast
 
 from PySide6.QtCore import QEvent, QSize, Qt
@@ -64,6 +66,32 @@ def two_line_width(fm: QFontMetrics, text: str) -> int:
         first = " ".join(words[:index])
         second = " ".join(words[index:])
         best = min(best, max(fm.horizontalAdvance(first), fm.horizontalAdvance(second)))
+    return best + fm.horizontalAdvance(" ")
+
+
+def wrap_words(fm: QFontMetrics, text: str, width: int) -> list[str]:
+    """The lines of ``text`` when the words are put in lines of ``width`` pixels or less, from
+    the left (the fewest lines). A word that is wider than ``width`` gets a line of its own."""
+    lines: list[str] = []
+    for word in text.split():
+        if lines and fm.horizontalAdvance(f"{lines[-1]} {word}") <= width:
+            lines[-1] = f"{lines[-1]} {word}"
+        else:
+            lines.append(word)
+    return lines
+
+
+def lines_width(fm: QFontMetrics, text: str, lines: int) -> int:
+    """The smallest width in which ``wrap_words`` puts ``text`` in no more than ``lines``
+    lines (plus the width of a space, as ``two_line_width``). For short texts (each split of
+    the words is tried)."""
+    words = text.split()
+    best = fm.horizontalAdvance(" ".join(words))
+    for count in range(1, min(lines, len(words))):
+        for cuts in itertools.combinations(range(1, len(words)), count):
+            edges = (0, *cuts, len(words))
+            parts = (" ".join(words[a:b]) for a, b in itertools.pairwise(edges))
+            best = min(best, max(fm.horizontalAdvance(part) for part in parts))
     return best + fm.horizontalAdvance(" ")
 
 

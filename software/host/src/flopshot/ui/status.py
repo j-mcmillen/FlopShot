@@ -1,8 +1,9 @@
 """The status row and the session row of the main window (design 10.1, issue #32).
 
 The status row: the controller (with the firmware version), camera A, camera B (with the
-mode), the arm state with a countdown, the time that remains for automatic extensions, and
-the free disk space. Each connection has a button to connect again (``Reconnect``).
+mode), the tee indicator (ui/tee_status.py), the arm state with a countdown, the time that
+remains for automatic extensions, and the free disk space. Each connection has a button to
+connect again (``Reconnect``).
 
 The arm indicator never says "NOT ARMED" when the strobe can be armed (design 10.1):
 
@@ -42,6 +43,7 @@ from flopshot.core.outputs import ArmState, ArmStateName
 from flopshot.ui import style
 from flopshot.ui.bridge import ARM_END_GRACE_S
 from flopshot.ui.fit import ElidedButton, ElidedLabel, two_line_width
+from flopshot.ui.tee_status import TeeBadge, tee_indicator
 
 #: Critical path stage 3 (docs/critical-path.md): 100 ball images in a row, and 95 of 100
 #: attempts with a complete set from the first trigger.
@@ -321,7 +323,7 @@ def _set_badge(label: QLabel, text: str, colour: str, tooltip: str = "") -> None
 
 
 class StatusRow(QFrame):
-    """Controller, cameras, arm state, automatic extensions, disk; reconnect buttons."""
+    """Controller, cameras, tee, arm state, automatic extensions, disk; reconnect buttons."""
 
     reconnect = Signal(str)  # "controller", "a" or "b"
 
@@ -332,6 +334,7 @@ class StatusRow(QFrame):
         self.arm: Any | None = None
         self.maybe_armed_until_s: float | None = None
         self.disk: Any | None = None
+        self.tee: Any | None = None
         self.wall_clock: Callable[[], float] = time.time
         self._now_ns = 0
         # Two lines: each connection with its button below it, then the arm badge (two lines
@@ -343,6 +346,7 @@ class StatusRow(QFrame):
         layout.setVerticalSpacing(2)
         self.controller_label = _badge()
         self.camera_labels = {"a": _badge(), "b": _badge()}
+        self.tee_label = TeeBadge()
         self.arm_label = ArmBadge()
         # The short value texts do not elide; the connections elide first.
         self.auto_label = _badge(elide=False)
@@ -364,9 +368,10 @@ class StatusRow(QFrame):
             self.reconnect_buttons[target] = button
             layout.addWidget(button, 1, column)
         layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
-        layout.addWidget(self.arm_label, 0, 4, 2, 1)
-        layout.addWidget(self.auto_label, 0, 5)
-        layout.addWidget(self.disk_label, 1, 5)
+        layout.addWidget(self.tee_label, 0, 4, 2, 1)
+        layout.addWidget(self.arm_label, 0, 5, 2, 1)
+        layout.addWidget(self.auto_label, 0, 6)
+        layout.addWidget(self.disk_label, 1, 6)
         self.refresh()
 
     def set_link(self, status: Any) -> None:
@@ -390,10 +395,15 @@ class StatusRow(QFrame):
         self.disk = status
         self.refresh()
 
+    def set_tee(self, event: Any) -> None:
+        """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
+        self.tee = event
+        self._refresh_arm()
+
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
-        self.link_status, self.arm, self.disk = None, None, None
+        self.link_status, self.arm, self.disk, self.tee = None, None, None, None
         self.maybe_armed_until_s = maybe_armed_until_s
         self.cameras = {"a": None, "b": None}
         self.refresh()
@@ -425,6 +435,8 @@ class StatusRow(QFrame):
             maybe_armed_until_s=self.maybe_armed_until_s,
         )
         _set_badge(self.arm_label, view.text, view.colour, view.detail)
+        # The tee indicator depends on the arm state too (the watch flashes while armed).
+        self.tee_label.show_indicator(tee_indicator(self.tee, can_be_armed(self.arm)))
         _set_badge(self.auto_label, f"auto {auto_text(self.arm, self._now_ns)}", style.NEUTRAL)
         self.auto_label.setToolTip(
             "Time that remains for automatic extensions of the arm time after real shots"

@@ -753,6 +753,15 @@ def fill_with_long_texts(rig: UiRig) -> None:
     rig.emit(out.LabelsChanged(3, 12, labels, True, ""))
     rig.emit(out.DumpProgress(4, 13, 500, 1067, 0, 12, "receiving data"))
     rig.emit(out.Message(5, "error", "core", "a long message of the core " * 20))
+    # The widest tee text (three lines) with a long hint.
+    rig.emit(
+        fake.tee_event(
+            "dark",
+            flash_ok=False,
+            reason="Watch flash not seen in the lit frames of camera A and camera B",
+            hint="Move the ball 120 mm left and 35 mm back, then keep it still " * 2,
+        )
+    )
     rig.window.history.click(3)
     process_events()
     assert "(link lost)" in rig.window.status_row.arm_label.text()
@@ -777,6 +786,15 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         assert stop.isVisible() and window.rect().contains(corner - QPoint(1, 1))
         corner = badge.mapTo(window, QPoint(badge.width(), badge.height()))
         assert window.rect().contains(corner - QPoint(1, 1))
+        # The tee indicator: its state text is complete, in three lines at most.
+        tee = window.status_row.tee_label
+        assert tee.height() >= tee.minimumSizeHint().height()
+        assert tee.width() >= tee.minimumSizeHint().width()
+        lines = tee.shown_lines()
+        assert len(lines) <= tee.LINES
+        assert " ".join(lines).startswith(tee.state_text)
+        corner = tee.mapTo(window, QPoint(tee.width(), tee.height()))
+        assert tee.isVisible() and window.rect().contains(corner - QPoint(1, 1))
     return hint
 
 
@@ -806,6 +824,27 @@ def test_the_window_fits_a_1366_x_768_screen_with_wide_fonts(
         rig.window.resize(hint.width(), hint.height())
         process_events()
         assert label.is_elided() and label.tooltip_text().startswith(label.text())
+
+
+def test_the_window_fits_with_one_em_for_each_character(tmp_path: Path) -> None:
+    """The offscreen platform of the Windows runner has no fonts: each character is 1 em
+    wide. The tee indicator (issues #53 and #54) must not make the window too wide there."""
+    app = QApplication.instance()
+    assert isinstance(app, QApplication)
+    default = app.font()
+    normal = em_per_character(default)
+    font = QFont(default)
+    font.setLetterSpacing(
+        QFont.SpacingType.PercentageSpacing, max(100.0, math.ceil(100 * 1.0 / normal))
+    )
+    app.setFont(font)
+    try:
+        assert em_per_character(font) >= 0.98
+        with UiRig(tmp_path) as rig:
+            fill_with_long_texts(rig)
+            assert_fits_the_screen(rig.window)
+    finally:
+        app.setFont(default)
 
 
 def test_keys_while_the_session_ends(rig: UiRig) -> None:

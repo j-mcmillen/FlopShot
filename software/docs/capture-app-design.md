@@ -365,6 +365,30 @@ The status row gives the connections, the arm state, the time that remains for a
 
 If the link is lost while the strobe is armed, the text ends with "(link lost)".
 
+The status row also has the tee indicator (tee watcher, issues #53 and #54). It is to the left of the arm state. It shows the state text in large letters and, below it, the placement help of the tee watcher (for example "Move the ball 12 mm left"). The tooltip gives all of the text and the reason from the core.
+
+| Text | Colour | When |
+| --- | --- | --- |
+| `TEE NOT WATCHED` | Grey | The tee watcher is off, or it cannot operate (for example firmware older than 0.5.0). The tooltip gives the reason. |
+| `NO TEE ZONE` | Grey | No camera has a tee zone. Set the zones in the setup preview. |
+| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time. In trigger mode, the watch frames start only when the strobe is armed. |
+| `PLACE BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball. |
+| `ONE BALL ONLY` | Orange | More than one ball near the tee zone. |
+| `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. |
+| `TEE TOO DARK` | Orange | The image of the tee zone is too dark to find a ball. |
+| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. A trigger does not start a shot. |
+| `TEE READY` | Green | The ball gate of the controller is open. A trigger starts a shot now. |
+| `WATCH FLASH NOT SEEN` | Red | The lit watch frames show no strobe light. The app sent `stop`. Push R to arm again. |
+| `NO WATCH FRAMES` | Red | No watch frame arrived, but the controller makes watch frames. The app sent `stop`. Push R to arm again. |
+
+Rules of the tee indicator (safety):
+
+- The watch frames have watch flashes. Thus the strobe flashes while the tee watcher watches the tee. The arm state indicator keeps its rules: it shows "ARMED" also during the watch frames.
+- The tee indicator never shows "safe" or "off". The off state is "TEE NOT WATCHED". A dark tee zone is "TEE TOO DARK", not "no light".
+- While the strobe can be armed and the watch frames run, the tooltip tells that the watch frames have watch flashes.
+- Only an open ball gate gives "TEE READY". The text is not "READY" alone: the source scan of the app refuses a text that starts with the word of the arm command.
+- The indicator does not arm and does not stop the strobe. It only shows the state.
+
 The session row gives the counts for critical path stage 3. An attempt is a shot record with the trigger "radar" or "mic" and no false-trigger report, or a missed-shot record. Manual-trigger records and records with a false-trigger report are not attempts.
 
 | Count | Meaning |
@@ -377,7 +401,9 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK fw 0.4.0 | Camera A OK | Camera B OK | ARMED 287 s | 412 GB   |
+    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | PLACE BALL | ARMED    |
+    | [Connect]              | [Connect]   | [Connect]   | Move it    | 287 s    |
+    |                        |             |             | 12 mm left | 412 GB   |
     | Session: driver-tests  ball images in a row 37 / 100                        |
     |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
     |   false triggers 2   attempts 41  missed 1   auto 41 min                    |
@@ -397,7 +423,9 @@ The session row also gives the time that remains for automatic extensions, and t
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page.
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. In the status row, the tee indicator has three lines at most. The arm state has two lines at most. The time for automatic extensions and the free disk space are at the right.
+
+The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result.
 
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
 
@@ -409,7 +437,7 @@ A click on a record of the history shows that record. The keys F, B, L and N alw
 | --- | --- |
 | Start session | Name, players, current club, ball type, notes (location, light, setup) |
 | Settings | Four tabs: Controller, Cameras, Session and Strobe. Refer to the list below. |
-| Setup preview | The live image of each camera in stream mode, with a centre cross and a focus value. Refer to the list below. |
+| Setup preview | The live image of each camera in stream mode, with a centre cross, a focus value and the tee zone tool. Refer to the list below. |
 | Fault | Section 9. The power-off instruction is first, and the title is "STROBE FAULT. THE EMITTERS CAN STILL BE ON." when the text tells the user to disconnect the power supply. Only a click on its button or on the close button of its title bar closes the window. Esc, Space and Enter do not close it. After the close, the app tells the user to do the steps of the fault text before the next arm (the firmware can need a restart of the controller). |
 | Shot browser | The recorded sessions and records, the labels, the statistics and the export (issues #39 and #40). Refer to the list below. |
 
@@ -417,7 +445,7 @@ The tabs of the settings window:
 
 - Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
 - Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". The device controls (DirectShow) are whole numbers. The image format is for information only.
-- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window.
+- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window. The tab also has the tee watcher settings (issues #53 and #54): the tee watcher on or off, the watch flashes on or off, and the still time (0.5 s to 3 s, default 1.0 s). Apply sends the settings to the core (command `SetTeeWatch`) with the tee zones of the setup preview. The tee watcher does not go on without a tee zone. While the strobe is armed, the window tells you that the settings apply at the next arm. The tab also shows the tee watcher state of the core, and the reason when the tee watcher cannot operate.
 - Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
 
 The settings window can open without a session. A command that the app cannot send (no session) gives the text "No session: not sent." The window reads the controller settings again when the next session starts.
@@ -433,6 +461,10 @@ The setup preview:
 - The focus value is the mean of the squared gradient (5 x 5 Sobel) in the centre quarter of the image. Turn the lens until the value is at its maximum. The "best" value is the largest median of 5 frames in a row. Thus one noisy frame does not set it.
 - When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
 - The app does not decode a JPEG frame when the size in its header is not the size of the frame.
+- The tee zone tool (issues #53 and #54): each camera image has one tee zone, a circle in image pixels. Click the centre of the tee on the image, and drag to set the radius. A click without a drag sets the centre and keeps the radius (a new zone gets a radius of 60 pixels). You can also type the centre and the radius below the image. Clear removes the zone of that camera.
+- "Save tee zones" sends the zones to the core (command `SetTeeWatch`). A zone that is not saved shows as a dashed circle. A saved zone shows as a solid circle. When you save a zone, the tee watcher goes on, except when you set it to off in the settings window in this session. When you save without a zone, the tee watcher goes off. While the strobe is armed, the settings apply at the next arm.
+- A new session starts with the tee watcher off. The app keeps the last saved settings for the next sessions. The setup preview and the settings window start from them, but the app does not send them: check the zones, then push "Save tee zones".
+- When the tee watcher detector is available, the image also shows the ball that the detector finds in the stream frames, the state of the camera (for example "ball still 1.2 s") and the position of the ball from the zone centre. The app gives the detector a maximum of 5 frames each second for each camera. If the detector is not available or stops with an error, the images show only the zones.
 
 Esc in the setup preview sends `stop` and closes the preview.
 

@@ -54,6 +54,7 @@ from flopshot.ui.preferences import Preferences
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
 from flopshot.ui.status import SessionRow, StatusRow
+from flopshot.ui.tee_settings import load_remembered, save_remembered
 
 log = logging.getLogger(__name__)
 
@@ -122,6 +123,10 @@ class MainWindow(QMainWindow):
         self.close_after_end = False
         self.end_after_start = False
         self.setWindowTitle("FlopShot capture")
+        if getattr(proxy, "remembered_tee_watch", None) is None:
+            # The tee settings of an earlier session: the windows start an edit from them. The
+            # app does not send them (the tee watcher starts off in each session).
+            proxy.remembered_tee_watch = load_remembered(store)
         self._build()
         self._build_menus()
         self._connect_events()
@@ -268,6 +273,8 @@ class MainWindow(QMainWindow):
         ev.shot_started.connect(self.on_shot_started)
         ev.app_started.connect(self.on_app_started)
         ev.app_ended.connect(self.on_app_ended)
+        ev.tee_event.connect(self.status_row.set_tee)
+        ev.tee_watch_sent.connect(self.on_tee_watch_sent)
         self.status_row.reconnect.connect(self.reconnect)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
@@ -583,6 +590,14 @@ class MainWindow(QMainWindow):
         self.status_row.set_arm(arm, self.proxy.maybe_armed_until_s)
         self.session_row.set_arm(arm)
         self.tick()
+
+    def on_tee_watch_sent(self, command: Any) -> None:
+        """A window sent ``SetTeeWatch``: keep it for the next sessions (not sent by itself)."""
+        try:
+            save_remembered(self.store, command)
+        except Exception as exc:  # the capture continues without the remembered settings
+            log.exception("tee watcher settings")
+            self.messages.add("warning", "app", f"The tee settings were not stored: {exc}")
 
     def on_message(self, message: Any) -> None:
         self.messages.add(message.level, message.source, message.text)
