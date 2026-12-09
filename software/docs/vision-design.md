@@ -172,7 +172,9 @@ This is a requirement for the camera geometry study (task V2-T6), for Vision 6 (
 | `FOCAL_NOMINAL_PX` | 1333.3 pixels (4 mm lens, 3 micrometre pixels) | Interface note. The camera calibration gives the real value. |
 | `IMAGE_WIDTH_PX`, `IMAGE_HEIGHT_PX` | 1280, 800 | Interface note |
 | `GRAVITY_MPS2` | 9.81 m/s² | - |
-| `BALL_RADIUS_PX` at 0.5 m and at 1.0 m | Approximately 57 pixels and 28 pixels | `FOCAL_NOMINAL_PX` × `BALL_RADIUS_M` / distance |
+| `BALL_RADIUS_PX` at 0.5 m, 0.6 m and 0.7 m | Approximately 57, 47 and 41 pixels | `FOCAL_NOMINAL_PX` × `BALL_RADIUS_M` / distance |
+| Range of the distance | 0.5 m to 0.7 m (owner decision, 8 December 2026) | Section 9.9 |
+| View of one camera at 0.5 m and at 0.7 m | Approximately 0.48 m × 0.30 m and 0.67 m × 0.42 m | Image size × distance / `FOCAL_NOMINAL_PX` |
 
 ### 6.3 Flash
 
@@ -191,6 +193,7 @@ Rules:
 - The analysis uses `flash_us` of the frame of camera A. If the frame of camera A is missing, it uses camera B. If the two lists are not equal, the analysis uses the list of the controller record (`frame_flash_us`, or `flash_us` for one frame), and writes a warning in the log.
 - The first value of `flash_us` comes from an interrupt and can be late by some microseconds. The intervals are exact to 0.1 µs (controller link). Thus this error moves all the times of a shot by the same value. It does not change a speed.
 - If `flash_us` is empty, the frame has no flash. The analysis gives the flag `ball_not_found`.
+- The intervals between the flashes can be different (`flash_offsets_us`, section 5.1). The analysis uses the times of `flash_us`. It does not assume equal intervals.
 
 ### 6.4 Analysis input
 
@@ -236,7 +239,7 @@ The unit frame is camera frame A. Thus the analysis gives all positions in camer
 
 ### 6.6 Session calibration (values that the analysis uses)
 
-Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (the fixture solver) calculates these values. The definitions of the aim, the level and the distance are in [the coordinate frames document](vision-frames.md).
+Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (the fixture solver) calculates these values. [The calibration fixture specification](calibration-fixture-spec.md) gives the full table of the result of the fixture solver, with the same names. The definitions of the aim, the level and the distance are in [the coordinate frames document](vision-frames.md).
 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -244,13 +247,21 @@ Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (t
 | `calibration_id` | text | - | The camera calibration that the fixture solver used |
 | `fixture_id` | text | - | The fixture definition ([calibration fixture specification](calibration-fixture-spec.md)) |
 | `created_utc` | time | - | When the app made the session calibration |
-| `R_unit_fixture` | `Mat3` | - | The rotation of the fixture frame in the unit frame ([coordinate frames](vision-frames.md), section 6.2). Column 1 is the aim. Column 3 is the level. |
+| `status` | text | - | `"ok"`, `"warning"` or `"fail"` |
+| `reasons` | list of text | - | The reasons of a warning or a fail ([calibration fixture specification](calibration-fixture-spec.md)), for example `scale_corrected` |
+| `R_unit_fixture` | `Mat3` | - | The rotation of the fixture frame in the unit frame ([coordinate frames](vision-frames.md), section 6.2). Column 1 is the aim. Column 3 is the level. In the file it is a list of 3 rows. |
 | `t_unit_fixture` | `Vec3` | m | The reference point of the fixture in the unit frame |
-| `distance_m` | float | m | `‖t_unit_fixture‖`: the distance from the origin of the unit frame to the reference point. Permitted: 0.5 m to 1.0 m. |
-| `aim_sigma_deg`, `level_sigma_deg` | float | deg | The standard uncertainty of the aim and of the level |
-| `scale_check` | text | - | `"pass"`, `"warning"` or `"fail"`: the result of the check of the distances between the fixture balls (vision plan, section 4.4, step 7) |
-| `scale_error_ratio` | float | - | The measured distances divided by the known distances, minus 1. For example 0.004 is 0.4 %. |
-| `t_unit_cam_b` | `Vec3` or `None` | m | A corrected position of camera B, if the check made a small correction. `None` if no correction. |
+| `t_unit_cam_b` | `Vec3` | m | The position of camera B in the unit frame that the analysis must use with this session calibration. It includes a scale correction of the fixture solver, if the solver made one. |
+| `distance_m` | float | m | `‖t_unit_fixture‖`: the distance from the origin of the unit frame to the reference point. Permitted: 0.5 m to 0.7 m. |
+| `aim_sigma_deg`, `level_sigma_deg` | float | deg | The standard uncertainty of the aim and of the level, from the fit of the fixture solver |
+| `pointing_sigma_deg` | float | deg | The estimated error of the user who points the fixture (first value 0.4 degrees). It is an offset that is the same for all the shots of the session. |
+| `level_reference` | text or `None` | - | `"mat"` (the default: the level is the plane of the mat), `"spirit_level_adjusted"` (the user made the mat level with the spirit level of the fixture), or `None` if not known |
+| `scale_error_ratio` | float | - | (Distances from the two cameras) / (measured distances) − 1. For example 0.004 is 0.4 %. |
+
+Rules:
+
+- The fixture frame +X axis is the sight line of the fixture. The tool that makes the fixture definition applies `aim_offset_deg` one time. No later step turns the aim: not the fixture solver, not the analysis. Thus the aim is relative to the sight line of the fixture.
+- [The calibration fixture specification](calibration-fixture-spec.md) gives the limits of the aim, the level and the distance, and the rule for `"warning"` and `"fail"`. The analysis uses a session calibration with the status `"ok"` or `"warning"`. It never uses a session calibration with the status `"fail"`.
 
 ### 6.7 Movement status
 
@@ -258,7 +269,7 @@ Tasks V3-T6 and V3-T7 give the movement check and the flag in each record. The a
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `movement` | text | `"not_moved"`: the check found no turn or tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
+| `movement` | text | `"not_moved"`: the check found no turn and no tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
 | `session_calibration_id` | text or `None` | The session calibration that the check used as its reference |
 
 ## 7. Detector interface
@@ -291,7 +302,7 @@ class Detector(Protocol):
 
 ### 7.2 Output types
 
-`BallObservation`: one image of a ball in one frame. The ball circle of `annotations.json` uses the same geometry: `x`, `y`, `r` and `confidence` (shot record format, section 5.8).
+`BallObservation`: one image of a ball in one frame. The ball circle of `annotations.json` uses the same geometry: `x`, `y`, `r` and `confidence` (shot record format, section 5.9).
 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
@@ -312,9 +323,11 @@ class Detector(Protocol):
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
 | `camera`, `frame` | text, int | - | As above |
-| `x`, `y` | float | px | The reference point of the club head: the centre of the region of the club head, without the shaft |
+| `x`, `y` | float | px | The club point: the centre of the region of the club head, without the shaft |
 | `box_x_min`, `box_y_min`, `box_x_max`, `box_y_max` | float | px | The box that contains the club head |
 | `confidence` | float | 0 to 1 | The confidence of the detector |
+
+Box convention: the box contains the outer edges of its pixels. A box from the pixel indices `i_min` to `i_max` (columns) has `box_x_min` = `i_min` − 0.5 and `box_x_max` = `i_max` + 0.5. The rows give `box_y_min` and `box_y_max` in the same way. An export to a format with the origin at the corner of the top-left pixel adds 0.5 to each coordinate. `annotations.json` uses the same field names and the same convention.
 
 `FrameDetections`: the result of one call.
 
@@ -331,19 +344,33 @@ class Detector(Protocol):
 
 The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit. All thresholds are first values.
 
+Two stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
+
+- `find_regions(image, context)`: steps 1 to 3. It gives the regions with their area, box and centre.
+- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4. The fixture solver gives it its own points.
+
 1. Background: the median of a sub-sampled image (each 8th pixel and row).
 2. Threshold: background + 40 grey levels, not below 30 (as `ballfind`). Close small holes (a morphological close of 3 px). A dark mark on a marked ball must not cut the region into pieces (vision plan, section 7).
 3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round, can be a club head or two ball images that overlap (`merged`).
 4. Edge points: from the centre of the region, 64 radial lines. On each line, find the maximum of the gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 10 grey levels for each pixel.
 5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit.
 6. Accept the circle if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less.
-7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px.
+7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px. This is the fit part of the error only. The position step adds a minimum from the settings (section 8.3).
 8. `confidence` = (`arc_deg` / 360) × exp(−RMS / 0.5 px) × min(1, contrast / 80 grey levels).
 9. Club head: a region that is not a ball and that has an area of 2 or more ball images. The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
 
 The circle fit is a separate function (`flopshot.analysis.detect.circlefit`). A trained detector uses it as its last step (vision plan, task V11-T3).
 
-First target: the random error of a ball centre is 0.5 px or less (one standard deviation) on the synthetic images. The error model (section 9) uses this value (assumption A1).
+Error of a ball centre (one rule for all the Vision 1 documents):
+
+| Ball image | Design value (one standard deviation) | Where it is used |
+| --- | --- | --- |
+| A moving ball image (one flash) | 0.25 px for `x`, `y` and `r` (first target) | The error model (section 9) and the setting `centre_sigma_floor_px` (section 8.3). Section 9 also shows 0.1 px and 0.5 px. |
+| A ball of the calibration fixture (it does not move and gets many flashes) | Requirement FX-1 ([calibration fixture specification](calibration-fixture-spec.md), section 5.4) | The fixture solver |
+
+The mean of many frames decreases only the sensor noise, not the other errors.
+
+Benchmark requirement (tasks V4-T1 and V4-T7): on each synthetic set, the error of each centre divided by its reported uncertainty (section 8.3) has a standard deviation of 0.8 to 1.25 and a mean of −0.2 to +0.2, for `x`, `y` and `r`. If not, the benchmark report tells the new value of `centre_sigma_floor_px`.
 
 Cases that fail:
 
@@ -359,7 +386,7 @@ Cases that fail:
 
 - **Trained detector (Vision 11).** It obeys the same interface and gives the same types. The circle fit stays as its last step. A setting selects the detector by its name. The benchmark decides which detector is the default (task V11-T4).
 - **Image label detector.** It reads the image labels of `annotations.json` for the frame and gives them as observations, with `confidence` 1 for a label with the source `human`. The benchmark uses it to measure the steps after the detect step without the errors of the detector. The analysis in the app does not use it.
-- **Image labels from the detector.** The labelling tool (task V9-T3) writes the observations of the first detector as image labels with the source `finder`. The geometry is the same, thus no conversion is necessary.
+- **Image labels from the detector.** The labelling tool (task V9-T3) writes the observations of the first detector as image labels with the source `finder`. The geometry is the same, thus no conversion is necessary. An observation with `merged` `true` does not become a ball circle. It becomes the image tag `balls_overlap` (shot record format, section 5.9).
 
 ## 8. Steps of the analysis
 
