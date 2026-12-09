@@ -651,11 +651,11 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
 
 ### 14.2 Steps of the fixture solver
 
-The fixture solver does its own fit of the sphere outline for the balls of the fixture. It does not use the acceptance rules of the first detector (vision design, section 7.3), because the seat is a part of the outline of each ball (section 8.2). The detector interface does not change. The fixture solver uses two functions that the vision design makes available: the region stage of the first detector, and the circle fit with edge points from the caller.
+The fixture solver does its own fit of the sphere outline for the balls of the fixture. It does not use the acceptance rules of the first detector (vision design, section 7.3), because the seat is a part of the outline of each ball (section 8.2). The detector interface does not change. The fixture solver uses two public functions of the vision design (section 7.3): `find_regions` (the region stage of the first detector) and `fit_circle` (the circle fit with edge points from the caller).
 
 1. **Mean image.** For each camera, calculate the mean of the calibration frames (pixel by pixel). This decreases only the sensor noise (section 5.4).
-2. **Regions.** Run the region stage of the first detector on the mean image of each camera, with a ball image radius of 33 to 62 pixels (section 6.2). Each region that can be a ball is a candidate.
-3. **Outline, pass 1.** For each candidate, find the outline points on 128 radial lines from the centre of the region (first value; sub-pixel maximum of the gradient). Remove the points in a sector of 120 degrees, centred on the down direction of the image. The frames document (section 6.5) requires that up in the scene is up in the image within 60 degrees. Thus this sector covers the seat. Fit a circle to the other points with the circle fit of the vision design.
+2. **Regions.** Run `find_regions` on the mean image of each camera, with a ball image radius of 33 to 62 pixels (section 6.2). Each region that can be a ball is a candidate.
+3. **Outline, pass 1.** For each candidate, find the outline points on 128 radial lines from the centre of the region (first value; sub-pixel maximum of the gradient). Remove the points in a sector of 120 degrees, centred on the down direction of the image. The frames document (section 6.5) requires that up in the scene is up in the image within 60 degrees. Thus this sector covers the seat. Fit a circle to the other points with `fit_circle`.
 4. **Image of a sphere.** The outline of a sphere off the optical axis is an ellipse. Its centre is not the projection of the centre of the sphere. The difference is along the line from the principal point to the ball image: Δ = f × (tan(θ + α) + tan(θ − α)) / 2 − f × tan θ, where θ is the angle between the optical axis and the line to the ball, and α = asin(R / distance to the ball). For the fixture at 0.5 m, Δ is 0.15 to 0.37 pixel. At the corner of the image it is 1.4 pixels. This is more than requirement FX-1. Thus the solver corrects each centre by Δ (in undistorted image coordinates, with the lens data of the camera calibration), or fits the exact image of the sphere.
 5. **Pairs.** A ball image of camera A and a ball image of camera B are a candidate pair if the image of camera B is 3 pixels or less from the epipolar line (first value), and if the depth is 0.4 m to 0.9 m.
 6. **Names.** Calculate the position of each candidate pair from the two cameras. For each set of four positions and each of the 24 orders of the names `B1` to `B4`:
@@ -669,7 +669,7 @@ The fixture solver does its own fit of the sphere outline for the balls of the f
 9. **Outline, pass 2.** With the pose of step 8, project the seat of each ball (the contact circle and the side of the post) into each image. Remove the outline points that are within 2 pixels (first value) of the projected seat. Fit each circle again, correct it again (step 4), and do the fit of step 8 again.
 10. **Uncertainty.** Use σc = the largest of these values: the floor σfloor = 0.10 pixel (first value; task V12-T2 replaces it with a measured value), the RMS image residual of the fit × √(16 / 9), and the mean `centre_sigma_px` of the ball images. The covariance of the fit is σc² × (JᵀJ)⁻¹. The floor is not divided by the number of frames, because the systematic errors are the same in each frame. `aim_sigma_deg` = √(σ² of the turn about Z + σ² of the tilt about Y). `level_sigma_deg` = √(σ² of the tilt about X + σ² of the tilt about Y).
 11. **Checks.** Do the checks of section 14.3.
-12. **Correction.** If the scale check gives `scale_corrected` (section 14.3), the corrected position of camera B is `t_unit_cam_b` / (1 + `scale_error_ratio`). Do the fit of step 8 again with this position and ε = 0. The correction does not change the camera calibration file. The session calibration result stores the corrected position.
+12. **Correction.** If the scale check gives `scale_corrected` (section 14.3), the corrected position of camera B is `t_unit_cam_b` / (1 + `scale_error_ratio`). Do the fit of step 8 again with this position and ε = 0. The correction does not change the camera calibration file. The session calibration result stores the corrected position in `t_unit_cam_b`.
 13. **Result.** Make the result of section 14.5.
 
 ### 14.3 Checks and limits
@@ -742,7 +742,7 @@ The fixture solver gives these values. Task V3-T5 writes them in the session cal
 | `level_reference` | Text or `null` | - | `"mat"`, `"spirit_level_adjusted"` or `null` (section 10) |
 | `scale_error_ratio` | Number | - | ε of step 8: (distances from the two cameras with the camera calibration) / (measured distances) − 1. Positive: the cameras measure too large. Value before the correction. |
 | `scale_error_ratio_sigma` | Number | - | Uncertainty of `scale_error_ratio` (1 sigma) |
-| `t_unit_cam_b` | List of 3 numbers, or `null` | m | The corrected position of camera B (step 12). `null` if no correction. |
+| `t_unit_cam_b` | List of 3 numbers | m | The position of camera B in the unit frame that the analysis must use with this session calibration: the value of the camera calibration, or the corrected value of step 12. The reason `scale_corrected` tells that it is corrected. |
 | `centre_sigma_px` | Number | pixels | The σc that step 10 used |
 | `epipolar_rms_px` | Number | pixels | Result of the epipolar check |
 | `fit_rms_px` | Number | pixels | RMS image residual of the fit |
