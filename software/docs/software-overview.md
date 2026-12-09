@@ -9,8 +9,9 @@ An STE checker tool did not examine the text.
 
 ## 2. Status
 
-The controller firmware exists at version 0.3.0.
-The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. No functions of the capture app exist at this time.
+The controller firmware exists at version 0.4.0. No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
+The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller or with the controller board. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
+The vision software and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](vision-plan.md) gives their design outline and their milestones.
 This document gives the functions that the software must have.
 
 ## 3. Parts of the software
@@ -19,6 +20,16 @@ This document gives the functions that the software must have.
 | --- | --- | --- | --- |
 | Controller firmware | ESP32-S3 controller board on the timing and strobe board | [software/firmware/](../firmware/) | Gets the trigger. Controls the cameras and the strobe. Reads the radar. |
 | Computer software | Computer with the two cameras | [software/host/](../host/) | Gets the images. Calculates the shot data. Sends the shot data to the simulator software. |
+
+The computer software has these packages (Python package `flopshot`):
+
+| Package | Function | Status |
+| --- | --- | --- |
+| Capture app (`flopshot.link`, `flopshot.cameras`, `flopshot.core`, `flopshot.storage`, `flopshot.ui`, `flopshot.runner`, `flopshot.sim`, `flopshot.dataset`) | Records the shots and shows if each capture was successful. Shot browser, statistics and data set export. | Exists. [The capture app design](capture-app-design.md). |
+| Analysis (`flopshot.analysis`) | Gets each completed record and calculates the shot data. Writes the analysis result (`analysis.json`) in the record folder. Does not change the raw files. | Plan. [The vision plan](vision-plan.md), section 4. |
+| Outputs (`flopshot.output`) | Get the shot data of the analysis result. The first output is the OpenGolfSim output. | Pull request #62 (not merged). |
+
+The analysis and the outputs are the "record consumers" of [the capture app design](capture-app-design.md), section 16.
 
 The simulator software is OpenGolfSim.
 OpenGolfSim is not a part of this repository.
@@ -65,22 +76,28 @@ The computer software must do these functions:
 - Calculate the spin of the ball in a later version.
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
+- Do the session calibration with the calibration fixture at the start of each session.
 
 Decisions that are made (see [the capture app design](capture-app-design.md), section 4):
 
 - The programming language: Python. The vision library: OpenCV.
 - The operating system of the computer: Windows.
 
+Decisions that are made (see [the vision plan](vision-plan.md), section 3 and section 4):
+
+- The method to send the shot data to OpenGolfSim: the Developer API of OpenGolfSim, on TCP port 3111. Each message is one JSON object on one line. The `shot` message has no field for the speed of the club.
+- The method of calibration: a camera calibration one time with a printed flat target, and a session calibration at the start of each session with the calibration fixture.
+- The method to measure the spin: balls with a known pattern first.
+- The types of shot: full swings and chips. Right-handed players only at this time. The unit is 0.5 m to 1.0 m from the ball.
+
 Decisions that are open:
 
-- The method to send the shot data to OpenGolfSim.
-- The method of calibration.
-- The method to measure the spin.
+- The measured spin of balls without a pattern.
 
 ## 6. Sequence of the work
 
 1. Make a first board and do the measurements in [section 11 of the hardware design](../../hardware/docs/hardware-design.md#11-items-that-are-open).
 2. Write controller firmware that can flash the strobe and trigger the cameras safely.
 3. Write computer software that can record the images of a ball.
-4. Add the calculation of the shot data.
-5. Add the link to OpenGolfSim.
+4. Add the calculation of the shot data. [The vision plan](vision-plan.md) gives the milestones Vision 1 to Vision 12.
+5. Add the link to OpenGolfSim. The milestone "OpenGolfSim plugin: shot output" gives the tasks.

@@ -32,7 +32,7 @@ FlopShot has a hardware portion and a software portion.
 | Portion | Contents | Folder | Status |
 | --- | --- | --- | --- |
 | Hardware | The timing and strobe board, the cameras, the lenses, the radar module, the power supply | [hardware/](../hardware/) | The board design is at revision N. The first boards are ordered. No board exists at this time. |
-| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists at this time. |
+| Software | The controller firmware and the computer software | [software/](../software/) | The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The computer software is the capture app. It records the shots, but it does not calculate the shot data at this time. The vision software is a plan ([software/docs/vision-plan.md](../software/docs/vision-plan.md)). |
 
 ## 4. Parts of the system
 
@@ -89,7 +89,8 @@ The software must include this delay when it calculates the time of the impact.
 | Controller pins and signal rules | Board and controller firmware | [software/docs/hardware-interface.md](../software/docs/hardware-interface.md) |
 | USB link | Controller firmware and computer software | [software/docs/controller-link.md](../software/docs/controller-link.md) |
 | Camera images through USB | Cameras and computer software | Not defined at this time |
-| Shot data | Computer software and simulator software | Not defined at this time |
+| Shot data in the computer software | Analysis and outputs | The analysis result (`analysis.json`): [software/docs/shot-record-format.md](../software/docs/shot-record-format.md#12-analysis-result-analysisjson), section 12 |
+| Shot data to the simulator software | OpenGolfSim output and OpenGolfSim | The Developer API of OpenGolfSim: TCP port 3111, one JSON object on each line. [The vision plan](../software/docs/vision-plan.md), section 4.7, gives the data. The output sends the shot data of the analysis result. |
 
 ## 7. Documents
 
@@ -97,4 +98,4 @@ The software must include this delay when it calculates the time of the impact.
 | --- | --- |
 | Full system | This document, [critical-path.md](critical-path.md), [safety.md](safety.md), [glossary.md](glossary.md) |
 | Hardware | [hardware/docs/specifications.md](../hardware/docs/specifications.md), [hardware/docs/hardware-design.md](../hardware/docs/hardware-design.md), [hardware/docs/bom.md](../hardware/docs/bom.md) |
-| Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md) |
+| Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md), [software/docs/vision-plan.md](../software/docs/vision-plan.md) |
