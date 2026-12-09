@@ -163,8 +163,24 @@ class Renderer:
         pixel positions ``xs``, ``ys``. ``grid``: the rays are the pixel centres of this
         rectangle, row by row (a faster selection of the rays of each object). ``start``: the
         hits of objects that come before ``objects`` in the list of the scene (``_hits``)."""
+        rad, ids, _ = self._cast_albedo(scene, cam, objects, xs, ys, dirs, t_us, grid, start)
+        return rad, ids
+
+    def _cast_albedo(
+        self,
+        scene: Scene,
+        cam: Cam,
+        objects: list[tuple[int, SceneObject, Rect]],
+        xs: np.ndarray,
+        ys: np.ndarray,
+        dirs: np.ndarray,
+        t_us: np.ndarray,
+        grid: Rect | None = None,
+        start: _Hits | None = None,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """``_cast`` and the albedo of each ray (the edges of a pattern)."""
         best, ids, normal, albedo = self._hits(cam, objects, xs, ys, dirs, t_us, grid, start)
-        return self._shade(scene, cam, dirs, best, normal, albedo), ids
+        return self._shade(scene, cam, dirs, best, normal, albedo), ids, albedo
 
     def _hits(
         self,
@@ -289,12 +305,15 @@ class Renderer:
         edge = np.zeros((h, w), dtype=bool)
         first_ids: np.ndarray | None = None
         for t in times:
-            rad, ids = self._cast(
+            rad, ids, alb = self._cast_albedo(
                 scene, cam, cast_list, xs, ys, dirs, np.full(xs.size, t), rect, start=pre
             )
             acc += rad
             ids2 = ids.reshape(h, w)
             edge |= _id_edges(ids2)
+            # The edges of a pattern on one object (an albedo function: a marked ball, a
+            # calibration target) are edges too. An object with one albedo has none.
+            edge |= _id_edges(alb.reshape(h, w))
             if first_ids is None:
                 first_ids = ids2
             else:
