@@ -138,7 +138,7 @@ The OpenGolfSim help pages (https://help.opengolfsim.com/desktop/apis/, read on 
 - The code example tells that a positive spin axis is a hook (left). The help pages do not give the sign of the horizontal launch angle.
 - The help pages do not give an acknowledgement line after a shot.
 
-The output sends the shot data of the analysis result. Section 5 gives the tasks that this plan adds to the milestone.
+The output sends the shot data of the analysis result. This plan adds no tasks to that milestone. The owner decided that the items for the OpenGolfSim output go in the review comments of pull request #62.
 
 ### 4.8 Synthetic shots
 
@@ -174,7 +174,6 @@ flowchart LR
     V10[Vision 10: VLM labels]
     V11[Vision 11: trained detector]
     V12[Vision 12: real shots]
-    O[OpenGolfSim plugin]
     V1 --> V2
     V1 --> V9
     V2 --> V3
@@ -184,11 +183,9 @@ flowchart LR
     V4 --> V7
     V4 --> V8
     V5 --> V12
-    V5 --> O
     V6 --> V12
     V7 --> V12
     V8 --> V12
-    V8 --> O
     V9 --> V10
     V9 --> V12
     V12 --> V11
@@ -287,19 +284,6 @@ Depends on: Vision 4, and the session player (task V2-T7).
 | V5-T4 | #93 | `vision`, `capture-app` | Time test: shot data less than 2 seconds after the impact, while OpenGolfSim operates |
 
 Complete when: A synthetic shot that the app plays as a live shot shows its shot data on the screen in less than 2 seconds.
-
-### OpenGolfSim plugin: shot output (additions)
-
-This milestone exists. The issues #57 to #61 give its first work: the protocol document, the TCP adapter, the test sender and receiver, the output of the capture records, and the settings.
-This plan adds these tasks to it.
-
-| Task | Issue | Labels | Result |
-| --- | --- | --- | --- |
-| O-T1 | #125 | `enhancement`, `capture-app` | Estimated spin from the ball speed, the launch angle and the club label |
-| O-T2 | #126 | `enhancement`, `capture-app` | Sign and unit check against the real OpenGolfSim |
-| O-T3 | #127 | `enhancement`, `capture-app` | The `device` status: `ready` when the ball gate opens, `busy` when it closes |
-| O-T4 | #128 | `enhancement`, `capture-app` | Session test: 50 shots in a row from a synthetic session, with no failure |
-| O-T5 | #129 | `enhancement`, `capture-app` | Measured spin in the output when its confidence is good, estimated spin if not |
 
 ### Vision 6: club speed from images
 
@@ -416,20 +400,20 @@ Complete when: The lists "complete when" of critical path stage 4 and stage 5 ar
 The table comes from the dependencies of the tasks. A task can start when all the tasks that it depends on are complete.
 All the tasks of one group can occur at the same time. A task with "(board)" needs the timing and strobe board.
 
-Some tasks also depend on work that is not in this plan: the tee watcher (#53, #54, pull requests #55 and #56), the OpenGolfSim output (#59) and the firmware issue #42. The issues give these dependencies.
+Some tasks also depend on work that is not in this plan: the tee watcher (#53, #54, pull requests #55 and #56), the OpenGolfSim output (#59, pull request #62) and the firmware issue #42. The issues give these dependencies.
 
 | Group | Tasks that can start |
 | --- | --- |
-| 0 | V1-T1, V1-T2, V1-T3, V1-T4, V1-T5, V1-T6, V3-T11, O-T3 |
-| 1 | V2-T1, V3-T3, V3-T9, V4-T1, V6-T3, V9-T1, O-T1, O-T2 |
+| 0 | V1-T1, V1-T2, V1-T3, V1-T4, V1-T5, V1-T6, V3-T11 |
+| 1 | V2-T1, V3-T3, V3-T9, V4-T1, V6-T3, V9-T1 |
 | 2 | V2-T2, V2-T3, V2-T6, V7-T3, V9-T2, V9-T5, V10-T1 |
 | 3 | V2-T4, V2-T5, V2-T7, V3-T1, V3-T6, V6-T1, V8-T1, V9-T3, V9-T4, V10-T2 |
 | 4 | V3-T2, V3-T4, V4-T2, V8-T5, V10-T3 |
 | 5 | V3-T8, V3-T10, V4-T3, V10-T4 |
 | 6 | V3-T5, V4-T4, V6-T2, V8-T2 |
 | 7 | V3-T7, V4-T5, V4-T6, V6-T4, V8-T3, V12-T1 (board) |
-| 8 | V4-T7, V5-T1, V8-T4, V12-T2 (board), V12-T3 (board), V12-T5 (board), O-T5 |
-| 9 | V5-T2, V5-T3, V5-T4, V7-T1, V11-T1, V12-T4 (board), V12-T6 (board), O-T4 |
+| 8 | V4-T7, V5-T1, V8-T4, V12-T2 (board), V12-T3 (board), V12-T5 (board) |
+| 9 | V5-T2, V5-T3, V5-T4, V7-T1, V11-T1, V12-T4 (board), V12-T6 (board) |
 | 10 | V7-T2, V11-T2 |
 | 11 | V7-T4, V11-T3 |
 | 12 | V11-T4, V12-T7 (board) |
@@ -454,9 +438,7 @@ All the tasks without "(board)" can occur before the board is available. The tas
 | Flash pattern for chips | With 1500 microseconds between the flashes, the ball images overlap below approximately 33 m/s. A longer time between the flashes makes the spin measurement of a chip more difficult. | Vision 7 includes a change of the firmware and a new exposure calculation (#42). |
 | Record files | The files of a record do not change after the record is complete. A newer analysis and the image labels need a rule. | Tasks V1-T3 and V1-T4. |
 | Sessions without a session calibration | A session of real shots without a session calibration has no aim. The aim cannot be calculated later. | Task V12-T1: do a session calibration at the start of each session of real shots. |
-| OpenGolfSim limits and signs | The help pages give 0 to 45 degrees for the vertical launch angle. A shot can be higher, or below 0 degrees. The sign of the horizontal launch angle is not known. | Task O-T2. |
-| Spin of 0 RPM | The OpenGolfSim output sends a spin of 0 RPM at this time. The critical path tells to send an estimated spin. | Task O-T1. |
-| Connection to OpenGolfSim | The device status and the events of OpenGolfSim need a connection that stays open. The adapter of pull request #62 opens a connection for each shot. | Task O-T3. |
+| OpenGolfSim output | These items are open for the OpenGolfSim output: it sends a spin of 0 RPM at this time (the critical path tells to send an estimated spin), the signs of the horizontal launch angle and of the spin axis are not examined, a vertical launch angle can be above 45 degrees or below 0 degrees, and the device status and the events need a connection that stays open. | The review comments of pull request #62. This plan has no tasks for them. |
 | The tee watcher is not merged | The session calibration uses the ball gate. The synthetic sessions include the watch frames. | Merge the pull requests #55 and #56 before the tasks V2-T7, V3-T9 and V3-T10 start. |
 | Left-handed players | The plan does not include them. The unit is then on the other side of the ball, and the ball moves in the other direction in the image. | Task V1-T2 writes what changes, for later work. |
 | Training hardware | The computer of the app has an AMD graphics card. Most training tools use NVIDIA cards. | Task V11-T2. |
