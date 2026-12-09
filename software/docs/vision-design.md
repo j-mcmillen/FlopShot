@@ -370,7 +370,7 @@ Error of a ball centre (one rule for all the Vision 1 documents):
 
 The mean of many frames decreases only the sensor noise, not the other errors.
 
-Benchmark requirement (tasks V4-T1 and V4-T7): on each synthetic set, the error of each centre divided by its reported uncertainty (section 8.3) has a standard deviation of 0.8 to 1.25 and a mean of −0.2 to +0.2, for `x`, `y` and `r`. If not, the benchmark report tells the new value of `centre_sigma_floor_px`.
+Benchmark requirement (tasks V4-T1 and V4-T7): on each synthetic set, divide the error of each centre by its reported uncertainty (section 8.3). For `x`, `y` and `r`, these values must have a standard deviation of 0.8 to 1.25 and a mean of −0.2 to +0.2. If not, the benchmark report tells the new value of `centre_sigma_floor_px`.
 
 Cases that fail:
 
@@ -458,7 +458,13 @@ Method (first version, task V4-T2). All thresholds are first values.
 2. **Line of the moving ball.** The images of the moving ball are on an approximately straight line in the image. Gravity bends the line by less than 0.1 px in 3 ms. The spaces between the images are in proportion to the differences of the flash times (the intervals can be different, section 6.3). The direction of the movement in the image comes from [the coordinate frames document](vision-frames.md), section 12 (for a right-handed player, the ball image goes to the right).
 3. **Search.** For each set of 2 or more candidates (maximum 10 candidates) and for each assignment of increasing flash numbers along the direction of the movement, fit `x(t)` and `y(t)` as straight lines in time. Calculate the residual, normalised with `centre_sigma_px`. The radii of the images must agree within 15 percent. The step selects the assignment with the smallest value of (normalised residual) − 2 × (number of images). Thus it prefers more images.
 4. **Two images.** Two images give no residual. The step accepts them only if the speed (from the spacing and the expected distance) is 3 m/s to 90 m/s and the direction is within 45 degrees of the expected direction. If a ball at rest is there, the line must pass within 3 radii of it.
-5. **Missing images.** If the club head covers the first image after the impact, an image is missing. Equal spaces between the flashes then make the assignment ambiguous: flash numbers (1, 2) and (0, 2) give a speed that is different by a factor of 2. The step uses these facts to decide: the estimated number of flashes at rest (step 6), the distance of the first moving image from the ball at rest, the radar ball speed (if known), and the box of the club head over the place of a missing image. If two assignments stay almost equal (score difference less than 1), the step selects the assignment nearest to the radar ball speed, or else the assignment with consecutive flash numbers, and sets `ambiguous`.
+5. **Missing images.** If the club head covers the first image after the impact, an image is missing. Equal spaces between the flashes then make the assignment ambiguous: flash numbers (1, 2) and (0, 2) give a speed that is different by a factor of 2. The step uses these facts to decide:
+   - The approximate number of flashes at rest (step 6).
+   - The distance of the first moving image from the ball at rest.
+   - The radar ball speed, if known.
+   - The box of the club head over the place of a missing image.
+
+   Two assignments can stay almost equal (a score difference of less than 1). The step then selects the assignment nearest to the radar ball speed. Without a radar ball speed, it selects the assignment with consecutive flash numbers. It sets `ambiguous`.
 6. **Flashes at rest.** `flashes_at_rest` = round(brightness of the ball at rest / median brightness of the moving images), limited to 0 to (number of flashes − number of moving images). If the ball at rest is saturated, this value is a lower limit only.
 7. **Pairs.** For each flash with an image in the two cameras, calculate `epipolar_px` with the camera calibration (undistorted centres). Accept the pair if `epipolar_px` is 2 px or less. If the two cameras have different flash numbers for the same images (for example, one camera did not see the first image), try the flash numbers of camera B shifted by −1 and +1. Use the shift with the smallest sum of `epipolar_px`. Without a camera calibration, the step makes no pairs.
 8. **Club images.** Sort the club observations of each camera along the direction of the movement. The club head gets the light of each flash. Thus the last club image gets the last flash number, the one before it the flash number before, and so on. If two club images overlap (`merged` region), the step gives `flash` `None` for them.
@@ -573,7 +579,8 @@ Method (first version, task V4-T4):
 Cases that fail:
 
 - A wrong assignment of the flash numbers with 2 positions: a wrong speed and no residual to find it. The associate step sets `ambiguous` (section 8.2).
-- A speed of less than 3 m/s or more than 90 m/s, or a velocity that goes toward the unit side of the tee by more than 60 degrees (first values): not possible for a full swing or a chip. The quality flag is `fit_rejected`.
+- A speed of less than 3 m/s or more than 90 m/s (first values). A full swing or a chip cannot give it. The quality flag is `fit_rejected`.
+- A velocity that goes more than 60 degrees toward the side of the unit (first value). The quality flag is `fit_rejected`.
 - `chi2_per_dof` stays more than 9 after the removal of an outlier: the quality flag is `fit_rejected`.
 
 ### 8.5 Step 5: reference
@@ -649,7 +656,7 @@ Cases that fail:
 Method (first version, tasks V6-T1 and V6-T2):
 
 1. Select the club images before the impact: `t_us` less than `launch_us`. Without `launch_us`, select the club images of the flashes before the first moving ball image.
-2. Position of the club point for each flash: stereo if the two cameras have a club image of that flash, else the depth of the ball at rest (assumption A8): the point is on its line of sight, at the depth of the ball at rest.
+2. Position of the club point for each flash. If the two cameras have a club image of that flash, use the stereo position. Else put the point on its line of sight, at the depth of the ball at rest (assumption A8).
 3. Speed: the distance between the positions of the last two club images before the impact, divided by their time difference. With 3 images or more, a straight-line fit of the last 3.
 4. Uncertainty: 3 px for the club point (first value: the centre of a region is less accurate than a circle fit), and 20 mm for the assumed depth (assumption A8).
 5. `impact_us` = `launch_us` − 225 µs (half the contact time, assumption A9).
