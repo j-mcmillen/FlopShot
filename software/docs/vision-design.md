@@ -803,7 +803,7 @@ Thus a result from one camera has no measured horizontal launch angle (section 5
 A shot at `D` = 0.5 m, `b` = 0.10 m (assumption), parallel cameras, `N` = 3, `σ_c` = 0.5 px, `v` = 60 m/s, `vla` = 12°, `hla` = 2°. The session calibration has `aim_sigma_deg` = 0.1 and `level_sigma_deg` = 0.1.
 
 1. `σ_l` = 0.5 × 0.5 / 1333.3 = 0.19 mm. `σ_v` = 0.00019 / (0.0015 × √2) = 0.088 m/s.
-2. Ball speed: `σ_speed` = √(0.088² + (sin 2° × 0.63)²) = 0.089 m/s = 0.15 %.
+2. Ball speed: `σ_speed` = √(0.088² + (sin 2° × 0.63)²) = 0.091 m/s = 0.15 %.
 3. Vertical launch angle: `σ_fit` = 0.088 / 60 = 0.0015 rad = 0.084°. With the level: √(0.084² + 0.1²) = 0.13°.
 4. Horizontal launch angle: `σ_Z` = √2 × 0.25 × 0.5 / (1333.3 × 0.10) = 1.33 mm. `σ_vy` = 0.00133 / (0.0015 × √2) = 0.63 m/s. `σ_fit` = 0.63 / (60 × cos 12°) = 0.0107 rad = 0.61°. With the reference: √(0.61² + 0.1² + (0.1 × tan 12°)²) = 0.62°.
 5. With the limits of section 10.2: the ball speed (0.15 % ≤ 0.5 %) and the vertical launch angle (0.13° ≤ 0.25°) are `measured`. The horizontal launch angle (0.62° > 0.25°) is `estimated`.
