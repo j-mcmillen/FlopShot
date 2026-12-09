@@ -179,8 +179,10 @@ def test_example_record_with_nan_and_bad_n_is_kept(session: Session) -> None:
     assert second.ok and len(second.warnings) == 1 and f"n = {rows - 1}" in second.warnings[0]
     back = read_shot(second.path)
     assert back.radar.n == rows and back.radar.samples.shape == (rows, 2)
+    # The analysis adds its files after the record (format section 12); the writer does not.
+    added_later = {"analysis.json", "output.json"}
     assert sorted(p.name for p in second.path.iterdir()) == sorted(
-        p.name for p in (EXAMPLE / "records/0001_shot").iterdir()
+        p.name for p in (EXAMPLE / "records/0001_shot").iterdir() if p.name not in added_later
     )
 
 

@@ -65,7 +65,7 @@ def synthetic_image(camera: str, flash_x: list[int]) -> np.ndarray:
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
 
 
-MPS_TO_MPH = 3600 / 1609.344   # 1 mile = 1609.344 m
+MPH = 0.44704   # 1 mph = 0.44704 m/s exactly (vision frames, section 10.1)
 
 
 def shot_value(value, uncertainty, status, confidence, method) -> dict:
@@ -124,7 +124,7 @@ def write_analysis(rec_dir: Path, session_id: str, app: dict, end_us: int, trigg
 
     # The OpenGolfSim output (format section 12.8): spin axis "none" -> 0.
     message = {"type": "shot", "unit": "imperial", "shot": {
-        "ballSpeed": shot["ball_speed_mps"]["value"] * MPS_TO_MPH,
+        "ballSpeed": shot["ball_speed_mps"]["value"] / MPH,
         "verticalLaunchAngle": shot["vla_deg"]["value"],
         "horizontalLaunchAngle": shot["hla_deg"]["value"],
         "spinSpeed": float(shot["spin_rate_rpm"]["value"]),

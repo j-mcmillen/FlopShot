@@ -499,6 +499,8 @@ Fields of `times`:
 | `impact_utc` | time | The same time, changed to computer time (section 5.3). `null` if not known. |
 | `duration_ms` | number | The time that the analysis took to calculate the result, in milliseconds. Task V5-T4 uses it for the time target. |
 
+The analysis result has no flash number at this time. A later field with a flash number uses the numbering of the image label file (section 5.8): the index in the list `flash_us` of the frame in `shot.json`, from 0.
+
 The microphone time and the radar time are in `shot.json` (`controller_record.mic_us`, `controller_record.radar_us`). The analysis result does not copy them.
 
 Fields of `quality`:
@@ -578,17 +580,20 @@ The OpenGolfSim output (issue #59, pull request #62) sends the shot data of `ana
 
 #### From `analysis.json` to the OpenGolfSim shot message
 
-| OpenGolfSim field | `OpenGolfSimShot` field | From `analysis.json` | Change | `"measured"` | `"estimated"` | `"none"` |
-| --- | --- | --- | --- | --- | --- | --- |
-| `ballSpeed` | `ball_speed_mph` | `shot.ball_speed_mps.value` | Multiply by 3600 / 1609.344 (2.236936) to get mph | Send the value | Do not send the shot | Do not send the shot |
-| `verticalLaunchAngle` | `vertical_launch_angle_deg` | `shot.vla_deg.value` | None | Send the value | Do not send the shot | Do not send the shot |
-| `horizontalLaunchAngle` | `horizontal_launch_angle_deg` | `shot.hla_deg.value` | None. The sign of OpenGolfSim is not known (open item). | Send the value | Send 0 (first proposal) | Send 0 |
-| `spinSpeed`, `totalSpin` | `spin_speed_rpm` | `shot.spin_rate_rpm.value` | None | Send the value | Send the value | Send 0 |
-| `spinAxis` | `spin_axis_deg` | `shot.spin_axis_deg.value` | None. Same sign (owner decision). | Send the value | Send the value | Send 0 |
-| (none) | (none) | `shot.club_speed_mps` | Not sent. The shot message has no field for the club speed. | - | - | - |
-| `type`, `unit` | - | - | `"shot"`, `"imperial"` | - | - | - |
+[The vision frames](vision-frames.md), section 10.1, give the relation of each shot data key to its OpenGolfSim field: the unit conversion, the sign and if the sign was examined on OpenGolfSim. This section does not repeat it. In summary: the output divides a speed in m/s by 0.44704 to get mph, and it does not change a sign. The table below adds what the output sends for each value status.
 
-Example: `ball_speed_mps` 52.3 gives `ballSpeed` 116.99 mph (52.3 x 2.236936 = 116.9918).
+| OpenGolfSim field | From `analysis.json` | `"measured"` | `"estimated"` | `"none"` |
+| --- | --- | --- | --- | --- |
+| `ballSpeed` | `shot.ball_speed_mps` | Send the value | Do not send the shot | Do not send the shot |
+| `verticalLaunchAngle` | `shot.vla_deg` | Send the value | Do not send the shot | Do not send the shot |
+| `horizontalLaunchAngle` | `shot.hla_deg` | Send the value | Send 0 (first proposal) | Send 0 |
+| `spinSpeed`, `totalSpin` | `shot.spin_rate_rpm` | Send the value | Send the value | Send 0 |
+| `spinAxis` | `shot.spin_axis_deg` | Send the value | Send the value | Send 0 |
+| (none) | `shot.club_speed_mps` | Not sent: OpenGolfSim has no field for the club speed | - | - |
+
+The fields `type` (`"shot"`) and `unit` (`"imperial"`) are always the same. The class `OpenGolfSimShot` of pull request #62 has one field for each OpenGolfSim field (vision frames, section 10.1).
+
+Example: `ball_speed_mps` 52.3 gives `ballSpeed` 52.3 / 0.44704 = 116.9918 mph.
 
 Why 0 for a horizontal launch angle that is not measured: an estimated angle from one camera can have an error of some degrees (first estimate). A straight shot is a smaller error in the simulator than a large incorrect angle. This is a first proposal. The owner decides.
 
@@ -693,7 +698,7 @@ The output sent this result. The example session has the file [records/0001_shot
   "replaced": [{"key": "spin_axis_deg", "status": "none", "field": "spinAxis", "sent": 0.0}],
   "host": "127.0.0.1", "port": 3111,
   "message": {"type": "shot", "unit": "imperial", "shot": {
-    "ballSpeed": 116.99176807444522, "verticalLaunchAngle": 17.8, "horizontalLaunchAngle": -1.6,
+    "ballSpeed": 116.99176807444523, "verticalLaunchAngle": 17.8, "horizontalLaunchAngle": -1.6,
     "spinSpeed": 7100.0, "totalSpin": 7100.0, "spinAxis": 0.0}},
   "sent_utc": "2026-12-20T19:30:36.241767Z", "outcome": "acknowledged",
   "response": {"status": 200, "message": "Shot received"}, "error": null,
