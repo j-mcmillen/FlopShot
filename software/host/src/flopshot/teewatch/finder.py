@@ -13,12 +13,18 @@ shape test:
    (sqrt(area / pi)).
 3. Ring test: a ring just outside the disc must be mostly dark. A disc passes; a disc with a
    thin tee under it passes (the tee covers a small arc of the ring); a square or a long bar
-   fails (its corners or its sides cover a large part of the ring).
+   fails (its corners or its sides cover a large part of the ring). The gap between the disc
+   and the ring is relative to the radius (a fixed gap in pixels lets small squares pass),
+   and a small disc needs a larger dark part of the ring.
 4. The disc is removed from the region (peeled), and the remainder is searched again. Thus two
    balls that touch give two spots, and the thin tee is left over and ignored.
 5. The radius of each spot is measured again on the image without smoothing, at half the
    level between the background and the ball (the edge of a blurred disc). The threshold of
    step 1 is low, so its region is a little larger than the ball.
+6. The bright area of the region that is not part of a ball (``Spot.extra``): the region
+   less its thin vertical parts (the tee: a horizontal opening as wide as
+   ``TEE_STEM_FRACTION`` of the radius) less the discs of its balls. A hand or fingers on
+   the ball give a large value; the tee gives almost none.
 
 All thresholds are FIRST VALUES: tune them with images from the real cameras (850 nm filter,
 watch flash of 12 us). No I/O, no threads. numpy and OpenCV only.
@@ -47,13 +53,28 @@ TEE_MIN_LEVEL = 20
 TEE_MAX_REGIONS = 8
 # Discs peeled from one bright region at most (two balls that touch, and some spare).
 TEE_MAX_PEEL = 4
-# The ring test: samples on two circles outside the disc, at radius R + max(a, b * R).
-TEE_RING_INNER = (2.0, 0.10)
-TEE_RING_OUTER = (3.0, 0.20)
+# The ring test: samples on two circles outside the disc, at radius R + max(a, b * R). The
+# gap is relative to R (review finding M2): with a fixed gap of 2 px and 3 px, the ring of a
+# small disc is outside the corners of a square of the same size, and the square passes.
+TEE_RING_INNER = (1.5, 0.12)
+TEE_RING_OUTER = (2.5, 0.24)
 TEE_RING_SAMPLES = 64
 # The fraction of the ring samples that must be dark. A disc gives 1.0, a disc on a tee
-# approximately 0.95, two balls that touch approximately 0.9, a square 0.7 or less.
+# approximately 0.95, two balls that touch approximately 0.9, a square 0.75 or less.
 TEE_RING_MIN_DARK = 0.8
+# A disc with a radius less than this (px) needs the stricter dark fraction: its ring is only
+# a few pixels from the disc, thus the corners of a small square reach less of the ring.
+TEE_RING_SMALL_R_PX = 12.0
+TEE_RING_MIN_DARK_SMALL = 0.88
+# The thin vertical part of a region (the tee under the ball) is removed with a horizontal
+# opening of this width: a fraction of the ball radius plus the growth of the region by the
+# blur (a tee is approximately 0.25 R to 0.4 R wide; a finger 0.6 R or more, and more when it
+# is not vertical).
+TEE_STEM_FRACTION = 0.45
+TEE_STEM_ADD_PX = 3
+# Pixels of the region within the ball radius plus max(a, b * R) count as the ball (the
+# threshold region is a little larger than the ball because of the blur).
+TEE_BALL_EDGE = (2.0, 0.15)
 # A peeled disc is this much larger than the ball image, so that its bright edge pixels do not
 # stay as a crescent. Small, so that a second ball that touches keeps most of its image.
 TEE_PEEL_ADD_PX = 1.5
@@ -75,6 +96,9 @@ class Spot:
     x: float
     y: float
     r: float
+    #: Bright pixels of the region of this ball that are not part of a ball and not a thin
+    #: vertical part (step 6 of the module docstring).
+    extra: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +106,23 @@ class FindResult:
     spots: tuple[Spot, ...]
     background: float  # median grey level of the searched image
     threshold: int  # grey level of a "bright" pixel
+
+
+def ring_min_dark(r: float) -> float:
+    """The dark fraction of the ring that a disc of radius ``r`` needs."""
+    return TEE_RING_MIN_DARK_SMALL if r < TEE_RING_SMALL_R_PX else TEE_RING_MIN_DARK
+
+
+def extra_area(comp: np.ndarray, spots: list[Spot]) -> int:
+    """Pixels of ``comp`` (0/1, one region) outside the discs of ``spots`` after its thin
+    vertical parts are removed (step 6 of the module docstring)."""
+    r = max(s.r for s in spots)
+    width = round(TEE_STEM_FRACTION * r) + TEE_STEM_ADD_PX
+    rest = cv2.morphologyEx(comp, cv2.MORPH_OPEN, np.ones((1, width), np.uint8))
+    for s in spots:
+        edge = s.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * s.r)
+        cv2.circle(rest, (round(s.x), round(s.y)), max(1, math.ceil(edge)), 0, thickness=-1)
+    return int(np.count_nonzero(rest))
 
 
 def _ring_dark_fraction(comp: np.ndarray, cx: float, cy: float, r: float) -> float:
@@ -132,7 +173,13 @@ def _peel(comp: np.ndarray, r_min: float, r_max: float) -> list[Spot] | None:
         cx = float(xx[lit].mean())
         cy = float(yy[lit].mean())
         r = math.sqrt(n / math.pi)
-        if _ring_dark_fraction(comp, cx, cy, r) < TEE_RING_MIN_DARK:
+        # The ring of the first disc is measured from the radius of the largest disc in the
+        # region (not from ``r``, which the corners of a square make larger). The distance
+        # transform gives the distance to the centre of the nearest dark pixel: half a pixel
+        # more than the edge. After a peel, the rest of a second ball is cut where it touched
+        # the first ball; its largest disc is too small, thus ``r`` is used.
+        base = min(r, dmax - 0.5) if not spots else r
+        if _ring_dark_fraction(comp, cx, cy, base) < ring_min_dark(base):
             if not spots:
                 return None  # the largest disc is not round: not a ball-like region
             break
@@ -197,9 +244,13 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
         # One dark pixel around the region, so that the distance transform sees its edge.
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
+        whole = comp.copy()  # _peel changes comp
         found = _peel(comp, r_min, r_max)
-        for s in found or ():
+        if not found:
+            continue
+        extra = float(extra_area(whole, found))
+        for s in found:
             spot = Spot(s.x + x - 1, s.y + y - 1, s.r)
             r = _half_level_radius(image, background, spot)
-            spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r))
+            spots.append(Spot(spot.x, spot.y, r if r_min <= r <= r_max else spot.r, extra))
     return FindResult(tuple(spots), background, threshold)

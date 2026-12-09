@@ -79,7 +79,8 @@ def test_dark_frames_are_unknown() -> None:
     feed_pairs(w, t, PAIRS, [IN_ZONE], strobe=0, mat_strobe=0)
     result = w.gone(before)
     assert result.state == "unknown"
-    assert result.reason == "No light in the tee zone in 10 of 10 frames"
+    # The first lit frame of each camera is not judged (flash_seen None): it is searched.
+    assert result.reason == "No light in the tee zone in 8 of 10 frames"
 
 
 def test_no_frames_is_unknown() -> None:

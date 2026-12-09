@@ -17,6 +17,7 @@ HINT_MOVING = "Keep the ball still"
 HINT_SEVERAL = "More than one ball in the zone"
 HINT_DARK = "No light in the tee zone"
 HINT_INTO_ZONE = "Move the ball into the tee zone"
+HINT_HAND = "Take your hand away from the ball"
 
 
 def stale_hint(camera: CameraId) -> str:
@@ -44,13 +45,18 @@ def hint_for(
     state: TeeState,
     offset: tuple[float, float] | None,
     stale_camera: CameraId | None = None,
+    *,
+    hand: bool = False,
+    reason: str = "",
 ) -> str:
     """The hint for a status. ``offset``: the ball offset (mm) in the image of the hint
-    camera, or None if that camera does not see one ball."""
+    camera, or None if that camera does not see one ball. ``hand``: a camera sees a hand on
+    the ball (or the scene around the ball moves). ``reason``: why a camera is dark (for
+    example a wrong image size), shown in place of the dark hint."""
     if state == "stale" and stale_camera is not None:
         return stale_hint(stale_camera)
     if state == "dark":
-        return HINT_DARK
+        return reason or HINT_DARK
     if state == "several":
         return HINT_SEVERAL
     if state == "no_ball":
@@ -58,5 +64,5 @@ def hint_for(
     if state == "outside":
         return HINT_INTO_ZONE if offset is None else move_hint(*offset)
     if state == "moving":
-        return HINT_MOVING
+        return HINT_HAND if hand else HINT_MOVING
     return ""

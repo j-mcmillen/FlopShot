@@ -60,9 +60,10 @@ class TeeWatchConfig:
     stale_s: float = 0.5
     #: True: the firmware gives watch flashes (every ``flash_div``-th watch frame is lit).
     lit: bool = True
-    #: Lit frame minus the unlit frame before it: the mean difference in the zone (grey levels,
-    #: 8 bit) that shows strobe light. First value.
-    flash_min_delta: float = 8.0
+    #: Lit frame minus its unlit neighbours: the strobe light level in the zone (grey levels,
+    #: 8 bit; a high percentile less the noise, above the room light change) that shows strobe
+    #: light. 1 or more. First value (review finding M1: a dark mat gives about 6).
+    flash_min_delta: float = 4.0
     #: The ball radius (pixels) that the setup preview measured for each camera when the user
     #: saved the zones. When a camera has a value, the detector accepts only a ball of about
     #: this size (review finding M2); without one it uses ``ball_r_min_px``..``ball_r_max_px``.

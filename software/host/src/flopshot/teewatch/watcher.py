@@ -3,19 +3,35 @@
 How it decides, for each frame of a camera with a zone (``feed``):
 
 1. Only a square region around the zone is used: a ball is "near the zone" when its centre is
-   within the zone radius plus ``ball_r_max_px`` of the zone centre. The region is one more
-   ``ball_r_max_px`` larger, so that such a ball is fully in it.
-2. Lit frame (``lit`` True) with an unlit frame of the same camera from the last
-   ``REF_MAX_AGE_S``: the mean of (lit - unlit) in the zone must be ``flash_min_delta`` or more
-   (``flash_seen``). If not, the view is ``dark``. If yes, the ball finder searches the
-   difference image, which shows only strobe light. Without a recent unlit frame, the raw
-   lit image is searched and ``flash_seen`` is None.
-3. Unlit frame (``lit`` False): it becomes the reference of the next lit frame. It also gives a
+   within the zone radius plus the largest ball radius of the camera of the zone centre. The
+   region is one more largest ball radius larger, so that such a ball is fully in it. The
+   ball radius range of a camera: ``REF_MIN_FACTOR`` to ``REF_MAX_FACTOR`` times
+   ``ball_r_ref_px`` (measured in the setup preview) when the camera has one, else
+   ``ball_r_min_px`` to ``ball_r_max_px``.
+2. A frame of another size than ``image_sizes`` of its camera gives a ``dark`` view; the
+   status hint tells why.
+3. Lit frame (``lit`` True) with an unlit frame of the same camera from the last
+   ``REF_MAX_AGE_S``: the strobe light level of (lit - unlit) in the zone (``_light``: a high
+   percentile less the noise, thus it does not depend on how much of the zone the ball
+   covers) must be ``flash_min_delta`` or more above the room light change
+   (``_Camera.ambient``: the largest light level between two unlit frames in the last
+   ``AMBIENT_WINDOW_S``). The lit frame before it must also pass the same test against both
+   of its unlit neighbours (the unlit frame after a lit frame arrives only after its view was
+   given). The result is ``flash_seen``; it is None until the camera has given two unlit
+   frames close together. ``flash_seen`` False gives a ``dark`` view. Else the ball finder
+   searches the difference image, which shows only strobe light. Without a recent unlit
+   frame, the raw lit image is searched and ``flash_seen`` is None.
+4. Unlit frame (``lit`` False): it becomes the reference of the next lit frame. It also gives a
    view from the raw image. Stream frame (``lit`` None): the raw image, ``flash_seen`` None.
-4. The ball images near the zone give the state: none (``no_ball``, or ``dark`` for a raw image
+5. The ball images near the zone give the state: none (``no_ball``, or ``dark`` for a raw image
    with a zone mean under ``DARK_MEAN_LEVEL``), more than one (``several``), one with its centre
    outside the zone (``outside``), one in the zone (``moving``, or ``still`` after it stayed
    within ``still_px`` for ``still_s``).
+6. A hand on the ball (review finding M3): the ball is not still, and the hint is
+   ``HINT_HAND``, when the bright region of the ball has more than ``HAND_EXTRA_FRACTION`` of
+   the ball area outside the ball (the thin tee is not counted), or when the search region
+   outside the ball changed since the last frame of the camera (more than ``SCENE_MAX_PX``
+   pixels changed by ``SCENE_CHANGE_LEVEL`` or more).
 
 Which frames make the status: with ``config.lit`` True, the lit frames and the stream frames
 (``lit`` None); the unlit frames give a view only. With ``config.lit`` False, all frames.
@@ -26,16 +42,16 @@ camera A has no zone), not directions on the mat.
 
 Robustness: ``feed`` never raises. An odd input (an empty image, a wrong shape or dtype, a
 NaN time, a zone outside the image) is logged once and gives a ``dark`` view. ``configure``
-replaces bad values (NaN, negative) by the defaults and drops bad zones, with a log line.
+puts each value in its range (``limits.checked_config``) and drops bad zones, with a log line.
 
 Not thread-safe: the core calls it from one thread.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import logging
 import math
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +62,7 @@ from flopshot.core.ballfind import decode_image
 from flopshot.teewatch.finder import find_spots
 from flopshot.teewatch.gone import GONE_MAX_FRAMES, Seen, decide_gone
 from flopshot.teewatch.hints import hint_for
+from flopshot.teewatch.limits import CAMERAS, checked_config, finite
 from flopshot.teewatch.still import StillTimer
 from flopshot.teewatch.types import (
     BALL_DIAMETER_MM,
@@ -65,17 +82,41 @@ log = logging.getLogger(__name__)
 # --- First values ---------------------------------------------------------------------------
 
 # An unlit frame is the reference of a lit frame of the same camera for this time (s). At
-# 20 watch frames per second, the unlit frame is 50 ms before the lit frame.
+# 19 watch frames per second, the unlit frame is 53 ms before the lit frame.
 REF_MAX_AGE_S = 0.2
 # Raw image (no difference image) without a ball: the zone is "dark" when its mean grey level
 # is below this. Through the 850 nm filter, a room without infrared light gives almost black.
 DARK_MEAN_LEVEL = 10.0
 # Extra pixels around the search region (for the smoothing filter at the edge).
 REGION_MARGIN_PX = 2
-# Limits of the configuration values (a bad value takes the default).
-MAX_BALL_R_PX = 400.0
-
-CAMERAS: tuple[CameraId, ...] = ("a", "b")
+# With a measured ball radius (``ball_r_ref_px``), the ball image must have this radius range,
+# as a factor of the measured radius (review finding M2).
+REF_MIN_FACTOR = 0.75
+REF_MAX_FACTOR = 1.3
+# The strobe light level of a difference image (``_light``): this high percentile of the
+# zone, less the noise (the same low percentile below 0).
+LIGHT_PERCENTILE = 95.0
+# The light level uses at most this many pixels of the zone (a regular subsample).
+LIGHT_MAX_SAMPLES = 20000
+# Room light that changes (lamps on mains power, review finding m1): the light levels between
+# two unlit frames of a camera in this time (s) are kept. Two unlit frames more than
+# ``AMBIENT_PAIR_MAX_S`` apart are not compared.
+AMBIENT_WINDOW_S = 1.0
+AMBIENT_PAIR_MAX_S = 0.3
+# A lit frame and the lit frame before it are compared when they are this close (s).
+LIT_PAIR_MAX_S = 0.3
+# Hand on the ball (review finding M3).
+# - The bright area of the ball region outside the ball, as a fraction of the ball area.
+HAND_EXTRA_FRACTION = 0.3
+# - Scene change between two frames of the camera: a pixel changed when it changed by this
+#   (grey levels) or more after the change of the whole region (the median) is removed.
+SCENE_CHANGE_LEVEL = 25
+# - The region changed when more pixels than this fraction of the ball area changed, outside
+#   the ball (its radius plus ``still_px`` plus ``SCENE_BALL_MARGIN``).
+SCENE_MAX_FRACTION = 0.1
+SCENE_BALL_MARGIN = (3.0, 0.2)
+# - Two frames more than this time (s) apart are not compared.
+SCENE_PAIR_MAX_S = 0.5
 
 # The order of the status states for the cameras together: the first that one camera shows.
 _STATE_ORDER: tuple[ViewState, ...] = ("dark", "several", "outside", "no_ball", "moving")
@@ -91,21 +132,69 @@ class _Region:
     x1: int
     y1: int
     zone_mask: np.ndarray  # uint8, 255 inside the zone, region coordinates
+    zone_step: int  # subsample step of the zone for the light level
+
+
+@dataclass(slots=True)
+class _LastLit:
+    """The last lit frame of a camera, for the test against the unlit frame after it."""
+
+    t: float
+    roi: np.ndarray
+    light_before: float
+    light_min: float | None = None  # the smaller of the two light levels, after the next unlit
 
 
 @dataclass(slots=True)
 class _Camera:
     zone: TeeZone
+    r_min: float
+    r_max: float
+    size: tuple[int, int] | None  # the image size of the zone (width, height), or None
     region: _Region | None = None
     ref: np.ndarray | None = None  # region of the last unlit frame (a copy)
     ref_t: float = -math.inf
     ref_shape: tuple[int, int] | None = None
+    # (time, light level) of the room light changes between unlit frames.
+    ambient: deque[tuple[float, float]] = field(default_factory=deque)
+    last_lit: _LastLit | None = None
+    # The search image of the last counted frame, for the scene change test.
+    scene: np.ndarray | None = None
+    scene_t: float = -math.inf
+    scene_ball: tuple[float, float, float] | None = None
     still: StillTimer = field(default_factory=StillTimer)
     view: TeeView | None = None  # the last view that counts for the status
+    hand: bool = False  # ``view`` is "moving" because of a hand (for the hint)
+    hand_t: float = -math.inf  # the time of the last frame with a hand
+    size_reason: str = ""  # why ``view`` is dark because of the image size
 
 
-def _finite(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+def _light(a: np.ndarray, b: np.ndarray, region: _Region) -> float:
+    """The strobe light level of ``a - b`` in the zone (grey levels).
+
+    A high percentile of the difference, less the noise: the same low percentile when it is
+    below 0. Without light the difference is noise around 0 and the result is about 0. With
+    light on all of the zone (a dark mat), or on a part of it (a ball), the result is about
+    the light of the brightest part. Thus it does not depend on the ball coverage.
+    """
+    step = region.zone_step
+    mask = region.zone_mask[::step, ::step] != 0
+    diff = a[::step, ::step].astype(np.int16) - b[::step, ::step].astype(np.int16)
+    values = diff[mask]
+    if values.size == 0:
+        return 0.0
+    high, low = np.percentile(values, (LIGHT_PERCENTILE, 100.0 - LIGHT_PERCENTILE))
+    return float(high) + min(float(low), 0.0)
+
+
+def _ambient_level(cam: _Camera, t: float) -> float | None:
+    """The largest room light change of the camera in the last ``AMBIENT_WINDOW_S``, or None
+    when there is none yet."""
+    while cam.ambient and cam.ambient[0][0] < t - AMBIENT_WINDOW_S:
+        cam.ambient.popleft()
+    if not cam.ambient:
+        return None
+    return max(level for _, level in cam.ambient)
 
 
 class TeeWatcher:
@@ -129,51 +218,28 @@ class TeeWatcher:
         """Use a new configuration. Forgets all frames."""
         self._warned.clear()
         self._config = self._checked(config)
-        self._cams = {cam: _Camera(zone) for cam, zone in self._config.zones.items()}
+        self._cams = {}
+        for cam, zone in self._config.zones.items():
+            r_min, r_max = self.radius_range(cam)
+            size = self._config.image_sizes.get(cam)
+            self._cams[cam] = _Camera(zone, r_min, r_max, size)
         self._seen = []
 
+    def radius_range(self, camera: CameraId) -> tuple[float, float]:
+        """The radius range (px) of a ball image of ``camera`` (module docstring, step 1)."""
+        ref = self._config.ball_r_ref_px.get(camera)
+        if ref is not None:
+            return REF_MIN_FACTOR * ref, REF_MAX_FACTOR * ref
+        return self._config.ball_r_min_px, self._config.ball_r_max_px
+
     def _checked(self, config: Any) -> TeeWatchConfig:
-        default = TeeWatchConfig()
         if not isinstance(config, TeeWatchConfig):
             log.warning("Tee watcher: configuration %r is not a TeeWatchConfig: off", config)
-            return default
-        values: dict[str, Any] = {}
-        positive = ("ball_r_min_px", "ball_r_max_px", "still_px", "stale_s")
-        not_negative = ("still_s", "flash_min_delta")
-        for name in positive + not_negative:
-            value = getattr(config, name)
-            ok = _finite(value) and (value > 0 if name in positive else value >= 0)
-            if ok and name.startswith("ball_r") and value > MAX_BALL_R_PX:
-                ok = False
-            if ok:
-                values[name] = float(value)
-            else:
-                log.warning(
-                    "Tee watcher: bad %s %r: the default %r is used",
-                    name,
-                    value,
-                    getattr(default, name),
-                )
-                values[name] = getattr(default, name)
-        if values["ball_r_min_px"] > values["ball_r_max_px"]:
-            log.warning("Tee watcher: ball_r_min_px is above ball_r_max_px: defaults are used")
-            values["ball_r_min_px"] = default.ball_r_min_px
-            values["ball_r_max_px"] = default.ball_r_max_px
-        zones: dict[CameraId, TeeZone] = {}
-        raw_zones = config.zones if isinstance(config.zones, dict) else {}
-        for cam, zone in raw_zones.items():
-            if (
-                cam in CAMERAS
-                and isinstance(zone, TeeZone)
-                and _finite(zone.cx)
-                and _finite(zone.cy)
-                and _finite(zone.r)
-                and zone.r > 0
-            ):
-                zones[cam] = TeeZone(float(zone.cx), float(zone.cy), float(zone.r))
-            else:
-                log.warning("Tee watcher: bad zone %r for camera %r: ignored", zone, cam)
-        return dataclasses.replace(config, zones=zones, lit=bool(config.lit), **values)
+            return TeeWatchConfig()
+        checked, problems = checked_config(config)
+        for problem in problems:
+            log.warning("Tee watcher: %s", problem)
+        return checked
 
     def _warn_once(self, key: str, message: str, *args: object) -> None:
         if key not in self._warned:
@@ -200,12 +266,21 @@ class TeeWatcher:
         if cam is None:
             # A camera without a zone is ignored.
             return TeeView(camera, t, "no_ball", None, 0.0, None)
-        if not _finite(t):
+        if not finite(t):
             self._warn_once(f"t-{camera}", "frame time %r of camera %s: ignored", t, camera)
             return TeeView(camera, t, "dark", None, 0.0, None)
         t = float(t)
         counts = self._counts(lit)
         img = decode_image(getattr(image, "payload", image))
+        if img is not None and cam.size is not None:
+            got = (int(img.shape[1]), int(img.shape[0]))
+            if got != cam.size:
+                reason = (
+                    f"Camera {camera.upper()} gives {got[0]} x {got[1]} images, but its tee "
+                    f"zone is for {cam.size[0]} x {cam.size[1]}. Save the tee zones again"
+                )
+                self._warn_once(f"size-{camera}", "%s", reason)
+                return self._finish(cam, camera, t, "dark", None, 0.0, None, (), counts, reason)
         region = None if img is None else self._region(cam, img.shape)
         if img is None or region is None:
             self._warn_once(
@@ -217,9 +292,7 @@ class TeeWatcher:
             return self._finish(cam, camera, t, "dark", None, 0.0, None, (), counts)
         roi = img[region.y0 : region.y1, region.x0 : region.x1]
         if lit is False:
-            cam.ref = roi.copy()
-            cam.ref_t = t
-            cam.ref_shape = region.shape
+            self._unlit(cam, t, roi, region)
 
         search = roi
         diff = False
@@ -227,25 +300,26 @@ class TeeWatcher:
         if lit is True and cam.ref is not None and cam.ref_shape == region.shape:
             age = t - cam.ref_t
             if 0.0 <= age <= REF_MAX_AGE_S:
-                delta = cv2.mean(roi, region.zone_mask)[0] - cv2.mean(cam.ref, region.zone_mask)[0]
-                flash_seen = delta >= self._config.flash_min_delta
-                if not flash_seen:
+                flash_seen = self._flash_seen(cam, t, roi, region)
+                if flash_seen is False:
                     return self._finish(cam, camera, t, "dark", None, 0.0, False, (), counts)
                 search = cv2.subtract(roi, cam.ref)
                 diff = True
 
         cfg = self._config
         zone = cam.zone
-        found = find_spots(search, cfg.ball_r_min_px, cfg.ball_r_max_px)
-        near_limit = zone.r + cfg.ball_r_max_px
-        spots = tuple(
-            (s.x + region.x0, s.y + region.y0, s.r)
+        found = find_spots(search, cam.r_min, cam.r_max)
+        near_limit = zone.r + cam.r_max
+        near = [
+            s
             for s in found.spots
             if math.dist((s.x + region.x0, s.y + region.y0), (zone.cx, zone.cy)) <= near_limit
-        )
+        ]
+        spots = tuple((s.x + region.x0, s.y + region.y0, s.r) for s in near)
         state: ViewState
         ball: BallSpot | None = None
         still_for = 0.0
+        hand = False
         if not spots:
             dark = not diff and cv2.mean(roi, region.zone_mask)[0] < DARK_MEAN_LEVEL
             state = "dark" if dark else "no_ball"
@@ -258,12 +332,89 @@ class TeeWatcher:
             if math.dist((x, y), (zone.cx, zone.cy)) > zone.r:
                 state = "outside"
             else:
-                if counts:
+                hand = near[0].extra > HAND_EXTRA_FRACTION * math.pi * r * r
+                if counts and not hand:
+                    hand = self._scene_changed(cam, t, search, region, (x, y, r))
+                if hand:
+                    cam.still.clear()
+                    still_for = 0.0
+                elif counts:
                     still_for = cam.still.add(t, x, y, cfg.still_px)
                 else:
                     still_for = cam.still.peek(t, x, y, cfg.still_px)
-                state = "still" if still_for >= cfg.still_s else "moving"
-        return self._finish(cam, camera, t, state, ball, still_for, flash_seen, spots, counts)
+                state = "still" if still_for >= cfg.still_s and not hand else "moving"
+        if counts:
+            cam.scene = search.copy()
+            cam.scene_t = t
+            cam.scene_ball = None if ball is None else (ball.x, ball.y, ball.r)
+        return self._finish(
+            cam, camera, t, state, ball, still_for, flash_seen, spots, counts, hand=hand
+        )
+
+    def _unlit(self, cam: _Camera, t: float, roi: np.ndarray, region: _Region) -> None:
+        """An unlit frame: the room light change since the last unlit frame, the test of the
+        last lit frame against this frame, and the new reference."""
+        ref = cam.ref
+        if (
+            ref is not None
+            and cam.ref_shape == region.shape
+            and 0.0 < t - cam.ref_t <= AMBIENT_PAIR_MAX_S
+        ):
+            change = max(_light(roi, ref, region), _light(ref, roi, region))
+            cam.ambient.append((t, max(change, 0.0)))
+        last = cam.last_lit
+        if last is not None and last.roi.shape == roi.shape and 0.0 < t - last.t <= REF_MAX_AGE_S:
+            last.light_min = min(last.light_before, _light(last.roi, roi, region))
+        cam.ref = roi.copy()
+        cam.ref_t = t
+        cam.ref_shape = region.shape
+
+    def _flash_seen(self, cam: _Camera, t: float, roi: np.ndarray, region: _Region) -> bool | None:
+        """``flash_seen`` of a lit frame with a recent unlit reference (module docstring)."""
+        assert cam.ref is not None
+        before = _light(roi, cam.ref, region)
+        previous = cam.last_lit
+        cam.last_lit = _LastLit(t, roi.copy(), before)
+        ambient = _ambient_level(cam, t)
+        if ambient is None:
+            return None  # not two unlit frames yet: the room light change is not known
+        limit = self._config.flash_min_delta + ambient
+        seen = before >= limit
+        if (
+            previous is not None
+            and previous.light_min is not None
+            and 0.0 < t - previous.t <= LIT_PAIR_MAX_S
+        ):
+            seen = seen and previous.light_min >= limit
+        return seen
+
+    def _scene_changed(
+        self,
+        cam: _Camera,
+        t: float,
+        search: np.ndarray,
+        region: _Region,
+        ball: tuple[float, float, float],
+    ) -> bool:
+        """True if the search region outside the ball changed since the last counted frame
+        while the ball stayed (a ball that moves is "moving" anyway; its tee moves with it)."""
+        prev = cam.scene
+        if prev is None or prev.shape != search.shape:
+            return False
+        if not 0.0 < t - cam.scene_t <= SCENE_PAIR_MAX_S:
+            return False
+        last = cam.scene_ball
+        if last is not None and math.dist(ball[:2], last[:2]) > self._config.still_px:
+            return False
+        change = search.astype(np.int16) - prev.astype(np.int16)
+        change -= np.int16(np.median(change[::4, ::4]))
+        moved = (np.abs(change) >= SCENE_CHANGE_LEVEL).astype(np.uint8)
+        x, y, r = ball
+        add = max(SCENE_BALL_MARGIN[0], SCENE_BALL_MARGIN[1] * r) + self._config.still_px
+        for bx, by, br in (ball, last) if last is not None else (ball,):
+            centre = (round(bx - region.x0), round(by - region.y0))
+            cv2.circle(moved, centre, math.ceil(br + add), 0, thickness=-1)
+        return int(np.count_nonzero(moved)) > SCENE_MAX_FRACTION * math.pi * r * r
 
     def _finish(
         self,
@@ -276,12 +427,22 @@ class TeeWatcher:
         flash_seen: bool | None,
         spots: tuple[tuple[float, float, float], ...],
         counts: bool,
+        size_reason: str = "",
+        *,
+        hand: bool = False,
     ) -> TeeView:
         view = TeeView(camera, t, state, ball, still_for, flash_seen)
         if counts:
             if state not in ("moving", "still"):
                 cam.still.clear()
             cam.view = view
+            if hand:
+                cam.hand_t = t
+            # The hint stays while the still time runs again after the hand.
+            cam.hand = state == "moving" and t - cam.hand_t <= self._config.still_s
+            cam.size_reason = size_reason
+            if state == "dark":
+                cam.scene = None
             if len(self._seen) < GONE_MAX_FRAMES:
                 self._seen.append(Seen(camera, state, spots))
         return view
@@ -293,7 +454,7 @@ class TeeWatcher:
         if cam.region is not None and cam.region.shape == (h, w):
             return cam.region
         zone = cam.zone
-        half = zone.r + 2.0 * self._config.ball_r_max_px + REGION_MARGIN_PX
+        half = zone.r + 2.0 * cam.r_max + REGION_MARGIN_PX
         x0 = max(0, math.floor(zone.cx - half))
         y0 = max(0, math.floor(zone.cy - half))
         x1 = min(w, math.ceil(zone.cx + half) + 1)
@@ -302,10 +463,12 @@ class TeeWatcher:
             return None
         yy, xx = np.ogrid[y0:y1, x0:x1]
         inside = (xx - zone.cx) ** 2 + (yy - zone.cy) ** 2 <= zone.r * zone.r
-        if not inside.any():
+        count = int(np.count_nonzero(inside))
+        if count == 0:
             return None
         mask = np.where(inside, np.uint8(255), np.uint8(0)).astype(np.uint8)
-        cam.region = _Region((h, w), x0, y0, x1, y1, mask)
+        step = max(1, math.ceil(math.sqrt(count / LIGHT_MAX_SAMPLES)))
+        cam.region = _Region((h, w), x0, y0, x1, y1, mask, step)
         return cam.region
 
     # --- status ----------------------------------------------------------------------------------
@@ -338,7 +501,7 @@ class TeeWatcher:
         stale = [
             c
             for c in cams
-            if c not in views or not _finite(t) or t - views[c].t > self._config.stale_s
+            if c not in views or not finite(t) or t - views[c].t > self._config.stale_s
         ]
         state: TeeState
         if stale:
@@ -346,7 +509,14 @@ class TeeWatcher:
         else:
             shown = {views[c].state for c in cams}
             state = next((s for s in _STATE_ORDER if s in shown), "placed")
-        hint = hint_for(state, offset, stale[0] if stale else None)
+        live = [c for c in cams if c in views]
+        hint = hint_for(
+            state,
+            offset,
+            stale[0] if stale else None,
+            hand=any(self._cams[c].hand for c in live),
+            reason=next((r for c in live if (r := self._cams[c].size_reason)), ""),
+        )
         return TeeStatus(t, state, views, dx, dy, still_for, hint)
 
     # --- reset and gone -------------------------------------------------------------------------
@@ -357,8 +527,16 @@ class TeeWatcher:
             cam.ref = None
             cam.ref_t = -math.inf
             cam.ref_shape = None
+            cam.ambient.clear()
+            cam.last_lit = None
+            cam.scene = None
+            cam.scene_t = -math.inf
+            cam.scene_ball = None
             cam.still.clear()
             cam.view = None
+            cam.hand = False
+            cam.hand_t = -math.inf
+            cam.size_reason = ""
         self._seen = []
 
     def gone(self, before: TeeStatus | None) -> GoneResult:
