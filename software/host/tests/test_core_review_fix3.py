@@ -64,3 +64,27 @@ def test_the_send_check_refuses_extensions_of_an_old_arm_session() -> None:
         assert arm._send_check(TAG_AUTO, now - 1)
     finally:
         rig.close()
+
+
+def test_r_after_esc_is_an_arm_from_idle_with_the_tee_settings() -> None:
+    """F6: R in the ack time of the stop was a user extension of the session that the stop
+    ended; it armed from IDLE without the tee watcher settings. Now it is an arm from IDLE:
+    the settings go after the stop, then the arm command (R after Esc still arms: review
+    arm-recheck finding 2)."""
+    link = SlowLink({"stop": 0.3})
+    rig = Rig(link)
+    arm = rig.arm
+    try:
+        rig.armed()
+        rig.host.prep_fn = lambda safe: (safe.request("get"), "PREP")[1]
+        arm.stop("user")
+        time.sleep(0.05)
+        arm.ready()  # R while the stop waits for its ack
+        rig.pump_until(lambda: arm.owned and not arm._arm_running, 4.0)
+        cmds = link.commands()
+        assert cmds[cmds.index("stop") :] == ["stop", "get", "ready 300"], cmds
+        assert link.time_of("get") >= link.time_of("stop") + 0.3  # after the stop ack
+        assert rig.host.prepared == ["PREP"]
+        assert arm.controller == "armed" and not arm.stop_pending
+    finally:
+        rig.close()

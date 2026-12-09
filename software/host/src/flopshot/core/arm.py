@@ -38,7 +38,9 @@ The rules (design 9 and 9.1):
   ``ArmNotSent`` and the controller gets nothing. An automatic extension also needs the same
   arm session (``_arm_no``) that it was queued for, an app's arm and no stop intention. A
   user extension also needs the same arm session (final check finding F6: else it armed
-  from IDLE without the tee watcher settings).
+  from IDLE without the tee watcher settings). R after Esc, while the controller did not
+  confirm the stop yet, is an arm from IDLE (with the tee watcher settings after the stop),
+  not an extension of the arm session that the stop ends.
 - An arm command without an answer (ack time-out, link lost) is "possibly done": the state
   is armed until the end of the arm time of that command, ``unconfirmed`` is True, and the
   user is told to push R again.
@@ -503,8 +505,12 @@ class ArmManager:
         if reason:
             self._refuse(reason)
             return
+        # R after Esc, before the controller confirmed the stop (final check finding F6): the
+        # stop ends this arm session, thus R is an arm from IDLE (with the tee watcher
+        # settings), not an extension of the session that the stop ends.
+        after_stop = self.stop_pending
         self._end_stop_intention()
-        if self.controller == "armed":
+        if self.controller == "armed" and not after_stop:
             if not self._user_pending:  # the extension in the queue starts its time when sent
                 self._user_pending = True
                 self._submit(TAG_USER, self.arm_time_s, f"ready {self.arm_time_s}")
@@ -888,6 +894,9 @@ class ArmManager:
             if reason:
                 raise ArmNotSent(reason)
             prep: object = None
+            if prep_fn is not None and stops is not None and not stops.wait_clear(STOP_WAIT_S):
+                # The settings only in IDLE: after a stop on its way (R after Esc).
+                raise ArmNotSent("A stop is on its way.")
             if prep_fn is not None and stop_link is not None:
                 # Only "get" and "set": nothing that arms. They stop at a stop intention.
                 prep = prep_fn(stop_link)

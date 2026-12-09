@@ -390,8 +390,8 @@ def _parts_spots(
     shape: tuple[int, ...],
 ) -> list[Spot]:
     """The ball spots of each part of ``mask`` (step 7). Coordinates are those of ``mask``.
-    ``origin``: the image position of the first pixel in the dark border of ``mask``
-    (plus one); ``shape``: the shape of the image."""
+    ``origin``: the image position (x, y) of the pixel (1, 1) of ``mask`` (the first pixel
+    inside its dark border); ``shape``: the shape of the image."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     spots: list[Spot] = []
     for label in range(1, n):
