@@ -66,6 +66,8 @@ def ack_timeout(command: str, margin_s: float = TIMEOUT_MARGIN_S) -> float:
     words = command.split()
     first = words[0] if words else ""
     two = " ".join(words[:2])
+    if two == GATE_OPEN_COMMAND:
+        return GATE_OPEN_ACK_S + margin_s
     slow = first in SLOW_COMMANDS or two in SLOW_COMMANDS
     return (SLOW_ACK_S if slow else FAST_ACK_S) + margin_s
 
@@ -107,13 +109,16 @@ KEY_WORDS = frozenset({"ready"})
 #: microphone trigger can fire the strobe. Only the holder of the arm key may send it, and only
 #: as exactly these two words. The other ``ball`` lines that anybody may send: ``ball`` (show
 #: the gate) and ``ball absent`` (close the gate). Any other ``ball`` line is refused.
+#: This module is a guard: the source scan (tests/test_core_safety.py) allows exactly the text
+#: of the gate command here.
 GATE_WORD = "ball"
-GATE_OPEN = ("ball", "present")
+GATE_OPEN_COMMAND = "ball present"
+GATE_OPEN = tuple(GATE_OPEN_COMMAND.split())
 GATE_FREE = frozenset({("ball",), ("ball", "absent")})
-#: ``ball present`` (protocol 3) waits for the end of the last watch frame before its ack
-#: (its trigger and its shutters, at most ``shutter_timeout_us``): a slow command. Made from
-#: the words, so that only core/arm.py has the text of the gate command (the source scan).
-SLOW_COMMANDS = SLOW_COMMANDS | {" ".join(GATE_OPEN)}
+#: ``ball present`` (protocol 3) waits for the end of the last watch frame and for the records
+#: of the sequencer before its ack (approximately 2.4 s on a slow link; the firmware refuses
+#: after 3 s): controller link 8.6. Its time-out without a margin.
+GATE_OPEN_ACK_S = 4.0
 #: With the arm guard, a line may contain only these characters: printable ASCII (0x21 to
 #: 0x7E) and the space, but no double quote and no backslash. The firmware can turn a line
 #: with other characters into an arm word that the guard does not see:

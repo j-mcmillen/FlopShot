@@ -41,13 +41,18 @@ GATE_TEXT = re.compile(r"^\s*(@\d+\s+)?ball\s+present\b", re.IGNORECASE)
 #: Word constants that are not commands: the ``flash`` key of a controller record (the checks,
 #: the fake shot record and the radar plot of the UI), and the word lists of the link client
 #: (the ack time-outs and the arm guard). Exact text, file by file: "flash 1" is still found.
+#: The two guard modules check the gate command, so they have its exact text (review finding
+#: A9: the text is a literal, not built from words to pass this scan): link/client.py (the
+#: runtime guard and the ack time-out) and core/safety.py (the ArmLink). They are the guard;
+#: no other module may have the text.
 ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     "core/checks.py": frozenset({"flash"}),
     "ui/fake.py": frozenset({"flash"}),
     "ui/radar_plot.py": frozenset({"flash"}),
     "link/client.py": frozenset(
-        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm"}
+        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
+    "core/safety.py": frozenset({"ball present"}),
 }
 
 
@@ -109,7 +114,11 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     """The text constants of a module that could be sent. Not: the direct operands of
     comparisons (for example ``rec.state == "ready"`` reads a state record), the docstrings,
     and the values of a ``Literal[...]`` type (for example the arm state name "bench"). A
-    constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned."""
+    constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned.
+
+    Also the texts that the code can build from constants (review finding A9): a tuple or a
+    list of two or more text constants (joined with a space, as ``" ".join(words)``), and a
+    ``+`` of text constants (``"ball " + "present"``)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     skipped: set[int] = set()
     for node in ast.walk(tree):
@@ -118,7 +127,7 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
                 if isinstance(operand, ast.Constant):
                     skipped.add(id(operand))
                 elif isinstance(operand, ast.Tuple | ast.List | ast.Set):
-                    skipped.update(id(e) for e in operand.elts if isinstance(e, ast.Constant))
+                    skipped.update(_literal_parts(operand))
         elif isinstance(node, ast.Subscript) and _name(node.value) == "Literal":
             skipped.update(id(sub) for sub in ast.walk(node.slice))
         elif isinstance(
@@ -127,13 +136,47 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
             first = body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
                 skipped.add(id(first.value))
-    return [
+    found = [
         (node.lineno, node.value)
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and id(node) not in skipped
     ]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Tuple | ast.List) and id(node) not in skipped:
+            words = [_text(e) for e in node.elts]
+            if len(words) >= 2 and all(w is not None for w in words):
+                found.append((node.lineno, " ".join(w for w in words if w is not None)))
+        elif isinstance(node, ast.BinOp) and id(node) not in skipped:
+            text = _text(node)
+            if text is not None:
+                found.append((node.lineno, text))
+                skipped.update(id(n) for n in ast.walk(node))  # not its parts again
+    return found
+
+
+def _literal_parts(node: ast.AST) -> set[int]:
+    """A tuple, list or set literal of a comparison and the literals and constants in it."""
+    parts = {id(node)}
+    if isinstance(node, ast.Tuple | ast.List | ast.Set):
+        for e in node.elts:
+            if isinstance(e, ast.Constant):
+                parts.add(id(e))
+            elif isinstance(e, ast.Tuple | ast.List | ast.Set):
+                parts |= _literal_parts(e)
+    return parts
+
+
+def _text(node: ast.AST) -> str | None:
+    """The text of a constant or of a ``+`` of constants, else None."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left), _text(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
 
 
 def _name(node: ast.AST) -> str | None:
@@ -403,6 +446,20 @@ def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
     )
     found = sorted(t for _, t in _string_constants(module) if is_arm_command(t))
     assert found == ["arm 30", "flash 3 12 1000", "hold", "ready 300", "ready auto 300"]
+    # A text built from constants (review finding A9).
+    built = tmp_path / "b.py"
+    built.write_text(
+        'WORDS = ("ball", "present")\n'
+        'link.request(" ".join(WORDS))\n'
+        'link.request("ball " + "present")\n'
+        'x = ["ready", "300"]\n'
+        'y = "rea" + "dy " + "auto 30"\n'
+        'if words in (("ball", "present"), ("x",)):\n    pass\n'
+        'GATE_FREE = frozenset({("ball",), ("ball", "absent")})\n',
+        "utf-8",
+    )
+    found = sorted(t for _, t in _string_constants(built) if is_arm_command(t))
+    assert found == ["ball present", "ball present", "ready", "ready 300", "ready auto 30"]
     assert is_arm_command("ready 300") and is_arm_command("@12 ready auto 300")
     assert is_arm_command("ready bench 60") and is_arm_command("bench")
     for line in ("arm", "arm 30", "arm bench 60", "flash 1", "flashtest", "hold", "selftest"):
@@ -549,5 +606,66 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.run_jobs()
     sent = rig.link.commands
     assert {"get", "dump", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
+    assert not [c for c in sent if is_arm_command(c)]
+    assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS
+
+
+def test_no_core_path_sends_an_arm_command_protocol_3(tmp_path: Any) -> None:
+    """Protocol 3 (issues #53 and #54): the tee watcher on and off, the watch and state
+    records with the gate, the frames of a ball that is still on the tee, and the paths of
+    the other test. Without Ready (an arm that the app did not start): no arm command and no
+    ``ball present``."""
+    import numpy as np
+    from tee_fake import FakeTeeWatcher
+
+    from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+    watcher = FakeTeeWatcher()
+    rig = Rig(tmp_path, tee_factory=lambda: watcher)
+    rig.ready(proto=3)
+    zones = {"a": TeeZone(8, 4, 3), "b": TeeZone(8, 4, 3)}
+    rig.core.handle(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones, still_s=0.2)))  # type: ignore[arg-type]
+    rig.run_jobs()
+    rig.at(2.0)
+    rig.run_jobs()
+    state = {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}
+    rig.feed([dumps_record({**state, "gate": "closed", "watch": True})])
+    start = {"t": "watch", "ev": "start", "start_us": 2_100_000, "period_us": 52631}
+    rig.feed([dumps_record({**start, "flash_div": 2, "width_us": 12})])
+    ball = np.full((8, 16), 10, dtype=np.uint8)
+    ball[3:6, 7:10] = 250
+    for i in range(60):
+        t = 2.1 + i * 0.052631 + 0.03
+        rig.clock.set_ns(round(t * 1e9))
+        for camera in ("a", "b"):
+            rig.frame(camera, t, image=ball)
+        rig.run_jobs()
+        rig.at(t)
+        rig.run_jobs()
+    rig.feed([dumps_record({**state, "gate": "open", "watch": False})])
+    rig.core.handle(cmd.SetTeeWatch(False, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
+    rig.core.handle(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
+    rig.run_jobs()
+    for command in (
+        cmd.ManualTrigger(),
+        cmd.UserActivity(),
+        cmd.Stop(),
+        cmd.BenchArm(60, confirmed=False),
+        cmd.SetPreview(True),
+        cmd.SetPreview(False),
+        cmd.ReadSettings(),
+        cmd.ChangeSetting("watch_hz", 19),
+        cmd.Reconnect("controller"),
+    ):
+        rig.core.handle(command)
+        rig.run_jobs()
+    rig.feed([dumps_record({"t": "state", "state": "idle", "reason": "x", "fault": False})])
+    rig.core.handle(ControllerRestart(rig.clock.now_ns(), BOOT, 9, make_hello(9, "0.5.0", 3), 1))
+    rig.run_jobs()
+    rig.core.handle(cmd.EndSession())
+    rig.run_jobs()
+    sent = rig.link.commands
+    assert watcher.count("feed") > 0  # the detector saw the ball
+    assert "ball present" not in sent
     assert not [c for c in sent if is_arm_command(c)]
     assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS

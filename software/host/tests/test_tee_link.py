@@ -8,6 +8,7 @@ from conftest import ClientFactory
 
 from flopshot.core.safety import ArmLink, SafeLink, SafetyError, check_command
 from flopshot.link.client import (
+    GATE_OPEN_ACK_S,
     SLOW_ACK_S,
     TIMEOUT_MARGIN_S,
     CommandRefused,
@@ -87,7 +88,10 @@ def test_needs_arm_key(line: str, key: bool) -> None:
 
 
 def test_ack_timeout_of_ball_present() -> None:
-    assert ack_timeout("ball present") == SLOW_ACK_S + TIMEOUT_MARGIN_S
+    """Controller link 8.6: up to approximately 2.4 s for the records, a refusal after 3 s
+    (review finding A2: the app waited 1.4 s)."""
+    assert ack_timeout("ball present") == GATE_OPEN_ACK_S + TIMEOUT_MARGIN_S
+    assert ack_timeout("ball present") >= 4.0
     assert ack_timeout("ball absent") < SLOW_ACK_S
 
 

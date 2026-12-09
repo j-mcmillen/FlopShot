@@ -10,15 +10,18 @@ Two paths to the controller:
   ``ready auto <s>`` and ``ready bench <s>`` with 1 to 600 s (firmware rule R5), and the gate
   command of protocol 3 that lets a trigger start a shot (issues #53 and #54), nothing
   else. ``ball absent`` (close the gate) is on the ``SafeLink`` list: anybody may close it.
-  After ``close()`` (session end) it refuses all commands. ``close()`` waits for a
-  request that is in progress, so no arm command can reach the controller after it.
+  After ``close()`` (session end) it refuses all commands. ``close()`` waits for an arm
+  command that is in progress, so no arm command can reach the controller after it. It does
+  not wait for the gate command (its ack can take seconds): the core sends ``stop`` at once,
+  and again after the gate command (``wait_idle``).
 - The runtime guard (link/client.py, ``arm_guard``): the ``LinkClient`` of the capture app
   refuses the arm and flash words unless the request carries the private arm key, which only
   the ArmLink holds.
 
 The source-scan test (tests/test_core_safety.py) checks that only core/arm.py has the text of
-an arm command. This module recognises the arm commands with comparisons only, so it has no
-such text.
+an arm command. This module recognises the arm commands with comparisons, and it has the text
+of the gate command (``GATE_OPEN_COMMAND``) to check it: the scan allows exactly that text
+here, because this module is a guard.
 """
 
 from __future__ import annotations
@@ -34,8 +37,8 @@ ALLOWED_COMMANDS = frozenset(
 )
 #: The only ``ball`` lines of the ``SafeLink`` (protocol 3): show the gate, close the gate.
 ALLOWED_BALL = frozenset({("ball",), ("ball", "absent")})
-#: The gate command of the ``ArmLink`` (protocol 3): two words, exactly.
-GATE_OPEN_WORDS = ("ball", "present")
+#: The gate command of the ``ArmLink`` (protocol 3): these two words, exactly.
+GATE_OPEN_COMMAND = "ball present"
 
 #: Firmware rule R5: the arm time of one command is 1 s to 600 s.
 FIRMWARE_ARM_MIN_S = 1
@@ -62,7 +65,7 @@ def check_command(command: str) -> str:
 
 def is_gate_open_command(command: str) -> bool:
     """True for the gate command of the arm manager (exactly two words, lower case)."""
-    return tuple(command.split()) == GATE_OPEN_WORDS
+    return command.split() == GATE_OPEN_COMMAND.split()
 
 
 def check_arm_command(command: str) -> str:
@@ -107,13 +110,16 @@ class ArmLink:
     """The arm-only path (see the module text). Only the arm manager makes one.
 
     With a ``LinkClient`` that has the arm guard, the ArmLink takes the only arm key of the
-    client and gives it with each request: no other code can send an arm command.
+    client and gives it with each request: no other code can send an arm command. One request
+    at a time (an arm command waits for a gate command on its way, as on the console).
     """
 
     def __init__(self, link: Requester) -> None:
         self._link = link
-        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._state = threading.Condition()
         self._closed = False
+        self._busy: str | None = None  # "arming" or "gate" while a request is on its way
         claim = getattr(link, "arm_key", None)
         self._key: object | None = claim() if callable(claim) else None
 
@@ -122,19 +128,34 @@ class ArmLink:
         return self._closed
 
     def request(self, command: str, timeout: float | None = None) -> Reply:
-        text = " ".join(command.split()) if is_gate_open_command(command) else None
-        if text is None:
-            text = check_arm_command(command)
-        # The lock covers the send and the wait for the ack: close() cannot return while an
-        # arm command is on its way, so the stop of the session end comes after it.
-        with self._lock:
-            if self._closed:
-                raise SafetyError("the arm link is closed (the session ends)")
-            if self._key is None:
-                return self._link.request(text, timeout)
-            return self._link.request(text, timeout, arm_key=self._key)  # type: ignore[call-arg]
+        gate = is_gate_open_command(command)
+        text = " ".join(command.split()) if gate else check_arm_command(command)
+        with self._send_lock:
+            # The state covers the check and the mark: close() sees each request that passed
+            # the check, and waits for it if it is an arm command.
+            with self._state:
+                if self._closed:
+                    raise SafetyError("the arm link is closed (the session ends)")
+                self._busy = "gate" if gate else "arming"
+            try:
+                if self._key is None:
+                    return self._link.request(text, timeout)
+                return self._link.request(text, timeout, arm_key=self._key)  # type: ignore[call-arg]
+            finally:
+                with self._state:
+                    self._busy = None
+                    self._state.notify_all()
 
-    def close(self) -> None:
-        """Refuse all arm commands from now. Waits for a request that is in progress."""
-        with self._lock:
+    def close(self) -> bool:
+        """Refuse all commands from now. Waits for an arm command that is in progress, not
+        for a gate command. True if a gate command is in progress."""
+        with self._state:
             self._closed = True
+            while self._busy == "arming":
+                self._state.wait()
+            return self._busy == "gate"
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Wait until no request is in progress. True if none is."""
+        with self._state:
+            return self._state.wait_for(lambda: self._busy is None, timeout)
