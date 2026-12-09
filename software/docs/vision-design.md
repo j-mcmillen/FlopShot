@@ -1051,11 +1051,13 @@ Example (section 9.8): the HLA has `σ` = 0.245°, thus `c_u` = 1. The flags `mo
 
 ### 11.1 Which calibration applies
 
-- **Camera calibration.** The calibration with the `calibration_id` that the session and the record give (task V3-T2). The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). If the session calibration that applies corrected `t_unit_cam_b`, the analysis uses the corrected value.
-- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. If the session calibration used a different `calibration_id` than the record, the analysis does not use it and writes a warning in the log. The first version does not use a session calibration that is after the record (section 14, open item 5).
+- **Camera calibration.** The calibration with the `calibration_id` that the session and the record give (task V3-T2). The analysis uses the lens data of each camera (section 8.3) and the position of camera B (`R_unit_cam_b`, `t_unit_cam_b`). With a session calibration, the analysis uses `t_unit_cam_b` of the session calibration (section 6.6).
+- **Session calibration.** The newest session calibration of the session with `created_utc` before the record. A session calibration after the record does not apply to it in the first version (owner decision).
+  - If that session calibration has the status `"fail"`, no session calibration applies to the record. The analysis does not use an older one, because the unit can have moved.
+  - If it used a different `calibration_id` than the record, no session calibration applies. The analysis writes a warning in the log.
 - **Movement status.** The value of the record (section 6.7), relative to the session calibration that applies.
 
-The analysis result records `calibration_id` and `session_calibration_id` (section 12 of the shot record format gives the fields).
+The analysis result records `calibration_id`, `session_calibration_id`, `level_reference` and `pointing_sigma_deg` (section 8.9).
 
 ### 11.2 What the analysis uses from the session calibration
 
@@ -1063,9 +1065,12 @@ The analysis result records `calibration_id` and `session_calibration_id` (secti
 | --- | --- |
 | Aim and level (`R_unit_fixture`) | The reference step (section 8.5) and the spin axis (section 8.7) |
 | Level (column 3) | The direction of gravity in the fit (section 8.4) |
-| Distance (`distance_m`) | The range of the ball radius for the detector: `ball_r_min_px` = 0.75 × `f` × `R` / `distance_m` and `ball_r_max_px` = 1.3 × `f` × `R` / `distance_m` (first values). The ball moves toward or away from the unit during the shot, and the ball at rest can be larger (blooming). |
+| `t_unit_fixture` | The ball at rest in the fixture frame (section 8.3) |
+| `t_unit_cam_b` | The position of camera B for the stereo positions (section 8.3) |
+| Distance (`distance_m`) | The range of the ball radius for the detector: `ball_r_min_px` = 0.75 × `f` × `R` / `distance_m` and `ball_r_max_px` = 1.3 × `f` × `R` / `distance_m` (first values). The ball moves toward or away from the unit during the shot, and the ball at rest can be larger (blooming). Example at 0.6 m: 36 px to 62 px. |
 | `aim_sigma_deg`, `level_sigma_deg` | The uncertainty of the angles (section 8.5) |
-| `scale_check` | The flag `calibration_scale_warning` |
+| `pointing_sigma_deg`, `level_reference` | Copies in the analysis result. `level_reference` gives the flag `level_not_confirmed`. |
+| `status`, `reasons` | The selection (section 11.1) and the flag `calibration_scale_warning` |
 
 The ball speed, the club speed and the spin rate do not use the aim and the level.
 
@@ -1075,13 +1080,13 @@ A session can have no session calibration, for example an early test session. Th
 
 - Uses the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12, with an uncertainty of 3 degrees for the aim and the level.
 - Fits without gravity (section 8.4).
-- Uses the radius range of the full permitted distance: `ball_r_min_px` = 0.75 × 28 px = 21 px, `ball_r_max_px` = 1.3 × 57 px = 74 px.
-- Sets the flag `no_session_calibration`. VLA, HLA and SA get the status `estimated` at best.
+- Uses the radius range of the full permitted distance (0.5 m to 0.7 m): `ball_r_min_px` = 0.75 × 41 px = 30 px, `ball_r_max_px` = 1.3 × 57 px = 74 px.
+- Sets the flag `no_session_calibration`. VLA, HLA and SA get the best status `estimated`.
 - Calculates the ball speed, the club speed and the spin rate as usual.
 
 ### 11.4 Session without a camera calibration
 
-The analysis uses the nominal lens (section 6.5) without distortion, and the radius method of one camera. It sets `no_camera_calibration` and `one_camera`. All ball values are `estimated` at best.
+The analysis uses the nominal lens (section 6.5) without distortion, and the radius method of one camera. It sets `no_camera_calibration` and `one_camera`. All ball values get the best status `estimated`.
 
 ## 12. Package `flopshot.analysis`
 
@@ -1094,8 +1099,9 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1
         detect/
             interface.py   Detector, DetectContext
+            regions.py     find_regions: the region stage (section 7.3, steps 1 to 3), public
+            circlefit.py   fit_circle: the sub-pixel circle fit with edge points from the caller, public
             classic.py     the first detector (section 7.3)
-            circlefit.py   the sub-pixel circle fit
             labels.py      the image label detector (section 7.4)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
@@ -1103,25 +1109,26 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         fit.py             step 4
         reference.py       step 5
         club.py            step 6
-        spin.py            step 7
+        spin.py            step 7 (section 8.7.1)
+        spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
         pipeline.py        the sequence of the steps
-        result.py          AnalysisResult to analysis.json (section 12 of the shot record format)
+        result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         consumer.py        the record consumer of the app (section 12.3)
         cli.py             the command flopshot-analyse (section 12.4)
 
 | Module | Responsibility | Must not |
 | --- | --- | --- |
 | `types`, `settings`, `calibration` | Data types and the selection of the calibration | Read files of a record |
-| `detect` | One frame in, observations out | Know the flash, read files, keep state between calls |
-| `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `spin`, `quality` | One step each. Pure functions: arguments in, return value out. | Do input or output, use a clock |
+| `detect` | One frame in, observations out. `find_regions` and `fit_circle` are public for the fixture solver. | Know the flash, read files, keep state between calls |
+| `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. | Do input or output, use a clock |
 | `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
-| `result` | Writes `analysis.json`: to a temporary file in the record folder, then a rename. It obeys the rule of section 12 of the shot record format for a file that is already there. | Write or change any other file of the record |
-| `consumer` | Live analysis in the app | Do work in the core thread |
+| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin)`), and a failed result after an exception (`failed_json(error, run, origin)`). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
+| `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
-The package uses NumPy and OpenCV only. These are dependencies of `software/host` already. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`. It imports `flopshot.storage` to read the records.
+The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records, and `flopshot.core.ballfind` for the first stage of the detector (task V4-T1 can move these functions into `flopshot.analysis.detect`). It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
 
 ### 12.2 Main function
 
@@ -1135,62 +1142,84 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | --- | --- | --- |
 | `analysis_version` | text | `ANALYSIS_VERSION` of the package. It changes when a step changes its result. |
 | `settings_version` | text | The version of `AnalysisSettings` |
-| `detector`, `detector_version` | text | The detector that the analysis used |
+| `detector`, `detector_version` | text | The detector that the analysis used, for example `"classic"` |
 | `calibration_id`, `session_calibration_id` | text or `None` | The calibrations that the analysis used |
-| `quality` | `Quality` | The flags and the six values (section 8.8) |
-| `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | For the result file (as section 12 of the shot record format tells), the debug view and the benchmark |
+| `level_reference`, `pointing_sigma_deg` | text or `None`, float or `None` | Copies from the session calibration that applies |
+| `quality` | `Quality` | The flags, the six values and `result` (section 8.8) |
+| `ball_at_rest` | `BallAtRest` or `None` | Section 8.3 |
+| `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | In the memory only, for the debug view and the benchmark. The result file does not keep them (section 8.9). |
 
-`analyse_record` does not write files. The caller gives the result to `result.write_analysis(record_dir, result)`.
+`analyse_record` does not write files. The caller gives the result to the writer.
 
 ### 12.3 Live analysis in the app (task V5-T1)
 
-- `AnalysisConsumer` is a record consumer (capture app design, section 16). The core calls it in the core thread. It puts the record in its own queue and returns at once.
-- One worker thread takes the records from the queue and calls `analyse_record`. It uses the images in the memory, thus it does not wait for the disk.
-- It writes `analysis.json` only after the storage writer completed the record folder (the folder without `.partial`). The storage writer gives this event. The analysis never writes into a `.partial` folder.
-- It gives each result to a callback. The outputs (OpenGolfSim) and the user interface get the result from that callback. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
-- Time target: the shot data less than 2 seconds after the impact (task V5-T4).
+1. `AnalysisConsumer` is a record consumer (capture app design, section 16). The core calls it in the core thread (`Core._deliver`). It puts the record in its own queue and returns at once.
+2. One worker thread takes the records from the queue and calls `analyse_record`. It uses the images in the memory. It uses the labels of the record as the core delivered them (the ball type and the club). A later change of the labels does not change this result. A replay gives a new result file.
+3. The worker gives the result to the core with `Core.put`. The core is the only part that gives work to the storage writer. This needs a change of the core in task V5-T1.
+4. The core gives the write to the storage writer as a task (`StorageWriter.submit_task`). The storage writer does the task in its queue, after the files of the record and after the rename of the folder. No program writes into a `.partial` folder. If the rename waits, the result waits in the queue. If the app stops first, the record has no result file, and the replay tool does the analysis again.
+5. The file is `analysis.json` with `origin` `"live"` and `run` 1 (shot record format, section 12). After an exception, the worker gives a failed result (`result` `"failed"`, the reason in `error`).
+6. The output (OpenGolfSim) and the user interface get the result only after `analysis.json` is on the disk (owner decision). The core gives them an event. The user interface changes it to a Qt signal in `flopshot.ui`, not in `flopshot.analysis`.
+7. Time target: the shot data less than 2 seconds after the impact (task V5-T4).
 
 ### 12.4 Command for recorded sessions (task V4-T6)
 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
 
-The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1), calls `analyse_record` for each record and writes `analysis.json`. It ignores the `.partial` folders. It writes a summary line for each record: the record number, the status of each value and the flags.
+The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1) and calls `analyse_record` for each record. It ignores the `.partial` folders. It takes the session lock while it writes. It writes `analysis.json` if the record has no result, else `analysis_<n>.json`, with `origin` `"replay"` (shot record format, section 12). It writes a summary line for each record: the record number, the status of each value and the flags.
 
 ### 12.5 Benchmark (task V2-T5)
 
-The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. It can use the image label detector (section 7.4) to measure the steps after the detect step alone.
+The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. A result that it writes has `origin` `"benchmark"`. It can use the image label detector (section 7.4) to measure the steps after the detect step alone. It also does the check of the reported uncertainty (section 7.3).
+
+#### 12.5.1 Reference data from a second launch monitor
+
+The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds reference data for real shots. Issue #145 adds to this section the rule for the test sessions that the training does not use, and the comparison of the benchmark with the reference data.
 
 ### 12.6 Tests
 
 - A unit test for each step with a known input and no images. Example: project known 3D positions to the two cameras with the nominal lens, then examine the associate, position and fit steps against the known velocity.
 - A test that imports `flopshot.analysis` in a new Python process and fails if a Qt module is loaded (as the test of the camera layer does).
-- A test that runs `analyse_record` and the result writer on a copy of the example session and examines that the files of the record have the same content and time as before (except the new result file).
+- A test that runs `analyse_record` and the writer on a copy of the example session. It examines that the files of the record have the same content and time as before (except the new result file), and that no file goes into a `.partial` folder.
 - A test of the error formulas of `errors.py` against a Monte Carlo simulation with fixed seeds (section 9).
 
 ## 13. Left-handed players
 
 This design is for right-handed players only. For a left-handed player, the unit is on the other side of the ball and the ball moves in the other direction in the image ([coordinate frames](vision-frames.md), section 13). The associate step, the search for the ball at rest, the club step and the nominal orientation must then take the direction from the hand of the player of the session, not from a fixed value. The other steps do not change.
 
-## 14. Open items
+## 14. Open items and messages
 
 | No. | Item | For |
 | --- | --- | --- |
-| 1 | The position of camera B. Section 9.4 shows that the target of the horizontal launch angle needs a large angle `γ` between the cameras, more flashes or a smaller centre error, in particular at 1.0 m. | Task V2-T6 (#74) |
-| 2 | The first target of the centre error (0.5 px) is an assumption. The benchmark measures it. | Tasks V4-T1, V4-T7 |
-| 3 | An estimated spin for the OpenGolfSim output before Vision 8 (critical path, stage 5). Does the analysis give it (for example from the club and the vertical launch angle), or the output? | Owner |
-| 4 | The geometry of the club head in `annotations.json`: this design uses a reference point and a box. Task V1-T4 encodes it. | Task V1-T4 |
-| 5 | A session calibration after a record could apply to it if the movement check shows no movement between them. The first version does not use it. | Owner, Vision 3 |
-| 6 | The confidence number: does `analysis.json` store it? | Task V1-T3 |
-| 7 | The flash number with more than one frame for each shot: this design uses the index in `flash_us` of the frame (with the frame index). Task V1-T4 uses the index in `flash_us` of the shot record. These are the same for one frame. | Tasks V1-T3, V1-T4 |
+| 1 | The position of camera B and the flash pattern (section 14.1) | Task V2-T6 (#74) |
+| 2 | The design value of the centre error (0.25 px) is a first target. The benchmark measures it (section 7.3). | Tasks V4-T1, V4-T7 |
+| 3 | The status rule of the radar values. Until task V6-T3 gives the uncertainty of the radar values, they are `measured` or `none`. | Task V6-T3 |
+| 4 | The rule for what an output sends for each status | Issue #59 (OpenGolfSim output) |
+
+Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.7.2), a session calibration after a record (section 11.1), the distance range (section 14.2).
+
+### 14.1 Message for the camera geometry study (#74)
+
+> Input from the vision design (section 9). The range of the distance is 0.5 m to 0.7 m (owner decision, 8 December 2026). The error of the horizontal launch angle from the fit is `σ_hla ≈ D² · σ_c / (f · b · Δt · v · cos(vla))` for 3 flashes. It decreases with `1 / (Δt · √S_N)` for `N` flashes. The angle between the two lines of sight comes only from the baseline and the distance (`γ ≈ 2 · atan(b / (2D))`). A turn of the cameras toward each other keeps the common view, but does not make `γ` larger.
+> For the first target (0.25 degrees for one standard deviation), the fit can use 0.23 degrees, because the aim uncertainty is 0.1 degrees. With the first flash pattern (3 flashes, 1500 µs), this needs at 0.7 m a centre error of `0.98 · b` px or less at 60 m/s and `0.57 · b` px or less at 35 m/s (`b` in metres). With the design value 0.25 px, the largest distance is 0.62 m at 60 m/s and 0.47 m at 35 m/s with `b` = 0.2 m, and 0.76 m and 0.58 m with `b` = 0.3 m.
+> Please give:
+> 1. The baseline and the orientation of the cameras that the enclosure permits, and the common view of the two cameras at 0.5 m and at 0.7 m.
+> 2. The flash pattern (the number of flashes and the interval). It must give the flash budget of the vision design, section 5.1 (5 or 6 flashes for all the values). It must stay in the common view and below the spin limit 30 / Δt RPM, and it needs the exposure calculation of the safety document.
+> 3. The centre error that you measure on synthetic images for a moving ball image (design value 0.25 px).
+> 4. For each target of Vision 4, the largest session distance at which it passes.
+> The model is first order. The review of the vision design reports that a best-possible fit is approximately 30 % better. All these numbers are calculations, not measurements.
+
+### 14.2 Record of the owner decision on the range
+
+The owner decided on 8 December 2026 that the unit is 0.5 m to 0.7 m from the ball (it was 0.5 m to 1.0 m). Reason: the horizontal launch angle does not meet its first target at 1.0 m with the first flash pattern and a baseline that fits in an enclosure (section 9.9). In the new range, the ball speed and the vertical launch angle meet their measured limits (section 9.3). The horizontal launch angle meets its limit in a part of the range only. The limit depends on the baseline and on the centre error (section 9.4). A flash pattern that changes with the session distance is an option if a later decision makes the range larger.
 
 ## 15. Assumptions
 
 | No. | Assumption | Where | Who examines it |
 | --- | --- | --- | --- |
-| A1 | The random error of a ball centre is 0.5 px and of a radius 0.5 px (one standard deviation), independent for each image and each camera | Sections 7.3, 9 | Tasks V4-T1, V4-T7 |
-| A2 | The baseline `b` is 0.05 m, 0.10 m or 0.20 m, with parallel cameras. Only for the numbers of section 9. | Section 9 | Task V2-T6 |
+| A1 | The random error of a moving ball centre and of its radius is 0.25 px (one standard deviation, the design value), independent for each image and each camera | Sections 7.3, 8.3, 9 | Tasks V4-T1, V4-T7 |
+| A2 | The baseline `b` is 0.1 m, 0.2 m or 0.3 m, with parallel cameras. Only for the numbers of section 9. | Section 9 | Task V2-T6 |
 | A3 | Camera A looks approximately horizontally and perpendicular to the target line | Section 9 | Session calibration (Vision 3) |
-| A4 | The firmware default of 3 flashes for each shot, 12 µs wide, 1500 µs apart | Sections 5, 9 | Vision 7 can change it |
+| A4 | The firmware default of 3 flashes for each shot, 12 µs wide, 1500 µs apart | Sections 5, 9 | Task V2-T6, Vision 7 |
 | A5 | The ball speeds 60 m/s and 35 m/s represent a driver and a short iron | Section 9 | - |
 | A6 | One camera trigger for each shot (one frame from each camera) | Sections 6.3, 8.2 | Issue #42 |
 | A7 | The cameras see only the light of the strobe | Section 5 | Task V3-T11 |
