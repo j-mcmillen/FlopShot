@@ -55,7 +55,7 @@ Section 6 states the assumptions for the cameras. Task V2-T6 gives the real requ
 - The data uses metres. The tables of this document use millimetres.
 
 **Reference point.** The reference point is the point on the bottom plane of the base (Z = 0) directly below the centre of ball `B1`.
-Thus `B1` is where the ball of a shot is. The user puts `B1` where the ball of a shot goes.
+Thus `B1` takes the place of the ball of a shot.
 
 How the user finds the reference point on the part:
 
@@ -94,7 +94,7 @@ Design positions of the ball centres in the fixture frame (first values):
 - No three balls are on one line. `B4` is 20.2 mm from the plane through `B1`, `B2` and `B3`. Thus the four balls are not in one plane.
 - The near row is on the side of the unit (Y = 0). The far row is 80 mm farther from the unit (Y = 80 mm), and higher.
 - The far row is higher than the near row, thus the near row does not hide it (section 6.3).
-- All the balls are on the far side of the reference point (Y ≥ 0). Thus no ball is nearer to the unit than the reference point. At the minimum distance of 0.5 m, no ball is nearer than 0.5 m.
+- No ball is on the side of the unit (all the balls have Y ≥ 0). Thus no ball is much nearer to the unit than the reference point.
 
 ### 5.2 What each ball gives
 
@@ -213,7 +213,7 @@ The balls of the fixture fill this part of the image (outline of all the balls, 
 
 With b = 150 mm, the two cameras together need 870 pixels at 0.5 m. Thus the fixture is fully in the view of the two cameras at 0.5 m for all three baselines.
 
-Requirement for the setup (first value): at 0.5 m, the centre of the fixture must be within 270 pixels (approximately 100 mm) horizontally and within 230 pixels (approximately 85 mm) vertically of the centre of the common view. At 1.0 m the free space is approximately three times larger.
+Requirement for the setup (first value): at 0.5 m, the centre of the fixture must be within 270 pixels (approximately 100 mm) horizontally and within 230 pixels (approximately 88 mm) vertically of the centre of the common view. At 1.0 m the free space is approximately three times larger.
 The session calibration in the app (task V3-T5) can show the outline of the fixture in the setup preview. If a ball is not fully in the image of each camera, the fixture solver stops with the reason `ball_missing` (section 14.4).
 
 At 1.0 m, the ball images have a radius of approximately 28 pixels. The far row is farther: its ball images have a radius of approximately 26 pixels at 1.0 m. The detector must accept radii of 26 to 60 pixels for the session calibration (first value).
@@ -539,7 +539,7 @@ The app uses `measured_positions_m` if it is not `null`. Else it uses `design_po
 4. **Pairs.** A ball image of camera A and a ball image of camera B are a candidate pair if the image of camera B is 3 pixels or less from the epipolar line (first value), and if the depth is 0.4 m to 1.3 m.
 5. **Names.** Calculate the position of each candidate pair from the two cameras. For each set of four positions and each of the 24 orders of the names `B1` to `B4`, compare the six distances with the fixture definition. Keep the best order. It must have an RMS difference of 3 mm or less, and the next order must have 8 mm or more (first values; the arrangement gives 15.65 mm or more, section 5.5).
 6. **Mirror.** Calculate the sign of (B2 − B1) × (B3 − B1) · (B4 − B1). It must be the sign of the fixture definition.
-7. **Fit.** Fit the fixture to the ball centres of the two cameras: minimize the difference between the measured image positions and the image positions of the fixture balls. The unknowns are the rotation and the position of the fixture in the unit frame (six values) and the factor k on the position of camera B relative to camera A (one value). Start from the positions of step 5. Use the measured positions of the fixture definition.
+7. **Fit.** Fit the fixture to the ball centres of the two cameras: minimise the difference between the measured image positions and the image positions of the fixture balls. The unknowns are the rotation and the position of the fixture in the unit frame (six values) and the factor k on the position of camera B relative to camera A (one value). Start from the positions of step 5. Use the measured positions of the fixture definition.
 8. **Checks.** Do the checks of section 14.3.
 9. **Correction.** If the scale needs a correction (section 14.3), multiply the position of camera B relative to camera A by k. Then do the fit of step 7 again with k = 1. The correction does not change the camera calibration file.
 10. **Result.** Calculate the results of section 14.5 and their uncertainty from the fit.
@@ -691,7 +691,7 @@ A Python script (NumPy and SciPy) calculated the numbers of sections 5, 6, 8, 9 
 
 ### A.1 Camera model
 
-Pinhole cameras: f = 1333.3 pixels, image 1280 x 800, centre of the image at (639.5, 399.5). No lens distortion. Camera B at the baseline b along the X axis of camera A. Parallel optical axes, which point at the point (65, 40, 65) mm of the fixture. Ball radius 21.336 mm.
+Pinhole cameras: f = 1333.3 pixels, image 1280 x 800, centre of the image at (639.5, 399.5). No lens distortion. Camera B at the baseline b along the X axis of camera A. Parallel optical axes, which point at the point (65, 40, 65) mm of the fixture. Ball diameter 42.67 mm.
 The image of a ball is the image of the sphere outline: centre and minor semi-axis of the ellipse.
 
 ### A.2 Accuracy (section 5.4)
