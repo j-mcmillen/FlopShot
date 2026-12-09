@@ -4,8 +4,8 @@
 
 This document specifies the calibration fixture.
 The calibration fixture is a 3D-printed part that holds four golf balls at known positions.
-The user puts it on the mat at the tee position at the start of a session and points it along the target line.
-The fixture solver uses its images to find the aim, the level and the distance from the unit to the ball, and to examine the camera calibration.
+The user puts it on the mat at the tee position at the start of a session. The user points it along the target line.
+The fixture solver uses the calibration frames. It finds the aim, the level and the distance. It also examines the camera calibration.
 
 A person can make the 3D model (task V3-T3, issue #77) from this document.
 A developer can write the fixture solver (task V3-T4, issue #78) from this document.
@@ -14,15 +14,22 @@ The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
 [The glossary](../../docs/glossary.md) gives the technical names.
 [The vision plan](vision-plan.md) (sections 4.3, 4.4 and 7) gives the scope.
+[The coordinate frames document](vision-frames.md) defines the frames, the aim, the level and the distance.
+[The vision design](vision-design.md) defines the analysis and the quality flags.
 Issue #67 is the record of this specification (task V1-T5).
 
 Values that show "(first value)" or "(first target)" are not measured.
 Change them when the camera geometry study (task V2-T6, issue #74), the infrared examination (task V3-T11, issue #134) and the first printed fixture give data.
 
+In this document, "level" has one meaning only: the direction of the fixture +Z axis relative to the unit (glossary). "Horizontal" is the plane perpendicular to gravity. A "spirit level" is the bought part of section 10.
+
 ## 2. Status
 
-**Status: draft, 8 December 2026.** No person made a model or a print of the fixture. No code of the fixture solver exists.
+**Status: draft, revision 2, 8 December 2026.** No person made a model or a print of the fixture. No code of the fixture solver exists.
+Revision 2 includes the results of an independent review and the decisions of the owner of 8 December 2026.
 A short script (not in the repository) calculated the geometry numbers of this document. Appendix A gives the method and the results.
+
+The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1.0 m), because the horizontal launch angle does not meet its first target at 1.0 m. This document uses 0.5 m to 0.7 m.
 
 The enclosure is not designed. The position of camera B relative to camera A is not known.
 Section 6 states the assumptions for the cameras. Task V2-T6 gives the real requirement.
@@ -33,23 +40,24 @@ Section 6 states the assumptions for the cameras. Task V2-T6 gives the real requ
 | --- | --- | --- |
 | Balls | Four golf balls, `B1` to `B4`, at three heights, not in one plane | 5 |
 | Reference point | On the bottom plane of the base, directly below the centre of `B1` | 4 |
-| Pointing feature | Sight line along the target line: a rear notch and a front post, 202 mm apart. Also a long straight edge. | 9 |
-| Spirit level | Recommendation: a pocket for a bought circular spirit level. Decision for the owner. | 10 |
-| Ball seat | Circular edge of 18.0 mm diameter. The ball is bonded with adhesive. | 8 |
+| Pointing feature | Sight line along the target line: a rear notch and a front blade, 202 mm apart. Also a long straight edge. | 9 |
+| Spirit level | A pocket for a bought circular spirit level (owner decision) | 10 |
+| Ball seat | Hole of 18.0 mm diameter with a chamfer. The ball touches the chamfer edge at a radius of 9.3 mm. The ball is bonded with adhesive. | 8 |
 | Body | Matte black PLA or PETG with carbon-black pigment (first value) | 7 |
-| Base | 210 mm x 140 mm x 8 mm. Height of the print 96 mm. One piece. | 11 |
+| Base | 210 mm x 140 mm x 8 mm. Height of the print 95.8 mm. One piece. | 11 |
 | Printer bed | 220 mm x 220 mm or larger | 11 |
-| Measurement | The user measures the ball diameters, the ball heights and the six ball-to-ball spans with a 200 mm caliper | 12 |
-| Fixture definition | JSON data with `fixture_id`, design positions and measured positions, in metres | 13 |
-| Accuracy of the fixture solver (calculated, 1 sigma, 0.1 pixel centre error, baseline 100 mm) | Aim 0.034 degrees at 0.5 m and 0.061 degrees at 1.0 m. Level 0.029 degrees and 0.055 degrees. Scale 0.037 % and 0.074 %. | 5.4 |
-| Pointing error of a person (estimate) | Approximately 0.4 degrees (1 sigma, first value). The fixture solver cannot find this error. | 9.3 |
+| Measurement | A 200 mm caliper and a height gauge (owner decision) | 12 |
+| Fixture definition | JSON data with `fixture_id`, `spirit_level`, design positions and measured positions, in metres | 13 |
+| Requirement FX-1 | The total error of the centre of a fixture ball is 0.19 pixel or less (1 sigma) at 0.7 m, with b = 100 mm | 5.4 |
+| Accuracy of the fixture solver (calculated, 1 sigma, 0.1 pixel centre error, baseline 100 mm) | Aim 0.034 degrees at 0.5 m and 0.045 degrees at 0.7 m. Level 0.030 degrees and 0.041 degrees. Scale 0.037 % and 0.052 %. | 5.4 |
+| Pointing error of a person (estimate) | Approximately 0.4 degrees (1 sigma, first value), `pointing_sigma_deg`. The fixture solver cannot find this error. | 9.3 |
 
 ## 4. Fixture frame and reference point
 
-[The frame document](vision-frames.md) (task V1-T2) defines the frames. This document uses the fixture frame (`fixture`) as follows:
+[The coordinate frames document](vision-frames.md) (section 6) defines the fixture frame (`fixture`):
 
 - The origin is the reference point.
-- +X is along the target line, to the target.
+- +X is along the sight line of the fixture (section 9.1), to the target. The user points the sight line at the target. Thus +X is the target line.
 - +Z is up, perpendicular to the bottom plane of the base. The bottom plane of the base is the plane of the mat.
 - +Y is to the left of the target line (right-handed axes). The unit is on the -Y side and looks to +Y.
 - The data uses metres. The tables of this document use millimetres.
@@ -63,19 +71,29 @@ How the user finds the reference point on the part:
 - Two V-notches, one on the near edge and one on the far edge of the base, are at X = 0. The line between them goes through the reference point.
 - The sight line (section 9) is in the plane Y = 0. It goes over `B1`.
 
-Remove the tee before you put the fixture on the mat. If the tee cannot be removed, put `B1` immediately next to the tee, on the target line.
+Remove the tee before you put the fixture on the mat.
+If you cannot remove the tee, put `B1` on the target line, 60 mm in front of the tee (to +X). Then the rear edge of the base is in front of the tee, and the base is flat on the mat.
+Put the fixture on a flat part of the mat. Push the base down lightly, so that it is on the surface of the mat and not on the tips of the turf.
 
-**Accuracy of the placement.** Each shot measures the position of its own ball (vision plan, section 4.3). The target frame of each shot has its origin at that ball.
-Thus the reference point needs only an approximate placement: within 20 mm of the tee position (first value).
-The distance from the unit to the reference point is used for the range check (0.5 m to 1.0 m) and to show the tee position in the images.
+**Accuracy of the placement** (first values):
 
-**Measured frame.** The printed part is not exactly the model. For the measured positions (section 12), the frame is defined from the balls:
+| Direction | Tolerance | Reason |
+| --- | --- | --- |
+| Across the target line (Y) | ±5 mm | The user points the sight line at the target from the position of `B1`. 5 mm across the line is an aim error of 0.07 degrees for a target at 4 m. |
+| Along the target line (X) | ±100 mm | Each shot measures the position of its own ball (vision plan, section 4.3). The target frame of each shot has its origin at that ball. A position along the target line does not change the launch angles. |
 
-- Z = 0 is the plane of the bench on which the base stands during the measurement.
+The distance from the unit to the reference point is used for the range check (0.5 m to 0.7 m) and to show the tee position in the images.
+
+**Measured frame.** The printed part is not exactly the model. For the measurement (section 12), the frame is defined from the balls:
+
+- Z = 0 is the plane of the surface plate on which the base stands during the measurement.
 - The origin is directly below the measured centre of `B1`.
 - +X is the horizontal direction from the centre of `B1` to the centre of `B2`. Thus the measured `B2` has Y = 0.
 
-The design puts the sight line on the line from `B1` to `B2` (section 9). Thus the two definitions agree within the tolerances of section 11.
+The sight line can be at a small angle to the line from `B1` to `B2`: `aim_offset_deg`, positive when the sight line turns to +Y.
+The tool that makes the fixture definition turns the measured positions by `aim_offset_deg` one time (section 12.2). It stores the positions in the fixture frame.
+Thus `aim_offset_deg` in the fixture definition is information only. No later step turns the aim: not the fixture solver, not the analysis. Column 1 of `R_unit_fixture` is the sight line.
+The aim of a session calibration is relative to the sight line of the fixture.
 
 ## 5. Ball positions
 
@@ -93,29 +111,31 @@ Design positions of the ball centres in the fixture frame (first values):
 - The balls are at three heights: 32 mm, 90 mm and 115 mm.
 - No three balls are on one line. `B4` is 20.2 mm from the plane through `B1`, `B2` and `B3`. Thus the four balls are not in one plane.
 - The near row is on the side of the unit (Y = 0). The far row is 80 mm farther from the unit (Y = 80 mm), and higher.
-- The far row is higher than the near row, thus the near row does not hide it (section 6.3).
+- The far row is higher than the near row. Thus the near row does not hide it (section 6.3).
 - No ball is on the side of the unit (all the balls have Y ≥ 0). Thus no ball is much nearer to the unit than the reference point.
+
+The owner made the range smaller (0.5 m to 0.7 m). The size of the fixture is set by the view at 0.5 m, and this does not change. At 0.7 m the ball images are larger than at 1.0 m and the errors are smaller (section 5.4). No number shows a problem with the four positions. Thus the positions do not change.
 
 ### 5.2 What each ball gives
 
 | Ball or pair | What it gives |
 | --- | --- |
 | `B1` | The reference point (origin). The position of the ball of the shots. |
-| `B1` and `B2` | The direction of the target line in the image (130 mm along X). Its tilt up or down gives the level along the target line. The pair gives the scale along the image. |
-| `B3` and `B4` (far row) | The far row is 80 mm deeper than the near row. When the fixture turns about Z, the far row moves to the left or right in the image, relative to the near row. Thus the far row gives the aim with the accuracy of the image position, not with the accuracy of the depth. The far row also gives the level across the target line (it moves up or down in the image when the fixture tilts about X). |
+| `B1` and `B2` | The direction of the line from `B1` to `B2` in the image (130 mm along X). Its tilt up or down gives the level along the target line. The pair gives the scale along the image. |
+| `B3` and `B4` (far row) | The far row is 80 mm deeper than the near row. When the fixture turns about Z, the far row moves to the left or to the right in the image, relative to the near row. Thus the far row gives the aim with the accuracy of the image position, not with the accuracy of the depth. The far row also gives the level across the target line: it moves up or down in the image when the fixture tilts about X. |
 | Depth difference (near row to far row) | The disparity between camera A and camera B changes from the near row to the far row. This examines the scale of the depth, thus the position of camera B relative to camera A. |
 | `B4` | `B4` is not in the plane of `B1`, `B2` and `B3`. Thus a mirror image of the fixture does not fit (section 5.5). The three heights examine the vertical scale. |
 | Four balls, not three | Three balls give a fit with no redundancy. The fourth ball gives a residual that the solver examines (section 14). It also makes each ball different by its distances (section 5.5). |
 
-Appendix A.4 gives the accuracy with one ball removed. Without the far-row depth offset (all balls at Y = 0), the aim error at 1.0 m is 0.37 degrees, not 0.052 degrees.
+Appendix A.4 gives the accuracy with one ball removed. Without the far-row depth offset (all balls at Y = 0), the turn about Z at 0.7 m has an error of 0.180 degrees, not 0.038 degrees.
 
 ### 5.3 Length, ball-centre accuracy and the accuracy of the aim and the level
 
 These values come from the lens (interface constants):
 
 - Focal length f = 4 mm / 3 micrometres = 1333.3 pixels.
-- At 0.5 m, 1 pixel is 0.375 mm. At 1.0 m, 1 pixel is 0.750 mm.
-- Ball image radius: 56.9 pixels at 0.5 m, 28.5 pixels at 1.0 m.
+- At 0.5 m, 1 pixel is 0.375 mm. At 0.6 m, 1 pixel is 0.450 mm. At 0.7 m, 1 pixel is 0.525 mm.
+- Ball image radius: 56.9 pixels at 0.5 m, 47.4 pixels at 0.6 m, 40.7 pixels at 0.7 m.
 
 Let σc be the error (1 sigma) of a ball centre in one image, in pixels. Let D be the distance, b the camera baseline and L the length between two balls along X.
 
@@ -124,45 +144,75 @@ Let σc be the error (1 sigma) of a ball centre in one image, in pixels. Let D b
 - Tilt of the line `B1`-`B2` up or down (from image positions): σ ≈ √2 × σlat / L.
 - Turn of the line `B1`-`B2` about Z (from depth only): σ ≈ √2 × σdepth / L.
 
-Example with σc = 0.1 pixel (first value), b = 100 mm (assumption, section 6.1), L = 130 mm:
+Example with σc = 0.1 pixel, b = 100 mm (assumption, section 6.1), L = 130 mm:
 
 | Distance | σlat | σdepth | Tilt from `B1`-`B2` | Turn from `B1`-`B2` (depth only) |
 | --- | --- | --- | --- | --- |
 | 0.5 m | 0.038 mm | 0.265 mm | 0.023 degrees | 0.165 degrees |
-| 1.0 m | 0.075 mm | 1.061 mm | 0.047 degrees | 0.661 degrees |
+| 0.6 m | 0.045 mm | 0.382 mm | 0.028 degrees | 0.238 degrees |
+| 0.7 m | 0.052 mm | 0.520 mm | 0.033 degrees | 0.324 degrees |
 
-The depth error increases with D². Thus two balls along the target line alone do not give the aim at 1.0 m to 0.2 degrees. That needs L = 430 mm. This is larger than the common view at 0.5 m (section 6.2) and larger than a printer bed.
+The depth error increases with D². Thus two balls along the target line alone do not give the aim to 0.1 degree. At 0.7 m that needs L = 420 mm. This is larger than the common view at 0.5 m (section 6.2) and larger than a printer bed.
 The far row solves this problem: it gives the turn about Z from image positions (σlat), not from depth (σdepth).
 
-### 5.4 Accuracy of the full fit
+### 5.4 Accuracy of the full fit and requirement FX-1
 
-The fixture solver fits the known fixture (four balls) to the ball centres of the two cameras (section 14.2). The script calculated the errors of this fit (Appendix A).
+The fixture solver fits the known fixture (four balls) to the ball centres of the two cameras (section 14.2, step 7). The fit has seven unknowns: three angles, three positions and the scale. The script calculated the errors of this fit (Appendix A).
 Camera A is on the perpendicular from the reference point, 0.10 m above the mat, and points at the centre of the fixture.
-"Aim" is the error of the direction of the fixture +X axis. "Level" is the error of the direction of the fixture +Z axis. Values are 1 sigma, in degrees.
+"Aim" is the error of the direction of the fixture +X axis. "Level" is the error of the direction of the fixture +Z axis. Values are 1 sigma, in degrees. "Scale" is the 1 sigma of `scale_error_ratio` (section 14.3).
 
 Baseline b = 100 mm (assumption):
 
-| Distance | σc (pixels) | Turn about Z | Tilt about Y | Tilt about X | Aim | Level | Distance error | Scale error |
+| Distance | σc (pixels) | Turn about Z | Tilt about Y | Tilt about X | Aim | Level | Distance error | Scale |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.5 m | 0.05 | 0.015 | 0.009 | 0.012 | 0.017 | 0.014 | 0.06 mm | 0.019 % |
-| 0.5 m | 0.10 | 0.029 | 0.017 | 0.023 | 0.034 | 0.029 | 0.12 mm | 0.037 % |
-| 0.5 m | 0.20 | 0.058 | 0.034 | 0.046 | 0.068 | 0.057 | 0.23 mm | 0.074 % |
-| 0.5 m | 0.50 | 0.146 | 0.086 | 0.115 | 0.169 | 0.143 | 0.58 mm | 0.186 % |
-| 1.0 m | 0.05 | 0.026 | 0.016 | 0.022 | 0.030 | 0.027 | 0.21 mm | 0.037 % |
-| 1.0 m | 0.10 | 0.052 | 0.032 | 0.045 | 0.061 | 0.055 | 0.41 mm | 0.074 % |
-| 1.0 m | 0.20 | 0.104 | 0.063 | 0.089 | 0.122 | 0.109 | 0.82 mm | 0.149 % |
-| 1.0 m | 0.50 | 0.260 | 0.158 | 0.223 | 0.304 | 0.273 | 2.06 mm | 0.372 % |
+| 0.5 m | 0.10 | 0.029 | 0.017 | 0.024 | 0.034 | 0.030 | 0.15 mm | 0.037 % |
+| 0.5 m | 0.25 | 0.073 | 0.043 | 0.061 | 0.085 | 0.074 | 0.37 mm | 0.093 % |
+| 0.5 m | 0.50 | 0.146 | 0.086 | 0.122 | 0.169 | 0.149 | 0.74 mm | 0.186 % |
+| 0.6 m | 0.10 | 0.034 | 0.020 | 0.029 | 0.039 | 0.035 | 0.21 mm | 0.045 % |
+| 0.6 m | 0.25 | 0.084 | 0.050 | 0.073 | 0.098 | 0.088 | 0.52 mm | 0.112 % |
+| 0.6 m | 0.50 | 0.169 | 0.100 | 0.145 | 0.196 | 0.176 | 1.04 mm | 0.223 % |
+| 0.7 m | 0.10 | 0.038 | 0.023 | 0.034 | 0.045 | 0.041 | 0.28 mm | 0.052 % |
+| 0.7 m | 0.25 | 0.096 | 0.057 | 0.084 | 0.112 | 0.102 | 0.70 mm | 0.130 % |
+| 0.7 m | 0.50 | 0.192 | 0.115 | 0.169 | 0.223 | 0.204 | 1.39 mm | 0.260 % |
 
-With b = 60 mm the aim and the level are almost the same (the far row gives them from image positions). The scale error increases: 0.053 % at 0.5 m and 0.104 % at 1.0 m (σc = 0.1 pixel).
+Other baselines, at 0.7 m (aim / level / scale):
 
-Result for the first targets of the plan (aim and level 0.2 degrees, distance 5 mm, scale error of 0.5 % found):
+| σc (pixels) | b = 60 mm | b = 150 mm |
+| --- | --- | --- |
+| 0.10 | 0.045 / 0.041 / 0.074 % | 0.044 / 0.040 / 0.043 % |
+| 0.25 | 0.112 / 0.102 / 0.184 % | 0.110 / 0.101 / 0.107 % |
+| 0.50 | 0.225 / 0.205 / 0.368 % | 0.220 / 0.202 / 0.215 % |
 
-- Aim and level: for an error of 0.2 degrees at 2 sigma, the aim needs 0.1 degree at 1 sigma. Thus σc must be 0.16 pixel or less at 1.0 m (first target for the detector).
-- Distance: 5 mm is easy. The error is less than 2.1 mm at 1.0 m also with σc = 0.5 pixel.
-- Scale: the check must find an error of 0.5 %. With the limit of 0.3 % (section 14.3), the scale error must be 0.1 % or less at 1 sigma. Thus σc must be 0.13 pixel or less at 1.0 m with b = 100 mm, and 0.1 pixel or less with b = 60 mm.
-- The fixture solver uses all the calibration frames of a session calibration. The random part of σc decreases with the square root of the number of frames. A constant error (for example, of the camera calibration or of the seat) does not decrease.
+The aim and the level almost do not change with the baseline, because the far row gives them from image positions. The scale error changes with the baseline.
 
-These values do not include the errors of the camera calibration and of the measured positions. They are the errors that the ball centres cause.
+**Requirement FX-1 (first target).** The total error of the centre of a fixture ball in one image is **0.19 pixel or less (1 sigma) at 0.7 m**, with b = 100 mm.
+
+- "Total" includes the sensor noise and the systematic part: the seat edge, the light from one side, the dimples and the model of the sphere image (section 14.2, step 3).
+- The limits of section 14.3 set FX-1. For no warning at 0.7 m, the aim and the level must be 0.1 degree or less: σc ≤ 0.224 pixel (aim) and σc ≤ 0.245 pixel (level). The scale check must find a scale error of 0.5 %: 3 × the scale uncertainty must be 0.3 % or less, thus σc ≤ 0.192 pixel. The scale check gives the smallest value.
+- FX-1 depends on the baseline because of the scale check: 0.136 pixel at 0.7 m for b = 60 mm, 0.227 pixel for b = 150 mm. Task V2-T6 gives the real baseline. Then FX-1 is calculated again with the script of Appendix A.
+- FX-1 is a requirement for the fixture solver and its fit of the sphere outline (section 14.2). It is not an assumption. The other vision documents refer to "requirement FX-1" and do not repeat the number.
+- A moving ball image (one flash) is a different case. The vision design uses a design value of 0.25 pixel for it.
+
+**The mean of many frames.** The fixture does not move. Thus the mean of N calibration frames decreases only the sensor noise (by √N). The errors from the seat edge, the light from one side and the dimples are the same in each frame. They do not decrease. The fixture solver uses this rule (section 14.2, step 10).
+
+**What occurs when FX-1 is not satisfied** (limits of section 14.3, b = 100 mm):
+
+| σc | 0.5 m | 0.6 m | 0.7 m |
+| --- | --- | --- | --- |
+| 0.10 pixel | Pass | Pass | Pass |
+| 0.25 pixel (the design value of a moving ball) | Pass | Pass. Scale check weak (`scale_check_weak`: 3 × 0.112 % = 0.34 %). | Warning: aim 0.112 degrees, level 0.102 degrees (`accuracy_below_target`). Scale check weak. |
+| 0.50 pixel | Warning: aim 0.169 degrees, level 0.149 degrees. Scale check weak. | Fail: level 0.176 degrees (`uncertainty_high`). | Fail: level 0.204 degrees (`uncertainty_high`). |
+
+- A warning: the app uses the result and shows the reasons. The analysis sets the quality flag `calibration_scale_warning` when the scale check is weak (section 14.4).
+- A fail: the app does not use the result. The app tells the user: "Calibration not accurate. Move the unit nearer to the ball (0.5 m to 0.6 m), or do the camera calibration again."
+
+**How the tasks examine FX-1:**
+
+- Task V2-T6 (#74) puts the seat, the light from one side and the real baseline into the camera model. It gives σc of the fixture balls at 0.5 m and 0.7 m, and FX-1 for the real baseline.
+- Task V4-T1 (#83) and task V3-T4 (#78) measure the centre error of the fixture balls on synthetic calibration frames (task V2-T3 makes the fixture in the images).
+- Task V12-T2 (#120) does the session calibration many times on real images. The spread of `scale_error_ratio` and the residuals of the distances against the measured part give the real total σc.
+
+These values do not include the errors of the camera calibration and of the measured positions. They are the errors that the ball centres cause. Section 12.3 gives the error budget of the measured positions.
 
 ### 5.5 Arrangement that is not symmetric
 
@@ -178,8 +228,9 @@ The distances between the balls (design values):
 | `B1`-`B4` | 149.38 |
 
 - The six distances are all different. The smallest difference between two distances is 7.07 mm.
-- A rotation or a mirror of the arrangement that gives the same set of distances is a change of the ball names that keeps each distance. The script examined all 23 changes of the names of four balls (all the permutations except the identity). For each change, at least one distance changes by 15.65 mm or more. Thus no rotation and no mirror of the arrangement gives the same distances with different balls.
-- A mirror image of the full fixture has the same distances with the same names. The sign of the volume tells it: (B2 − B1) × (B3 − B1) · (B4 − B1) = +260 000 mm³ for the design. A mirror image gives a negative value. The fixture solver examines this sign (section 14.3). It cannot make this check with three balls, because three balls are always in one plane.
+- A rotation or a mirror of the arrangement that gives the same set of distances is a change of the ball names that keeps each distance. The script examined all 23 changes of the names of four balls (all the permutations except the identity). Each change of the ball names changes one or more distances by 15.65 mm or more. Thus no rotation and no mirror of the arrangement gives the same distances with different balls.
+- For the match of the names (section 14.2, step 5) the RMS of the six differences is important. The smallest RMS difference of a different order of the names is 11.49 mm. After the best scale factor is applied to the distances, it is 11.48 mm.
+- A mirror image of the full fixture has the same distances with the same names. The sign of the volume tells it: (B2 − B1) × (B3 − B1) · (B4 − B1) = +260 000 mm³ for the design. A mirror image gives a negative value. The fixture solver examines this sign (section 14.2, step 6). It cannot make this check with three balls, because three balls are always in one plane.
 - Thus the solver finds the name of each ball from its distances, and the direction of the fixture from the names. It cannot read the direction incorrectly.
 
 ## 6. View of the two cameras
@@ -192,53 +243,64 @@ The enclosure is not designed. The script uses these assumptions. Task V2-T6 giv
 - Camera B is at the baseline b from camera A, along the X axis of camera A (thus approximately along the target line). The two optical axes are parallel.
 - **Assumption: b = 100 mm.** The script also examined b = 60 mm and b = 150 mm.
 - The optical axes point at the centre of the fixture, the point (65, 40, 65) mm. The shots need the view at the tee, thus the fixture is near the centre of the view.
-- The camera height above the mat is 0 m to 0.30 m. The position of camera A along the target line is 0.25 m behind to 0.25 m in front of the reference point. The distance from camera A to the reference point is 0.5 m to 1.0 m.
+- The camera height above the mat is 0 m to 0.30 m.
+- **Assumption (and requirement for the setup, first value):** camera A is 0.20 m behind to 0.20 m in front of the reference point, along the target line.
+- The distance from camera A to the reference point is 0.5 m to 0.7 m.
 
 ### 6.2 The fixture in the common view
 
-One camera sees approximately 0.48 m x 0.30 m at 0.5 m. With parallel axes, the common view of the two cameras is smaller by the baseline:
+One camera sees approximately 0.48 m x 0.30 m at 0.5 m and 0.67 m x 0.42 m at 0.7 m. With parallel axes, the common view of the two cameras is smaller by the baseline:
 
 | Depth | One camera | Common view (b = 100 mm) |
 | --- | --- | --- |
 | 0.5 m | 480 mm x 300 mm | 380 mm x 300 mm |
-| 0.6 m (far row at 0.5 m) | 576 mm x 360 mm | 476 mm x 360 mm |
-| 1.0 m | 960 mm x 600 mm | 860 mm x 600 mm |
+| 0.6 m | 576 mm x 360 mm | 476 mm x 360 mm |
+| 0.7 m | 672 mm x 420 mm | 572 mm x 420 mm |
+| 0.8 m (far row at 0.7 m) | 768 mm x 480 mm | 668 mm x 480 mm |
 
-The balls of the fixture fill this part of the image (outline of all the balls, camera A on the perpendicular, 0.10 m above the mat):
+The balls of the fixture fill this part of the image (outline of all the balls, camera A on the perpendicular, 0.10 m above the mat, b = 100 mm):
 
 | Distance | One camera (width x height) | Both cameras together (width) | Free width | Free height |
 | --- | --- | --- | --- | --- |
-| 0.5 m | 461 x 327 pixels | 733 pixels of 1280 (b = 100 mm) | 547 pixels | 473 pixels |
-| 1.0 m | 230 x 165 pixels | 364 pixels of 1280 (b = 100 mm) | 916 pixels | 635 pixels |
+| 0.5 m | 461 x 327 pixels | 733 pixels of 1280 | 547 pixels | 473 pixels |
+| 0.6 m | 384 x 273 pixels | 610 pixels of 1280 | 670 pixels | 527 pixels |
+| 0.7 m | 329 x 234 pixels | 522 pixels of 1280 | 758 pixels | 566 pixels |
 
-With b = 150 mm, the two cameras together need 870 pixels at 0.5 m. Thus the fixture is fully in the view of the two cameras at 0.5 m for all three baselines.
+With b = 150 mm, the two cameras together need 870 pixels at 0.5 m. With b = 60 mm, 624 pixels. Thus the fixture is fully in the view of the two cameras at 0.5 m for all three baselines.
 
-Requirement for the setup (first value): at 0.5 m, the centre of the fixture must be within 270 pixels (approximately 100 mm) horizontally and within 230 pixels (approximately 88 mm) vertically of the centre of the common view. At 1.0 m the free space is approximately three times larger.
+**Placement window** (requirement for the setup, first value, b = 100 mm): the centre of the fixture must be in this area around the centre of the common view:
+
+| Distance | Horizontal | Vertical |
+| --- | --- | --- |
+| 0.5 m | ±270 pixels (approximately ±100 mm) | ±230 pixels (approximately ±88 mm) |
+| 0.7 m | ±379 pixels (approximately ±199 mm) | ±283 pixels (approximately ±149 mm) |
+
 The session calibration in the app (task V3-T5) can show the outline of the fixture in the setup preview. If a ball is not fully in the image of each camera, the fixture solver stops with the reason `ball_missing` (section 14.4).
 
-At 1.0 m, the ball images have a radius of approximately 28 pixels. The far row is farther: its ball images have a radius of approximately 26 pixels at 1.0 m. The detector must accept radii of 26 to 60 pixels for the session calibration (first value).
+The ball images of the near row have a radius of approximately 58 pixels at 0.5 m. The far row at 0.7 m is at a depth of approximately 0.78 m: its ball images have a radius of approximately 36 pixels. The fixture solver looks for ball images with a radius of 33 to 62 pixels (first value).
 
 ### 6.3 No ball hides a different ball
 
 The unit is on the -Y side and looks to +Y. A ball that is nearer to the unit can hide a ball that is farther.
 
 - The far row is 80 mm farther and 58 mm to 83 mm higher than the near row. The bottom of the far-row balls (68.7 mm) is above the top of the near-row balls (53.3 mm). Thus the near row cannot hide the far row when the camera is at the height of the mat or higher.
-- The script examined all the camera positions of section 6.1 (distance 0.5 m, 0.75 m and 1.0 m), with b = 60 mm, 100 mm and 150 mm, for the two cameras.
-- Result: the smallest gap between the outlines of two ball images is 12.0 pixels (0.25 times the ball radius), for `B1` and `B3`. This is at 0.5 m, with camera B 0.25 m behind the reference point at the height of the mat (b = 100 mm). In all other positions the gap is larger.
-- Requirement (first value): the gap between two ball images is 0.25 times the ball radius or more. The detector must separate two ball images with this gap.
+- The script examined the camera positions of section 6.1 (distances 0.5 m to 0.7 m in steps of 0.025 m, camera A in steps of 0.01 m along the target line, camera heights in steps of 0.025 m), with b = 60 mm, 100 mm and 150 mm, for the two cameras.
+- Result: the smallest gap between the outlines of two ball images is 13.0 pixels (0.27 times the ball radius), for `B1` and `B3`. This is at 0.5 m, with camera A 0.20 m behind the reference point at the height of the mat. The result is the same for the three baselines.
+- If camera A can be 0.25 m from the reference point along the target line, the smallest gap is 12.0 pixels (0.25 times the radius) for b = 100 mm and 11.5 pixels (0.24 times the radius) for b = 60 mm. For b = 150 mm it is 8.3 pixels (0.14 times the radius), for `B3` and `B4`, with camera B 0.40 m in front of the reference point and 0.30 m above the mat. This is the reason for the setup requirement of section 6.1.
+- Requirement (first value): the gap between two ball images is 0.20 times the ball radius or more. The fixture solver must separate two ball images with this gap.
 
 ### 6.4 Parts of the fixture in front of a ball
 
-The dark parts of the fixture must not hide a part of the outline of a ball. The script examined the sights and the posts of the far row, with the camera positions of section 6.3. It counted only the parts that are nearer to the camera than the ball.
+The dark parts of the fixture must not hide a part of the outline of a ball. The script examined the sights and the posts of the far row, with the camera positions of section 6.3 (camera A within 0.20 m). It counted only the parts that are nearer to the camera than the ball.
 
-| Ball | Part | Smallest gap to the ball outline |
+| Ball | Part | Smallest gap to the ball outline (b = 60 / 100 / 150 mm) |
 | --- | --- | --- |
-| `B3` | Rear sight | 9.7 pixels (0.20 times the radius) |
-| `B1` | Rear sight | 19.3 pixels (0.33 times the radius) |
-| `B2` | Front sight | 24.0 pixels (0.37 times the radius) |
-| `B3` | Post of `B4` | 39.8 pixels (0.76 times the radius) |
+| `B2` | Front sight | 32.1 / 26.7 / 19.8 pixels (0.49 / 0.41 / 0.30 times the radius) |
+| `B1` | Rear sight | 21.5 pixels (0.36 times the radius) for the three baselines |
+| `B3` | Rear sight | 36.8 pixels (0.76 times the radius) |
+| `B3` | Post of `B4` | 53.5 / 47.8 / 40.8 pixels (0.94 / 0.84 / 0.72 times the radius) |
 
-The post under a ball hides the bottom of that ball. Section 8 gives this effect.
+The post under a ball hides the bottom of that ball. Section 8.2 gives this effect.
 
 ## 7. Material, colour and the detector
 
