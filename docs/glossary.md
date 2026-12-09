@@ -52,11 +52,11 @@ These names are the technical names that those rules permit.
 | Session calibration | The measurement of the aim, the level and the distance to the ball with the calibration fixture, at the start of a session |
 | Calibration flash | A flash for the session calibration. It gives more light than a watch flash. |
 | Unit | The enclosure with the two cameras and the board. It is at the side of the ball. |
-| Target line | The line from the ball to the target on the screen of the simulator |
+| Target line | The line from the tee position to the target on the screen of the simulator. The session calibration measures it as the +X axis of the fixture frame. |
 | Aim | The direction of the target line relative to the unit |
-| Level | The direction of the horizontal plane relative to the unit |
-| Unit frame | The coordinate frame of the unit (identifier `unit`). It is equal to the frame of camera A: the origin is at the optical centre of camera A, X is to the right in the image, Y is down in the image, and Z goes out of the lens along the optical axis. The values are in metres. |
-| Fixture frame | The coordinate frame of the calibration fixture (identifier `fixture`). The origin is at the reference point of the fixture, which the user puts at the tee position. +X is along the target line to the target. +Z is up, perpendicular to the base of the fixture. +Y is to the left of the target line. The values are in metres. |
+| Level | The direction of the +Z axis of the fixture frame relative to the unit. This axis is perpendicular to the base of the calibration fixture. It is the vertical direction only if the base is horizontal. |
+| Unit frame | The coordinate frame of the unit (identifier `unit`). It is equal to the frame of camera A. The origin is at the optical centre of camera A. X is to the right in the image. Y is down in the image. Z goes out of the lens along the optical axis. The values are in metres. |
+| Fixture frame | The coordinate frame of the calibration fixture (identifier `fixture`). The origin is at the reference point of the fixture, which the user puts at the tee position. +X is the direction of the sight line of the fixture, to the target. +Z is up, perpendicular to the base of the fixture. +Y is to the left of the target line. The values are in metres. |
 | Target frame | The coordinate frame of the launch angles (identifier `target`). Its axes are parallel to the fixture frame of the session calibration. Its origin is at the centre of the ball before the impact, for each shot. |
 | Movement check | The function that finds out if the unit moved after the session calibration |
 | Synthetic session | A session with images that a program calculated from known shot data |
