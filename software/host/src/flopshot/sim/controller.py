@@ -19,9 +19,21 @@ What it has:
   separate thread, and ``fault`` records on request.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
-``test_ready``) and the hooks ``on_camera_trigger`` and ``on_watch_frame`` are not functions
-of the firmware. The simulator has no strobe: a watch flash is only a count and the ``lit``
-argument of ``on_watch_frame``.
+``test_ready``) and the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``
+are not functions of the firmware. The simulator has no strobe: a watch flash is only a count
+and the ``lit`` argument of ``on_watch_frame``.
+
+Protocol 3 follows the order of firmware 0.5.0 (controller link 8.6): at the start of an arm,
+after the lock-out, ``ball absent`` and the end of ``ball_hold_s`` the ``state`` record comes
+before the ``watch`` start record; ``ball present`` sends the ``watch`` stop record, then the
+``state`` record with the gate open, then opens the gate, then the ack; at ``stop`` and
+``disarm`` the ack comes first and the sequencer sends its last records some ms later
+(``stop_records_delay_s``); a watch ``set`` in that time waits for IDLE (at most 2.5 s); the
+``dump_gated`` record only with a complete dump; one ``tick`` record each second (no catch-up);
+the radar detector listens again 250 ms after a gated detection while the gate is closed.
+Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
+during the wait of ``ball present`` (the simulator handles the lines one after the other), the
+second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames.
 """
 
 from __future__ import annotations
@@ -57,9 +69,16 @@ FW_VERSION_2 = "0.4.0-sim"
 #: Watch frames: the time from the camera trigger to the end of the frame (the shutters
 #: close), as the shot model of records.py: open edge, flash delay, flash, close edge.
 WATCH_FRAME_END_US = 4000
-REASON_GATE = "Refused: the ball gate is closed."
+REASON_GATE = "Refused: The ball gate is closed. The trigger is gated and counted."
 #: Firmware 0.5.0: frame 0 of the watch frames is triggered 5 ms after the start record.
 WATCH_START_DELAY_US = 5000
+#: Firmware 0.5.0: the radar detector listens again 250 ms after a gated detection (only
+#: while the gate is closed).
+RADAR_GATED_HOLDOFF_US = 250_000
+#: Controller link 8.1: a watch ``set`` just after ``stop`` waits up to 2.5 s for IDLE.
+SET_IDLE_WAIT_S = 2.5
+#: The time from the ack of ``stop`` (or ``disarm``) to the last records of the sequencer.
+STOP_RECORDS_DELAY_S = 0.005
 RING_S = 16
 BOOT_START_US = 250_000  # controller time when the simulated start-up is complete
 DEFAULT_ARM_S = 30
@@ -125,6 +144,8 @@ class SimController:
         on_camera_trigger: Callable[[int], None] | None = None,
         on_watch_frame: Callable[[int, bool], None] | None = None,
         proto: int = PROTO,
+        watch_late_us: Callable[[int], int] | None = None,
+        stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -134,12 +155,20 @@ class SimController:
         only): the controller time of its camera trigger and True if it has a watch flash.
 
         ``proto``: 3 (firmware 0.5.0, the default) or 2 (firmware 0.4.0: no watch settings,
-        no ``ball`` commands, no new fields)."""
+        no ``ball`` commands, no new fields).
+
+        ``watch_late_us``: a test hook (NOT A FIRMWARE FUNCTION): the lateness (us) of the
+        camera trigger of watch frame i. A frame later than a quarter period is skipped (as
+        the firmware does): for example ``lambda i: 10**6 if i == 0 else 0`` drops frame 0.
+
+        ``stop_records_delay_s``: the time from the ack of ``stop`` to the last records."""
         if proto not in (2, 3):
             raise ValueError("proto must be 2 or 3")
         self.proto = proto
         self.fw = FW_VERSION if proto >= 3 else FW_VERSION_2
         self.on_watch_frame = on_watch_frame
+        self.watch_late_us = watch_late_us
+        self.stop_records_delay_s = stop_records_delay_s
         self.output = output
         self._rng = random.Random(seed)
         self._seed = self._rng.randrange(2**31)
@@ -193,6 +222,10 @@ class SimController:
         self._pair: tuple[str | None, bool] | None = None  # the last (gate, watch) sent
         self.watch_frames_total = 0
         self.watch_flashes_total = 0
+        self._radar_holdoff_us = 0  # a gated radar detection: no detection until this time
+        # stop or disarm: the sequencer sends its last records at this time (us), then IDLE.
+        self._idle_due_us: int | None = None
+        self._idle_args: tuple[str, str] = ("", "stop")
 
     @property
     def armed(self) -> bool:
@@ -267,7 +300,8 @@ class SimController:
             and int(self.settings["watch_hz"]) > 0
         )
 
-    def _start_watch(self, now: int) -> None:
+    def _begin_watch(self, now: int) -> None:
+        """The watch frames run from now (the start record follows the state record)."""
         hz = int(self.settings["watch_hz"])
         period = 1_000_000 // hz
         now += WATCH_START_DELAY_US  # frame 0: 5 ms after the start record
@@ -285,14 +319,17 @@ class SimController:
             "next_tick_us": now + 1_000_000,
         }
         self.watch_on = True
+
+    def _send_watch_start(self) -> None:
+        w = self._watch
         self._send_record(
             {
                 "t": "watch",
                 "ev": "start",
-                "start_us": now,
-                "period_us": period,
-                "flash_div": self._watch["flash_div"],
-                "width_us": self._watch["width_us"],
+                "start_us": w["start_us"],
+                "period_us": w["period_us"],
+                "flash_div": w["flash_div"],
+                "width_us": w["width_us"],
             }
         )
 
@@ -308,16 +345,25 @@ class SimController:
 
     def _watch_step(self, now: int) -> None:
         """The watch frames of the schedule up to ``now``: frame i at start + i x period. A
-        late frame (more than one period) is skipped; the index still counts."""
+        frame later than a quarter period is skipped; the index still counts."""
         w = self._watch
         while True:
             due = w["start_us"] + w["i"] * w["period_us"]
+            hook = self.watch_late_us
+            late = 0
+            if hook is not None:
+                with contextlib.suppress(Exception):
+                    late = max(0, int(hook(w["i"])))
+            when = due + late
+            if when > now and late <= w["period_us"] // 4:
+                break
             if due > now:
                 break
             i = w["i"]
             w["i"] += 1
-            if now - due > w["period_us"] // 4:
+            if late > w["period_us"] // 4 or now - due > w["period_us"] // 4:
                 continue  # late by more than a quarter period: skip, do not catch up
+            due = when
             lit = w["flash_div"] > 0 and i % w["flash_div"] == 0
             w["frames"] += 1
             self.watch_frames_total += 1
@@ -333,7 +379,8 @@ class SimController:
                 with contextlib.suppress(Exception):
                     hook(due, lit and self.cameras)
         if now >= w["next_tick_us"]:
-            w["next_tick_us"] += 1_000_000
+            while w["next_tick_us"] <= now:  # one tick record, no catch-up
+                w["next_tick_us"] += 1_000_000
             self._send_record({"t": "watch", "ev": "tick", **self._watch_counts()})
 
     def _update_watch(self, now: int, why: str = "disarm") -> None:
@@ -342,16 +389,22 @@ class SimController:
         if self.proto < 3:
             return
         run = self._watch_should_run()
+        started = False
         if run and not self.watch_on:
-            self._start_watch(now)
+            self._begin_watch(now)
+            started = True
         elif not run and self.watch_on:
             self._stop_watch(why)
-        if self.watch_on:
-            self._watch_step(now)
-        if self.seq == "ready" and self.armed:
+        # Firmware 0.5.0: the state record first, then the watch start record. No state record
+        # while 'ball present' waits (it sends its own).
+        if self.seq == "ready" and self.armed and not self._gate_pending:
             pair = (self._gate_value(), self.watch_on)
             if pair != self._pair:
                 self._send_state_ready()
+        if started:
+            self._send_watch_start()
+        if self.watch_on:
+            self._watch_step(now)
 
     def _close_gate(self) -> None:
         self.gate_open = False
@@ -375,7 +428,7 @@ class SimController:
             return _Result(True, self._ball_text())
         if args == ["absent"]:
             if not self.gate_open:
-                return _Result(True, "The ball gate is closed.")
+                return _Result(True, "The ball gate was not open.")
             self._close_gate()
             self._update_watch(self.clock.now_us())
             return _Result(True, "The ball gate is closed.")
@@ -389,7 +442,6 @@ class SimController:
         now = self.clock.now_us()
         self._gate_pending = True
         self._stop_watch("ball present")
-        self._update_watch(now, "ball present")  # the state record (closed, no watch)
         last = self._last_watch_frame_us
         end = (
             0
@@ -402,24 +454,29 @@ class SimController:
             self._gate_pending = False
             reason = self._ball_present_refusal()
             if reason:
+                self._update_watch(self.clock.now_us())  # the watch frames again
                 return _Result(False, reason)
             hold = int(self.settings["ball_hold_s"])
+            # Firmware 0.5.0: the state record (open, no watch), then the gate opens, then
+            # the ack.
             self.gate_open = True
+            self._send_state_ready()
             self._gate_until_us = self.clock.now_us() + hold * 1_000_000
-            self._update_watch(self.clock.now_us(), "ball present")
+            self._radar_holdoff_us = 0  # the radar detector listens at once
             return _Result(True, f"Ball gate open for {hold} s.")
 
         return _Result(True, "", then=open_gate, wait_s=wait_s)
 
     def _ball_present_refusal(self) -> str:
+        """The refusal texts of firmware 0.5.0 (controller link 8.6)."""
         if not self.armed:
-            return f"Refused: {NOT_ARMED}"
+            return "Refused: The sequencer is IDLE. The ball gate is only in a normal arm."
         if self.mode != "normal":
-            return "Refused: a bench arm has no ball gate."
+            return "Refused: A bench arm has no ball gate."
         if int(self.settings["ball_gate"]) != 1:
-            return "Refused: ball_gate is 0."
+            return "Refused: The ball gate is off (ball_gate 0)."
         if self.seq != "ready":
-            return "Refused: a shot or the lock-out is in progress."
+            return "Refused: A shot or the lock-out is in progress."
         return ""
 
     def _ball_text(self) -> str:
@@ -550,6 +607,7 @@ class SimController:
             return _Result(False, "Refused: the arm time must be a number of seconds.")
         if not 1 <= seconds <= MAX_ARM_S:
             return _Result(False, f"Refused: the arm time must be 1 s to {MAX_ARM_S} s.")
+        self._idle_now()  # the last records of a stop first
         now = self.clock.now_us()
         end = now + seconds * 1_000_000
         if not self.armed:
@@ -571,7 +629,7 @@ class SimController:
             self._disarm_after_shot = False
             self.seq = "ready"
             self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
-            self._send_state_ready(seconds)
+            self._arm_records(seconds)
             if kind == "bench":
                 return _Result(
                     True, f"Bench arm for {seconds} s. The lower limit of 13.0 V is not applicable."
@@ -628,26 +686,56 @@ class SimController:
             )
         return _Result(True, "\n".join(lines))
 
+    def _arm_records(self, seconds: int) -> None:
+        """The records of a new arm: protocol 3 sends the state record with the pair (gate,
+        watch), then the watch start record."""
+        if self.proto >= 3:
+            self._pair = None
+            self._update_watch(self.clock.now_us())
+            if self._pair is None:
+                self._send_state_ready(seconds)
+        else:
+            self._send_state_ready(seconds)
+
     def _cmd_stop(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:
             return _Result(True, "Stopped. The sequencer was in IDLE.")
-        self._go_idle(REASON_STOP, fault=False, aborted=True, why="stop")
+        self._disarm_soon(REASON_STOP, "stop")
         return _Result(True, "Stopped.")
 
     def _cmd_disarm(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:
             return _Result(True, "Disarmed.")
-        self._go_idle(REASON_DISARM, fault=False, aborted=True)
+        self._disarm_soon(REASON_DISARM, "disarm")
         return _Result(True, "Disarmed.")
 
+    def _disarm_soon(self, reason: str, why: str) -> None:
+        """stop, disarm: disarmed at once; the sequencer sends its last records (the shot
+        record of a shot that ends, the watch stop, state idle) after the ack."""
+        if self._idle_due_us is not None:
+            return
+        self.mode = None
+        self._close_gate()
+        self._idle_args = (reason, why)
+        self._idle_due_us = self.clock.now_us() + round(self.stop_records_delay_s * 1e6)
+        if self.stop_records_delay_s <= 0:
+            self._idle_now()
+
+    def _idle_now(self) -> None:
+        if self._idle_due_us is None:
+            return
+        self._idle_due_us = None
+        reason, why = self._idle_args
+        self._go_idle(reason, fault=False, aborted=True, why=why)
+
     def _cmd_trig(self, args: list[str]) -> _Result:
-        if self.seq != "ready":
+        if self.seq != "ready" or not self.armed:
             return _Result(False, "Refused: the sequencer is not in READY.")
         if self._gate_blocks():
             self._gated_trigger("manual", self.clock.now_us())
             return _Result(False, REASON_GATE)
-        run = self._start_shot("manual", self.clock.now_us())
-        return _Result(True, f"Manual trigger. Shot {run.id}.")
+        self._start_shot("manual", self.clock.now_us())
+        return _Result(True, "Manual trigger.")
 
     def _cmd_get(self, args: list[str]) -> _Result:
         extra = {"settings": dict(self.settings), "ranges": cfg.ranges(self.proto)}
@@ -663,8 +751,22 @@ class SimController:
     def _cmd_set(self, args: list[str]) -> _Result:
         if len(args) != 2:
             return _Result(False, "Usage: set <name> <value>")
-        if args[0] in cfg.WATCH_NAMES and args[0] in self.settings and self.armed:
+        watch = args[0] in cfg.WATCH_NAMES and args[0] in self.settings
+        if watch and self.armed:
             return _Result(False, cfg.WATCH_IDLE_ONLY)
+        if watch and self._idle_due_us is not None:
+            # Controller link 8.1: after stop, the set waits up to 2.5 s for IDLE.
+            wait = max(0.0, (self._idle_due_us - self.clock.now_us()) / 1e6) + 0.01
+
+            def later() -> _Result:
+                if self._idle_due_us is not None or self.armed:
+                    return _Result(False, cfg.WATCH_IDLE_ONLY)
+                return self._apply_set(args)
+
+            return _Result(True, "", then=later, wait_s=min(SET_IDLE_WAIT_S, wait))
+        return self._apply_set(args)
+
+    def _apply_set(self, args: list[str]) -> _Result:
         try:
             value = cfg.apply_setting(self.settings, args[0], args[1])
         except ValueError as exc:
@@ -705,6 +807,7 @@ class SimController:
     # --- sequencer -----------------------------------------------------------------------------
 
     def _go_idle(self, reason: str, *, fault: bool, aborted: bool, why: str = "disarm") -> None:
+        self._idle_due_us = None
         if self.seq == "shot" and self._shot is not None:
             self._send_shot(self._shot, aborted=aborted)
             self._shot = None
@@ -763,7 +866,7 @@ class SimController:
         )
         if source == "mic" and self.seq == "idle":
             self._mic_events.append(now)  # section 7.5: recorded also in IDLE
-        if not enabled or self.seq == "idle":
+        if not enabled or self.seq not in ("ready", "shot", "lockout") or not self.armed:
             return False
         if self.seq in ("shot", "lockout"):
             self.ignored_triggers += 1
@@ -772,6 +875,10 @@ class SimController:
                 self._mic_events.append(now)
             return False
         if self._gate_blocks():
+            if source == "radar":
+                if now < self._radar_holdoff_us:
+                    return False  # the radar detector does not listen yet: no detection
+                self._radar_holdoff_us = now + RADAR_GATED_HOLDOFF_US
             self._gated_trigger(source, now)
             if source == "mic":
                 self._mic_events.append(now)
@@ -787,6 +894,8 @@ class SimController:
 
     def _tick(self) -> None:
         now = self.clock.now_us()
+        if self._idle_due_us is not None and now >= self._idle_due_us:
+            self._idle_now()
         if self.armed and now >= self._arm_end_us:
             if self.seq == "shot":
                 self._disarm_after_shot = True
@@ -805,7 +914,8 @@ class SimController:
             self._pair = None  # after the lock-out, the state record shows the new pair
         if self.gate_open and self._gate_until_us and now >= self._gate_until_us:
             self._close_gate()  # ball_hold_s
-        self._update_watch(now)
+        if self._idle_due_us is None:  # after stop: the last records come at IDLE
+            self._update_watch(now)
         if self.shot_every_s and self.seq == "ready" and now >= self._next_auto_us:
             self._next_auto_us = now + int(self.shot_every_s * 1_000_000)
             self._trigger("radar", swing=True)
@@ -904,8 +1014,9 @@ class SimController:
                 if not self.output.send_dump(line, "dump_det", cancel):
                     return
                 sent_det += 1
-        if self.proto >= 3:
-            # Protocol 3: the gated triggers of the window, before dump_end (also empty).
+        if self.proto >= 3 and reason is None:
+            # Protocol 3: the gated triggers of the window, before dump_end (also empty). Not
+            # after a dump that stopped before its end (controller link 8.5).
             line = dumps_record({"t": "dump_gated", "gated": gated})
             if not self.output.send_dump(line, "dump_gated", cancel):
                 return
@@ -961,6 +1072,7 @@ class SimController:
         with self._lock:
             if self.armed:
                 return
+            self._idle_now()
             now = self.clock.now_us()
             self.mode = "normal"
             self._arm_end_us = now + seconds * 1_000_000
@@ -968,7 +1080,7 @@ class SimController:
             self._disarm_after_shot = False
             self.seq = "ready"
             self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
-            self._send_state_ready(seconds)
+            self._arm_records(seconds)
 
     def restart(self, send_hello: bool = True) -> None:
         """A restart: new ``boot`` value, the clock starts again near 0, default settings.
