@@ -31,7 +31,7 @@ import os
 import platform
 import threading
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -134,11 +134,14 @@ class Session:
         start: datetime | None = None,
         session_id: str | None = None,
         now: Callable[[], str] = utc_now,
+        extra: Mapping[str, Any] | None = None,
     ) -> Session:
         """Make a new session folder in ``data_root`` (default: ``default_data_root()``).
 
         ``start``: the start time with a time zone (default: now). The folder name uses its
-        local time; session.json uses its UTC time.
+        local time; session.json uses its UTC time. ``extra``: more fields of session.json,
+        written with the first version of the file (for example the synthetic mark of
+        format section 6.1, ``flopshot.synth``).
         """
         root = Path(data_root) if data_root is not None else default_data_root()
         root.mkdir(parents=True, exist_ok=True)
@@ -172,6 +175,7 @@ class Session:
                 computer=computer,
                 session_id=session_id,
                 now=now,
+                extra=dict(extra or {}),
             )
         except BaseException:
             lock.release()
@@ -194,6 +198,7 @@ class Session:
         computer: str | None,
         session_id: str | None,
         now: Callable[[], str],
+        extra: dict[str, Any] | None = None,
     ) -> Session:
         (folder / names.RECORDS_DIR).mkdir()
         (folder / names.ORPHANS_DIR).mkdir()
@@ -208,6 +213,7 @@ class Session:
             camera_settings=dict(camera_settings or {}),
             players=list(players),
             notes=notes or SessionNotes(),
+            extra=dict(extra or {}),
         )
         write_json_atomic(folder / names.SESSION_JSON, info.to_json())
         fsync_dir(folder.parent)
