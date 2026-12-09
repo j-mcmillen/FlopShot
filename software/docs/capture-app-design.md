@@ -685,3 +685,89 @@ These later parts do not change the capture, the record format or the link.
 | The time limits in section 7 (20 ms, 1000 ms, 2 s, 5 s, 4 s) | #28, then milestone 5 |
 | The time window in stream mode (0 ms to 1000 ms after the camera trigger). The frame time is the time when the frame arrives on the computer. If the camera sends a frame later than the end of its exposure, a window that starts at 0 ms can select the frame before the flashes. The window start can need the measured delay. | Milestone 5, camera probe (#26) |
 | Stream mode with frames of 1 MB at 120 fps keeps only 2.18 s in the ring (256 MiB). The `shot` record must arrive in this time. | Milestone 5 |
+
+## 18. Tee watcher detector
+
+The package `flopshot.teewatch` finds the ball in the tee zone of each camera (issues #53 and #54). It does not import Qt. The core gives each watch frame to `TeeWatcher.feed` and reads `TeeWatcher.status`. Section 7 and section 9 give the flow (watch frames, `ball present`, the ball-gone check after a shot). This section gives only the decisions of the detector.
+
+### 18.1 One frame of one camera
+
+1. The detector uses only a square region around the zone. A ball is "near the zone" when its centre is in the zone radius plus `ball_r_max_px`. The region is one `ball_r_max_px` larger, so that a ball near the zone is fully in the region.
+2. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the mean of (lit frame minus unlit frame) in the zone. If this mean is less than `flash_min_delta`, the strobe light is not seen (`flash_seen` false) and the view is `dark`. If not, the detector searches the difference image. The difference image shows only the strobe light, thus room light and lamps do not show. Without a recent unlit frame, the detector searches the lit frame itself and `flash_seen` is empty (null).
+3. Unlit frame: it becomes the reference for the next lit frame. It also gives a view from the image itself.
+4. Stream frame (no watch flashes): the detector searches the image itself. `flash_seen` is empty (null).
+5. The ball finder (`teewatch/finder.py`) uses the first steps of the ball finder of the checks (median background, small box filter, threshold above the background, connected regions). Then:
+   - The largest disc in each bright region gives the ball centre and the radius.
+   - A ring just outside the disc must be mostly dark. A ball passes. A ball on a thin tee passes. A square or a bar does not pass.
+   - The detector removes the disc from the region and searches the remainder again. Thus two balls that touch give two balls. The thin tee stays and the detector ignores it.
+   - The radius is measured again at half the level between the background and the ball.
+6. The balls near the zone give the state:
+
+| Balls near the zone | State |
+| --- | --- |
+| None, and the image itself (not a difference image) has a zone mean less than 10 grey levels | `dark` |
+| None | `no_ball` |
+| More than one | `several` |
+| One, centre outside the zone | `outside` |
+| One, centre in the zone | `moving`, then `still` when the centre stays in `still_px` for `still_s` |
+
+The offset in millimetres comes from the radius of the ball image: one pixel is 42.67 mm divided by the diameter of the ball image.
+
+### 18.2 All cameras together
+
+- With `lit` true in the settings, only the lit frames and the stream frames make the status. The unlit frames do not change the status.
+- `stale`: a camera with a zone has no frame in the last `stale_s`.
+- If one camera shows one of these states, the status is the first of: `dark`, `several`, `outside`, `no_ball`, `moving`.
+- `placed`: every camera with a zone shows `still`. The main window shows READY for this state.
+- `dx_mm` and `dy_mm`: the mean of the cameras that see one ball.
+
+The hint uses the image directions of camera A (camera B if camera A has no zone). Left, right, up and down are directions in the image, not on the mat.
+
+| Status | Hint |
+| --- | --- |
+| `stale` | "No frames from camera A" |
+| `dark` | "No light in the tee zone" |
+| `several` | "More than one ball in the zone" |
+| `outside` | "Move the ball 12 mm left" (an axis with less than 2 mm is not in the hint). "Move the ball into the tee zone" if camera A does not see the ball. |
+| `no_ball` | "Put a ball on the tee" |
+| `moving` | "Keep the ball still" |
+| `placed`, `off` | No hint |
+
+### 18.3 Ball-gone check
+
+The core calls `reset` when the gate opens. After the lock-out, it feeds the first 0.5 s of watch frames and calls `gone` with the status of the gate opening. The detector uses the frames that make the status (the first 200 after the reset).
+
+| Result | When |
+| --- | --- |
+| `unknown` | No frames, or more than half of the frames are dark, or fewer than 3 frames with light |
+| `gone` | In all frames with light, no camera sees a ball 5 mm or less from the ball position before the shot |
+| `still_there` | A camera sees a ball there in more than half of the frames with light |
+| `unknown` | All other cases (mixed frames) |
+
+If a camera did not see the ball before the shot, the detector uses the zone of that camera in place of the ball position.
+
+### 18.4 First values
+
+| Value | First value | Where |
+| --- | --- | --- |
+| Age of the unlit reference frame | 0.2 s or less | `watcher.REF_MAX_AGE_S` |
+| Zone mean of a dark image (no difference image) | 10 grey levels | `watcher.DARK_MEAN_LEVEL` |
+| Bright pixel | 30 grey levels above the median, a minimum of 20 | `finder.TEE_ABOVE_BACKGROUND`, `finder.TEE_MIN_LEVEL` |
+| Smoothing filter | 3 x 3 pixels | `finder.TEE_BLUR_PX` |
+| Dark part of the ring around a ball | 0.8 or more | `finder.TEE_RING_MIN_DARK` |
+| Distance to the ball position for the ball-gone check | 5 mm | `gone.GONE_NEAR_MM` |
+| Frames with light for the ball-gone check | 3 or more | `gone.GONE_MIN_FRAMES` |
+| Smallest hint offset | 2 mm | `hints.HINT_MIN_MM` |
+| `flash_min_delta`, `still_s`, `still_px`, `stale_s`, ball radius range | See `TeeWatchConfig` | Session settings |
+
+The detector needs approximately 1.2 ms for each 1280 x 800 frame of one camera on the development computer (target: less than 5 ms). A JPEG frame needs more time, because the detector must decode it.
+
+### 18.5 Items that only the real cameras can confirm
+
+- The level of the ball in the difference image with a watch flash of 12 us, through the 850 nm filter. This sets the threshold and `flash_min_delta`.
+- The level of the mat in the difference image. A dark mat can give a zone mean less than `flash_min_delta` without a ball. The status is then `dark` and not `no_ball`.
+- The shape of the ball image with the real light: the shading on the ball, the tee, and the dimples. These can change the radius and thus the millimetres.
+- The radius range of the ball image at the real camera distance.
+- The noise of the ball centre from frame to frame, against `still_px`.
+- Room light that changes in 50 ms (lamps on mains power), which can show in the difference image.
+- The relation between the image directions of camera A and the directions on the mat.
