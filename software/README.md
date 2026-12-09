@@ -17,9 +17,12 @@ The documents give the functions that the software must have and the rules from 
 | [docs/hardware-interface.md](docs/hardware-interface.md) | Controller pins and the rules that the firmware must obey |
 | [docs/controller-link.md](docs/controller-link.md) | Records and commands between the controller and the computer. Section 7 is the plan for protocol version 2. |
 | [docs/capture-app-design.md](docs/capture-app-design.md) | Design of the capture app (draft) |
-| [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session |
+| [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session. Section 5.9: the image labels (`annotations.json`). Section 12: the analysis result (`analysis.json`). |
 | [docs/dataset-export.md](docs/dataset-export.md) | Format of the data set export of the shot browser |
 | [docs/vision-plan.md](docs/vision-plan.md) | Plan for the vision software (the analysis) and the OpenGolfSim output: design outline, milestones and tasks (draft) |
+| [docs/vision-design.md](docs/vision-design.md) | Design of the analysis: steps, data types, detector interface, error model, quality flags (draft) |
+| [docs/vision-frames.md](docs/vision-frames.md) | Coordinate frames, sign conventions, relation to the OpenGolfSim values, worked examples (draft) |
+| [docs/calibration-fixture-spec.md](docs/calibration-fixture-spec.md) | Calibration fixture: ball positions, tolerances, sight line, spirit level, fixture definition, what the app examines (draft) |
 | [firmware/](firmware/) | Controller firmware for the ESP32-S3 controller board (ESP-IDF). Version 0.4.0 has the strobe control and the capture sequence for one shot (radar, microphone, cameras, flashes, record to the computer). No person operated it with the timing and strobe board. The radar detection is a placeholder. |
 | [host/](host/) | Computer software: the capture app (Python 3.13, PySide6). It records sessions and has the shot browser. [The capture app README](host/README.md) gives the status. The analysis (`flopshot.analysis`) is a plan: [the vision plan](docs/vision-plan.md). |
 

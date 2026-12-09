@@ -26,7 +26,7 @@ The computer software has these packages (Python package `flopshot`):
 | Package | Function | Status |
 | --- | --- | --- |
 | Capture app (`flopshot.link`, `flopshot.cameras`, `flopshot.core`, `flopshot.storage`, `flopshot.ui`, `flopshot.runner`, `flopshot.sim`, `flopshot.dataset`) | Records the shots and shows if each capture was successful. Shot browser, statistics and data set export. | Exists. [The capture app design](capture-app-design.md). |
-| Analysis (`flopshot.analysis`) | Gets each completed record and calculates the shot data. Writes the analysis result (`analysis.json`) in the record folder. Does not change the raw files. | Plan. [The vision plan](vision-plan.md), section 4. |
+| Analysis (`flopshot.analysis`) | Gets each completed record and calculates the shot data. Writes the analysis result (`analysis.json`) in the record folder. Does not change the raw files. | Plan. No code exists. [The vision plan](vision-plan.md), section 4. Design: [the vision design](vision-design.md) and [the vision frames](vision-frames.md). Result format: [the shot record format](shot-record-format.md#12-analysis-result-analysisjson), section 12. |
 | Outputs (`flopshot.output`) | Get the shot data of the analysis result. The first output is the OpenGolfSim output. | Pull request #62 (not merged). |
 
 The analysis and the outputs are the "record consumers" of [the capture app design](capture-app-design.md), section 16.

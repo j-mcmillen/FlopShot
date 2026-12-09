@@ -98,4 +98,5 @@ The software must include this delay when it calculates the time of the impact.
 | --- | --- |
 | Full system | This document, [critical-path.md](critical-path.md), [safety.md](safety.md), [glossary.md](glossary.md) |
 | Hardware | [hardware/docs/specifications.md](../hardware/docs/specifications.md), [hardware/docs/hardware-design.md](../hardware/docs/hardware-design.md), [hardware/docs/bom.md](../hardware/docs/bom.md) |
-| Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md), [software/docs/vision-plan.md](../software/docs/vision-plan.md) |
+| Software | [software/docs/software-overview.md](../software/docs/software-overview.md), [software/docs/hardware-interface.md](../software/docs/hardware-interface.md), [software/docs/vision-plan.md](../software/docs/vision-plan.md), [software/docs/shot-record-format.md](../software/docs/shot-record-format.md) |
+| Vision software | [software/docs/vision-design.md](../software/docs/vision-design.md), [software/docs/vision-frames.md](../software/docs/vision-frames.md), [software/docs/calibration-fixture-spec.md](../software/docs/calibration-fixture-spec.md) |

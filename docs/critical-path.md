@@ -284,7 +284,7 @@ A `shot` message has the speed of the ball, the two launch angles, the spin rate
 It has no field for the speed of the club.
 [The vision plan](../software/docs/vision-plan.md), section 4.7, gives the data from the OpenGolfSim help pages.
 These facts come from the help pages (read on 8 December 2026). No person sent a shot from FlopShot to OpenGolfSim at this time.
-The signs of the horizontal launch angle and of the spin axis are not examined on OpenGolfSim.
+The signs of the horizontal launch angle and of the spin axis are not examined on OpenGolfSim. [The vision frames document](../software/docs/vision-frames.md#102-test-that-examines-the-signs), section 10.2, gives the test that examines them.
 
 The milestone "OpenGolfSim plugin: shot output" on GitHub contains the work of this stage (issues #57 to #61).
 A different contributor does this work. Pull request #62 (not merged at this time) adds the protocol document and the first output.
@@ -324,7 +324,7 @@ This work does not need the board. It can start before stage 1 is complete.
 | Select the development framework and write the structure of the firmware | 2 | Done. The framework is ESP-IDF. The firmware is at version 0.4.0 and no person operated it with the board. |
 | Write the recorder program with the two cameras | 3 | The capture app records sessions ([software/host/](../software/host/)). The final camera mode needs milestone 5 of the capture app. |
 | Write the camera calibration and the session calibration | 4 | No code exists. Milestone Vision 3. |
-| Write the analysis with synthetic sessions | 4 | The design documents (Vision 1) are in progress. No code exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |
+| Write the analysis with synthetic sessions | 4 | The design documents of Vision 1 are written: [the vision design](../software/docs/vision-design.md), [the vision frames](../software/docs/vision-frames.md), [the calibration fixture specification](../software/docs/calibration-fixture-spec.md), and [the shot record format](../software/docs/shot-record-format.md), sections 5.9 and 12. No code exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |
 | Find the method that OpenGolfSim uses to get shot data | 5 | Done: the Developer API on TCP port 3111 (section 9). |
 | Write the OpenGolfSim output | 5 | Pull request #62 (not merged). Milestone "OpenGolfSim plugin: shot output". |
 
