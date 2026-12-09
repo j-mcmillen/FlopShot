@@ -35,23 +35,35 @@ ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(ready|bench)\b|\bready\s+(auto|bench)\b",
 #: ``arm``, ``arm bench``, ``flash``, ``flashtest``, ``hold``, ``selftest``). The firmware
 #: compares the command word with strcmp: lower case only.
 CONSOLE_ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(arm|flash|flashtest|hold|selftest)\b")
+#: Protocol 3 (issues #53 and #54): the command that opens the ball gate, so that a trigger
+#: can fire the strobe. Only the arm manager sends it (through its ArmLink).
+GATE_TEXT = re.compile(r"^\s*(@\d+\s+)?ball\s+present\b", re.IGNORECASE)
 #: Word constants that are not commands: the ``flash`` key of a controller record (the checks,
 #: the fake shot record and the radar plot of the UI), and the word lists of the link client
 #: (the ack time-outs and the arm guard). Exact text, file by file: "flash 1" is still found.
+#: The two guard modules check the gate command, so they have its exact text (review finding
+#: A9: the text is a literal, not built from words to pass this scan): link/client.py (the
+#: runtime guard and the ack time-out) and core/safety.py (the ArmLink). They are the guard;
+#: no other module may have the text.
 ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     "core/checks.py": frozenset({"flash"}),
     "ui/fake.py": frozenset({"flash"}),
     "ui/radar_plot.py": frozenset({"flash"}),
     "link/client.py": frozenset(
-        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm"}
+        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
+    "core/safety.py": frozenset({"ball present"}),
 }
 
 
 def is_arm_command(line: str) -> bool:
     """True for a line that would arm, extend the arm or fire the emitters: ``ready ...``,
     ``bench``, or a firmware console command (``arm``, ``flash``, ``hold``, ...)."""
-    return ARM_TEXT.search(line) is not None or CONSOLE_ARM_TEXT.search(line) is not None
+    return (
+        ARM_TEXT.search(line) is not None
+        or CONSOLE_ARM_TEXT.search(line) is not None
+        or GATE_TEXT.search(line) is not None
+    )
 
 
 @pytest.mark.parametrize(
@@ -69,6 +81,7 @@ def is_arm_command(line: str) -> bool:
         "hold",
         "selftest",
         "arm",
+        "ball present",
         "",
     ],
 )
@@ -101,8 +114,16 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     """The text constants of a module that could be sent. Not: the direct operands of
     comparisons (for example ``rec.state == "ready"`` reads a state record), the docstrings,
     and the values of a ``Literal[...]`` type (for example the arm state name "bench"). A
-    constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned."""
+    constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned.
+
+    Also the texts that the code can build from constants (review findings A9 and N18): a
+    tuple or a list of two or more text constants (joined with a space, as
+    ``" ".join(words)``), a ``+`` of text constants (``"ball " + "present"``), ``str.format``
+    and ``%`` of constants, an f-string of constants, and bytes constants
+    (``b"ball present"``). A name that the module gives one text constant counts as that
+    constant in these forms (``W = "present"; f"ball {W}"``)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = _constant_names(tree)
     skipped: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Compare):
@@ -110,7 +131,7 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
                 if isinstance(operand, ast.Constant):
                     skipped.add(id(operand))
                 elif isinstance(operand, ast.Tuple | ast.List | ast.Set):
-                    skipped.update(id(e) for e in operand.elts if isinstance(e, ast.Constant))
+                    skipped.update(_literal_parts(operand))
         elif isinstance(node, ast.Subscript) and _name(node.value) == "Literal":
             skipped.update(id(sub) for sub in ast.walk(node.slice))
         elif isinstance(
@@ -119,13 +140,121 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
             first = body[0]
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
                 skipped.add(id(first.value))
-    return [
+    found = [
         (node.lineno, node.value)
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and id(node) not in skipped
     ]
+    # Bytes constants (review N18): a line written to the port without the client.
+    found += [
+        (node.lineno, node.value.decode("utf-8", errors="replace").strip())
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, bytes)
+    ]
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Tuple | ast.List) and id(node) not in skipped:
+            words = [_text(e, names) for e in node.elts]
+            if len(words) >= 2 and all(w is not None for w in words):
+                found.append((node.lineno, " ".join(w for w in words if w is not None)))
+        elif isinstance(node, ast.BinOp | ast.JoinedStr | ast.Call) and id(node) not in skipped:
+            text = _text(node, names)
+            if text is not None:
+                found.append((node.lineno, text))
+                skipped.update(id(n) for n in ast.walk(node))  # not its parts again
+    return found
+
+
+def _constant_names(tree: ast.AST) -> dict[str, str]:
+    """The names that the module gives exactly one text constant (``W = "present"``)."""
+    values: dict[str, list[str | None]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                text = value.value if isinstance(value, ast.Constant) else None
+                values.setdefault(target.id, []).append(text if isinstance(text, str) else None)
+    return {k: v[0] for k, v in values.items() if len(v) == 1 and v[0] is not None}
+
+
+def _literal_parts(node: ast.AST) -> set[int]:
+    """A tuple, list or set literal of a comparison and the literals and constants in it."""
+    parts = {id(node)}
+    if isinstance(node, ast.Tuple | ast.List | ast.Set):
+        for e in node.elts:
+            if isinstance(e, ast.Constant):
+                parts.add(id(e))
+            elif isinstance(e, ast.Tuple | ast.List | ast.Set):
+                parts |= _literal_parts(e)
+    return parts
+
+
+def _value(node: ast.AST, names: dict[str, str]) -> object:
+    """A constant value for ``format`` and ``%``: a number, or a text (also built), else a
+    marker that is not a constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+        return node.value
+    text = _text(node, names)
+    return _NOT_CONSTANT if text is None else text
+
+
+_NOT_CONSTANT = object()
+
+
+def _text(node: ast.AST, names: dict[str, str] | None = None) -> str | None:
+    """The text of a constant, of a ``+`` of constants, of ``str.format`` or ``%`` of
+    constants, or of an f-string of constants (review N18), else None."""
+    names = names or {}
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left, names), _text(node.right, names)
+        if left is not None and right is not None:
+            return left + right
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        fmt = _text(node.left, names)
+        parts = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        args = [_value(e, names) for e in parts]
+        if fmt is not None and all(a is not _NOT_CONSTANT for a in args):
+            try:
+                return fmt % tuple(args)
+            except (TypeError, ValueError):
+                return None
+    if isinstance(node, ast.JoinedStr):
+        out: list[str] = []
+        for part in node.values:
+            inner = part.value if isinstance(part, ast.FormattedValue) else part
+            value = _value(inner, names)
+            if value is _NOT_CONSTANT:
+                return None
+            out.append(str(value))
+        return "".join(out)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "format"
+    ):
+        fmt = _text(node.func.value, names)
+        args = [_value(e, names) for e in node.args]
+        kwargs = {k.arg: _value(k.value, names) for k in node.keywords if k.arg is not None}
+        if (
+            fmt is not None
+            and len(kwargs) == len(node.keywords)
+            and all(a is not _NOT_CONSTANT for a in [*args, *kwargs.values()])
+        ):
+            try:
+                return fmt.format(*args, **kwargs)
+            except (IndexError, KeyError, ValueError):
+                return None
+    return None
 
 
 def _name(node: ast.AST) -> str | None:
@@ -171,6 +300,7 @@ def test_the_arm_manager_has_the_three_arm_commands() -> None:
     texts = [t for _, t in _string_constants(ARM_MODULE)]
     for prefix in ("ready ", "ready auto ", "ready bench "):
         assert prefix in texts
+    assert "ball present" in texts  # the gate command: only the arm manager has its text
     # The manager sends them only through its ArmLink: no other module makes one.
     makers = []
     key_users: set[str] = set()
@@ -394,6 +524,58 @@ def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
     )
     found = sorted(t for _, t in _string_constants(module) if is_arm_command(t))
     assert found == ["arm 30", "flash 3 12 1000", "hold", "ready 300", "ready auto 300"]
+    # A text built from constants (review finding A9).
+    built = tmp_path / "b.py"
+    built.write_text(
+        'WORDS = ("ball", "present")\n'
+        'link.request(" ".join(WORDS))\n'
+        'link.request("ball " + "present")\n'
+        'x = ["ready", "300"]\n'
+        'y = "rea" + "dy " + "auto 30"\n'
+        'if words in (("ball", "present"), ("x",)):\n    pass\n'
+        'GATE_FREE = frozenset({("ball",), ("ball", "absent")})\n',
+        "utf-8",
+    )
+    found = sorted(t for _, t in _string_constants(built) if is_arm_command(t))
+    assert found == ["ball present", "ball present", "ready", "ready 300", "ready auto 30"]
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ('link.request("{} {}".format("ball", "present"))\n', "ball present"),
+        ('link.request("{} {}".format("ready", 300))\n', "ready 300"),
+        ('link.request("{w} {s}".format(w="ready", s=30))\n', "ready 30"),
+        ('link.request("%s %s" % ("ball", "present"))\n', "ball present"),
+        ('link.request("ready %d" % 300)\n', "ready 300"),
+        ('W = "present"\nlink.request(f"ball {W}")\n', "ball present"),
+        ('link.request(f"ready {300}")\n', "ready 300"),
+        ('A = "ball"\nlink.request(A + " present")\n', "ball present"),
+        ('transport.write(b"ball present\\n")\n', "ball present"),
+        ('transport.write(b"ready 300\\n")\n', "ready 300"),
+    ],
+)
+def test_scan_finds_built_and_bytes_arm_texts(tmp_path: Path, source: str, text: str) -> None:
+    """Review N18: str.format and % of constants, f-strings of constants (also through a
+    name with one text constant), and bytes constants."""
+    module = tmp_path / "m.py"
+    module.write_text(source, "utf-8")
+    found = [t for _, t in _string_constants(module) if is_arm_command(t)]
+    assert text in found
+
+
+def test_scan_does_not_build_texts_with_unknown_values(tmp_path: Path) -> None:
+    module = tmp_path / "m.py"
+    module.write_text(
+        'link.request("{} {}".format(word, "present"))\n'
+        'W = "present"\nW = "absent"\nlink.request(f"ball {W}")\n',
+        "utf-8",
+    )
+    found = [t for _, t in _string_constants(module) if is_arm_command(t)]
+    assert found == []
+    # The constant part of an f-string is a constant of its own (found as before).
+    module.write_text('link.request(f"ready {seconds}")\n', "utf-8")
+    assert [t for _, t in _string_constants(module) if is_arm_command(t)] == ["ready "]
     assert is_arm_command("ready 300") and is_arm_command("@12 ready auto 300")
     assert is_arm_command("ready bench 60") and is_arm_command("bench")
     for line in ("arm", "arm 30", "arm bench 60", "flash 1", "flashtest", "hold", "selftest"):
@@ -540,5 +722,66 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.run_jobs()
     sent = rig.link.commands
     assert {"get", "dump", "trig", "stop", "set"} <= {c.split()[0] for c in sent}
+    assert not [c for c in sent if is_arm_command(c)]
+    assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS
+
+
+def test_no_core_path_sends_an_arm_command_protocol_3(tmp_path: Any) -> None:
+    """Protocol 3 (issues #53 and #54): the tee watcher on and off, the watch and state
+    records with the gate, the frames of a ball that is still on the tee, and the paths of
+    the other test. Without Ready (an arm that the app did not start): no arm command and no
+    ``ball present``."""
+    import numpy as np
+    from tee_fake import FakeTeeWatcher
+
+    from flopshot.teewatch.types import TeeWatchConfig, TeeZone
+
+    watcher = FakeTeeWatcher()
+    rig = Rig(tmp_path, tee_factory=lambda: watcher)
+    rig.ready(proto=3)
+    zones = {"a": TeeZone(8, 4, 3), "b": TeeZone(8, 4, 3)}
+    rig.core.handle(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones, still_s=0.2)))  # type: ignore[arg-type]
+    rig.run_jobs()
+    rig.at(2.0)
+    rig.run_jobs()
+    state = {"t": "state", "state": "ready", "mode": "normal", "seconds": 300}
+    rig.feed([dumps_record({**state, "gate": "closed", "watch": True})])
+    start = {"t": "watch", "ev": "start", "start_us": 2_100_000, "period_us": 52631}
+    rig.feed([dumps_record({**start, "flash_div": 2, "width_us": 12})])
+    ball = np.full((8, 16), 10, dtype=np.uint8)
+    ball[3:6, 7:10] = 250
+    for i in range(60):
+        t = 2.1 + i * 0.052631 + 0.03
+        rig.clock.set_ns(round(t * 1e9))
+        for camera in ("a", "b"):
+            rig.frame(camera, t, image=ball)
+        rig.run_jobs()
+        rig.at(t)
+        rig.run_jobs()
+    rig.feed([dumps_record({**state, "gate": "open", "watch": False})])
+    rig.core.handle(cmd.SetTeeWatch(False, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
+    rig.core.handle(cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones)))  # type: ignore[arg-type]
+    rig.run_jobs()
+    for command in (
+        cmd.ManualTrigger(),
+        cmd.UserActivity(),
+        cmd.Stop(),
+        cmd.BenchArm(60, confirmed=False),
+        cmd.SetPreview(True),
+        cmd.SetPreview(False),
+        cmd.ReadSettings(),
+        cmd.ChangeSetting("watch_hz", 19),
+        cmd.Reconnect("controller"),
+    ):
+        rig.core.handle(command)
+        rig.run_jobs()
+    rig.feed([dumps_record({"t": "state", "state": "idle", "reason": "x", "fault": False})])
+    rig.core.handle(ControllerRestart(rig.clock.now_ns(), BOOT, 9, make_hello(9, "0.5.0", 3), 1))
+    rig.run_jobs()
+    rig.core.handle(cmd.EndSession())
+    rig.run_jobs()
+    sent = rig.link.commands
+    assert watcher.count("feed") > 0  # the detector saw the ball
+    assert "ball present" not in sent
     assert not [c for c in sent if is_arm_command(c)]
     assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS

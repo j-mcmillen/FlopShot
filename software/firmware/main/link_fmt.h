@@ -1,5 +1,5 @@
 /*
- * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 2).
+ * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0).
  * Pure code: no hardware access, no lock, no allocation. link.c sends the lines.
  * test/run_host_tests.sh builds each record with its worst values and checks that the line fits.
  *
@@ -13,7 +13,7 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          2
+#define LINK_PROTO          3
 #define LINK_LINE_MAX       4000
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5
@@ -53,14 +53,33 @@ static inline bool link_stalled_after(bool stalled, bool bulk, bool ok)
     return bulk ? stalled : true;
 }
 
-/* Sources of an ignored trigger (controller-link.md section 7.5). */
-typedef enum { LINK_SRC_RADAR = 1, LINK_SRC_MIC = 2 } link_src_t;
+/* Sources of an ignored trigger (controller-link.md section 7.5) and of a gated trigger (0.5.0, section 8.5:
+ * also "manual" for the command 'trig'). */
+typedef enum { LINK_SRC_RADAR = 1, LINK_SRC_MIC = 2, LINK_SRC_MANUAL = 3 } link_src_t;
 const char *link_src_name(uint32_t src);
+
+/* 0.5.0 (section 8.5): the field 'gate' of a 'state' "ready" record: null, "closed" or "open". */
+typedef enum { LINK_GATE_NULL = 0, LINK_GATE_CLOSED, LINK_GATE_OPEN } link_gate_t;
+const char *link_gate_name(link_gate_t g);   /* NULL for LINK_GATE_NULL */
+
+/* 0.5.0 (section 8.5): the counts of the 'watch' records, from the 'start' record. */
+typedef struct {
+    uint32_t frames;       /* watch frames triggered */
+    uint32_t flashes;      /* watch flashes given */
+    uint32_t no_shutter;   /* lit frames without a flash: the two shutters were not open within shutter_timeout_us */
+    uint32_t late;         /* lit frames without a flash: R11 would move the flash more than 200 us (contract 7) */
+    uint32_t gated;        /* triggers that the gate blocked */
+} link_watch_counts_t;
+
+/* The longest 'why' of a 'watch' "stop" record. */
+#define LINK_WATCH_WHY_MAX  16u
 
 /* Caps of the lists of the 'dump' record. The host test and a static assert in link_fmt.c check the line. */
 #define DUMP_MIC_MAX        64     /* all events of the microphone ring */
 #define DUMP_IGNORED_MAX    32     /* the newest ignored triggers of the window (the ring has 64) */
 #define DUMP_SHOTS_MAX      24     /* the newest shots of the window */
+/* 0.5.0 (section 8.5): the gated triggers of the window in the record 'dump_gated': at most 64 (the ring). */
+#define DUMP_GATED_MAX      64
 
 /* The content of one 'dump' record (controller-link.md section 7.6). */
 typedef struct {
@@ -85,14 +104,19 @@ typedef struct {
     uint32_t shots[DUMP_SHOTS_MAX];
     uint32_t n_shots;
     settings_t settings;
+    int64_t gated_us[DUMP_GATED_MAX];    /* 0.5.0: oldest first */
+    uint32_t gated_src[DUMP_GATED_MAX];  /* link_src_t */
+    uint32_t n_gated;
 } link_dump_info_t;
 
 void linkf_hello(jsonw_t *w, const char *fw, int64_t now_us, uint32_t boot, uint32_t ring_s);
-void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds);
+/* 0.5.0: with the fields 'gate' and 'watch' (section 8.5). */
+void linkf_state_ready(jsonw_t *w, const char *mode, uint32_t seconds, link_gate_t gate, bool watch);
 void linkf_state_idle(jsonw_t *w, const char *reason, bool fault);
 void linkf_fault(jsonw_t *w, const char *text);
 /* The ack record without the extra fields; the caller can add fields before it closes the object. */
 void linkf_ack(jsonw_t *w, uint32_t req, const char *cmd, bool ok, const char *text);
+/* 0.5.0: the shot record has the field 'gate' (section 8.5). */
 void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t det_chunks);
 /* A 'radar' record (id_key "id") or a 'dump_radar' record (id_key "dump"). */
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
@@ -101,6 +125,17 @@ void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, 
 void linkf_det(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
                int64_t first_us, const float *v, uint32_t n);
 void linkf_shot_end(jsonw_t *w, uint32_t id, uint32_t chunks, uint32_t det_chunks);
+/* The 'dump' record has no gated triggers; they are in the record 'dump_gated' (0.5.0, section 8.5). */
 void linkf_dump(jsonw_t *w, const link_dump_info_t *d);
+/*
+ * 0.5.0, section 8.5: the record 'dump_gated' with the gated triggers of the dump window, oldest first:
+ * [time_us, source]. At most DUMP_GATED_MAX (more are not written). n can be 0 (an empty list).
+ */
+void linkf_dump_gated(jsonw_t *w, const int64_t *us, const uint32_t *src, uint32_t n);
 void linkf_dump_end(jsonw_t *w, uint32_t dump, bool complete, const char *reason, uint32_t radar_chunks,
                     uint32_t det_chunks, uint32_t send_ms);
+
+/* 0.5.0, section 8.5: the 'watch' records. why: "ball present", "disarm", "stop" or "fault". */
+void linkf_watch_start(jsonw_t *w, int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us);
+void linkf_watch_tick(jsonw_t *w, const link_watch_counts_t *c);
+void linkf_watch_stop(jsonw_t *w, const link_watch_counts_t *c, const char *why);

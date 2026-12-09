@@ -36,6 +36,11 @@ from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
 
 K = Qt.Key
+#: The waits of ``start_from_the_dialog`` (s): long for a loaded machine. A failed start
+#: does not wait (see there).
+DIALOG_WAIT_S = 30.0
+ACTIVE_WAIT_S = 30.0
+START_WAIT_S = 60.0
 
 
 def sent_lines(folder: Path) -> list[str]:
@@ -87,15 +92,30 @@ class EndToEnd:
 
     # ------------------------------------------------------------------ helpers
 
-    def wait(self, condition: Callable[[], bool], timeout: float = 15.0, what: str = "") -> None:
+    def wait(
+        self,
+        condition: Callable[[], bool],
+        timeout: float = 15.0,
+        what: str = "",
+        failed: Callable[[], bool] | None = None,
+    ) -> None:
+        """Wait until ``condition``; fail after ``timeout``, or at once when ``failed``. The
+        failure text gives the state of the proxy and the last messages of the window."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             self.proxy.drain()
             process_events()
             if condition():
                 return
+            if failed is not None and failed():
+                break
             time.sleep(0.02)
-        pytest.fail(f"the condition did not become true: {what}")
+        pytest.fail(f"the condition did not become true: {what} ({self.situation()})")
+
+    def situation(self) -> str:
+        """The proxy state and the last messages of the window (for a failure text)."""
+        messages = self.window.messages.entries()[:4]  # the newest first
+        return f"proxy state {self.proxy.state!r}, last messages {messages}"
 
     def settle(self, seconds: float) -> None:
         """Run the event loop for a time (to show that something does NOT occur)."""
@@ -131,9 +151,15 @@ class EndToEnd:
         return self.proxy.arm_state
 
     def start_from_the_dialog(self, name: str = "e2e") -> None:
-        """Session, Start a session...: the dialog is filled by code and accepted."""
+        """Session, Start a session...: the dialog is filled by code and accepted.
 
-        deadline = time.monotonic() + 10.0
+        Under load (the full suite, other processes) the dialog, the activation of the main
+        window and the session start can each take seconds: the waits are long, but a start
+        that failed ends the wait at once, and each failure text tells which step and why
+        (the flaky failure "session running" of the final check gave no cause)."""
+
+        deadline = time.monotonic() + DIALOG_WAIT_S
+        accepted: list[bool] = []
 
         def fill() -> None:
             dialogs = [d for d in self.window.findChildren(SessionDialog) if d.isVisible()]
@@ -153,14 +179,25 @@ class EndToEnd:
             box = dialog.findChild(QDialogButtonBox)
             assert box is not None
             box.button(QDialogButtonBox.StandardButton.Ok).click()
+            accepted.append(True)
 
         QTimer.singleShot(50, fill)
         self.window.start_action.trigger()
+        assert accepted, f"the session dialog was not filled in ({self.situation()})"
         # The keys go to the active window: wait until the main window is active again
         # (under load the platform can keep the closed dialog active for a short time).
         self.window.activateWindow()
-        self.wait(lambda: QApplication.activeWindow() is self.window, 10.0, "active window")
-        self.wait(lambda: self.proxy.running, 30.0, "session running")
+        self.wait(
+            lambda: QApplication.activeWindow() is self.window, ACTIVE_WAIT_S, "active window"
+        )
+        # A start that failed (AppStarted not ok) puts the proxy back to "none": fail at once
+        # with the message of the window, not after the time-out.
+        self.wait(
+            lambda: self.proxy.running,
+            START_WAIT_S,
+            "session running",
+            failed=lambda: self.proxy.state == "none",
+        )
         self.folder = Path(self.proxy.session.folder)
         assert self.proxy.params.name == name and self.proxy.params.player == "Justin"
         self.wait(

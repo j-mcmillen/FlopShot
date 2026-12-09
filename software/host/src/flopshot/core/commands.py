@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from flopshot.storage.model import Labels
+from flopshot.teewatch.types import TeeWatchConfig
 
 Report = Literal["false_trigger", "bad_capture"]
 CurrentField = Literal["club", "ball", "player"]
@@ -177,6 +178,17 @@ class EndSession:
     reason: str = field(default="user")
 
 
+@dataclass(frozen=True, slots=True)
+class SetTeeWatch:
+    """Tee watcher settings of the session (issues #53 and #54): on or off, the zones, the
+    watch flashes and the still time. The core saves them in the session settings. The
+    firmware settings (watch_hz, watch_flash_div, ball_gate ...) change only while the strobe
+    is disarmed; while armed, the core applies them at the next arm."""
+
+    enabled: bool
+    config: TeeWatchConfig
+
+
 Command = (
     MissedShot
     | ToggleReport
@@ -199,4 +211,5 @@ Command = (
     | ChangeSetting
     | SetCameraControls
     | Reconnect
+    | SetTeeWatch
 )

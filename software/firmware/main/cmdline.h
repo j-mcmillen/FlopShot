@@ -21,7 +21,10 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "link.h"
+#include "cmdreq.h"
 
 /* Starts the console task. Preconditions: link_init() succeeded; esp_console_init() and the commands are done. */
 esp_err_t cmdline_start(const char *prompt);
@@ -39,3 +42,13 @@ void cmd_ack_fields(link_ack_fields_fn fn);
 void cmd_ack_text_off(void);
 /* fn runs in the console task after the ack record (or after the command, if it has no request number). */
 void cmd_after_ack(void (*fn)(void));
+
+/*
+ * 0.5.0 (controller-link.md section 8.4): a command handler waits for sem, at most ms milliseconds. While it
+ * waits, the console reads the received bytes and looks for a 'stop' or 'disarm' line (also '@N stop'). For each
+ * one it calls the urgent function at once (cmd_set_urgent). The lines themselves run after the command, as
+ * usual, with their ack records. Returns true if sem came. Console task only.
+ */
+bool cmd_wait(SemaphoreHandle_t sem, uint32_t ms);
+/* The function for cmd_wait(): it must disarm at once and must not wait for the link. */
+void cmd_set_urgent(void (*fn)(cmdreq_urgent_t kind));

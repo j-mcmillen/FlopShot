@@ -21,12 +21,12 @@ from flopshot.core.radar import DetChunk
 from flopshot.core.shots import ShotContext
 from flopshot.link.client import LinkError, LinkNotConnected, Reply, RequestTimeout
 from flopshot.link.clock import ClockRelation
-from flopshot.link.protocol import Ack, Dump, DumpDet, DumpEnd, DumpRadar
+from flopshot.link.protocol import Ack, Dump, DumpDet, DumpEnd, DumpGated, DumpRadar
 from flopshot.storage.model import AppInfo, MissedRecord
 
 log = logging.getLogger(__name__)
 
-DumpLine = Dump | DumpRadar | DumpDet | DumpEnd
+DumpLine = Dump | DumpRadar | DumpDet | DumpEnd | DumpGated
 LOST_HEADER_TEXT = "the dump record is lost; the dump number comes from the first dump_radar record"
 
 WAIT_TEXT = "A missed-shot transfer is in progress. Wait until it ends, then push the key again."
@@ -124,6 +124,12 @@ class DumpManager:
                 return  # not the dump of this key press
             d.dump_no, d.head = item.dump, item
             d.lines.append(line)
+            return
+        if isinstance(item, DumpGated):
+            # Protocol 3: the gated triggers of the window (no dump number; the firmware does
+            # one dump at a time). It goes into link.txt of the missed-shot record.
+            if d.dump_no is not None:
+                d.lines.append(line)
             return
         if d.dump_no is None and isinstance(item, DumpRadar) and item.dump is not None:
             # The dump record is lost: the first dump_radar after the key press gives the dump

@@ -3,7 +3,8 @@
  *
  * Command 'dump [seconds]' (1 to 10, default 10). The console task checks the command, records the request
  * (request number, time of the command, sequencer state, settings) and sends the ack record. Then the dump task
- * sends 'dump', the 'dump_radar' records (oldest data first), the 'dump_det' records and 'dump_end'.
+ * sends 'dump', the 'dump_radar' records (oldest data first), the 'dump_det' records, 'dump_gated' (0.5.0) and
+ * 'dump_end'.
  *
  * - The dump task has a low priority (DUMP_TASK_PRIO), below the console. 'stop' and 'disarm' run in the
  *   console task, and the sequencer, the radar reader and the strobe monitor continue during a dump.

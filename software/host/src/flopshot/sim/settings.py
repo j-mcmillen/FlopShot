@@ -2,7 +2,9 @@
 
 The names, defaults and ranges are from the firmware README (section "Settings") and
 controller-link.md section 7.4 (``auto_limit_s``). The settings for more than one frame
-(section 7.7, issue #42) are not simulated.
+(section 7.7, issue #42) are not simulated. Protocol 3 (firmware 0.5.0, issues #53 and #54)
+adds the five watch and gate settings (``WATCH_SPECS``); the simulator of protocol 2 does
+not have them.
 """
 
 from __future__ import annotations
@@ -75,15 +77,34 @@ SPECS: tuple[SettingSpec, ...] = (
     SettingSpec("lockout_ms", 500, int, (0, 5000)),
     SettingSpec("auto_limit_s", 3600, int, (0, 3600)),
 )
-SPEC_BY_NAME = {s.name: s for s in SPECS}
+#: Protocol 3: watch frames, watch flashes and the ball gate (contract section 2.1).
+WATCH_SPECS: tuple[SettingSpec, ...] = (
+    SettingSpec("watch_hz", 0, int, (0, 20)),
+    SettingSpec("watch_flash_div", 0, int, (0, 20)),
+    SettingSpec("watch_flash_width_us", 12, int, (1, 40)),
+    SettingSpec("ball_gate", 0, int, (0, 1)),
+    SettingSpec("ball_hold_s", 120, int, (10, 600)),
+)
+WATCH_NAMES = frozenset(s.name for s in WATCH_SPECS)
+#: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
+#: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
+MIN_FLASH_SPACING_US = 101_000
+WATCH_IDLE_ONLY = "Refused: change the watch settings while the strobe is disarmed."
 
 
-def default_settings() -> dict[str, Any]:
-    return {s.name: s.default for s in SPECS}
+def specs(proto: int = 3) -> tuple[SettingSpec, ...]:
+    return SPECS + WATCH_SPECS if proto >= 3 else SPECS
 
 
-def ranges() -> dict[str, list[Any]]:
-    return {s.name: s.range_value() for s in SPECS}
+SPEC_BY_NAME = {s.name: s for s in specs(3)}
+
+
+def default_settings(proto: int = 3) -> dict[str, Any]:
+    return {s.name: s.default for s in specs(proto)}
+
+
+def ranges(proto: int = 3) -> dict[str, list[Any]]:
+    return {s.name: s.range_value() for s in specs(proto)}
 
 
 def check_flash_pattern(count: int, width_us: int, period_us: int) -> None:
@@ -99,14 +120,32 @@ def check_flash_pattern(count: int, width_us: int, period_us: int) -> None:
         )
 
 
+def check_watch_rate(watch_hz: int, flash_div: int) -> None:
+    """The watch flash rate rule (contract 2.1 and 7): less than 10 watch flashes each
+    second, with slack."""
+    if (
+        watch_hz > 0
+        and flash_div > 0
+        and flash_div * (1_000_000 // watch_hz) < MIN_FLASH_SPACING_US
+    ):
+        raise ValueError(
+            f"watch_flash_div x period_us must be {MIN_FLASH_SPACING_US} us or more (lower the "
+            "rate first)"
+        )
+
+
 def apply_setting(settings: dict[str, Any], name: str, text: str) -> int | float | str:
-    """Change one setting in ``settings``. Raises ValueError with the reason in words."""
+    """Change one setting in ``settings``. Raises ValueError with the reason in words.
+
+    Only the names that ``settings`` has are known (protocol 2 has no watch settings)."""
     spec = SPEC_BY_NAME.get(name)
-    if spec is None:
+    if spec is None or name not in settings:
         raise ValueError(f"unknown setting '{name}'")
     value = spec.parse(text)
     trial = dict(settings)
     trial[name] = value
     check_flash_pattern(trial["flash_count"], trial["flash_width_us"], trial["flash_period_us"])
+    if "watch_hz" in trial:
+        check_watch_rate(int(trial["watch_hz"]), int(trial["watch_flash_div"]))
     settings[name] = value
     return value

@@ -40,6 +40,7 @@ from flopshot.core.config import CoreConfig
 from flopshot.core.core import Core, Current, Listener, RecordConsumer, finish_session
 from flopshot.core.frames import NoCameras, ServiceFrames
 from flopshot.core.startup import warm_up_opencv
+from flopshot.core.tee import WatcherFactory
 from flopshot.link.client import LinkClient
 from flopshot.link.linklog import LinkLog
 from flopshot.link.transport import Transport
@@ -87,7 +88,10 @@ class CaptureApp:
         disk_usage: UsageFunction | None = None,
         link_options: Mapping[str, object] | None = None,
         service_config: Callable[[CameraSetup], ServiceConfig] | None = None,
+        tee_factory: WatcherFactory | None = None,
     ) -> None:
+        """``tee_factory``: makes the detector of the tee watcher (tests: a fake). Default:
+        ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on."""
         self.params = params
         self.transport = transport
         self.camera_setups = dict(cameras or {})
@@ -98,6 +102,7 @@ class CaptureApp:
         self._disk_usage = disk_usage
         self._link_options = dict(link_options or {})
         self._service_config = service_config
+        self._tee_factory = tee_factory
         self.session: Session | None = None
         self.link_log: LinkLog | None = None
         self.link: LinkClient | None = None
@@ -178,6 +183,7 @@ class CaptureApp:
             listeners=self._listeners,
             disk_usage=self._disk_usage,
             data_root=p.data_root,
+            tee_factory=self._tee_factory,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long

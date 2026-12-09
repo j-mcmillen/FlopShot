@@ -36,3 +36,9 @@ static inline __attribute__((always_inline)) void evring_push(evring_t *r, int64
  */
 uint32_t evring_window(const evring_t *r, int64_t from_us, int64_t to_us, int64_t *t_out, uint32_t *tag_out,
                        uint32_t max);
+
+/*
+ * 0.5.0 (review M4): sorts n events by time, the oldest first (insertion sort, stable; n is at most EVRING_N).
+ * The pushes of the gated triggers come in the order of the decision, not of the event time.
+ */
+void evring_sort(int64_t *t, uint32_t *tag, uint32_t n);

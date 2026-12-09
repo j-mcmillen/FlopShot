@@ -126,6 +126,7 @@ static void run_dump(const dump_req_t *rq)
     d->n_mic = mic_events(d->from_us, d->to_us, d->mic_us, DUMP_MIC_MAX);
     d->n_ignored = shot_ignored(d->from_us, d->to_us, d->ignored_us, d->ignored_src, DUMP_IGNORED_MAX);
     d->n_shots = shot_starts(d->from_us, d->to_us, d->shots, DUMP_SHOTS_MAX);
+    d->n_gated = shot_gated(d->from_us, d->to_us, d->gated_us, d->gated_src, DUMP_GATED_MAX);   /* 0.5.0 */
 
     uint32_t radar_sent = 0, det_sent = 0;
     int64_t t0 = esp_timer_get_time();
@@ -165,6 +166,13 @@ static void run_dump(const dump_req_t *rq)
     }
     if (reason == NULL) {
         reason = check_continue(rq);
+    }
+    if (reason == NULL) {
+        /* 0.5.0, section 8.5: the gated triggers of the window, also an empty list, before dump_end. */
+        link_line_start(&w, s_buf, sizeof(s_buf));
+        linkf_dump_gated(&w, d->gated_us, d->gated_src, d->n_gated);
+        link_line_finish(&w);
+        reason = send(&w);
     }
     uint32_t send_ms = (uint32_t)((esp_timer_get_time() - t0) / 1000);
     link_line_start(&w, s_buf, sizeof(s_buf));

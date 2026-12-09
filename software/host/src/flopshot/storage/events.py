@@ -114,8 +114,13 @@ class EventLog:
         """``extra``: for example ``recovered=True`` for a record that Session.open completed."""
         return self.append(RECORD, utc, record=number, kind=kind, verdict=verdict, **extra)
 
-    def report(self, number: int, report: str, utc: str | None = None) -> dict[str, Any]:
-        return self.append(REPORT, utc, record=number, report=report)
+    def report(
+        self, number: int, report: str, utc: str | None = None, source: str | None = None
+    ) -> dict[str, Any]:
+        """``source`` "auto": the app made the report (the tee watcher), not a key."""
+        if source is None:
+            return self.append(REPORT, utc, record=number, report=report)
+        return self.append(REPORT, utc, record=number, report=report, source=source)
 
     def orphan_frame(self, camera: str, file: str, utc: str | None = None) -> dict[str, Any]:
         return self.append(ORPHAN_FRAME, utc, camera=camera, file=file)

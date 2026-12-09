@@ -51,6 +51,7 @@ typedef struct {
     bool mic_seen;
     bool aborted;               /* the command 'stop' or a disarm ended the shot early */
     uint32_t ignored_triggers;  /* total since start-up */
+    bool gate_open;             /* 0.5.0: the ball gate was open for this shot (false: ball_gate 0 or bench arm) */
 
     /* Radar window. */
     bool radar_ok;              /* false: no radar data (radar not running, or the window was overwritten) */

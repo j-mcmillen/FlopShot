@@ -112,3 +112,16 @@ def arm_sim_setup() -> Iterator[Any]:
     s.server.controller.settings["lockout_ms"] = 100  # shorter tests
     yield s
     s.close()
+
+
+@pytest.fixture
+def tee_sim_setup() -> Iterator[Any]:
+    """The simulated controller (protocol 3) with the tee scene in the test cameras, for the
+    tee watcher tests. Arm commands and ``ball present`` are permitted (the tests arm with
+    Ready, as the user does)."""
+    from flopshot.runner.simulate import make_sim_setup
+
+    s = make_sim_setup(seed=17, tee_scene=True)
+    s.server.controller.settings["lockout_ms"] = 100  # shorter tests
+    yield s
+    s.close()
