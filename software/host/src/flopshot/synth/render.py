@@ -46,6 +46,12 @@ class RenderSettings:
     shading: Literal["lambert", "flat"] = "lambert"
     region_pad_px: int = 2
 
+    def __post_init__(self) -> None:
+        if self.supersample < 1 or self.blur_samples < 1 or self.region_pad_px < 0:
+            raise ValueError("supersample and blur_samples must be 1 or more")
+        if self.shading not in ("lambert", "flat"):
+            raise ValueError(f"unknown shading {self.shading!r}")
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Patterns:

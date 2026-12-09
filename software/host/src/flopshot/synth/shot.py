@@ -143,7 +143,13 @@ def render_frames(
     settings: RenderSettings | None = None,
     renderer: Renderer | None = None,
 ) -> SynthFrames:
-    """Render the two frames of any scene. ``seed=None``: no noise."""
+    """Render the two frames of any scene. ``seed=None``: no noise.
+
+    ``renderer``: give the same renderer for many shots of one rig (it keeps the rays of the
+    pixels). ``settings`` applies only when ``renderer`` is ``None``.
+    """
+    if renderer is not None and renderer.rig is not rig:
+        raise ValueError("the renderer was made for a different rig")
     r = renderer or Renderer(rig, settings or RenderSettings())
     images: dict[Cam, np.ndarray] = {}
     electrons: dict[Cam, np.ndarray] = {}
