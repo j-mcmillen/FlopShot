@@ -334,7 +334,7 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows section 7 of [the controller link document](../docs/controller-link.md) (protocol version 2). A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54), or protocol version 2 (firmware 0.4.0) with `--proto 2`. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 
@@ -361,6 +361,7 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
 | `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |
 | `--fault-after 30` | Send a `fault` record 30 s after the start |
+| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 3. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
 

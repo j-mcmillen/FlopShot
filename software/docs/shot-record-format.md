@@ -89,6 +89,7 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `cameras` | object | `a` and `b` (section 5.4) |
 | `radar` | object | Section 5.5 |
 | `checks` | object | Section 5.6 |
+| `tee` | object | Optional. The tee watcher for this shot (section 5.8). Only in a session with the tee watcher on and controller protocol version 3, and only when the ball gate opened for the shot. The app writes it as it knows it when it writes the record: `gone` is `null` here. Section 5.8 tells where the result of the check goes. |
 
 ### 5.2 labels.json
 
@@ -103,7 +104,10 @@ This file is the same for all kinds of records.
 | `player` | text | Player name, from the list of the session. `null` if not known. |
 | `reports` | object | `false_trigger` (`true` if the user reported a trigger without a ball hit), `bad_capture` (`true` if the user reported that the record is not usable) |
 | `note` | text | A note from the user. Empty if none. |
-| `history` | list | Each change: `utc` (time), `field` (name), `old` (value), `new` (value), `source` (`"capture"`, `"key"` or `"browser"`) |
+| `history` | list | Each change: `utc` (time), `field` (name), `old` (value), `new` (value), `source` (`"capture"`, `"key"`, `"browser"` or `"auto"`) |
+| `tee` | object | Optional. The tee watcher for this shot with the result of the check after the shot (section 5.8). The app writes it, not the user. |
+
+The source `"auto"` is a change that the app made. At this time, only the tee watcher makes such a change: the automatic false-trigger report (`reports.false_trigger` = `true`) when the ball is still on the tee after the shot (section 5.8). The user can remove it with the false-trigger key (a `"key"` entry) or with undo.
 
 At the start of a record, the app copies the current club, ball and player of the session into `labels.json`. The first entries of `history` have the source `"capture"`. A value that is not known (`null`) gets no entry.
 
@@ -111,7 +115,7 @@ One command of the user can change more than one field. For example, key L appli
 
 The command "undo the last label" uses `history`:
 
-- It finds the last change: the last entry with the source `"key"` or `"browser"`, and the entries directly before it with the same `utc` and the same `source`. It ignores the entries with the source `"capture"`. Thus undo does not clear the values that the record got at the start.
+- It finds the last change: the last entry with the source `"key"`, `"browser"` or `"auto"`, and the entries directly before it with the same `utc` and the same `source`. It ignores the entries with the source `"capture"`. Thus undo does not clear the values that the record got at the start. Undo also removes an automatic report (source `"auto"`) when it is the last change.
 - For each entry of that change, from the last entry to the first, it sets the field to the `old` value of the entry. It adds one entry for each field, with the source `"key"` and one `utc`. It does not remove entries.
 - A second undo applies to the entries that the first undo added. Thus it sets all the values back ("redo").
 - The reports are fields too: `reports.false_trigger` and `reports.bad_capture`.
@@ -177,6 +181,34 @@ A second frame can help for the club. The first frame shows the club before the 
 
 The format permits more frames now. Thus a test with more frames does not need a new format version.
 
+### 5.8 Tee watcher
+
+The tee watcher (issues #53 and #54, capture app design section 7.3) finds the ball on the tee before the shot and checks after the shot that the ball has gone. A shot record gets the object `tee` only when the ball gate opened for the shot.
+
+    "tee": {"gate": "open", "lit": true, "ready_dx_mm": -3.2, "ready_dy_mm": 1.0, "still_s": 1.4,
+            "gone": "gone", "gone_reason": "No ball in the zone in 10 frames", "gone_frames": 10}
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `gate` | text | `"open"`: the ball gate opened for this shot |
+| `lit` | true or false | `true`: the watch frames had watch flashes (trigger mode). `false`: no watch flashes (stream mode, or the setting is off). |
+| `ready_dx_mm`, `ready_dy_mm` | number | The offset of the ball from the centre of the tee zone when the gate opened, in millimetres. +x is right in the image, +y is down in the image. The mean of the cameras that saw the ball. `null` if not known. |
+| `still_s` | number | The time in seconds that the ball was still when the gate opened. `null` if not known. |
+| `gone` | text | The check after the shot: `"gone"` (the ball left the tee), `"still_there"` (the ball is still on the tee: a false trigger), `"unknown"` (the frames could not tell). `null`: the check did not run (yet). |
+| `gone_reason` | text | The reason of the result, in words. `null` if the check did not run. |
+| `gone_frames` | number | The number of frames that the check used. `null` if the check did not run. |
+
+The check runs after the lock-out of the controller, with the first 0.5 s of the watch frames. Thus the app writes the record before the result is known. `shot.json` is not written again (section 3). Thus:
+
+- `shot.json` has `tee` as the app knew it when it wrote the record. `gone`, `gone_reason` and `gone_frames` are `null` there.
+- When the check is complete, the app writes the complete object (all the fields) into `labels.json` (`tee`), through the storage writer in order with the other label changes.
+- A reader uses `tee` of `labels.json` if it is there, else `tee` of `shot.json`.
+- If the check did not run (for example the session ended, the controller restarted or the arm ended before the watch frames started again), `labels.json` has no `tee`. Then `gone` of `shot.json` stays `null`.
+
+If the result is `"still_there"`, the app also sets `reports.false_trigger` to `true` in `labels.json` with the history source `"auto"` (section 5.2), and adds a `report` event with `"source": "auto"` (section 6.2). The result `"gone"` or `"unknown"` gives no report.
+
+A record without `tee` (an older record, or a session without the tee watcher) is correct. A reader must accept it.
+
 ### 5.5 Radar data
 
 `radar.npy` is a NumPy array file (format version 1.0, see the NumPy documentation for `.npy`). Other languages can read it: the header is text, the data is a plain array.
@@ -237,7 +269,26 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
-| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. |
+| `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. |
+
+The object `settings.tee_watch` (issues #53 and #54):
+
+    "tee_watch": {"enabled": true, "zones": {"a": {"cx": 640.0, "cy": 520.0, "r": 60.0}},
+                  "ball_r_min_px": 6.0, "ball_r_max_px": 60.0, "still_s": 1.0, "still_px": 2.0,
+                  "stale_s": 0.5, "lit": true, "flash_min_delta": 8.0}
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `enabled` | true or false | The tee watcher is on for the session. Default: `false`. |
+| `zones` | object | `a` and `b` (optional): the tee zone on the image of the camera, a circle in pixels (`cx`, `cy`: the centre, origin top left; `r`: the radius). A camera without a zone does not take part. |
+| `ball_r_min_px`, `ball_r_max_px` | number | The range of the radius of the ball image, in pixels |
+| `still_s` | number | The ball must be still for this time (seconds) before the app opens the ball gate. The owner value is 1 s. |
+| `still_px` | number | "Still": the ball stays within this distance (pixels) |
+| `stale_s` | number | A camera with a zone and no frame for this time makes the status "stale" |
+| `lit` | true or false | `true`: the controller gives a watch flash on every second watch frame (trigger mode) |
+| `flash_min_delta` | number | The mean difference (8-bit grey levels) in the zone between a lit frame and the unlit frame before it that shows the strobe light |
+
+A field that is not there, or that has a value that is not correct, gets its default value. The app tells the user about a value that is not correct when it opens the session.
 
 ### 6.2 events.jsonl
 
@@ -252,7 +303,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `state` | A `state` record from the controller (armed, not armed). Field `record`: the record. |
 | `fault` | A `fault` record from the controller. Field `record`: the record. |
 | `record` | The app completed a record. Fields: `record`, `kind`, `verdict`. `verdict` is `null` for a missed-shot record. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session (section 3). |
-| `report` | The user pushed a report key. Fields: `record`, `report`. |
+| `report` | The user pushed a report key. Fields: `record`, `report`. The field `source` (`"auto"`) tells that the app made the report (the tee watcher, section 5.8). |
 | `orphan_frame` | A camera frame with no shot. Fields: `camera`, `file`. |
 | `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
 | `error` | An error. Fields: `source`, `text`. The source `"storage"` is the storage writer: a record or a file that it could not write, a problem in the data of a record (section 3), or a rename that Windows refused. |
@@ -302,7 +353,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 | `labels.json` | As in section 5.2 | Yes |
 | `radar.npy` | The radar data of the dump. The same format as section 5.5. Approximately 3.8 MB for 10 s. | No |
 | `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block | No |
-| `link.txt` | The controller lines of the dump, without change | No |
+| `link.txt` | The controller lines of the dump, without change. With controller protocol version 3, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
 
 A missed-shot record has no images. The cameras did not get a trigger.
 
@@ -349,3 +400,4 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Clarifications, no change of the data: the empty `.partial` folder at the start of a record and the orphan names with `T` and `Z` (section 4.1); the completion of a `.partial` folder, the data that the app keeps as it is, numbers that are not finite (section 3); undo of key L (section 5.2); `controller.shot_id` and `clock` of a missed-shot record (section 8); the orphan name suffix (section 6.4); GiB (section 9). |
 | 1 | 2026-12 | New optional field: `settings` (`arm_time_s`) in `session.json` (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Clarifications, no change of the data: `cameras.<x>.settings` changes when the user changes a camera control; a session that the app opens again keeps `settings.arm_time_s` (section 6.1). |
+| 1 | 2026-12 | Tee watcher (issues #53 and #54). New optional fields: `tee` in `shot.json` (section 5.1) and in `labels.json` (section 5.2), section 5.8; `settings.tee_watch` in `session.json` (section 6.1); `source` of the `report` event (section 6.2). New history source `"auto"` (section 5.2). No change of `format_version` (section 10). |
