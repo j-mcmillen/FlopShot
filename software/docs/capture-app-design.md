@@ -360,7 +360,7 @@ Extensions:
 
 - The app extends only an arm that it started (the app's arm). Example: the simulated controller of `flopshot-record --sim` arms itself. The app shows this arm, but it does not extend it. The arm is no longer the app's arm after `stop`, a fault or a lost link. An arm that the controller confirms while a stop waits is not the app's arm either. Then only the Ready key arms or extends.
 - Owner decision (milestone 4): until firmware issue #50 gives an extend-only command, only the Ready key and the Ready button send a user extension. The user interface still sends "user activity" before the command of each key and each button of the main window. The arm manager ignores it: no extension, and no change of the arm time or of the time of the last user extension.
-- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way.
+- If an extension waits in the queue, the arm manager does not add one more. After Stop, the next Ready always sends a new command, also when an extension is still on its way. A Ready after Stop, before the controller confirmed the stop, is an arm from IDLE, not an extension: the tee watcher settings go after the stop, then the arm command.
 - The firmware refuses an automatic extension in IDLE. If the `ack` of an automatic extension shows a new arm all the same, the app sends `stop` at once.
 - The firmware refuses an automatic extension after `auto_limit_s`. The app shows this refusal as information. The time when the automatic extensions stop is the last user extension plus `auto_limit_s`. The app calculates it from the time when it sent the user extension. The app shows it.
 
@@ -370,6 +370,7 @@ Guards at the send. The arm manager sends the commands in its own job thread. Ju
 - No arm command goes while a stop waits for the confirmation of the controller, or while a `stop` is on its way.
 - The last check is done with the send lock of the `ArmLink` held: an arm command that waits there for the acknowledgement of `ball present` does not go after a `stop`.
 - An automatic extension goes only for the same arm session that it was queued for (the arm session changes at each disarm), only for the app's arm, and only while the controller is armed.
+- A user extension goes only for the same arm session that it was queued for. A user extension that waited (for example behind a `ball present` that waits for its acknowledgement) and whose arm session ended (a stop, the end of the arm time) does not go: from IDLE it would arm without the tee watcher settings. The app tells the user to push R again.
 - The Ready key always means "arm": a Ready command that waits also goes after the end of the arm time.
 
 Checks at each sign of an arm. When an arm command gets its `ack` (or no answer), when a `state` record shows an arm, and when the link is ready again, the arm manager checks the rules again:
