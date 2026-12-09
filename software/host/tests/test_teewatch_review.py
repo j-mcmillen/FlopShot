@@ -217,7 +217,8 @@ def test_reference_radius_limits_the_ball_size() -> None:
 def test_ball_on_a_thin_tee_passes_the_ring_test(r: int) -> None:
     img = np.full((240, 240), 10, np.uint8)
     half = max(1, round(0.15 * r))
-    cv2.rectangle(img, (120 - half, 120), (120 + half, 235), 100, -1)
+    # The tee shows 1.5 R below the ball (a longer stem is not a tee: final check finding F4).
+    cv2.rectangle(img, (120 - half, 120), (120 + half, 120 + r + round(1.5 * r)), 100, -1)
     cv2.circle(img, (120 * 16 + 3, 120 * 16 - 2), r * 16, 160, -1, cv2.LINE_AA, 4)
     spots = find_spots(img, 6.0, 60.0).spots
     assert len(spots) == 1

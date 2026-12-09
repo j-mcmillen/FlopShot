@@ -142,9 +142,11 @@ def test_a_still_ball_is_placed_with_camera_noise(
 
 
 @pytest.mark.parametrize("fraction", [0.3, 0.5, 0.7, 0.8, 0.9])
-@pytest.mark.parametrize("length", [30, 60])
+@pytest.mark.parametrize("length", [18, 30, 45])
 def test_a_wide_bright_tee_is_not_a_hand(fraction: float, length: int) -> None:
-    """N3: a rubber tee 0.7 R or more wide (60 px visible) was a hand: never placed."""
+    """N3: a rubber tee 0.7 R or more wide (60 px visible) was a hand: never placed. The
+    visible length below the ball is at most 2.5 R (45 px) here: a longer stem is not a tee
+    (final check finding F4, tests/test_teewatch_fix3.py)."""
     rng = np.random.default_rng(7)
     half = fraction * BALL_R / 2.0
 

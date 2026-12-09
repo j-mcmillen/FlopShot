@@ -26,7 +26,9 @@ The parts:
 - **The gate.** When the status is "placed" (the ball is in the zone and still, a status of
   this arm), the core asks the arm manager for ``ball present`` (only for the app's normal
   arm). In stream mode it asks for ``ball absent`` when the ball left the tee for 0.5 s
-  (``LEFT_STATES``: not "moving"; a status older than 0.5 s is "stale").
+  (``LEFT_STATES``: not "moving"; a status older than 0.5 s is "stale"), or when the status
+  is "moving" for more than 3 s (``MOVING_ABSENT_S``: a ball that a hand took away, or a
+  round object that moves in the zone, final check finding F2).
   The ``state`` records give the gate and the watch. A ``state`` record with the gate "open"
   shows the gate as open (the triggers are live), but the core does its work of the gate
   opening only after the ok ack (not after a shot record that came first). No ack (time-out,
@@ -148,6 +150,11 @@ ABSENT_AFTER_S = 0.5
 #: at address or the takeaway can make the ball "moving" for a moment; the ball is there).
 #: A status older than ``STATUS_FRESH_S`` is "stale" (review X3).
 LEFT_STATES = frozenset({"no_ball", "outside", "several", "dark", "stale", "off"})
+#: Stream mode: ``ball absent`` also when the status is "moving" for more than this time
+#: (final check finding F2). A club at address or the takeaway keeps a still ball "placed"
+#: (the keep rule of the detector); a "moving" status for this long is not a ball on the tee
+#: (for example a ball in a hand that waves, or a ball that a child rolls about).
+MOVING_ABSENT_S = 3.0
 #: A ``ball absent`` that failed goes again after this time (while the gate can be open).
 ABSENT_RETRY_S = 1.0
 #: The firmware settings in IDLE that failed go again after this time (review N9).
@@ -369,6 +376,7 @@ class TeeManager:
         self._present_shots = 0  # the shots seen when the last 'ball present' was asked
         self._shots = 0  # the shot records seen (review X5)
         self._not_placed_since: float | None = None
+        self._moving_since: float | None = None
         self._absent_sent = False
         self._absent_retry: tuple[int, str] | None = None  # (time, why) of a failed one
         self._drop_since_ns: int | None = None  # feeds dropped since (a slow detector)
@@ -779,6 +787,7 @@ class TeeManager:
         trigger = self.session_mode() == "trigger"
         self._gate_lit = bool(trigger and run is not None and run.lit)
         self._not_placed_since = None
+        self._moving_since = None
         self._absent_sent = False
         if trigger:
             self._reset_detector()
@@ -985,6 +994,7 @@ class TeeManager:
         self._status_since_s = None
         self._epoch += 1
         self._not_placed_since = None
+        self._moving_since = None
         self._absent_sent = False
         self._present_refused_ns = None
         self._reset_detector()
@@ -1519,6 +1529,17 @@ class TeeManager:
                 return
             now_s = now / 1e9
             state = self._fresh_state(status, now_s)
+            if state == "moving":
+                # F2: "moving" for more than MOVING_ABSENT_S is not a ball on the tee.
+                self._not_placed_since = None
+                if self._moving_since is None:
+                    self._moving_since = status.t
+                moving = now_s - self._moving_since
+                if moving > MOVING_ABSENT_S and not self._absent_sent:
+                    why = f"the ball moved for more than {MOVING_ABSENT_S:.0f} s"
+                    self._absent_sent = self._send_absent(why)
+                return
+            self._moving_since = None
             if state not in LEFT_STATES:
                 self._not_placed_since = None
                 return

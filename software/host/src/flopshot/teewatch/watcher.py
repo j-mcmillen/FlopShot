@@ -2,9 +2,11 @@
 
 How it decides, for each frame of a camera with a zone (``feed``):
 
-1. Only a square region around the zone is used: a ball is "near the zone" when its centre is
+1. Only a region around the zone is used: a ball is "near the zone" when its centre is
    within the zone radius plus the largest ball radius of the camera of the zone centre. The
-   region is one more largest ball radius larger, so that such a ball is fully in it. The
+   region is one more largest ball radius larger, so that such a ball is fully in it. Below
+   the zone it goes farther: a tee stem of ``TEE_STEM_MAX_LENGTH`` ball radii under a ball
+   in the zone does not reach its edge (a stem at the edge is not a tee). The
    ball radius range of a camera: ``REF_MIN_FACTOR`` to ``REF_MAX_FACTOR`` times
    ``ball_r_ref_px`` (measured in the setup preview) when the camera has one, else
    ``ball_r_min_px`` to ``ball_r_max_px``.
@@ -19,10 +21,11 @@ How it decides, for each frame of a camera with a zone (``feed``):
    ``AMBIENT_WINDOW_S``). The lit frame before it must also pass the same test against both
    of its unlit neighbours (the unlit frame after a lit frame arrives only after its view was
    given). If this test fails, the strobe light is still seen when the mean of the zone mean
-   of the last lit frames less their two unlit neighbours is high and steady enough
-   (``LIGHT_MEAN_*``: a working strobe on an empty tee in room light that flickers, review
-   finding N4). The result is ``flash_seen``; it is None until the camera has given two unlit
-   frames close together. ``flash_seen`` False gives a ``dark`` view. Else the ball finder
+   of the last lit frames less their two unlit neighbours is high and steady enough, and
+   the two newest of these values are not low (``LIGHT_MEAN_*``: a working strobe on an
+   empty tee in room light that flickers, review finding N4; final check finding F5). The
+   result is ``flash_seen``; it is None until the camera has given two unlit frames close
+   together. ``flash_seen`` False gives a ``dark`` view. Else the ball finder
    searches the difference image, which shows only strobe light. Without a recent unlit
    frame, the raw lit image is searched and ``flash_seen`` is None.
 4. Unlit frame (``lit`` False): it becomes the reference of the next lit frame. It also gives a
@@ -40,8 +43,10 @@ How it decides, for each frame of a camera with a zone (``feed``):
    These rules only stop a ball that is not still yet (review findings N1 and X8): a still
    ball stays still while it stays within ``still_px`` (a club at address, the takeaway).
    When the finder does not find a still ball (a club head in touch with it), the ball stays
-   still while the ball image of its first still frame stays bright (``KEEP_LOST_FACTOR``).
-   A ball that moves or leaves ends the still time.
+   still while the ball image of its first still frame stays bright (``KEEP_LOST_FACTOR``)
+   and a part of the ring around it stays dark (``KEEP_RING_MIN_DARK``: a club head covers
+   a part of the ring; a hand over the tee covers all of it, also after it took the ball
+   away, final check finding F2). A ball that moves or leaves ends the still time.
 7. Gaps (review finding X1): a frame more than ``stale_s`` after the last position of the
    ball starts a new still time, and it is not compared with the scene of the frame before.
 
@@ -71,7 +76,14 @@ import cv2
 import numpy as np
 
 from flopshot.core.ballfind import decode_image
-from flopshot.teewatch.finder import TEE_ABOVE_BACKGROUND, find_spots
+from flopshot.teewatch.finder import (
+    TEE_ABOVE_BACKGROUND,
+    TEE_RING_INNER,
+    TEE_RING_OUTER,
+    TEE_RING_SAMPLES,
+    TEE_STEM_MAX_LENGTH,
+    find_spots,
+)
 from flopshot.teewatch.gone import GONE_MAX_FRAMES, Seen, decide_gone
 from flopshot.teewatch.hints import hint_for
 from flopshot.teewatch.limits import CAMERAS, checked_config, finite
@@ -140,6 +152,12 @@ SCENE_BALL_MARGIN = (3.0, 0.2)
 KEEP_LOST_FACTOR = 1.0
 # The ball image of the first still frame: the box of radius r plus this margin (px).
 KEEP_MARGIN_PX = 4
+# The keep rule also needs this fraction of the ring around the ball dark (final check finding
+# F2: a hand over the tee kept the ball image bright after it took the ball away, and the
+# gate stayed open). The ring is that of the ball finder (``TEE_RING_INNER`` and
+# ``TEE_RING_OUTER``). A ring sample is dark below the "bright" level of the finder for the
+# background of the first still frame (and below the half level of the ball).
+KEEP_RING_MIN_DARK = 0.35
 # Watch flashes and room light that flickers (review findings N4 and N5): the zone mean of a
 # lit frame less the mean of its two unlit neighbours. A lamp that flickers gives values
 # around 0 (the second difference also removes a slow change); a working strobe gives the
@@ -151,6 +169,14 @@ KEEP_MARGIN_PX = 4
 LIGHT_MEAN_WINDOW_S = 2.0
 LIGHT_MEAN_MIN_PAIRS = 8
 LIGHT_MEAN_Z = 3.0
+# The two newest values must also be this fraction of ``flash_min_delta`` or more (final check
+# finding F5: a dead strobe in room light that flickers near 104.5, 123.5 or 199.5 Hz, odd
+# multiples of half the watch rate, was "seen").
+LIGHT_MEAN_NEWEST_FACTOR = 0.5
+
+_RING_ANGLES = np.linspace(0.0, 2.0 * math.pi, TEE_RING_SAMPLES, endpoint=False)
+_RING_COS = np.cos(_RING_ANGLES)
+_RING_SIN = np.sin(_RING_ANGLES)
 
 # The order of the status states for the cameras together: the first that one camera shows.
 _STATE_ORDER: tuple[ViewState, ...] = ("dark", "several", "outside", "no_ball", "moving")
@@ -192,6 +218,7 @@ class _Placed:
     box: tuple[int, int, int, int]  # x0, y0, x1, y1 in region coordinates
     bright: np.ndarray  # bool, the ball pixels (smoothed image at or above ``level``)
     level: float  # half the level between the background and the ball
+    dark: float  # a ring sample below this level is dark (``KEEP_RING_MIN_DARK``)
 
 
 @dataclass(slots=True)
@@ -266,7 +293,33 @@ def _placed_image(
     if level - background < TEE_ABOVE_BACKGROUND / 2.0:
         return None
     bright = (smooth >= level) & (d2 <= (ball.r + 2.0) ** 2)
-    return _Placed(ball.x, ball.y, ball.r, diff, (x0, y0, x1, y1), bright, level)
+    dark = min(level, background + TEE_ABOVE_BACKGROUND)
+    return _Placed(ball.x, ball.y, ball.r, diff, (x0, y0, x1, y1), bright, level, dark)
+
+
+def _ring_dark_fraction(search: np.ndarray, region: _Region, placed: _Placed) -> float:
+    """The fraction of the ring samples around the ball of ``placed`` that are dark in
+    ``search`` (smoothed as the ball image). Samples outside ``search`` are dark."""
+    h, w = search.shape
+    cx, cy, r = placed.x - region.x0, placed.y - region.y0, placed.r
+    outer = r + max(TEE_RING_OUTER[0], TEE_RING_OUTER[1] * r)
+    reach = outer + 2.0
+    x0, y0 = max(0, math.floor(cx - reach)), max(0, math.floor(cy - reach))
+    x1, y1 = min(w, math.ceil(cx + reach) + 1), min(h, math.ceil(cy + reach) + 1)
+    if x1 - x0 < 3 or y1 - y0 < 3:
+        return 1.0
+    smooth = cv2.blur(search[y0:y1, x0:x1], (3, 3))
+    dark = total = 0
+    for add, scale in (TEE_RING_INNER, TEE_RING_OUTER):
+        rr = r + max(add, scale * r)
+        xs = np.rint(cx + rr * _RING_COS).astype(np.int64) - x0
+        ys = np.rint(cy + rr * _RING_SIN).astype(np.int64) - y0
+        inside = (xs >= 0) & (xs < x1 - x0) & (ys >= 0) & (ys < y1 - y0)
+        lit = np.zeros(xs.shape, dtype=bool)
+        lit[inside] = smooth[ys[inside], xs[inside]] >= placed.dark
+        dark += int(np.count_nonzero(~lit))
+        total += xs.size
+    return dark / total if total else 1.0
 
 
 def _ambient_level(cam: _Camera, t: float) -> float | None:
@@ -402,7 +455,7 @@ class TeeWatcher:
         ball: BallSpot | None = None
         still_for = 0.0
         hand = False
-        kept = self._kept_ball(cam, t, search, diff) if counts and not spots else None
+        kept = self._kept_ball(cam, t, search, diff, region) if counts and not spots else None
         if kept is not None:
             # A still ball that the finder does not find now, but its image stays.
             x, y, r = kept
@@ -458,7 +511,7 @@ class TeeWatcher:
         )
 
     def _kept_ball(
-        self, cam: _Camera, t: float, search: np.ndarray, diff: bool
+        self, cam: _Camera, t: float, search: np.ndarray, diff: bool, region: _Region
     ) -> tuple[float, float, float] | None:
         """The still ball when the finder does not find a ball now but the ball image of the
         first still frame stays (module docstring, step 6), else None."""
@@ -472,6 +525,8 @@ class TeeWatcher:
         lost = int(np.count_nonzero(placed.bright & (now < placed.level)))
         if lost > KEEP_LOST_FACTOR * placed.r * self._config.still_px:
             return None
+        if _ring_dark_fraction(search, region, placed) < KEEP_RING_MIN_DARK:
+            return None  # all of the ring is bright: a hand over the tee, not a club (F2)
         return placed.x, placed.y, placed.r
 
     def _unlit(self, cam: _Camera, t: float, roi: np.ndarray, region: _Region) -> None:
@@ -524,6 +579,12 @@ class TeeWatcher:
         while means and means[0][0] < t - LIGHT_MEAN_WINDOW_S:
             means.popleft()
         if len(means) < LIGHT_MEAN_MIN_PAIRS:
+            return False
+        # The two newest values must show strobe light too (final check finding F5): room
+        # light that flickers near an odd multiple of half the watch rate gives values that
+        # change slowly, and their mean can be high while the newest values are not.
+        newest = (means[-1][1], means[-2][1])
+        if min(newest) < LIGHT_MEAN_NEWEST_FACTOR * self._config.flash_min_delta:
             return False
         values = np.sort(np.array([value for _, value in means]))[1:-1]
         mean = float(values.mean())
@@ -602,10 +663,12 @@ class TeeWatcher:
             return cam.region
         zone = cam.zone
         half = zone.r + 2.0 * cam.r_max + REGION_MARGIN_PX
+        # The tee stem under a ball at the bottom of the zone (final check finding F4).
+        down = max(half, zone.r + (1.0 + TEE_STEM_MAX_LENGTH) * cam.r_max + 2 * REGION_MARGIN_PX)
         x0 = max(0, math.floor(zone.cx - half))
         y0 = max(0, math.floor(zone.cy - half))
         x1 = min(w, math.ceil(zone.cx + half) + 1)
-        y1 = min(h, math.ceil(zone.cy + half) + 1)
+        y1 = min(h, math.ceil(zone.cy + down) + 1)
         if x1 - x0 < 3 or y1 - y0 < 3:
             return None
         yy, xx = np.ogrid[y0:y1, x0:x1]

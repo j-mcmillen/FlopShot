@@ -25,8 +25,11 @@ shape test:
    less its thin vertical parts (a horizontal opening as wide as ``TEE_STEM_FRACTION`` of
    the radius), less the discs of its balls, less the tee stem under each ball. The stem is
    followed down from the ball, row by row, while it is at most ``TEE_STEM_MAX_FRACTION``
-   of the radius wide (a wide rubber tee, review finding N3). A hand or fingers on the ball
-   give a large value; the tee gives almost none.
+   of the radius wide (a wide rubber tee, review finding N3). A stem that is longer than
+   ``TEE_STEM_MAX_LENGTH`` times the radius below the ball, or that reaches the edge of the
+   searched image, is not a tee (still fingers below the ball, final check finding F4): all
+   of its pixels count, also its thin parts. A hand or fingers on the ball give a large
+   value; the tee gives almost none.
 7. A region that gives no ball (its largest disc is not round, or it is larger than a ball)
    is tried again at half the level between the background and its brightest part (its
    ``TEE_HIGH_PERCENTILE``). Thus dimmer parts that join a ball (bright specks of the mat,
@@ -86,6 +89,11 @@ TEE_STEM_ADD_PX = 3
 # the ball centre (horizontally).
 TEE_STEM_MAX_FRACTION = 1.0
 TEE_STEM_CENTRE_FRACTION = 0.35
+# A stem longer than this (times the ball radius, below the bottom of the ball), or a stem
+# that reaches the edge of the searched image, is not a tee (final check finding F4: one or
+# two still fingers below the ball, 0.6 R to 1.0 R wide, were a tee). A tee on a mat shows
+# approximately 1 R to 2 R below the ball.
+TEE_STEM_MAX_LENGTH = 2.5
 # Step 7: the brightest part of a region is this percentile of its smoothed pixels.
 TEE_HIGH_PERCENTILE = 95.0
 TEE_RETRY_MIN_BAND_PX = 2.0
@@ -137,39 +145,74 @@ def _runs(row: np.ndarray) -> list[tuple[int, int]]:
     return [(int(a), int(b) - 1) for a, b in zip(edges[::2], edges[1::2], strict=True)]
 
 
-def _remove_stem(rest: np.ndarray, spot: Spot) -> None:
-    """Remove the tee stem under ``spot`` from ``rest`` (step 6 of the module docstring)."""
-    h, _ = rest.shape
+def _trace_stem(body: np.ndarray, spot: Spot) -> tuple[np.ndarray, int]:
+    """The stem under ``spot`` in ``body`` (0/1: the region less the discs of its balls):
+    the pixels of the run nearest the ball centre in each row, followed down from the ball
+    while they are not wider than a tee (step 6 of the module docstring). Returns the stem
+    pixels (bool) and the last row of the stem (-1: no stem)."""
+    h, _ = body.shape
+    stem = np.zeros(body.shape, dtype=bool)
     widest = TEE_STEM_MAX_FRACTION * spot.r + TEE_STEM_ADD_PX
     half = TEE_STEM_CENTRE_FRACTION * spot.r
     lo, hi = spot.x - half, spot.x + half  # the columns that the stem must touch
     below = spot.y + spot.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * spot.r)
-    started = False
+    last = -1
     for y in range(max(0, math.floor(spot.y)), h):
-        runs = [(a, b) for a, b in _runs(rest[y]) if a <= hi + 1 and b >= lo - 1]
+        runs = [(a, b) for a, b in _runs(body[y]) if a <= hi + 1 and b >= lo - 1]
         if not runs:
-            if started or y > below:
-                return
+            if last >= 0 or y > below:
+                break
             continue
         a, b = min(runs, key=lambda run: abs((run[0] + run[1]) / 2.0 - spot.x))
         if b - a + 1 > widest:
-            return  # wider than a tee: not a stem (a hand, a club)
-        rest[y, a : b + 1] = 0
-        started = True
+            break  # wider than a tee: not a stem (a hand, a club)
+        stem[y, a : b + 1] = True
+        last = y
         lo, hi = float(a), float(b)
+    return stem, last
 
 
-def extra_area(comp: np.ndarray, spots: list[Spot]) -> int:
-    """Pixels of ``comp`` (0/1, one region) outside the discs of ``spots`` after its thin
-    vertical parts and the tee stems are removed (step 6 of the module docstring)."""
+def _is_tee(stem: np.ndarray, last: int, spot: Spot, edges: tuple[bool, bool, bool, bool]) -> bool:
+    """True if the traced stem can be a tee: not longer than ``TEE_STEM_MAX_LENGTH`` times
+    the radius below the ball, and not at an edge of the searched image (``edges``: the left,
+    top, right and bottom edges of the region box are edges of the image)."""
+    if last < 0:
+        return True
+    if last - (spot.y + spot.r) > TEE_STEM_MAX_LENGTH * spot.r:
+        return False
+    h, w = stem.shape
+    # The region box has one dark pixel around the region: its first and last rows and
+    # columns with pixels are 1 and h - 2, w - 2.
+    left, top, right, bottom = edges
+    return not (
+        (left and stem[:, 1].any())
+        or (top and stem[1].any())
+        or (right and stem[:, w - 2].any())
+        or (bottom and stem[h - 2].any())
+    )
+
+
+def extra_area(
+    comp: np.ndarray,
+    spots: list[Spot],
+    edges: tuple[bool, bool, bool, bool] = (False, False, False, False),
+) -> int:
+    """Pixels of ``comp`` (0/1, one region with a dark border) outside the discs of ``spots``
+    after its thin vertical parts and the tee stems are removed (step 6 of the module
+    docstring). ``edges``: see ``_is_tee``."""
     r = max(s.r for s in spots)
     width = round(TEE_STEM_FRACTION * r) + TEE_STEM_ADD_PX
     rest = cv2.morphologyEx(comp, cv2.MORPH_OPEN, np.ones((1, width), np.uint8))
+    body = comp.copy()
     for s in spots:
         edge = s.r + max(TEE_BALL_EDGE[0], TEE_BALL_EDGE[1] * s.r)
-        cv2.circle(rest, (round(s.x), round(s.y)), max(1, math.ceil(edge)), 0, thickness=-1)
+        centre, radius = (round(s.x), round(s.y)), max(1, math.ceil(edge))
+        cv2.circle(rest, centre, radius, 0, thickness=-1)
+        cv2.circle(body, centre, radius, 0, thickness=-1)
     for s in spots:
-        _remove_stem(rest, s)
+        stem, last = _trace_stem(body, s)
+        # A tee is removed; a stem that is not a tee counts with all of its pixels.
+        rest[stem] = 0 if _is_tee(stem, last, s, edges) else 1
     return int(np.count_nonzero(rest))
 
 
@@ -292,10 +335,13 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
         # One dark pixel around the region, so that the distance transform sees its edge.
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
-        found = _region_spots(comp, r_min, r_max)
+        edges = _edges(x, y, w, h, image.shape)
+        found = _region_spots(comp, r_min, r_max, edges)  # does not change comp
         if not found:
             # Step 7: the brighter part of the region.
             region = smooth[y : y + h, x : x + w][comp[1:-1, 1:-1] != 0]
+            if region.size == 0:
+                continue  # never for a component (it has pixels); no percentile of nothing
             high = float(np.percentile(region, TEE_HIGH_PERCENTILE))
             level = (background + high) / 2.0
             if level > threshold:
@@ -305,7 +351,7 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
                 kept = int(np.count_nonzero(bright))
                 band = TEE_RETRY_MIN_BAND_PX * 2.0 * math.sqrt(math.pi * kept)  # x perimeter
                 if region.size - kept > band:
-                    found = _parts_spots(bright, r_min, r_max)
+                    found = _parts_spots(bright, r_min, r_max, (x, y), image.shape)
         for s in found:
             spot = Spot(s.x + x - 1, s.y + y - 1, s.r)
             r = _half_level_radius(image, background, spot)
@@ -313,19 +359,39 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     return FindResult(tuple(spots), background, threshold)
 
 
-def _region_spots(comp: np.ndarray, r_min: float, r_max: float) -> list[Spot]:
+def _edges(x: int, y: int, w: int, h: int, shape: tuple[int, ...]) -> tuple[bool, bool, bool, bool]:
+    """Which sides of the box (x, y, w, h) are edges of an image of ``shape``: left, top,
+    right, bottom."""
+    return x <= 0, y <= 0, x + w >= shape[1], y + h >= shape[0]
+
+
+def _region_spots(
+    comp: np.ndarray,
+    r_min: float,
+    r_max: float,
+    edges: tuple[bool, bool, bool, bool] = (False, False, False, False),
+) -> list[Spot]:
     """The ball spots of one region (``comp`` with a dark border; steps 1 to 6), with their
-    ``extra`` area. Coordinates are those of ``comp``."""
-    whole = comp.copy()  # _peel changes comp
-    found = _peel(comp, r_min, r_max)
+    ``extra`` area. Coordinates are those of ``comp``. ``comp`` does not change: the caller
+    uses it again for step 7 (final check finding F1: a region that was peeled to nothing
+    gave an empty step 7 region and an exception for each frame)."""
+    found = _peel(comp.copy(), r_min, r_max)  # _peel removes the discs from its array
     if not found:
         return []
-    extra = float(extra_area(whole, found))
+    extra = float(extra_area(comp, found, edges))
     return [Spot(s.x, s.y, s.r, extra) for s in found]
 
 
-def _parts_spots(mask: np.ndarray, r_min: float, r_max: float) -> list[Spot]:
-    """The ball spots of each part of ``mask`` (step 7). Coordinates are those of ``mask``."""
+def _parts_spots(
+    mask: np.ndarray,
+    r_min: float,
+    r_max: float,
+    origin: tuple[int, int],
+    shape: tuple[int, ...],
+) -> list[Spot]:
+    """The ball spots of each part of ``mask`` (step 7). Coordinates are those of ``mask``.
+    ``origin``: the image position of the first pixel in the dark border of ``mask``
+    (plus one); ``shape``: the shape of the image."""
     n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
     spots: list[Spot] = []
     for label in range(1, n):
@@ -337,6 +403,7 @@ def _parts_spots(mask: np.ndarray, r_min: float, r_max: float) -> list[Spot]:
             continue
         comp = np.zeros((h + 2, w + 2), np.uint8)
         comp[1:-1, 1:-1] = labels[y : y + h, x : x + w] == label
-        for s in _region_spots(comp, r_min, r_max):
+        edges = _edges(origin[0] + x - 1, origin[1] + y - 1, w, h, shape)
+        for s in _region_spots(comp, r_min, r_max, edges):
             spots.append(Spot(s.x + x - 1, s.y + y - 1, s.r, s.extra))
     return spots
