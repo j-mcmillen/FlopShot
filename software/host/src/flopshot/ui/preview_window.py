@@ -16,6 +16,14 @@ Clear removes the zone of a camera. "Save tee zones" sends ``SetTeeWatch`` with 
 (ui/tee_settings.py ``with_zones``). The overlay shows the zone (dashed until it is saved) and,
 if the detector package can be imported, the ball that it finds in the stream frames.
 
+Save also sends, for each camera with a zone, the image size and the radius of the ball image
+(the median of the last radii of a ball in the zone, review finding M2): the detector then
+accepts only a ball of about that size. A camera without a measured ball gets no reference
+radius (the global range applies) and the window says "Put a ball on the tee to measure it".
+The preview detector itself uses the global range, so it can measure a new ball size. When
+the image size of a camera differs from the size of its saved zone, the window says so; a
+zone outside the image is clamped to the image and shown as not saved (review finding m3).
+
 The window reads the frames with ``latest_frame(camera)`` from a QTimer in the UI thread. It
 never touches the link, the camera services or the storage. It decodes and paints a camera
 view only when the camera gives a new frame (or the view changes its size). A JPEG frame
@@ -29,7 +37,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 import cv2
@@ -97,6 +105,27 @@ TEE_HELP_TEXT = (
 )
 NO_DETECTOR_TEXT = "The ball finder is not available: the images show the zones only."
 REMEMBERED_TEXT = "These are the tee zones of an earlier session. Check them, then push Save."
+MEASURE_TEXT = "Put a ball on the tee to measure it"
+#: The ball radius of a camera is the median of its last radii (a ball in the zone) from the
+#: last ``RADIUS_MAX_AGE_S``; Save needs ``RADIUS_MIN_SAMPLES`` of them.
+RADIUS_SAMPLES = 10
+RADIUS_MIN_SAMPLES = 3
+RADIUS_MAX_AGE_S = 3.0
+#: A zone value that changes by more than this (px) when it is clamped to the image changed.
+ZONE_CHANGE_PX = 0.05
+
+
+def size_text(camera: str, got: tuple[int, int], saved: tuple[int, int]) -> str:
+    return (
+        f"Camera {camera.upper()} gives {got[0]} x {got[1]} images, but its tee zone is for "
+        f"{saved[0]} x {saved[1]}. Check the zone, then push Save tee zones."
+    )
+
+
+def zone_moved(a: TeeZone | None, b: TeeZone | None) -> bool:
+    if a is None or b is None:
+        return a is not b
+    return any(abs(x - y) > ZONE_CHANGE_PX for x, y in ((a.cx, b.cx), (a.cy, b.cy), (a.r, b.r)))
 
 
 class PreviewEvents(Protocol):
@@ -107,6 +136,8 @@ class PreviewEvents(Protocol):
     # Optional: app_ended (Signal(object): AppEnded, ui/bridge.py). The window closes on it.
     # Optional: tee_watch_sent (Signal(object): SetTeeWatch, ui/bridge.py). The tee overlay
     # follows the settings of the settings window.
+    # Optional: tee_event (Signal(object): TeeEvent). The zones follow the settings that the
+    # core reports (``AppProxy.tee_watch``) while the user has not changed them.
 
 
 class PreviewProxy(Protocol):
@@ -481,7 +512,13 @@ class PreviewWindow(QDialog):
         self.feeds = {c: CameraFeed(c) for c in CAMERAS}
         self.views = {c: CameraView(self.feeds[c], clock, self) for c in CAMERAS}
         self.zone_rows = {c: ZoneRow(c, self) for c in CAMERAS}
-        self._image_sizes: dict[str, tuple[int, int]] = {}
+        self._image_sizes: dict[CameraId, tuple[int, int]] = {}
+        #: (time, radius) of the last balls in the zone of each camera (review finding M2).
+        self._radii: dict[CameraId, deque[tuple[float, float]]] = {
+            c: deque(maxlen=RADIUS_SAMPLES) for c in CAMERAS
+        }
+        #: The user changed a zone and did not save it.
+        self.zones_edited = False
 
         note = QLabel(NOTE_TEXT, self)
         note.setWordWrap(True)
@@ -519,19 +556,11 @@ class PreviewWindow(QDialog):
 
         # Tee zones: start from the settings of this session (or of an earlier session).
         self.detector = PreviewDetector(make_detector())
-        base, source = tee.base_tee_watch(proxy)
-        self._tee_base = base.config
-        self.zones_saved = source == "session"
-        for c in CAMERAS:
-            zone = base.config.zones.get(c)
-            self.views[c].zone = zone
-            self.views[c].zone_saved = self.zones_saved
-            self.zone_rows[c].set_zone(zone)
-        if source == "remembered" and base.config.zones:
-            self.tee_label.setText(REMEMBERED_TEXT)
-        elif not self.detector.available:
+        self._tee_base = tee.base_tee_watch(proxy)[0].config
+        self.zones_saved = False
+        self._show_base()
+        if not self.detector.available and self.tee_label.text() == TEE_HELP_TEXT:
             self.tee_label.setText(f"{TEE_HELP_TEXT} {NO_DETECTOR_TEXT}")
-        self._configure_detector()
 
         self._connections: list[tuple[Any, Callable[..., None]]] = [
             (proxy.events.camera_status, self.on_camera_status),
@@ -543,6 +572,9 @@ class PreviewWindow(QDialog):
         tee_sent = getattr(proxy.events, "tee_watch_sent", None)
         if tee_sent is not None:
             self._connections.append((tee_sent, self.on_tee_watch_sent))
+        tee_event = getattr(proxy.events, "tee_event", None)
+        if tee_event is not None:
+            self._connections.append((tee_event, self.on_tee_event))
         app = QCoreApplication.instance()
         if app is not None:
             self._connections.append((app.aboutToQuit, self._finish))
@@ -600,32 +632,86 @@ class PreviewWindow(QDialog):
     def zones(self) -> dict[CameraId, TeeZone | None]:
         return {c: self.views[c].zone for c in CAMERAS}
 
+    def _show_base(self) -> None:
+        """Show the zones of the base settings (this session, else an earlier session)."""
+        base, source = tee.base_tee_watch(self.proxy)
+        self._tee_base = base.config
+        self.zones_saved = source == "session"
+        self.zones_edited = False
+        for c in CAMERAS:
+            zone = base.config.zones.get(c)
+            self.views[c].zone = zone
+            self.views[c].zone_saved = self.zones_saved
+            self.views[c].update()
+            self.zone_rows[c].set_zone(zone)
+        if source == "remembered" and base.config.zones:
+            self.tee_label.setText(REMEMBERED_TEXT)
+        for c, size in self._image_sizes.items():
+            self._check_size(c, size)
+        self._configure_detector()
+
     def _feed_detector(self, camera: CameraId, now: float) -> None:
         image = self.feeds[camera].image
         if image is None:
             self.views[camera].tee_view = None
             return
-        size = (image.shape[1], image.shape[0])
+        size = (int(image.shape[1]), int(image.shape[0]))
         if self._image_sizes.get(camera) != size:
             self._image_sizes[camera] = size
             self.zone_rows[camera].set_limits(*size)
+            self._check_size(camera, size)
         view = self.detector.feed(camera, now, image)
         if view is not None:
             self.views[camera].tee_view = view
+            ball = view.ball
+            if ball is not None and view.state in ("moving", "still") and ball.r > 0:
+                self._radii[camera].append((now, float(ball.r)))
         if self.detector.error and self.views[camera].tee_view is not None:
             self.views[camera].tee_view = None
             self.tee_label.setText(self.detector.error)
 
+    def _check_size(self, camera: CameraId, size: tuple[int, int]) -> None:
+        """A new image size of a camera: warn if its zone is for another size, and clamp the
+        zone to the image (the clamped zone is shown, and is not saved)."""
+        zone = self.views[camera].zone
+        if zone is None:
+            return
+        texts: list[str] = []
+        saved = self._tee_base.image_sizes.get(camera)
+        if saved is not None and saved != size:
+            texts.append(size_text(camera, size, saved))
+        clamped = clamp_zone(zone, *size)
+        if zone_moved(zone, clamped):
+            self.zone_rows[camera].set_zone(clamped)
+            self._zone_changed(camera, clamped)
+            texts.append(
+                f"The tee zone of camera {camera.upper()} was outside the image: it is moved "
+                "into the image. Check it, then push Save tee zones."
+            )
+        if texts:
+            self.tee_label.setText(" ".join(texts))
+
+    def measured_radius(self, camera: CameraId, now: float) -> float | None:
+        """The median radius of the recent balls in the zone of a camera, or None."""
+        radii = [r for t, r in self._radii[camera] if now - t <= RADIUS_MAX_AGE_S]
+        if len(radii) < RADIUS_MIN_SAMPLES:
+            return None
+        return round(float(np.median(radii)), 2)
+
     def _configure_detector(self) -> None:
-        self.detector.configure(self._tee_base, self.zones())
+        # The preview measures the ball: the global radius range, no image size check.
+        base = replace(self._tee_base, ball_r_ref_px={}, image_sizes={})
+        self.detector.configure(base, self.zones())
         for c in CAMERAS:
             self.views[c].tee_view = None
+            self._radii[c].clear()
 
     def _zone_changed(self, camera: str, zone: TeeZone | None) -> None:
         if camera not in self.views:
             return
         self.views[camera].zone = zone
         self.zones_saved = False
+        self.zones_edited = True
         for c in CAMERAS:
             self.views[c].zone_saved = False
             self.views[c].update()
@@ -638,10 +724,15 @@ class PreviewWindow(QDialog):
         self._zone_changed(camera, zone)
 
     def on_zone_typed(self, camera: str, zone: TeeZone | None) -> None:
-        """An edit of the numbers, or Clear."""
-        size = self._image_sizes.get(camera)
+        """An edit of the numbers, or Clear. A zone outside the image is clamped, and the
+        numbers show the clamped zone."""
+        cam: CameraId = "a" if camera == "a" else "b"
+        size = self._image_sizes.get(cam)
         if zone is not None and size is not None:
-            zone = clamp_zone(zone, *size)
+            clamped = clamp_zone(zone, *size)
+            if zone_moved(zone, clamped):
+                self.zone_rows[cam].set_zone(clamped)
+            zone = clamped
         self._zone_changed(camera, zone)
 
     def on_tee_watch_sent(self, command: object) -> None:
@@ -651,14 +742,40 @@ class PreviewWindow(QDialog):
             self._tee_base = config
             self._configure_detector()
 
+    def on_tee_event(self, _event: object) -> None:
+        """The core reports the settings of the session (``AppProxy.tee_watch``): show its
+        zones if they are new and the user did not change the zones here."""
+        base, source = tee.base_tee_watch(self.proxy)
+        if source != "session" or self.zones_edited:
+            return
+        if base.config == self._tee_base and self.zones_saved:
+            return
+        self._show_base()
+
     def save_zones(self) -> None:
-        """Send ``SetTeeWatch`` with the zones (ui/tee_settings.py ``with_zones``)."""
-        command = tee.with_zones(self.proxy, self.zones())
+        """Send ``SetTeeWatch`` with the zones, the image sizes and the measured ball radii
+        (ui/tee_settings.py ``with_zones``)."""
+        zones = self.zones()
+        now = self._clock()
+        refs: dict[CameraId, float] = {}
+        missing: list[str] = []
+        for c in CAMERAS:
+            if zones.get(c) is None:
+                continue
+            r = self.measured_radius(c, now)
+            if r is None:
+                missing.append(c.upper())
+            else:
+                refs[c] = r
+        sizes = {c: self._image_sizes[c] for c in CAMERAS if c in self._image_sizes}
+        command = tee.with_zones(self.proxy, zones, refs, sizes)
         if self.proxy.command(command) is False:
             self.tee_label.setText("No session: not sent.")
             return
         self.zones_saved = True
+        self.zones_edited = False
         self._tee_base = command.config
+        self._configure_detector()
         for c in CAMERAS:
             self.views[c].zone_saved = True
             self.views[c].update()
@@ -668,6 +785,12 @@ class PreviewWindow(QDialog):
             text = "Saved. The tee watcher is on."
         else:
             text = "Saved. The tee watcher stays off (settings window, Session tab)."
+        if missing:
+            cams = " and ".join(missing)
+            text += (
+                f" No ball measured for camera {cams}: the zone is saved without a ball size. "
+                f"{MEASURE_TEXT}, then push Save tee zones again."
+            )
         if can_be_armed(getattr(self.proxy, "arm_state", None)):
             text += f" {tee.NEXT_ARM_TEXT}"
         self.tee_label.setText(text)

@@ -676,9 +676,24 @@ def tee_state_text(event: Any) -> str:
     return "Tee watcher of the session: on."
 
 
+TEE_REMEMBERED_ON_TEXT = (
+    "The tee zones are from an earlier session. Check them in the setup preview and push "
+    "Save tee zones. Then turn the tee watcher on. Nothing is sent."
+)
+TEE_REMEMBERED_KEPT_TEXT = (
+    "Kept for the next Save of the tee zones in the setup preview. The tee watcher stays off."
+)
+
+
 class TeeWatchBox(QGroupBox):
     """The tee watcher settings of the session: on/off, watch flashes, still time. Apply
-    sends ``SetTeeWatch`` with the zones of the base (ui/tee_settings.py)."""
+    sends ``SetTeeWatch`` with the zones of the base (ui/tee_settings.py).
+
+    The box refuses "Tee watcher on" with zones of an earlier session (review finding m3):
+    the user must check them in the setup preview. With such zones and the tee watcher off,
+    Apply sends nothing (the session default is off) and keeps the values for the next Save
+    of the zones. The box shows again the settings of the session when they change (the
+    setup preview saved zones, or the core reports other settings)."""
 
     def __init__(self, window: SettingsWindow, parent: QWidget) -> None:
         super().__init__("Tee watcher", parent)
@@ -734,11 +749,13 @@ class TeeWatchBox(QGroupBox):
         form.addRow("", self.state)
         form.addRow("", self.status)
         form.addRow("", buttons)
+        self._loaded: tuple[object, str] | None = None
         self.load()
 
     def load(self) -> None:
         """Set the editors to the base settings (this session, else the last session)."""
         base, source = tee.base_tee_watch(self.window_.proxy)
+        self._loaded = (base, source)
         self.enabled.setChecked(base.enabled and source == "session")
         self.lit.setChecked(base.config.lit)
         self.still.setValue(base.config.still_s)
@@ -750,10 +767,20 @@ class TeeWatchBox(QGroupBox):
         self.zones.setText(text)
 
     def apply(self) -> None:
-        base, _source = tee.base_tee_watch(self.window_.proxy)
+        proxy = self.window_.proxy
+        base, source = tee.base_tee_watch(proxy)
         enabled = self.enabled.isChecked()
         if enabled and not base.config.zones:
             self.status.setText("Set a tee zone in the setup preview first. Nothing is sent.")
+            return
+        if source == "remembered" and base.config.zones:
+            if enabled:
+                self.status.setText(TEE_REMEMBERED_ON_TEXT)
+                return
+            kept = tee.with_options(proxy, False, self.lit.isChecked(), self.still.value())
+            proxy.remembered_tee_watch = kept
+            self.status.setText(TEE_REMEMBERED_KEPT_TEXT)
+            self.load()
             return
         command = tee.with_options(
             self.window_.proxy, enabled, self.lit.isChecked(), self.still.value()
@@ -772,6 +799,8 @@ class TeeWatchBox(QGroupBox):
 
     def on_tee_event(self, event: Any) -> None:
         self.state.setText(tee_state_text(event))
+        if tee.base_tee_watch(self.window_.proxy) != self._loaded:
+            self.load()  # the core reports other settings of the session (review m5)
 
 
 class SessionTab(QWidget):

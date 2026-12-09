@@ -356,12 +356,26 @@ def tee_event(
     flash_ok: bool | None = True,
     hint: str = "",
     still_for_s: float = 0.0,
+    config: Any = None,
+    config_enabled: bool = False,
 ) -> Any:
-    """A ``TeeEvent`` as the core sends it. ``state`` None: no detector status yet."""
+    """A ``TeeEvent`` as the core sends it. ``state`` None: no detector status yet.
+    ``config``: the tee watcher settings that the core uses (None: not reported)."""
     from flopshot.core.outputs import TeeEvent
 
     status = None if state is None else tee_status(state, hint=hint, still_for_s=still_for_s)
-    return TeeEvent(t_ns, enabled, reason, status, gate, watch, lit, flash_ok)  # type: ignore[arg-type]
+    return TeeEvent(
+        t_ns,
+        enabled,
+        reason,
+        status,
+        gate,  # type: ignore[arg-type]
+        watch,
+        lit,
+        flash_ok,
+        config,
+        config_enabled,
+    )
 
 
 def tee_result(

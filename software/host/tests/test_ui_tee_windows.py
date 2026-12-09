@@ -367,6 +367,8 @@ def test_a_change_while_armed_applies_at_the_next_arm(rig: UiRig) -> None:
     box = tee_box(window)
     assert not box.enabled.isChecked()  # remembered settings are not sent: off
     assert "earlier session" in box.zones.text()
+    # The zones of this session (the preview saved them, the user turned the watcher off).
+    assert rig.proxy.command(cmd.SetTeeWatch(False, TeeWatchConfig(zones=zones)))
     box.enabled.setChecked(True)
     box.apply_button.click()
     assert tee_commands(app)[-1] == cmd.SetTeeWatch(True, TeeWatchConfig(zones=zones))
@@ -402,12 +404,9 @@ def test_the_settings_follow_the_zones_that_the_preview_saves(
 
 
 def test_without_a_session_the_settings_say_not_sent(rig: UiRig) -> None:
-    rig.proxy.remembered_tee_watch = cmd.SetTeeWatch(
-        True, TeeWatchConfig(zones={"a": TeeZone(1, 1, 10)})
-    )
     window = open_settings(rig)
     box = tee_box(window)
-    box.enabled.setChecked(True)
+    box.enabled.setChecked(False)
     box.apply_button.click()
     assert box.status.text() == settings_window.NOT_SENT_TEXT
     window.close()
