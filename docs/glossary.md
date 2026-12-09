@@ -48,19 +48,69 @@ These names are the technical names that those rules permit.
 | Analysis | The part of the vision software that calculates the shot data of one record |
 | Detector | The part of the analysis that finds the images of the ball and of the club head in a frame. The radar detector of the firmware and the tee watcher detector are different parts. |
 | Camera calibration | The measurement of the lens of each camera and of the position of camera B relative to camera A. The user does it one time. |
-| Calibration fixture | A 3D-printed part that holds golf balls at known positions. The user puts it on the mat at the start of a session. |
+| Calibration fixture | A 3D-printed part that holds golf balls at known positions. The user puts it on the mat at the start of a session. [The calibration fixture specification](../software/docs/calibration-fixture-spec.md) gives the design. |
 | Session calibration | The measurement of the aim, the level and the distance to the ball with the calibration fixture, at the start of a session |
 | Calibration flash | A flash for the session calibration. It gives more light than a watch flash. |
 | Unit | The enclosure with the two cameras and the board. It is at the side of the ball. |
-| Target line | The line from the tee position to the target on the screen of the simulator. The session calibration measures it as the +X axis of the fixture frame. |
-| Aim | The direction of the target line relative to the unit |
-| Level | The direction of the +Z axis of the fixture frame relative to the unit. This axis is perpendicular to the base of the calibration fixture. It is the vertical direction only if the base is horizontal. |
-| Unit frame | The coordinate frame of the unit (identifier `unit`). It is equal to the frame of camera A. The origin is at the optical centre of camera A. X is to the right in the image. Y is down in the image. Z goes out of the lens along the optical axis. The values are in metres. |
-| Fixture frame | The coordinate frame of the calibration fixture (identifier `fixture`). The origin is at the reference point of the fixture, which the user puts at the tee position. +X is the direction of the sight line of the fixture, to the target. +Z is up, perpendicular to the base of the fixture. +Y is to the left of the target line. The values are in metres. |
-| Target frame | The coordinate frame of the launch angles (identifier `target`). Its axes are parallel to the fixture frame of the session calibration. Its origin is at the centre of the ball before the impact, for each shot. |
+| Target line | The line from the tee position to the target on the screen of the simulator. The session calibration measures it as the +X axis of the fixture frame ([vision frames, section 6.3](../software/docs/vision-frames.md#63-target-line-aim-level-and-distance)). |
+| Aim | The direction of the target line relative to the unit ([vision frames, section 6.3](../software/docs/vision-frames.md#63-target-line-aim-level-and-distance)) |
+| Level | The direction of the +Z axis of the fixture frame relative to the unit. This axis is perpendicular to the base of the calibration fixture. It is the vertical direction only if the base is horizontal ([vision frames, section 6.4](../software/docs/vision-frames.md#64-the-level-and-the-spirit-level)). |
+| Unit frame | The coordinate frame of the unit (identifier `unit`). It is equal to camera frame A. The origin is at the optical centre of camera A. X is to the right in the image. Y is down in the image. Z goes out of the lens along the optical axis. The values are in metres ([vision frames, section 5.2](../software/docs/vision-frames.md#52-unit-frame)). |
+| Fixture frame | The coordinate frame of the calibration fixture (identifier `fixture`). The origin is at the reference point of the fixture, which the user puts at the tee position. +X is the direction of the sight line of the fixture, to the target. +Z is up, perpendicular to the base of the fixture. +Y is to the left of the target line. The values are in metres ([vision frames, section 6.1](../software/docs/vision-frames.md#61-fixture-frame)). |
+| Target frame | The coordinate frame of the launch angles (identifier `target`). Its axes are parallel to the fixture frame of the session calibration. Its origin is at the centre of the ball before the impact, for each shot ([vision frames, section 7](../software/docs/vision-frames.md#7-target-frame)). |
 | Movement check | The function that finds out if the unit moved after the session calibration |
 | Synthetic session | A session with images that a program calculated from known shot data |
-| Analysis result | The shot data, the uncertainty of each value and the quality flags that the analysis calculates for one record. It is in the file `analysis.json` in the record folder. The analysis does not change the raw files. |
-| Value status | The status of one value of the analysis result: `measured`, `estimated` or `none`. Example: a result from one camera only has no measured horizontal launch angle. |
+| Analysis result | The shot data, the uncertainty of each value and the quality flags that the analysis calculates for one record. The first analysis result of a record is the file `analysis.json` in the record folder. A newer analysis of the same record writes a new file `analysis_<n>.json`. No program changes or deletes an analysis result file. The analysis does not change the raw files ([shot record format, section 12.2](../software/docs/shot-record-format.md#122-rule-for-a-newer-analysis)). |
+| Value status | The status of one value of the analysis result: `measured`, `estimated` or `none`. Example: a result from one camera only has no measured horizontal launch angle ([vision design, section 10.3](../software/docs/vision-design.md#103-status-of-each-value); [shot record format, section 12.4](../software/docs/shot-record-format.md#124-value-object-and-value-status)). |
 | Benchmark | The comparison of the analysis with the known shot data of synthetic sessions and with labelled images |
-| Image label | A mark that tells where the ball or the club head is in a frame. It is in the file `annotations.json`. The labels of a shot (club, ball type, player) are in the file `labels.json`. |
+| Image label | A mark that tells where the ball or the club head is in a frame. It is in the file `annotations.json` ([shot record format, section 5.9](../software/docs/shot-record-format.md#59-annotationsjson-image-labels)). The labels of a shot (club, ball type, player) are in the file `labels.json`. |
+
+## Vision software
+
+The vision documents use these names. Each entry gives the document that defines the name.
+
+### Frames and shot data
+
+| Name | Meaning |
+| --- | --- |
+| Image coordinates | The pixel coordinates of a frame. `x` increases to the right and `y` increases down. The point (0, 0) is the centre of the top-left pixel ([vision frames, section 4.1](../software/docs/vision-frames.md#41-definition)). |
+| Camera frame | The coordinate frame of one camera: camera frame A (identifier `cam_a`) or camera frame B (`cam_b`). The origin is at the optical centre of the camera. X is to the right in the image. Y is down in the image. Z goes out of the lens along the optical axis. The values are in metres ([vision frames, section 5.1](../software/docs/vision-frames.md#51-camera-frame-a-and-camera-frame-b)). |
+| Baseline | The distance between the optical centres of camera A and camera B (symbol `b`). It is not designed at this time. Task V2-T6 gives the requirement ([vision frames, section 5.2](../software/docs/vision-frames.md#52-unit-frame)). |
+| Nominal orientation | The orientation of camera A with no turn and no tilt. The optical axis is horizontal and perpendicular to the target line, toward the ball ([vision frames, section 12](../software/docs/vision-frames.md#12-right-handed-player-positions-and-image-directions)). |
+| Level reference | The value `level_reference` of the session calibration. It tells what the +Z axis of the fixture frame is: `"spirit_level_adjusted"` (the vertical direction), `"mat"` (the perpendicular to the mat, the default) or `null` (not known) ([vision frames, section 6.4](../software/docs/vision-frames.md#64-the-level-and-the-spirit-level)). |
+| Spin rate | The part of the spin of the ball that is perpendicular to the direction of the ball: the back spin and the side spin together, without the spin about the direction of the ball. The unit is RPM (`spin_rate_rpm`). OpenGolfSim gets this value as `spinSpeed` ([vision frames, section 8.2](../software/docs/vision-frames.md#82-formulas)). |
+| Spin axis | The direction of the spin rate, in the plane perpendicular to the direction of the ball, in degrees (`spin_axis_deg`). 0 degrees is pure back spin. Positive is a hook: the ball curves to the left. This sign is the sign of OpenGolfSim. It is not examined on OpenGolfSim ([vision frames, section 8.3](../software/docs/vision-frames.md#83-spin-axis)). |
+
+### Calibration fixture
+
+| Name | Meaning |
+| --- | --- |
+| Reference point | The point on the bottom plane of the base of the calibration fixture, directly below the centre of ball `B1`. It is the origin of the fixture frame. The user puts `B1` at the tee position ([calibration fixture specification, section 4](../software/docs/calibration-fixture-spec.md#4-fixture-frame-and-reference-point)). |
+| Sight line | The pointing feature of the calibration fixture: a rear notch and a front blade. The user points it at the target. It gives the +X axis of the fixture frame ([calibration fixture specification, section 9.1](../software/docs/calibration-fixture-spec.md#91-sight-line)). |
+| Pointing error | The error of the direction in which the user points the calibration fixture (`pointing_sigma_deg`). It is the same for all the shots of a session. The fixture solver cannot find it ([calibration fixture specification, section 9.3](../software/docs/calibration-fixture-spec.md#93-estimate-of-the-pointing-error)). |
+| Fixture definition | The data of one calibration fixture (identifier `fixture_id`): the positions of its balls in the fixture frame, and if it has a spirit level. It is a JSON file ([calibration fixture specification, section 13](../software/docs/calibration-fixture-spec.md#13-fixture-definition-data)). |
+| Fixture solver | The part of the vision software that finds the balls of the calibration fixture in the calibration frames. It calculates the aim, the level and the distance, and examines the scale ([calibration fixture specification, section 14](../software/docs/calibration-fixture-spec.md#14-what-the-app-examines)). |
+| Requirement FX-1 | The requirement for the error of the centre of a fixture ball in one image. The calibration fixture specification gives the value ([section 5.4](../software/docs/calibration-fixture-spec.md#54-accuracy-of-the-full-fit-and-requirement-fx-1)). |
+
+### Analysis
+
+| Name | Meaning |
+| --- | --- |
+| Ball at rest | The ball before the impact, and its images and its position. It does not move, thus it gets the light of each flash before the impact. It has no flash number ([vision design, section 8.2](../software/docs/vision-design.md#82-step-2-associate)). |
+| Flash number | The index of a flash in the list `flash_us` of a frame of the shot record, from 0 ([vision design, section 6.3](../software/docs/vision-design.md#63-flash)) |
+| Club point | The centre of the region of the club head in a frame, without the shaft. The speed of the club uses this point ([vision design, section 7.2](../software/docs/vision-design.md#72-output-types)). |
+| Quality flag | A mark in the analysis result for a condition of the full result, for example `one_camera`. A flag can limit the value status and decrease the confidence of some values ([vision design, section 10.1](../software/docs/vision-design.md#101-flags); [shot record format, section 12.6](../software/docs/shot-record-format.md#126-cameras-times-ball-at-rest-and-quality-flags)). |
+| Confidence | A number from 0 to 1 for each value of the analysis result. The app uses it to sort the shots. It does not change the value status ([vision design, section 10.4](../software/docs/vision-design.md#104-confidence-of-each-value)). |
+| Standard uncertainty | One standard deviation of a value, in the unit of the value. Each value of the analysis result has one, or `null` ([shot record format, section 12.4](../software/docs/shot-record-format.md#124-value-object-and-value-status)). |
+| Method (of a value) | How the analysis got a value: `stereo`, `radius`, `ball_depth`, `pattern`, `model` or `radar` ([shot record format, section 12.4](../software/docs/shot-record-format.md#124-value-object-and-value-status)) |
+| Run (of the analysis) | The number of one analysis of a record: `1` for `analysis.json`, `<n>` for `analysis_<n>.json` ([shot record format, section 12.2](../software/docs/shot-record-format.md#122-rule-for-a-newer-analysis)) |
+
+### Image labels
+
+| Name | Meaning |
+| --- | --- |
+| Image label source | Who made an image label: `finder` (a detector of the analysis), `human` (a person in the labelling tool) or `vlm` (a vision language model) ([shot record format, section 5.9.4](../software/docs/shot-record-format.md#594-sources)) |
+| Ball circle | An image label for one image of the ball: a circle in image coordinates ([shot record format, section 5.9.1](../software/docs/shot-record-format.md#591-words-in-this-section)) |
+| Club box | An image label for one image of the club head: a rectangle and the club point in image coordinates ([shot record format, section 5.9.3](../software/docs/shot-record-format.md#593-geometry)) |
+| Image tag | A word in `annotations.json` that tells a condition of a frame, for example glare ([shot record format, section 5.9.8](../software/docs/shot-record-format.md#598-image-tags)) |
+| Examination (of an image) | A statement in `annotations.json` that a source looked for all the objects of one kind in one frame. A frame with an examination of the kind `"ball"` and with no ball circle has no ball. The verb "examine" keeps its usual meaning ([shot record format, section 5.9.1](../software/docs/shot-record-format.md#591-words-in-this-section)). |
