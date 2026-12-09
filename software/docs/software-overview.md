@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 ## 2. Status
 
 The controller firmware exists at version 0.4.0. No person operated it with the timing and strobe board at this time. [The firmware README](../firmware/README.md) gives the status.
-The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller or with the controller board. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
+The computer software is the capture app. [The capture app design](capture-app-design.md) is a draft. The capture app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../host/README.md) gives the status.
 The vision software and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](vision-plan.md) gives their design outline and their milestones.
 This document gives the functions that the software must have.
 
@@ -73,7 +73,8 @@ The computer software must do these functions:
 - Find the club in the images and calculate the speed of the club before the impact.
 - Calculate the speed of the club and the speed of the ball from the radar data.
 - Compare the values from the images with the values from the side radar.
-- Calculate the spin of the ball in a later version.
+- Give an estimated spin rate from a model until the milestone Vision 8 measures the spin (task V4-T8). The estimated value is never a measured value.
+- Calculate the measured spin of the ball in a later version (milestone Vision 8).
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
 - Do the session calibration with the calibration fixture at the start of each session.
@@ -88,7 +89,7 @@ Decisions that are made (see [the vision plan](vision-plan.md), section 3 and se
 - The method to send the shot data to OpenGolfSim: the Developer API of OpenGolfSim, on TCP port 3111. Each message is one JSON object on one line. The `shot` message has no field for the speed of the club.
 - The method of calibration: a camera calibration one time with a printed flat target, and a session calibration at the start of each session with the calibration fixture.
 - The method to measure the spin: balls with a known pattern first.
-- The types of shot: full swings and chips. Right-handed players only at this time. The unit is 0.5 m to 1.0 m from the ball.
+- The types of shot: full swings and chips. Right-handed players only at this time. The unit is 0.5 m to 0.7 m from the ball (owner decision of 8 December 2026). The calibration fixture has a spirit level.
 
 Decisions that are open:
 
@@ -100,4 +101,4 @@ Decisions that are open:
 2. Write controller firmware that can flash the strobe and trigger the cameras safely.
 3. Write computer software that can record the images of a ball.
 4. Add the calculation of the shot data. [The vision plan](vision-plan.md) gives the milestones Vision 1 to Vision 12.
-5. Add the link to OpenGolfSim. The milestone "OpenGolfSim plugin: shot output" gives the tasks.
+5. Add the OpenGolfSim output. The milestone "OpenGolfSim plugin: shot output" gives the tasks.

@@ -52,7 +52,7 @@ Each portion has its own folder, its own README file and its own documents.
 | Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
 | Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |
 | Software | [software/README.md](software/README.md) | Contents and status of the software portion |
-| Software | [software/docs/vision-plan.md](software/docs/vision-plan.md) | Plan for the vision software and the link to OpenGolfSim: milestones Vision 1 to Vision 12 |
+| Software | [software/docs/vision-plan.md](software/docs/vision-plan.md) | Plan for the vision software and the OpenGolfSim output: milestones Vision 1 to Vision 12 |
 
 The documents obey the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine them.

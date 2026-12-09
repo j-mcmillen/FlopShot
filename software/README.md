@@ -4,8 +4,8 @@ This folder is for the software portion of FlopShot.
 
 ## Status
 
-The controller firmware exists at version 0.4.0 (strobe control and capture sequence, protocol version 2 of the controller link). Nobody ran it on the timing and strobe board.
-The computer software is the capture app. Its design is a draft. The app records the shots of a session with the simulated controller or with the controller board. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time.
+The controller firmware exists at version 0.4.0 (strobe control and capture sequence, protocol version 2 of the controller link). No person operated it with the timing and strobe board.
+The computer software is the capture app. Its design is a draft. The app records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time.
 The vision software (the analysis) and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](docs/vision-plan.md) gives the design outline and the milestones Vision 1 to Vision 12.
 The documents give the functions that the software must have and the rules from the hardware.
 
@@ -19,8 +19,8 @@ The documents give the functions that the software must have and the rules from 
 | [docs/capture-app-design.md](docs/capture-app-design.md) | Design of the capture app (draft) |
 | [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session |
 | [docs/dataset-export.md](docs/dataset-export.md) | Format of the data set export of the shot browser |
-| [docs/vision-plan.md](docs/vision-plan.md) | Plan for the vision software (the analysis) and the simulator link: design outline, milestones and tasks (draft) |
-| [firmware/](firmware/) | Controller firmware for the ESP32-S3 controller board (ESP-IDF). Version 0.4.0 has the strobe control and the capture sequence for one shot (radar, microphone, cameras, flashes, record to the computer). Nobody ran it on the timing and strobe board. The radar detection is a placeholder. |
+| [docs/vision-plan.md](docs/vision-plan.md) | Plan for the vision software (the analysis) and the OpenGolfSim output: design outline, milestones and tasks (draft) |
+| [firmware/](firmware/) | Controller firmware for the ESP32-S3 controller board (ESP-IDF). Version 0.4.0 has the strobe control and the capture sequence for one shot (radar, microphone, cameras, flashes, record to the computer). No person operated it with the timing and strobe board. The radar detection is a placeholder. |
 | [host/](host/) | Computer software: the capture app (Python 3.13, PySide6). It records sessions and has the shot browser. [The capture app README](host/README.md) gives the status. The analysis (`flopshot.analysis`) is a plan: [the vision plan](docs/vision-plan.md). |
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU OPERATE FIRMWARE THAT CONTROLS THE STROBE.**

@@ -68,7 +68,7 @@ A shot from the second trigger has no speed of the club.
 - The controller firmware exists at version 0.4.0. No person operated it with the board at this time. The radar detection of version 0.4.0 is a placeholder: it does not find a club. [The firmware README](../software/firmware/README.md) gives the status.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
 - The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
-- The vision software (the analysis) and the link to OpenGolfSim do not exist on the main branch at this time. [The vision plan](../software/docs/vision-plan.md) gives the milestones Vision 1 to Vision 12. Pull request #62 (not merged) adds the first OpenGolfSim output.
+- The vision software (the analysis) and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](../software/docs/vision-plan.md) gives the milestones Vision 1 to Vision 12. Pull request #62 (not merged) adds the first OpenGolfSim output.
 
 ## 5. Stage 1: capture hardware
 
