@@ -4,6 +4,9 @@ labels, fault window, session start and end, other windows (issues #32, #33, #34
 from __future__ import annotations
 
 import math
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -65,8 +68,11 @@ def test_status_row_shows_connections_and_disk(rig: UiRig) -> None:
     assert row.camera_labels["a"].text() == "Camera A OK trigger"
     assert row.camera_labels["b"].text() == "Camera B DISCONNECTED"
     assert style.FAIL in row.camera_labels["b"].styleSheet()
-    assert row.disk_label.text() == "8 GB free"
-    assert style.WARNING in row.disk_label.styleSheet()
+    # The free disk space is in the session row (the status row was too wide on Windows).
+    disk = rig.window.session_row.disk_label
+    assert disk.text() == "8 GB free"
+    assert style.WARNING in disk.styleSheet()
+    assert not hasattr(row, "disk_label") and not hasattr(row, "auto_label")
     rig.emit(out.LinkStatus(2, False, False, "port lost"))
     assert row.controller_label.text() == "Controller DISCONNECTED"
     assert any("port lost" in e for e in rig.window.messages.entries())
@@ -79,7 +85,6 @@ def test_arm_countdown_and_auto_time(rig: UiRig) -> None:
     row = rig.window.status_row
     assert row.arm_label.text() == "ARMED 287 s"
     assert style.ARMED in row.arm_label.styleSheet()
-    assert row.auto_label.text() == "auto 41 min"
     assert rig.window.session_row.auto_label.text() == "auto 41 min"
     rig.clock.advance(10.5)
     rig.window.tick()
@@ -89,7 +94,7 @@ def test_arm_countdown_and_auto_time(rig: UiRig) -> None:
     assert row.arm_label.text() == "ARMED 0 s"
     rig.emit(arm(rig.clock.value, "idle", can_arm=True))
     assert row.arm_label.text() == "NOT ARMED"
-    assert row.auto_label.text() == "auto -"
+    assert rig.window.session_row.auto_label.text() == "auto -"
 
 
 def test_arm_states_and_the_reason_why_it_cannot_arm(rig: UiRig) -> None:
@@ -826,25 +831,37 @@ def test_the_window_fits_a_1366_x_768_screen_with_wide_fonts(
         assert label.is_elided() and label.tooltip_text().startswith(label.text())
 
 
+#: An empty fontconfig configuration: Qt on Linux then has no fonts, as the offscreen platform
+#: of the Windows runner (fontconfig is not used on Windows).
+NO_FONTS_CONF = """<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+<fontconfig><dir>{fonts}</dir><cachedir>{cache}</cachedir></fontconfig>
+"""
+
+
 def test_the_window_fits_with_one_em_for_each_character(tmp_path: Path) -> None:
-    """The offscreen platform of the Windows runner has no fonts: each character is 1 em
-    wide. The tee indicator (issues #53 and #54) must not make the window too wide there."""
-    app = QApplication.instance()
-    assert isinstance(app, QApplication)
-    default = app.font()
-    normal = em_per_character(default)
-    font = QFont(default)
-    font.setLetterSpacing(
-        QFont.SpacingType.PercentageSpacing, max(100.0, math.ceil(100 * 1.0 / normal))
+    """The offscreen platform of the Windows runner has no fonts: each character is a box of
+    1 em, a space too. Windows CI: the minimum width was 1385 px (1499 px with the long
+    texts): the tee badge took a column more in the status row. A wider letter spacing of a
+    normal font did not show it on Linux (a space and an "i" stay narrow). Thus the window is
+    made in a child process without fonts (tests/fit_without_fonts.py)."""
+    (tmp_path / "fonts").mkdir()
+    conf = tmp_path / "fonts.conf"
+    text = NO_FONTS_CONF.format(fonts=tmp_path / "fonts", cache=tmp_path / "cache")
+    conf.write_text(text, encoding="utf-8", newline="\n")
+    (tmp_path / "rig").mkdir()
+    env = {**os.environ, "FONTCONFIG_FILE": str(conf), "QT_QPA_PLATFORM": "offscreen"}
+    script = Path(__file__).resolve().parent / "fit_without_fonts.py"
+    result = subprocess.run(
+        [sys.executable, str(script), str(tmp_path / "rig")],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
     )
-    app.setFont(font)
-    try:
-        assert em_per_character(font) >= 0.98
-        with UiRig(tmp_path) as rig:
-            fill_with_long_texts(rig)
-            assert_fits_the_screen(rig.window)
-    finally:
-        app.setFont(default)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "FITS:" in result.stdout
 
 
 def test_keys_while_the_session_ends(rig: UiRig) -> None:
