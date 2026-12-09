@@ -23,16 +23,17 @@ Values that show "(first value)" are not measured. Change them when the camera g
 
 ## 3. Summary of the frames
 
-| Name | Identifier | Origin | Axes | Unit | Transform to the next frame | Data that gives the transform |
+| Name | Identifier | Origin | Axes | Unit of measurement | Stored transform and its direction | Data that gives the transform |
 | --- | --- | --- | --- | --- | --- | --- |
-| Image coordinates | - | Centre of the top-left pixel | `x` to the right, `y` down | Pixel | Image coordinates to camera frame (section 4.3) | Camera calibration: lens data of each camera |
-| Camera frame A | `cam_a` | Optical centre of camera A | X right in the image, Y down in the image, Z out of the lens along the optical axis | Metre | Equal to the unit frame | - |
-| Camera frame B | `cam_b` | Optical centre of camera B | As camera frame A, for camera B | Metre | `R_unit_cam_b`, `t_unit_cam_b` (section 5.2) | Camera calibration: position of camera B relative to camera A |
-| Unit frame | `unit` | Equal to camera frame A | Equal to camera frame A | Metre | `R_unit_fixture`, `t_unit_fixture` (section 6.2) | Session calibration |
-| Fixture frame | `fixture` | Reference point of the calibration fixture | +X along the target line to the target, +Y to the left of the target line, +Z up, perpendicular to the base of the fixture | Metre | Translation to the ball centre (section 7) | Ball position of the shot |
-| Target frame | `target` | Centre of the ball before the impact, for each shot | Parallel to the axes of the fixture frame | Metre | - | - |
+| Image coordinates | - | Centre of the top-left pixel | `x` to the right, `y` down | Pixel | Projection: camera frame to image coordinates. The inverse gives a ray, not a position (section 4.3). | Camera calibration: lens data of each camera |
+| Camera frame A | `cam_a` | Optical centre of camera A | X right in the image, Y down in the image, Z out of the lens along the optical axis | Metre | None: equal to the unit frame | - |
+| Camera frame B | `cam_b` | Optical centre of camera B | As camera frame A, for camera B | Metre | `R_unit_cam_b`, `t_unit_cam_b`: camera frame B to unit frame (section 5.2) | Camera calibration: position of camera B relative to camera A |
+| Unit frame | `unit` | Equal to camera frame A | Equal to camera frame A | Metre | - | - |
+| Fixture frame | `fixture` | Reference point of the calibration fixture | +X along the sight line of the fixture (the target line) to the target, +Y to the left of the target line, +Z up, perpendicular to the base of the fixture | Metre | `R_unit_fixture`, `t_unit_fixture`: fixture frame to unit frame. For unit frame to fixture frame, use the transpose (section 3.1). | Session calibration (section 6.2) |
+| Target frame | `target` | Centre of the ball before the impact, for each shot | Parallel to the axes of the fixture frame | Metre | `p0_unit`: the origin of the target frame in the unit frame. The axes come from `R_unit_fixture` (section 7). | Ball position of the shot |
 
-The sequence of the transforms is: image coordinates, camera frame (A or B), unit frame, fixture frame, target frame.
+The analysis goes from the image coordinates to the camera frame (A or B), then to the unit frame, then to the target frame.
+The stored transforms change a position in the other direction, to the unit frame (section 3.1). Use each transform in the direction that the table gives.
 The launch angles and the spin axis are in the target frame.
 The ball speed and the spin rate do not use the session calibration (vision plan, section 4.3).
 
@@ -56,8 +57,9 @@ All the frames are right-handed: the X axis multiplied (cross product) by the Y 
 | --- | --- | --- | --- |
 | Lens data of camera A and camera B | `fx`, `fy`, `cx`, `cy`, distortion | Section 4.3 (meaning only) | Calibration file: task V3-T2 (#76). The lens model: task V3-T1 (#75). |
 | Position of camera B relative to camera A | `R_unit_cam_b`, `t_unit_cam_b` | Section 5.2 | Calibration file: task V3-T2 (#76) |
-| Aim, level, distance | `R_unit_fixture`, `t_unit_fixture` | Section 6 | Session calibration record: tasks V3-T5 (#79) and V3-T10 (#133). `analysis.json` gives the identifier `session_calibration_id` (task V1-T3). |
-| Ball position of the shot | `p0_unit` | Section 7 | `analysis.json` (task V1-T3) |
+| Aim, level, distance | `R_unit_fixture`, `t_unit_fixture`, `distance_m` | Section 6 | Session calibration result: the [calibration fixture specification](calibration-fixture-spec.md) gives the names. Tasks V3-T5 (#79) and V3-T10 (#133) give the record. `analysis.json` gives the identifier `session_calibration_id` (task V1-T3). |
+| Level reference | `level_reference` | Section 6.4 | Session calibration result. `analysis.json` keeps a copy (task V1-T3). |
+| Ball position of the shot | `p0_unit` | Section 7 | `analysis.json`, object `ball_at_rest` (task V1-T3): `position_unit_m` is `p0_unit`, `position_fixture_m` is the same position in the fixture frame |
 | Shot data | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` | Section 8 | `analysis.json` (task V1-T3) |
 
 ## 4. Image coordinates
@@ -124,7 +126,7 @@ The camera calibration gives the position of camera B in the unit frame:
 - `t_unit_cam_b` is the optical centre of camera B in the unit frame. Its length is the baseline `b`.
 - The columns of `R_unit_cam_b` are the axes of camera B in the unit frame.
 
-OpenCV (`stereoCalibrate`) gives `R` and `T` in the other direction: `p_cam_b = R · p_cam_a + T`. Change them as follows:
+OpenCV (`stereoCalibrate`) gives `R` and `T` in the other direction: `p_cam_b = R · p_cam_a + T`. This is correct only if camera A is the first camera of the function (`imagePoints1`, `cameraMatrix1` and `distCoeffs1` are of camera A). Change `R` and `T` as follows:
 
     R_unit_cam_b = Rᵀ
     t_unit_cam_b = −Rᵀ · T
@@ -141,12 +143,16 @@ The enclosure is not designed (system overview, section 4). Section 12 gives the
 ### 6.1 Fixture frame
 
 - Origin: the reference point of the calibration fixture. The user puts the fixture so that the reference point is at the tee position. The calibration fixture specification (task V1-T5) defines the reference point.
-- +X: along the target line, to the target. The pointing feature of the fixture gives this direction.
-- +Z: up, perpendicular to the base of the fixture. When the base is on the mat, +Z is perpendicular to the plane of the mat.
+- +X: along the sight line of the fixture, to the target (calibration fixture specification, section 9.1). The user points the sight line at the target. Thus +X is the target line.
+- +Z: up, perpendicular to the base of the fixture. The base is on the mat. Thus +Z is perpendicular to the plane of the mat.
 - +Y: to the left of the target line, seen from behind the ball. +Y = +Z × +X (right-handed axes).
-- Unit: metre.
+- Values: metres.
 
-The calibration fixture specification gives the positions of the fixture balls `B1`, `B2`, `B3`, ... in this frame.
+The fixture definition gives the positions of the fixture balls `B1`, `B2`, `B3`, ... in this coordinate frame.
+
+The measurement of the printed part (calibration fixture specification, section 12) uses a measured frame: +X from `B1` to `B2`. The sight line can be at a small angle to this line: `aim_offset_deg`, positive when the sight line turns to +Y.
+The tool that makes the fixture definition turns the measured positions by `aim_offset_deg` one time. It stores the positions in the fixture frame of this section.
+Thus `aim_offset_deg` in the fixture definition is information only. No later step turns the aim: not the fixture solver, not the analysis. Column 1 of `R_unit_fixture` is the sight line.
 
 ### 6.2 Transform from the fixture frame to the unit frame
 
@@ -154,7 +160,7 @@ The session calibration gives `R_unit_fixture` and `t_unit_fixture`:
 
     p_unit = R_unit_fixture · p_fixture + t_unit_fixture
 
-`R_unit_fixture` is a rotation matrix: its columns are unit vectors at 90 degrees to each other, and its determinant is +1.
+`R_unit_fixture` is a rotation matrix: its columns are vectors of length 1 at 90 degrees to each other, and its determinant is +1.
 The fixture solver (task V3-T4) must give a matrix with these properties. If it fits the three columns one at a time, it must make them orthogonal before it stores them.
 
 ### 6.3 Target line, aim, level and distance
@@ -199,9 +205,11 @@ The fixture solver (task V3-T4) can do these checks. The values are first values
 
 ## 7. Target frame
 
-- Origin: the centre of the ball before the impact. The analysis finds it for each shot from the frame of the shot (vision plan, section 4.2, step 2). Its position in the unit frame is `p0_unit`.
+- Origin: the centre of the ball before the impact. The analysis finds it for each shot in the images of the shot (vision plan, section 4.2, step 2). Its position in the unit frame is `p0_unit`.
 - Axes: parallel to the axes of the fixture frame of the session calibration that applies to the shot.
-- Unit: metre.
+- Values: metres.
+
+The analysis result keeps this position in the object `ball_at_rest` (shot record format, section 12): `position_unit_m` is `p0_unit`, and `position_fixture_m` is `R_unit_fixtureᵀ · (p0_unit − t_unit_fixture)`. The comparison with the tee watcher, the benchmark and the reference data (issue #138) use it.
 
 The transform from the unit frame to the target frame:
 
@@ -210,7 +218,7 @@ The transform from the unit frame to the target frame:
 
 The launch angles and the spin axis use only directions. Thus they do not use `p0_unit` and `t_unit_fixture`. The positions in the target frame use `p0_unit`.
 
-If the record has no session calibration, the target frame is not known. The analysis then gives no measured launch angle. The quality flag is `no_session_calibration`. The vision design (task V1-T1) gives the rule.
+If the record has no session calibration, the analysis uses the nominal `R_unit_fixture` of section 12 (vision design, sections 8.5 and 11.3). The launch angles and the spin axis then have the status `estimated` at best. The quality flag is `no_session_calibration`. `position_fixture_m` is then `null`.
 
 ## 8. Shot data: definitions and signs
 
