@@ -7,11 +7,12 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QSize
 from PySide6.QtWidgets import QLabel, QWidget
 from test_ui_main_window import arm, assert_fits_the_screen, fill_with_long_texts
 from ui_rig import (
     UiRig,
+    font_boxes,
     process_events,
     qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
 )
@@ -22,6 +23,17 @@ from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
 from flopshot.ui.main_window import MainWindow
 
 S = 1_000_000_000
+#: "Complete at 1366 px" is a property of real fonts. The offscreen platform of the Windows
+#: runner of CI has no fonts (each character is a box of 1 em): there the texts elide more,
+#: and only the minimum width and the whole numbers of the disk badge are checked (in this
+#: process and in the child process of tests/fit_without_fonts.py, also on Linux).
+NO_FONTS = "no fonts (each character is a 1 em box): complete texts at 1366 px need real fonts"
+
+
+def real_fonts() -> bool:
+    return not font_boxes()[0]
+
+
 SHORT_NAME = "garage-2026-12-08"
 LONG_NAME = "driver-tests-of-the-twentieth-of-december-with-the-new-mat-and-the-long-name"
 
@@ -71,7 +83,10 @@ def _reviewer_scene(rig: UiRig, name: str, armed: bool) -> None:
 def test_the_counts_are_complete_at_1366_px(rig: UiRig, name: str, armed: bool) -> None:
     """F3: with the disk badge in the session row, the session name and the four counts
     were cut at 1366 px. The counts and the time for automatic extensions now get the width
-    first; the session name next; the reason why the app cannot arm last."""
+    first; the session name next; the reason why the app cannot arm last. (Real fonts only:
+    without fonts, ``assert_disk_badge_shows_whole_numbers`` and the fit tests check.)"""
+    if not real_fonts():
+        pytest.skip(NO_FONTS)
     _reviewer_scene(rig, name, armed)
     window = rig.window
     for label in _counts_labels(window):
@@ -99,6 +114,31 @@ DISK_CASES = [
 ]
 
 
+def assert_disk_badge_shows_whole_numbers(rig: UiRig) -> QSize:
+    """For each value of ``DISK_CASES`` (after ``fill_with_long_texts``): the window fits the
+    screen, and at its minimum width and at 1366 px the disk badge shows its full text or its
+    number (never a part of it) and the ellipsis, inside the window; the tooltip gives the
+    full text. Valid with and without fonts (tests/fit_without_fonts.py calls it too).
+    Returns the largest minimum size of the window."""
+    window = rig.window
+    disk = window.status_row.disk_label
+    largest = QSize(0, 0)
+    for free_gb, text, number in DISK_CASES:
+        rig.emit(out.DiskStatusEvent(2, free_gb, "ok", True, f"{text} (core)"))
+        hint = assert_fits_the_screen(window)
+        largest = largest.expandedTo(hint)
+        assert disk.text() == text and disk.min_text == number and len(number) <= 4
+        for width in (hint.width(), 1366):
+            window.resize(width, max(hint.height(), 768))
+            process_events()
+            shown = disk.shown_text()
+            whole = shown == text or (shown.startswith(number) and shown.endswith(ELLIPSIS))
+            assert whole, (free_gb, width, shown)
+            assert _inside(window, disk), (free_gb, width)
+            assert disk.tooltip_text().startswith(text)
+    return largest
+
+
 @pytest.mark.parametrize(("free_gb", "text", "number"), DISK_CASES)
 def test_the_disk_badge_elides_to_its_number(
     rig: UiRig, free_gb: float, text: str, number: str
@@ -121,11 +161,18 @@ def test_the_disk_badge_elides_to_its_number(
         assert shown == text or (shown.startswith(number) and shown.endswith(ELLIPSIS))
         assert _inside(window, disk)
         assert disk.tooltip_text().startswith(text)
-        # The session row counts are complete at 1366 px, also with the long texts.
-        assert width < 1366 or not any(label.is_elided() for label in _counts_labels(window))
-    window.resize(1700, 768)
-    process_events()
-    assert disk.shown_text() == text
+        if width == 1366 and real_fonts():
+            # The session row counts are complete at 1366 px, also with the long texts.
+            assert not any(label.is_elided() for label in _counts_labels(window))
+    if real_fonts():
+        window.resize(1700, 768)
+        process_events()
+        assert disk.shown_text() == text
+
+
+def test_the_disk_badge_shows_whole_numbers_for_all_values(rig: UiRig) -> None:
+    fill_with_long_texts(rig)
+    assert_disk_badge_shows_whole_numbers(rig)
 
 
 def test_disk_amounts() -> None:
