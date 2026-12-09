@@ -15,8 +15,8 @@ Change them when the camera geometry study and the first real shots give data.
 
 ## 2. Status
 
-**Status: draft, revision 2, 8 December 2026.** The owner made the decisions in section 3. No code of the vision software exists at this time.
-Revision 2 includes the results of an independent review of this document and four new decisions of the owner.
+**Status: draft, revision 3, 8 December 2026.** The owner made the decisions in section 3. No code of the vision software exists at this time.
+Revision 2 included the results of an independent review of this document. Revision 3 includes the decisions of the owner after the review of the Vision 1 documents: a smaller distance range, a spirit level on the fixture, an estimated spin from a model, and Vision 12 without the task V12-T7 as a condition.
 The design outline in section 4 is not the design. The first milestone writes the design documents.
 
 ## 3. Decisions
@@ -30,12 +30,15 @@ The design outline in section 4 is not the design. The first milestone writes th
 | Vision language model (VLM) | A VLM can make image labels as an optional function. It is not necessary for the first version. A person examines a sample of its image labels to measure their accuracy. The first VLM is the Claude API, behind an interface. |
 | Types of shot | Full swings and chips. Putts are later work. |
 | Players | Right-handed players only at this time. Left-handed players are later work. The unit is then on the other side of the ball. |
-| Distance | The unit is 0.5 m to 1.0 m from the ball. The distance can be different in each session. The session calibration measures it. |
+| Distance | The unit is 0.5 m to 0.7 m from the ball. The distance can be different in each session. The session calibration measures it. The owner made the range smaller on 8 December 2026 (it was 0.5 m to 1.0 m): the error model of the vision design shows that the horizontal launch angle does not meet its first target at 1.0 m with two cameras in one enclosure. |
 | Data before the board is available | Synthetic images with known shot data. |
-| Aim and level | The user puts a 3D-printed calibration fixture on the mat at the start of a session. The mat gets no marks. |
+| Aim and level | The user puts a 3D-printed calibration fixture on the mat at the start of a session. The mat gets no marks. The fixture has a spirit level. The app asks the user if the mat was made level. If not, the shots get a warning. |
 | Light for the session calibration | The firmware gets calibration flashes. They give more light than a watch flash. |
 | Movement check | Between the shots, the app finds out if the unit moved. This function is best effort: it gives "not known" if the images do not show a background. |
 | Balls for the spin | Balls with a known pattern first. Balls without a pattern are later work. |
+| Spin values | The software calculates the spin as OpenGolfSim takes it: a spin speed in RPM and a spin axis in degrees. |
+| Estimated spin | Until the software measures the spin, the analysis gives a spin from a model (task V4-T8). This spin always has the status "estimated". |
+| Status of a value | The analysis gives each value a status: measured, estimated or none. The OpenGolfSim plugin decides what it sends for each status. |
 | Accuracy check | Synthetic shot data, the comparison with the side radar, and the check with the calibration fixture. The system has no second launch monitor. |
 | Sequence | The simulator link and the vision software are parallel work. |
 | Persons | More than one person does the work. Each task is small. |
@@ -86,7 +89,8 @@ The calibration fixture is a 3D-printed part. The user puts it on the mat at the
 
 The fixture:
 
-- It holds three golf balls or more at known positions. The balls are not in one line, and they are at two heights or more.
+- It holds three golf balls or more at known positions. The balls are not in one line, and they are at two heights or more. The calibration fixture specification (task V1-T5) gives the design, with four balls.
+- It has a spirit level. The session calibration records if the level comes from the mat only, or if the user made the mat level with the spirit level.
 - The arrangement of the balls is not symmetric. Thus the app cannot read the direction incorrectly.
 - It holds golf balls, thus the fixture does not need a printed mark that shows in infrared light. The first detector finds the balls.
 - It does not replace the camera calibration. One view of a small object does not give the lens data.
@@ -98,7 +102,7 @@ The sequence:
 3. The controller gives calibration frames with calibration flashes. A calibration flash gives more light than a watch flash. The firmware permits a maximum of 40 microseconds for one flash and 16 flashes in one sequence. The task V3-T9 selects the flash pattern and does the exposure calculation of [the safety document](../../docs/safety.md).
 4. The app keeps the calibration frames in a calibration record of the session.
 5. The fixture solver finds the balls and calculates their positions.
-6. The position and the direction of the fixture give the aim, the level and the distance from the unit to the ball. The app tells the user if the distance is not between 0.5 m and 1.0 m.
+6. The position and the direction of the fixture give the aim, the level and the distance from the unit to the ball. If the distance is not between 0.5 m and 0.7 m, the session calibration fails.
 7. The app compares the distances between the balls with the measured dimensions of the printed part. This is a check of the scale and of the two cameras together. A small difference corrects the position of camera B relative to camera A. A large difference tells the user to do the camera calibration again.
 8. The user removes the fixture.
 
@@ -119,7 +123,7 @@ The movement check is a best-effort function.
 
 - The detector has one interface: one frame goes in, a list of ball and club observations comes out.
 - The first detector uses classical image processing. It also gives the first image labels in the labelling tool.
-- The radius of the ball image is approximately 28 pixels at 1.0 m and 57 pixels at 0.5 m (calculated from the lens of 4 mm and the pixel size of 3 micrometres).
+- The radius of the ball image is approximately 41 pixels at 0.7 m and 57 pixels at 0.5 m (calculated from the lens of 4 mm and the pixel size of 3 micrometres).
 - The image labels of a record are in a new file, `annotations.json`. Each image label has a source: `finder`, `human` or `vlm`. The file keeps the history of the changes.
 - The trained detector must operate on the computer of the app (CPU or the AMD graphics card) while OpenGolfSim operates.
 
@@ -184,14 +188,12 @@ flowchart LR
     V4 --> V8
     V5 --> V12
     V6 --> V12
-    V7 --> V12
-    V8 --> V12
     V9 --> V10
     V9 --> V12
     V12 --> V11
 ```
 
-The graph shows the milestones. It comes from the dependencies of the tasks, with one exception: the task V4-T1 (the first detector) starts with Vision 2, because the fixture solver (V3-T4) and the labelling tool (V9-T3) use it. Section 6 gives the sequence of the tasks.
+The graph shows the milestones. It comes from the dependencies of the tasks, with one exception: the task V4-T1 (the first detector) starts with Vision 2, because the fixture solver (V3-T4) and the labelling tool (V9-T3) use it. The task V12-T7 (chips and spin with real shots) also uses Vision 7 and Vision 8, but it is not a condition for the completion of Vision 12. Thus the graph does not show these two dependencies. Section 6 gives the sequence of the tasks.
 
 The column "Labels" gives the labels of the issue. The label `needs-board` shows a task that needs the timing and strobe board.
 
@@ -225,7 +227,7 @@ Depends on: Vision 1. No board is necessary.
 | V2-T3 | #71 | `vision` | Club head, player, marked balls, the calibration fixture, the calibration target and a background in the synthetic images |
 | V2-T4 | #72 | `vision` | Shot sets: full swings for each club, chips, different tee positions, a unit that moved, difficult images |
 | V2-T5 | #73 | `vision`, `capture-app` | Benchmark runner: does the analysis on sessions, compares with the truth, writes a report. It runs in CI. |
-| V2-T6 | #74 | `vision`, `design` | Camera geometry study: accuracy against the camera arrangement, for 0.5 m to 1.0 m. It gives the requirements for the enclosure and the fixture. |
+| V2-T6 | #74 | `vision`, `design` | Camera geometry study: accuracy against the camera arrangement, for 0.5 m to 0.7 m. It gives the requirements for the enclosure and the fixture. |
 | V2-T7 | #131 | `vision`, `capture-app` | Session player: the app plays a synthetic session as live shots, with the simulated controller |
 
 Complete when: A synthetic session opens in the shot browser as a real session does. The app can play a synthetic session as live shots. The benchmark report runs with an empty analysis.
@@ -250,7 +252,7 @@ Depends on: Vision 1 and Vision 2, the first detector (task V4-T1), and the tee 
 | V3-T10 | #133 | `vision`, `capture-app` | Calibration record: the app keeps the frames of each session calibration. The ball gate stays closed during the calibration. |
 | V3-T11 | #134 | `vision` | Infrared examination: what the two cameras see through their filters in the real room |
 
-Complete when: On synthetic sessions, at 0.5 m and at 1.0 m (first targets): the error of the aim is less than 0.2 degrees. The error of the level is less than 0.2 degrees. The check finds a scale error of 0.5 percent. The movement check finds a turn of the unit of 0.5 degrees when the images show a background.
+Complete when: On synthetic sessions, at 0.5 m and at 0.7 m (first targets): the error of the aim is less than 0.2 degrees. The error of the level is less than 0.2 degrees. The check finds a scale error of 0.5 percent. The movement check finds a turn of the unit of 0.5 degrees when the images show a background.
 
 ### Vision 4: ball speed and launch angles
 
@@ -267,8 +269,9 @@ Depends on: Vision 2 and Vision 3. The task V4-T1 (the first detector) is an exc
 | V4-T5 | #87 | `vision` | Quality flags and the rules for the confidence of each value |
 | V4-T6 | #88 | `vision`, `capture-app` | Replay tool: `flopshot-analyse` does the analysis on a session and writes `analysis.json` |
 | V4-T7 | #89 | `vision` | Benchmark result and the error report for full swings |
+| V4-T8 | #150 | `vision` | Spin model: an estimated spin rate from the club, the ball speed and the vertical launch angle, until the spin is measured |
 
-Complete when: On the synthetic sets of full swings, at 0.5 m and at 1.0 m, for 95 of 100 shots (first targets): the error of the ball speed is less than 1 percent, the error of the vertical launch angle is less than 0.5 degrees, and the error of the horizontal launch angle is less than 0.5 degrees. A result from one camera only does not count.
+Complete when: On the synthetic sets of full swings, at 0.5 m and at 0.7 m, for 95 of 100 shots (first targets): the error of the ball speed is less than 1 percent, the error of the vertical launch angle is less than 0.5 degrees, and the error of the horizontal launch angle is less than 0.5 degrees. A result from one camera only does not count.
 
 ### Vision 5: live analysis in the app
 
@@ -381,7 +384,7 @@ Complete when: The benchmark shows, with its numbers, which detector is the defa
 
 Adjust the analysis with real shots until critical path stage 4 and stage 5 are complete.
 
-Depends on: The board, capture app milestone 5, and the milestones Vision 3, 5, 6, 7, 8 and 9. The OpenGolfSim output (#59).
+Depends on: The board, capture app milestone 5, and the milestones Vision 3, 5, 6 and 9. The OpenGolfSim output (#59). The task V12-T7 also uses Vision 7 and Vision 8.
 
 | Task | Issue | Labels | Result |
 | --- | --- | --- | --- |
@@ -393,7 +396,7 @@ Depends on: The board, capture app milestone 5, and the milestones Vision 3, 5, 
 | V12-T6 | #124 | `vision`, `needs-board` | 50 real shots in a row show in OpenGolfSim |
 | V12-T7 | #136 | `vision`, `needs-board` | Chips and spin on real shots, and a static check of the ball orientation |
 
-Complete when: The lists "complete when" of critical path stage 4 and stage 5 are satisfied.
+Complete when: The lists "complete when" of critical path stage 4 and stage 5 are satisfied. The task V12-T7 (chips and spin with real shots) is not a condition: the targets of the critical path do not need chips or a measured spin (owner decision).
 
 ## 6. Sequence of the tasks
 
@@ -411,7 +414,7 @@ Some tasks also depend on work that is not in this plan: the tee watcher (#53, #
 | 4 | V3-T2, V3-T4, V4-T2, V8-T5, V10-T3 |
 | 5 | V3-T8, V3-T10, V4-T3, V10-T4 |
 | 6 | V3-T5, V4-T4, V6-T2, V8-T2 |
-| 7 | V3-T7, V4-T5, V4-T6, V6-T4, V8-T3, V12-T1 (board) |
+| 7 | V3-T7, V4-T5, V4-T6, V4-T8, V6-T4, V8-T3, V12-T1 (board) |
 | 8 | V4-T7, V5-T1, V8-T4, V12-T2 (board), V12-T3 (board), V12-T5 (board) |
 | 9 | V5-T2, V5-T3, V5-T4, V7-T1, V11-T1, V12-T4 (board), V12-T6 (board) |
 | 10 | V7-T2, V11-T2 |
@@ -428,10 +431,12 @@ All the tasks without "(board)" can occur before the board is available. The tas
 | Safety of the calibration flashes | The user is near the unit during the session calibration, and the strobe flashes. | Task V3-T9 does the exposure calculation before a person uses the function. |
 | The club and the ball overlap in one frame | After the impact, the club head can cover the first images of the ball. A fast shot can give only two ball images. Issue #42 (two frames) is the alternative. | The synthetic sets include these shots (V2-T3, V2-T4). The targets of Vision 4 apply to them. |
 | Movement check | The check needs a background that shows in strobe light. It can give "not known" for all the shots of a room. A movement of the unit that the check does not find gives incorrect launch angles until the next session calibration. The owner accepts this risk. | Tasks V3-T11 and V3-T6, then task V12-T5 with real images. |
-| Accuracy of the printed fixture | The checks are only as accurate as the known positions of the balls. A printed part can be some tenths of a millimetre different from its model. | The user measures the printed part and gives the measured dimensions to the app (task V3-T3). |
-| The user points the fixture | The target line is the direction of the fixture. An error of the user goes into each horizontal launch angle of the session. | The fixture has a long edge or a sight line (task V1-T5). |
+| Accuracy of the printed fixture | The checks are only as accurate as the known positions of the balls. A printed part can be some tenths of a millimetre different from its model. A shift of the two far balls of 0.5 mm gives an aim error of approximately 0.4 degrees, and no check finds it. | The user measures the printed part with a height gauge and a caliper, and gives the measured dimensions to the app (task V3-T3). The user measures again after a knock. |
+| The user points the fixture | The target line is the direction of the fixture. An error of the user goes into each horizontal launch angle of the session. The fixture specification estimates this error at approximately 0.4 degrees. It is not in the uncertainty of a shot. | The fixture has a sight line (task V1-T5). The session calibration records the estimate. The reference data of issue #145 can find a constant offset. |
 | Level | The fixture gives the plane of the mat. If the mat is not level, the vertical launch angle has an offset. | Tasks V1-T2 and V1-T5. A spirit level on the fixture is an option. |
-| Distance from 0.5 m to 1.0 m | The size of the ball image, the light on the ball and the accuracy change with the distance. One focus setting must be sharp for the full range. | The camera geometry study (task V2-T6) gives a pass or a fail for each first target at 0.5 m and at 1.0 m. |
+| Distance from 0.5 m to 0.7 m | The size of the ball image, the light on the ball and the accuracy change with the distance. One focus setting must be sharp for the full range. | The camera geometry study (task V2-T6) gives a pass or a fail for each first target at 0.5 m and at 0.7 m. |
+| Horizontal launch angle | The error model of the vision design shows that the error of the horizontal launch angle increases with the square of the distance and decreases with the distance between the cameras. This is the reason for the smaller range. At the far end of the range, the value can have the status "estimated". | The camera geometry study (task V2-T6) gives the largest distance for each target. |
+| Number of flashes | Three flashes cannot give the speed of the club and a fit of three ball images together. All the values need five or six flashes. | Tasks V2-T6, V6-T2 and V7-T1 (#42). |
 | Position of the cameras | The enclosure is not designed. The accuracy depends on the distance and the angle between the cameras. The horizontal launch angle is the value that depends most on them. | The camera geometry study (task V2-T6) gives the requirements. |
 | Light for the camera calibration and the ball marks | The filters stop the room light. Some printer inks and pens do not show in infrared light. | Task V3-T11 examines this with the cameras that are available. |
 | Marked balls in the capture app | A dark mark can cut the image of a ball into pieces. The checks that decide the automatic extension of the arm time, and the tee watcher, can then fail. | Task V8-T5. |
