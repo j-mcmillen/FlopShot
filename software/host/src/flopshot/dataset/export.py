@@ -208,6 +208,7 @@ def manifest_entry(
         "labels_json": path_of(folder / names.LABELS_JSON),
         "link_txt": file_or_none(names.LINK_TXT),
         "radar_npy": file_or_none(radar.get("file")),
+        "truth_json": file_or_none(names.TRUTH_JSON),
     }
     entry: dict[str, Any] = {
         "session": {
@@ -215,6 +216,7 @@ def manifest_entry(
             "name": record.session_name,
             "session_id": record.session_id or data.get("session_id"),
             "start_utc": record.session_start_utc,
+            "synthetic": getattr(record, "synthetic", False),
         },
         "record": record.number,
         "kind": record.kind,
@@ -383,7 +385,7 @@ def export_manifest(
             progress(0, total)
         lines: list[str] = []
         skipped: list[SkippedRecord] = []
-        n_files = n_bytes = 0
+        n_files = n_bytes = synthetic = 0
         copied_sessions: set[str] = set()
         path_text = _path_text(dest, copy_files)
         for k, record in enumerate(records):
@@ -411,6 +413,7 @@ def export_manifest(
                         entry = None
             if entry is not None:
                 lines.append(json_line(entry) + "\n")
+                synthetic += 1 if entry["session"]["synthetic"] else 0
             if progress is not None:
                 progress(k + 1, total)
         info = {
@@ -420,6 +423,7 @@ def export_manifest(
             "app": {"version": __version__},
             "filter": description or "",
             "count": len(lines),
+            "synthetic": synthetic,
             "copy_files": copy_files,
             "skipped": [
                 {

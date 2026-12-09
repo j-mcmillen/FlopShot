@@ -237,7 +237,7 @@ def _summary_table(stats: Sequence[SessionStats]) -> str:
     rows = []
     for s in stats:
         cells = (
-            s.session_name,
+            _session_title(s),
             _local(s.session_start_utc),
             s.records,
             s.shots,
@@ -307,6 +307,11 @@ def _labels_table(records: Sequence[RecordSummary]) -> str:
     )
 
 
+def _session_title(s: SessionStats) -> str:
+    """The session name, marked if the statistics are of a synthetic session."""
+    return f"{s.session_name} (synthetic)" if s.synthetic else s.session_name
+
+
 def _session_section(s: SessionStats, records: Sequence[RecordSummary]) -> str:
     folder = "" if s.session_folder is None else s.session_folder.name
     verdicts = [
@@ -332,7 +337,7 @@ def _session_section(s: SessionStats, records: Sequence[RecordSummary]) -> str:
         series_chart("Ball images in a row after each attempt", s.in_a_row_series),
     ]
     return (
-        f"<section><h2>{_e(s.session_name)}</h2>"
+        f"<section><h2>{_e(_session_title(s))}</h2>"
         f'<p class="meta">{_e(folder)} &middot; start {_e(_local(s.session_start_utc))}</p>'
         f'<div class="charts">{"".join(charts)}</div>'
         f"<h3>Counts</h3>{_counts_table(s)}{_labels_table(records)}</section>"
@@ -354,9 +359,27 @@ def build_report(
         by_session.setdefault(folder_key(r.session_folder), []).append(r)
     sections = []
     for s in stats:
-        recs = by_session.get(folder_key(s.session_folder), []) if s.session_folder else records
+        if s.session_folder is not None:
+            recs = by_session.get(folder_key(s.session_folder), [])
+        elif s.synthetic_excluded:
+            recs = [r for r in records if not getattr(r, "synthetic", False)]
+        else:
+            recs = list(records)
         sections.append(_session_section(s, recs))
     total = sum(s.records for s in stats)
+    excluded = sum(s.synthetic_excluded for s in stats)
+    synthetic = sum(1 for s in stats if s.synthetic)
+    note = ""
+    if synthetic:
+        note += (
+            f" {_count(synthetic, 'session')} of synthetic shots (marked): these are not real "
+            "shots."
+        )
+    if excluded:
+        note += (
+            f" {_count(excluded, 'record')} of synthetic sessions are not in the statistics of "
+            "the real sessions."
+        )
     return (
         "<!DOCTYPE html>\n"
         '<html lang="en"><head><meta charset="utf-8">'
@@ -366,6 +389,6 @@ def build_report(
         f'<p class="meta">Made {_e(made)} (local time) by FlopShot {_e(__version__)}. '
         f"{_count(total, 'record')} in {_count(len(stats), 'session')}. "
         "An attempt is a shot started by the radar or the microphone without a false-trigger "
-        "report, or a missed-shot record.</p>"
+        f"report, or a missed-shot record.{_e(note)}</p>"
         f"{_summary_table(stats)}{''.join(sections)}</main></body></html>\n"
     )

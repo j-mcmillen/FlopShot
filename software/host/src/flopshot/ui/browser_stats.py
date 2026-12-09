@@ -49,6 +49,7 @@ ROWS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Failed checks", ("failed_check_counts",)),
     ("First record", ("first_utc",)),
     ("Last record", ("last_utc",)),
+    ("Synthetic records not counted", ("synthetic_excluded",)),
 )
 #: The widest column of the table (the full text is in the tooltip).
 MAX_COLUMN_WIDTH = 280
@@ -106,14 +107,21 @@ def value_text(name: str, value: Any) -> str:
 
 
 def summary_text(stats: Any) -> str:
-    """The main counts in one line."""
+    """The main counts in one line. Statistics of synthetic sessions only start with
+    "Synthetic"; synthetic records that the statistics do not count are given at the end
+    (shot record format, section 6.1)."""
     fields = dict(stats_fields(stats))
     parts = []
+    if fields.get("synthetic") is True:
+        parts.append("Synthetic:")
     for text, names in SUMMARY:
         for name in names:
             if name in fields:
                 parts.append(f"{text} {value_text(name, fields[name])}")
                 break
+    excluded = fields.get("synthetic_excluded")
+    if isinstance(excluded, int) and excluded > 0:
+        parts.append(f"({excluded} synthetic records not counted)")
     return "   ".join(parts)
 
 

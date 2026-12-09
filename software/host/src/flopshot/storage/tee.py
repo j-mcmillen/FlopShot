@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot.storage import names
-from flopshot.storage.model import SessionInfo
+from flopshot.storage.model import SessionInfo, synthetic_mark
 from flopshot.teewatch.limits import STILL_S_MAX, STILL_S_MIN
 from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 
@@ -284,7 +284,8 @@ def camera_delay_candidates(
 ) -> dict[CameraId, list[tuple[float, DelaySource | None]]]:
     """The camera delays (ms) and their sources of the earlier sessions in ``data_root``, for
     each camera, the newest first. Reads at most ``DELAY_SEARCH_SESSIONS`` session.json
-    files. Never raises."""
+    files of real sessions: a synthetic session (format section 6.1) does not count. Never
+    raises."""
     out: dict[CameraId, list[tuple[float, DelaySource | None]]] = {}
     for settings in _recent_settings(data_root, exclude):
         delays = camera_delays_from_json(settings.get(CAMERA_DELAY_KEY))
@@ -304,11 +305,18 @@ def _recent_settings(data_root: Path, exclude: Path | None) -> list[Mapping[str,
     except OSError:
         return []
     out: list[Mapping[str, Any]] = []
-    for folder in folders[:DELAY_SEARCH_SESSIONS]:
+    real = 0
+    for folder in folders:
+        if real >= DELAY_SEARCH_SESSIONS:
+            break
         try:
             data = json.loads((folder / names.SESSION_JSON).read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            real += 1
             continue
+        if isinstance(data, dict) and synthetic_mark(data) is not None:
+            continue  # a synthetic session has no camera delay (format section 6.1)
+        real += 1
         settings = data.get("settings") if isinstance(data, dict) else None
         if isinstance(settings, Mapping):
             out.append(settings)
