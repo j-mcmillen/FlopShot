@@ -217,7 +217,7 @@ Vision 12 adjusts the analysis with real shots until the "complete when" targets
 | Image labels and the trained detector | Vision 9, Vision 10 and Vision 11 |
 | Real shots (step 12) | Vision 12 |
 
-These decisions of the owner apply to this stage (the vision plan, section 3, and the decisions of the owner on 8 December 2026):
+These decisions of the owner apply to this stage (the vision plan, section 3):
 
 - The types of shot are full swings and chips. Putts are later work.
 - Right-handed players only at this time. Left-handed players are later work.
@@ -226,7 +226,7 @@ These decisions of the owner apply to this stage (the vision plan, section 3, an
 - The session calibration occurs at the start of each session, with the calibration fixture. It gives the aim, the level and the distance from the unit to the ball, and it examines the scale.
 - The calibration fixture has a spirit level. The app asks the user if the mat was made level.
 - The session calibration uses calibration flashes. No person uses them before task V3-T9 gives the exposure values and the safe distance in [the safety document](safety.md) (the vision plan, section 4.4).
-- Until the milestone Vision 8 measures the spin, the analysis gives an estimated spin rate from a model (task V4-T8). It never gives this value as a measured value.
+- Until the milestone Vision 8 measures the spin, the analysis gives an estimated spin rate from a model (task V4-T8, issue #150). It never gives this value as a measured value.
 - The movement check is best effort.
 - The vision plan, section 3, gives the accuracy check. The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds the shot data of a second launch monitor as reference data. Issue #138 changes the vision plan for it.
 

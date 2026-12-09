@@ -73,7 +73,7 @@ The computer software must do these functions:
 - Find the club in the images and calculate the speed of the club before the impact.
 - Calculate the speed of the club and the speed of the ball from the radar data.
 - Compare the values from the images with the values from the side radar.
-- Give an estimated spin rate from a model until the milestone Vision 8 measures the spin (task V4-T8). The estimated value is never a measured value.
+- Give an estimated spin rate from a model until the milestone Vision 8 measures the spin (task V4-T8, issue #150). The estimated value is never a measured value.
 - Calculate the measured spin of the ball in a later version (milestone Vision 8).
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
