@@ -116,10 +116,14 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     and the values of a ``Literal[...]`` type (for example the arm state name "bench"). A
     constant deeper in a comparison (``link.request("ready 300").ok == True``) is scanned.
 
-    Also the texts that the code can build from constants (review finding A9): a tuple or a
-    list of two or more text constants (joined with a space, as ``" ".join(words)``), and a
-    ``+`` of text constants (``"ball " + "present"``)."""
+    Also the texts that the code can build from constants (review findings A9 and N18): a
+    tuple or a list of two or more text constants (joined with a space, as
+    ``" ".join(words)``), a ``+`` of text constants (``"ball " + "present"``), ``str.format``
+    and ``%`` of constants, an f-string of constants, and bytes constants
+    (``b"ball present"``). A name that the module gives one text constant counts as that
+    constant in these forms (``W = "present"; f"ball {W}"``)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
+    names = _constant_names(tree)
     skipped: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Compare):
@@ -143,17 +147,40 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
         and isinstance(node.value, str)
         and id(node) not in skipped
     ]
+    # Bytes constants (review N18): a line written to the port without the client.
+    found += [
+        (node.lineno, node.value.decode("utf-8", errors="replace").strip())
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, bytes)
+    ]
     for node in ast.walk(tree):
         if isinstance(node, ast.Tuple | ast.List) and id(node) not in skipped:
-            words = [_text(e) for e in node.elts]
+            words = [_text(e, names) for e in node.elts]
             if len(words) >= 2 and all(w is not None for w in words):
                 found.append((node.lineno, " ".join(w for w in words if w is not None)))
-        elif isinstance(node, ast.BinOp) and id(node) not in skipped:
-            text = _text(node)
+        elif isinstance(node, ast.BinOp | ast.JoinedStr | ast.Call) and id(node) not in skipped:
+            text = _text(node, names)
             if text is not None:
                 found.append((node.lineno, text))
                 skipped.update(id(n) for n in ast.walk(node))  # not its parts again
     return found
+
+
+def _constant_names(tree: ast.AST) -> dict[str, str]:
+    """The names that the module gives exactly one text constant (``W = "present"``)."""
+    values: dict[str, list[str | None]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                text = value.value if isinstance(value, ast.Constant) else None
+                values.setdefault(target.id, []).append(text if isinstance(text, str) else None)
+    return {k: v[0] for k, v in values.items() if len(v) == 1 and v[0] is not None}
 
 
 def _literal_parts(node: ast.AST) -> set[int]:
@@ -168,14 +195,65 @@ def _literal_parts(node: ast.AST) -> set[int]:
     return parts
 
 
-def _text(node: ast.AST) -> str | None:
-    """The text of a constant or of a ``+`` of constants, else None."""
+def _value(node: ast.AST, names: dict[str, str]) -> object:
+    """A constant value for ``format`` and ``%``: a number, or a text (also built), else a
+    marker that is not a constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, int | float):
+        return node.value
+    text = _text(node, names)
+    return _NOT_CONSTANT if text is None else text
+
+
+_NOT_CONSTANT = object()
+
+
+def _text(node: ast.AST, names: dict[str, str] | None = None) -> str | None:
+    """The text of a constant, of a ``+`` of constants, of ``str.format`` or ``%`` of
+    constants, or of an f-string of constants (review N18), else None."""
+    names = names or {}
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.Name) and node.id in names:
+        return names[node.id]
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        left, right = _text(node.left), _text(node.right)
+        left, right = _text(node.left, names), _text(node.right, names)
         if left is not None and right is not None:
             return left + right
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
+        fmt = _text(node.left, names)
+        parts = node.right.elts if isinstance(node.right, ast.Tuple) else [node.right]
+        args = [_value(e, names) for e in parts]
+        if fmt is not None and all(a is not _NOT_CONSTANT for a in args):
+            try:
+                return fmt % tuple(args)
+            except (TypeError, ValueError):
+                return None
+    if isinstance(node, ast.JoinedStr):
+        out: list[str] = []
+        for part in node.values:
+            inner = part.value if isinstance(part, ast.FormattedValue) else part
+            value = _value(inner, names)
+            if value is _NOT_CONSTANT:
+                return None
+            out.append(str(value))
+        return "".join(out)
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "format"
+    ):
+        fmt = _text(node.func.value, names)
+        args = [_value(e, names) for e in node.args]
+        kwargs = {k.arg: _value(k.value, names) for k in node.keywords if k.arg is not None}
+        if (
+            fmt is not None
+            and len(kwargs) == len(node.keywords)
+            and all(a is not _NOT_CONSTANT for a in [*args, *kwargs.values()])
+        ):
+            try:
+                return fmt.format(*args, **kwargs)
+            except (IndexError, KeyError, ValueError):
+                return None
     return None
 
 
@@ -460,6 +538,44 @@ def test_scan_finds_an_arm_command(tmp_path: Path) -> None:
     )
     found = sorted(t for _, t in _string_constants(built) if is_arm_command(t))
     assert found == ["ball present", "ball present", "ready", "ready 300", "ready auto 30"]
+
+
+@pytest.mark.parametrize(
+    ("source", "text"),
+    [
+        ('link.request("{} {}".format("ball", "present"))\n', "ball present"),
+        ('link.request("{} {}".format("ready", 300))\n', "ready 300"),
+        ('link.request("{w} {s}".format(w="ready", s=30))\n', "ready 30"),
+        ('link.request("%s %s" % ("ball", "present"))\n', "ball present"),
+        ('link.request("ready %d" % 300)\n', "ready 300"),
+        ('W = "present"\nlink.request(f"ball {W}")\n', "ball present"),
+        ('link.request(f"ready {300}")\n', "ready 300"),
+        ('A = "ball"\nlink.request(A + " present")\n', "ball present"),
+        ('transport.write(b"ball present\\n")\n', "ball present"),
+        ('transport.write(b"ready 300\\n")\n', "ready 300"),
+    ],
+)
+def test_scan_finds_built_and_bytes_arm_texts(tmp_path: Path, source: str, text: str) -> None:
+    """Review N18: str.format and % of constants, f-strings of constants (also through a
+    name with one text constant), and bytes constants."""
+    module = tmp_path / "m.py"
+    module.write_text(source, "utf-8")
+    found = [t for _, t in _string_constants(module) if is_arm_command(t)]
+    assert text in found
+
+
+def test_scan_does_not_build_texts_with_unknown_values(tmp_path: Path) -> None:
+    module = tmp_path / "m.py"
+    module.write_text(
+        'link.request("{} {}".format(word, "present"))\n'
+        'W = "present"\nW = "absent"\nlink.request(f"ball {W}")\n',
+        "utf-8",
+    )
+    found = [t for _, t in _string_constants(module) if is_arm_command(t)]
+    assert found == []
+    # The constant part of an f-string is a constant of its own (found as before).
+    module.write_text('link.request(f"ready {seconds}")\n', "utf-8")
+    assert [t for _, t in _string_constants(module) if is_arm_command(t)] == ["ready "]
     assert is_arm_command("ready 300") and is_arm_command("@12 ready auto 300")
     assert is_arm_command("ready bench 60") and is_arm_command("bench")
     for line in ("arm", "arm 30", "arm bench 60", "flash 1", "flashtest", "hold", "selftest"):
