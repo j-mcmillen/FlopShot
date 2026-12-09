@@ -296,11 +296,16 @@ def test_only_a_closed_gate_says_that_a_trigger_does_not_start_a_shot(
 ) -> None:
     view = ts.tee_indicator(fake.tee_event(state, gate=gate), armed)
     shown = f"{view.text} {view.hint} {view.detail}"
-    if gate == "open":
+    # The gate value counts only while the strobe can be armed (review finding X7).
+    if gate == "open" and armed and state != "stale":
         assert view.text == ts.GATE_OPEN_TEXT
-    if gate != "closed":
+    if not armed or state == "stale":
+        # A stale status (round 2 of the core: an old status while frames are due) never
+        # gives "TEE READY".
+        assert view.text != ts.GATE_OPEN_TEXT
+    if gate != "closed" or not armed:
         assert NO_SHOT_TEXT not in shown
-    if state == "placed" and gate == "closed":
+    if state == "placed" and gate == "closed" and armed:
         assert view.text == ts.PLACED_TEXT and NO_SHOT_TEXT in view.detail
 
 

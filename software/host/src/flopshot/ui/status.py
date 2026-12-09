@@ -99,6 +99,22 @@ def can_be_armed(arm: Any | None) -> bool:
     return bool(arm.armed) or arm.state in ("armed", "bench") or is_unconfirmed(arm)
 
 
+#: The mark of the core message (source "arm") when a request of the arm manager ended
+#: without its command (``ArmManager.on_job`` in core/arm.py: "<what> not sent: <reason>"),
+#: for example after a refused tee watcher setting (review note N13). The core keeps the text
+#: of the ``ArmState`` ("Not armed. Arm requested.") until the next change of the arm state.
+#: (A text that starts with the word of the arm command is not allowed here: the source scan
+#: of tests/test_core_safety.py. The arm badge uses the message only while the strobe cannot
+#: be armed, thus the messages of the extensions do not change it.)
+ARM_NOT_SENT_MARK = " not sent: "
+
+
+def is_arm_not_sent(message: Any) -> bool:
+    """True for the core message that tells why a request of the arm manager did not go."""
+    text = str(getattr(message, "text", ""))
+    return getattr(message, "source", "") == "arm" and ARM_NOT_SENT_MARK in text
+
+
 def cannot_arm_text(arm: Any | None) -> str:
     """``Cannot arm: <reason>`` when the core cannot arm and the strobe is not armed."""
     if arm is None or arm.can_arm or not arm.reason or can_be_armed(arm):
@@ -132,12 +148,15 @@ def arm_view(
     *,
     wall_now_s: float | None = None,
     maybe_armed_until_s: float | None = None,
+    not_sent: str = "",
 ) -> ArmView:
     """The text of the arm indicator for an ``ArmState`` (contract section 3).
 
     ``arm`` None: no session. ``maybe_armed_until_s`` (wall clock): the arm of the last
     session that can still be on (``AppProxy.maybe_armed_until_s``). ``wall_now_s``: the
-    wall clock now (default ``time.time()``), for the times of day.
+    wall clock now (default ``time.time()``), for the times of day. ``not_sent``: the core
+    message of an arm request that did not arm, after this ``ArmState`` (``is_arm_not_sent``):
+    the tooltip shows it in place of the text of the state while the strobe cannot be armed.
     """
     wall = time.time() if wall_now_s is None else wall_now_s
     last_on = maybe_armed_until_s is not None and wall < maybe_armed_until_s + ARM_END_GRACE_S
@@ -156,6 +175,8 @@ def arm_view(
     left = duration_text(seconds_left(arm.arm_end_ns, now_ns))
     lost = "" if link_connected else " (link lost)"
     details = [arm.text] if arm.text else []
+    if not_sent and not can_be_armed(arm):
+        details = [not_sent]  # in place of "Not armed. Arm requested." (review note N13)
     if cannot_arm_text(arm):
         details.append(cannot_arm_text(arm))
     if armed and not link_connected:
@@ -335,6 +356,9 @@ class StatusRow(QFrame):
         self.arm: Any | None = None
         self.maybe_armed_until_s: float | None = None
         self.tee: Any | None = None
+        #: The core message of an arm request that did not arm, after the last ``ArmState``
+        #: (review note N13), or "".
+        self.arm_not_sent = ""
         self.wall_clock: Callable[[], float] = time.time
         self._now_ns = 0
         # Two lines: each connection with its button below it, then the tee badge and the arm
@@ -386,7 +410,14 @@ class StatusRow(QFrame):
         the stop of the session start."""
         self.arm = arm
         self.maybe_armed_until_s = maybe_armed_until_s
+        self.arm_not_sent = ""  # a new arm state: the core text is current again
         self.refresh()
+
+    def set_arm_not_sent(self, text: str) -> None:
+        """The core message of an arm request that did not arm (``is_arm_not_sent``). It
+        stays until the next ``ArmState`` or the next Ready of the user."""
+        self.arm_not_sent = text
+        self._refresh_arm()
 
     def set_tee(self, event: Any) -> None:
         """The last ``TeeEvent`` of the core (tee watcher, issues #53 and #54)."""
@@ -397,6 +428,7 @@ class StatusRow(QFrame):
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
         self.link_status, self.arm, self.tee = None, None, None
+        self.arm_not_sent = ""
         self.maybe_armed_until_s = maybe_armed_until_s
         self.cameras = {"a": None, "b": None}
         self.refresh()
@@ -424,6 +456,7 @@ class StatusRow(QFrame):
             connected,
             wall_now_s=self.wall_clock(),
             maybe_armed_until_s=self.maybe_armed_until_s,
+            not_sent=self.arm_not_sent,
         )
         _set_badge(self.arm_label, view.text, view.colour, view.detail)
         # The tee indicator depends on the arm state too (the watch flashes while armed).
