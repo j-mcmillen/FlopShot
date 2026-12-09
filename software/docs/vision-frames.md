@@ -250,10 +250,12 @@ If the record has no session calibration, the analysis uses the nominal `R_unit_
 | Ball speed | `ball_speed_mps` | `|v| = √(vx² + vy² + vz²)` | Always 0 or more | - |
 | Vertical launch angle | `vla_deg` | `atan2(vz, √(vx² + vy²))`, in degrees | Positive: up from the X-Y plane of the target frame | −90 to +90 degrees |
 | Horizontal launch angle | `hla_deg` | `atan2(−vy, vx)`, in degrees | Positive: to the right of the target line, seen from behind the ball (velocity toward −Y) | −180 to +180 degrees |
-| Spin rate | `spin_rate_rpm` | `|ω| × 60 / (2π)` | Always 0 or more | - |
+| Spin rate | `spin_rate_rpm` | `√(|ω|² − (ω · u)²) × 60 / (2π)`, with `u = v / |v|` (section 8.3) | Always 0 or more | - |
 | Spin axis | `spin_axis_deg` | Section 8.3 | Positive: the ball curves to the left (a hook for a right-handed player) | −180 to +180 degrees |
 
 The ball speed is the same in each frame, because a rotation does not change the length of a vector.
+
+Owner decision: the spin rate is the part of the spin vector that is perpendicular to the direction of the ball. It is the back spin and the side spin together, without the spin about the direction of the ball (`ω · u`). Thus the pair (`spin_rate_rpm`, `spin_axis_deg`) is the pair that the two fields of OpenGolfSim represent (`spinSpeed`, `spinAxis`). The pair goes to OpenGolfSim without a conversion. The synthetic truth (task V2-T2) and the comparison with the reference data (issue #138) use the same definition. For a usual shot, the difference from `|ω|` is less than 0.5 percent.
 The function `atan2(a, b)` is the angle of the point (b, a), as in the Python function `math.atan2(a, b)`.
 
 ### 8.3 Spin axis
@@ -269,10 +271,19 @@ Definition:
 
 Thus the spin axis angle is in the plane perpendicular to the direction of the ball. It is the angle from `b̂` to the spin vector, positive toward `l̂`.
 
+"Left" and "right" in this section are relative to the start direction of the ball, not to the target line. The left of the ball is the direction `−b̂ = (Ẑ × u) / |Ẑ × u|`. It is horizontal and at 90 degrees to `u`. For a ball that goes along +X, it is +Y. For a ball with a horizontal launch angle, it is not +Y.
+
 - 0 degrees: pure back spin. The spin vector points along `b̂`.
-- Positive: the spin vector tilts from `b̂` toward `l̂` (up). The Magnus force (direction `ω × v`) then has a component to +Y, to the left. The ball curves to the left.
+- Positive: the spin vector tilts from `b̂` toward `l̂` (up). The ball curves to the left.
 - Negative: the ball curves to the right (a slice for a right-handed player).
-- `ω · u` (the spin about the direction of the ball) is not part of the spin axis angle. It is part of the spin rate.
+- `ω · u` (the spin about the direction of the ball) is not part of the spin axis angle. It is not part of the spin rate (section 8.2).
+
+Why the sign is correct: write `ω = |ω⊥| (cos α · b̂ + sin α · l̂) + (ω · u) u`, where α is the spin axis angle. The Magnus force has the direction `ω × v`. Because `b̂ × u = l̂` and `l̂ × u = −b̂`:
+
+    ω × v = |v| · |ω⊥| · (cos α · l̂ + sin α · (−b̂))
+
+The part `cos α · l̂` is the lift. The part `sin α · (−b̂)` is the side force. A positive α gives a side force to the left of the ball (`−b̂`).
+To examine the sign of a spin vector, use `(ω × v) · (−b̂)`: positive is left. Do not use the Y component of `ω × v`: it gives an incorrect answer when the horizontal launch angle is not 0 (section 11.3).
 - An angle of more than 90 degrees, or less than −90 degrees, is top spin. A full swing or a chip does not give top spin. The quality step (task V1-T1) can flag it.
 
 In words for a person: seen from behind the ball, the axis of rotation is a line through the ball. For pure back spin, it is horizontal. For a hook, its left end is lower than its right end.
@@ -300,9 +311,9 @@ For two positions:
 
 Then use the formulas of section 8.2.
 
-## 10. Relation to the OpenGolfSim values
+## 10. Relation to other devices
 
-### 10.1 Table
+### 10.1 OpenGolfSim values
 
 Sources (read on 8 December 2026):
 
@@ -314,15 +325,16 @@ Sources (read on 8 December 2026):
 | `ball_speed_mps` | `ball_speed_mph` | `ballSpeed` (with `"unit": "imperial"`) | mph = m/s / 0.44704 | None | No. The unit is from the output document. |
 | `vla_deg` | `vertical_launch_angle_deg` | `verticalLaunchAngle` | None (degrees) | None. Positive is up. | No. The help pages give the range 0 to 45 degrees, which agrees with positive up. |
 | `hla_deg` | `horizontal_launch_angle_deg` | `horizontalLaunchAngle` | None (degrees) | None (assumption: OpenGolfSim positive is to the right) | **No. Not examined on OpenGolfSim.** The help pages do not give the sign. |
-| `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` and `totalSpin` (same value) | None (RPM) | None | No. The first output sends 0. |
-| `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** |
+| `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` and `totalSpin` (same value) | None (RPM) | None | No. Until Vision 8 measures the spin, the analysis gives a spin rate from a model (task V4-T8), with the status `estimated`. |
+| `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** Until Vision 8, the spin axis has the status `none`. |
 | `club_speed_mps` | None | None | - | - | OpenGolfSim has no field for the club speed (vision plan, section 4.7). The output does not send it. |
 
 Notes:
 
 - 1 mph is exactly 0.44704 m/s.
 - The help pages tell that the vertical launch angle "should be" 0 to 45 degrees. They tell that the horizontal launch angle and the spin axis "should be" −45 to 45 degrees. FlopShot does not limit its values to these ranges. The output decides what to do with a value out of the range (vision plan, section 7).
-- OpenGolfSim does not tell if its spin axis is relative to the direction of the ball or to the target line. This document uses the direction of the ball (section 8.3). For a horizontal launch angle of some degrees, the difference is small. It is not examined.
+- The analysis gives the value status of each value (shot record format, section 12). The OpenGolfSim output uses the status to decide what it sends. That rule is a rule of the output (issue #59), not of this document.
+- OpenGolfSim does not tell how it makes a spin vector from `spinSpeed` and `spinAxis`. This document uses the plane perpendicular to the direction of the ball (section 8.3). Two other planes are possible: the vertical plane perpendicular to the target line, or a tilt from the horizontal plane. The test of section 10.2 finds the first of these. It cannot find the second: the difference from this document is `atan(tan α × cos(vla))` against α. This is 0.21 degrees for a spin axis of 10 degrees at a vertical launch angle of 12 degrees, and 2.9 degrees at 45 degrees (a chip). This item is open.
 - The `result` event of OpenGolfSim has a lateral distance. Its sign is not known.
 
 ### 10.2 Test that examines the signs
@@ -336,6 +348,31 @@ This test needs OpenGolfSim and the OpenGolfSim output. It does not need the boa
 3. Record the sign of the lateral distance of the `result` event for each shot.
 
 If a result is not as expected, the output changes the sign of that value. Update section 10.1 and the output document. Then write "examined" and the date in section 10.1.
+
+Then send four more shots: ball speed 60 m/s, vertical launch angle 12 degrees, spin 3000 RPM. Record the lateral distance of the `result` event for each shot.
+
+| Shot | Horizontal launch angle | Spin axis | Lateral distance |
+| --- | --- | --- | --- |
+| 4 | 0 degrees | 0 degrees | `L4` |
+| 5 | 0 degrees | +10 degrees | `L5` |
+| 6 | +10 degrees | 0 degrees | `L6` |
+| 7 | +10 degrees | +10 degrees | `L7` |
+
+Calculate `ratio = (L7 − L6) / (L5 − L4)`. It compares the curve of the ball at a horizontal launch angle of 10 degrees with the curve at 0 degrees.
+
+- `ratio` is 0.95 or more: OpenGolfSim makes the spin relative to the direction of the ball, as this document does (or as a tilt from the horizontal plane, section 10.1).
+- `ratio` is 0.85 or less: OpenGolfSim makes the spin in the vertical plane perpendicular to the target line. The expected value is then approximately 0.81: a spin axis of +10 degrees relative to the target line is +7.88 degrees relative to the direction of the ball at a horizontal launch angle of 10 degrees, and +9.79 degrees at 0 degrees. The OpenGolfSim output must then convert the spin axis.
+- Between 0.85 and 0.95: not known. Repeat the test with a spin axis of +20 degrees.
+
+These first limits assume that the side force is in proportion to the sine of the spin axis relative to the direction of the ball.
+
+### 10.3 Reference launch monitor (issue #138)
+
+The milestone "Reference data: Rapsodo MLM2PRO comparison" adds a second launch monitor as a reference. Issue #138 writes the content of this section: the signs and the frame of the reference device against the frames of this document.
+
+- The comparison uses the target line of the session calibration (fixture +X). The reference device has its own aim line. Its offset from the target line is a value of the session (issue #138).
+- Compare the launch angles only for sessions with `level_reference` `"spirit_level_adjusted"`, or show the flag `level_not_confirmed` (section 6.4).
+- The spin of the reference device must use the definition of section 8.2 and section 8.3.
 
 ## 11. Worked examples
 
@@ -422,12 +459,12 @@ The ball moves to +X (to the target), to −Y (to the right) and to +Z (up).
 The ball moves to the right (x increases) and up (y decreases) in the image of each camera.
 The disparity `x_a − x_b` is 228.1 pixels for `p1_unit`. Then `Z = 1333.3 × 0.10 / 228.1 = 0.5845 m`, as in `p1_unit`.
 
-### 11.2 Example 2: the sign of the spin axis
+### 11.2 Example 2: the spin axis and the spin rate
 
 **Input:** a ball in the target frame with:
 
     v = (40.0, 0.0, 10.0) m/s
-    ω = (−13.2, −309.4, 52.9) rad/s
+    ω = (6.2, −309.4, 57.8) rad/s
 
 **Step 1: directions.**
 
@@ -439,17 +476,49 @@ The disparity `x_a − x_b` is 228.1 pixels for `p1_unit`. Then `Z = 1333.3 × 0
 **Step 2: components of the spin vector.**
 
     ω · b̂ = 309.4
-    ω · l̂ = (−13.2) × (−0.242536) + 52.9 × 0.970143 = 54.52
-    ω · u = (−13.2) × 0.970143 + 52.9 × 0.242536 = 0.02 (no spin about the direction of the ball)
+    ω · l̂ = 6.2 × (−0.242536) + 57.8 × 0.970143 = 54.571
+    ω · u = 6.2 × 0.970143 + 57.8 × 0.242536 = 20.033 (spin about the direction of the ball)
 
 **Step 3: spin axis and spin rate.**
 
-    spin_axis_deg = atan2(54.52, 309.4) = +9.99 degrees
-    spin_rate_rpm = √(13.2² + 309.4² + 52.9²) × 60 / (2π) = 314.17 × 9.5493 = 3000 RPM
+    spin_axis_deg = atan2(54.571, 309.4) = +10.00 degrees
+    |ω|²          = 6.2² + 309.4² + 57.8² = 99107.64
+    spin_rate_rpm = √(99107.64 − 20.033²) × 60 / (2π) = 314.176 × 9.5493 = 3000.2 RPM
 
-**Check of the sign.** The Magnus force has the direction of `ω × v` = (−3094, 2248, 12376). The Y component is positive. Thus the force is to the left, the ball curves to the left, and the spin axis is positive. This agrees with section 8.3. The OpenGolfSim output sends `spinAxis` = +9.99 without a change of the sign.
+The full length of the spin vector gives 3006.2 RPM. The difference (0.2 percent) is the spin about the direction of the ball. Section 8.2 does not include it.
 
-The mirror ball, with `ω = (13.2, −309.4, −52.9)` rad/s, gives `ω · l̂ = −54.52` and a spin axis of −9.99 degrees: the ball curves to the right.
+**Check of the sign.** `ω × v` = (−3094, 2250, 12376). The left of the ball is `−b̂` = (0, 1, 0). `(ω × v) · (−b̂)` = +2250 is positive. Thus the side force is to the left, the ball curves to the left, and the spin axis is positive. This agrees with section 8.3. The OpenGolfSim output sends `spinSpeed` = 3000.2 and `spinAxis` = +10.00 without a change.
+
+The mirror ball, with `ω = (32.6, −309.4, −48.0)` rad/s, gives `ω · l̂ = −54.474`, a spin axis of −9.99 degrees and a spin rate of 3000.0 RPM. `(ω × v) · (−b̂)` = −2246: the ball curves to the right.
+
+### 11.3 Example 3: the sign of the spin axis with a horizontal launch angle
+
+This example shows why the sign test uses the left of the ball (`−b̂`), not +Y.
+
+**Input:**
+
+    v = (39.0, −7.0, 9.0) m/s           (horizontal launch angle +10.18 degrees, vertical launch angle +12.80 degrees)
+    ω = (−53.1, −309.5, −10.7) rad/s
+
+**Step 1: directions.**
+
+    |v| = √(39² + 7² + 9²) = 40.6325 m/s
+    u   = (0.959823, −0.172276, 0.221498)
+    b̂   = (u × Ẑ) / |u × Ẑ| = (−0.176664, −0.984271, 0)
+    l̂   = b̂ × u = (−0.218014, 0.039131, 0.975161)
+
+**Step 2: components and results.**
+
+    ω · b̂ = (−53.1) × (−0.176664) + (−309.5) × (−0.984271) = 314.013
+    ω · l̂ = (−53.1) × (−0.218014) + (−309.5) × 0.039131 + (−10.7) × 0.975161 = −10.969
+    ω · u = −0.017 (approximately 0)
+    spin_axis_deg = atan2(−10.969, 314.013) = −2.00 degrees
+    spin_rate_rpm = √(314.013² + (−10.969)²) × 9.5493 = 314.204 × 9.5493 = 3000.4 RPM
+
+**Check of the sign.** `ω × v` = (−2860.4, 60.6, 12442.2).
+
+- `(ω × v) · (−b̂)` = −445.7. This is negative: the side force is to the right of the ball. The ball curves to the right. This agrees with the spin axis of −2.00 degrees (a slice).
+- The Y component of `ω × v` is +60.6. A test with +Y gives "left". That answer is incorrect, because the ball does not go along +X.
 
 ## 12. Right-handed player: positions and image directions
 
@@ -511,9 +580,9 @@ This section tells what changes. It does not design the left-handed case.
 | The camera and its driver do not mirror or turn the image. | The definitions of section 4 use the image as the sensor gives it. | Camera probe, issue #26 |
 | OpenGolfSim positive horizontal launch angle is to the right. | The help pages do not give the sign. Most simulator software uses this sign. | Test of section 10.2 |
 | OpenGolfSim positive spin axis is a hook (left). | The OpenGolfSim code example tells this. | Test of section 10.2 |
-| The spin rate is the full length of the spin vector, with the spin about the direction of the ball. | OpenGolfSim has one value, `spinSpeed`, and a copy `totalSpin`. | Owner |
+| The reference launch monitor and FlopShot use the same target line. | The comparison of the horizontal launch angles needs one target line (section 10.3). | Issue #138 |
 | The example values (positions, flash times, session calibration) are not measured. | No board and no fixture exist at this time. | - |
 
 ## 15. Complete when
 
-A developer can calculate the example of section 11.1 by hand and get the same shot data: ball speed 65.07 m/s, vertical launch angle 12.01 degrees and horizontal launch angle 2.50 degrees. A developer can calculate the example of section 11.2 by hand and get a spin axis of +9.99 degrees.
+A developer can calculate the example of section 11.1 by hand and get the same shot data: ball speed 65.07 m/s, vertical launch angle 12.01 degrees and horizontal launch angle 2.50 degrees. A developer can calculate the example of section 11.2 by hand and get a spin axis of +10.00 degrees and a spin rate of 3000.2 RPM. A developer can calculate the example of section 11.3 by hand and get a spin axis of −2.00 degrees, a curve to the right.
