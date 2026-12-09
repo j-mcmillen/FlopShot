@@ -63,6 +63,13 @@ class TeeWatchConfig:
     #: Lit frame minus the unlit frame before it: the mean difference in the zone (grey levels,
     #: 8 bit) that shows strobe light. First value.
     flash_min_delta: float = 8.0
+    #: The ball radius (pixels) that the setup preview measured for each camera when the user
+    #: saved the zones. When a camera has a value, the detector accepts only a ball of about
+    #: this size (review finding M2); without one it uses ``ball_r_min_px``..``ball_r_max_px``.
+    ball_r_ref_px: dict[CameraId, float] = field(default_factory=dict)
+    #: The image size (width, height) of each camera when the user saved its zone. A frame of
+    #: another size makes that camera's view "dark" with a reason (review finding m3).
+    image_sizes: dict[CameraId, tuple[int, int]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

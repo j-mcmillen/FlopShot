@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
-from flopshot.teewatch.types import TeeStatus
+from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
 Level = Literal["info", "warning", "error"]
 
@@ -293,6 +293,11 @@ class TeeEvent:
     watch: bool
     lit: bool
     flash_ok: bool | None
+    #: The tee watcher settings that the core uses for the session (also after a session was
+    #: opened again), so the windows show them as sent (review finding m5). None: not known.
+    config: TeeWatchConfig | None = None
+    #: The on/off setting of the session (``enabled`` above also needs protocol 3).
+    config_enabled: bool = False
 
 
 CoreEvent = (
