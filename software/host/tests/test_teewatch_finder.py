@@ -161,7 +161,7 @@ def test_move_hint(dx: float, dy: float, text: str) -> None:
 
 
 def test_hint_for_each_state() -> None:
-    assert hint_for("ready", (1.0, 1.0)) == ""
+    assert hint_for("placed", (1.0, 1.0)) == ""
     assert hint_for("off", None) == ""
     assert hint_for("no_ball", None) == HINT_NO_BALL == "Put a ball on the tee"
     assert hint_for("moving", (1.0, 1.0)) == HINT_MOVING == "Keep the ball still"

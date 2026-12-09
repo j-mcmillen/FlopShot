@@ -345,7 +345,7 @@ class TeeWatcher:
             state = "stale"
         else:
             shown = {views[c].state for c in cams}
-            state = next((s for s in _STATE_ORDER if s in shown), "ready")
+            state = next((s for s in _STATE_ORDER if s in shown), "placed")
         hint = hint_for(state, offset, stale[0] if stale else None)
         return TeeStatus(t, state, views, dx, dy, still_for, hint)
 

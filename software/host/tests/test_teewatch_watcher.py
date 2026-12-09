@@ -38,7 +38,7 @@ def test_no_zone_is_off() -> None:
     assert status.views == {}
 
 
-def test_still_ball_gives_ready_after_still_s() -> None:
+def test_still_ball_gives_placed_after_still_s() -> None:
     w = watcher()
     # Lit frames at 0.05, 0.15, ... The ball is still from the first lit frame.
     t, views = feed_pairs(w, 0.0, 10, [IN_ZONE])
@@ -55,7 +55,7 @@ def test_still_ball_gives_ready_after_still_s() -> None:
         assert view.still_for_s == pytest.approx(1.0)
         assert view.flash_seen is True
     status = w.status(t)
-    assert status.state == "ready"
+    assert status.state == "placed"
     assert status.hint == ""
     assert status.still_for_s == pytest.approx(1.0)
     assert set(status.views) == {"a", "b"}
@@ -65,7 +65,7 @@ def test_still_s_and_still_px_from_the_config() -> None:
     w = watcher(still_s=0.3)
     t, views = feed_pairs(w, 0.0, 4, [IN_ZONE])
     assert views["a"].state == "still"  # type: ignore[attr-defined]
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
 
 
 def test_small_jitter_is_still() -> None:
@@ -75,7 +75,7 @@ def test_small_jitter_is_still() -> None:
         x = IN_ZONE[0] + (0.6 if i % 2 else -0.6)
         t, views = feed_pairs(w, t, 1, [(x, IN_ZONE[1])])
     assert views["a"].state == "still"  # type: ignore[attr-defined]
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
 
 
 def test_moving_ball() -> None:
@@ -245,12 +245,12 @@ def test_lit_frame_without_a_recent_unlit_frame_uses_the_raw_image() -> None:
 def test_unlit_frames_give_a_view_but_not_the_status() -> None:
     w = watcher()
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE])
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
     # An unlit frame: no light through the filter. Its view is dark, the status stays.
     view = w.feed("a", t, scene([IN_ZONE], lit=False, ball_ambient=4), False)
     assert view.state == "dark"
     assert view.flash_seen is None
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
     assert w.status(t).views["a"].state == "still"
 
 
@@ -266,7 +266,7 @@ def test_stream_mode_with_room_light() -> None:
     assert view.flash_seen is None
     assert view.state == "still"
     assert view.still_for_s == pytest.approx(1.0)
-    assert w.status(t - PERIOD_S).state == "ready"
+    assert w.status(t - PERIOD_S).state == "placed"
 
 
 def test_stream_frames_count_also_with_config_lit() -> None:
@@ -277,7 +277,7 @@ def test_stream_frames_count_also_with_config_lit() -> None:
         for cam in "ab":
             w.feed(cam, t, img, None)
         t += PERIOD_S
-    assert w.status(t - PERIOD_S).state == "ready"
+    assert w.status(t - PERIOD_S).state == "placed"
 
 
 def test_stream_mode_without_light_is_dark() -> None:
@@ -296,13 +296,13 @@ def test_stale_when_a_camera_has_no_fresh_frame() -> None:
     assert status.hint == "No frames from camera B"
     t, views = feed_pairs(w, t, 11, [IN_ZONE])
     last_lit = min(v.t for v in views.values())  # type: ignore[attr-defined]
-    assert w.status(last_lit + 0.5).state == "ready"
+    assert w.status(last_lit + 0.5).state == "placed"
     status = w.status(last_lit + 0.51)
     assert status.state == "stale"
     assert status.hint == "No frames from camera A"
 
 
-def test_ready_needs_every_camera_with_a_zone() -> None:
+def test_placed_needs_every_camera_with_a_zone() -> None:
     w = watcher()
     t = 0.0
     for i in range(11):
@@ -325,14 +325,14 @@ def test_one_camera_zone_only() -> None:
     w = watcher(zones={"b": ZONE})
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE])
     status = w.status(t)
-    assert status.state == "ready"
+    assert status.state == "placed"
     assert set(status.views) == {"b"}
 
 
 def test_reset_forgets_the_frames() -> None:
     w = watcher()
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE])
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
     w.reset()
     assert w.status(t).state == "stale"
     t, views = feed_pairs(w, t, 1, [IN_ZONE])

@@ -55,7 +55,7 @@ def test_nan_time_gives_dark_and_changes_nothing() -> None:
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE])
     view = w.feed("a", math.nan, scene([], lit=True), True)
     assert view.state == "dark"
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
     assert w.status(math.nan).state == "stale"
 
 
@@ -137,7 +137,7 @@ def test_bad_config_values_take_the_defaults(caplog: pytest.LogCaptureFixture) -
     assert cfg.flash_min_delta == default.flash_min_delta
     assert "bad zone" in caplog.text
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE], cameras="a")
-    assert w.status(t).state == "ready"
+    assert w.status(t).state == "placed"
 
 
 def test_radius_range_upside_down_takes_the_defaults() -> None:

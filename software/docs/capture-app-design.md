@@ -618,7 +618,7 @@ The offset in millimetres comes from the radius of the ball image: one pixel is 
 - With `lit` true in the settings, only the lit frames and the stream frames make the status. The unlit frames do not change the status.
 - `stale`: a camera with a zone has no frame in the last `stale_s`.
 - If one camera shows one of these states, the status is the first of: `dark`, `several`, `outside`, `no_ball`, `moving`.
-- `ready`: every camera with a zone shows `still`.
+- `placed`: every camera with a zone shows `still`. The main window shows READY for this state.
 - `dx_mm` and `dy_mm`: the mean of the cameras that see one ball.
 
 The hint uses the image directions of camera A (camera B if camera A has no zone). Left, right, up and down are directions in the image, not on the mat.
@@ -631,7 +631,7 @@ The hint uses the image directions of camera A (camera B if camera A has no zone
 | `outside` | "Move the ball 12 mm left" (an axis with less than 2 mm is not in the hint). "Move the ball into the tee zone" if camera A does not see the ball. |
 | `no_ball` | "Put a ball on the tee" |
 | `moving` | "Keep the ball still" |
-| `ready`, `off` | No hint |
+| `placed`, `off` | No hint |
 
 ### 18.3 Ball-gone check
 
