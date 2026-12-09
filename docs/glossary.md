@@ -43,5 +43,19 @@ These names are the technical names that those rules permit.
 | --- | --- |
 | Controller firmware | The program in the ESP32-S3 on the controller board |
 | Computer software | The programs in the computer that get the images and calculate the shot data |
-| Vision software | The part of the computer software that finds the ball in the images |
-| Shot data | The speed, the launch angles and the spin of the ball for one shot |
+| Vision software | The part of the computer software that finds the ball and the club in the images and calculates the shot data |
+| Shot data | The speed, the launch angles and the spin of the ball, and the speed of the club, for one shot |
+| Analysis | The part of the vision software that calculates the shot data of one record |
+| Detector | The part of the analysis that finds the images of the ball and of the club head in a frame. The radar detector of the firmware and the tee watcher detector are different parts. |
+| Camera calibration | The measurement of the lens of each camera and of the position of camera B relative to camera A. The user does it one time. |
+| Calibration fixture | A 3D-printed part that holds golf balls at known positions. The user puts it on the mat at the start of a session. |
+| Session calibration | The measurement of the aim, the level and the distance to the ball with the calibration fixture, at the start of a session |
+| Calibration flash | A flash for the session calibration. It gives more light than a watch flash. |
+| Unit | The enclosure with the two cameras and the board. It is at the side of the ball. |
+| Target line | The line from the ball to the target on the screen of the simulator |
+| Aim | The direction of the target line relative to the unit |
+| Level | The direction of the horizontal plane relative to the unit |
+| Movement check | The function that finds out if the unit moved after the session calibration |
+| Synthetic session | A session with images that a program calculated from known shot data |
+| Benchmark | The comparison of the analysis with the known shot data of synthetic sessions and with labelled images |
+| Image label | A mark that tells where the ball or the club head is in a frame. It is in the file `annotations.json`. The labels of a shot (club, ball type, player) are in the file `labels.json`. |

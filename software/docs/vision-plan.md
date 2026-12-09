@@ -1,0 +1,444 @@
+# FlopShot vision software and simulator link: plan
+
+## 1. About this document
+
+This document gives the plan for the vision software and for the link to the simulator software.
+It gives a design outline, the milestones and the tasks.
+The work is stage 4 and stage 5 of [the critical path](../../docs/critical-path.md).
+Each task is an issue on GitHub. One person can do one task.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+[The glossary](../../docs/glossary.md) gives the technical names.
+
+Values that show "(first target)" are the first targets.
+Change them when the camera geometry study and the first real shots give data.
+
+## 2. Status
+
+**Status: draft, revision 2, 8 December 2026.** The owner made the decisions in section 3. No code of the vision software exists at this time.
+Revision 2 includes the results of an independent review of this document and four new decisions of the owner.
+The design outline in section 4 is not the design. The first milestone writes the design documents.
+
+## 3. Decisions
+
+| Subject | Decision |
+| --- | --- |
+| Shot data | The software measures the speed of the ball, the vertical launch angle, the horizontal launch angle, the speed of the club and the spin. |
+| Method | The software calculates the shot data with geometry from the two calibrated cameras. A different detector can replace the first detector. |
+| Trained detector | A trained detector is a later milestone. It replaces the first detector only if the benchmark shows that it is better. |
+| Image labels | The app gets a labelling tool. A person marks the ball and the club in the images. |
+| Vision language model (VLM) | A VLM can make image labels as an optional function. It is not necessary for the first version. A person examines a sample of its image labels to measure their accuracy. The first VLM is the Claude API, behind an interface. |
+| Types of shot | Full swings and chips. Putts are later work. |
+| Players | Right-handed players only at this time. Left-handed players are later work. The unit is then on the other side of the ball. |
+| Distance | The unit is 0.5 m to 1.0 m from the ball. The distance can be different in each session. The session calibration measures it. |
+| Data before the board is available | Synthetic images with known shot data. |
+| Aim and level | The user puts a 3D-printed calibration fixture on the mat at the start of a session. The mat gets no marks. |
+| Light for the session calibration | The firmware gets calibration flashes. They give more light than a watch flash. |
+| Movement check | Between the shots, the app finds out if the unit moved. This function is best effort: it gives "not known" if the images do not show a background. |
+| Balls for the spin | Balls with a known pattern first. Balls without a pattern are later work. |
+| Accuracy check | Synthetic shot data, the comparison with the side radar, and the check with the calibration fixture. The system has no second launch monitor. |
+| Sequence | The simulator link and the vision software are parallel work. |
+| Persons | More than one person does the work. Each task is small. |
+| Computer | The capture app and OpenGolfSim operate on the same Windows computer. |
+
+These decisions of the capture app stay applicable: Windows only, records on the local disk only, no record is deleted, Claude reviews and the author merges.
+
+## 4. Design outline
+
+### 4.1 Where the code is
+
+The capture app design (section 16) gives two record consumers for later functions. This plan uses them.
+
+- **Analysis** (package `flopshot.analysis`). It gets each completed record and calculates the shot data. It writes the analysis result (`analysis.json`) in the record folder. It does not change the raw files.
+- **Outputs** (package `flopshot.output`). They get the shot data. The first output is the OpenGolfSim output.
+
+The same analysis code operates in three places: in the app for each live shot, in a command for recorded sessions, and in the benchmark for synthetic sessions.
+
+The cameras have band-pass filters. Thus the cameras see only the light of the strobe. A frame without a flash is dark.
+
+### 4.2 Steps of the analysis
+
+| Step | Input | Output | Notes |
+| --- | --- | --- | --- |
+| 1. Detect | One frame of one camera | The images of the ball (centre, radius, confidence) and of the club head | The first detector uses a threshold, edge points and a circle fit. |
+| 2. Associate | The ball images of the two cameras, the flash times | The flash number of each ball image, and its pair in the other camera | The ball before the impact does not move. It gets the light of all the flashes, thus the analysis finds it in the frame. The object `tee` of the tee watcher gives only an approximate position, and many records do not have it. |
+| 3. Position | The pairs, the camera calibration | One position in three dimensions for each flash | If only one camera shows the ball, the radius of the ball image gives the distance. This result is less accurate. It has no measured horizontal launch angle. |
+| 4. Fit | The positions, the flash times | The speed and the direction, with an uncertainty | The fit includes gravity. |
+| 5. Reference | The direction, the aim and the level of the session | The two launch angles | Only this step uses the position of the unit. |
+| 6. Club | The images of the club head | The speed of the club and the time of the impact | The analysis compares them with the radar and the microphone. |
+| 7. Spin | The ball images for each flash, the positions | The spin rate and the spin axis | For balls with a known pattern. |
+| 8. Quality | All the results | Flags and a confidence for each value | The app does not send a value with a bad confidence as a measured value. |
+
+### 4.3 Calibration
+
+| Type | What it gives | When |
+| --- | --- | --- |
+| Camera calibration | The lens data of each camera, and the position of camera B relative to camera A | One time, with a printed flat target that the user shows in many positions. It stays correct while the two cameras do not move in the enclosure, the filters are installed and the focus is locked. |
+| Session calibration | The aim (the target line), the level, the distance from the unit to the ball, and a check of the camera calibration | At the start of each session, with the calibration fixture. Again when the user moves the unit. |
+| Ball position | The position of the ball before the shot | For each shot, from the frame of the shot. |
+| Movement check | A warning that the unit turned or tilted after the session calibration | For each shot, automatically, best effort. It does not measure the aim. |
+
+The speed of the ball, the speed of the club and the spin do not use the aim and the level. Only the two launch angles use them.
+
+### 4.4 Session calibration with the calibration fixture
+
+The calibration fixture is a 3D-printed part. The user puts it on the mat at the tee position and points it along the target line.
+
+The fixture:
+
+- It holds three golf balls or more at known positions. The balls are not in one line, and they are at two heights or more.
+- The arrangement of the balls is not symmetric. Thus the app cannot read the direction incorrectly.
+- It holds golf balls, thus the fixture does not need a printed mark that shows in infrared light. The first detector finds the balls.
+- It does not replace the camera calibration. One view of a small object does not give the lens data.
+
+The sequence:
+
+1. The user puts the fixture on the mat and starts the session calibration in the app.
+2. The user arms the strobe (Ready key). Only the user arms the strobe.
+3. The controller gives calibration frames with calibration flashes. A calibration flash gives more light than a watch flash. The firmware permits a maximum of 40 microseconds for one flash and 16 flashes in one sequence. The task V3-T9 selects the flash pattern and does the exposure calculation of [the safety document](../../docs/safety.md).
+4. The app keeps the calibration frames in a calibration record of the session.
+5. The fixture solver finds the balls and calculates their positions.
+6. The position and the direction of the fixture give the aim, the level and the distance from the unit to the ball. The app tells the user if the distance is not between 0.5 m and 1.0 m.
+7. The app compares the distances between the balls with the measured dimensions of the printed part. This is a check of the scale and of the two cameras together. A small difference corrects the position of camera B relative to camera A. A large difference tells the user to do the camera calibration again.
+8. The user removes the fixture.
+
+**WARNING: THE STROBE FLASHES DURING THE SESSION CALIBRATION. THE USER IS NEAR THE UNIT AT THIS TIME. THE TASK V3-T9 MUST GIVE THE EXPOSURE VALUES AND THE SAFE DISTANCE IN THE SAFETY DOCUMENT BEFORE A PERSON USES THE CALIBRATION FLASHES.**
+
+The ball gate stays closed during the session calibration. The tee watcher can give the status "placed" for one ball of the fixture. Thus the core gets a state "session calibration". In this state the arm manager does not send `ball present`. The state stays until the fixture solver finds no fixture in the image.
+
+### 4.5 Movement check
+
+The movement check is a best-effort function.
+
+- It uses objects in the background that do not move. It does not use the mat. A mat that moves does not change the launch angles. A unit that turns or tilts changes them.
+- It uses only frames with strobe light: the watch frames with watch flashes, and the frames of the shot.
+- If the frames do not show a background, the result is "not known". The app then cannot tell the user that the unit moved.
+- The task V3-T11 examines early what the cameras see in the real room.
+
+### 4.6 Detector and image labels
+
+- The detector has one interface: one frame goes in, a list of ball and club observations comes out.
+- The first detector uses classical image processing. It also gives the first image labels in the labelling tool.
+- The radius of the ball image is approximately 28 pixels at 1.0 m and 57 pixels at 0.5 m (calculated from the lens of 4 mm and the pixel size of 3 micrometres).
+- The image labels of a record are in a new file, `annotations.json`. Each image label has a source: `finder`, `human` or `vlm`. The file keeps the history of the changes.
+- The trained detector must operate on the computer of the app (CPU or the AMD graphics card) while OpenGolfSim operates.
+
+### 4.7 OpenGolfSim output
+
+The milestone "OpenGolfSim plugin: shot output" contains this work. [The OpenGolfSim output document](opengolfsim-output.md) gives the protocol (issue #57). Pull request #62 adds this document.
+
+The OpenGolfSim help pages (https://help.opengolfsim.com/desktop/apis/, read on 8 December 2026) give this data:
+
+- The Developer API is on TCP port 3111. Each message is one JSON object on one line.
+- A `shot` message has the speed of the ball, the two launch angles, the spin rate and the spin axis. It has no field for the speed of the club.
+- A `device` message has the status `ready` or `busy`.
+- OpenGolfSim sends a `player` event with the club that the player selected.
+- OpenGolfSim sends a `result` event after a shot, with the carry, the height, the roll, the total distance and the lateral distance.
+- The help pages tell that the vertical launch angle "should be" 0 to 45 degrees, and the horizontal launch angle and the spin axis -45 to 45 degrees.
+- The code example tells that a positive spin axis is a hook (left). The help pages do not give the sign of the horizontal launch angle.
+- The help pages do not give an acknowledgement line after a shot.
+
+The output sends the shot data of the analysis result. This plan adds no tasks to that milestone. The owner decided that the items for the OpenGolfSim output go in the review comments of pull request #62.
+
+### 4.8 Synthetic shots
+
+A generator makes the two frames of a shot from known shot data.
+The known shot data are the speed and the launch angles of the ball, the spin, the speed of the club, the position of the ball and the position of the unit.
+The generator writes a session in the shot record format, and a file `truth.json` in each record.
+
+The generator includes these items, because they make a real image difficult:
+
+- An object that does not move gets the light of all the flashes. The ball before the impact, the tee and the mat are much brighter than one image of the ball that moves.
+- After the impact, the club head follows the ball and can cover the first images of the ball.
+- The legs and the shoes of the player are in the image.
+- The strobe is at one side, thus the brightness changes across the ball.
+
+The generator also makes the frames of the session calibration, the watch frames and the flat target of the camera calibration.
+The app can play a synthetic session as live shots (task V2-T7).
+
+## 5. Milestones
+
+The milestones on GitHub have the names "Vision 1" to "Vision 12". The task identifiers (for example V4-T2) are only in this document and in the issues.
+
+```mermaid
+flowchart LR
+    V1[Vision 1: design]
+    V2[Vision 2: synthetic shots]
+    V3[Vision 3: calibration]
+    V4[Vision 4: ball speed and angles]
+    V5[Vision 5: live analysis]
+    V6[Vision 6: club speed]
+    V7[Vision 7: chips]
+    V8[Vision 8: spin]
+    V9[Vision 9: labelling tool]
+    V10[Vision 10: VLM labels]
+    V11[Vision 11: trained detector]
+    V12[Vision 12: real shots]
+    V1 --> V2
+    V1 --> V9
+    V2 --> V3
+    V3 --> V4
+    V4 --> V5
+    V4 --> V6
+    V4 --> V7
+    V4 --> V8
+    V5 --> V12
+    V6 --> V12
+    V7 --> V12
+    V8 --> V12
+    V9 --> V10
+    V9 --> V12
+    V12 --> V11
+```
+
+The graph shows the milestones. It comes from the dependencies of the tasks, with one exception: the task V4-T1 (the first detector) starts with Vision 2, because the fixture solver (V3-T4) and the labelling tool (V9-T3) use it. Section 6 gives the sequence of the tasks.
+
+The column "Labels" gives the labels of the issue. The label `needs-board` shows a task that needs the timing and strobe board.
+
+### Vision 1: design and specs
+
+Write the documents that let several persons do the work at the same time.
+
+Depends on: Nothing.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V1-T1 | #63 | `vision`, `design` | Vision design document: the steps of the analysis, the interface of each step, the error model |
+| V1-T2 | #64 | `vision`, `design` | Coordinate frames and sign conventions, with an example that has numbers |
+| V1-T3 | #65 | `vision`, `design`, `capture-app` | Format of `analysis.json`: values, units, uncertainty, flags, versions |
+| V1-T4 | #66 | `vision`, `design`, `capture-app` | Format of `annotations.json` (image labels) and the sources of an image label |
+| V1-T5 | #67 | `vision`, `design`, `hardware` | Calibration fixture specification: ball positions and heights, tolerances, how the user points it, what the app examines |
+| V1-T6 | #68 | `documentation` | Critical path, software overview and README files agree with the vision plan |
+
+Complete when: Two reviewers approve the pull request of each document.
+
+### Vision 2: synthetic shots and benchmark
+
+Make images of shots with known shot data, and a tool that compares the analysis with these data.
+
+Depends on: Vision 1. No board is necessary.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V2-T1 | #69 | `vision` | Camera and scene model: lens, two cameras, ball, flash pattern, exposure, noise |
+| V2-T2 | #70 | `vision`, `capture-app` | Session writer: synthetic sessions in the shot record format, with `truth.json` |
+| V2-T3 | #71 | `vision` | Club head, player, marked balls, the calibration fixture, the calibration target and a background in the synthetic images |
+| V2-T4 | #72 | `vision` | Shot sets: full swings for each club, chips, different tee positions, a unit that moved, difficult images |
+| V2-T5 | #73 | `vision`, `capture-app` | Benchmark runner: does the analysis on sessions, compares with the truth, writes a report. It runs in CI. |
+| V2-T6 | #74 | `vision`, `design` | Camera geometry study: accuracy against the camera arrangement, for 0.5 m to 1.0 m. It gives the requirements for the enclosure and the fixture. |
+| V2-T7 | #131 | `vision`, `capture-app` | Session player: the app plays a synthetic session as live shots, with the simulated controller |
+
+Complete when: A synthetic session opens in the shot browser as a real session does. The app can play a synthetic session as live shots. The benchmark report runs with an empty analysis.
+
+### Vision 3: calibration, aim and level
+
+Get the camera calibration, and get the aim and the level of each session from the calibration fixture.
+
+Depends on: Vision 1 and Vision 2, the first detector (task V4-T1), and the tee watcher (#53, #54). The tasks V3-T1, V3-T2 and V3-T11 can use the cameras that are available. The task V3-T3 needs a 3D printer.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V3-T1 | #75 | `vision` | Camera calibration tool: printed flat target, capture guide, result for the lenses and for the two cameras together |
+| V3-T2 | #76 | `vision`, `capture-app` | Calibration file, its identifier in the session and in each record, and a calibration window in the app |
+| V3-T3 | #77 | `hardware` | Calibration fixture: the 3D model and the print files, and a procedure to measure the printed part |
+| V3-T4 | #78 | `vision` | Fixture solver: finds the balls of the fixture, gives the aim, the level and the distance, and examines the scale and the two cameras |
+| V3-T5 | #79 | `vision`, `capture-app` | Session calibration in the app: the instructions, the result on the screen, the values in `session.json` |
+| V3-T6 | #80 | `vision` | Movement check (best effort): finds a turn or a tilt of the unit from the background of the frames with light |
+| V3-T7 | #81 | `vision`, `capture-app` | Movement warning in the app, the flag in each record after a movement, and the instruction to do the session calibration again |
+| V3-T8 | #82 | `vision` | Tests with synthetic sessions: fixture at different positions and distances, incorrect scale, unit moved during the session |
+| V3-T9 | #132 | `firmware`, `vision` | Calibration frames: a command of the controller that gives frames with more light, for the session calibration |
+| V3-T10 | #133 | `vision`, `capture-app` | Calibration record: the app keeps the frames of each session calibration. The ball gate stays closed during the calibration. |
+| V3-T11 | #134 | `vision` | Infrared examination: what the two cameras see through their filters in the real room |
+
+Complete when: On synthetic sessions, at 0.5 m and at 1.0 m (first targets): the error of the aim is less than 0.2 degrees. The error of the level is less than 0.2 degrees. The check finds a scale error of 0.5 percent. The movement check finds a turn of the unit of 0.5 degrees when the images show a background.
+
+### Vision 4: ball speed and launch angles
+
+Calculate the speed and the two launch angles of the ball for full swings, from recorded sessions.
+
+Depends on: Vision 2 and Vision 3. The task V4-T1 (the first detector) is an exception: it starts with Vision 2, because the tasks V3-T4 and V9-T3 use it.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V4-T1 | #83 | `vision` | Detector interface, and the first ball detector with a circle fit of less than one pixel |
+| V4-T2 | #84 | `vision` | Association: the flash number of each ball image, and its pair in the other camera |
+| V4-T3 | #85 | `vision` | Ball position in three dimensions for each flash, and the method with one camera |
+| V4-T4 | #86 | `vision` | Speed and launch angles from the positions and the flash times, with an uncertainty |
+| V4-T5 | #87 | `vision` | Quality flags and the rules for the confidence of each value |
+| V4-T6 | #88 | `vision`, `capture-app` | Replay tool: `flopshot-analyse` does the analysis on a session and writes `analysis.json` |
+| V4-T7 | #89 | `vision` | Benchmark result and the error report for full swings |
+
+Complete when: On the synthetic sets of full swings, at 0.5 m and at 1.0 m, for 95 of 100 shots (first targets): the error of the ball speed is less than 1 percent, the error of the vertical launch angle is less than 0.5 degrees, and the error of the horizontal launch angle is less than 0.5 degrees. A result from one camera only does not count.
+
+### Vision 5: live analysis in the app
+
+Do the analysis in the capture app for each shot, and show the shot data.
+
+Depends on: Vision 4, and the session player (task V2-T7).
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V5-T1 | #90 | `vision`, `capture-app` | Analysis as a record consumer, in its own thread |
+| V5-T2 | #91 | `vision`, `capture-app` | Shot data in the main window, with the mark "estimated" or "measured" |
+| V5-T3 | #92 | `vision`, `capture-app` | Shot data in the shot browser, the statistics and the data set export |
+| V5-T4 | #93 | `vision`, `capture-app` | Time test: shot data less than 2 seconds after the impact, while OpenGolfSim operates |
+
+Complete when: A synthetic shot that the app plays as a live shot shows its shot data on the screen in less than 2 seconds.
+
+### Vision 6: club speed from images
+
+Calculate the speed of the club from the images, and compare it with the side radar.
+
+Depends on: Vision 4.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V6-T1 | #94 | `vision` | Club head detector for the frames before the impact |
+| V6-T2 | #95 | `vision` | Speed of the club immediately before the impact, from the images |
+| V6-T3 | #96 | `vision` | Speed of the club and of the ball from the side radar, corrected for the direction of the radar |
+| V6-T4 | #97 | `vision`, `capture-app` | Comparison report for each shot and each session: images against radar, impact time against microphone |
+
+Complete when: On synthetic shots, the error of the speed of the club is less than 3 percent (first target). The comparison report runs on a recorded session.
+
+### Vision 7: chips
+
+Get shot data for slow shots, where the images of the ball overlap.
+
+Depends on: Vision 4, and issue #42. This milestone needs a change of the firmware. The check of the new flash pattern on the board needs the board.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V7-T1 | #98 | `vision`, `design`, `firmware` | Decision: a longer time between flashes for slow shots, different times between flashes, or two frames (#42) |
+| V7-T2 | #99 | `firmware`, `vision` | Firmware change for the flash pattern that the decision selects |
+| V7-T3 | #100 | `vision` | Fit for ball images that touch or overlap |
+| V7-T4 | #101 | `vision` | Benchmark result for chips from 5 m/s to 33 m/s |
+
+Complete when: The synthetic set of chips obeys the targets of Vision 4 down to 5 m/s (first target).
+
+### Vision 8: measured spin with marked balls
+
+Measure the spin rate and the spin axis of a ball that has a known pattern.
+
+Depends on: Vision 4, the camera geometry study (V2-T6) and the infrared examination (V3-T11).
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V8-T1 | #102 | `vision`, `design` | Marking pattern of the ball, selected with the geometry study |
+| V8-T2 | #103 | `vision` | Orientation of the ball for each flash, from the pattern |
+| V8-T3 | #104 | `vision` | Spin rate and spin axis from the rotation between the flashes |
+| V8-T4 | #105 | `vision` | Benchmark result for the spin |
+| V8-T5 | #135 | `vision`, `capture-app` | Marked balls in the capture path: the ball type in the labels, and the ball finders |
+
+Complete when: On synthetic shots (first targets): the error of the spin rate is less than 10 percent and the error of the spin axis is less than 3 degrees.
+
+### Vision 9: labelling tool
+
+Let a person mark the ball and the club in the recorded images, to make data for a trained detector.
+
+Depends on: Vision 1. The task V9-T3 uses the first detector (task V4-T1). No board is necessary. The work can start with the example session and the synthetic sessions.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V9-T1 | #106 | `vision`, `capture-app` | Image label store: reads and writes `annotations.json`, with the history |
+| V9-T2 | #107 | `vision`, `capture-app` | Labelling view in the shot browser: ball circles, club head, image tags. The keyboard is the primary input. |
+| V9-T3 | #108 | `vision`, `capture-app` | First image labels from the detector. The user confirms or corrects them. |
+| V9-T4 | #109 | `vision`, `capture-app` | Review queue: images with no image label, with a low confidence, or where two sources do not agree |
+| V9-T5 | #110 | `vision`, `capture-app` | Export of the image labels in a standard format for detectors, as a part of the data set export |
+
+Complete when: A person can label 100 images in less than 20 minutes (first target). A training script can read the export.
+
+### Vision 10: VLM labelling (optional)
+
+Let a vision language model make labels, and measure how accurate these labels are. This function is optional. It is off by default.
+
+Depends on: Vision 9.
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V10-T1 | #111 | `vision`, `capture-app` | Labeller interface, and the first labeller that uses the Claude API |
+| V10-T2 | #112 | `vision`, `capture-app` | Batch run on selected sessions. A clear message tells that the images go out of the computer. |
+| V10-T3 | #113 | `vision` | Accuracy report: VLM labels against human labels on the same images |
+| V10-T4 | #114 | `vision`, `design` | Decision rule: which types of label the model can supply without a review of each image |
+
+Complete when: The accuracy report exists for 200 images (first target). It tells if the images are synthetic or real.
+
+### Vision 11: trained detector
+
+Train a detector with the labels, and use it only if it is better than the first detector.
+
+Depends on: Vision 9, and the labelled real shots of Vision 12 (task V12-T3).
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V11-T1 | #115 | `vision` | Training set from synthetic images and labelled real images, with a fixed test part |
+| V11-T2 | #116 | `vision` | Model selection and the training script |
+| V11-T3 | #117 | `vision`, `capture-app` | Trained detector behind the detector interface. The circle fit stays as the last step. |
+| V11-T4 | #118 | `vision`, `design` | Benchmark of the trained detector against the first detector, and the decision on the default |
+
+Complete when: The benchmark shows, with its numbers, which detector is the default.
+
+### Vision 12: real-shot tuning and acceptance
+
+Adjust the analysis with real shots until critical path stage 4 and stage 5 are complete.
+
+Depends on: The board, capture app milestone 5, and the milestones Vision 3, 5, 6, 7, 8 and 9. The OpenGolfSim output (#59).
+
+| Task | Issue | Labels | Result |
+| --- | --- | --- | --- |
+| V12-T1 | #119 | `vision`, `needs-board` | Real camera calibration, and the first session calibration with the printed fixture |
+| V12-T2 | #120 | `vision`, `needs-board` | Scale and position check: measured ball positions against the measured dimensions of the printed part |
+| V12-T3 | #121 | `vision`, `needs-board` | Detector adjustment on the first 100 real shots |
+| V12-T4 | #122 | `vision`, `needs-board` | Radar comparison on real shots, and the time check with the microphone |
+| V12-T5 | #123 | `vision`, `needs-board` | Movement check on real images: thresholds for the real background and the real light |
+| V12-T6 | #124 | `vision`, `needs-board` | 50 real shots in a row show in OpenGolfSim |
+| V12-T7 | #136 | `vision`, `needs-board` | Chips and spin on real shots, and a static check of the ball orientation |
+
+Complete when: The lists "complete when" of critical path stage 4 and stage 5 are satisfied.
+
+## 6. Sequence of the tasks
+
+The table comes from the dependencies of the tasks. A task can start when all the tasks that it depends on are complete.
+All the tasks of one group can occur at the same time. A task with "(board)" needs the timing and strobe board.
+
+Some tasks also depend on work that is not in this plan: the tee watcher (#53, #54, pull requests #55 and #56), the OpenGolfSim output (#59, pull request #62) and the firmware issue #42. The issues give these dependencies.
+
+| Group | Tasks that can start |
+| --- | --- |
+| 0 | V1-T1, V1-T2, V1-T3, V1-T4, V1-T5, V1-T6, V3-T11 |
+| 1 | V2-T1, V3-T3, V3-T9, V4-T1, V6-T3, V9-T1 |
+| 2 | V2-T2, V2-T3, V2-T6, V7-T3, V9-T2, V9-T5, V10-T1 |
+| 3 | V2-T4, V2-T5, V2-T7, V3-T1, V3-T6, V6-T1, V8-T1, V9-T3, V9-T4, V10-T2 |
+| 4 | V3-T2, V3-T4, V4-T2, V8-T5, V10-T3 |
+| 5 | V3-T8, V3-T10, V4-T3, V10-T4 |
+| 6 | V3-T5, V4-T4, V6-T2, V8-T2 |
+| 7 | V3-T7, V4-T5, V4-T6, V6-T4, V8-T3, V12-T1 (board) |
+| 8 | V4-T7, V5-T1, V8-T4, V12-T2 (board), V12-T3 (board), V12-T5 (board) |
+| 9 | V5-T2, V5-T3, V5-T4, V7-T1, V11-T1, V12-T4 (board), V12-T6 (board) |
+| 10 | V7-T2, V11-T2 |
+| 11 | V7-T4, V11-T3 |
+| 12 | V11-T4, V12-T7 (board) |
+
+All the tasks without "(board)" can occur before the board is available. The task V7-T2 changes the firmware without the board, but its last check needs the board.
+
+## 7. Risks and items that are open
+
+| Item | Why it is important | Where the plan includes it |
+| --- | --- | --- |
+| No second source for a real ball that moves | Synthetic shot data proves the calculations. The calibration fixture examines positions and scale on real images, but only for balls that do not move. The side radar examines the speeds only. The launch angles and the spin of a real shot have no second source. A time error does not show. | Each report includes this limit. The owner can decide later to make a test rig or to borrow a launch monitor. |
+| Safety of the calibration flashes | The user is near the unit during the session calibration, and the strobe flashes. | Task V3-T9 does the exposure calculation before a person uses the function. |
+| The club and the ball overlap in one frame | After the impact, the club head can cover the first images of the ball. A fast shot can give only two ball images. Issue #42 (two frames) is the alternative. | The synthetic sets include these shots (V2-T3, V2-T4). The targets of Vision 4 apply to them. |
+| Movement check | The check needs a background that shows in strobe light. It can give "not known" for all the shots of a room. A movement of the unit that the check does not find gives incorrect launch angles until the next session calibration. The owner accepts this risk. | Tasks V3-T11 and V3-T6, then task V12-T5 with real images. |
+| Accuracy of the printed fixture | The checks are only as accurate as the known positions of the balls. A printed part can be some tenths of a millimetre different from its model. | The user measures the printed part and gives the measured dimensions to the app (task V3-T3). |
+| The user points the fixture | The target line is the direction of the fixture. An error of the user goes into each horizontal launch angle of the session. | The fixture has a long edge or a sight line (task V1-T5). |
+| Level | The fixture gives the plane of the mat. If the mat is not level, the vertical launch angle has an offset. | Tasks V1-T2 and V1-T5. A spirit level on the fixture is an option. |
+| Distance from 0.5 m to 1.0 m | The size of the ball image, the light on the ball and the accuracy change with the distance. One focus setting must be sharp for the full range. | The camera geometry study (task V2-T6) gives a pass or a fail for each first target at 0.5 m and at 1.0 m. |
+| Position of the cameras | The enclosure is not designed. The accuracy depends on the distance and the angle between the cameras. The horizontal launch angle is the value that depends most on them. | The camera geometry study (task V2-T6) gives the requirements. |
+| Light for the camera calibration and the ball marks | The filters stop the room light. Some printer inks and pens do not show in infrared light. | Task V3-T11 examines this with the cameras that are available. |
+| Marked balls in the capture app | A dark mark can cut the image of a ball into pieces. The checks that decide the automatic extension of the arm time, and the tee watcher, can then fail. | Task V8-T5. |
+| Flash pattern for chips | With 1500 microseconds between the flashes, the ball images overlap below approximately 33 m/s. A longer time between the flashes makes the spin measurement of a chip more difficult. | Vision 7 includes a change of the firmware and a new exposure calculation (#42). |
+| Record files | The files of a record do not change after the record is complete. A newer analysis and the image labels need a rule. | Tasks V1-T3 and V1-T4. |
+| Sessions without a session calibration | A session of real shots without a session calibration has no aim. The aim cannot be calculated later. | Task V12-T1: do a session calibration at the start of each session of real shots. |
+| OpenGolfSim output | These items are open for the OpenGolfSim output: it sends a spin of 0 RPM at this time (the critical path tells to send an estimated spin), the signs of the horizontal launch angle and of the spin axis are not examined, a vertical launch angle can be above 45 degrees or below 0 degrees, and the device status and the events need a connection that stays open. | The review comments of pull request #62. This plan has no tasks for them. |
+| The tee watcher is not merged | The session calibration uses the ball gate. The synthetic sessions include the watch frames. | Merge the pull requests #55 and #56 before the tasks V2-T7, V3-T9 and V3-T10 start. |
+| Left-handed players | The plan does not include them. The unit is then on the other side of the ball, and the ball moves in the other direction in the image. | Task V1-T2 writes what changes, for later work. |
+| Training hardware | The computer of the app has an AMD graphics card. Most training tools use NVIDIA cards. | Task V11-T2. |
