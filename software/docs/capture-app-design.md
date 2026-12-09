@@ -79,6 +79,8 @@ flowchart LR
 | User interface | The windows (section 10). It shows the events of the core and sends the user commands to the core. It does no capture work. |
 | Simulated controller | A program that operates as the controller (issue #25). The tests and the developers use it when no hardware is available. |
 
+The real cameras operate in stream mode by default. The option `--camera-mode trigger` of `flopshot` and `flopshot-record` opens them in trigger mode: then the controller triggers each frame. Use it only with cameras that have the hardware trigger (camera probe, issue #26). Only trigger mode gives the watch frames and the watch flashes of the tee watcher (section 7.3). Stream mode has no watch frames and no watch flashes. The simulator (`--sim`) always uses its test cameras in trigger mode.
+
 ### 5.1 Clocks
 
 - The app uses one clock for all times in the app: `time.perf_counter_ns()`. This clock does not jump when Windows adjusts the system time.
@@ -207,48 +209,52 @@ sequenceDiagram
     C->>K: Camera trigger of the shot (radar trigger)
     C->>A: shot record (gate open)
     Note over C: Lock-out
-    C->>A: watch start, state (gate closed)
+    C->>A: state (gate closed), watch start
     K->>A: First watch frames: is the ball gone?
 ```
 
 The settings:
 
-1. The user sets the tee watcher in the setup preview (`SetTeeWatch`: on or off, a zone for each camera, the still time, the watch flashes). The core writes the settings in `session.json` (shot record format, section 6.1). The default is off.
-2. The firmware changes its watch and gate settings only in IDLE. The core sends them in IDLE (after the `stop` of the session start, after a restart of the controller, and after a change of the settings). It sends them again in the arm job, before each `ready` from IDLE. The order: `set watch_hz 0` (only if the value is not 0), `set watch_flash_div` (2 with watch flashes, else 0), `set watch_hz` (19 in trigger mode, 0 in stream mode), `set watch_flash_width_us 12`, `set ball_gate 1`, `set ball_hold_s 120`. Tee watcher off: `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0` (only the values that change).
-3. If the controller refuses a `set`, the tee watcher is off for that arm. The core then sends the settings for "off", so that the gate does not block the shots. The arm continues. The main window shows the reason.
-4. A controller with protocol version 2 gets no `set` of these settings. The tee watcher is off. The reason is "The controller firmware is older than 0.5.0".
-5. The restore of the session settings after a restart (section 7.2, step 4) does not send these five settings. Step 2 sends them.
+1. The user sets the tee watcher in the setup preview (`SetTeeWatch`: on or off, a zone for each camera, the still time, the watch flashes). The core writes the settings in `session.json` (shot record format, section 6.1). The default is off. If the user sets the tee watcher off while the app's arm uses it, the app sends `stop`: the firmware keeps the watch flashes and the closed gate until the end of the arm. The message is "The tee watcher was switched off. Push R to arm again."
+2. The cameras with a zone must be in one mode (all trigger or all stream). Else the tee watcher is off, and the reason tells it.
+3. The firmware changes its watch and gate settings only in IDLE. The core sends them in IDLE (after the `stop` of the session start, after a restart of the controller, and after a change of the settings). It sends them again in the arm job, before each `ready` from IDLE. The order: `set watch_hz 0` (only if the value is not 0), `set watch_flash_div` (2 with watch flashes, else 0), `set watch_hz` (19 in trigger mode, 0 in stream mode), `set watch_flash_width_us 12`, `set ball_gate 1`, `set ball_hold_s 120`. Tee watcher off: `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0` (only the values that change). Just after `stop` the firmware can wait 2.5 s before the acknowledgement of a watch `set` (controller link 8.1). The core waits 3.5 s for each `get` and `set` of these settings. The settings in IDLE do not start while an arm job waits or runs: the arm job sends them.
+4. If a `set` fails (refused, or no acknowledgement), the core sends the settings for "off", so that the gate does not block the shots. Then a last `get` decides. If the controller has the complete settings for "on" that the app wants, the tee watcher is on for the arm. If it has the complete settings for "off", the tee watcher is off for that arm, the arm continues, and the main window shows the reason. Else the settings of the controller are not known: the arm command does not go, and the user pushes R again.
+5. A controller with protocol version 2 gets no `set` of these settings. The tee watcher is off. The reason is "The controller firmware is older than 0.5.0".
+6. The restore of the session settings after a restart (section 7.2, step 4) does not send these five settings. Step 3 sends them.
 
 The watch frames (trigger mode):
 
 1. The controller triggers the cameras 19 times each second while the gate is closed (rule R13). Frame i has its trigger at `start_us` + i x `period_us` of the `watch` start record. Every second frame has a watch flash (frame index 0, 2, 4 ...).
-2. The core changes the controller times to app times with the relation of the clocks. It finds the frames of a watch run in the rings of the camera services by their time. The index of a frame is round((frame time - camera delay - start) / period). The camera delay is the median `frame_delay_ms` of the recent shot records. If no shot record gives it, the core uses the time of the first frame of the run (frame 0).
-3. A watch run ends at the `watch` stop record, a `state` record with `watch` false, the ok acknowledgement of `ball present`, a `shot` record, a disarm, a restart or a lost link. After the end, only frames up to the last frame of the schedule (with a margin of 15 ms) are watch frames.
-4. The core takes each watch frame from the ring. Thus a watch frame never goes into a shot record and never becomes an orphan frame. A watch frame that leaves the ring by its time is dropped, not written. The core gives the watch frames to the detector thread and then drops them.
-5. The camera service permits the watch frames: its limit for a camera that streams in trigger mode is 5 frames each second plus the watch rate.
+2. The core changes the controller times to app times with the relation of the clocks of that moment (the clocks drift: the core calculates the start of the run again at each use). It finds the frames of a watch run in the rings of the camera services by their time. The index of a frame is round((frame time - camera delay - start) / period).
+3. The camera delay of a run comes from all its frames: the median of (frame time - start) modulo the period of the last 64 frames of each camera (the phase). Thus a missing frame 0 or a late frame does not change it, and the phase follows a drift of the clocks. The whole periods come from the last value of the run, else from the known camera delay: the median `frame_delay_ms` of the recent shot records, the delay that the index test found, or the value in `session.json` (also of the newest earlier session; shot record format, section 6.1). The core forgets the measured delay of a camera when the camera connects again.
+4. The index test: before the health check gives "Watch flash not seen", the core compares the mean grey level near the zone of the frames that it called lit with the other frames. If other frames are the bright ones (by `flash_min_delta` or more), the index of that camera was wrong by whole frames: the core corrects it, writes a message, and judges again after 2 s more. It corrects each camera once in a run.
+5. A watch run ends at the `watch` stop record, a `state` record with `watch` false, the ok acknowledgement of `ball present`, a `shot` record, a new `watch` start, the end of the arm (a `state` record with `idle`, the acknowledgement of `stop`, the end of the arm time) or a restart. A lost link does not end it: the firmware can continue the watch frames. After the end, the frames to a quarter period after the last frame of the schedule are watch frames.
+6. A run that `ball present` ended: a shot can start some milliseconds after the last watch frame. The frames from a quarter period before the last watch frame of the schedule stay in the rings. At the `shot` record, the frames nearer to the first camera trigger of the shot than to the last watch frame (both plus the camera delay) stay for the shot record; the others are watch frames. Without a `shot` record, the frames are watch frames after `radar_post_ms` + 0.5 s.
+7. The core takes each watch frame from the ring. Thus a watch frame never goes into a shot record and never becomes an orphan frame. A watch frame that leaves the ring by its time is dropped, not written. The core gives the watch frames to the detector thread (one job for each run) and then drops them.
+8. The camera service permits the watch frames: its limit for a camera that streams in trigger mode is 5 frames each second plus the watch rate. The core sets the watch rate only while the tee watcher can operate on protocol 3 in trigger mode, or while the controller makes watch frames.
 
-Stream mode: the controller gives no watch frames and no watch flashes (`watch_hz` 0). The core gives the newest stream frame of each camera with a zone to the detector, a maximum of 20 frames each second for each camera. The setup preview also uses stream mode: the main window can show the status of the tee watcher while the preview is open.
+Stream mode: the controller gives no watch frames and no watch flashes (`watch_hz` 0). `TeeEvent.lit` and `tee.lit` of the record are false. The core gives the newest stream frame of each camera with a zone to the detector, a maximum of 20 frames each second for each camera. The setup preview also uses stream mode: the main window can show the status of the tee watcher while the preview is open.
 
 The ball gate:
 
-1. The detector gives the status "placed" when the ball is in the zone of each camera and still for `still_s` (1 s). Then the core asks the arm manager to send `ball present` (section 9.2).
-2. The core treats the gate as open only after the ok acknowledgement of `ball present`. A `state` record with the gate "open" can come a short time before the gate opens. Then the core keeps the gate "closed".
-3. When the gate opens, the core resets the detector and keeps the status of that moment (the position of the ball and the still time).
+1. The detector gives the status "placed" when the ball is in the zone of each camera and still for `still_s` (1 s). Then the core asks the arm manager to send `ball present` (section 9.2). Only a status of this arm counts: a status from frames after the first `watch` start of the arm (trigger mode) or after the first `state` record of the arm (stream mode). At the end of the arm, at a stop and at a restart, the core clears the status and resets the detector.
+2. A `state` record with the gate "open" shows the gate as open (a trigger is possibly live). The core does its work of the opening (item 3) only after the ok acknowledgement of `ball present`: the record can come a short time before the gate opens. If the acknowledgement does not come (a time-out after 4.5 s, or a lost link), the firmware possibly opened the gate: the core sends `ball absent`. The gate is not known until the next `state` record or the acknowledgement of `ball absent`; it shows as open, and no `ball present` goes.
+3. When the gate opens, the core resets the detector and keeps the status of that moment (the position of the ball and the still time). If a shot starts before the acknowledgement, the core does this at the start of the shot.
 4. Stream mode: the core sends `ball absent` when the status is not "placed" for 0.5 s while the gate is open.
 5. In trigger mode the cameras are free while the gate is open (no watch frames). The gate closes at the start of a shot, after `ball_hold_s` (120 s), at `ball absent`, at the end of the arm, and at `stop`, a fault or a restart.
 
 After the shot:
 
 1. A shot with the gate open gets the object `tee` in `shot.json` (shot record format, section 5.8). `gone` is `null` there.
-2. After the lock-out the watch frames start again. The core gives the first 0.5 s of frames to the detector and then asks for the check `gone`. Stream mode: the check starts with the `state` record after the lock-out. If the frames do not arrive, the check runs 2 s after its start with the frames that it has.
+2. After the lock-out the watch frames start again. The core gives the first 0.5 s of frames of the new `watch` start to the detector and then asks for the check `gone`. Stream mode: the check starts with the first `state` record after the end of the lock-out (the trigger time of the shot record plus `radar_post_ms` and `lockout_ms` of its settings), at the latest 1 s after that end. A `state` record during the lock-out (an extension of the arm time) does not start it. If the frames do not arrive, the check runs 2 s after its start with the frames that it has.
 3. The result goes into `labels.json` (`tee`) through the label path of the storage writer. `shot.json` is not written again.
-4. "still_there": the core sets the false-trigger report of that record with the history source "auto". The false-trigger key and undo remove it. "gone" and "unknown": no report.
+4. "still_there": the core sets the false-trigger report of that record with the history source "auto", and writes the `report` event. The false-trigger key and undo remove it. If the record has a false-trigger report already (the user pushed the key first), the core changes only `tee`: no event and no warning. "gone" and "unknown": no report.
 5. The core does not send `ball present` until the check of the last shot is complete.
 6. If the arm ends or the controller restarts before the check starts, the check does not run. `gone` stays `null`.
 
 The real-shot rule and the automatic extension of the arm time do not change (section 9).
 
-The core sends `TeeEvent` to the user interface when a value changes, a maximum of 10 events each second: on or off, the reason, the status of the detector, the gate, the watch frames, the watch flashes and the result of the health check.
+The core sends `TeeEvent` to the user interface when a value changes, a maximum of 10 events each second: on or off, the reason, the status of the detector, the gate, the watch frames, the watch flashes, the result of the health check, and the settings of the session (`config`, `config_enabled`: also after the app opened a session again). While the strobe is armed, on or off, the watch frames and the watch flashes are those of the controller for this arm (`lit`: the `flash_div` of the running watch frames); in IDLE, on or off is the session setting with protocol 3.
 
 ## 8. Missed shot, reports and labels
 
@@ -418,18 +424,18 @@ The ball gate:
 
 - `ball present` opens the gate. Only the arm manager sends it, through its `ArmLink`. The guard of the link client accepts it only with the arm key, and only as exactly the two words `ball present`. Any other line that starts with `ball` needs the key too, except `ball` and `ball absent`.
 - `ball absent` closes the gate. Any part of the core can send it (`SafeLink`). The `SafeLink` refuses all other `ball` lines except `ball`.
-- The arm manager sends `ball present` only for the app's normal arm, with no stop intention and no fault, in the same arm session, and only while the tee watcher sees the status "placed" with a new status. It checks these rules again just before the send.
-- `ball present` and `ball absent` go in their own job thread. The firmware sends the acknowledgement of `ball present` only after the end of the last watch frame (up to `shutter_timeout_us`). Thus `stop` (in the job thread of the arm manager) never waits for it.
-- `stop` removes a `ball present` that waits in the queue. A restart of the controller and the end of the session do the same.
-- The source-code test also finds the text `ball present`: only `core/arm.py` can contain it.
+- The arm manager sends `ball present` only for the app's normal arm, with no stop intention and no fault, in the same arm session, and only while the tee watcher sees the status "placed" with a new status of this arm. It checks these rules again just before the send.
+- `ball present` and `ball absent` go in their own job thread. The firmware sends the acknowledgement of `ball present` only after the end of the last watch frame and the records of its sequencer (approximately 2.4 s on a slow link; it refuses after 3 s). The app waits 4.5 s. Thus `stop` (in the job thread of the arm manager) never waits for it.
+- `stop` removes a `ball present` that waits in the queue. A restart of the controller and the end of the session do the same. The end of the session does not wait for a `ball present` on its way: it sends `stop` at once, and again after the `ball present` (so `stop` is the last command). A late acknowledgement of `stop` after a `state` record with `idle` gives no warning.
+- The source-code test also finds the text `ball present`, also when the code makes it from constants (a tuple or a list of words, or `+`). Only `core/arm.py` and the two guard modules can contain it: `link/client.py` (the guard of the link) and `core/safety.py` (the `ArmLink`), with exactly that text.
 
 The health check (trigger mode with watch flashes):
 
 - The check starts 2 s after the `watch` start record.
-- If the lit frames of each camera with a zone show no strobe light (`flash_seen` false) for 2 s in a row, the app sends `stop` and shows the fault "Watch flash not seen".
+- The check uses the lit frames of the last 2 s of each camera with a zone. If less than 20 % of them show strobe light (`flash_seen` true) on each camera, the app sends `stop` and shows the fault "Watch flash not seen". A lit frame without a judgement of the detector (`flash_seen` null) counts as not seen. Before the fault, the core does the index test (section 7.3).
 - If a camera with a zone gives no watch frame for 1 s while the `watch` tick records of the controller show new frames, the app sends `stop` and shows the fault "No watch frames".
-- The fault is as a fault of the controller (section 9.1): one fault window, one `stop`, no arm until the user closes the window. Then the user must push Ready again. `TeeEvent.flash_ok` is false.
-- The times (2 s, 2 s, 1 s) are first values.
+- The fault is as a fault of the controller (section 9.1): one fault window, one `stop`, no arm until the user closes the window. Then the user must push R again. `TeeEvent.flash_ok` is false.
+- The times (2 s, 2 s, 1 s) and the share (20 %) are first values.
 
 ## 10. Screens
 
@@ -627,11 +633,15 @@ Ctrl+C in the console window of the app has the same effect as the end of the ap
 | Free disk space less than 2 GB | Does not arm. Sends `stop` after the current record if armed. If no record is open, sends `stop` immediately. Tells the user. |
 | `fault` record, or `state` with `fault` `true` | Section 9 |
 | Tee watcher: protocol version less than 3 | The tee watcher is off. The reason is "The controller firmware is older than 0.5.0". The capture continues as with firmware 0.4.0. |
-| Tee watcher: the controller refuses a watch or gate setting | The tee watcher is off for that arm. The app sends the settings for "off" and shows the reason (section 7.3). The arm continues. |
+| Tee watcher: the controller refuses a watch or gate setting, or does not acknowledge it | The app sends the settings for "off" and reads the settings again (section 7.3). Complete "off": the tee watcher is off for that arm, the app shows the reason, and the arm continues. Settings not known: the arm command does not go; the user pushes R again. |
+| Tee watcher: the user sets it off while the app's arm uses it | `stop`. "The tee watcher was switched off. Push R to arm again." |
+| Tee watcher: the cameras with a zone are in different modes | The tee watcher is off. The reason tells it. |
 | Tee watcher: the detector is not installed or does not start | The tee watcher is off. The reason starts with "Tee watcher not available". |
-| Tee watcher: no strobe light in the lit watch frames | Fault "Watch flash not seen": `stop`, fault window, push Ready again (section 9.2) |
-| Tee watcher: no watch frames while the controller makes them | Fault "No watch frames": `stop`, fault window, push Ready again (section 9.2) |
-| Tee watcher: `ball present` refused or not acknowledged | Shows the text. The app tries again after 1 s while the status is "placed". The gate stays closed for the app until an ok acknowledgement. |
+| Tee watcher: no strobe light in the lit watch frames | The index test first (section 7.3). Then fault "Watch flash not seen": `stop`, fault window, push R again (section 9.2) |
+| Tee watcher: no watch frames while the controller makes them | Fault "No watch frames": `stop`, fault window, push R again (section 9.2) |
+| Tee watcher: `ball present` refused | Shows the text. The app tries again after 1 s while the status is "placed". |
+| Tee watcher: `ball present` not acknowledged | `ball absent`. The gate shows as open until a `state` record or the acknowledgement of `ball absent` tells it (section 7.3). |
+| Tee watcher: the link is lost during the watch frames | The watch run continues: its frames stay watch frames, not orphan frames. |
 | Tee watcher: the detector is too slow | The app drops watch frames (it takes them from the rings) and shows a warning. |
 | Controller setting: no answer to `set` | Reads the settings again with `get` and shows them. If `get` shows the new value, the app keeps it as the session value. |
 | Controller setting: `set` done, `get` failed | Keeps the sent value as the session value (section 7.2, step 4) and records it in `events.jsonl`. |

@@ -4,7 +4,9 @@
   cameras in trigger mode with synthetic balls (runner/simulate.py). The simulated
   controller gives a shot each ``--every`` seconds while it is armed.
 - ``--port COM5`` or ``--tcp HOST:PORT``: the controller; the OpenCV cameras in stream mode
-  (as ``flopshot-record``), or no cameras with ``--no-cameras``.
+  (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
+  opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
+  trigger mode gives the watch frames and the watch flashes of the tee watcher.
 
 The entry point (``flopshot/__main__.py``) calls ``flopshot.cameras.prepare_environment()``
 before this module is imported.
@@ -48,18 +50,28 @@ class AppOptions:
     every: float = 15.0
     seed: int | None = None
     start_dialog: bool = True
+    #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
+    camera_mode: str = "stream"
+
+
+#: The modes of the real cameras (``--camera-mode``).
+CAMERA_MODES = ("stream", "trigger")
 
 
 def real_cameras(options: AppOptions) -> dict[str, Any]:
-    """The OpenCV cameras in stream mode (as ``flopshot-record``), or none."""
+    """The OpenCV cameras in the mode of ``camera_mode`` (default stream, as
+    ``flopshot-record``), or none."""
     if options.no_cameras:
         return {}
+    if options.camera_mode not in CAMERA_MODES:
+        raise ValueError(f"camera mode must be stream or trigger, not {options.camera_mode!r}")
     from flopshot.cameras.assignment import CameraSelection, make_locators
     from flopshot.cameras.opencv_layer import OpenCvCameraLayer
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(options.camera_a, options.camera_b))
-    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), "stream") for c in ("a", "b")}
+    mode = options.camera_mode
+    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), mode) for c in ("a", "b")}
 
 
 def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
