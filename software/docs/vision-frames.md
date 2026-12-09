@@ -1,0 +1,495 @@
+# FlopShot vision: coordinate frames and sign conventions
+
+## 1. About this document
+
+This document defines the coordinate frames, the axes, the angles and the signs that the vision software uses.
+All parts of the vision software, the synthetic shots, the calibration and the OpenGolfSim output use these definitions.
+[The vision design](vision-design.md) links to this document. It does not define an axis or a sign again.
+The text obeys the writing rules of ASD-STE100, Simplified Technical English.
+An STE checker tool did not examine the text.
+[The glossary](../../docs/glossary.md) gives the technical names.
+
+Issue #64 is the record of this specification. [The vision plan](vision-plan.md) gives the scope (task V1-T2).
+
+Values that show "(first value)" are not measured. Change them when the camera geometry study (task V2-T6) and the first real shots give data.
+
+## 2. Status
+
+**Status: draft, 8 December 2026.** No code uses these definitions at this time.
+
+- Right-handed players only. Section 13 tells what changes for a left-handed player. It does not design that case.
+- The position of camera B relative to camera A is not designed. This document uses the symbol `b` (baseline). The examples use an assumed value (section 14).
+- The sign of the horizontal launch angle and the sign of the spin axis are **not examined on OpenGolfSim**. Section 10.2 gives the test that examines them.
+
+## 3. Summary of the frames
+
+| Name | Identifier | Origin | Axes | Unit | Transform to the next frame | Data that gives the transform |
+| --- | --- | --- | --- | --- | --- | --- |
+| Image coordinates | - | Centre of the top-left pixel | `x` to the right, `y` down | Pixel | Image coordinates to camera frame (section 4.3) | Camera calibration: lens data of each camera |
+| Camera frame A | `cam_a` | Optical centre of camera A | X right in the image, Y down in the image, Z out of the lens along the optical axis | Metre | Equal to the unit frame | - |
+| Camera frame B | `cam_b` | Optical centre of camera B | As camera frame A, for camera B | Metre | `R_unit_cam_b`, `t_unit_cam_b` (section 5.2) | Camera calibration: position of camera B relative to camera A |
+| Unit frame | `unit` | Equal to camera frame A | Equal to camera frame A | Metre | `R_unit_fixture`, `t_unit_fixture` (section 6.2) | Session calibration |
+| Fixture frame | `fixture` | Reference point of the calibration fixture | +X along the target line to the target, +Y to the left of the target line, +Z up, perpendicular to the base of the fixture | Metre | Translation to the ball centre (section 7) | Ball position of the shot |
+| Target frame | `target` | Centre of the ball before the impact, for each shot | Parallel to the axes of the fixture frame | Metre | - | - |
+
+The sequence of the transforms is: image coordinates, camera frame (A or B), unit frame, fixture frame, target frame.
+The launch angles and the spin axis are in the target frame.
+The ball speed and the spin rate do not use the session calibration (vision plan, section 4.3).
+
+All the frames are right-handed: the X axis multiplied (cross product) by the Y axis gives the Z axis.
+
+### 3.1 Notation
+
+- A position is a column vector of three numbers in metres. `p_unit` is a position in the unit frame.
+- `R_a_b` is a 3 by 3 rotation matrix and `t_a_b` is a vector in metres. They change a position from frame `b` to frame `a`:
+
+  `p_a = R_a_b · p_b + t_a_b`
+
+- The columns of `R_a_b` are the X, Y and Z axes of frame `b`, given in frame `a`. `t_a_b` is the origin of frame `b`, given in frame `a`.
+- The inverse: `p_b = R_a_bᵀ · (p_a − t_a_b)`. `ᵀ` is the transpose.
+- A direction (a velocity or a spin vector) changes with the rotation only: `v_a = R_a_b · v_b`.
+- In code, use 64-bit floating-point numbers. Store a rotation matrix as a list of 3 rows, each a list of 3 numbers. Store a vector as a list of 3 numbers. The field names in the files are given by the documents that own the files (section 3.2).
+
+### 3.2 Who stores which value
+
+| Value | Symbol | Defined in this document | File and field names |
+| --- | --- | --- | --- |
+| Lens data of camera A and camera B | `fx`, `fy`, `cx`, `cy`, distortion | Section 4.3 (meaning only) | Calibration file: task V3-T2 (#76). The lens model: task V3-T1 (#75). |
+| Position of camera B relative to camera A | `R_unit_cam_b`, `t_unit_cam_b` | Section 5.2 | Calibration file: task V3-T2 (#76) |
+| Aim, level, distance | `R_unit_fixture`, `t_unit_fixture` | Section 6 | Session calibration record: tasks V3-T5 (#79) and V3-T10 (#133). `analysis.json` gives the identifier `session_calibration_id` (task V1-T3). |
+| Ball position of the shot | `p0_unit` | Section 7 | `analysis.json` (task V1-T3) |
+| Shot data | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` | Section 8 | `analysis.json` (task V1-T3) |
+
+## 4. Image coordinates
+
+### 4.1 Definition
+
+- The unit is the pixel. Values are decimal numbers, because the detector gives positions of less than one pixel.
+- `x` increases to the right. `y` increases down.
+- The point (0, 0) is the centre of the top-left pixel. Thus the centre of the pixel in column `i` and row `j` is (`i`, `j`).
+- The top-left corner of the image is (−0.5, −0.5). The bottom-right corner is (1279.5, 799.5) for an image of 1280 by 800 pixels.
+- The centre of the image is (639.5, 399.5).
+- Row 0 is the first row of the image file (the top row of a PNG file).
+
+This convention is the convention of OpenCV. Thus lens data from OpenCV applies without a change.
+
+### 4.2 Ball observation
+
+The detector gives the image of the ball as a circle: centre `x`, `y` and radius `r`, all in image coordinates (pixels), and a `confidence` from 0 to 1.
+The values are in the raw image, before the correction of the lens distortion.
+
+The nominal focal length is 4 mm / 3 micrometres = 1333.3 pixels (first value; the camera calibration gives the real value).
+The radius of the ball image is approximately `r = 1333.3 × 0.021335 / Z`, with `Z` in metres. This gives approximately 28 pixels at 1.0 m and 57 pixels at 0.5 m.
+
+### 4.3 From image coordinates to a camera frame
+
+The camera calibration gives the lens data of each camera: the focal lengths `fx` and `fy` (pixels), the principal point `cx`, `cy` (image coordinates) and the distortion coefficients.
+
+Without distortion, a point (X, Y, Z) of the camera frame, with Z > 0, has these image coordinates:
+
+    x = fx · X / Z + cx
+    y = fy · Y / Z + cy
+
+The inverse gives a direction (a ray), not a position: `(X/Z, Y/Z) = ((x − cx) / fx, (y − cy) / fy)`.
+The analysis first removes the distortion from (x, y), then uses these equations.
+Two cameras (section 5), or the radius of the ball image (one camera), give the position along the ray.
+
+Note: when the ball is far from the optical axis, the image of the ball is not a full circle. The centre of the image is then not exactly the image of the ball centre. The vision design (task V1-T1) decides if the analysis corrects this.
+
+### 4.4 Cases that fail
+
+- **Mirrored or turned image.** If a camera or its driver sends a mirrored image, or an image turned by 180 degrees, these definitions are not correct for that image. The camera probe (issue #26) and the camera calibration (task V3-T1) must find this. The capture app stores the image without a change (shot record format, section 5.4).
+- **Different image size.** The definitions apply to all sizes. The lens data apply only to the image size of the camera calibration. The analysis must reject a frame with a different `width` or `height`.
+
+## 5. Camera frames and the unit frame
+
+### 5.1 Camera frame A and camera frame B
+
+- Origin: the optical centre of the camera. It is in the lens, approximately 4 mm in front of the sensor.
+- +X: to the right in the image (the direction of increasing `x`).
+- +Y: down in the image (the direction of increasing `y`).
+- +Z: out of the lens, along the optical axis, toward the scene.
+- Unit: metre.
+
+This is the camera frame of OpenCV.
+
+### 5.2 Unit frame
+
+Owner decision: **the unit frame is camera frame A.** Thus `p_unit = p_cam_a`.
+
+The camera calibration gives the position of camera B in the unit frame:
+
+    p_unit = R_unit_cam_b · p_cam_b + t_unit_cam_b
+
+- `t_unit_cam_b` is the optical centre of camera B in the unit frame. Its length is the baseline `b`.
+- The columns of `R_unit_cam_b` are the axes of camera B in the unit frame.
+
+OpenCV (`stereoCalibrate`) gives `R` and `T` in the other direction: `p_cam_b = R · p_cam_a + T`. Change them as follows:
+
+    R_unit_cam_b = Rᵀ
+    t_unit_cam_b = −Rᵀ · T
+
+The same flash lights the ball for the two cameras. Thus the two images of one flash show the ball at the same time. The analysis pairs them (vision plan, section 4.2, step 2).
+
+### 5.3 The unit frame and the physical unit
+
+The unit frame is fixed to the enclosure. It does not change when the unit moves. The aim and the level (section 6) change when the unit moves.
+The enclosure is not designed (system overview, section 4). Section 12 gives the orientation of the cameras that this document assumes.
+
+## 6. Fixture frame and session calibration
+
+### 6.1 Fixture frame
+
+- Origin: the reference point of the calibration fixture. The user puts the fixture so that the reference point is at the tee position. The calibration fixture specification (task V1-T5) defines the reference point.
+- +X: along the target line, to the target. The pointing feature of the fixture gives this direction.
+- +Z: up, perpendicular to the base of the fixture. When the base is on the mat, +Z is perpendicular to the plane of the mat.
+- +Y: to the left of the target line, seen from behind the ball. +Y = +Z × +X (right-handed axes).
+- Unit: metre.
+
+The calibration fixture specification gives the positions of the fixture balls `B1`, `B2`, `B3`, ... in this frame.
+
+### 6.2 Transform from the fixture frame to the unit frame
+
+The session calibration gives `R_unit_fixture` and `t_unit_fixture`:
+
+    p_unit = R_unit_fixture · p_fixture + t_unit_fixture
+
+`R_unit_fixture` is a rotation matrix: its columns are unit vectors at 90 degrees to each other, and its determinant is +1.
+The fixture solver (task V3-T4) must give a matrix with these properties. If it fits the three columns one at a time, it must make them orthogonal before it stores them.
+
+### 6.3 Target line, aim, level and distance
+
+| Name | Definition | How to get it from the session calibration |
+| --- | --- | --- |
+| Target line | The +X axis of the fixture frame: the line through the reference point, in the direction to the target | - |
+| Aim | The direction of the target line (the fixture +X axis) in the unit frame. A unit vector. | Column 1 of `R_unit_fixture` |
+| Level | The direction of the fixture +Z axis in the unit frame. A unit vector. | Column 3 of `R_unit_fixture` |
+| Distance | The length from the origin of the unit frame (the optical centre of camera A) to the reference point of the fixture. Metres. | `|t_unit_fixture|` |
+
+The fixture +Y axis in the unit frame is column 2 of `R_unit_fixture`. It is equal to level × aim. Thus the aim and the level give the full rotation.
+
+The distance must be 0.5 m to 1.0 m (owner decision). The distance can be different in each session. If it is out of this range, the app tells the user (vision plan, section 4.4, step 6).
+
+The target line goes through the reference point. The target on the screen of the simulator is far away. Thus the analysis uses a line parallel to the target line through the ball of the shot (section 7). The lateral distance between the ball and the reference point does not change the launch angles.
+
+### 6.4 The level, with and without a spirit level
+
+The definition of the level is always the same: **the direction of the fixture +Z axis in the unit frame**. The fixture +Z axis is perpendicular to the base of the fixture. Only the physical meaning of this direction changes:
+
+| Fixture | What the fixture +Z axis is | Effect on the shot data |
+| --- | --- | --- |
+| No spirit level. The base is on the mat. | The perpendicular to the mat. | The vertical launch angle is relative to the plane of the mat, not to the horizontal plane. If the mat rises 1 degree toward the target, each vertical launch angle is 1 degree less than relative to the horizontal plane. A slope to the side changes the horizontal launch angle and the spin axis by a small value. |
+| A spirit level, and the user adjusts the fixture or the mat until the spirit level shows level. | The true vertical, in the limit of the accuracy of the spirit level and of the adjustment. | The vertical launch angle is relative to the horizontal plane. |
+| A spirit level, but the user does not adjust. | The perpendicular to the mat, as without a spirit level. The spirit level only tells the user that the mat is not level. | As without a spirit level. |
+
+The glossary defines the level as "the direction of the horizontal plane relative to the unit". That is correct only if the base of the fixture is level.
+
+A mat that is not level gives an offset of the vertical launch angle. 1 degree of slope is more than the first target of Vision 4 (0.5 degrees). The calibration fixture specification (task V1-T5) decides if the fixture has a spirit level.
+
+### 6.5 Checks that use these definitions
+
+The fixture solver (task V3-T4) can do these checks. The values are first values.
+
+| Check | Expected for a right-handed player | Failure |
+| --- | --- | --- |
+| Distance `|t_unit_fixture|` | 0.5 m to 1.0 m | The app tells the user to move the unit. |
+| Side of the unit: the y value of the unit origin in the fixture frame, `−(R_unit_fixtureᵀ · t_unit_fixture)` | Less than 0 (the unit is on the −Y side) | The unit is on the side of a left-handed player, or the fixture points away from the target. |
+| Aim, X component (column 1, row 1 of `R_unit_fixture`) | More than 0.5 (first value): the target line goes to the right in the image | The camera is turned or the fixture points the wrong way. |
+| Level, Y component (column 3, row 2 of `R_unit_fixture`) | Less than −0.5 (first value): up in the scene is up in the image | The camera is upside down or turned on its side. |
+
+## 7. Target frame
+
+- Origin: the centre of the ball before the impact. The analysis finds it for each shot from the frame of the shot (vision plan, section 4.2, step 2). Its position in the unit frame is `p0_unit`.
+- Axes: parallel to the axes of the fixture frame of the session calibration that applies to the shot.
+- Unit: metre.
+
+The transform from the unit frame to the target frame:
+
+    p_target = R_unit_fixtureᵀ · (p_unit − p0_unit)
+    v_target = R_unit_fixtureᵀ · v_unit
+
+The launch angles and the spin axis use only directions. Thus they do not use `p0_unit` and `t_unit_fixture`. The positions in the target frame use `p0_unit`.
+
+If the record has no session calibration, the target frame is not known. The analysis then gives no measured launch angle. The quality flag is `no_session_calibration`. The vision design (task V1-T1) gives the rule.
+
+## 8. Shot data: definitions and signs
+
+### 8.1 Input vectors
+
+- `v = (vx, vy, vz)`: the velocity of the ball immediately after the impact, in the target frame, in m/s.
+- `ω = (ωx, ωy, ωz)`: the spin vector of the ball, in the target frame, in radians per second. The direction obeys the right-hand rule: when the thumb of the right hand points along `ω`, the fingers show the direction of the rotation.
+
+### 8.2 Formulas
+
+| Value | Key | Formula | Sign | Range |
+| --- | --- | --- | --- | --- |
+| Ball speed | `ball_speed_mps` | `|v| = √(vx² + vy² + vz²)` | Always 0 or more | - |
+| Vertical launch angle | `vla_deg` | `atan2(vz, √(vx² + vy²))`, in degrees | Positive: up from the X-Y plane of the target frame | −90 to +90 degrees |
+| Horizontal launch angle | `hla_deg` | `atan2(−vy, vx)`, in degrees | Positive: to the right of the target line, seen from behind the ball (velocity toward −Y) | −180 to +180 degrees |
+| Spin rate | `spin_rate_rpm` | `|ω| × 60 / (2π)` | Always 0 or more | - |
+| Spin axis | `spin_axis_deg` | Section 8.3 | Positive: the ball curves to the left (a hook for a right-handed player) | −180 to +180 degrees |
+
+The ball speed is the same in each frame, because a rotation does not change the length of a vector.
+The function `atan2(a, b)` is the angle of the point (b, a), as in the Python function `math.atan2(a, b)`.
+
+### 8.3 Spin axis
+
+Owner decision: FlopShot uses the sign of OpenGolfSim. **Positive is a hook: the ball curves to the left.** This sign is **not examined on OpenGolfSim** (section 10.2).
+
+Definition:
+
+1. Calculate the direction of the ball: `u = v / |v|`.
+2. Calculate the back spin direction: `b̂ = (u × Ẑ) / |u × Ẑ|`. `Ẑ = (0, 0, 1)` is the +Z axis of the target frame. `b̂` is horizontal and at 90 degrees to `u`. For a ball that goes along +X, `b̂ = (0, −1, 0)`.
+3. Calculate the lift direction: `l̂ = b̂ × u`. `l̂` is at 90 degrees to `u` and to `b̂`. For a ball that goes along +X, `l̂ = (0, 0, 1)`.
+4. The spin axis angle is `atan2(ω · l̂, ω · b̂)`, in degrees.
+
+Thus the spin axis angle is in the plane perpendicular to the direction of the ball. It is the angle from `b̂` to the spin vector, positive toward `l̂`.
+
+- 0 degrees: pure back spin. The spin vector points along `b̂`.
+- Positive: the spin vector tilts from `b̂` toward `l̂` (up). The Magnus force (direction `ω × v`) then has a component to +Y, to the left. The ball curves to the left.
+- Negative: the ball curves to the right (a slice for a right-handed player).
+- `ω · u` (the spin about the direction of the ball) is not part of the spin axis angle. It is part of the spin rate.
+- An angle of more than 90 degrees, or less than −90 degrees, is top spin. A full swing or a chip does not give top spin. The quality step (task V1-T1) can flag it.
+
+In words for a person: seen from behind the ball, the axis of rotation is a line through the ball. For pure back spin, it is horizontal. For a hook, its left end is lower than its right end.
+
+Cases that fail:
+
+- `|v|` is 0, or `v` is vertical (`vx` and `vy` are 0): `b̂` has no direction. The spin axis is not defined. Its value status is `none`.
+- The part of `ω` perpendicular to `u` is approximately 0: the spin axis is not defined. Its value status is `none`. The vision design (task V1-T1) gives the limit.
+
+### 8.4 Units in the files
+
+Owner decision: the files store SI units with the unit in the key: m/s for speeds, degrees for angles, RPM for the spin rate. Only the OpenGolfSim output changes the speeds to miles per hour.
+Times in the shot record are in microseconds of controller time (`flash_us`, shot record format section 5.4). Change a difference of two flash times to seconds: `Δt = (t2 − t1) × 10⁻⁶`.
+
+## 9. From positions to the velocity
+
+The analysis gets one ball position for each flash, in the unit frame, with the flash time. The vision design (task V1-T1) gives the fit: it uses all the positions and includes gravity.
+
+The hand example in section 11 uses only two positions and does not include gravity. The difference is small: gravity changes the vertical speed by `g × Δt / 2` = 9.81 × 0.0015 / 2 = 0.007 m/s in this example. This changes the vertical launch angle by approximately 0.006 degrees.
+
+For two positions:
+
+    v_unit   = (p2_unit − p1_unit) / Δt
+    v_target = R_unit_fixtureᵀ · v_unit
+
+Then use the formulas of section 8.2.
+
+## 10. Relation to the OpenGolfSim values
+
+### 10.1 Table
+
+Sources (read on 8 December 2026):
+
+- [The OpenGolfSim output document](opengolfsim-output.md) and the class `OpenGolfSimShot`. They are on the branch `tivoysasi/opengolfsimplugin` (pull request #62).
+- The OpenGolfSim facts in the vision plan, section 4.7.
+
+| FlopShot value | `OpenGolfSimShot` field | OpenGolfSim field | Unit conversion | Sign conversion | Examined on OpenGolfSim |
+| --- | --- | --- | --- | --- | --- |
+| `ball_speed_mps` | `ball_speed_mph` | `ballSpeed` (with `"unit": "imperial"`) | mph = m/s / 0.44704 | None | No. The unit is from the output document. |
+| `vla_deg` | `vertical_launch_angle_deg` | `verticalLaunchAngle` | None (degrees) | None. Positive is up. | No. The help pages give the range 0 to 45 degrees, which agrees with positive up. |
+| `hla_deg` | `horizontal_launch_angle_deg` | `horizontalLaunchAngle` | None (degrees) | None (assumption: OpenGolfSim positive is to the right) | **No. Not examined on OpenGolfSim.** The help pages do not give the sign. |
+| `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` and `totalSpin` (same value) | None (RPM) | None | No. The first output sends 0. |
+| `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** |
+| `club_speed_mps` | None | None | - | - | OpenGolfSim has no field for the club speed (vision plan, section 4.7). The output does not send it. |
+
+Notes:
+
+- 1 mph is exactly 0.44704 m/s.
+- The help pages tell that the vertical launch angle "should be" 0 to 45 degrees. They tell that the horizontal launch angle and the spin axis "should be" −45 to 45 degrees. FlopShot does not limit its values to these ranges. The output decides what to do with a value out of the range (vision plan, section 7).
+- OpenGolfSim does not tell if its spin axis is relative to the direction of the ball or to the target line. This document uses the direction of the ball (section 8.3). For a horizontal launch angle of some degrees, the difference is small. It is not examined.
+- The `result` event of OpenGolfSim has a lateral distance. Its sign is not known.
+
+### 10.2 Test that examines the signs
+
+This test needs OpenGolfSim and the OpenGolfSim output. It does not need the board.
+
+1. Send a shot: ball speed 60 m/s (134.2 mph), vertical launch angle 12 degrees, horizontal launch angle +5 degrees, spin 3000 RPM, spin axis 0 degrees.
+   Expected: the ball goes to the right of the target line and does not curve.
+2. Send the same shot with horizontal launch angle 0 degrees and spin axis +15 degrees.
+   Expected: the ball starts on the target line and curves to the left.
+3. Record the sign of the lateral distance of the `result` event for each shot.
+
+If a result is not as expected, the output changes the sign of that value. Update section 10.1 and the output document. Then write "examined" and the date in section 10.1.
+
+## 11. Worked examples
+
+### 11.1 Example 1: from two ball positions to the ball speed and the launch angles
+
+All the input values are examples. They are not measured. The positions have 0.1 mm resolution.
+
+**Input 1: session calibration.**
+
+    R_unit_fixture = | 0.998477  −0.052336   0.017428 |
+                     | 0.008101  −0.173410  −0.984816 |
+                     | 0.054564   0.983458  −0.172722 |
+
+    t_unit_fixture = (−0.1009, −0.0008, 0.7469) m
+
+Meaning:
+
+- Aim (column 1): (0.998477, 0.008101, 0.054564). The target line goes to the right in the image of camera A, and a little away from the camera.
+- Level (column 3): (0.017428, −0.984816, −0.172722). Up in the scene is approximately up in the image (−Y). The camera looks down by approximately 10 degrees.
+- Distance: √(0.1009² + 0.0008² + 0.7469²) = **0.7537 m**. This is in the range 0.5 m to 1.0 m.
+- Side check (section 6.5): the unit origin in the fixture frame is `−R_unit_fixtureᵀ · t_unit_fixture` = (0.0600, −0.7400, 0.1300) m. The y value is less than 0. Thus the unit is on the side of a right-handed player.
+
+**Input 2: ball position of the shot (target frame origin).**
+
+    p0_unit = (−0.0901, −0.0294, 0.7373) m
+
+**Input 3: two ball positions and their flash times.** The positions are in the unit frame. The flash times are from `flash_us` of the frame.
+
+| Flash | Flash time (`flash_us`, controller time) | Position in the unit frame (m) |
+| --- | --- | --- |
+| 1 | 48 213 600 µs | `p1_unit` = (−0.0607, −0.0351, 0.7366) |
+| 2 | 48 215 100 µs | `p2_unit` = (0.0351, −0.0536, 0.7342) |
+
+**Step 1: time between the flashes.**
+
+    Δt = (48 215 100 − 48 213 600) × 10⁻⁶ s = 0.0015 s
+
+**Step 2: velocity in the unit frame.**
+
+    p2_unit − p1_unit = (0.0958, −0.0185, −0.0024) m
+    v_unit = (0.0958, −0.0185, −0.0024) / 0.0015 = (63.8667, −12.3333, −1.6000) m/s
+
+**Step 3: velocity in the target frame.** Multiply by the transpose: each component is the dot product of one column of `R_unit_fixture` with `v_unit`.
+
+    vx = 0.998477 × 63.8667 + 0.008101 × (−12.3333) + 0.054564 × (−1.6000) =  63.5822 m/s
+    vy = −0.052336 × 63.8667 + (−0.173410) × (−12.3333) + 0.983458 × (−1.6000) = −2.7773 m/s
+    vz = 0.017428 × 63.8667 + (−0.984816) × (−12.3333) + (−0.172722) × (−1.6000) = 13.5355 m/s
+
+**Step 4: shot data.**
+
+    ball_speed_mps = √(63.5822² + 2.7773² + 13.5355²) = 65.07 m/s
+    vla_deg        = atan2(13.5355, √(63.5822² + 2.7773²)) = atan2(13.5355, 63.6428) = 12.01 degrees
+    hla_deg        = atan2(2.7773, 63.5822) = 2.50 degrees
+
+**Result:**
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `ball_speed_mps` | 65.07 | 145.55 mph for the OpenGolfSim output |
+| `vla_deg` | 12.01 | Up |
+| `hla_deg` | 2.50 | To the right of the target line |
+
+A calculated ball gave these positions. Its speed was 65.0 m/s, its vertical launch angle 12.0 degrees and its horizontal launch angle 2.5 degrees. The 0.1 mm resolution of the positions causes the small differences.
+
+The speed of `v_unit` is also 65.07 m/s. A rotation does not change the speed. Thus the ball speed does not need the session calibration.
+
+A hand calculation with a calculator must give the same values to ±0.01 m/s and ±0.01 degrees.
+
+**Check (optional): the positions in the target frame.** `p_target = R_unit_fixtureᵀ · (p_unit − p0_unit)`:
+
+- `p1_target` = (0.0293, −0.0012, 0.0062) m
+- `p2_target` = (0.1246, −0.0054, 0.0265) m
+
+The ball moves to +X (to the target), to −Y (to the right) and to +Z (up).
+
+**Check (optional): the image coordinates.** This check uses the nominal lens (fx = fy = 1333.3 pixels, cx = 639.5, cy = 399.5, no distortion). For camera B, it uses the assumption of section 14: camera B is parallel to camera A, at `t_unit_cam_b` = (0.10, 0, 0) m. For this arrangement, `x_b = x_a − fx × b / Z`.
+
+| Position | Camera A (x, y) | Camera B (x, y) | Ball image radius |
+| --- | --- | --- | --- |
+| `p0_unit` | (476.6, 346.3) | (295.7, 346.3) | 38.6 pixels |
+| `p1_unit` | (529.6, 336.0) | (348.6, 336.0) | 38.6 pixels |
+| `p2_unit` | (703.2, 302.2) | (521.6, 302.2) | 38.7 pixels |
+
+The ball moves to the right (x increases) and up (y decreases) in the image of each camera.
+The disparity `x_a − x_b` is 181.0 pixels for `p1_unit`. Then `Z = 1333.3 × 0.10 / 181.0 = 0.7366 m`, as in `p1_unit`.
+
+### 11.2 Example 2: the sign of the spin axis
+
+**Input:** a ball in the target frame with:
+
+    v = (40.0, 0.0, 10.0) m/s
+    ω = (−13.2, −309.4, 52.9) rad/s
+
+**Step 1: directions.**
+
+    |v| = √(40² + 10²) = 41.2311 m/s
+    u   = (0.970143, 0, 0.242536)
+    b̂   = (u × Ẑ) / |u × Ẑ| = (0, −0.970143, 0) / 0.970143 = (0, −1, 0)
+    l̂   = b̂ × u = (−0.242536, 0, 0.970143)
+
+**Step 2: components of the spin vector.**
+
+    ω · b̂ = 309.4
+    ω · l̂ = (−13.2) × (−0.242536) + 52.9 × 0.970143 = 54.52
+    ω · u = (−13.2) × 0.970143 + 52.9 × 0.242536 = 0.02 (no spin about the direction of the ball)
+
+**Step 3: spin axis and spin rate.**
+
+    spin_axis_deg = atan2(54.52, 309.4) = +9.99 degrees
+    spin_rate_rpm = √(13.2² + 309.4² + 52.9²) × 60 / (2π) = 314.17 × 9.5493 = 3000 RPM
+
+**Check of the sign.** The Magnus force has the direction of `ω × v` = (−3094, 2248, 12376). The Y component is positive. Thus the force is to the left, the ball curves to the left, and the spin axis is positive. This agrees with section 8.3. The OpenGolfSim output sends `spinAxis` = +9.99 without a change of the sign.
+
+The mirror ball, with `ω = (13.2, −309.4, −52.9)` rad/s, gives `ω · l̂ = −54.52` and a spin axis of −9.99 degrees: the ball curves to the right.
+
+## 12. Right-handed player: positions and image directions
+
+- The player stands on the +Y side of the target line (to the left of the ball, seen from behind the ball). The player looks toward −Y.
+- The unit is on the −Y side of the target line, opposite the player. It looks toward +Y, at the ball.
+- Assumption (section 14): each camera is installed upright: the top of the image is up in the scene. The optical axis is approximately horizontal or looks down a little.
+
+Nominal orientation of camera A (no turn and no tilt):
+
+| Camera axis | Direction in the fixture frame |
+| --- | --- |
+| +X (right in the image) | +X: to the target |
+| +Y (down in the image) | −Z: down |
+| +Z (optical axis) | +Y: from the unit across the ball, toward the player |
+
+Thus the nominal `R_unit_fixture` is:
+
+    | 1   0   0 |
+    | 0   0  −1 |
+    | 0   1   0 |
+
+Movement in the image of camera A and of camera B (when camera B has approximately the orientation of camera A):
+
+| Movement in the scene | Movement in the image |
+| --- | --- |
+| The ball goes to the target (+X) | The ball image goes to the right (`x` increases). The ball before the impact is in the left part of the image. |
+| The ball goes up (positive vertical launch angle) | The ball image goes up (`y` decreases). |
+| The ball goes to the right of the target line (positive horizontal launch angle, −Y) | The ball comes nearer to the unit. The ball image becomes larger, and the disparity between the cameras increases. |
+| The ball goes to the left of the target line (negative horizontal launch angle, +Y) | The ball image becomes smaller. |
+| The club head comes to the ball before the impact | From the left of the image to the right. |
+
+The legs and the shoes of the player are behind the ball in the image (farther from the unit).
+
+## 13. Left-handed player: what changes
+
+This section tells what changes. It does not design the left-handed case.
+
+- **Position of the unit.** The player stands on the −Y side. The unit is on the +Y side, opposite the player, and looks toward −Y.
+- **The frames do not change.** The fixture frame keeps +X to the target, +Y to the left and +Z up. The target frame and the formulas of section 8 do not change.
+- **Nominal orientation.** Camera +X is −X of the fixture frame, camera +Z is −Y. The nominal `R_unit_fixture` becomes:
+
+      | −1   0   0 |
+      |  0   0  −1 |
+      |  0  −1   0 |
+
+- **Image directions.** The ball and the club go from the right to the left of the image (`x` decreases). A positive horizontal launch angle (to the right, −Y) takes the ball away from the unit: the ball image becomes smaller. The vertical direction does not change.
+- **Signs.** The horizontal launch angle keeps its sign (positive is to the right). The spin axis keeps its sign (positive curves to the left). For a left-handed player, positive is then a slice, not a hook. The owner must decide if the data keep these signs or mirror them, and how OpenGolfSim expects the data of a left-handed player. This is not known.
+- **Session calibration checks (section 6.5).** The expected side of the unit becomes y > 0, and the expected X component of the aim becomes less than 0. The session needs a value that tells the hand of the player.
+- **Calibration fixture.** The fixture is seen from the other side. The arrangement of the balls must still be identified without error from that side, and the pointing feature must be usable. The calibration fixture specification (task V1-T5) tells what changes.
+- **Parts that use the direction in the image.** For example: the association of the ball images with the flash numbers, the search for the ball before the impact, the club detector and the synthetic shot generator. Each must take the direction from the hand of the player, not from a fixed value.
+- **Camera B.** If the user turns the full unit to the other side, camera B is on the other side of camera A along the target line. The camera calibration gives this. No change is necessary.
+
+## 14. Assumptions
+
+| Assumption | Why | Who confirms |
+| --- | --- | --- |
+| Camera B is parallel to camera A, at `t_unit_cam_b` = (0.10, 0, 0) m (baseline `b` = 0.10 m, toward the target). Used only in the optional image check of section 11.1. | The position of camera B is not designed. | Camera geometry study, task V2-T6 (#74) |
+| Each camera is installed upright: the top of the image is up in the scene. | The enclosure is not designed. The image directions of section 12 and the checks of section 6.5 use it. | Enclosure design |
+| The camera and its driver do not mirror or turn the image. | The definitions of section 4 use the image as the sensor gives it. | Camera probe, issue #26 |
+| OpenGolfSim positive horizontal launch angle is to the right. | The help pages do not give the sign. Most simulator software uses this sign. | Test of section 10.2 |
+| OpenGolfSim positive spin axis is a hook (left). | The OpenGolfSim code example tells this. | Test of section 10.2 |
+| The spin rate is the full length of the spin vector, with the spin about the direction of the ball. | OpenGolfSim has one value, `spinSpeed`, and a copy `totalSpin`. | Owner |
+| The example values (positions, flash times, session calibration) are not measured. | No board and no fixture exist at this time. | - |
+
+## 15. Complete when
+
+A developer can calculate the example of section 11.1 by hand and get the same shot data: ball speed 65.07 m/s, vertical launch angle 12.01 degrees and horizontal launch angle 2.50 degrees. A developer can calculate the example of section 11.2 by hand and get a spin axis of +9.99 degrees.
