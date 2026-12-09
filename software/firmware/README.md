@@ -7,7 +7,7 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.4.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 2 of [the controller link](../docs/controller-link.md) (section 7).
+The firmware is version 0.5.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 3 of [the controller link](../docs/controller-link.md) (section 8).
 
 **Nobody has run this version on hardware.** The build has no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
 
@@ -24,6 +24,8 @@ The firmware is version 0.4.0. It operates the strobe, the cameras, the micropho
 - It accepts requests with a number from the capture app and answers each one with an `ack` record (version 2).
 - It extends the arm time on request (`ready` while armed, `ready auto`). The rules are in the firmware (rule R5).
 - It sends the data of the last 1 s to 10 s on request (`dump`), while the capture continues.
+- It makes watch frames while it waits for a ball: it triggers the two cameras at a fixed rate and gives a short watch flash on some frames (0.5.0, section "The shot sequence").
+- It has a ball gate: in a normal arm with `ball_gate` 1, a trigger starts a shot only after the app sends `ball present` (0.5.0, rule R12).
 - It does not start Wi-Fi or Bluetooth.
 
 The radar detection (version 0) is a **placeholder**. It finds more signal power than usual. It does not find a club. Do not use it to decide that the club detection operates.
@@ -44,19 +46,22 @@ The owner loaded the bring-up build (0.1.0) on the controller board on 6 Decembe
 | `hold` | Holds the flash command high for 1 ms, one time. Only in bench arm with an empty bank (less than 2.0 V). |
 | `flashtest [width_us]` | Measures the bank voltage before one flash and 5 ms after it. The default width is 40 us. |
 | `selftest [count] [width_us] [period_us]` | Loop-back test from GPIO8 to GPIO12. Only when the strobe is disarmed. The defaults are 4 pulses, 12 us and 1000 us. The limits are the same as for `flash`. |
-| `status` | Shows the state, the arm mode, the seconds that remain, the bank voltage, the number of flashes and the last fault |
+| `status` | Shows the state, the arm mode, the seconds that remain, the bank voltage, the number of flashes and the last fault. 0.5.0: also the ball gate and the watch counts. |
 | `ready [seconds]` | In IDLE: normal arm, then the sequencer waits for a trigger. The default time is 30 s. The maximum time is 600 s. In a normal arm session: user extension (section "Extension of the arm time"). |
 | `ready bench [seconds]` | Bench arm, then the sequencer waits for a trigger. The rules of `arm bench` are applicable. Only in IDLE. |
 | `ready auto [seconds]` | Automatic extension of a normal arm session (section "Extension of the arm time"). Not in IDLE. |
 | `stop` | Sets the flash command to low, then ARM to low. The sequencer goes to IDLE. This command always operates. |
-| `trig` | Manual trigger. Only in READY. |
+| `trig` | Manual trigger. Only in READY. 0.5.0: if the ball gate is closed, the trigger is gated (rule R12). |
 | `shot` | Shows the state of the sequencer and the last shot record |
 | `radar` | Shows the radar statistics and the microphone statistics |
 | `radar restart` | Stops the radar clocks for 20 ms and starts them again. Do this after the radar supply changes. |
 | `set <name> <value>` | Changes one setting. The section "Settings" gives the names. |
 | `get [name]` | Shows the settings, or one setting, with the range |
 | `clock` | Shows the `esp_timer` time. With a request number, the `ack` record has the field `now_us`. |
-| `dump [seconds]` | Sends the radar data, the detector values, the microphone events, the ignored triggers and the shots of the last 1 s to 10 s (default 10 s) as records. Only one dump at a time. |
+| `dump [seconds]` | Sends the radar data, the detector values, the microphone events, the ignored triggers, the gated triggers (0.5.0, record `dump_gated`) and the shots of the last 1 s to 10 s (default 10 s) as records. Only one dump at a time. |
+| `ball present` | 0.5.0. Only in a normal arm, in READY, with `ball_gate` 1. Stops the watch frames, waits for the end of the last watch frame, then opens the ball gate for `ball_hold_s`. If the gate is already open, nothing changes. Section "The ball gate". |
+| `ball absent` | 0.5.0. Closes the ball gate. The watch frames start again. This command always operates. |
+| `ball` | 0.5.0. Shows the ball gate, the watch frames and their counts |
 | `help` | Shows the commands |
 
 If the firmware refuses a command, it shows the reason.
@@ -98,6 +103,8 @@ These rules are in the firmware ([controller link](../docs/controller-link.md), 
 
 While the sequencer is not IDLE, the firmware refuses `arm`, `flash`, `hold`, `flashtest` and `selftest`. Type `stop` first. The command `disarm` always operates. After `disarm`, the sequencer goes to IDLE in less than 50 ms.
 
+While the sequencer is not IDLE, or while the strobe is armed, the firmware refuses a change of the five watch settings (section "Settings"). The text is "Refused: change the watch settings while the strobe is disarmed."
+
 The command `info` also sends the `hello` record to the computer.
 
 ### Self test
@@ -133,12 +140,19 @@ The file `main/strobe.c` enforces these rules. The specification is [the hardwar
 - R8. While the strobe is armed, the firmware monitors the bank voltage. It disarms above 15.8 V. It disarms and gives a warning if the bank voltage stays low for more than 1 s.
 - R9. After each error, at a software restart and at start-up, the flash command goes low and then ARM goes low.
 - R10. The flash command is high only during a commanded pulse. This is also true when the pulse generator starts.
+- R11. Watch flash (0.5.0). One watch flash for one watch frame. The width is 1 us to 40 us. Only in a normal arm: never in bench arm, never in IDLE. The start of one watch flash to the start of the next is a minimum of 100 ms (10 watch flashes per second at most). R3 (400 us to any flash) also applies. The strobe module enforces R11 itself, with the function `strobe_watch_flash()`. The settings alone are not the protection.
+- R12. Ball gate (0.5.0). With `ball_gate` 1, in a normal arm, a radar trigger, a microphone trigger or `trig` starts a shot only while the gate is open. A trigger while the gate is closed does not start a shot. The firmware counts it as gated. The gate opens only with `ball present`. The gate closes at: the start of a shot, `ball absent`, the end of `ball_hold_s`, the end of the arm, `stop`, `disarm`, a fault, a restart. Bench arm has no gate (`ball_gate` does not apply).
+- R13. Watch frames (0.5.0). The watch frames run only while all of these conditions are true: normal arm, the sequencer is in READY (not a shot, not the lock-out), `ball_gate` 1, the gate is closed, `watch_hz` is more than 0. The watch frames stop before the gate opens.
 
 Version 0.3.0 adds two functions to the strobe module: `strobe_is_armed()` and `strobe_last_sequence()`. They only read the state. They take the mutex. The monitor also sends each fault to the computer as a `fault` record. No other file writes or configures GPIO8 or GPIO9.
 
 Version 0.4.0 adds one function that changes the state: `strobe_extend()`. It sets a new end of the arm time under the rules of section 7.4 of the controller link (the decision is `strobe_check_extend()` in `main/strobe_logic.c`). It does not touch a pin. It also adds read-only functions: `strobe_fault_count()`, `strobe_fault_text()`, and the field `since_user_s` of `strobe_get_status()`. The sequencer arms, extends and flashes only through the strobe module.
 
+Version 0.5.0 adds one function that can flash: `strobe_watch_flash()` (rule R11). It gives one pulse under the mutex, from the RMT, as every other flash. The decision is `strobe_check_watch_flash()` in `main/strobe_logic.c`, a pure function with host tests: armed, normal arm only, no sequence running, width 1 us to 40 us, 400 us after the end of the last flash, 100 ms after the start of the last watch flash. Rules R1 to R10 do not change. No other file writes or configures GPIO8 or GPIO9.
+
 If the firmware finds a low bank voltage for more than 1 s, a failure possibly keeps the emitters on. Disconnect the power supply immediately. Keep away from the emitters. Restart the controller before you arm again.
+
+The lamp IR ON (D8) of revision N comes on while the emitters have current. During the watch frames, the lamp blinks at the rate of the watch flashes (10 times per second or less). This is normal. At 10 flashes per second you can see each blink. A continuous light is not normal: it shows a fault. Disconnect the USB-C power supply immediately ([the safety document](../../docs/safety.md), sections 2.1 and 2.3).
 
 ## Settings
 
@@ -167,6 +181,13 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `radar_post_ms` | 100 | 0 to 1000 | ms | Radar data after the trigger |
 | `lockout_ms` | 500 (first value) | 0 to 5000 | ms | After a shot, the firmware ignores the triggers for this time |
 | `auto_limit_s` | 3600 | 0 to 3600 | s | `ready auto` is refused if the last user extension (or the start of the arm session) is more than this time ago. 0 stops all automatic extensions. |
+| `watch_hz` | 0 | 0 to 20 | Hz | 0.5.0. Watch frames per second. 0: no watch frames. |
+| `watch_flash_div` | 0 | 0 to 20 | - | 0.5.0. A watch flash on every Nth watch frame (frame index 0, N, 2N ...). 0: no watch flashes. |
+| `watch_flash_width_us` | 12 | 1 to 40 | us | 0.5.0. Time of one watch flash |
+| `ball_gate` | 0 | 0 or 1 | - | 0.5.0. 1: in a normal arm, a trigger starts a shot only while the ball gate is open |
+| `ball_hold_s` | 120 | 10 to 600 | s | 0.5.0. The ball gate closes after this time if no shot starts |
+
+The five settings of 0.5.0 change only while the sequencer is IDLE and the strobe is disarmed. They apply from the next arm. If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` (`period_us` = 1000000 / `watch_hz`) must be 101000 us or more. Thus the lit frames are more than 100 ms apart. Exactly 10 watch flashes per second (for example `watch_hz` 20 and `watch_flash_div` 2) is refused. The app uses `watch_hz` 19 and `watch_flash_div` 2 (9.5 watch flashes per second). The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. After `stop`, a `set` of a watch setting waits up to 2.5 s until the sequencer is IDLE (the sequencer sends its last records first). Thus the `ack` of such a `set` can come up to 2.5 s after the command. The console does not read commands during this wait. Nothing can arm in this time. The default values switch the functions off. Firmware 0.5.0 with the default values operates as firmware 0.4.0.
 
 The strobe module checks the flash values again before each flash. The settings cannot hold a flash sequence that the strobe module refuses.
 
@@ -177,7 +198,7 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 | State | What occurs | Time-out |
 | --- | --- | --- |
 | IDLE | ARM is low. The detectors are off. | None |
-| READY | The strobe is armed. The radar detector and the microphone trigger listen. | The arm time (600 s maximum from the arm or from the last extension). Then IDLE. |
+| READY | The strobe is armed. The radar detector and the microphone trigger listen. 0.5.0: with the ball gate closed, the watch frames run and the triggers are gated (section "The ball gate"). | The arm time (600 s maximum from the arm or from the last extension). Then IDLE. |
 | TRIGGERED | The first trigger starts the shot. The two camera trigger pins go high with one register write. | None |
 | WAIT_SHUTTER | `camera_sync strobe`: the firmware waits until the two shutters are open | `shutter_timeout_us` (20 ms). Then no flash. |
 | FLASH | The firmware waits `flash_delay_us` after the later shutter opened (or `camera_delay_us` after the camera trigger). Then it gives the flashes. | The sequence is 500 ms or less |
@@ -197,6 +218,25 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 - After the arm time, the strobe module disarms. The sequencer goes to IDLE and tells the computer.
 - The command `stop` disarms immediately and the sequencer goes to IDLE. If a shot is in progress, the record shows `aborted`.
 - After each shot, the firmware does a check: all flashes must be between the open edge and the close edge of the two cameras. The flag `flashes_in_exposure` gives the result.
+
+### The ball gate and the watch frames (0.5.0)
+
+The capture app uses these functions to find the ball on the tee ([controller link](../docs/controller-link.md), section 8). With the default settings they are off.
+
+1. The user presses R. The app sends `ready`. The strobe arms (normal arm). With `ball_gate` 1, the ball gate is closed.
+2. The sequencer makes the watch frames (rule R13). Frame i has its camera trigger at `start_us` + i x `period_us`, with `period_us` = 1000000 / `watch_hz`. Both camera trigger pins go high with one register write, for `trigger_high_us`, as for a shot.
+3. Frame i gets a watch flash if `watch_flash_div` is more than 0 and i mod `watch_flash_div` is 0. The flash has the timing of a shot: `camera_sync strobe`: `flash_delay_us` after the two shutters are open (if they do not open in `shutter_timeout_us`, no flash, and the count `no_shutter` increases); `camera_sync delay`: `camera_delay_us` after the camera trigger. The flash is one pulse of `watch_flash_width_us` through `strobe_watch_flash()` (rule R11). If rule R11 would move the flash more than 200 us after its planned time, the frame gets no flash and the count `late` increases. A flash that the firmware moves (200 us or less) is in the exposure only if the exposure is long enough: set the exposure of the cameras longer than the delay to the flash + 200 us + `watch_flash_width_us`. The firmware ignores the microphone and the radar for 1.5 ms after each watch flash, as for a shot flash.
+4. If the firmware would trigger a frame more than a quarter period (`period_us` / 4) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus the app always finds the correct index of a frame from its time.
+5. A trigger while the gate is closed is gated: the firmware does not start a shot. It records the time and the source (`radar`, `mic` or `manual`) of the last 64 gated triggers. The microphone then listens again at once. The radar detector listens again after 250 ms (first value), so that a person at the tee gives few gated triggers. This hold-off applies only while the gate is closed: when the gate opens, the radar detector listens at once. The count `gated` is a count of detections.
+6. The app finds the ball and sends `ball present`. The sequencer stops the watch frames. It waits for the end of the last frame: the trigger is low, and the two shutters are closed or `shutter_timeout_us` has passed. It sends the `watch` stop record (if the watch frames run) and a `state` record. Then it opens the gate for `ball_hold_s`, but only if no `stop` or `disarm` came. The `ack` comes after the gate opened. The app treats the gate as open only after this `ack` with `ok` `true`.
+7. The next trigger starts a shot. The gate closes at the start of the shot. After the lock-out, the watch frames start again.
+8. If no shot starts in `ball_hold_s`, the gate closes and the watch frames start again. `ball absent` does the same.
+
+- The sequencer never makes a watch frame while the gate is open. Thus the watch frames do not delay a shot.
+- The firmware sends a `watch` tick record each second while the watch frames run. The bank voltage task (low priority) sends it, so a slow link does not delay a frame.
+- `stop` and `disarm` stop the watch frames at once. They also operate while `ball present` waits for the last frame: the console reads the port during the wait. A `stop` or `disarm` that arrives in this time disarms at once, and the gate does not open.
+- `ball present` waits a maximum of `trigger_high_us` + `shutter_timeout_us` + the time to the flash (`flash_delay_us` or `camera_delay_us`) + `watch_flash_width_us` + 50 ms. With the default settings this is 72 ms. If the last frame does not end in this time, the firmware refuses the command and the gate stays closed.
+- Bench arm has no gate and no watch frames.
 
 ### Timing
 
@@ -240,17 +280,19 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 
 1. The console task checks the command. It records the time of the command, the sequencer state and the settings. It sends the `ack` record.
 2. The dump task (low priority) waits until the radar data of the time of the command is in the ring buffer (300 ms maximum).
-3. It sends `dump`, the `dump_radar` records (450 samples each, the oldest first), the `dump_det` records (200 values each) and `dump_end`.
+3. It sends `dump`, the `dump_radar` records (450 samples each, the oldest first), the `dump_det` records (200 values each), the `dump_gated` record (0.5.0) and `dump_end`.
 
 - The sequencer, the radar, the strobe monitor and the console continue during the dump. `stop` and `disarm` operate in the console task, which has a higher priority than the dump task.
 - The dump task makes each line in its own buffer. It holds the link lock only to write the line. After each line it waits while other records wait for the lock.
 - The firmware refuses a second `dump` until `dump_end`.
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
-- The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3846 characters (host test).
+- The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
 - A window that starts before the start-up of the controller starts at the first sample.
 
-PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB.
+PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console).
+
+0.5.0: after the `dump_det` records and before `dump_end`, the dump task sends one `dump_gated` record with the gated triggers of the window (all that are in the ring of 64, the oldest first, also an empty list). Its worst line is 2081 characters (host test).
 
 ### Bench test of protocol version 2
 
@@ -259,17 +301,49 @@ Do this test only on a controller board without the timing and strobe board. Do 
 1. Type `@1 clock`. Result: an `ack` record with `"cmd":"clock"`, `"ok":true` and `now_us`.
 2. Type `@2 get`. Result: an `ack` record with `settings` and `ranges`. `auto_limit_s` is 3600.
 3. Type `@3 ready auto 60`. Result: `"ok":false`. An automatic extension cannot start an arm.
-4. Type `@4 dump 2`. Result: an `ack` record, then `dump`, 214 `dump_radar` records, 2 `dump_det` records and `dump_end` with `"complete":true`. Without the radar, the samples are zeros or noise. Read `send_ms`.
+4. Type `@4 dump 2`. Result: an `ack` record, then `dump`, 214 `dump_radar` records, 2 `dump_det` records, one `dump_gated` record (0.5.0) and `dump_end` with `"complete":true`. Without the radar, the samples are zeros or noise. Read `send_ms`.
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
-8. Type `info`. Result: a `hello` record with `"proto":2`, `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+8. Type `info`. Result: a `hello` record with `"proto":3` (firmware 0.5.0; firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
 9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
 10. Dump during a shot with the largest radar window. Type `set radar_pre_ms 500` and `set radar_post_ms 1000`. Type `ready bench 60`. Type `@13 dump 10`, and immediately after it `trig`. Result: the lines of the shot (`shot`, 160 `radar` records and 2 `shot_det` records if the radar runs, and `shot_end`) and the lines of the dump come in mixed order. No line of the shot is missing: `shot_end` gives the numbers of records. The dump ends with `"complete":true`. If the link is slow, the shot can hold the link for more than 2 s. Then the dump ends with `"complete":false` and the reason "The link was busy for more than 2 s.". This result is permitted. Record `send_ms` and the reason. Type `stop`. Type `set radar_pre_ms 50` and `set radar_post_ms 100` (the default values).
+
+### Bench test of protocol version 3 (0.5.0)
+
+Do this test only on a controller board without the timing and strobe board. The steps 1 to 10 do not arm the strobe. Type the lines exactly as shown, with the `@`.
+
+1. Type `@1 get`. Result: an `ack` record. `settings` has `"watch_hz":0,"watch_flash_div":0,"watch_flash_width_us":12,"ball_gate":0,"ball_hold_s":120`. `ranges` has `"watch_hz":[0,20],"watch_flash_div":[0,20],"watch_flash_width_us":[1,40],"ball_gate":[0,1],"ball_hold_s":[10,600]`.
+2. Type `@2 set watch_hz 19`. Result: `"ok":true`. The text ends with "The value applies from the next arm.".
+3. Type `@3 set watch_flash_div 1`. Result: `"ok":false`, "Refused: watch_flash_div x 1000000 / watch_hz must be 101000 us or more (rule R11: less than 10 watch flashes per second). Lower the rate first.".
+4. Type `@4 set watch_flash_div 2`. Result: `"ok":true`. Then type `@41 set watch_hz 20`. Result: `"ok":false` (exactly 10 watch flashes per second).
+5. Type `@5 set ball_gate 1`, then `@6 set ball_hold_s 9`. Result: `"ok":true`, then `"ok":false` (the range is 10 to 600).
+6. Type `@7 ball present`. Result: `"ok":false`, "Refused: The sequencer is IDLE. The ball gate is only in a normal arm.".
+7. Type `@8 ball absent`. Result: `"ok":true`, "The ball gate was not open.".
+8. Type `@9 ball`. Result: `"ok":true`. The text shows "Ball gate none", "Watch frames not running (settings: watch_hz 19, watch_flash_div 2, ball_gate 1)" and the counts.
+9. Type `info`. Result: a `hello` record with `"fw":"0.5.0"` and `"proto":3`.
+10. Type `@10 set watch_hz 0`, `@11 set watch_flash_div 0` and `@12 set ball_gate 0`. Result: `"ok":true` for each. The settings are the default values again.
+
+Optional, for the watch frames. Do these steps only on a controller board without the timing and strobe board. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Do the steps 1 to 5 of the bench procedure with nothing attached. Connect a logic analyser to GPIO8, GPIO17 and GPIO11.
+
+11. Type `set watch_flash_div 2`, `set watch_hz 19`, `set ball_gate 1` and `set ball_hold_s 10`.
+12. Type `ready 60`. Result: a `state` record with `"gate":"closed","watch":true`, then a `watch` start record with `"period_us":52631`, then a `watch` tick record each second (`frames` increases by 19, `flashes` by 9 or 10 each second, `late` stays 0). GPIO17 and GPIO11: a pulse of 1 ms each 52.6 ms. GPIO8: a pulse of 12 us each 105.3 ms, 2 ms after every second camera trigger.
+13. Type `@13 set watch_hz 5`. Result: `"ok":false`, "Refused: change the watch settings while the strobe is disarmed.".
+14. Type `@14 trig`. Result: `"ok":false`, "Refused: The ball gate is closed. The trigger is gated and counted.".
+15. Type `@15 ball present`. Result: a `watch` stop record with `"why":"ball present"` and `"gated":1`, a `state` record with `"gate":"open","watch":false`, then the `ack` with "Ball gate open for 10 s.". GPIO8, GPIO17 and GPIO11 stop.
+16. Wait 10 s. Result: a `state` record with `"gate":"closed","watch":true`, and a `watch` start record.
+17. Type `@16 ball present`, then `trig`. Result: a shot (`shot` record with `"gate":"open"`). After the lock-out: a `state` record with `"gate":"closed","watch":true` and a `watch` start record.
+18. Type `@17 trig`, then immediately `@18 dump 2`. Result: `"ok":false` for `trig` (the gate is closed again). Before `dump_end`, a `dump_gated` record has `"gated":[[<time>,"manual"]]`.
+19. Type `stop`. Result: a `watch` stop record with `"why":"stop"`, then a `state` record with `"state":"idle"`. Then type `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0`. Each `set` waits until the sequencer is IDLE (2.5 s maximum), so all three operate also when you type them immediately after `stop`.
 
 ## Known limits
 
 - Nobody has run this version on hardware.
+- 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
+- 0.5.0: a watch frame that is late by a quarter period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
+- 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
+- 0.5.0: at `ball present`, the firmware sends the `watch` stop record and the `state` record, then it opens the gate. A trigger in this short time is gated. The `state` record shows `"gate":"open"` some microseconds before the gate opens. With a slow link (a dump), the two records can take approximately 2.4 s, and the gate opens after them. The app treats the gate as open only after the `ack` of `ball present` with `ok` `true`.
+- 0.5.0: while `ball present` waits, the console reads the received lines (512 bytes at most). It finds `stop` and `disarm` only if the line has no other errors. It uses the rules of the line reader: Ctrl-C clears the line, and a line of more than 127 characters is refused. The console runs these lines again after `ball present`, with their `ack` records.
 - The speed of the link for long transfers is not known. 10 s of radar data is approximately 4.0 MB of text. The ring buffer keeps 16 s, so the dump must send it in less than approximately 16 s (250 kB/s). Measure it with `dump 10`: `send_ms` in `dump_end`.
 - The time of `stop` and `disarm` during a dump is not measured. A request (`@N stop`, `@N disarm`) disarms before the firmware writes to the port, so the disarm does not wait for the link. A person who types `stop` or `disarm` can wait for the console output, because the firmware echoes each character. If the computer stops to read the port, this wait is approximately 1 s (one stalled dump line and the `dump_end` line). The firmware runs a typed command before it writes the line end.
 - A command that arrives while the console task sends an `ack` record waits for that record: a maximum of 600 ms for the link and 200 ms to write.
@@ -302,11 +376,11 @@ Do this test only on a controller board without the timing and strobe board. Do 
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-firmware-0.4.0-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.5.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
 ## Tests on a computer
 
-The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line.
+The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records.
 
 1. Install gcc (and python3 for the JSON check).
 2. Do the command `sh software/firmware/test/run_host_tests.sh`.
@@ -329,7 +403,8 @@ If the page cannot connect: hold the BOOT button, push and release the RESET but
 | --- | --- |
 | `main/board.h`, `main/board.c` | Pins of the timing and strobe board, safe condition of the pins, bank voltage measurement |
 | `main/strobe.h`, `main/strobe.c` | Strobe control: arm, flashes, monitor, hold test, flash test, self test |
-| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision, extension decision (0.4.0) and pulse sequence. These functions do not use the hardware. |
+| `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision, extension decision (0.4.0), watch flash decision (R11, 0.5.0) and pulse sequence. These functions do not use the hardware. |
+| `main/watch_logic.h`, `main/watch_logic.c` | 0.5.0. The ball gate (R12), the watch frames (R13): the gate decision, the schedule, `ball present`, the rate rule. These functions do not use the hardware. |
 | `main/blank.h`, `main/blank.c` | The time window around each flash in which the triggers are ignored |
 | `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get` |
 | `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON. These functions do not use the hardware. |
@@ -339,7 +414,7 @@ If the page cannot connect: hold the BOOT button, push and release the RESET but
 | `main/mic.h`, `main/mic.c` | Microphone trigger (GPIO18), microphone events and the hold-off |
 | `main/evring.h`, `main/evring.c` | Ring of time-stamped events (microphone events, ignored triggers, shot starts). These functions do not use the hardware. |
 | `main/camera.h`, `main/camera.c` | Camera triggers (GPIO17, GPIO11) and shutter signals (GPIO15, GPIO16) |
-| `main/shot.h`, `main/shot.c` | Shot sequencer, commands `ready`, `stop`, `trig`, `shot`, `radar` |
+| `main/shot.h`, `main/shot.c` | Shot sequencer, watch frames and ball gate (0.5.0), commands `ready`, `stop`, `trig`, `shot`, `radar`, `ball` |
 | `main/shot_logic.h`, `main/shot_logic.c` | Check of the flashes against the exposures. These functions do not use the hardware. |
 | `main/shot_record.h` | The record of one shot |
 | `main/link.h`, `main/link.c` | Records to the computer ([controller link](../docs/controller-link.md)): the lock and the writes to the USB port |

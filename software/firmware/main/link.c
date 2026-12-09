@@ -180,11 +180,35 @@ void link_hello(const char *fw_version)
     line_end(&w);
 }
 
-void link_state_ready(const char *mode, uint32_t seconds)
+void link_state_ready(const char *mode, uint32_t seconds, link_gate_t gate, bool watch)
 {
     jsonw_t w;
     if (!line_begin(&w)) return;
-    linkf_state_ready(&w, mode, seconds);
+    linkf_state_ready(&w, mode, seconds, gate, watch);
+    line_end(&w);
+}
+
+void link_watch_start(int64_t start_us, uint32_t period_us, uint32_t flash_div, uint32_t width_us)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_watch_start(&w, start_us, period_us, flash_div, width_us);
+    line_end(&w);
+}
+
+void link_watch_tick(const link_watch_counts_t *c)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_watch_tick(&w, c);
+    line_end(&w);
+}
+
+void link_watch_stop(const link_watch_counts_t *c, const char *why)
+{
+    jsonw_t w;
+    if (!line_begin(&w)) return;
+    linkf_watch_stop(&w, c, why);
     line_end(&w);
 }
 

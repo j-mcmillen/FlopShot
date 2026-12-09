@@ -46,6 +46,9 @@
 /* Longest sequence: (count - 1) x period + width, from the start of the first flash to the end of the last. */
 #define STROBE_SEQUENCE_MAX_US       500000u
 
+/* R11 (0.5.0): the start of one watch flash to the start of the next is 100 ms or more (10 per second at most). */
+#define STROBE_WATCH_PERIOD_MIN_US   100000u
+
 /*
  * Most RMT symbols of an accepted sequence. Each flash except the last has one pulse symbol, which holds one low
  * half, then (h - 1) / 2 low-only symbols, where h is an odd number of halves, h <= gap / 32767 + 2. So one
@@ -133,6 +136,21 @@ uint32_t strobe_granted_s(int64_t left_us);
  */
 int64_t strobe_extend_deadline_us(bool user, uint32_t seconds, int64_t now_us, int64_t last_user_us,
                                   uint32_t auto_limit_s);
+
+/*
+ * R11 (0.5.0, controller-link.md section 8.2): the decision for one watch flash. Pure: strobe_watch_flash()
+ * (strobe.c) calls it under the mutex with the state of the module.
+ * armed: the strobe is armed and its arm time has not ended. mode: the arm mode (only NORMAL is permitted).
+ * seq_running: a transmission of the RMT is in progress (it must be false). width_us: 1 us to 40 us.
+ * now_us: the time now; the watch flash starts at this time or later.
+ * any_pulse, last_end_us: the end of the last pulse of any kind (R3: 400 us or more to the start of this flash).
+ * any_watch, last_watch_us: the start of the last watch flash (R11: 100 ms or more to the start of this flash).
+ * Returns NULL if the watch flash is permitted, otherwise the reason.
+ * Preconditions: none.
+ */
+const char *strobe_check_watch_flash(bool armed, strobe_mode_t mode, bool seq_running, uint32_t width_us,
+                                     int64_t now_us, bool any_pulse, int64_t last_end_us, bool any_watch,
+                                     int64_t last_watch_us);
 
 /*
  * The arm decision from a measured bank voltage (R6, R7).

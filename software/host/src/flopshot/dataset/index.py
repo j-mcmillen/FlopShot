@@ -35,13 +35,16 @@ from typing import Any, Literal
 
 from flopshot.core.checks import is_real_shot
 from flopshot.storage import names
+from flopshot.storage.labels import CHANGE_SOURCES
 from flopshot.storage.lock import LOCK_FILE, SessionInUseError, SessionLock
 from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_SESSION, FORMAT_VERSION
 
 RecordKind = Literal["shot", "missed"]
 
 _SESSION_FOLDER_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{6})_(.+)$")
-_USER_SOURCES = ("key", "browser")
+#: The history sources that undo can revert (storage labels.CHANGE_SOURCES: the user, and the
+#: automatic false-trigger report of the tee watcher, source "auto").
+_USER_SOURCES = CHANGE_SOURCES
 
 
 # ---------------------------------------------------------------- summaries
@@ -57,7 +60,8 @@ class RecordSummary:
     ``status_a`` / ``status_b``: ``cameras.<x>.status`` of a shot (None for a missed record).
 
     Additional fields (after the contract fields): ``missed_status`` (``status`` of
-    missed.json), ``can_undo`` (labels.json has a change of the user that undo can revert),
+    missed.json), ``can_undo`` (labels.json has a change of the user, or the automatic
+    false-trigger report of the tee watcher, that undo can revert),
     ``session_id``.
     """
 

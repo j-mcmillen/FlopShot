@@ -185,8 +185,12 @@ def make_shot_record(
     club: str | None = "7i",
     ball: str | None = "normal",
     player: str | None = "Justin",
+    tee: dict[str, Any] | None = None,
 ) -> Any:
-    """A complete ``ShotRecord`` with images, radar data and checks (no file is written)."""
+    """A complete ``ShotRecord`` with images, radar data and checks (no file is written).
+
+    ``tee``: the optional ``tee`` object of the record (tee watcher, contract section 3.1),
+    kept as an unknown field of the format (``extra``), as the reader of this version does."""
     from flopshot.storage.model import (
         AppInfo,
         CameraRecord,
@@ -271,6 +275,7 @@ def make_shot_record(
         ),
         checks={"version": 1, "verdict": verdict, "results": results},
         labels=Labels(club=club, ball=ball, player=player),
+        extra={} if tee is None else {"tee": dict(tee)},
     )
 
 
@@ -319,3 +324,71 @@ def completed(record: Any, t_ns: int = 0) -> Any:
     return RecordCompleted(
         t_ns, record.number, "shot", record.verdict, failed, checks, None, record
     )
+
+
+# ---------------------------------------------------------------- tee watcher (issues #53, #54)
+
+
+def tee_status(
+    state: str = "no_ball",
+    *,
+    t: float = 0.0,
+    hint: str = "",
+    dx_mm: float | None = None,
+    dy_mm: float | None = None,
+    still_for_s: float = 0.0,
+) -> Any:
+    """A ``TeeStatus`` of the detector without camera views."""
+    from flopshot.teewatch.types import TeeStatus
+
+    return TeeStatus(t, state, {}, dx_mm, dy_mm, still_for_s, hint)  # type: ignore[arg-type]
+
+
+def tee_event(
+    state: str | None = "no_ball",
+    *,
+    t_ns: int = 0,
+    enabled: bool = True,
+    reason: str = "",
+    gate: str | None = "closed",
+    watch: bool = True,
+    lit: bool = True,
+    flash_ok: bool | None = True,
+    hint: str = "",
+    still_for_s: float = 0.0,
+    config: Any = None,
+    config_enabled: bool = False,
+) -> Any:
+    """A ``TeeEvent`` as the core sends it. ``state`` None: no detector status yet.
+    ``config``: the tee watcher settings that the core uses (None: not reported)."""
+    from flopshot.core.outputs import TeeEvent
+
+    status = None if state is None else tee_status(state, hint=hint, still_for_s=still_for_s)
+    return TeeEvent(
+        t_ns,
+        enabled,
+        reason,
+        status,
+        gate,  # type: ignore[arg-type]
+        watch,
+        lit,
+        flash_ok,
+        config,
+        config_enabled,
+    )
+
+
+def tee_result(
+    gone: str | None = "gone", reason: str = "No ball in the zone in 10 frames"
+) -> dict[str, Any]:
+    """The ``tee`` object of a record (contract section 3.1)."""
+    return {
+        "gate": "open",
+        "lit": True,
+        "ready_dx_mm": -3.2,
+        "ready_dy_mm": 1.0,
+        "still_s": 1.4,
+        "gone": gone,
+        "gone_reason": reason if gone is not None else None,
+        "gone_frames": 10 if gone is not None else 0,
+    }

@@ -167,3 +167,53 @@ bool cmdreq_esc_skip(cmdreq_esc_t *e, char c)
         return u == 0x1b;
     }
 }
+
+cmdreq_urgent_t cmdreq_urgent(const char *raw, size_t n)
+{
+    /* The same filter as the line reader (cmdline.c, feed): escape sequences skipped, backspace, printable only. */
+    char line[CMDREQ_LINE_MAX + 1];
+    size_t len = 0;
+    bool too_long = false;   /* review F4: as the line reader, Ctrl-C clears it */
+    cmdreq_esc_t esc = { CMDREQ_ESC_NONE };
+    for (size_t k = 0; k < n; k++) {
+        char c = raw[k];
+        if (cmdreq_esc_skip(&esc, c)) {
+            continue;
+        }
+        if (c == 0x08 || c == 0x7f) {
+            if (len > 0 && !too_long) len--;   /* the line reader ignores backspace in a line that is too long */
+            continue;
+        }
+        if (c == 0x03) {
+            len = 0;   /* Ctrl-C clears the line */
+            too_long = false;
+            continue;
+        }
+        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e) {
+            continue;
+        }
+        if (len >= CMDREQ_LINE_MAX) {
+            too_long = true;   /* the line reader refuses the line, unless a Ctrl-C follows */
+            continue;
+        }
+        line[len++] = c;
+    }
+    if (too_long) {
+        return CMDREQ_URGENT_NONE;
+    }
+    line[len] = '\0';
+    uint32_t req = 0;
+    const char *cmd = NULL;
+    if (cmdreq_parse(line, &req, &cmd) == CMDREQ_BAD || cmd == NULL) {
+        return CMDREQ_URGENT_NONE;
+    }
+    char word[CMDREQ_WORD_MAX + 1];
+    cmdreq_first_word(cmd, word);
+    if (strcmp(word, "stop") == 0) {
+        return CMDREQ_URGENT_STOP;
+    }
+    if (strcmp(word, "disarm") == 0) {
+        return CMDREQ_URGENT_DISARM;
+    }
+    return CMDREQ_URGENT_NONE;
+}

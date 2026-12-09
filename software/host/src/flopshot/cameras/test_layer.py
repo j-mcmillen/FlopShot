@@ -4,12 +4,13 @@ Images come from a source:
 - `SyntheticImages`: a dark background with bright round blobs ("balls") at given positions;
 - `ImageFiles`: image files (PNG as 8-bit grey, JPEG bytes without change).
 
-In stream mode the layer gives frames at a set rate. In trigger mode it gives one frame for
-each call of `trigger()`, a set delay after the trigger time. `trigger()` is the hook for
-a test or for the simulated controller at the camera trigger time; it can be called from
-any thread. `make_trigger_hook()` gives one hook for two cameras. Options simulate a
-camera that loses frames (`trigger_drop`) and a delay that is not constant
-(`trigger_jitter_s`).
+In stream mode the layer gives frames at a set rate. In trigger mode it gives one frame for each
+call of `trigger()`, a set delay after the trigger time. A trigger can carry a tag (for example
+"lit", "unlit" or "shot" from the simulated controller); a source with an `image_for(index, t_ns,
+tag)` method (`TeeScene`) makes the image for that tag. `trigger()` is the hook for a test or for
+the simulated controller at the camera trigger time; it can be called from any thread.
+`make_trigger_hook()` gives one hook for two cameras. Options simulate a camera that loses frames
+(`trigger_drop`) and a delay that is not constant (`trigger_jitter_s`).
 
 The time of a frame (`t_ns`) is the time when the frame is due: the trigger time plus the
 delay, or the time of the next frame of the stream. The layer takes it before it makes the
@@ -61,6 +62,92 @@ class ImageSource(Protocol):
     def description(self) -> str: ...
 
     def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]: ...
+
+
+class TeeScene:
+    """A synthetic tee scene for the tee watcher (issues #53 and #54): one ball that a test (or
+    the sim UI) can place, move and remove, seen through the 850 nm filter.
+
+    The tag of the trigger gives the light of the frame:
+    - "unlit": a watch frame without a watch flash: room light only, nearly dark.
+    - "lit": a watch frame with a watch flash: the strobe lights the scene. With
+      `flash_lights` False the flash does not light the scene (the health-check test).
+    - "shot": a shot frame (the strobe flashes): the ball at three positions (a ball in flight,
+      so the check `ball_seen` passes), or a dark scene without a ball.
+    - None (stream mode, or an untagged trigger): enough room light to see the ball.
+    Thread-safe: the camera threads read it, the test changes it.
+    """
+
+    def __init__(
+        self,
+        width: int = 1280,
+        height: int = 800,
+        ball: Point | None = (640.0, 520.0),
+        *,
+        radius: int = 14,
+        noise: int = 2,
+        flash_lights: bool = True,
+        flight_step: float = 140.0,
+    ) -> None:
+        self.width, self.height = width, height
+        self.radius = radius
+        self.noise = noise
+        self.flash_lights = flash_lights
+        self.flight_step = flight_step
+        self._lock = threading.Lock()
+        self._ball = None if ball is None else (float(ball[0]), float(ball[1]))
+        self.tags: dict[str, int] = {}  # images made, by tag (tests)
+
+    @property
+    def description(self) -> str:
+        return "tee-scene"
+
+    @property
+    def ball(self) -> Point | None:
+        with self._lock:
+            return self._ball
+
+    def place(self, x: float, y: float) -> None:
+        with self._lock:
+            self._ball = (float(x), float(y))
+
+    def move(self, dx: float, dy: float) -> None:
+        with self._lock:
+            if self._ball is not None:
+                self._ball = (self._ball[0] + dx, self._ball[1] + dy)
+
+    def remove(self) -> None:
+        with self._lock:
+            self._ball = None
+
+    def image(self, index: int, t_ns: int = 0) -> tuple[Payload, Encoding, int, int]:
+        return self.image_for(index, t_ns, None)
+
+    def image_for(self, index: int, t_ns: int, tag: object) -> tuple[Payload, Encoding, int, int]:
+        with self._lock:
+            ball = self._ball
+            self.tags[str(tag)] = self.tags.get(str(tag), 0) + 1
+        blobs: list[Point] = [] if ball is None else [ball]
+        lit = tag in ("lit", "shot") and self.flash_lights
+        if tag == "shot" and ball is not None:
+            blobs = [(ball[0] + k * self.flight_step, ball[1] - k * 20.0) for k in range(3)]
+        if tag in ("lit", "unlit", "shot") and not lit:
+            background, level = 6, 12  # room light through the 850 nm filter
+        elif tag in ("lit", "shot"):
+            background, level = 34, 225  # the strobe lights the scene
+        else:
+            background, level = 30, 200  # stream mode: enough light to see the ball
+        grey = synthetic_image(
+            self.width,
+            self.height,
+            blobs,
+            self.radius,
+            background,
+            level,
+            self.noise,
+            seed=index,
+        )
+        return grey, "png-gray8", self.width, self.height
 
 
 def synthetic_image(
@@ -215,7 +302,8 @@ class TestCameraLayer:
         self._open = False
         self._mode: CameraMode = "stream"
         self._controls: dict[str, float] = {"exposure": -8.0, "gain": 0.0}
-        self._due: deque[int] = deque()  # trigger mode: times when the frames arrive
+        # Trigger mode: (time when the frame arrives, trigger number, tag).
+        self._due: deque[tuple[int, int, object]] = deque()
         self._next_ns = 0  # stream mode: time of the next frame
         self._index = 0
         self._unplugged = False
@@ -230,9 +318,9 @@ class TestCameraLayer:
 
     # ----- simulation hooks (any thread) ----------------------------------------------------
 
-    def trigger(self, at_ns: int | None = None) -> bool:
+    def trigger(self, at_ns: int | None = None, tag: object = None) -> bool:
         """A camera trigger at `at_ns` (default: now, by the clock of the layer). The frame
-        arrives after the delay.
+        arrives after the delay. `tag` goes to a source with `image_for` (`TeeScene`).
 
         Returns False if the camera ignores the trigger: not open, unplugged or stream mode.
         A trigger that `trigger_drop` loses returns True (the camera took it) but gives no
@@ -250,7 +338,7 @@ class TestCameraLayer:
             delay_s = self.trigger_delay_s
             if self.trigger_jitter_s:
                 delay_s += self._rng.uniform(0.0, self.trigger_jitter_s)
-            self._due.append(start + round(delay_s * 1e9))
+            self._due.append((start + round(delay_s * 1e9), self.triggers, tag))
             self._cond.notify_all()
             return True
 
@@ -323,7 +411,7 @@ class TestCameraLayer:
                 now = self._clock()
                 due = self._next_due(now)
                 if due is not None and due <= now:
-                    self._consume(now)
+                    tag = self._consume(now)
                     t_ns = due  # the frame time: when the frame is due
                     break
                 real_left = real_deadline - time.monotonic()
@@ -338,7 +426,11 @@ class TestCameraLayer:
             # The last part of the wait: time.sleep has a high resolution on Windows
             # (Python 3.11 and later). A Condition wait can take up to 15.6 ms more there.
             time.sleep(wait_s)
-        payload, encoding, width, height = self.source.image(self._index, t_ns)
+        image_for = getattr(self.source, "image_for", None)
+        if callable(image_for):
+            payload, encoding, width, height = image_for(self._index, t_ns, tag)
+        else:
+            payload, encoding, width, height = self.source.image(self._index, t_ns)
         self._index += 1
         return RawFrame(t_ns, payload, encoding, width, height)
 
@@ -382,32 +474,35 @@ class TestCameraLayer:
 
     def _next_due(self, now: int) -> int | None:
         if self._mode == "trigger":
-            return min(self._due) if self._due else None
+            return min(self._due)[0] if self._due else None
         return self._next_ns
 
-    def _consume(self, now: int) -> None:
+    def _consume(self, now: int) -> object:
+        """Take the frame that is due. Returns the tag of its trigger (None in stream mode)."""
         if self._mode == "trigger":
-            self._due.remove(min(self._due))
-            return
+            first = min(self._due)
+            self._due.remove(first)
+            return first[2]
         period = round(1e9 / self.fps)
         self._next_ns += period
         if self._next_ns < now - period:  # the reader was late: the camera dropped frames
             self._next_ns = now + period
+        return None
 
 
-def make_trigger_hook(*layers: TestCameraLayer) -> Callable[[int | None], None]:
+def make_trigger_hook(*layers: TestCameraLayer) -> Callable[..., None]:
     """One hook that triggers all the layers at the same time (one trigger line, design 7).
 
     Without `at_ns` the trigger time is now by the clock of the first layer. The layers
-    must use the same clock.
+    must use the same clock. `tag` goes to each layer (see `TestCameraLayer.trigger`).
     """
     if not layers:
         raise ValueError("no layers")
     clock = layers[0].clock
 
-    def hook(at_ns: int | None = None) -> None:
+    def hook(at_ns: int | None = None, tag: object = None) -> None:
         at = clock() if at_ns is None else at_ns
         for layer in layers:
-            layer.trigger(at)
+            layer.trigger(at, tag)
 
     return hook
