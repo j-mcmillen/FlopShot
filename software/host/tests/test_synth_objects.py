@@ -649,6 +649,37 @@ def test_watch_frames_ball_absent_and_a_ball_that_arrives() -> None:
         WatchSettings(watch_hz=20, watch_flash_div=2)  # lit frames 100 ms apart (refused)
 
 
+@pytest.mark.parametrize(
+    ("state", "final"), [("on_tee", "placed"), ("absent", "no_ball"), ("arriving", "placed")]
+)
+def test_the_tee_watcher_reads_the_watch_frames(state: str, final: str) -> None:
+    """The detector of the tee watcher (``flopshot.teewatch``) gets the watch frames as the
+    core gives them (``feed(camera, t, image, lit)``)."""
+    from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
+
+    rig = stereo_rig(0.10, camera=QUARTER)
+    g = place_unit(0.6)
+    r = Renderer(rig)
+    ball = (
+        WatchBall("arriving", move_start_us=0.0, move_end_us=300_000.0)
+        if state == "arriving"
+        else WatchBall(state)  # type: ignore[arg-type]
+    )
+    frames = watch_frames(g, rig, start_us=0, count=32, ball=ball, seed=1, renderer=r)
+    tee = watch_frames(g, rig, start_us=0, count=1, seed=None, renderer=r)[0]
+    cams = tee.truth["ball"]["cameras"]
+    zones = {c: TeeZone(cams[c]["x"], cams[c]["y"], 20.0) for c in ("a", "b")}
+    watcher = TeeWatcher(TeeWatchConfig(zones=zones))
+    states = []
+    for f in frames:
+        for c in ("a", "b"):
+            watcher.feed(c, f.trigger_us * 1e-6, f.images[c], f.lit)
+        states.append(watcher.status(f.trigger_us * 1e-6).state)
+    assert states[-1] == final, states
+    if final == "placed":
+        assert "placed" not in states[:19]  # still for 1 s first
+
+
 # ---------------------------------------------------------------- determinism and session
 
 
