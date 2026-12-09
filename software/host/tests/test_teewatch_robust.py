@@ -94,6 +94,7 @@ def test_camera_service_image_types() -> None:
     bgr = cv2.cvtColor(lit, cv2.COLOR_GRAY2BGR)
     for image in (jpeg.tobytes(), png.tobytes(), frame, bgr, lit[:, :, None]):
         w = TeeWatcher(config())
+        w.feed("a", -0.05, unlit, False)
         w.feed("a", 0.0, unlit, False)
         view = w.feed("a", 0.05, image, True)
         assert view.flash_seen is True, type(image)
@@ -110,7 +111,9 @@ def test_camera_without_a_zone_is_ignored() -> None:
     assert w.feed("x", 0.0, None, True).state == "no_ball"  # type: ignore[arg-type]
 
 
-def test_bad_config_values_take_the_defaults(caplog: pytest.LogCaptureFixture) -> None:
+def test_bad_config_values_take_the_defaults_or_the_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     bad = TeeWatchConfig(
         zones={
             "a": ZONE,
@@ -131,10 +134,10 @@ def test_bad_config_values_take_the_defaults(caplog: pytest.LogCaptureFixture) -
     assert set(cfg.zones) == {"a"}
     assert cfg.ball_r_min_px == default.ball_r_min_px
     assert cfg.ball_r_max_px == default.ball_r_max_px
-    assert cfg.still_s == default.still_s
-    assert cfg.still_px == default.still_px
+    assert cfg.still_s == default.still_s  # not finite: the default
+    assert cfg.still_px == 0.5  # out of range: the limit (review finding m2)
     assert cfg.stale_s == default.stale_s
-    assert cfg.flash_min_delta == default.flash_min_delta
+    assert cfg.flash_min_delta == 1.0
     assert "bad zone" in caplog.text
     t, _ = feed_pairs(w, 0.0, 11, [IN_ZONE], cameras="a")
     assert w.status(t).state == "placed"

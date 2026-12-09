@@ -62,8 +62,10 @@ def test_still_ball_gives_placed_after_still_s() -> None:
 
 
 def test_still_s_and_still_px_from_the_config() -> None:
-    w = watcher(still_s=0.3)
-    t, views = feed_pairs(w, 0.0, 4, [IN_ZONE])
+    w = watcher(still_s=0.5)
+    t, views = feed_pairs(w, 0.0, 5, [IN_ZONE])
+    assert views["a"].state == "moving"  # type: ignore[attr-defined]
+    t, views = feed_pairs(w, t, 2, [IN_ZONE])
     assert views["a"].state == "still"  # type: ignore[attr-defined]
     assert w.status(t).state == "placed"
 
@@ -210,10 +212,19 @@ def test_flash_that_does_not_light_the_zone_is_dark() -> None:
 def test_flash_min_delta_from_the_config() -> None:
     # The mat gives 15 levels with the flash. A limit of 20 needs the ball in the zone.
     w = watcher(flash_min_delta=20.0)
-    _, views = feed_pairs(w, 0.0, 1, None)
+    _, views = feed_pairs(w, 0.0, 3, None)
     assert views["a"].flash_seen is False  # type: ignore[attr-defined]
-    _, views = feed_pairs(w, 1.0, 1, [IN_ZONE])
+    _, views = feed_pairs(w, 1.0, 3, [IN_ZONE])
     assert views["a"].flash_seen is True  # type: ignore[attr-defined]
+
+
+def test_first_lit_frame_is_not_judged() -> None:
+    # The room light change needs two unlit frames: the first lit frame gives None, but the
+    # difference image is searched.
+    w = watcher()
+    _, views = feed_pairs(w, 0.0, 1, [IN_ZONE], lamp=(round(ZONE.cx) - 60, round(ZONE.cy)))
+    assert views["a"].flash_seen is None  # type: ignore[attr-defined]
+    assert views["a"].state == "moving"  # type: ignore[attr-defined]
 
 
 def test_room_light_object_is_removed_by_the_unlit_frame() -> None:
@@ -239,6 +250,9 @@ def test_lit_frame_without_a_recent_unlit_frame_uses_the_raw_image() -> None:
     assert view.flash_seen is None
     view = w.feed("a", 0.45, scene([IN_ZONE], lit=False), False)
     view = w.feed("a", 0.5, scene([IN_ZONE], lit=True), True)
+    assert view.flash_seen is None  # the unlit frames 0.1 and 0.45 are too far apart
+    w.feed("a", 0.55, scene([IN_ZONE], lit=False), False)
+    view = w.feed("a", 0.6, scene([IN_ZONE], lit=True), True)
     assert view.flash_seen is True
 
 
@@ -337,6 +351,8 @@ def test_reset_forgets_the_frames() -> None:
     assert w.status(t).state == "stale"
     t, views = feed_pairs(w, t, 1, [IN_ZONE])
     assert views["a"].still_for_s == 0.0  # type: ignore[attr-defined]
+    assert views["a"].flash_seen is None  # type: ignore[attr-defined]
+    t, views = feed_pairs(w, t, 1, [IN_ZONE])
     assert views["a"].flash_seen is True  # type: ignore[attr-defined]
 
 

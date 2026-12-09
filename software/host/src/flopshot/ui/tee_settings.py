@@ -9,9 +9,14 @@ from the same base (``base_tee_watch``):
    remembered_tee_watch``, kept in the preference store), else
 3. the default: off, no zones.
 
+The proxy also takes the settings that the core reports (``TeeEvent.config``), for example
+for a session that the app opens again (review finding m5): they count as sent in this
+session.
+
 The app never sends the remembered settings by itself: a new session starts with the tee
-watcher off (contract section 3) until the user saves the zones in the setup preview or turns
-the tee watcher on in the settings window.
+watcher off (contract section 3) until the user saves the zones in the setup preview. The
+settings window does not turn the tee watcher on with remembered zones (review finding m3):
+the user must check them in the setup preview and push Save tee zones.
 
 The record texts: the ``tee`` object of a record (shot-record-format.md, new optional object)
 and the automatic false-trigger report (history source "auto").
@@ -27,6 +32,7 @@ from dataclasses import fields, replace
 from typing import Any, Protocol
 
 from flopshot.core.commands import SetTeeWatch
+from flopshot.teewatch.limits import checked_config, checked_size
 from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 
 log = logging.getLogger(__name__)
@@ -34,7 +40,7 @@ log = logging.getLogger(__name__)
 CAMERA_IDS: tuple[CameraId, ...] = ("a", "b")
 #: The key of the remembered settings in the preference store (QSettings).
 STORE_KEY = "tee_watch"
-#: Still time of the settings window (owner: 1 s).
+#: Still time of the settings window (owner: 1 s). The detector uses the same range.
 STILL_MIN_S = 0.5
 STILL_MAX_S = 3.0
 STILL_DEFAULT_S = 1.0
@@ -58,7 +64,8 @@ class Store(Protocol):
 
 
 def config_to_json(config: TeeWatchConfig) -> dict[str, Any]:
-    """All fields of the config; the zones as ``{"a": {"cx": .., "cy": .., "r": ..}}``."""
+    """All fields of the config; the zones as ``{"a": {"cx": .., "cy": .., "r": ..}}``, the
+    measured ball radius as ``{"a": 18.2}``, the image sizes as ``{"a": [1280, 800]}``."""
     out: dict[str, Any] = {}
     for f in fields(config):
         value = getattr(config, f.name)
@@ -66,6 +73,10 @@ def config_to_json(config: TeeWatchConfig) -> dict[str, Any]:
             out["zones"] = {
                 cam: {"cx": zone.cx, "cy": zone.cy, "r": zone.r} for cam, zone in value.items()
             }
+        elif f.name == "ball_r_ref_px":
+            out[f.name] = {cam: float(r) for cam, r in value.items()}
+        elif f.name == "image_sizes":
+            out[f.name] = {cam: [int(size[0]), int(size[1])] for cam, size in value.items()}
         else:
             out[f.name] = value
     return out
@@ -89,7 +100,8 @@ def zone_from_json(raw: Any) -> TeeZone | None:
 
 
 def config_from_json(raw: Any) -> TeeWatchConfig:
-    """The config of ``config_to_json``. Unknown or bad values give the default value."""
+    """The config of ``config_to_json``. Unknown or bad values give the default value; a
+    value out of its range is clamped (``flopshot.teewatch.limits``, review finding m2)."""
     config = TeeWatchConfig()
     if not isinstance(raw, Mapping):
         return config
@@ -102,8 +114,24 @@ def config_from_json(raw: Any) -> TeeWatchConfig:
             if zone is not None:
                 zones[cam] = zone
         changes["zones"] = zones
+    refs_raw = raw.get("ball_r_ref_px")
+    if isinstance(refs_raw, Mapping):
+        refs: dict[CameraId, float] = {}
+        for cam in CAMERA_IDS:
+            r = _number(refs_raw.get(cam))
+            if r is not None and r > 0:
+                refs[cam] = r
+        changes["ball_r_ref_px"] = refs
+    sizes_raw = raw.get("image_sizes")
+    if isinstance(sizes_raw, Mapping):
+        sizes: dict[CameraId, tuple[int, int]] = {}
+        for cam in CAMERA_IDS:
+            size = checked_size(sizes_raw.get(cam))
+            if size is not None:
+                sizes[cam] = size
+        changes["image_sizes"] = sizes
     for f in fields(config):
-        if f.name == "zones" or f.name not in raw:
+        if f.name in ("zones", "ball_r_ref_px", "image_sizes") or f.name not in raw:
             continue
         default = getattr(config, f.name)
         value = raw[f.name]
@@ -114,7 +142,10 @@ def config_from_json(raw: Any) -> TeeWatchConfig:
             number = _number(value)
             if number is not None:
                 changes[f.name] = number
-    return replace(config, **changes)
+    checked, problems = checked_config(replace(config, **changes))
+    for problem in problems:
+        log.warning("remembered tee watcher settings: %s", problem)
+    return checked
 
 
 def tee_watch_to_text(value: SetTeeWatch) -> str:
@@ -175,8 +206,16 @@ def base_tee_watch(proxy: object) -> tuple[SetTeeWatch, str]:
     return default_tee_watch(), "default"
 
 
-def with_zones(proxy: object, zones: Mapping[CameraId, TeeZone | None]) -> SetTeeWatch:
-    """The ``SetTeeWatch`` that the setup preview sends: the base with these zones.
+def with_zones(
+    proxy: object,
+    zones: Mapping[CameraId, TeeZone | None],
+    ball_r_ref_px: Mapping[CameraId, float] | None = None,
+    image_sizes: Mapping[CameraId, tuple[int, int]] | None = None,
+) -> SetTeeWatch:
+    """The ``SetTeeWatch`` that the setup preview sends: the base with these zones, the ball
+    radius that the preview measured and the image size of each camera with a zone (review
+    findings M2 and m3; a camera without a measured ball has no reference radius: the global
+    radius range applies).
 
     Saving a zone turns the tee watcher on (contract section 3: off until the owner sets a
     zone), except when the user turned it off in this session. Without a zone it is off:
@@ -186,16 +225,36 @@ def with_zones(proxy: object, zones: Mapping[CameraId, TeeZone | None]) -> SetTe
     clean: dict[CameraId, TeeZone] = {
         cam: zone for cam, zone in zones.items() if zone is not None and cam in CAMERA_IDS
     }
+    refs = {cam: float(r) for cam, r in (ball_r_ref_px or {}).items() if cam in clean}
+    sizes = {cam: size for cam, size in (image_sizes or {}).items() if cam in clean}
     explicitly_off = source == "session" and not base.enabled and bool(base.config.zones)
     enabled = bool(clean) and not explicitly_off
-    return SetTeeWatch(enabled, replace(base.config, zones=clean))
+    config = replace(base.config, zones=clean, ball_r_ref_px=refs, image_sizes=sizes)
+    return SetTeeWatch(enabled, checked_config(config)[0])
+
+
+def zones_checked(proxy: object) -> bool:
+    """True when the zones of the base were sent in this session (the setup preview saved
+    them, or the core reports them). Remembered zones are not checked (review finding m3)."""
+    return base_tee_watch(proxy)[1] == "session"
 
 
 def with_options(proxy: object, enabled: bool, lit: bool, still_s: float) -> SetTeeWatch:
-    """The ``SetTeeWatch`` that the settings window sends: the base zones with these values."""
+    """The ``SetTeeWatch`` that the settings window sends: the base zones with these values.
+    The tee watcher goes on only with zones of this session (``zones_checked``)."""
     base, _source = base_tee_watch(proxy)
     still = min(max(float(still_s), STILL_MIN_S), STILL_MAX_S)
-    return SetTeeWatch(bool(enabled), replace(base.config, lit=bool(lit), still_s=still))
+    on = bool(enabled) and zones_checked(proxy) and bool(base.config.zones)
+    return SetTeeWatch(on, replace(base.config, lit=bool(lit), still_s=still))
+
+
+def event_tee_watch(event: Any) -> SetTeeWatch | None:
+    """The settings that the core reports in a ``TeeEvent`` (``config`` and
+    ``config_enabled``), or None when the event has none (review finding m5)."""
+    config = getattr(event, "config", None)
+    if not isinstance(config, TeeWatchConfig):
+        return None
+    return SetTeeWatch(bool(getattr(event, "config_enabled", False)), config)
 
 
 def zone_text(zone: TeeZone | None) -> str:

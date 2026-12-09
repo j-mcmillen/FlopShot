@@ -57,8 +57,8 @@ def armed(now: int, seconds: int = 287) -> out.ArmState:
     [
         (None, ts.OFF_TEXT, style.NEUTRAL),
         (fake.tee_event(enabled=False), ts.OFF_TEXT, style.NEUTRAL),
-        (fake.tee_event("no_ball"), ts.PLACE_TEXT, style.WARNING),
-        (fake.tee_event("outside"), ts.PLACE_TEXT, style.WARNING),
+        (fake.tee_event("no_ball"), ts.NO_BALL_TEXT, style.WARNING),
+        (fake.tee_event("outside"), ts.NO_BALL_TEXT, style.WARNING),
         (fake.tee_event("several"), ts.SEVERAL_TEXT, style.WARNING),
         (fake.tee_event("moving"), ts.STILL_TEXT, style.WARNING),
         (fake.tee_event("dark"), ts.DARK_TEXT, style.WARNING),
@@ -95,7 +95,7 @@ def test_the_off_state_gives_the_reason_of_the_core() -> None:
 
 def test_place_ball_shows_the_hint_of_the_detector() -> None:
     view = ts.tee_indicator(fake.tee_event("outside", hint="Move the ball 12 mm left"))
-    assert (view.text, view.hint) == (ts.PLACE_TEXT, "Move the ball 12 mm left")
+    assert (view.text, view.hint) == (ts.NO_BALL_TEXT, "Move the ball 12 mm left")
     still = ts.tee_indicator(fake.tee_event("moving", still_for_s=0.4))
     assert still.text == ts.STILL_TEXT and "0.4 s" in still.detail
 
@@ -200,16 +200,16 @@ def test_the_badge_shows_the_hint_in_the_free_lines_and_shortens_it() -> None:
     qapp()
     hint = "Move the ball 12 mm left and 3 mm back, then keep it still"
     row, badge = badge_in_a_row(2000)
-    badge.show_indicator(ts.TeeIndicator(ts.PLACE_TEXT, hint, style.WARNING, "detail"))
+    badge.show_indicator(ts.TeeIndicator(ts.NO_BALL_TEXT, hint, style.WARNING, "detail"))
     process_events()
-    assert badge.shown_lines()[0] == ts.PLACE_TEXT
+    assert badge.shown_lines()[0] == ts.NO_BALL_TEXT
     assert badge.shown_hint() == hint
     assert badge.toolTip().startswith(hint)
     row.resize(badge.minimumSizeHint().width(), 200)
     process_events()
     lines = badge.shown_lines()
     assert len(lines) == ts.TeeBadge.LINES and lines[-1].endswith("…")
-    assert badge.state_text == ts.PLACE_TEXT and badge.hint_text == hint
+    assert badge.state_text == ts.NO_BALL_TEXT and badge.hint_text == hint
     row.deleteLater()
 
 
@@ -224,7 +224,7 @@ def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
     rig.start()
     assert tee_label(rig).state_text == ts.OFF_TEXT
     rig.emit(fake.tee_event("outside", hint="Move the ball 12 mm left"))
-    assert tee_label(rig).state_text == ts.PLACE_TEXT
+    assert tee_label(rig).state_text == ts.NO_BALL_TEXT
     assert tee_label(rig).hint_text == "Move the ball 12 mm left"
     assert style.WARNING in tee_label(rig).styleSheet()
     rig.emit(fake.tee_event("moving"))

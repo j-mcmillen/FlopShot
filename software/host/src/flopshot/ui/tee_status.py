@@ -7,9 +7,12 @@ gives the placement help of the detector (``TeeStatus.hint``).
 Safety: the watch frames have watch flashes, thus the strobe flashes while the tee watcher
 watches. The arm badge keeps its rules (it shows "ARMED"). The tee indicator never says
 "safe" or "off": the off state is "TEE NOT WATCHED", and a dark tee zone is "TEE TOO DARK"
-(not "no light"). While the strobe can be armed, the tooltip says that the watch frames
-have watch flashes. A display text never starts with the word of the arm command (the source
-scan of tests/test_core_safety.py): the open-gate state is "TEE READY".
+(not "no light"). While the strobe can be armed and the controller makes watch frames, the
+tooltip says if the watch frames have watch flashes (``TeeEvent.lit``, the value of the
+firmware), also when the tee watcher of the app is off. A display text never starts with the
+word of the arm command (the source scan of tests/test_core_safety.py): the open-gate state
+is "TEE READY". Only a closed gate (``TeeEvent.gate`` "closed") gives the text that a trigger
+does not start a shot: without a gate (None) the controller does not block the triggers.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ from flopshot.ui.fit import ELIDE_SLACK, lines_width, shown_text, wrap_words
 OFF_TEXT = "TEE NOT WATCHED"
 NO_ZONE_TEXT = "NO TEE ZONE"
 NO_IMAGE_TEXT = "NO TEE IMAGE"
-PLACE_TEXT = "PLACE BALL"
+NO_BALL_TEXT = "NO BALL"
 SEVERAL_TEXT = "ONE BALL ONLY"
 STILL_TEXT = "KEEP STILL"
 PLACED_TEXT = "BALL PLACED"
@@ -41,7 +44,7 @@ STATE_TEXTS: tuple[str, ...] = (
     OFF_TEXT,
     NO_ZONE_TEXT,
     NO_IMAGE_TEXT,
-    PLACE_TEXT,
+    NO_BALL_TEXT,
     SEVERAL_TEXT,
     STILL_TEXT,
     PLACED_TEXT,
@@ -56,7 +59,7 @@ STATE_COLOURS: dict[str, str] = {
     OFF_TEXT: style.NEUTRAL,
     NO_ZONE_TEXT: style.NEUTRAL,
     NO_IMAGE_TEXT: style.NEUTRAL,
-    PLACE_TEXT: style.WARNING,
+    NO_BALL_TEXT: style.WARNING,
     SEVERAL_TEXT: style.WARNING,
     STILL_TEXT: style.WARNING,
     PLACED_TEXT: style.NEUTRAL,
@@ -69,8 +72,9 @@ STATE_COLOURS: dict[str, str] = {
 OFF_DETAIL = "The tee watcher is off. Set a tee zone for each camera in the setup preview."
 FAULT_DETAIL = (
     "The app sent stop. Look at the arm state: the strobe can stay armed until the controller "
-    "confirms the stop. Find the cause, then push R to arm again."
+    "confirms the stop. Find the cause. Push R to arm again."
 )
+FAULT_HINT = "Push R to arm again"
 WATCH_FLASH_DETAIL = (
     "The strobe is armed. The watch frames have watch flashes (10 each second or fewer)."
 )
@@ -83,6 +87,9 @@ PLACED_DETAIL = (
     "The ball is in the tee zone and still. The ball gate of the controller is not open: a "
     "trigger does not start a shot."
 )
+#: Placed without a ball gate (``TeeEvent.gate`` None): not armed, a bench arm, or the gate
+#: is not in use. The text does not say that a trigger is blocked.
+PLACED_NO_GATE_DETAIL = "The ball is in the tee zone and still."
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +110,7 @@ def _status_texts(status: Any, armed: bool) -> tuple[str, str]:
     if state == "off":
         return NO_ZONE_TEXT, "Set the zones in the setup preview"
     if state in ("no_ball", "outside"):
-        return PLACE_TEXT, ""
+        return NO_BALL_TEXT, ""
     if state == "several":
         return SEVERAL_TEXT, "More than one ball near the tee"
     if state == "moving":
@@ -115,14 +122,24 @@ def _status_texts(status: Any, armed: bool) -> tuple[str, str]:
     return NO_IMAGE_TEXT, str(state)
 
 
+def _watch_detail(event: Any, armed: bool) -> list[str]:
+    """The tooltip line about the watch flashes while the controller makes watch frames."""
+    if armed and getattr(event, "watch", False):
+        return [WATCH_FLASH_DETAIL if getattr(event, "lit", False) else WATCH_DARK_DETAIL]
+    return []
+
+
 def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
     """The indicator for a ``TeeEvent`` (or None: no event yet). ``armed``: the strobe is
     armed or can be armed (``status.can_be_armed`` of the ``ArmState``)."""
     if event is None or not event.enabled:
         reason = "" if event is None else (event.reason or "")
-        detail = f"{reason}\n{OFF_DETAIL}" if reason else OFF_DETAIL
-        return TeeIndicator(OFF_TEXT, "", STATE_COLOURS[OFF_TEXT], detail)
-    details: list[str] = []
+        details = [reason] if reason else []
+        details.append(OFF_DETAIL)
+        if event is not None:
+            details += _watch_detail(event, armed)
+        return TeeIndicator(OFF_TEXT, "", STATE_COLOURS[OFF_TEXT], "\n".join(details))
+    details = []
     if event.reason:
         details.append(event.reason)
     if event.flash_ok is False:
@@ -130,7 +147,7 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
         if "no watch frames" in (event.reason or "").lower():
             text = FRAMES_FAULT_TEXT
         details.append(FAULT_DETAIL)
-        return TeeIndicator(text, "Push R to arm again", STATE_COLOURS[text], "\n".join(details))
+        return TeeIndicator(text, FAULT_HINT, STATE_COLOURS[text], "\n".join(details))
     status = event.status
     if event.gate == "open":
         text, hint = GATE_OPEN_TEXT, ""
@@ -140,11 +157,10 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
         status_hint = getattr(status, "hint", "") or ""
         hint = status_hint or hint
         if text == PLACED_TEXT:
-            details.append(PLACED_DETAIL)
+            details.append(PLACED_DETAIL if event.gate == "closed" else PLACED_NO_GATE_DETAIL)
         if status is not None and text == STILL_TEXT:
             details.append(f"The ball is still for {status.still_for_s:.1f} s.")
-    if armed and event.watch:
-        details.append(WATCH_FLASH_DETAIL if event.lit else WATCH_DARK_DETAIL)
+    details += _watch_detail(event, armed)
     return TeeIndicator(text, hint, STATE_COLOURS[text], "\n".join(details))
 
 

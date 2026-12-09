@@ -471,12 +471,12 @@ The status row also has the tee indicator (tee watcher, issues #53 and #54). It 
 | `TEE NOT WATCHED` | Grey | The tee watcher is off, or it cannot operate (for example firmware older than 0.5.0). The tooltip gives the reason. |
 | `NO TEE ZONE` | Grey | No camera has a tee zone. Set the zones in the setup preview. |
 | `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time. In trigger mode, the watch frames start only when the strobe is armed. |
-| `PLACE BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball. |
+| `NO BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball, or "Put a ball on the tee". |
 | `ONE BALL ONLY` | Orange | More than one ball near the tee zone. |
-| `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. |
-| `TEE TOO DARK` | Orange | The image of the tee zone is too dark to find a ball. |
-| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. A trigger does not start a shot. |
-| `TEE READY` | Green | The ball gate of the controller is open. A trigger starts a shot now. |
+| `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. The second line is "Take your hand away from the ball" when a hand (or a different object that moves) is at the ball. |
+| `TEE TOO DARK` | Orange | The image of the tee zone is too dark to find a ball. The second line can give the cause (for example an image size that is not the size of the saved zone). |
+| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. The tooltip says "a trigger does not start a shot" only when the gate is closed (`TeeEvent.gate` "closed"). Without a gate (for example not armed, or a bench arm), the tooltip does not say this. |
+| `TEE READY` | Green | The ball gate of the controller is open (`TeeEvent.gate` "open"). A trigger starts a shot now. The core also reports "open" when the ack of `ball present` was lost but the `state` record of the controller said "open". |
 | `WATCH FLASH NOT SEEN` | Red | The lit watch frames show no strobe light. The app sent `stop`. Push R to arm again. |
 | `NO WATCH FRAMES` | Red | No watch frame arrived, but the controller makes watch frames. The app sent `stop`. Push R to arm again. |
 
@@ -484,7 +484,7 @@ Rules of the tee indicator (safety):
 
 - The watch frames have watch flashes. Thus the strobe flashes while the tee watcher watches the tee. The arm state indicator keeps its rules: it shows "ARMED" also during the watch frames.
 - The tee indicator never shows "safe" or "off". The off state is "TEE NOT WATCHED". A dark tee zone is "TEE TOO DARK", not "no light".
-- While the strobe can be armed and the watch frames run, the tooltip tells that the watch frames have watch flashes.
+- While the strobe can be armed and the controller makes watch frames, the tooltip tells if the watch frames have watch flashes. It uses `TeeEvent.lit` (the value of the firmware, from the core). It also does this when the tee watcher of the app is off (`TEE NOT WATCHED`).
 - Only an open ball gate gives "TEE READY". The text is not "READY" alone: the source scan of the app refuses a text that starts with the word of the arm command.
 - The indicator does not arm and does not stop the strobe. It only shows the state.
 
@@ -500,7 +500,7 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
-    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | PLACE BALL | ARMED    |
+    | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | NO BALL    | ARMED    |
     | [Connect]              | [Connect]   | [Connect]   | Move it    | 287 s    |
     |                        |             |             | 12 mm left | 412 GB   |
     | Session: driver-tests  ball images in a row 37 / 100                        |
@@ -524,7 +524,7 @@ The session row also gives the time that remains for automatic extensions, and t
 
 The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. In the status row, the tee indicator has three lines at most. The arm state has two lines at most. The time for automatic extensions and the free disk space are at the right.
 
-The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result.
+The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)".
 
 The label of each button shows the key first, then the function. Example: "R  Ready". A click on a button has the same function as its key (section 11). The buttons do not take the keyboard focus. Thus the space bar does not push a button.
 
@@ -544,7 +544,7 @@ The tabs of the settings window:
 
 - Controller: the controller settings from `get`, with their ranges (controller link section 7.3). The app shows a number in a field with the limits of its range. It shows a list of permitted values as a choice. Apply sends only the values that the user changed. The app then reads the settings again. If the controller refuses a value, the window shows the text of the controller. New values from the controller do not delete a change that the user did not send yet: the field keeps the value of the user.
 - Cameras: the exposure, the gain and the other controls of camera A and camera B, each with its range or "range not known". The device controls (DirectShow) are whole numbers. The image format is for information only.
-- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window. The tab also has the tee watcher settings (issues #53 and #54): the tee watcher on or off, the watch flashes on or off, and the still time (0.5 s to 3 s, default 1.0 s). Apply sends the settings to the core (command `SetTeeWatch`) with the tee zones of the setup preview. The tee watcher does not go on without a tee zone. While the strobe is armed, the window tells you that the settings apply at the next arm. The tab also shows the tee watcher state of the core, and the reason when the tee watcher cannot operate.
+- Session: the arm time (10 s to 600 s) and the arm time that the core uses now. The data root and the session folder are for information only. The club list is in the start-session window. The tab also has the tee watcher settings (issues #53 and #54): the tee watcher on or off, the watch flashes on or off, and the still time (0.5 s to 3 s, default 1.0 s). Apply sends the settings to the core (command `SetTeeWatch`) with the tee zones of the setup preview. The tee watcher does not go on without a tee zone. The tee watcher does not go on with the zones of an earlier session: check them in the setup preview and push "Save tee zones" first. With such zones and the tee watcher off, Apply sends nothing and keeps the values for the next "Save tee zones". The tab uses the settings that the core reports for the session (`TeeEvent.config`), also for a session that the app opened again. While the strobe is armed, the window tells you that the settings apply at the next arm. The tab also shows the tee watcher state of the core, and the reason when the tee watcher cannot operate.
 - Strobe: the bench arm for the first-power procedure, with the warnings in red (the infrared radiation, "DO NOT LOOK AT THE EMITTERS", 100 mm or more). The arm time of the bench arm is 1 s to 600 s (default 30 s). The bench arm button operates only when the strobe is not armed and the app can arm. The button does not take the keyboard focus and has no key. A click opens a confirmation window. Its answers are "Yes" and "No" without a key letter. The default answer is "No". Enter, Space and Esc give "No". Only a click on "Yes" sends the bench arm, and only if the button still operates after the answer (the arm state did not change). After the bench arm is sent, the button does not operate until the arm state changes (or for 3 s). The tab also has a Stop button.
 
 The settings window can open without a session. A command that the app cannot send (no session) gives the text "No session: not sent." The window reads the controller settings again when the next session starts.
@@ -561,8 +561,9 @@ The setup preview:
 - When no new frame arrives for more than 1 s, the view shows "-- fps" and the time without a new image.
 - The app does not decode a JPEG frame when the size in its header is not the size of the frame.
 - The tee zone tool (issues #53 and #54): each camera image has one tee zone, a circle in image pixels. Click the centre of the tee on the image, and drag to set the radius. A click without a drag sets the centre and keeps the radius (a new zone gets a radius of 60 pixels). You can also type the centre and the radius below the image. Clear removes the zone of that camera.
-- "Save tee zones" sends the zones to the core (command `SetTeeWatch`). A zone that is not saved shows as a dashed circle. A saved zone shows as a solid circle. When you save a zone, the tee watcher goes on, except when you set it to off in the settings window in this session. When you save without a zone, the tee watcher goes off. While the strobe is armed, the settings apply at the next arm.
-- A new session starts with the tee watcher off. The app keeps the last saved settings for the next sessions. The setup preview and the settings window start from them, but the app does not send them: check the zones, then push "Save tee zones".
+- "Save tee zones" sends the zones to the core (command `SetTeeWatch`). For each camera with a zone, it also sends the image size and the radius of the ball image: the median of the last radii of a ball in the zone (the last 3 s, at least 3 values). The detector then accepts only a ball of 0.75 to 1.3 times this radius. If the preview did not measure a ball for a camera, the window says "Put a ball on the tee to measure it". The zone is saved without a ball radius, and the detector uses the radius range of the settings. To measure the ball, the preview detector always uses the radius range of the settings. A zone that is not saved shows as a dashed circle. A saved zone shows as a solid circle. When you save a zone, the tee watcher goes on, except when you set it to off in the settings window in this session. When you save without a zone, the tee watcher goes off. While the strobe is armed, the settings apply at the next arm.
+- A new session starts with the tee watcher off. The app keeps the last saved settings for the next sessions. The setup preview and the settings window start from them, but the app does not send them: check the zones, then push "Save tee zones". The app puts each remembered value in its range (for example the still time 0.5 s to 3 s).
+- If the image of a camera has a different size from the size of its saved zone, the window tells you. A zone that is not fully in the image moves into the image (also a typed value); the numbers show the zone that the app uses, and the zone is not saved.
 - When the tee watcher detector is available, the image also shows the ball that the detector finds in the stream frames, the state of the camera (for example "ball still 1.2 s") and the position of the ball from the zone centre. The app gives the detector a maximum of 5 frames each second for each camera. If the detector is not available or stops with an error, the images show only the zones.
 
 Esc in the setup preview sends `stop` and closes the preview.
@@ -572,7 +573,7 @@ The shot browser:
 - The menu "Tools" opens it. It opens also without a session and while a session records. The app opens one shot browser only.
 - Left: the sessions (select one or more) and the filters: verdict (pass, fail, missed), club, ball, player, false trigger, bad capture, failed check, date range and the text of the note. Each filter field lets through the records that have one of its selected values. All filter fields must agree. The entry "(none)" of club, ball and player lets through the records without a value. The count gives the shown records and the records of the selected sessions. The Find box shows only the sessions with its text. A session that the Find box hides is not part of the selection.
 - Middle: the records table. Click a column title to sort. Select one or more rows.
-- Tab "Record": the images (with zoom), the checks and the radar plot of the selected record, read from the disk. The labels of the selected record: club, ball, player, note, false trigger, bad capture and Undo. Undo is available only when the record has a change of the user. With more than one row selected: club, ball and player for all of them, "Mark bad" and "Mark good" (`reports.bad_capture`). The app asks before a change of more than one record. The browser does not delete a record. The record tab never shows a record that is not selected.
+- Tab "Record": the images (with zoom), the checks and the radar plot of the selected record, read from the disk. The labels of the selected record: club, ball, player, note, false trigger, bad capture and Undo. Undo is available only when the record has a change of the user or the automatic false-trigger report (history source "auto"). The labels line shows "FALSE TRIGGER (auto)" for the automatic report. With more than one row selected: club, ball and player for all of them, "Mark bad" and "Mark good" (`reports.bad_capture`). The app asks before a change of more than one record. The browser does not delete a record. The record tab never shows a record that is not selected.
 - The browser reads the records again after each new record and label change of the session that this app records. This read never changes a label field that the user edits: a field with the keyboard focus, a text that the user changed and did not send, or a value that waits for its change.
 - A change of a record of the session that this app records goes to the core (command `EditRecordLabels` with a request number). The storage writer writes it, in sequence with the label keys. The core sends one answer for each command (`LabelEditResult`). The browser shows a refusal of the core in its message line, and the field shows the stored value again. A change of the running session waits until the core answered the change before it. Thus the change starts from the labels that the core accepted. The browser shows the labels of `LabelsChanged` until `labels.json` has them.
 - For a record of a different session, the browser takes the session lock for the time of the change. If a different app holds the lock, the browser shows an error and does not change the record.
@@ -734,16 +735,23 @@ The package `flopshot.teewatch` finds the ball in the tee zone of each camera (i
 
 ### 18.1 One frame of one camera
 
-1. The detector uses only a square region around the zone. A ball is "near the zone" when its centre is in the zone radius plus `ball_r_max_px`. The region is one `ball_r_max_px` larger, so that a ball near the zone is fully in the region.
-2. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the mean of (lit frame minus unlit frame) in the zone. If this mean is less than `flash_min_delta`, the strobe light is not seen (`flash_seen` false) and the view is `dark`. If not, the detector searches the difference image. The difference image shows only the strobe light, thus room light and lamps do not show. Without a recent unlit frame, the detector searches the lit frame itself and `flash_seen` is empty (null).
-3. Unlit frame: it becomes the reference for the next lit frame. It also gives a view from the image itself.
-4. Stream frame (no watch flashes): the detector searches the image itself. `flash_seen` is empty (null).
-5. The ball finder (`teewatch/finder.py`) uses the first steps of the ball finder of the checks (median background, small box filter, threshold above the background, connected regions). Then:
+1. The radius range of a ball image: 0.75 to 1.3 times `ball_r_ref_px` of the camera (the radius that the setup preview measured), else `ball_r_min_px` to `ball_r_max_px`. The detector uses only a square region around the zone. A ball is "near the zone" when its centre is in the zone radius plus the largest radius. The region is one largest radius larger, so that a ball near the zone is fully in the region.
+2. If `image_sizes` has a size for the camera and the frame has a different size, the view is `dark`. The hint gives the cause ("Camera A gives 1280 x 800 images, but its tee zone is for 1920 x 1200. Save the tee zones again").
+3. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the strobe light level of (lit frame minus unlit frame) in the zone: the 95th percentile, less the noise (the 5th percentile when it is less than 0). This level does not change with the part of the zone that the ball covers: an empty tee on a dark mat gives the level of the mat. The strobe light is seen (`flash_seen` true) when:
+   - the level is `flash_min_delta` or more above the room light change. The room light change is the largest level between two unlit frames (in the two directions) in the last 1 s. Thus a lamp on mains power that flickers does not look like a watch flash.
+   - the lit frame before it also passes this test against its two unlit neighbours (the unlit frame before it and the unlit frame after it).
+
+   Until the camera gave two unlit frames in 0.3 s, `flash_seen` is empty (null). If `flash_seen` is false, the view is `dark`. If not, the detector searches the difference image. The difference image shows only the strobe light, thus room light and lamps do not show. Without a recent unlit frame, the detector searches the lit frame itself and `flash_seen` is empty (null).
+4. Unlit frame: it becomes the reference for the next lit frame. It also gives a view from the image itself.
+5. Stream frame (no watch flashes): the detector searches the image itself. `flash_seen` is empty (null).
+6. The ball finder (`teewatch/finder.py`) uses the first steps of the ball finder of the checks (median background, small box filter, threshold above the background, connected regions). Then:
    - The largest disc in each bright region gives the ball centre and the radius.
-   - A ring just outside the disc must be mostly dark. A ball passes. A ball on a thin tee passes. A square or a bar does not pass.
+   - A ring outside the disc must be mostly dark. The gap between the disc and the ring is a part of the radius (12 % and 24 %, at least 1.5 px and 2.5 px). For the first disc of a region, the ring starts at the radius of the largest disc in the region. A disc with a radius less than 12 px needs a larger dark part of the ring. A ball passes. A ball on a thin tee passes. A square (also a small square), a bar and the cup of a tee do not pass. A round object of the size of a ball passes: only the radius range of the measured ball radius stops a smaller round object.
    - The detector removes the disc from the region and searches the remainder again. Thus two balls that touch give two balls. The thin tee stays and the detector ignores it.
    - The radius is measured again at half the level between the background and the ball.
-6. The balls near the zone give the state:
+   - The bright area of the region that is not part of a ball: the region less its thin vertical parts (a horizontal opening 0.45 times the radius plus 3 px wide removes the tee) less the discs of the balls.
+7. A hand on the ball: the ball is not still when the bright area of its region outside the ball is more than 30 % of the ball area, or when the search region outside the ball changed since the last frame of the camera while the ball stayed (more than 10 % of the ball area in pixels changed by 25 grey levels or more, after the change of the whole region is removed). The still time then starts again, and the hint is "Take your hand away from the ball" until the still time runs again.
+8. The balls near the zone give the state:
 
 | Balls near the zone | State |
 | --- | --- |
@@ -760,7 +768,7 @@ The offset in millimetres comes from the radius of the ball image: one pixel is 
 - With `lit` true in the settings, only the lit frames and the stream frames make the status. The unlit frames do not change the status.
 - `stale`: a camera with a zone has no frame in the last `stale_s`.
 - If one camera shows one of these states, the status is the first of: `dark`, `several`, `outside`, `no_ball`, `moving`.
-- `placed`: every camera with a zone shows `still`. The main window shows READY for this state.
+- `placed`: every camera with a zone shows `still`. The main window shows "BALL PLACED" for this state. It shows "TEE READY" only when the ball gate of the controller is open (section 10.1).
 - `dx_mm` and `dy_mm`: the mean of the cameras that see one ball.
 
 The hint uses the image directions of camera A (camera B if camera A has no zone). Left, right, up and down are directions in the image, not on the mat.
@@ -768,11 +776,11 @@ The hint uses the image directions of camera A (camera B if camera A has no zone
 | Status | Hint |
 | --- | --- |
 | `stale` | "No frames from camera A" |
-| `dark` | "No light in the tee zone" |
+| `dark` | "No light in the tee zone", or the cause (for example a different image size) |
 | `several` | "More than one ball in the zone" |
 | `outside` | "Move the ball 12 mm left" (an axis with less than 2 mm is not in the hint). "Move the ball into the tee zone" if camera A does not see the ball. |
 | `no_ball` | "Put a ball on the tee" |
-| `moving` | "Keep the ball still" |
+| `moving` | "Keep the ball still", or "Take your hand away from the ball" (step 7 of section 18.1) |
 | `placed`, `off` | No hint |
 
 ### 18.3 Ball-gone check
@@ -796,19 +804,28 @@ If a camera did not see the ball before the shot, the detector uses the zone of 
 | Zone mean of a dark image (no difference image) | 10 grey levels | `watcher.DARK_MEAN_LEVEL` |
 | Bright pixel | 30 grey levels above the median, a minimum of 20 | `finder.TEE_ABOVE_BACKGROUND`, `finder.TEE_MIN_LEVEL` |
 | Smoothing filter | 3 x 3 pixels | `finder.TEE_BLUR_PX` |
-| Dark part of the ring around a ball | 0.8 or more | `finder.TEE_RING_MIN_DARK` |
+| Dark part of the ring around a ball | 0.8 or more (0.88 for a radius less than 12 px) | `finder.TEE_RING_MIN_DARK`, `finder.TEE_RING_MIN_DARK_SMALL` |
+| Gap between the disc and the ring | 12 % and 24 % of the radius, at least 1.5 px and 2.5 px | `finder.TEE_RING_INNER`, `finder.TEE_RING_OUTER` |
+| Width that removes the tee | 0.45 times the radius plus 3 px | `finder.TEE_STEM_FRACTION`, `finder.TEE_STEM_ADD_PX` |
+| Radius range with a measured ball radius | 0.75 to 1.3 times the radius | `watcher.REF_MIN_FACTOR`, `watcher.REF_MAX_FACTOR` |
+| Strobe light level | 95th percentile of the difference, less the noise | `watcher.LIGHT_PERCENTILE` |
+| Room light change | The largest level between two unlit frames in the last 1 s | `watcher.AMBIENT_WINDOW_S` |
+| Hand: bright area outside the ball | 30 % of the ball area | `watcher.HAND_EXTRA_FRACTION` |
+| Hand: change outside the ball | 25 grey levels, in more than 10 % of the ball area | `watcher.SCENE_CHANGE_LEVEL`, `watcher.SCENE_MAX_FRACTION` |
 | Distance to the ball position for the ball-gone check | 5 mm | `gone.GONE_NEAR_MM` |
 | Frames with light for the ball-gone check | 3 or more | `gone.GONE_MIN_FRAMES` |
 | Smallest hint offset | 2 mm | `hints.HINT_MIN_MM` |
-| `flash_min_delta`, `still_s`, `still_px`, `stale_s`, ball radius range | See `TeeWatchConfig` | Session settings |
+| `flash_min_delta` (4 grey levels, 1 or more), `still_s` (0.5 s to 3 s), `still_px` (0.5 px to 10 px), `stale_s`, ball radius range | See `TeeWatchConfig`. A value out of its range is clamped (`teewatch/limits.py`). | Session settings |
 
-The detector needs approximately 1.2 ms for each 1280 x 800 frame of one camera on the development computer (target: less than 5 ms). A JPEG frame needs more time, because the detector must decode it.
+The detector needs approximately 1.3 ms for each 1280 x 800 frame of one camera on the development computer (target: less than 5 ms; 0.8 ms with a measured ball radius, because the region is smaller). A JPEG frame needs more time, because the detector must decode it.
 
 ### 18.5 Items that only the real cameras can confirm
 
 - The level of the ball in the difference image with a watch flash of 12 us, through the 850 nm filter. This sets the threshold and `flash_min_delta`.
-- The level of the mat in the difference image. A dark mat can give a zone mean less than `flash_min_delta` without a ball. The status is then `dark` and not `no_ball`.
-- The shape of the ball image with the real light: the shading on the ball, the tee, and the dimples. These can change the radius and thus the millimetres.
+- The level of the mat in the difference image. The strobe light level does not depend on the ball. But a mat that gives less than `flash_min_delta` (4 grey levels) with the noise of the real camera gives `dark` without a ball, and the health check of the core then stops the strobe. Measure the level of an empty tee, and set `flash_min_delta` below it.
+- Room light that flickers strongly at 850 nm (for example a lamp with a filament near the tee): the room light change is subtracted from the strobe light level. Thus an empty tee on a mat with little strobe light can give `dark` in such light.
+- The shape of the ball image with the real light: the shading on the ball, the tee, and the dimples. These can change the radius and thus the millimetres. With a ball that is lit from one side (Lambert shading), the half-level radius is smaller than the true radius: the millimetres are approximately 13 % too large (review note N3). The positions in pixels and the still test do not change.
+- The width of the real tee and of a finger in the image, against the width that removes the tee. A light that flickers in the search region (a lamp reflection) changes the region between frames and stops the still time, as a hand does.
 - The radius range of the ball image at the real camera distance.
 - The noise of the ball centre from frame to frame, against `still_px`.
 - Room light that changes in 50 ms (lamps on mains power), which can show in the difference image.
