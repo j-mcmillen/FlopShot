@@ -81,9 +81,27 @@ def armed(now: int, seconds: int = 287) -> out.ArmState:
     ],
 )
 def test_each_state_of_the_tee_indicator(event: object, text: str, colour: str) -> None:
-    view = ts.tee_indicator(event)
+    # Armed: the open gate counts only while the strobe can be armed (review finding X7).
+    view = ts.tee_indicator(event, armed=True)
     assert (view.text, view.colour) == (text, colour)
     assert view.text in ts.STATE_TEXTS
+
+
+@pytest.mark.parametrize(
+    ("event", "text"),
+    [
+        (fake.tee_event("placed", gate="open"), ts.PLACED_TEXT),
+        (fake.tee_event(None, gate="open", watch=False), ts.NO_IMAGE_TEXT),
+        (fake.tee_event("no_ball", gate="open"), ts.NO_BALL_TEXT),
+    ],
+)
+def test_an_open_gate_without_the_arm_is_not_tee_ready(event: object, text: str) -> None:
+    """Review finding X7: an old "open" gate after the arm ended (the arm manager ended the
+    arm itself, or the link was lost) gave "TEE READY". Without the arm, the gate value is
+    not shown."""
+    view = ts.tee_indicator(event, armed=False)
+    assert view.text == text and view.colour != style.PASS
+    assert ts.GATE_OPEN_DETAIL not in view.detail
 
 
 def test_the_off_state_gives_the_reason_of_the_core() -> None:
@@ -230,8 +248,15 @@ def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
     rig.emit(fake.tee_event("moving"))
     assert tee_label(rig).state_text == ts.STILL_TEXT
     rig.emit(fake.tee_event("placed", gate="open", watch=False))
+    # Not armed: the gate value does not count (review finding X7).
+    assert tee_label(rig).state_text == ts.PLACED_TEXT
+    rig.emit(armed(rig.clock.value))
     assert tee_label(rig).state_text == ts.GATE_OPEN_TEXT
     assert style.PASS in tee_label(rig).styleSheet()
+    # The arm ends (the arm state idle) with the old "open" gate: not TEE READY.
+    rig.emit(out.ArmState(rig.clock.value, False, "idle", "idle", can_arm=True))
+    assert tee_label(rig).state_text == ts.PLACED_TEXT
+    assert style.PASS not in tee_label(rig).styleSheet()
     rig.emit(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
     assert tee_label(rig).state_text == ts.FLASH_FAULT_TEXT
     assert style.FAIL in tee_label(rig).styleSheet()

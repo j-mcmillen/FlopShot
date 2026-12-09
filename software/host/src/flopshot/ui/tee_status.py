@@ -13,6 +13,9 @@ firmware), also when the tee watcher of the app is off. A display text never sta
 word of the arm command (the source scan of tests/test_core_safety.py): the open-gate state
 is "TEE READY". Only a closed gate (``TeeEvent.gate`` "closed") gives the text that a trigger
 does not start a shot: without a gate (None) the controller does not block the triggers.
+The gate value counts only while the arm state says that the strobe is (or can be) armed
+(review finding X7): an old "open" after the arm ended, or after a link loss, does not give
+"TEE READY". Without the arm, the gate is shown as not known (as None).
 """
 
 from __future__ import annotations
@@ -83,6 +86,11 @@ GATE_OPEN_DETAIL = (
     "The ball is in the tee zone and still. The ball gate of the controller is open: a "
     "trigger starts a shot now."
 )
+#: The gate is open, but the detector status is old ("stale": no new frames). The indicator
+#: does not say "TEE READY"; the tooltip says that the gate is open (a doubt shows as live).
+GATE_OPEN_STALE_DETAIL = (
+    "No new tee image. The ball gate of the controller is open: a trigger starts a shot now."
+)
 PLACED_DETAIL = (
     "The ball is in the tee zone and still. The ball gate of the controller is not open: a "
     "trigger does not start a shot."
@@ -149,7 +157,13 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
         details.append(FAULT_DETAIL)
         return TeeIndicator(text, FAULT_HINT, STATE_COLOURS[text], "\n".join(details))
     status = event.status
-    if event.gate == "open":
+    gate = event.gate if armed else None  # X7: an old gate value after the arm is not shown
+    stale = getattr(status, "state", None) == "stale"
+    if gate == "open" and stale:
+        # The core reports an old status as "stale": never "TEE READY" from it.
+        text, hint = _status_texts(status, armed)
+        details.append(GATE_OPEN_STALE_DETAIL)
+    elif gate == "open":
         text, hint = GATE_OPEN_TEXT, ""
         details.append(GATE_OPEN_DETAIL)
     else:
@@ -157,7 +171,7 @@ def tee_indicator(event: Any | None, armed: bool = False) -> TeeIndicator:
         status_hint = getattr(status, "hint", "") or ""
         hint = status_hint or hint
         if text == PLACED_TEXT:
-            details.append(PLACED_DETAIL if event.gate == "closed" else PLACED_NO_GATE_DETAIL)
+            details.append(PLACED_DETAIL if gate == "closed" else PLACED_NO_GATE_DETAIL)
         if status is not None and text == STILL_TEXT:
             details.append(f"The ball is still for {status.still_for_s:.1f} s.")
     details += _watch_detail(event, armed)

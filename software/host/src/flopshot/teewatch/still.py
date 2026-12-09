@@ -15,7 +15,8 @@ class StillTimer:
 
     The ball is still since the oldest position of the run from which on all positions are
     within ``still_px`` of the newest position. A frame without one ball in the zone ends the
-    run (``clear``).
+    run (``clear``). A gap of more than ``max_gap_s`` since the newest position also ends the
+    run (review finding X1): without frames, nothing tells that the ball stayed.
     """
 
     def __init__(self) -> None:
@@ -34,6 +35,10 @@ class StillTimer:
                 return i
         return -1
 
+    def _gap(self, t: float, max_gap_s: float) -> bool:
+        """True if the newest position is more than ``max_gap_s`` before ``t``."""
+        return bool(self._points) and t - self._points[-1][0] > max_gap_s
+
     def _since_for(self, t: float, x: float, y: float, still_px: float) -> float:
         if not self._points or self._since is None:
             return t
@@ -44,11 +49,16 @@ class StillTimer:
             return t
         return self._points[far + 1][0]
 
-    def add(self, t: float, x: float, y: float, still_px: float) -> float:
-        """Add a position; return the still time (s) at ``t``."""
+    def add(
+        self, t: float, x: float, y: float, still_px: float, max_gap_s: float = math.inf
+    ) -> float:
+        """Add a position; return the still time (s) at ``t``. A new run starts when the newest
+        position is more than ``max_gap_s`` before ``t``."""
         if self._points and t < self._points[-1][0]:
             # A frame older than the newest one: do not change the run, only answer.
             return self.peek(t, x, y, still_px)
+        if self._gap(t, max_gap_s):
+            self.clear()
         since = self._since_for(t, x, y, still_px)
         far = self._newest_far(x, y, still_px) if self._points else -1
         for _ in range(far + 1):
@@ -57,6 +67,10 @@ class StillTimer:
         self._points.append((t, x, y))
         return max(0.0, t - since)
 
-    def peek(self, t: float, x: float, y: float, still_px: float) -> float:
+    def peek(
+        self, t: float, x: float, y: float, still_px: float, max_gap_s: float = math.inf
+    ) -> float:
         """The still time for this position at ``t``, without a change of the run."""
+        if self._gap(t, max_gap_s):
+            return 0.0
         return max(0.0, t - self._since_for(t, x, y, still_px))

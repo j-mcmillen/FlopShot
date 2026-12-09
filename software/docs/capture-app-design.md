@@ -453,7 +453,7 @@ The main window must be easy to read from the mat. The verdict is large and has 
 
 The main window fits a screen of 1366 x 768 pixels. The app opens it maximised.
 
-The status row gives the connections, the arm state, the time that remains for automatic extensions and the free disk space. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
+The status row gives the connections, the tee indicator and the arm state. The arm state indicator never shows "NOT ARMED" when the strobe can be armed:
 
 | Text | When |
 | --- | --- |
@@ -470,19 +470,21 @@ The status row gives the connections, the arm state, the time that remains for a
 
 If the link is lost while the strobe is armed, the text ends with "(link lost)".
 
+The tooltip of the arm state gives the text of the core. When an arm request did not arm (for example the controller refused a tee watcher setting), the tooltip gives the message of the core ("Ready not sent: ...") until the next arm state or the next R.
+
 The status row also has the tee indicator (tee watcher, issues #53 and #54). It is to the left of the arm state. It shows the state text in large letters and, below it, the placement help of the tee watcher (for example "Move the ball 12 mm left"). The tooltip gives all of the text and the reason from the core.
 
 | Text | Colour | When |
 | --- | --- | --- |
 | `TEE NOT WATCHED` | Grey | The tee watcher is off, or it cannot operate (for example firmware older than 0.5.0). The tooltip gives the reason. |
 | `NO TEE ZONE` | Grey | No camera has a tee zone. Set the zones in the setup preview. |
-| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time. In trigger mode, the watch frames start only when the strobe is armed. |
+| `NO TEE IMAGE` | Grey | No frame yet, or no frame for a short time (the status of the core is "stale"). In trigger mode, the watch frames start only when the strobe is armed. If the ball gate is open, the tooltip says this: a trigger starts a shot. |
 | `NO BALL` | Orange | No ball in the tee zone, or the ball is outside the zone. The second line tells where to move the ball, or "Put a ball on the tee". |
 | `ONE BALL ONLY` | Orange | More than one ball near the tee zone. |
 | `KEEP STILL` | Orange | The ball is in the zone, but it moved in the still time. The second line is "Take your hand away from the ball" when a hand (or a different object that moves) is at the ball. |
 | `TEE TOO DARK` | Orange | The image of the tee zone is too dark to find a ball. The second line can give the cause (for example an image size that is not the size of the saved zone). |
-| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. The tooltip says "a trigger does not start a shot" only when the gate is closed (`TeeEvent.gate` "closed"). Without a gate (for example not armed, or a bench arm), the tooltip does not say this. |
-| `TEE READY` | Green | The ball gate of the controller is open (`TeeEvent.gate` "open"). A trigger starts a shot now. The core also reports "open" when the ack of `ball present` was lost but the `state` record of the controller said "open". |
+| `BALL PLACED` | Grey | The ball is in the zone and still, but the ball gate of the controller is not open. The tooltip says "a trigger does not start a shot" only when the gate is closed (`TeeEvent.gate` "closed") and the strobe can be armed. Without a gate (for example not armed, or a bench arm), the tooltip does not say this. |
+| `TEE READY` | Green | The ball gate of the controller is open (`TeeEvent.gate` "open"), and the arm state shows that the strobe is armed or can be armed. A trigger starts a shot now. The core also reports "open" when the ack of `ball present` was lost but the `state` record of the controller said "open". Without the arm (for example after the end of the arm time with the link lost), the indicator does not use the gate value. A status that is "stale" never gives `TEE READY`. |
 | `WATCH FLASH NOT SEEN` | Red | The lit watch frames show no strobe light. The app sent `stop`. Push R to arm again. |
 | `NO WATCH FRAMES` | Red | No watch frame arrived, but the controller makes watch frames. The app sent `stop`. Push R to arm again. |
 
@@ -503,15 +505,15 @@ The session row gives the counts for critical path stage 3. An attempt is a shot
 | False triggers | The records with a false-trigger report. |
 | Attempts, missed | All the attempts of the session, and the missed-shot records. |
 
-The session row also gives the time that remains for automatic extensions, and the reason why the app cannot arm. A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
+The session row also gives the time that remains for automatic extensions, the reason why the app cannot arm, and the free disk space (a badge with a colour: orange when the space is low). A new session starts with an empty window: the counts, the history, the images, the checks and the radar data of the last session do not stay.
 
     +----------------------------------------------------------------------------+
     | Controller OK fw 0.5.0 | Camera A OK | Camera B OK | NO BALL    | ARMED    |
     | [Connect]              | [Connect]   | [Connect]   | Move it    | 287 s    |
-    |                        |             |             | 12 mm left | 412 GB   |
+    |                        |             |             | 12 mm left |          |
     | Session: driver-tests  ball images in a row 37 / 100                        |
     |   first-trigger complete sets 38 of 40 (target 95 of 100)                   |
-    |   false triggers 2   attempts 41  missed 1   auto 41 min                    |
+    |   false triggers 2   attempts 41  missed 1   auto 41 min   412 GB free      |
     +----------------------------------------------------------------------------+
     |   PASS    #0042   radar trigger   14:31:05     Club 7i  Ball normal  Justin |
     +-------------------------------+-------------------------------+------------+
@@ -528,7 +530,7 @@ The session row also gives the time that remains for automatic extensions, and t
     | [Ctrl+Z Undo]                                                              |
     +----------------------------------------------------------------------------+
 
-The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. In the status row, the tee indicator has three lines at most. The arm state has two lines at most. The time for automatic extensions and the free disk space are at the right.
+The session row is one line in the window. The mock-up shows it in three lines because of the width of this page. In the status row, the tee indicator has three lines at most. The arm state has two lines at most and is at the right. The status row has no other column: the window must also fit the screen when each character is 1 em wide (the test platform of CI on Windows has no fonts).
 
 The verdict bar shows the reports of the record. When the tee watcher found the ball still on the tee after the shot, the app sets the false-trigger report itself (history source "auto"). The verdict bar then shows "FALSE TRIGGER (auto)", and the history shows "FT auto". Push F to remove the report, as for a report of the user. The verdict bar also shows the result of the ball-gone check (the `tee` object of the record, also when it comes later with the labels): "Tee: ball gone", "Tee: BALL STILL THERE", "Tee: not known" or "Tee: not checked". The tooltip gives the reason and the position of the ball when the gate opened. The record tab of the shot browser shows the same result and "FALSE TRIGGER (auto)".
 
@@ -744,9 +746,11 @@ The package `flopshot.teewatch` finds the ball in the tee zone of each camera (i
 
 1. The radius range of a ball image: 0.75 to 1.3 times `ball_r_ref_px` of the camera (the radius that the setup preview measured), else `ball_r_min_px` to `ball_r_max_px`. The detector uses only a square region around the zone. A ball is "near the zone" when its centre is in the zone radius plus the largest radius. The region is one largest radius larger, so that a ball near the zone is fully in the region.
 2. If `image_sizes` has a size for the camera and the frame has a different size, the view is `dark`. The hint gives the cause ("Camera A gives 1280 x 800 images, but its tee zone is for 1920 x 1200. Save the tee zones again").
-3. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the strobe light level of (lit frame minus unlit frame) in the zone: the 95th percentile, less the noise (the 5th percentile when it is less than 0). This level does not change with the part of the zone that the ball covers: an empty tee on a dark mat gives the level of the mat. The strobe light is seen (`flash_seen` true) when:
+3. Lit frame (a watch flash): if an unlit frame of the same camera came in the last 0.2 s, the detector calculates the strobe light level of (lit frame minus unlit frame) in the zone: the 95th percentile, less the noise (the 5th percentile when it is less than 0). This level is the level of the brightest 5 % of the zone. Thus it needs strobe light on at least 5 % of the zone: a ball that covers less of the zone gives the level of the mat. An empty tee on a dark mat gives the level of the mat. The strobe light is seen (`flash_seen` true) when:
    - the level is `flash_min_delta` or more above the room light change. The room light change is the largest level between two unlit frames (in the two directions) in the last 1 s. Thus a lamp on mains power that flickers does not look like a watch flash.
    - the lit frame before it also passes this test against its two unlit neighbours (the unlit frame before it and the unlit frame after it).
+
+   If these tests fail, the strobe light is also seen when the zone mean gives it: for each lit frame, the zone mean less the mean of its two unlit neighbours. A lamp that flickers gives values around 0, and a slow change of the room light gives approximately 0. A working strobe gives the strobe light of the zone (also of an empty tee). The detector uses the values of the last 2 s (8 or more), less the largest and the smallest value (a lamp that comes on). Their mean must be `flash_min_delta` or more, and 3 or more times its standard error (a strong flicker spreads the values).
 
    Until the camera gave two unlit frames in 0.3 s, `flash_seen` is empty (null). If `flash_seen` is false, the view is `dark`. If not, the detector searches the difference image. The difference image shows only the strobe light, thus room light and lamps do not show. Without a recent unlit frame, the detector searches the lit frame itself and `flash_seen` is empty (null).
 4. Unlit frame: it becomes the reference for the next lit frame. It also gives a view from the image itself.
@@ -756,9 +760,13 @@ The package `flopshot.teewatch` finds the ball in the tee zone of each camera (i
    - A ring outside the disc must be mostly dark. The gap between the disc and the ring is a part of the radius (12 % and 24 %, at least 1.5 px and 2.5 px). For the first disc of a region, the ring starts at the radius of the largest disc in the region. A disc with a radius less than 12 px needs a larger dark part of the ring. A ball passes. A ball on a thin tee passes. A square (also a small square), a bar and the cup of a tee do not pass. A round object of the size of a ball passes: only the radius range of the measured ball radius stops a smaller round object.
    - The detector removes the disc from the region and searches the remainder again. Thus two balls that touch give two balls. The thin tee stays and the detector ignores it.
    - The radius is measured again at half the level between the background and the ball.
-   - The bright area of the region that is not part of a ball: the region less its thin vertical parts (a horizontal opening 0.45 times the radius plus 3 px wide removes the tee) less the discs of the balls.
-7. A hand on the ball: the ball is not still when the bright area of its region outside the ball is more than 30 % of the ball area, or when the search region outside the ball changed since the last frame of the camera while the ball stayed (more than 10 % of the ball area in pixels changed by 25 grey levels or more, after the change of the whole region is removed). The still time then starts again, and the hint is "Take your hand away from the ball" until the still time runs again.
-8. The balls near the zone give the state:
+   - The bright area of the region that is not part of a ball: the region less its thin vertical parts (a horizontal opening 0.45 times the radius plus 3 px wide), less the discs of the balls, less the tee stem below each ball. The detector follows the stem down from the ball, one row at a time, while it is not wider than the radius plus 3 px. Thus a wide rubber tee is not a hand.
+   - A region that gives no ball (its largest disc fails the ring test, or it is larger than a ball) is tried again at half the level between the background and its brightest part (the 95th percentile). Thus bright specks of the mat that touch the ball do not hide it. The detector does this only when the dimmer part is more than a band of 2 px around the bright part: a square keeps its corners.
+7. A hand on the ball: a ball that is not still yet does not become still when the bright area of its region outside the ball is more than 30 % of the ball area, or when the search region outside the ball changed since the last frame of the camera while the ball stayed (more than 10 % of the ball area in pixels changed, after the change of the whole region is removed). A pixel changed when it changed by 25 grey levels or more, and by 6 times the noise or more. The noise is a robust sigma of the change of the region (1.4826 times the median absolute value). The still time then starts again, and the hint is "Take your hand away from the ball" until the still time runs again.
+
+   These rules do not end a still ball. A still ball stays still while its centre stays in `still_px` (a club at address, the takeaway beside the ball, a hand that touches the ball). If the ball finder does not find the still ball (for example, a club head touches it and their bright regions join), the ball stays still while its image stays: of the bright pixels of the ball in the first still frame, at most the radius times `still_px` become dark. A ball that moves by `still_px` makes approximately twice this number dark. A ball that moves or leaves ends the still time.
+8. A gap: when a frame comes more than `stale_s` after the last position of the ball, the still time starts again. The detector does not compare that frame with the scene of the frame before the gap.
+9. The balls near the zone give the state:
 
 | Balls near the zone | State |
 | --- | --- |
@@ -813,12 +821,16 @@ If a camera did not see the ball before the shot, the detector uses the zone of 
 | Smoothing filter | 3 x 3 pixels | `finder.TEE_BLUR_PX` |
 | Dark part of the ring around a ball | 0.8 or more (0.88 for a radius less than 12 px) | `finder.TEE_RING_MIN_DARK`, `finder.TEE_RING_MIN_DARK_SMALL` |
 | Gap between the disc and the ring | 12 % and 24 % of the radius, at least 1.5 px and 2.5 px | `finder.TEE_RING_INNER`, `finder.TEE_RING_OUTER` |
-| Width that removes the tee | 0.45 times the radius plus 3 px | `finder.TEE_STEM_FRACTION`, `finder.TEE_STEM_ADD_PX` |
+| Width that removes thin vertical parts | 0.45 times the radius plus 3 px | `finder.TEE_STEM_FRACTION`, `finder.TEE_STEM_ADD_PX` |
+| Widest tee stem below the ball | The radius plus 3 px; it starts within 0.35 times the radius of the ball centre | `finder.TEE_STEM_MAX_FRACTION`, `finder.TEE_STEM_CENTRE_FRACTION` |
+| Second try of a region at half level | The 95th percentile; only when the dimmer part is more than a band of 2 px | `finder.TEE_HIGH_PERCENTILE`, `finder.TEE_RETRY_MIN_BAND_PX` |
 | Radius range with a measured ball radius | 0.75 to 1.3 times the radius | `watcher.REF_MIN_FACTOR`, `watcher.REF_MAX_FACTOR` |
 | Strobe light level | 95th percentile of the difference, less the noise | `watcher.LIGHT_PERCENTILE` |
 | Room light change | The largest level between two unlit frames in the last 1 s | `watcher.AMBIENT_WINDOW_S` |
+| Zone mean of the strobe light | The last 2 s, 8 values or more, the mean 3 or more times its standard error | `watcher.LIGHT_MEAN_WINDOW_S`, `watcher.LIGHT_MEAN_MIN_PAIRS`, `watcher.LIGHT_MEAN_Z` |
 | Hand: bright area outside the ball | 30 % of the ball area | `watcher.HAND_EXTRA_FRACTION` |
-| Hand: change outside the ball | 25 grey levels, in more than 10 % of the ball area | `watcher.SCENE_CHANGE_LEVEL`, `watcher.SCENE_MAX_FRACTION` |
+| Hand: change outside the ball | 25 grey levels and 6 times the noise, in more than 10 % of the ball area | `watcher.SCENE_CHANGE_LEVEL`, `watcher.SCENE_NOISE_FACTOR`, `watcher.SCENE_MAX_FRACTION` |
+| A still ball that the finder does not find | At most the radius times `still_px` of its bright pixels become dark | `watcher.KEEP_LOST_FACTOR` |
 | Distance to the ball position for the ball-gone check | 5 mm | `gone.GONE_NEAR_MM` |
 | Frames with light for the ball-gone check | 3 or more | `gone.GONE_MIN_FRAMES` |
 | Smallest hint offset | 2 mm | `hints.HINT_MIN_MM` |
@@ -829,10 +841,11 @@ The detector needs approximately 1.3 ms for each 1280 x 800 frame of one camera 
 ### 18.5 Items that only the real cameras can confirm
 
 - The level of the ball in the difference image with a watch flash of 12 us, through the 850 nm filter. This sets the threshold and `flash_min_delta`.
-- The level of the mat in the difference image. The strobe light level does not depend on the ball. But a mat that gives less than `flash_min_delta` (4 grey levels) with the noise of the real camera gives `dark` without a ball, and the health check of the core then stops the strobe. Measure the level of an empty tee, and set `flash_min_delta` below it.
-- Room light that flickers strongly at 850 nm (for example a lamp with a filament near the tee): the room light change is subtracted from the strobe light level. Thus an empty tee on a mat with little strobe light can give `dark` in such light.
+- The level of the mat in the difference image. A ball that covers less than 5 % of the zone does not change the strobe light level. A mat that gives less than `flash_min_delta` (4 grey levels) with the noise of the real camera gives `dark` without a ball, and the health check of the core then stops the strobe. Measure the level of an empty tee, and set `flash_min_delta` below it.
+- Room light that flickers strongly at 850 nm (for example a lamp with a filament near the tee): the room light change is subtracted from the strobe light level. The zone mean of the strobe light then decides. In the tests, an empty tee on a mat with +15 grey levels of strobe light passes with 60 grey levels of room light at 30 % flicker and 100 grey levels at 10 %. A dark mat (+6) with strong flicker (60 at 50 %, 100 at 30 %) can still give `dark`. A lamp with a flicker frequency that is a multiple of the lit frame rate (9.5 Hz at 19 watch frames each second) looks constant to both rules.
 - The shape of the ball image with the real light: the shading on the ball, the tee, and the dimples. These can change the radius and thus the millimetres. With a ball that is lit from one side (Lambert shading), the half-level radius is smaller than the true radius: the millimetres are approximately 13 % too large (review note N3). The positions in pixels and the still test do not change.
-- The width of the real tee and of a finger in the image, against the width that removes the tee. A light that flickers in the search region (a lamp reflection) changes the region between frames and stops the still time, as a hand does.
+- The width of the real tee and of a finger in the image, against the width that removes the tee. A finger directly below the ball, not wider than the radius, looks like a tee stem; a hand that moves is still found by the scene rule. A light that flickers in the search region (a lamp reflection) changes the region between frames and stops the start of the still time, as a hand does.
+- A club head at address: the real image of the club against the ball (stream mode). A club that covers the ball in the image ends the still time.
 - The radius range of the ball image at the real camera distance.
 - The noise of the ball centre from frame to frame, against `still_px`.
 - Room light that changes in 50 ms (lamps on mains power), which can show in the difference image.

@@ -53,7 +53,7 @@ from flopshot.ui.messages import MessagePanel
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
-from flopshot.ui.status import SessionRow, StatusRow
+from flopshot.ui.status import SessionRow, StatusRow, is_arm_not_sent
 from flopshot.ui.tee_settings import load_remembered, save_remembered
 
 log = logging.getLogger(__name__)
@@ -263,7 +263,7 @@ class MainWindow(QMainWindow):
         ev.dump_progress.connect(self.verdict_bar.show_dump)
         ev.labels_changed.connect(self.on_labels_changed)
         ev.current_values.connect(self.on_current_values)
-        ev.disk_status.connect(self.status_row.set_disk)
+        ev.disk_status.connect(self.session_row.set_disk)
         ev.message.connect(self.on_message)
         ev.session_counts.connect(self.session_row.set_counts)
         ev.fault_raised.connect(self.on_fault_raised)
@@ -358,6 +358,8 @@ class MainWindow(QMainWindow):
             log.exception("key action %s", key_action)
             self.messages.add("error", "app", f"The key did not operate: {exc}")
             return
+        if key_action.action is Action.READY:
+            self.status_row.set_arm_not_sent("")  # a new request: the old reason ends
         sent = [self.proxy.command(c) for c in commands]
         if commands and not all(sent):
             self.messages.add("info", "", self._not_sent_text())
@@ -601,6 +603,8 @@ class MainWindow(QMainWindow):
 
     def on_message(self, message: Any) -> None:
         self.messages.add(message.level, message.source, message.text)
+        if is_arm_not_sent(message):
+            self.status_row.set_arm_not_sent(message.text)
 
     def on_controller_restarted(self, event: Any) -> None:
         self.messages.add("warning", "controller", event.text)
