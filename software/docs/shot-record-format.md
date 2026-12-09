@@ -453,38 +453,45 @@ The frame size comes from `shot.json`.
 
 #### 5.9.11 Example
 
-The shot of record 0001 has one frame from each camera, with 4 flashes. Flashes 0 and 1 occurred before the impact, flashes 2 and 3 after the impact. The finder examined both images for balls. A VLM examined the image of camera A for balls and the club. Then a person examined the image of camera A:
+The shot of record 0001 has one frame from each camera, with 4 flashes. Flashes 0 and 1 occurred before the impact, flashes 2 and 3 after the impact.
 
-- The finder ball circle of flash 3 (item 4) and the VLM ball circle of the same ball (item 11) are not correct: the club covers a part of the ball. The person corrects them with one human item (item 14).
-- The person adds the tag `club_covers_ball` (item 15).
-- The person ends the image. The tool confirms the VLM club box (item 16 from item 13), the finder ball circle at rest (item 17 from item 2, and the VLM circle 12 of the same ball) and the finder ball circle of flash 2 (item 18 from item 3, and the VLM circle 10). It writes the human examination (item 19).
+The values are an example for a unit at 0.6 m from the ball. The ball image radius is then approximately 47.4 pixels (1333.3 × 21.335 / 600). A ball at 70 m/s moves 105 mm between two flashes (1500 microseconds): approximately 233 pixels at 2.22 pixels for each millimetre. With a vertical launch angle of 10 degrees, the ball image goes up approximately 41 pixels for each flash. The club box (89 by 100 pixels) is approximately 40 mm by 45 mm.
 
-The image of camera B has the finder items only: it is "examined by a source, not by a person". The values are an example. The ball images are for a unit at approximately 0.75 m. The example is shown with fewer line breaks than the app writes.
+The sequence:
+
+1. The finder (`classic 0.1.0`) examined the two frames for the kind `"ball"` (items 1 to 8). It does not know the flash or `at_rest`, thus these are `null`.
+2. A VLM examined the frame of camera A for the kind `"ball"` (items 9 to 12). It also gave one club box (item 13) without a club examination.
+3. Glare changed the ball image of flash 3. The finder circle (item 4) is too small, and the VLM circle (item 11) is also not correct. The person corrects them with one human item (item 14) and gives the flash (3).
+4. The person adds the tag `glare` (item 15).
+5. The person confirms the club box of the VLM and gives the flash (item 16 from item 13). The geometry does not change, thus this is a confirmation.
+6. The person completes the frame of camera A for the kind `"ball"`. The command confirms the ball at rest (item 17 from item 2, also replaces the VLM item 12) and sets `at_rest` `true`. It confirms the ball of flash 2 (item 18 from item 3, also replaces the VLM item 10) and gives the flash (2). It writes the human examination (item 19).
+
+The example has fewer line breaks than the file that the app writes.
 
 ```json
 {
  "format": "flopshot-annotations",
  "format_version": 1,
  "items": [
-  {"id": 1, "type": "examination", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "created_utc": "2026-12-21T09:00:00.104211Z", "state": "active", "kinds": ["ball"]},
-  {"id": 2, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.98, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 402.0, "y": 561.5, "r": 37.2, "flash": null, "at_rest": true, "partial": false},
-  {"id": 3, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.95, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 590.4, "y": 528.9, "r": 37.0, "flash": null, "at_rest": false, "partial": false},
-  {"id": 4, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.41, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 781.9, "y": 499.3, "r": 33.1, "flash": null, "at_rest": false, "partial": false},
-  {"id": 5, "type": "examination", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "kinds": ["ball"]},
-  {"id": 6, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.97, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 470.8, "y": 572.0, "r": 35.0, "flash": null, "at_rest": true, "partial": false},
-  {"id": 7, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.93, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 655.2, "y": 540.3, "r": 34.8, "flash": null, "at_rest": false, "partial": false},
-  {"id": 8, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "first-detector 0.1.0", "confidence": 0.91, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 846.0, "y": 507.1, "r": 34.6, "flash": null, "at_rest": false, "partial": false},
-  {"id": 9, "type": "examination", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "created_utc": "2026-12-21T09:05:12.550031Z", "state": "active", "kinds": ["ball", "club"]},
-  {"id": 10, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.8, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 591.0, "y": 529.5, "r": 36.4, "flash": null, "at_rest": false, "partial": false},
-  {"id": 11, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.6, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 780.0, "y": 498.0, "r": 36.0, "flash": null, "at_rest": false, "partial": true},
-  {"id": 12, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.9, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 403.0, "y": 562.0, "r": 37.5, "flash": null, "at_rest": true, "partial": false},
-  {"id": 13, "type": "club", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.7, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x_min": 296.5, "y_min": 518.5, "x_max": 360.5, "y_max": 592.5, "ref_x": null, "ref_y": null, "flash": null, "partial": false},
-  {"id": 14, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:10.020400Z", "state": "active", "replaces": [4, 11], "confirmed_from": null, "x": 777.6, "y": 497.0, "r": 37.1, "flash": 3, "at_rest": false, "partial": true},
-  {"id": 15, "type": "tag", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:18.731002Z", "state": "active", "replaces": [], "confirmed_from": null, "tag": "club_covers_ball", "note": ""},
-  {"id": 16, "type": "club", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [13], "confirmed_from": 13, "x_min": 296.5, "y_min": 518.5, "x_max": 360.5, "y_max": 592.5, "ref_x": null, "ref_y": null, "flash": null, "partial": false},
-  {"id": 17, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [2, 12], "confirmed_from": 2, "x": 402.0, "y": 561.5, "r": 37.2, "flash": null, "at_rest": true, "partial": false},
-  {"id": 18, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [3, 10], "confirmed_from": 3, "x": 590.4, "y": 528.9, "r": 37.0, "flash": null, "at_rest": false, "partial": false},
-  {"id": 19, "type": "examination", "camera": "a", "frame": 0, "source": "human", "source_version": null, "person": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "kinds": ["ball", "club"]}
+  {"id": 1, "type": "examination", "camera": "a", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "created_utc": "2026-12-21T09:00:00.104211Z", "state": "active", "kind": "ball"},
+  {"id": 2, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.98, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 300.2, "y": 560.4, "r": 48.1, "flash": null, "at_rest": null, "partial": false},
+  {"id": 3, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.95, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 533.1, "y": 519.1, "r": 47.1, "flash": null, "at_rest": null, "partial": false},
+  {"id": 4, "type": "ball", "camera": "a", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.41, "created_utc": "2026-12-21T09:00:00.104211Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 770.8, "y": 475.8, "r": 42.8, "flash": null, "at_rest": null, "partial": false},
+  {"id": 5, "type": "examination", "camera": "b", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "kind": "ball"},
+  {"id": 6, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.97, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 372.6, "y": 571.2, "r": 46.6, "flash": null, "at_rest": null, "partial": false},
+  {"id": 7, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.93, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 603.6, "y": 531.3, "r": 46.0, "flash": null, "at_rest": null, "partial": false},
+  {"id": 8, "type": "ball", "camera": "b", "frame": 0, "source": "finder", "source_version": "classic 0.1.0", "confidence": 0.91, "created_utc": "2026-12-21T09:00:00.131870Z", "state": "active", "replaces": [], "confirmed_from": null, "x": 834.6, "y": 491.4, "r": 45.8, "flash": null, "at_rest": null, "partial": false},
+  {"id": 9, "type": "examination", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "created_utc": "2026-12-21T09:05:12.550031Z", "state": "active", "kind": "ball"},
+  {"id": 10, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.8, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 534.1, "y": 519.8, "r": 46.5, "flash": null, "at_rest": false, "partial": false},
+  {"id": 11, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.6, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 765.5, "y": 479.3, "r": 46.0, "flash": null, "at_rest": false, "partial": true},
+  {"id": 12, "type": "ball", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.9, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 301.0, "y": 561.0, "r": 48.5, "flash": null, "at_rest": true, "partial": false},
+  {"id": 13, "type": "club", "camera": "a", "frame": 0, "source": "vlm", "source_version": "claude-sonnet-4-5", "prompt_version": "1", "confidence": 0.7, "created_utc": "2026-12-21T09:05:12.550031Z", "state": "replaced", "replaces": [], "confirmed_from": null, "x": 205.3, "y": 571.8, "box_x_min": 160.5, "box_y_min": 520.5, "box_x_max": 249.5, "box_y_max": 620.5, "flash": null, "partial": false},
+  {"id": 14, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "confidence": null, "created_utc": "2026-12-21T10:12:10.020400Z", "state": "active", "replaces": [4, 11], "confirmed_from": null, "x": 766.9, "y": 477.8, "r": 47.3, "flash": 3, "at_rest": false, "partial": true},
+  {"id": 15, "type": "tag", "camera": "a", "frame": 0, "source": "human", "source_version": null, "confidence": null, "created_utc": "2026-12-21T10:12:18.731002Z", "state": "active", "replaces": [], "confirmed_from": null, "tag": "glare", "note": ""},
+  {"id": 16, "type": "club", "camera": "a", "frame": 0, "source": "human", "source_version": null, "confidence": null, "created_utc": "2026-12-21T10:12:24.118530Z", "state": "active", "replaces": [13], "confirmed_from": 13, "x": 205.3, "y": 571.8, "box_x_min": 160.5, "box_y_min": 520.5, "box_x_max": 249.5, "box_y_max": 620.5, "flash": 1, "partial": false},
+  {"id": 17, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [2, 12], "confirmed_from": 2, "x": 300.2, "y": 560.4, "r": 48.1, "flash": null, "at_rest": true, "partial": false},
+  {"id": 18, "type": "ball", "camera": "a", "frame": 0, "source": "human", "source_version": null, "confidence": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "replaces": [3, 10], "confirmed_from": 3, "x": 533.1, "y": 519.1, "r": 47.1, "flash": 2, "at_rest": false, "partial": false},
+  {"id": 19, "type": "examination", "camera": "a", "frame": 0, "source": "human", "source_version": null, "created_utc": "2026-12-21T10:12:30.442918Z", "state": "active", "kind": "ball"}
  ],
  "history": [
   {"utc": "2026-12-21T09:00:00.104211Z", "id": 1, "old": null, "new": "active", "source": "finder"},
@@ -500,30 +507,30 @@ The image of camera B has the finder items only: it is "examined by a source, no
   {"utc": "2026-12-21T09:05:12.550031Z", "id": 11, "old": null, "new": "active", "source": "vlm"},
   {"utc": "2026-12-21T09:05:12.550031Z", "id": 12, "old": null, "new": "active", "source": "vlm"},
   {"utc": "2026-12-21T09:05:12.550031Z", "id": 13, "old": null, "new": "active", "source": "vlm"},
-  {"utc": "2026-12-21T10:12:10.020400Z", "id": 14, "old": null, "new": "active", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:10.020400Z", "id": 4, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:10.020400Z", "id": 11, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:18.731002Z", "id": 15, "old": null, "new": "active", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 16, "old": null, "new": "active", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 13, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 17, "old": null, "new": "active", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 2, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 12, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 18, "old": null, "new": "active", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 3, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 10, "old": "active", "new": "replaced", "source": "human", "person": null},
-  {"utc": "2026-12-21T10:12:30.442918Z", "id": 19, "old": null, "new": "active", "source": "human", "person": null}
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 14, "old": null, "new": "active", "source": "human"},
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 4, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:10.020400Z", "id": 11, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:18.731002Z", "id": 15, "old": null, "new": "active", "source": "human"},
+  {"utc": "2026-12-21T10:12:24.118530Z", "id": 16, "old": null, "new": "active", "source": "human"},
+  {"utc": "2026-12-21T10:12:24.118530Z", "id": 13, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 17, "old": null, "new": "active", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 2, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 12, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 18, "old": null, "new": "active", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 3, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 10, "old": "active", "new": "replaced", "source": "human"},
+  {"utc": "2026-12-21T10:12:30.442918Z", "id": 19, "old": null, "new": "active", "source": "human"}
  ]
 }
 ```
 
 What the example shows:
 
-- Camera A, kind `"ball"`: examined by a person, with labels: items 14, 17 and 18. Kind `"club"`: examined by a person, with labels: item 16.
-- Camera B, kind `"ball"`: examined by the finder only (items 6, 7 and 8). Kind `"club"`: not examined.
-- Item 14 is a correction: `confirmed_from` is `null`, and the person gave the flash (3). Items 16, 17 and 18 are confirmations without a change.
+- Camera A, kind `"ball"`: examined by a person, with labels: items 14, 17 and 18. Kind `"club"`: not examined. It has one human club box (item 16), but this does not tell that the frame has no other club head image.
+- Camera B, kind `"ball"`: examined by a source, not by a person (items 6, 7 and 8). Kind `"club"`: not examined.
+- Item 14 is a correction: `confirmed_from` is `null`. Items 16, 17 and 18 are confirmations: the geometry did not change, and the person gave `flash` or `at_rest`.
 - The finder and the VLM items stay in the file, with the state `"replaced"`. Thus the accuracy of each source can be measured against items 14, 16, 17 and 18.
-- An undo after the end of the image restores the state `"active"` of items 2, 3, 10, 12 and 13, and sets `"removed"` for items 16, 17, 18 and 19.
+- An undo after the completion restores the state `"active"` of items 2, 3, 10 and 12. It sets `"removed"` for items 17, 18 and 19.
 
 ## 6. Files of a session
 
