@@ -9,7 +9,7 @@ watches. The arm badge keeps its rules (it shows "ARMED"). The tee indicator nev
 "safe" or "off": the off state is "TEE NOT WATCHED", and a dark tee zone is "TEE TOO DARK"
 (not "no light"). While the strobe can be armed, the tooltip says that the watch frames
 have watch flashes. A display text never starts with the word of the arm command (the source
-scan of tests/test_core_safety.py): the ready state is "TEE READY".
+scan of tests/test_core_safety.py): the open-gate state is "TEE READY".
 """
 
 from __future__ import annotations
@@ -110,7 +110,7 @@ def _status_texts(status: Any, armed: bool) -> tuple[str, str]:
         return STILL_TEXT, ""
     if state == "dark":
         return DARK_TEXT, "No usable image of the tee zone"
-    if state == "ready":
+    if state == "placed":
         return PLACED_TEXT, "" if armed else "Push R to arm"
     return NO_IMAGE_TEXT, str(state)
 

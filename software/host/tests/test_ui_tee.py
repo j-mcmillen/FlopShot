@@ -62,8 +62,8 @@ def armed(now: int, seconds: int = 287) -> out.ArmState:
         (fake.tee_event("several"), ts.SEVERAL_TEXT, style.WARNING),
         (fake.tee_event("moving"), ts.STILL_TEXT, style.WARNING),
         (fake.tee_event("dark"), ts.DARK_TEXT, style.WARNING),
-        (fake.tee_event("ready"), ts.PLACED_TEXT, style.NEUTRAL),
-        (fake.tee_event("ready", gate="open"), ts.GATE_OPEN_TEXT, style.PASS),
+        (fake.tee_event("placed"), ts.PLACED_TEXT, style.NEUTRAL),
+        (fake.tee_event("placed", gate="open"), ts.GATE_OPEN_TEXT, style.PASS),
         (fake.tee_event(None, gate="open", watch=False), ts.GATE_OPEN_TEXT, style.PASS),
         (fake.tee_event("off"), ts.NO_ZONE_TEXT, style.NEUTRAL),
         (fake.tee_event("stale"), ts.NO_IMAGE_TEXT, style.NEUTRAL),
@@ -101,16 +101,16 @@ def test_place_ball_shows_the_hint_of_the_detector() -> None:
 
 
 def test_a_fault_wins_over_an_open_gate() -> None:
-    view = ts.tee_indicator(fake.tee_event("ready", gate="open", flash_ok=False), True)
+    view = ts.tee_indicator(fake.tee_event("placed", gate="open", flash_ok=False), True)
     assert view.text == ts.FLASH_FAULT_TEXT and view.colour == style.FAIL
     assert "stop" in view.detail and "R" in view.hint
 
 
 def test_a_ball_that_is_still_without_an_open_gate_is_not_ready() -> None:
     """Only the open ball gate gives TEE READY: then a trigger starts a shot."""
-    view = ts.tee_indicator(fake.tee_event("ready", gate="closed"), True)
+    view = ts.tee_indicator(fake.tee_event("placed", gate="closed"), True)
     assert view.text == ts.PLACED_TEXT and "not open" in view.detail
-    assert ts.tee_indicator(fake.tee_event("ready", gate=None), False).hint == "Push R to arm"
+    assert ts.tee_indicator(fake.tee_event("placed", gate=None), False).hint == "Push R to arm"
 
 
 def test_while_armed_the_tooltip_says_that_the_watch_frames_flash() -> None:
@@ -121,7 +121,7 @@ def test_while_armed_the_tooltip_says_that_the_watch_frames_flash() -> None:
     assert ts.WATCH_FLASH_DETAIL not in ts.tee_indicator(fake.tee_event(watch=False), True).detail
 
 
-STATES = (None, "ready", "no_ball", "outside", "moving", "several", "dark", "stale", "off")
+STATES = (None, "placed", "no_ball", "outside", "moving", "several", "dark", "stale", "off")
 
 
 @pytest.mark.parametrize(
@@ -229,7 +229,7 @@ def test_the_status_row_shows_the_tee_events(rig: UiRig) -> None:
     assert style.WARNING in tee_label(rig).styleSheet()
     rig.emit(fake.tee_event("moving"))
     assert tee_label(rig).state_text == ts.STILL_TEXT
-    rig.emit(fake.tee_event("ready", gate="open", watch=False))
+    rig.emit(fake.tee_event("placed", gate="open", watch=False))
     assert tee_label(rig).state_text == ts.GATE_OPEN_TEXT
     assert style.PASS in tee_label(rig).styleSheet()
     rig.emit(fake.tee_event("dark", flash_ok=False, reason="Watch flash not seen"))
@@ -255,7 +255,7 @@ def test_the_arm_badge_keeps_its_rules_while_the_tee_watcher_watches(rig: UiRig)
 
 def test_a_new_session_starts_without_the_tee_state_of_the_last_one(rig: UiRig) -> None:
     rig.start()
-    rig.emit(fake.tee_event("ready", gate="open"))
+    rig.emit(fake.tee_event("placed", gate="open"))
     rig.proxy.end_session()
     assert rig.proxy.wait_worker(5.0)
     rig.drain()
