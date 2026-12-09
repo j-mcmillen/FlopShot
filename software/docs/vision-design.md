@@ -982,28 +982,31 @@ If a later decision makes the range larger, a flash pattern that changes with th
 
 ## 10. Quality flags and confidence
 
+The vision design owns these rules. Section 12 of the shot record format gives their encoding in `analysis.json`.
+
 ### 10.1 Flags
 
-The start list of the interface note, and three flags that this document adds (`no_camera_calibration`, `fit_rejected`, `radar_disagrees`). All thresholds are first values.
+The nine flags of the start list of the interface note, and four flags that this document adds: `no_camera_calibration`, `fit_rejected`, `radar_disagrees` and `level_not_confirmed`. A flag is for the full result. All thresholds are first values.
 
-"Cap" tells the best status that the value can get when the flag is set. "Factor" is the factor of the confidence (section 10.4). BS = `ball_speed_mps`, VLA = `vla_deg`, HLA = `hla_deg`, CS = `club_speed_mps`, SR = `spin_rate_rpm`, SA = `spin_axis_deg`.
+"Best status" is the best status that the value can get when the flag is set. "Factor" is the factor of the confidence (section 10.4). The keys in these two columns are the `keys` of the flag in the file. BS = `ball_speed_mps`, VLA = `vla_deg`, HLA = `hla_deg`, CS = `club_speed_mps`, SR = `spin_rate_rpm`, SA = `spin_axis_deg`.
 
-| Flag | Rule: the flag is set when | Cap | Factor |
-| --- | --- | --- | --- |
-| `ball_not_found` | No camera has 2 or more moving ball images after the associate step (section 8.2). This includes a frame without a flash and a shot with images that overlap. | BS, VLA, HLA, SR, SA: `none`. CS: `estimated`. | - |
-| `one_camera` | The positions of the fit use the radius method (section 8.3): fewer than 2 flashes have a stereo pair. | HLA: `estimated`. CS: `estimated`. | BS, VLA: 0.8 |
-| `no_camera_calibration` | The analysis has no camera calibration, or its image size is not the size of the frames. The analysis uses the nominal lens. `one_camera` is also set. | BS, VLA, HLA, CS: `estimated` | All: 0.5 |
-| `few_ball_images` | The fit uses fewer than 3 positions, or the associate step set `ambiguous`. | No cap: the uncertainty decides. If `ambiguous`: BS, VLA, HLA: `estimated`. | BS, VLA, HLA, SR, SA: 0.9 |
-| `club_overlap` | For a flash after `launch_us`, the projected circle of the fitted ball position overlaps the box of a club observation (box made larger by 2 px) in one camera or more. | No cap | BS, VLA, HLA, SR, SA, CS: 0.9 |
-| `saturated` | A moving ball image that the fit uses has a `saturated_fraction` of more than 0.1. The ball at rest does not count. | SR, SA: `estimated` | BS, VLA, HLA: 0.9 |
-| `fit_rejected` | The fit gives a speed or a direction that is not possible, or `chi2_per_dof` stays more than 9 (section 8.4). | BS, VLA, HLA, SR, SA: `none` | - |
-| `no_session_calibration` | The record has no session calibration (`session_calibration_id` is `null`). The reference step uses the nominal reference. | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 |
-| `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 |
-| `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"`. The owner accepts this risk (vision plan, section 7). | No cap | VLA, HLA, SA: 0.95 |
-| `calibration_scale_warning` | The session calibration that applies has `scale_check` `"warning"` or `"fail"` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 |
-| `radar_disagrees` | The radar has a value, and `radar_ball_difference` or `radar_club_difference` (section 8.6) is more than 5 % and more than 3 times the combined uncertainty. | The value that disagrees (BS or CS): `estimated` | That value: 0.7 |
+| Flag | Rule: the flag is set when | Best status | Factor | `value` in the file |
+| --- | --- | --- | --- | --- |
+| `ball_not_found` | No camera has 2 or more moving ball images after the associate step (section 8.2). This includes a frame without a flash and a shot with images that overlap. | BS, VLA, HLA, SR, SA: `none`. CS: `estimated`. | - | The largest number of moving ball images in one camera |
+| `one_camera` | The positions of the fit use the radius method (section 8.3): fewer than 2 flashes have a stereo pair. | HLA: `estimated`. CS: `estimated`. | BS, VLA: 0.8 | The camera of the positions (`"a"` or `"b"`) |
+| `no_camera_calibration` | The analysis has no camera calibration, or its image size is not the size of the frames. The analysis uses the nominal lens. `one_camera` is also set. | BS, VLA, HLA, CS: `estimated` | BS, VLA, HLA, CS: 0.5 | `null` |
+| `few_ball_images` | The fit uses fewer than 3 positions, or the associate step set `ambiguous`. | No limit: the uncertainty decides. If `ambiguous`: BS, VLA, HLA: `estimated`. | BS, VLA, HLA, SR, SA: 0.9 | The number of positions |
+| `club_overlap` | For a flash after `launch_us`, the projected circle of the fitted ball position overlaps the box of a club observation (box made larger by 2 px) in one camera or more. | No limit | BS, VLA, HLA, SR, SA, CS: 0.9 | The number of flashes with an overlap |
+| `saturated` | A moving ball image that the fit uses has a `saturated_fraction` of more than 0.1. The ball at rest does not count. | SR, SA: `estimated` | BS, VLA, HLA: 0.9 | The largest `saturated_fraction` |
+| `fit_rejected` | The fit gives a speed or a direction that is not possible, or `chi2_per_dof` stays more than 9 (section 8.4). | BS, VLA, HLA, SR, SA: `none` | - | `chi2_per_dof`, or `null` |
+| `no_session_calibration` | No session calibration applies to the record (section 11.1). The reference step uses the nominal orientation. | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
+| `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
+| `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"`. The owner accepts this risk (vision plan, section 7). | No limit | VLA, HLA, SA: 0.95 | The movement status |
+| `calibration_scale_warning` | The `reasons` of the session calibration that applies contain `scale_corrected`, `scale_check_weak` or `fixture_not_measured` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 | The first of these reasons |
+| `radar_disagrees` | The radar has a value, and `radar_ball_difference` or `radar_club_difference` (section 8.6) is more than 5 % and more than 3 times the combined uncertainty. | The value that disagrees (BS or CS): `estimated` | That value: 0.7 | The larger difference |
+| `level_not_confirmed` | A session calibration applies, and its `level_reference` is not `"spirit_level_adjusted"` (it is `"mat"` or `null`). A warning only (owner decision). | No limit: the value stays `measured` | VLA, HLA, SA: 0.95 | `level_reference` |
 
-A flag is set only when its rule applies. A record can have many flags. The spin values without a marked ball get `none` without a flag: the status tells it.
+A flag is set only when its rule applies. A record can have many flags. A spin from the model (section 8.7.2) has the method `model` and no flag: the method tells it.
 
 ### 10.2 Limits of the uncertainty
 
@@ -1015,21 +1018,21 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `vla_deg` | 0.25° | 5° |
 | `hla_deg` | 0.25° | 5° |
 | `club_speed_mps` | 1.5 % | 6 % |
-| `spin_rate_rpm` | 5 % | 25 % |
+| `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 
-The estimated limits of the angles (5 degrees) let a shot without a session calibration give `estimated` angles from the nominal reference (3 degrees, section 8.5).
+The estimated limits of the angles (5 degrees) let a shot without a session calibration give `estimated` angles from the nominal orientation (3 degrees, section 8.5).
 
 ### 10.3 Status of each value
 
 For each key, in this sequence:
 
-1. If the step gave no value, or a flag caps the value at `none`: `none`.
-2. If the uncertainty is more than `σ_e`: `none`.
-3. If a flag caps the value at `estimated`, or the method is an estimate (the radius method for HLA, the nominal reference), or the uncertainty is more than `σ_m`: `estimated`.
+1. If the step gave no value, or a flag gives the best status `none`: `none`.
+2. If the uncertainty is more than `σ_e`: `none`. A value with a very large uncertainty is not given, because an output can send an `estimated` value as it is.
+3. If a flag gives the best status `estimated`, or the method is not a measurement (`radius` for the HLA, `model`, the nominal orientation), or the uncertainty is more than `σ_m`: `estimated`.
 4. Else: `measured`.
 
-Thus the app does not send a value with a bad confidence as a measured value (vision plan, section 4.2). The OpenGolfSim output decides what it sends for `estimated` and `none`.
+The confidence does not change the status. The analysis gives the status of each value. Thus an output can decide what it sends for each status. This document gives no rule for what an output sends (issue #59).
 
 ### 10.4 Confidence of each value
 
@@ -1039,11 +1042,10 @@ The confidence is a number from 0 to 1. It lets the user interface and the revie
 
     c_u = 1                                        if σ ≤ σ_m
     c_u = 1 − 0.5 × (σ − σ_m) / (σ_e − σ_m)          if σ_m < σ ≤ σ_e
-    c_u = 0                                        if σ > σ_e
 
-A value with the status `none` has the confidence 0. Section 12 of the shot record format tells if `analysis.json` stores the confidence.
+A value with the status `none` has no confidence: `null` in the file.
 
-Example (section 9.8, with the flag `movement_not_known`): HLA has `σ` = 0.62°. `c_u` = 1 − 0.5 × (0.62 − 0.25) / (5 − 0.25) = 0.96. Confidence = 0.96 × 0.95 = 0.91. Status `estimated`.
+Example (section 9.8): the HLA has `σ` = 0.245°, thus `c_u` = 1. The flags `movement_not_known` and `level_not_confirmed` give 1 × 0.95 × 0.95 = 0.90. Second example: an HLA with `σ` = 0.62° gives `c_u` = 1 − 0.5 × (0.62 − 0.25) / (5 − 0.25) = 0.96. Status `estimated`.
 
 ## 11. Use of the calibration
 
