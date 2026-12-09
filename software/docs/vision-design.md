@@ -183,7 +183,7 @@ The analysis gets the flash times from the record. One camera trigger gives the 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
 | `frame` | int | - | The frame (camera trigger) of the flash |
-| `flash` | int | - | The flash number: the index of the flash in `flash_us` of the frame in the shot record, from 0. `annotations.json` uses the same number (shot record format, section 5.8). |
+| `flash` | int | - | The flash number: the index of the flash in `flash_us` of the frame in the shot record, from 0. `annotations.json` uses the same number (shot record format, section 5.9). |
 | `start_us` | int | µs | The start of the flash, from `flash_us` (shot record format, section 5.4) |
 | `t_us` | float | µs | The time of the images of this flash: `start_us` + `width_us` / 2 |
 | `width_us` | int | µs | The flash width, from `controller_record.flash.width_us`. If the record has no controller record, from `settings.controller` (`flash_width_us`). |
