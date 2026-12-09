@@ -271,7 +271,9 @@ def test_the_club_truth_has_the_covered_fraction_for_each_ball_image() -> None:
     rig = stereo_rig(0.10, camera=QUARTER)
     g = place_unit(0.6, along_m=-0.30)
     shot = shot_spec(club_speed_mps=40.0)
-    pat = pattern_around_launch(shot.launch_us, before=1, after=2, first_after_us=60, period_us=1500)
+    pat = pattern_around_launch(
+        shot.launch_us, before=1, after=2, first_after_us=60, period_us=1500
+    )
     t = record_objects(SceneOptions(club=ClubOptions()), shot, g, rig, pat, club_label="7i")
     flashes = t.objects_truth["club"]["flashes"]
     covered = [f["cameras"]["a"]["ball_covered"] for f in flashes]
