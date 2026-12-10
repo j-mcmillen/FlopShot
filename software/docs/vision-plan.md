@@ -159,6 +159,59 @@ The generator includes these items, because they make a real image difficult:
 
 The generator also makes the frames of the session calibration, the watch frames and the flat target of the camera calibration.
 The app can play a synthetic session as live shots (task V2-T7).
+The benchmark uses fixed sets of synthetic shots (section 4.8.1).
+
+#### 4.8.1 Shot sets
+
+Task V2-T4 (issue #72) makes the shot sets. The command is `flopshot-synth sets` (package `flopshot.synth.sets`, `software/host/README.md`).
+
+Rules:
+
+- Each set comes from a fixed seed. Each run gives the same images. The repository has no images: make the sets when you need them.
+- Each set is one or more synthetic sessions. `session.json` has the name of the set in `set` of the synthetic mark (shot record format, section 6.1). The benchmark groups the records by this name.
+- Each set is at 0.5 m, 0.6 m and 0.7 m. Each distance has the same shot data. Only the noise is different.
+- The sets have two sizes. `full`: the counts of the table below, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels, for the tests.
+- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). `flopshot-synth sets --verify` checks a set against the manifest. The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 96 minutes for each profile (`default`), thus it is not part of the work of each change.
+- The values of the shot data are first values. Change them when real data (issue #138) is available.
+
+Profiles (the camera arrangement and the flash pattern):
+
+| Profile | Cameras | Flash pattern | Status |
+| --- | --- | --- | --- |
+| `default` (the default) | The model default: camera B parallel to camera A, 0.10 m toward the target ([vision frames](vision-frames.md), section 14). Camera A 0.10 m above the mat, opposite the reference point. | 3 flashes, 12 µs, 1500 µs apart (the firmware default, [vision design](vision-design.md) assumption A4). 1 flash before the impact, 2 after it. | Used until the owner decides on a different arrangement. |
+| `study` | Baseline 0.25 m, the cameras turned toward each other, the placement of the study ([camera geometry study](camera-geometry-study.md), section 3.1) | 7 flashes, 12 µs, 2000 µs apart. 2 before the impact, 5 after it. | The recommendation of the study. The owner did not accept it. **The safety calculation of this pattern is open (study section 7.3). The sets use it only in synthetic images.** |
+
+The set name of the `study` profile has `-study` at the end (for example `chips-study`).
+
+The impact can come at each time between two flashes: the trigger of the controller is not fixed to the impact. Thus the first flash after the impact comes 100 µs to (the interval − 100 µs) after the launch, from the seed. Only the set `club-cover` has a different value.
+
+Sets (count: the shots for each distance and each profile; for the moved sets, the sessions):
+
+| Set | Seed | Count `full` / `ci` | Shots | Objects | Used by (the "Complete when" of) |
+| --- | --- | --- | --- | --- | --- |
+| `full-driver` | 72001 | 100 / 2 | Full swings, `DR` | None | Vision 4 (V4-T7), Vision 5 (V5-T4) |
+| `full-woods` | 72002 | 100 / 2 | Full swings, `3W`, `5W`, `7W` in turn | None | Vision 4, Vision 5 |
+| `full-hybrids` | 72003 | 100 / 2 | Full swings, `2H` to `6H` in turn | None | Vision 4, Vision 5 |
+| `full-irons` | 72004 | 100 / 2 | Full swings, `2i` to `9i` in turn | None | Vision 4, Vision 5 |
+| `full-wedges` | 72005 | 100 / 2 | Full swings, `PW`, `GW`, `SW`, `LW` in turn. VLA up to 36 degrees (study item O11). | None | Vision 4, Vision 5 |
+| `chips` | 72101 | 100 / 3 | Chips, 5 m/s to 33 m/s, one shot in each equal part of the range. VLA 15 to 45 degrees. Below approximately 28 m/s the ball images overlap with 1500 µs ([vision design](vision-design.md), section 5). Wedges. | None | Vision 7 (V7-T3, V7-T4) |
+| `tee-offset` | 72102 | 100 / 2 | Full swings, the ball at X −0.08 m to +0.10 m and Y −0.05 m to +0.05 m from the reference point (fixture frame). X is only in the part where the full ball at rest is in the two images. | None | Vision 4 (V4-T3, V4-T7) |
+| `moved-background` | 72103 | 10 / 1 sessions | Sessions of 6 shots (`ci`: 2). After one half of the shots, the unit turns 0.5, −1 or 2 degrees about the vertical through camera A, or tilts 0.5 degrees down. One session in five has no movement. | Background | Vision 3 (V3-T6, V3-T7, V3-T8): the check finds a turn of 0.5 degrees |
+| `moved-plain` | 72104 | 10 / 1 sessions | As `moved-background`, without a background. The movement check must give "not known" (section 4.5). | None | Vision 3 (V3-T6, V3-T8) |
+| `difficult-glare` | 72105 | 50 / 1 | Full swings | Background with glare patches | Vision 4 (V4-T1, V4-T5, V4-T7) |
+| `difficult-round` | 72106 | 50 / 1 | Full swings | Background with round bright objects: 2 far, and 3 on the mat behind the flight of the ball | Vision 4 (V4-T1, V4-T2, V4-T7) |
+| `difficult-out` | 72107 | 50 / 1 | Full swings. More flashes after the impact (at the interval of the profile) until a ball image is cut by the edge of an image, or is outside it. | None | Vision 4 (V4-T1, V4-T2, V4-T5, V4-T7) |
+| `club-cover` | 72108 | 100 / 2 | Full swings. Camera A 0.20 m behind the reference point along the target line (the limit of the placement, [calibration fixture specification](calibration-fixture-spec.md), section 6.1). The first flash 20 µs to 60 µs after the launch. | Club head and shaft | Vision 4 (V4-T2, V4-T5 flag `club_overlap`, V4-T7), Vision 6 (V6-T1, V6-T2) |
+| `two-images` | 72109 | 100 / 1 | Full swings with only 2 flashes after the impact. The other flashes of the profile come before the impact. | Club head and shaft | Vision 4 (V4-T2, V4-T4, V4-T5, V4-T7), Vision 6 (V6-T1, V6-T2) |
+
+The full swings of each club have random shot data in the ranges of `flopshot.synth.sets.clubs`. The driver and the 6-iron come from the USGA report R22-01 (launch conditions of golfers of different skill levels): from the slowest group to the professional men. The other clubs are between these values and the TrackMan PGA Tour averages. The horizontal launch angle is −4 to +4 degrees. The spin axis is −12 to +12 degrees.
+
+Limits of the sets:
+
+- **Club cover.** The club head covers only a part of a ball image. With camera A at the limit of the placement (0.20 m behind the reference point), the club head covers a part of the first ball image after the impact in each shot: 4 % to 11 % of the image at 0.5 m (median 9 %), 2 % to 6 % at 0.6 m (median 5 %) and 1 % to 4 % at 0.7 m (median 3 %), for the two profiles (the object truth of the 100 shots of the `full` size, `ball_covered` in `truth.json`). It covers no later ball image. At the position of each profile the club head covers no ball image. A larger cover needs a unit farther behind the ball than the placement permits, or a different club model.
+- **Two ball images.** With the `default` profile, each shot has 1 flash before the impact and 2 after it. Thus each set of the `default` profile has only 2 ball images after the impact. The set `two-images` is different from the full swings only by the club head. With the `study` profile it has 5 flashes before the impact and 2 after it.
+- **Movement.** The sets have the movement only in the frames of the shots. The watch frames of a session are not in the shot record format (shot record format, section 13.1).
+- **Spin.** No set has a marked ball. Vision 8 needs a set of marked balls (task V8-T4).
 
 ## 5. Milestones
 
