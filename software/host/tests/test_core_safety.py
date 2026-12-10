@@ -60,6 +60,12 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     # The flash index of the object truth in truth.json (shot record format section 13.4).
     "synth/objects/club.py": frozenset({"flash"}),
     "synth/objects/marked.py": frozenset({"flash"}),
+    # The flash number of truth.json, of a ball image and of a position, and the column of
+    # centres.csv (task V2-T5, the benchmark).
+    "benchmark/compare.py": frozenset({"flash"}),
+    "benchmark/interface.py": frozenset({"flash"}),
+    "benchmark/report.py": frozenset({"flash"}),
+    "benchmark/resultfile.py": frozenset({"flash"}),
 }
 
 
