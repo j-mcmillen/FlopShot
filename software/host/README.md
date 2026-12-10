@@ -375,20 +375,6 @@ To do the check with the simulated controller, start `uv run flopshot-sim` in a 
 
     uv run flopshot-link-check --tcp 127.0.0.1:7878
 
-## Tests and checks
-
-    uv run pytest
-    uv run ruff check
-    uv run ruff format --check
-
-GitHub Actions does the same checks on Windows for each pull request that changes this folder.
-
-## Rules for the code
-
-- Read the design before you change the code.
-- The parts `link`, `core`, `storage`, `sim` and `cameras` must not import Qt.
-- Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.
-
 ## OpenGolfSim output test
 
 The first plugin test does not need the timing board or the golf cameras. It sends a line-delimited JSON shot to OpenGolfSim Developer API port 3111.
@@ -401,6 +387,20 @@ In another terminal, send a known shot:
 
     uv run flopshot-opengolfsim-test --send --host 127.0.0.1 --port 3111 --ball-speed 150 --vla 12.5 --hla -2.5 --spin 2500 --spin-axis -3.2
 
-The test receiver prints the JSON it receives and returns a status acknowledgement. The sender prints the acknowledgement it receives.
+The test receiver prints the JSON it receives and echoes the shot line. The sender prints the response it receives.
 
 The protocol and current spin assumptions are in [OpenGolfSim shot output](../docs/opengolfsim-output.md).
+
+## Tests and checks
+
+    uv run pytest
+    uv run ruff check
+    uv run ruff format --check
+
+GitHub Actions does the same checks on Windows for each pull request that changes this folder.
+
+## Rules for the code
+
+- Read the design before you change the code.
+- The parts `link`, `core`, `storage`, `sim`, `cameras` and `output` must not import Qt.
+- Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.

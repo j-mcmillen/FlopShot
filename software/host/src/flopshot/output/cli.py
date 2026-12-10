@@ -12,23 +12,19 @@ from .opengolfsim import (
     MAX_RESPONSE_BYTES,
     OpenGolfSimOutput,
     OpenGolfSimShot,
+    validate_endpoint,
 )
 
 
 def receive_once(host: str, port: int, *, timeout_s: float | None = None) -> None:
     """Receive one newline JSON shot and print its payload."""
-    if not isinstance(host, str) or not host.strip():
-        raise ValueError("host must not be empty")
-    if not isinstance(port, int) or isinstance(port, bool):
-        raise ValueError("port must be an integer")
-    if not 1 <= port <= 65535:
-        raise ValueError("port must be from 1 to 65535")
+    clean_host, clean_port = validate_endpoint(host, port)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        server.bind((host, port))
+        server.bind((clean_host, clean_port))
         server.listen(1)
         server.settimeout(0.5 if timeout_s is None else timeout_s)
-        print(f"Listening on {host}:{port}", flush=True)
+        print(f"Listening on {clean_host}:{clean_port}", flush=True)
         while True:
             try:
                 connection, address = server.accept()
@@ -52,7 +48,7 @@ def receive_once(host: str, port: int, *, timeout_s: float | None = None) -> Non
                 raise ValueError("client closed without sending a shot")
             payload = json.loads(line.decode("utf-8"))
             print(json.dumps(payload, indent=2), flush=True)
-            connection.sendall(b'{"status":200,"message":"Shot received"}\n')
+            connection.sendall(json.dumps(payload, separators=(",", ":")).encode("utf-8") + b"\n")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -72,15 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    if args.receiver:
-        try:
+    output: OpenGolfSimOutput | None = None
+    try:
+        if args.receiver:
             receive_once(args.host, args.port)
             return 0
-        except (OSError, TimeoutError, ValueError, json.JSONDecodeError) as exc:
-            print(f"ERROR: {exc}", flush=True)
-            return 1
 
-    try:
         shot = OpenGolfSimShot(
             ball_speed_mph=args.ball_speed,
             vertical_launch_angle_deg=args.vla,
@@ -89,18 +82,18 @@ def main(argv: list[str] | None = None) -> int:
             spin_axis_deg=args.spin_axis,
         )
         output = OpenGolfSimOutput(args.host, args.port)
-        try:
-            response = output.send_now(shot)
+        response = output.send_now(shot)
+        if response is None:
+            print("Sent (no acknowledgement)", flush=True)
+        else:
             print(json.dumps(response, indent=2), flush=True)
-            return 0
-        except (OSError, TimeoutError, ValueError, ConnectionError) as exc:
-            print(f"ERROR: {exc}", flush=True)
-            return 1
-        finally:
-            output.close()
-    except (OSError, TimeoutError, ValueError, ConnectionError) as exc:
+        return 0
+    except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", flush=True)
         return 1
+    finally:
+        if output is not None:
+            output.close()
 
 
 if __name__ == "__main__":

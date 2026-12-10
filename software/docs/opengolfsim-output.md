@@ -5,41 +5,60 @@
 This document gives the host-software contract for the OpenGolfSim output.
 The capture app sends one completed shot result to OpenGolfSim on the local network.
 
-## 2. Confirmed protocol
+## 2. Confirmed protocol (OpenGolfSim documentation)
 
-The public OpenGolfSim Developer API listens on TCP port 3111.
-It accepts newline-terminated JSON objects.
-Each message sends one shot:
+The items in this section come from the public OpenGolfSim help pages (checked 8 December 2026):
+
+- [OpenGolfSim Developer API](https://help.opengolfsim.com/desktop/apis/)
+- [OpenGolfSim Shot Data API](https://help.opengolfsim.com/desktop/apis/shot-data/)
+
+The OpenGolfSim Developer API listens on TCP port `3111`.
+
+### Client messages
+
+1. `shot`: sends one ball shot:
 
 ```json
-{"type":"shot","unit":"imperial","shot":{"ballSpeed":150.0,"verticalLaunchAngle":12.5,"horizontalLaunchAngle":0.0,"spinSpeed":2500.0,"totalSpin":2500.0,"spinAxis":0.0}}
+{"type":"shot","unit":"imperial","shot":{"ballSpeed":150.0,"verticalLaunchAngle":12.5,"horizontalLaunchAngle":0.0,"spinSpeed":2500.0,"spinAxis":0.0}}
 ```
 
-The fields have these meanings:
-
-| Field | Unit | Required by the first plugin | Meaning |
+| Field | Unit | Required | Documented range / meaning |
 | --- | --- | --- | --- |
 | `type` | - | Yes | Must be `shot`. |
-| `unit` | - | Yes | `imperial` for the mph and degree values. |
-| `ballSpeed` | mph | Yes | Speed of the ball. |
-| `verticalLaunchAngle` | degrees | Yes | Vertical launch angle. |
-| `horizontalLaunchAngle` | degrees | Yes | Horizontal launch angle. |
-| `spinSpeed` | rpm | Yes for the FUSE object | Estimated spin. |
-| `totalSpin` | rpm | Optional compatibility field | Same value as `spinSpeed`. |
-| `spinAxis` | degrees | Yes for the FUSE object | Estimated spin-axis angle. |
+| `unit` | - | Optional | `imperial` (default) for mph and degrees, or `metric`. |
+| `ballSpeed` | mph | Yes | Ball speed. |
+| `verticalLaunchAngle` | degrees | Yes | Vertical launch angle (documented range `0` to `45`). |
+| `horizontalLaunchAngle` | degrees | Yes | Horizontal launch angle (documented range `-45` to `45`). |
+| `spinSpeed` | rpm | Yes for the FUSE object | Total spin speed. |
+| `spinAxis` | degrees | Yes for the FUSE object | Spin-axis tilt angle (documented range `-45` to `45`). |
 
-OpenGolfSim sends a JSON acknowledgement after a received shot.
-Examples include `{ "status": 200, "message": "Shot received" }` and GSPro-style `{ "Code": 200, "Message": "Shot received successfully" }`.
+2. `device`: sets the launch monitor status (`"ready"` or `"busy"`):
 
-The source information was checked in public OpenGolfSim repositories and help pages on 8 December 2026.
+```json
+{"type":"device","status":"ready"}
+```
 
-## 3. FlopShot first values
+### Server events
+
+The server can send `player` (selected player/club) and `result` (simulated shot outcome) JSON events on the socket.
+
+## 3. Not confirmed (requires test with real OpenGolfSim)
+
+The items below are not specified in the OpenGolfSim help pages and must be confirmed against a running OpenGolfSim desktop installation before issue #59:
+
+| Item | Current adapter assumption | Test to confirm |
+| --- | --- | --- |
+| Framing | One JSON object followed by `\n` per send. | Send one `shot` with `flopshot-opengolfsim-test --send` to live OpenGolfSim and check shot ingestion. |
+| Acknowledgement | Reads until a `type: "shot"` echo or `status`/`Code` JSON line, or treats read timeout/EOF after `sendall` as `"sent (no acknowledgement)"`. Public connector reports for OpenGolfSim 1.21.2 describe shot echo and `{"status":400,"error":...}` refusals. | Inspect the reply returned by live OpenGolfSim on port `3111` for both valid and invalid payloads. |
+| Connection lifetime and `device` message | Opens one TCP connection per shot and does not send `{"type":"device","status":"ready"}`. | Verify whether live OpenGolfSim requires a persistent connection and an initial `device: ready` message to leave "Initializing" and play shots, and whether `player`/`result` events need a persistent reader. |
+| Angle limits | Adapter does not clamp or reject angles outside `0`–`45` or `-45`–`45`. | Send a high-VLA shot (`> 45` degrees) to live OpenGolfSim to see if OpenGolfSim accepts or refuses it. |
+
+## 4. FlopShot first values
 
 Version 1 does not measure spin.
 The first plugin therefore sends:
 
 - `spinSpeed`: `0` RPM;
-- `totalSpin`: `0` RPM;
 - `spinAxis`: `0` degrees.
 
 The club speed is not part of the first Developer API payload unless OpenGolfSim confirms that a compatible field exists.
@@ -48,18 +67,21 @@ The horizontal-launch-angle sign and spin-axis sign need a hardware calibration 
 Until that test occurs, FlopShot sends the values that its shot-calculation model produces.
 The documentation must not call these signs calibrated values before a real test.
 
-## 4. Transport rules
+## 5. Transport rules
 
 - Default host: `127.0.0.1`.
 - Default port: `3111`.
-- Each TCP send has one JSON object and one newline.
+- Each TCP send writes one JSON object and one newline.
 - The adapter uses a finite socket timeout.
 - The adapter does not block the capture core.
-- A send failure gives a status event.
+- A connect or socket-write failure gives `"send failed (not sent): ..."`.
+- A JSON refusal (`status >= 400` or `Code >= 400`) or invalid JSON gives `"send failed: ..."`.
+- A successful write with no response before timeout gives `"sent (no acknowledgement)"`.
 - A send failure does not change a shot record or stop capture recording.
-- The adapter closes safely when the capture app stops.
+- `on_status` may be called from the worker thread or from the thread calling `close()`.
+- `close()` drops unstarted queued shots and waits for the worker thread so `"closed"` is emitted last.
 
-## 5. Validation
+## 6. Validation
 
 The adapter rejects:
 
@@ -68,10 +90,13 @@ The adapter rejects:
 - text in number fields;
 - Boolean values in number fields;
 - `NaN` or infinity;
-- an empty host;
-- a port outside 1 through 65535.
+- a non-string or empty host;
+- a port outside `1` through `65535`, or a Boolean/float port;
+- a non-finite, Boolean, or invalid `timeout_s`.
 
-## 6. Not on the first plugin
+The adapter does not reject launch or spin-axis angles outside the documented `0`–`45` / `-45`–`45` ranges as long as they are finite numbers.
+
+## 7. Not on the first plugin
 
 The first plugin does not:
 
