@@ -103,7 +103,7 @@ The calculation uses the method of section 2.2. It uses the worst-case values. E
 - The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition. Section 2.4 gives the sum for a shot pattern of 7 flashes.
 - No person measured the radiation.
 
-### 2.4 Shot pattern of 7 flashes
+### 2.4 Shot pattern of 7 or 8 flashes
 
 [The camera geometry study](../software/docs/camera-geometry-study.md), section 7, recommends 7 flashes for each shot, 2000 microseconds apart. This section gives the exposure calculation for that pattern. The calculation was done on 10 December 2026.
 
@@ -136,7 +136,8 @@ Shots that repeat, each flash at the hardware limit of 52 microseconds, with 10 
 - The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change. The rule of 100 mm (section 2) does not change.
 - With flashes of 12 microseconds and one shot each 10 seconds, the shots add approximately 0.02 W/m2 to the watch flashes at 100 mm.
 - The emitter has a rating of 3 A for pulses of 100 microseconds at a duty cycle of 10 %. The pattern has a duty cycle of 0.6 % with flashes of 12 microseconds and 2.6 % with flashes of 52 microseconds.
-- The calculation is for 7 flashes, 2000 microseconds apart. A pattern with more flashes or a shorter time between the flashes needs the calculation again. The command `python3 eye_safety_shot_pattern.py <count> <period_us>` does it.
+- The owner permits a maximum of 8 flashes (10 December 2026). The same file gives the results for 8 flashes that are 1500, 1750 or 2000 microseconds apart, with flashes of 52 microseconds. At 100 mm: one flash stays the largest result for the retina (2.2 %), the 8 flashes together give 0.26 % to 0.33 %, and one shot each 10 seconds with the watch flashes gives 1.9 W/m2 at the cornea. With flashes of 12 microseconds, flash 8 has 94 % of the current of flash 1 (worst case 93 %). The conclusions of this section are the same for these patterns.
+- A pattern with more than 8 flashes, or with less than 1500 microseconds between the flashes, needs the calculation again. The command `python3 eye_safety_shot_pattern.py <count> <period_us>` does it.
 - The calibration flashes of the session calibration are not in this calculation. Task V3-T9 gives their calculation. Do not use calibration flashes before that calculation is done.
 - No person measured the radiation.
 
