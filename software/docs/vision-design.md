@@ -1178,6 +1178,14 @@ The command reads the session and the records with `flopshot.storage.reader`, se
 
 The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. A result that it writes has `origin` `"benchmark"`. It can use the image label detector (section 7.4) to measure the steps after the detect step alone. It also does the check of the reported uncertainty (section 7.3).
 
+Implementation (task V2-T5): the package `flopshot.benchmark` and the command `flopshot-benchmark` (`software/host/README.md` gives the options and the report columns).
+
+- **The analysis is found at run time.** The benchmark imports `flopshot.analysis` and uses `analyse_record` if it exists. Else it uses the empty analysis: each value has the status `none`, and the report tells it. To give the same input as the command of section 12.4, Vision 4 adds `record_input(session, record_dir, record) -> AnalysisInput` to `flopshot.analysis` (`session` is the `SessionData` of `flopshot.storage.reader`, `record` the `ShotRecord` with the images). The command `flopshot-analyse` uses the same function. Until it exists, the benchmark makes an input with the field names of section 6.4 and without calibrations.
+- **The benchmark reads the result by the names of this document.** `quality.values` (`ShotValue`), `quality.flags`, `positions.method` and `positions.radius_camera` (for `cameras_used`), and `association.at_rest` and `association.moving` (`BallImage` with `obs`, for the ball centres). The version fields of section 12.2. Thus `AnalysisResult` needs no change for the benchmark.
+- **The targets** are in one table, `flopshot.benchmark.targets.TARGETS`, from the "Complete when" of Vision 4, 6 and 8 in the vision plan. Only a `measured` value from the two cameras counts (shot record format, sections 12.4 and 12.8). A shot that does not count stays in the number of shots.
+- **The check of section 7.3** uses the truth circle (`x`, `y`, `r`) of the ball image as the reference, because the detector gives that circle (section 7.2). The reported uncertainty is `max(centre_sigma_px, centre_sigma_floor_px)` for `x` and `y`, and `max(r_sigma_px, centre_sigma_floor_px)` for `r` (section 8.3). If the check fails, the report gives the RMS of the errors of `x`, `y` and `r` as the new value of `centre_sigma_floor_px`.
+- **Result files.** The benchmark writes them with the shared writer `flopshot.storage.results` (shot record format, section 12.2). By default it writes them for a real analysis, not for the empty analysis.
+
 #### 12.5.1 Reference data from a second launch monitor
 
 The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds reference data for real shots. Issue #145 adds to this section the rule for the test sessions that the training does not use, and the comparison of the benchmark with the reference data.

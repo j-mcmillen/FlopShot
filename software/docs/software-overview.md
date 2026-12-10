@@ -78,6 +78,7 @@ The computer software must do these functions:
 - Send the shot data to OpenGolfSim.
 - Do the calibration of the two cameras.
 - Do the session calibration with the calibration fixture at the start of each session.
+- Measure the analysis against synthetic shots with known shot data. The command `flopshot-synth` makes synthetic sessions. The command `flopshot-benchmark` compares the analysis with the truth and writes a report. [The README of the computer software](../host/README.md) gives the commands and their options.
 
 Decisions that are made (see [the capture app design](capture-app-design.md), section 4):
 
