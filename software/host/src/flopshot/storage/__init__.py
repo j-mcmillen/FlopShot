@@ -10,6 +10,8 @@ Specification: software/docs/shot-record-format.md. This package must not import
 - ``labels``: pure functions for labels.json (undo and redo).
 - ``reader``: read a session and its records.
 - ``disk``: free disk space limits.
+- ``fields``: the data keys that are also console command words (``flash``). Only constants:
+  the arm text scan of the safety tests permits the word only there.
 """
 
 from flopshot.storage.disk import (

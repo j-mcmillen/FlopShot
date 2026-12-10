@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.synth.camera import Cam, StereoRig
 from flopshot.synth.constants import BALL_RADIUS_M
 from flopshot.synth.flight import BallFlight, ShotSpec
@@ -179,7 +180,7 @@ def marked_ball_truth(ball: MarkedBall, truth: ShotTruth) -> dict[str, Any]:
         "R0_unit_ball": mat(ball.pattern.r0()),
         "flashes": [
             {
-                "flash": int(f.flash.flash),
+                FLASH_KEY: int(f.flash.flash),
                 "t_us": float(f.flash.t_us),
                 "R_unit_ball": mat(ball.orientation(float(f.flash.t_us))),
             }

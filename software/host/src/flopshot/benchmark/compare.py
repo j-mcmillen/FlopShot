@@ -41,6 +41,7 @@ from flopshot.benchmark.targets import (
     Z_MEAN_RANGE,
     Z_SD_RANGE,
 )
+from flopshot.storage.fields import FLASH_KEY
 
 ALL = "all"
 GROUP_KINDS = ("all", "set", "distance", "club")
@@ -341,7 +342,7 @@ def _truth_image(truth: Mapping[str, Any], c: CentreReport) -> Mapping[str, Any]
         cams = (truth.get("ball_at_rest") or {}).get("cameras") or {}
         return cams.get(c.camera)
     for f in truth.get("flashes") or ():
-        if f.get("frame") == c.frame and f.get("flash") == c.flash and not f.get("at_rest"):
+        if f.get("frame") == c.frame and f.get(FLASH_KEY) == c.flash and not f.get("at_rest"):
             return (f.get("cameras") or {}).get(c.camera)
     return None
 

@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import json_text
 from flopshot.storage.names import TRUTH_JSON
 from flopshot.synth.camera import CAMERAS, CameraModel, SensorModel, StereoRig
@@ -208,7 +209,7 @@ def _flash_json(f: FlashTruth) -> dict[str, Any]:
     fl = f.flash
     return {
         "frame": int(fl.frame),
-        "flash": int(fl.flash),
+        FLASH_KEY: int(fl.flash),
         "start_us": int(fl.start_us),
         "t_us": float(fl.t_us),
         "width_us": int(fl.width_us),

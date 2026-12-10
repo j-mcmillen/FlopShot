@@ -18,6 +18,7 @@ import numpy as np
 from flopshot.benchmark.interface import CAMERAS, cameras_used, result_versions, value_of
 from flopshot.benchmark.targets import SHOT_KEYS
 from flopshot.link.clock import format_utc_us
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import AppInfo, ShotRecord
 from flopshot.storage.results import ANALYSIS_FORMAT_VERSION, FORMAT_ANALYSIS, ORIGINS
 
@@ -106,11 +107,11 @@ def _cameras(result: Any) -> dict[str, Any]:
 def _times(result: Any, record: ShotRecord, duration_ms: int | None) -> dict[str, Any]:
     assoc = getattr(result, "association", None)
     positions = getattr(result, "positions", None)
-    used = {getattr(p, "flash", None) for p in (getattr(positions, "moving", None) or ())}
+    used = {getattr(p, FLASH_KEY, None) for p in (getattr(positions, "moving", None) or ())}
     flash_us = [
         int(f.start_us)
         for f in (getattr(assoc, "flashes", None) or ())
-        if getattr(f, "flash", None) in used
+        if getattr(f, FLASH_KEY, None) in used
     ]
     fit = getattr(result, "fit", None)
     club = getattr(result, "club", None)
