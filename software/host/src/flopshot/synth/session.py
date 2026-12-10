@@ -63,7 +63,7 @@ from flopshot.core.shots import (
 from flopshot.link.clock import ClockRelation
 from flopshot.link.linklog import RECEIVED, LinkLog
 from flopshot.link.protocol import Radar, Shot, ShotDet, ShotEnd, dumps_record, parse_line
-from flopshot.sim.controller import FW_VERSION, FW_VERSION_2, PROTO, SEND_DELAY_US
+from flopshot.sim.controller import SEND_DELAY_US, fw_version
 from flopshot.sim.radar import SyntheticRadar, sample_index
 from flopshot.sim.records import (
     CAMERA_DELAY_US,
@@ -88,6 +88,11 @@ from flopshot.synth.scene import SceneObject, Strobe
 from flopshot.synth.shot import ShotTruth, render_shot
 from flopshot.synth.truth import GENERATOR, truth_json, truth_text
 
+#: The controller protocol of a synthetic session: 3 (firmware 0.5.0). Protocol 4 (firmware
+#: 0.6.0, controller link section 9) adds only the microphone blank, which the simulator does
+#: not model (no strobe: ``null``, 0). Protocol 3 keeps the files of the shot sets and the hashes
+#: of their manifest (``flopshot.synth.sets``) without change.
+SESSION_PROTO = 3
 #: The default start of a synthetic session: a fixed time, not the wall clock.
 DEFAULT_START_UTC = datetime(2026, 12, 20, 19, 30, 5, tzinfo=UTC)
 #: The controller time (``esp_timer``, us) at the start of the session.
@@ -192,7 +197,7 @@ class SessionSpec:
     frame_delay_ms: Mapping[str, float] = field(
         default_factory=lambda: dict(DEFAULT_FRAME_DELAY_MS)
     )
-    proto: int = PROTO
+    proto: int = SESSION_PROTO
     mic_distance_m: float = MIC_DISTANCE_M
     set_name: str | None = None
 
@@ -421,7 +426,7 @@ class _Writer:
         self.on_record = on_record
         self.times = _Times(spec.start_utc, spec.controller_start_us)
         self.boot_id = _boot_id(spec.seed)
-        self.fw = FW_VERSION if spec.proto >= 3 else FW_VERSION_2
+        self.fw = fw_version(spec.proto)
         self.radar = SyntheticRadar(int(_rng(spec.seed, 4).integers(0, 2**31)))
         self.settings = default_settings(spec.proto)
         unknown = set(spec.controller_settings) - set(self.settings)

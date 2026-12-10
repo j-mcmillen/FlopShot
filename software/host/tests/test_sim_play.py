@@ -94,6 +94,10 @@ def test_shift_moves_the_times_and_keeps_the_durations(source: Path) -> None:
         assert moved[key] == raw[key]
     with pytest.raises(PlayError, match="does not know"):
         shift_shot_record({**raw, "new_time_us": 1}, 0)
+    # Protocol 4 (controller link 9): the time of the first blanked edge moves too.
+    assert raw["mic_blank_us"] is None and moved["mic_blank_us"] is None
+    blanked = shift_shot_record({**raw, "mic_blank_us": 7_000, "mic_blanked": 3}, 15_000)
+    assert blanked["mic_blank_us"] == 22_000 and blanked["mic_blanked"] == 3
 
 
 def test_shift_truth_moves_only_the_times(source: Path) -> None:

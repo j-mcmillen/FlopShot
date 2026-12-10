@@ -69,7 +69,7 @@ import numpy as np
 SHOT_LINE_TYPES = ("shot", "radar", "shot_det", "shot_end")
 #: Times (controller us) of the ``shot`` record. ``camera_delay_us`` and ``trigger_high_us``
 #: are durations: they do not move.
-SHOT_TIME_KEYS = ("trigger_us", "radar_us", "mic_us", "camera_us", "bank_t_us")
+SHOT_TIME_KEYS = ("trigger_us", "radar_us", "mic_us", "camera_us", "bank_t_us", "mic_blank_us")
 #: Lists of times of the ``shot`` record.
 SHOT_TIME_LISTS = ("flash_us", "camera_trigger_us")
 #: All keys of a ``shot`` record that the player knows (``flopshot.sim.records``,
@@ -97,6 +97,7 @@ SHOT_KEYS = frozenset(
         "settings",
         "frame_flash_us",
         "gate",
+        "mic_blanked",
     }
 )
 SHUTTER_KEYS = frozenset({"open_us", "close_us", "edges", "edge_us", "edge_level"})
@@ -549,6 +550,13 @@ class SessionPlayer:
                         r["gate"] = gate
                     else:
                         r.pop("gate", None)
+                    # Protocol 4 (controller link 9): the fields of the source, or none blanked.
+                    if proto >= 4:
+                        r.setdefault("mic_blank_us", None)
+                        r.setdefault("mic_blanked", 0)
+                    else:
+                        r.pop("mic_blank_us", None)
+                        r.pop("mic_blanked", None)
                 records.append(r)
             shot = PlayedShot(shot_id, src, offset, tuple(records))
             self._next += 1

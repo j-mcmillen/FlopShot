@@ -195,6 +195,11 @@ def shot_records(
     }
     if run.proto >= 3:
         record["gate"] = run.gate
+    if run.proto >= 4:
+        # Controller link 9: the simulator has no strobe and no flash disturbance, so no
+        # microphone edge is blanked.
+        record["mic_blank_us"] = None
+        record["mic_blanked"] = 0
     out.append(record)
     for k in range(chunks):
         a, b = k * CHUNK, min(n, (k + 1) * CHUNK)

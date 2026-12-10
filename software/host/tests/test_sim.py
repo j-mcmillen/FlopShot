@@ -209,6 +209,9 @@ def test_manual_shot_record(sim: SimServer, make_client: ClientFactory) -> None:
     assert fl[0] >= max(shot.raw["shutter_a"]["open_us"], open_b) + 200
     assert shot.flags["flashes_in_exposure"] is True and shot.flags["aborted"] is False
     assert shot.camera_trigger_us == [shot.camera_us] and shot.frame_flash_us == [fl]
+    # Protocol 4 (controller link 9): the simulator blanks no microphone edge.
+    assert shot.raw["mic_blank_us"] is None and shot.raw["mic_blanked"] == 0
+    assert shot.mic_blank_us is None and shot.mic_blanked == 0
     w = shot.radar
     assert (w["fs"], w["n"], w["missing"], w["chunks"], w["det_chunks"]) == (48000, 7200, 0, 16, 1)
     assert w["first_us"] == sample_us(sample_index(shot.trigger_us) - 2400)
@@ -320,6 +323,7 @@ def test_dump_records(sim: SimServer, make_client: ClientFactory) -> None:
     # Only the 5 ms blocks that are fully in the window: 199 or 200, by the alignment
     assert head.det["n"] in (199, 200) and head.det["chunks"] == 1 and head.det["block_us"] == 5000
     assert head.shots == [1] and len(head.ignored) == 1 and head.ignored[0]["src"] == "mic"
+    assert "mic_blank_us" in head.raw and head.mic_blank_us == []  # protocol 4
     assert head.settings == {**cfg.default_settings(), "lockout_ms": 3000}
     assert [x.seq for x in radar] == list(range(107))
     assert sum(x.n for x in radar) == 48000 and radar[-1].n == 48000 - 106 * 450
@@ -415,6 +419,18 @@ def test_synthetic_radar_is_repeatable() -> None:
 
 def test_settings_table() -> None:
     assert set(cfg.ranges()) == set(cfg.default_settings())
+    # Protocol 4 adds mic_blank_after_us (controller link 9.1); protocol 3 does not have it.
+    assert cfg.default_settings()["mic_blank_after_us"] == 1500
+    assert cfg.ranges()["mic_blank_after_us"] == [0, 20_000]
+    assert "mic_blank_after_us" not in cfg.default_settings(3)
+    assert set(cfg.default_settings(4)) - set(cfg.default_settings(3)) == {"mic_blank_after_us"}
+    s = cfg.default_settings(3)
+    with pytest.raises(ValueError):
+        cfg.apply_setting(s, "mic_blank_after_us", "300")
+    s = cfg.default_settings()
+    assert cfg.apply_setting(s, "mic_blank_after_us", "0") == 0
+    with pytest.raises(ValueError):
+        cfg.apply_setting(s, "mic_blank_after_us", "20001")
     with pytest.raises(ValueError):
         cfg.check_flash_pattern(17, 12, 1000)
 

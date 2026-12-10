@@ -1,5 +1,6 @@
-"""The simulated controller: a model of firmware 0.5.0 (protocol version 3), or of firmware
-0.4.0 (protocol version 2) with ``proto=2``.
+"""The simulated controller: a model of firmware 0.6.0 (protocol version 4), of firmware 0.5.0
+(protocol version 3) with ``proto=3``, or of firmware 0.4.0 (protocol version 2) with
+``proto=2``.
 
 THIS IS NOT THE FIRMWARE. It follows software/docs/controller-link.md (section 7) and the
 firmware README as written, and for protocol 3 the tee watcher contract (issues #53 and #54:
@@ -17,6 +18,12 @@ What it has:
 - ``hello`` with ``boot``, ``state`` records, shot records with synthetic radar data,
   detector values and times that agree with the settings, the missed-shot dump in a
   separate thread, and ``fault`` records on request.
+
+Protocol 4 (firmware 0.6.0, issue #162, controller link section 9) adds the setting
+``mic_blank_after_us``, the fields ``mic_blank_us`` and ``mic_blanked`` of the ``shot`` record
+and the list ``mic_blank_us`` of the ``dump`` record. The simulator has no strobe and no flash
+disturbance: no microphone edge is blanked, so these fields are always ``null``, 0 and an
+empty list.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
 ``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``, and
@@ -66,10 +73,21 @@ from flopshot.sim.records import (
     shot_records,
 )
 
-FW_VERSION = "0.5.0-sim"
-PROTO = 3
+FW_VERSION = "0.6.0-sim"
+PROTO = 4
+#: The firmware version of the protocol 3 simulator (``proto=3``: firmware 0.5.0).
+FW_VERSION_3 = "0.5.0-sim"
 #: The firmware version of the protocol 2 simulator (``proto=2``: old firmware).
 FW_VERSION_2 = "0.4.0-sim"
+#: The protocol versions that the simulator has.
+PROTOS = (2, 3, 4)
+
+
+def fw_version(proto: int) -> str:
+    """The simulated firmware version of a protocol version."""
+    return FW_VERSION if proto >= 4 else FW_VERSION_3 if proto == 3 else FW_VERSION_2
+
+
 #: Watch frames: the time from the camera trigger to the end of the frame (the shutters
 #: close), as the shot model of records.py: open edge, flash delay, flash, close edge.
 WATCH_FRAME_END_US = 4000
@@ -166,8 +184,9 @@ class SimController:
         ``on_watch_frame``: a test hook for each watch frame (protocol 3, with ``cameras``
         only): the controller time of its camera trigger and True if it has a watch flash.
 
-        ``proto``: 3 (firmware 0.5.0, the default) or 2 (firmware 0.4.0: no watch settings,
-        no ``ball`` commands, no new fields).
+        ``proto``: 4 (firmware 0.6.0, the default), 3 (firmware 0.5.0: no
+        ``mic_blank_after_us``, no ``mic_blank_us`` fields) or 2 (firmware 0.4.0: no watch
+        settings, no ``ball`` commands, no new fields).
 
         ``watch_late_us``: a test hook (NOT A FIRMWARE FUNCTION): the lateness (us) of the
         camera trigger of watch frame i. A frame later than a quarter period is skipped (as
@@ -180,10 +199,10 @@ class SimController:
         next shot is due. The rules of the arm and of the ball gate do not change: a shot
         starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
         does not apply."""
-        if proto not in (2, 3):
-            raise ValueError("proto must be 2 or 3")
+        if proto not in PROTOS:
+            raise ValueError("proto must be 2, 3 or 4")
         self.proto = proto
-        self.fw = FW_VERSION if proto >= 3 else FW_VERSION_2
+        self.fw = fw_version(proto)
         self.on_watch_frame = on_watch_frame
         self.watch_late_us = watch_late_us
         self.stop_records_delay_s = stop_records_delay_s
@@ -1041,6 +1060,7 @@ class SimController:
                     "chunks": det_chunks,
                 },
                 "mic_us": [t for t in self._mic_events if from_us <= t <= to_us],
+                **({"mic_blank_us": []} if self.proto >= 4 else {}),  # section 9: no blank
                 "ignored": [dict(x) for x in self._ignored if from_us <= x["us"] <= to_us],
                 "shots": [i for i, t in self._shot_times if from_us <= t <= to_us],
                 "settings": dict(self.settings),
