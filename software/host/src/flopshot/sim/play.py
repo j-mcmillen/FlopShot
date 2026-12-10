@@ -263,7 +263,7 @@ def load_source(folder: Path) -> SourceSession:
     Only a synthetic session (the synthetic mark of shot record format section 6.1) is
     played: the player makes the watch frames from ``truth.json``, and the new session must
     not mix with real sessions."""
-    from flopshot.storage.model import synthetic_mark
+    from flopshot.sim.controller import SEND_DELAY_US
     from flopshot.storage.reader import (
         FormatError,
         load_frame_image,
@@ -284,8 +284,6 @@ def load_source(folder: Path) -> SourceSession:
             f"{folder.name} is not a synthetic session. The player plays only synthetic "
             "sessions (they have the synthetic mark of session.json)."
         )
-    if synthetic_mark({"synthetic": mark}) is None:  # pragma: no cover - same rule
-        raise PlayError(f"{folder.name}: the synthetic mark is not correct")
     records: list[SourceRecord] = []
     skipped: list[str] = []
     for ref in data.records:
@@ -307,8 +305,6 @@ def load_source(folder: Path) -> SourceSession:
         post_ms = settings.get("radar_post_ms")
         if not isinstance(post_ms, int):
             raise PlayError(f"{where}: the shot record has no radar_post_ms")
-        from flopshot.sim.controller import SEND_DELAY_US
-
         images: dict[str, tuple[Any, str, int, int]] = {}
         for cam in ("a", "b"):
             frames = shot.cameras[cam].frames if cam in shot.cameras else []
@@ -624,8 +620,8 @@ class PlayedImages:
     """The image source of one test camera for a played session (``ImageSource``).
 
     Tag "shot": the stored image of the record that plays. Tags "lit" and "unlit": the watch
-    frames. ``CalibrationTag``: a calibration frame. Other tags (stream mode): the lit watch
-    frame, else the image of the first record."""
+    frames. ``CalibrationTag``: a calibration frame. Other tags (stream mode), and a frame that
+    the player does not have (no watch frames made): a dark image of the size of the camera."""
 
     def __init__(self, player: SessionPlayer, camera: str) -> None:
         self.player = player
@@ -657,10 +653,7 @@ class PlayedImages:
             img = p.watch_image(self.camera, t_ns, tag == "lit")
             if img is not None:
                 return self._grey(img)
-        img = p.watch_image(self.camera, t_ns, True)
-        if img is not None:
-            return self._grey(img)
-        return p.source.records[0].images[self.camera]
+        return self._grey(np.zeros((self.height, self.width), dtype=np.uint8))
 
     def _grey(self, img: np.ndarray) -> tuple[Any, str, int, int]:
         return img, "png-gray8", int(img.shape[1]), int(img.shape[0])
