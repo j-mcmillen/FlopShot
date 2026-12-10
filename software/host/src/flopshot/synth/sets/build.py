@@ -19,7 +19,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +47,7 @@ from flopshot.synth.session import (
 from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PROFILES, Profile, pattern, unit
 from flopshot.synth.shot import shot_truth
+from flopshot.synth.study.arrangement import common_view_x
 
 #: Seconds between two shots of a session.
 INTERVAL_S = 15.0
@@ -141,23 +142,38 @@ def scene_options(objects: str) -> SceneOptions:
     raise ValueError(f"unknown objects: {objects}")
 
 
-def cut_by_edge(p: BallProjection, width_px: int, height_px: int) -> bool:
-    """True if the outline of the ball image crosses the edge of the image (a part of the ball
-    image is in the image, and a part is not)."""
+def fully_inside(p: BallProjection, width_px: int, height_px: int) -> bool:
+    """True if the full outline of the ball image is inside the image."""
     if not p.visible:
         return False
     x, y, r = p.outline_x_px, p.outline_y_px, p.outline_r_px
-    return x - r < -0.5 or x + r > width_px - 0.5 or y - r < -0.5 or y + r > height_px - 0.5
+    return x - r >= -0.5 and x + r <= width_px - 0.5 and y - r >= -0.5 and y + r <= height_px - 0.5
 
 
-def _any_cut(shot: ShotSpec, geometry: SessionGeometry, rig: StereoRig, pat: FlashPattern) -> bool:
+def leaves_image(
+    shot: ShotSpec, geometry: SessionGeometry, rig: StereoRig, pat: FlashPattern
+) -> bool:
+    """True if a moving ball image of the pattern is not fully inside the image of a camera:
+    the edge of the image cuts it, or it is outside the image."""
     truth = shot_truth(shot, geometry, rig, pat)
     for f in truth.moving():
         for cam in CAMERAS:
             m = rig.model(cam)
-            if cut_by_edge(f.images[cam], m.width_px, m.height_px):
+            if not fully_inside(f.images[cam], m.width_px, m.height_px):
                 return True
     return False
+
+
+def tee_x_in_view(sp: plans.ShotPlan, rig: StereoRig, geometry: SessionGeometry) -> float:
+    """The X position of a ball of the tee-offset set: the plan value moved linearly from the
+    range ``plan.TEE_X_RANGE_M`` into the part of it where the full ball at rest is in the two
+    images (``flopshot.synth.study.arrangement.common_view_x``). ``rig``: the full-size rig."""
+    x0, x1 = plans.TEE_X_RANGE_M
+    a, b = common_view_x(rig, geometry, z_m=BALL_Z_M, y_m=sp.tee_y_m)
+    lo, hi = max(x0, a), min(x1, b)
+    if not (math.isfinite(lo) and math.isfinite(hi)) or hi < lo:
+        raise ValueError("the tee-offset range is not in the view of the two cameras")
+    return lo + (sp.tee_x_m - x0) / (x1 - x0) * (hi - lo)
 
 
 def shot_pattern(
@@ -169,7 +185,8 @@ def shot_pattern(
     geometry: SessionGeometry,
 ) -> FlashPattern:
     """The flashes of one shot: the profile pattern, the impact at the phase of the shot in the
-    window of the set, and the changes of ``two_after`` and ``until_out``."""
+    window of the set, and the changes of ``two_after`` and ``until_out`` (more flashes after
+    the impact until a ball image leaves the image of a camera)."""
     lo, hi = session.window_us
     top = float(profile.period_us - 100) if hi is None else float(hi)
     first_after = lo + sp.phase * (top - lo)
@@ -179,7 +196,7 @@ def shot_pattern(
     if not sp.until_out:
         return pat
     after = profile.after
-    while not _any_cut(shot, geometry, rig, pat) and profile.before + after < FLASH_COUNT_MAX:
+    while not leaves_image(shot, geometry, rig, pat) and profile.before + after < FLASH_COUNT_MAX:
         after += 1
         pat = pattern(profile, shot.launch_us, first_after, after=after)
     return pat
@@ -207,6 +224,7 @@ def session_spec(
     prof = PROFILES[profile]
     rig, base = unit(prof, distance_m, scale, session.along_m)
     moved = moved_geometry(base, *session.move)
+    full_rig = unit(prof, distance_m, 1.0, session.along_m)[0] if session.tee_in_view else rig
     options = scene_options(session.objects)
     items = []
     for k, sp in enumerate(session.shots):
@@ -221,6 +239,9 @@ def session_spec(
             club_speed_mps=sp.club_speed_mps,
             ball_fixture_m=(sp.tee_x_m, sp.tee_y_m, BALL_Z_M),
         )
+        if session.tee_in_view:
+            x = tee_x_in_view(sp, full_rig, geometry)
+            shot = replace(shot, ball_fixture_m=(x, sp.tee_y_m, BALL_Z_M))
         pat = shot_pattern(sp, shot, session, prof, rig, geometry)
         items.append(
             record_spec(

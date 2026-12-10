@@ -19,13 +19,14 @@ use it):
     Chips from 5 m/s to 33 m/s, the speeds stratified over the range (vision-plan.md, Vision 7).
 ``tee-offset``
     Full swings with the ball away from the reference point: X -0.08 m to +0.10 m along the
-    target line, Y -0.05 m to +0.05 m across it.
+    target line (only the part where the full ball at rest is in the two images), Y -0.05 m to
+    +0.05 m across it.
 ``moved-background``, ``moved-plain``
     Sessions where the unit turns or tilts between two shots (a different geometry in the
     records after the movement), with and without a background.
 ``difficult-glare``, ``difficult-round``, ``difficult-out``
-    Glare patches on the wall; round bright objects near the flight of the ball; flashes until a
-    ball image is cut by the edge of the image.
+    Glare patches on the wall; round bright objects near the flight of the ball; more flashes
+    after the impact until a ball image is cut by the edge of an image or is outside it.
 ``club-cover``
     The club head and a unit behind the ball (camera A 0.20 m behind the reference point, the
     limit of calibration-fixture-spec.md section 6.1), the first flash 20 us to 60 us after the
@@ -62,7 +63,8 @@ COVER_ALONG_M = -0.20
 #: The tee positions of the tee-offset set (fixture frame, metres). X: within the placement
 #: tolerance along the target line (calibration-fixture-spec.md section 4, +-100 mm), and 0.08 m
 #: behind the tee at most (the common view of the study arrangement starts 0.08 m behind the
-#: tee, camera-geometry-study.md section 3.1). Y: first value.
+#: tee, camera-geometry-study.md section 3.1). Each X moves into the part of this range where
+#: the full ball at rest is in the two images (``SessionPlan.tee_in_view``). Y: first value.
 TEE_X_RANGE_M = (-0.08, 0.10)
 TEE_Y_RANGE_M = (-0.05, 0.05)
 #: Chips: ball speed range (vision-plan.md, Vision 7), VLA range, spin rate per m/s of ball
@@ -143,10 +145,14 @@ class SessionPlan:
     window_us: tuple[float, float | None] = DEFAULT_WINDOW_US
     move_after: int | None = None
     move: tuple[str, float] = ("none", 0.0)
+    #: True: the X of each ball moves into the part of ``TEE_X_RANGE_M`` where the full ball at
+    #: rest is in the two images (``build.tee_x_in_view``).
+    tee_in_view: bool = False
 
     def json(self) -> dict[str, Any]:
         return {
             "label": self.label,
+            "tee_in_view": self.tee_in_view,
             "objects": self.objects,
             "along_m": self.along_m,
             "window_us": list(self.window_us),
@@ -253,7 +259,7 @@ def _tee_offset(rng: np.random.Generator, count: int, size: str) -> list[Session
         x = _u(rng, TEE_X_RANGE_M)
         y = _u(rng, TEE_Y_RANGE_M)
         shots.append(full_swing(rng, _cycle(MIXED_CLUBS, k), tee_x_m=x, tee_y_m=y))
-    return [SessionPlan("", tuple(shots))]
+    return [SessionPlan("", tuple(shots), tee_in_view=True)]
 
 
 def _moved(objects: str) -> Maker:
@@ -372,7 +378,8 @@ def _defs() -> list[SetDef]:
             "difficult-out",
             72_107,
             "Full swings with more flashes after the impact (profile interval) until a ball "
-            "image is cut by the edge of an image: a ball that goes out of the frame.",
+            "image is cut by the edge of an image or is outside it: a ball that goes out of "
+            "the frame.",
             "V4-T1, V4-T2, V4-T5, V4-T7",
             "none",
             _counts(50, 1),
