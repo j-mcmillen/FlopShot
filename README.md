@@ -40,7 +40,7 @@ Each portion has its own folder, its own README file and its own documents.
 | --- | --- |
 | Full system | The plan and the requirements are written. No system exists at this time. |
 | Hardware | The design of the electronics is complete. The first boards are ordered (6 December 2026). No board exists at this time. See [hardware/](hardware/). |
-| Software | The controller firmware exists at version 0.3.0. No person operated it with the board at this time. No computer software exists at this time. See [software/](software/). |
+| Software | The controller firmware exists at version 0.5.0. No person operated it with the board at this time. The capture app records the shots and has the tee watcher, but it does not calculate the shot data at this time. The vision software (the analysis) is a plan: [software/docs/vision-plan.md](software/docs/vision-plan.md). See [software/](software/). |
 
 ## Documents
 
@@ -52,6 +52,7 @@ Each portion has its own folder, its own README file and its own documents.
 | Full system | [docs/glossary.md](docs/glossary.md) | Technical names |
 | Hardware | [hardware/README.md](hardware/README.md) | Contents and status of the hardware portion |
 | Software | [software/README.md](software/README.md) | Contents and status of the software portion |
+| Software | [software/docs/vision-plan.md](software/docs/vision-plan.md) | Plan for the vision software and the OpenGolfSim output: milestones Vision 1 to Vision 12 |
 
 The documents obey the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine them.
