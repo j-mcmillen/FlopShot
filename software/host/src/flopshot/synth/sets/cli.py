@@ -1,0 +1,208 @@
+"""The command ``flopshot-synth sets``: make the fixed shot sets of the benchmark.
+
+    flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
+                        [--profile default|study|all] [--size full|ci] [--scale S] [--count N]
+    flopshot-synth sets <output folder> --verify
+    flopshot-synth sets --list
+
+A run writes the sessions into ``<output>/<profile>/<set>/<distance>/`` and adds each session
+to the index ``<output>/sets.json`` with its hashes. A session that the index has is not
+written again (a stopped run continues). ``--verify`` checks the sessions of the index against
+the files, the code and the manifest. ``--write-manifest`` puts the hashes of the run into the
+manifest (for the owner of the sets, after a change of the generator).
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+
+from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
+from flopshot.synth.sets import plan as plans
+from flopshot.synth.sets.build import INDEX_FILE, Job, jobs, write_job
+from flopshot.synth.sets.manifest import (
+    MANIFEST_PATH,
+    add_to_index,
+    entries_of,
+    index_entry,
+    load_manifest,
+    read_json,
+    update_manifest,
+    verify,
+)
+from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PROFILES
+
+
+def _distances(text: str) -> list[float]:
+    out = []
+    for part in text.split(","):
+        if not part.strip():
+            continue
+        value = float(part)
+        if not math.isfinite(value) or not DISTANCE_MIN_M <= value <= DISTANCE_MAX_M:
+            raise argparse.ArgumentTypeError(
+                f"each distance must be {DISTANCE_MIN_M} m to {DISTANCE_MAX_M} m"
+            )
+        out.append(value)
+    if not out:
+        raise argparse.ArgumentTypeError("give one distance or more")
+    return out
+
+
+def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # type: ignore[type-arg]
+    s = sub.add_parser(
+        "sets",
+        help="make the fixed shot sets of the benchmark (task V2-T4)",
+        description="Make the fixed shot sets of the benchmark from fixed seeds. Each run "
+        "gives the same images. The sets: " + ", ".join(plans.SETS) + ".",
+    )
+    s.add_argument("output", type=Path, nargs="?", help="the output folder of the sets")
+    s.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="only this set (more than one: give the option again, or names with commas)",
+    )
+    s.add_argument(
+        "--distance",
+        type=_distances,
+        default=list(plans.DISTANCES_M),
+        help="the distances, m, with commas (0.5,0.6,0.7)",
+    )
+    s.add_argument(
+        "--profile",
+        choices=[*PROFILES, "all"],
+        default=DEFAULT_PROFILE,
+        help="the camera arrangement and the flash pattern (default)",
+    )
+    s.add_argument(
+        "--size",
+        choices=plans.SIZES,
+        default="full",
+        help="full: the counts of the benchmark, 1280 x 800; ci: few shots, 320 x 200 (full)",
+    )
+    s.add_argument("--scale", type=float, default=None, help="another image scale, 0 to 1")
+    s.add_argument(
+        "--count",
+        type=int,
+        default=None,
+        help="another number of shots for each set and distance (of sessions for the moved sets)",
+    )
+    s.add_argument("--verify", action="store_true", help="check the sessions of the output folder")
+    s.add_argument(
+        "--manifest", type=Path, default=MANIFEST_PATH, help="the manifest (the one of the package)"
+    )
+    s.add_argument(
+        "--write-manifest",
+        action="store_true",
+        help="put the hashes of the sessions of the output folder into the manifest",
+    )
+    s.add_argument("--list", action="store_true", help="show the sets and stop")
+    return s
+
+
+def _set_names(values: Sequence[str] | None) -> list[str] | None:
+    if not values:
+        return None
+    return [n.strip() for v in values for n in v.split(",") if n.strip()]
+
+
+def _list() -> int:
+    for name, d in plans.SETS.items():
+        unit = "sessions" if d.shots_per_session else "shots"
+        counts = ", ".join(f"{k} {v}" for k, v in d.counts.items())
+        print(f"{name}: seed {d.seed}, {counts} {unit}, objects {d.objects}")
+        print(f"    {d.purpose}")
+        print(f"    Used by: {d.used_by}")
+    return 0
+
+
+def _existing(job: Job, out: Path) -> list[Path]:
+    root = job.folder(out)
+    if not root.is_dir():
+        return []
+    return [p for p in root.iterdir() if p.is_dir() and p.name.endswith("_" + job.name)]
+
+
+def run(args: argparse.Namespace) -> int:
+    if args.list:
+        return _list()
+    if args.output is None:
+        print("flopshot-synth sets: give the output folder", file=sys.stderr)
+        return 2
+    out: Path = args.output
+    if args.verify:
+        try:
+            checks = verify(out, load_manifest(args.manifest))
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"flopshot-synth sets: {exc}", file=sys.stderr)
+            return 1
+        bad = 0
+        for c in checks:
+            print(f"{'OK  ' if c.ok else 'FAIL'} {c.key}")
+            for line in c.lines:
+                print(f"     {line}")
+            bad += 0 if c.ok else 1
+        print(f"{len(checks) - bad} of {len(checks)} sessions pass.")
+        return 0 if bad == 0 else 1
+    try:
+        if args.scale is not None and not 0.0 < args.scale <= 1.0:
+            raise ValueError("the scale must be more than 0 and 1 or less")
+        todo = jobs(
+            sets=_set_names(args.sets),
+            profiles=list(PROFILES) if args.profile == "all" else [args.profile],
+            distances=args.distance,
+            size=args.size,
+            count=args.count,
+            scale=args.scale,
+        )
+    except ValueError as exc:
+        print(f"flopshot-synth sets: {exc}", file=sys.stderr)
+        return 2
+    index = (read_json(out / INDEX_FILE).get("sessions") or {}) if out.exists() else {}
+    t_all = time.perf_counter()
+    times: dict[str, float] = {}
+    written = 0
+    for job in todo:
+        old = index.get(job.key)
+        if old is not None and (out / str(old.get("folder", ""))).is_dir():
+            print(f"{job.key}: in the index, not written again")
+            continue
+        if _existing(job, out):
+            print(
+                f"flopshot-synth sets: {job.folder(out)} has a session {job.name} that is not "
+                "in the index (a stopped run?). Remove it, then start again.",
+                file=sys.stderr,
+            )
+            return 1
+        t0 = time.perf_counter()
+        try:
+            session = write_job(job, out)
+            dt = time.perf_counter() - t0
+            add_to_index(out, job.key, index_entry(job, out, session.folder, dt))
+        except (OSError, ValueError) as exc:
+            print(f"flopshot-synth sets: {job.key} was not written: {exc}", file=sys.stderr)
+            return 1
+        written += 1
+        times[job.set_name] = times.get(job.set_name, 0.0) + dt
+        print(f"{job.key}: {len(session.records)} shots, {dt:.1f} s", flush=True)
+    for name, dt in times.items():
+        print(f"Set {name}: {dt:.1f} s")
+    print(
+        f"{written} sessions written in {time.perf_counter() - t_all:.1f} s. Index: "
+        f"{out / INDEX_FILE}"
+    )
+    if args.write_manifest:
+        try:
+            update_manifest(args.manifest, entries_of(out, [j.key for j in todo]))
+        except (OSError, ValueError) as exc:
+            print(f"flopshot-synth sets: the manifest was not written: {exc}", file=sys.stderr)
+            return 1
+        print(f"Manifest: {args.manifest}")
+    return 0

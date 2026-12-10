@@ -173,6 +173,8 @@ class SessionSpec:
     - ``session_id``: None gives a UUID from ``seed``.
     - ``controller_settings``: changes of the controller settings (sim defaults otherwise).
       The flash settings come from the pattern of each record.
+    - ``set_name``: the name of the shot set of the session (task V2-T4). It goes into ``set``
+      of the synthetic mark (shot record format section 6.1). None: no ``set``.
     """
 
     rig: StereoRig
@@ -192,6 +194,7 @@ class SessionSpec:
     )
     proto: int = PROTO
     mic_distance_m: float = MIC_DISTANCE_M
+    set_name: str | None = None
 
 
 # ---------------------------------------------------------------- outputs
@@ -440,7 +443,16 @@ class _Writer:
 
     def mark(self) -> dict[str, Any]:
         """The synthetic mark of session.json (shot record format, section 6.1)."""
-        return {"generator": GENERATOR, "version": __version__, "seed": int(self.spec.seed)}
+        mark: dict[str, Any] = {
+            "generator": GENERATOR,
+            "version": __version__,
+            "seed": int(self.spec.seed),
+        }
+        if self.spec.set_name is not None:
+            if not self.spec.set_name.strip():
+                raise ValueError("the set name must not be empty")
+            mark["set"] = self.spec.set_name
+        return mark
 
     def write(self) -> SynthSession:
         spec = self.spec

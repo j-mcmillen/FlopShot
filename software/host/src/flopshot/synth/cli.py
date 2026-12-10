@@ -5,9 +5,12 @@
 writes one new session folder in ``<data root>`` with full-swing shots of random shot data
 (from the seed). The options ``--club-head``, ``--player``, ``--player-sway``,
 ``--marked-ball``, ``--background`` and ``--glare`` add the objects of task V2-T3
-(``flopshot.synth.objects``) to each record. The fixed shot sets of the benchmark are task
-V2-T4: they use the Python API of ``flopshot.synth.session``. ``full_swing_session`` gives
-the ``SessionSpec`` of this command.
+(``flopshot.synth.objects``) to each record. ``full_swing_session`` gives the ``SessionSpec``
+of this command.
+
+    flopshot-synth sets <output folder> [--set NAME] [--size full|ci] ...
+
+makes the fixed shot sets of the benchmark (task V2-T4, ``flopshot.synth.sets.cli``).
 
 The same arguments give the same bytes in each file (no wall clock: ``--start`` gives the start
 time of the session).
@@ -258,6 +261,9 @@ def build_parser() -> argparse.ArgumentParser:
     o.add_argument(
         "--glare", action="store_true", help="glare patches on the wall (with --background)"
     )
+    from flopshot.synth.sets.cli import add_parser  # here: the sets import this module
+
+    add_parser(sub)
     return parser
 
 
@@ -279,6 +285,10 @@ def scene_options(args: argparse.Namespace) -> SceneOptions:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "sets":
+        from flopshot.synth.sets.cli import run
+
+        return run(args)
     try:
         spec = full_swing_session(
             seed=args.seed,
