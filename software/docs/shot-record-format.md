@@ -1246,7 +1246,7 @@ Issue #70 is the record of this section.
 | `generator` | object | `name` (text, `"flopshot-synth"`), `version` (text, the version of the program) |
 | `shot` | object | The shot data: the six keys of section 12.5 (`ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg`). Each value is a number. `club_speed_mps` is `null` if the shot has no club speed. `spin_axis_deg` is `null` if the vision frames (section 8.3) do not define it. |
 | `launch` | object | The vectors of the launch: `v_target_mps` (the velocity of the ball immediately after the impact, in the target frame), `omega_target_radps` (the spin vector, in the target frame, radians per second), `v_unit_mps` (the velocity in the unit frame) |
-| `times` | object | `flash_us`: the start of each flash of the frame, in controller time (as `flash_us` of section 5.4). `launch_us`: the time when the ball leaves the position at rest, in controller time (the definition of section 12.6). `impact_us`: `null` (the generator has no model of the impact). |
+| `times` | object | `flash_us`: the start of each flash of the frame, in controller time (as `flash_us` of section 5.4). `launch_us`: the time when the ball leaves the position at rest, in controller time (the definition of section 12.6). `impact_us`: the start of the contact of the club face and the ball, in controller time, for a shot with the contact phase of the club model (section 13.4, `club`). `null` for a shot without a contact phase (a scene without the club head). |
 | `ball_at_rest` | object | The ball before the impact: `position_unit_m` (`p0_unit`), `position_fixture_m` (the same point in the fixture frame), `cameras` (`a` and `b`: the image of the ball, table below) |
 | `geometry` | object | The position of the unit for this shot: `R_unit_fixture`, `t_unit_fixture` and `distance_m`, as in the session calibration ([vision design](vision-design.md), section 6.6). A different value in two records of one session is a unit that moved. |
 | `rig` | object | The two cameras: `cameras` (`a` and `b`: the fields of `CameraModel`, [vision design](vision-design.md), section 6.5: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist`, `width_px`, `height_px`), `R_unit_cam_b`, `t_unit_cam_b`, `baseline_m` (the length of `t_unit_cam_b`), `sensors` (`a` and `b`: the model of the sensor: size, pixel pitch, full well, gain, read noise, black level, bits) |
@@ -1264,7 +1264,7 @@ Fields of each object in `flashes`:
 | `start_us` | number | The start of the flash, in controller time |
 | `t_us` | number | The time of the images of this flash: `start_us` + `width_us` / 2 ([vision design](vision-design.md), section 6.3) |
 | `width_us` | number | The flash width |
-| `at_rest` | true or false | `true`: the flash ends before the launch. The image of this flash is the ball at rest. |
+| `at_rest` | true or false | `true`: the flash ends before the impact (`times.impact_us`, or `times.launch_us` for a shot without a contact phase). The image of this flash is the ball at rest. |
 | `p_unit_m` | list | The centre of the ball at `t_us`, in the unit frame |
 | `p_target_m` | list | The same point in the target frame ([vision frames](vision-frames.md), section 7) |
 | `v_unit_mps` | list | The velocity of the ball at `t_us`, in the unit frame |
@@ -1350,18 +1350,45 @@ Words in this section:
 - "The image of a ball" has the fields of the table of the image of the ball in section 13.2.
 - A rotation `R_a_b` changes a vector of frame `b` to frame `a`: `p_a = R_a_b p_b` ([vision frames](vision-frames.md), section 3).
 
-**`club`**: the club head and the shaft. The reference point of the club is the centre of the face. At the impact it touches the ball at rest. The club turns on a circle (the arc) in the swing plane. The model has no contact time: the impact is at `times.launch_us`. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12).
+**`club`**: the club head, the hosel and the shaft (issue #166). The reference point of the club is the point of the face that touches the ball at the impact. The club turns on a circle (the arc) in the swing plane. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12). The module `flopshot.synth.objects.club` gives the model and its sources. In short:
+
+- The head is a union of simple solids: for a `"driver"`, a box for the front of the head (the face) and an ellipsoid for the body; for an `"iron"` and a `"wedge"`, a thin box for the blade and a box behind it at the bottom. The face has the dynamic loft `loft_deg` and the face angle `face_angle_deg`: the vertical launch angle and the horizontal launch angle of the shot, divided by `launch_ratio`.
+- The contact phase: the ball touches the face from `contact_us` (the impact) to `separation_us`. The contact time `contact_time_us` comes from the Hertz law (approximately 450 µs for a driver at 45 m/s). The ball is compressed by 0 to `compression_max_m` during the contact. The time of the force on the ball has its centre at `times.launch_us`. Thus `times.launch_us` keeps the definition of section 12.6, and `contact_us` = `times.impact_us` = `launch_us` − `contact_time_us` × e / (1 + e), with e = `restitution_normal`. For e = 1 this is half the contact time ([vision design](vision-design.md), section 8.6 step 5 and assumption A9). For e less than 1 it is less than half the contact time.
+- The head speed after the impact `speed_after_mps` comes from the momentum along the club path, with `head_mass_kg` and `ball_mass_kg`.
+- `ClubOptions(contact_time_us=0)` gives the model without a contact phase: the impact is at `times.launch_us`, `contact_time_us` is 0 and `times.impact_us` is `null`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `kind` | text | The shape of the head: `"driver"` (also the woods and the hybrids), `"iron"` or `"wedge"` |
 | `hand` | text | `"right"` or `"left"`: the hand of the player, from the position of the unit |
 | `club_speed_mps` | number | The speed of the reference point before the impact. It is equal to `shot.club_speed_mps`. |
-| `speed_after_mps` | number | The speed of the reference point after the impact (less than the ball speed) |
-| `contact_us` | number | The time of the impact in the model (controller time) |
+| `speed_after_mps` | number | The speed of the reference point after the separation (less than the ball speed) |
+| `head_mass_kg`, `ball_mass_kg` | number | The masses of the momentum |
+| `loft_deg`, `face_angle_deg` | number | The dynamic loft and the face angle at the impact (degrees) |
+| `launch_ratio` | number | The launch angles divided by the loft and by the face angle |
+| `normal_fixture` | list | The face normal at the impact (fixture frame, unit vector toward the target) |
+| `reference_fixture_m` | list | The reference point at the impact (fixture frame) |
+| `contact_us` | number | The time of the impact (controller time). It is equal to `times.impact_us` (or to `times.launch_us` without a contact phase). |
+| `separation_us` | number | The time when the ball leaves the face (controller time) |
+| `contact_time_us` | number | `separation_us` − `contact_us` (a duration, µs) |
+| `restitution_normal` | number | e: the restitution along the face normal, from the shot data and the momentum |
+| `compression_max_m` | number | The largest compression of the ball during the contact |
 | `arc` | object | `centre_fixture_m` (the centre of the arc), `axis_fixture` (the axis of the turn, a unit vector), `radius_m`, `plane_deg` (the angle of the swing plane above the horizontal) |
-| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
-| `flashes` | list | One object for each flash, in the sequence of `flash_us`: `flash`, `t_us`, `before_impact` (`true` if `t_us` is before the impact), `p_fixture_m` and `p_unit_m` (the reference point), `v_unit_mps` (its velocity), `cameras` (`a` and `b`: the image of the reference point, and `ball_covered`) |
+| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `face_width_m`, `face_height_m`, `hosel_length_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
+| `flashes` | list | One object for each flash, in the sequence of `flash_us` (table below) |
+
+Fields of each object in `flashes` of `club`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `flash`, `t_us` | number | The flash and the time of its images |
+| `before_impact` | true or false | `true` if `t_us` is before `contact_us` |
+| `in_contact` | true or false | `true` if `t_us` is from `contact_us` to `separation_us` |
+| `p_fixture_m`, `p_unit_m` | list | The reference point |
+| `v_unit_mps` | list | The velocity of the reference point |
+| `normal_unit` | list | The face normal (unit frame) |
+| `ball_gap_m` | number | The distance of the ball from the face plane along the normal. Negative: the ball is compressed (in the contact phase). |
+| `cameras` | object | `a` and `b`: the image of the reference point, and `ball_covered` |
 
 `ball_covered` is the part of the silhouette of the ball of that flash (0 to 1) that the club covers in that camera, at `t_us`. The club covers a point of the ball when it is nearer to the camera on the same line of sight. `null` if the ball is behind the camera. The benchmark can compare it with the quality flag `club_overlap` ([vision design](vision-design.md), sections 5 and 10.1).
 
@@ -1403,7 +1430,7 @@ The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)�
 
 The app writes `truth.json` into each record of a played session (section 6.1, task V2-T7). It writes it into the `.partial` folder of the record before the other files, through the storage writer (section 13.1). The file is the `truth.json` of the source record with these changes:
 
-- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us` and `contact_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`) do not move.
+- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us`, `contact_us` and `separation_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`, `contact_time_us`) do not move.
 - `record` and `session_id` are those of the new record.
 - One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number).
 

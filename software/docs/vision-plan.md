@@ -153,7 +153,7 @@ The generator writes a session in the shot record format, and a file `truth.json
 The generator includes these items, because they make a real image difficult:
 
 - An object that does not move gets the light of all the flashes. The ball before the impact, the tee and the mat are much brighter than one image of the ball that moves.
-- After the impact, the club head follows the ball and can cover the first images of the ball.
+- After the impact, the club head follows the ball and can cover a part of the first images of the ball (section 4.8.1).
 - The legs and the shoes of the player are in the image.
 - The strobe is at one side, thus the brightness changes across the ball.
 
@@ -171,7 +171,8 @@ Rules:
 - Each set is one or more synthetic sessions. `session.json` has the name of the set in `set` of the synthetic mark (shot record format, section 6.1). The benchmark groups the records by this name.
 - Each set is at 0.5 m, 0.6 m and 0.7 m. Each distance has the same shot data. Only the noise is different.
 - The sets have two sizes. `full`: the counts of the table below, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels, for the tests.
-- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). `flopshot-synth sets --verify` checks a set against the manifest. The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 96 minutes for each profile (`default`), thus it is not part of the work of each change.
+- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). `flopshot-synth sets --verify` checks a set against the manifest. The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 2 hours (`default`) to 3.5 hours (`study`) for each profile, thus it is not part of the work of each change. The owner makes the `full` hashes on Windows (issue #169, `software/host/README.md`).
+- Each flash pattern of a set is in the range of the exposure calculation of [the safety document](../../docs/safety.md), section 2.4: 8 flashes or fewer for each shot, 1500 µs or more between two flashes.
 - The values of the shot data are first values. Change them when real data (issue #138) is available.
 
 Profiles (the camera arrangement and the flash pattern):
@@ -179,11 +180,12 @@ Profiles (the camera arrangement and the flash pattern):
 | Profile | Cameras | Flash pattern | Status |
 | --- | --- | --- | --- |
 | `default` (the default) | The model default: camera B parallel to camera A, 0.10 m toward the target ([vision frames](vision-frames.md), section 14). Camera A 0.10 m above the mat, opposite the reference point. | 3 flashes, 12 µs, 1500 µs apart (the firmware default, [vision design](vision-design.md) assumption A4). 1 flash before the impact, 2 after it. | Used until the owner decides on a different arrangement. |
-| `study` | Baseline 0.25 m, the cameras turned toward each other, the placement of the study ([camera geometry study](camera-geometry-study.md), section 3.1) | 7 flashes, 12 µs, 2000 µs apart. 2 before the impact, 5 after it. | The recommendation of the study. The owner did not accept it. **The safety calculation of this pattern is open (study section 7.3). The sets use it only in synthetic images.** |
+| `study` | The arrangement of the owner decision of 10 December 2026: baseline 0.25 m, each camera turned 11.8 degrees toward the other camera (the axes cross 0.60 m in front of the centre of the baseline), the placement of the study ([camera geometry study](camera-geometry-study.md), revision 2) | 8 flashes, 12 µs, 1750 µs apart. 2 before the impact, 6 after it. The pattern that the study selects (section 7.4). | The arrangement is decided. The owner has not accepted the flash pattern yet. The pattern is in the range of [the safety document](../../docs/safety.md), section 2.4. |
+| `study-7` | As `study` | 7 flashes, 12 µs, 2000 µs apart. 2 before the impact, 5 after it. The alternative of the study (section 7.4). | As `study` |
 
-The set name of the `study` profile has `-study` at the end (for example `chips-study`).
+The set name of the `study` profile has `-study` at the end (for example `chips-study`). The set name of the `study-7` profile has `-study-7` at the end.
 
-The impact can come at each time between two flashes: the trigger of the controller is not fixed to the impact. Thus the first flash after the impact comes 100 µs to (the interval − 100 µs) after the launch, from the seed. Only the set `club-cover` has a different value.
+The impact can come at each time between two flashes: the trigger of the controller is not fixed to the impact. Thus the first flash after the impact comes 100 µs to (the interval − 100 µs) after the impact, from the seed. Only the set `club-cover` has a different value. The impact is the start of the contact of the club and the ball (`times.impact_us` of `truth.json`) in a set with the club head, and `launch_us` in a set without it (shot record format, section 13).
 
 Sets (count: the shots for each distance and each profile; for the moved sets, the sessions):
 
@@ -200,16 +202,25 @@ Sets (count: the shots for each distance and each profile; for the moved sets, t
 | `moved-plain` | 72104 | 10 / 1 sessions | As `moved-background`, without a background. The movement check must give "not known" (section 4.5). | None | Vision 3 (V3-T6, V3-T8) |
 | `difficult-glare` | 72105 | 50 / 1 | Full swings | Background with glare patches | Vision 4 (V4-T1, V4-T5, V4-T7) |
 | `difficult-round` | 72106 | 50 / 1 | Full swings | Background with round bright objects: 2 far, and 3 on the mat behind the flight of the ball | Vision 4 (V4-T1, V4-T2, V4-T7) |
-| `difficult-out` | 72107 | 50 / 1 | Full swings. More flashes after the impact (at the interval of the profile) until a ball image is cut by the edge of an image, or is outside it. | None | Vision 4 (V4-T1, V4-T2, V4-T5, V4-T7) |
-| `club-cover` | 72108 | 100 / 2 | Full swings. Camera A 0.20 m behind the reference point along the target line (the limit of the placement, [calibration fixture specification](calibration-fixture-spec.md), section 6.1). The first flash 20 µs to 60 µs after the launch. | Club head and shaft | Vision 4 (V4-T2, V4-T5 flag `club_overlap`, V4-T7), Vision 6 (V6-T1, V6-T2) |
-| `two-images` | 72109 | 100 / 1 | Full swings with only 2 flashes after the impact. The other flashes of the profile come before the impact. | Club head and shaft | Vision 4 (V4-T2, V4-T4, V4-T5, V4-T7), Vision 6 (V6-T1, V6-T2) |
+| `difficult-out` | 72107 | 50 / 1 | Full swings. More flashes after the impact (at the interval of the profile) until a ball image is cut by the edge of an image, or is outside it. 8 flashes at most (the safety range); then a longer interval, in steps of 250 µs, up to 10 000 µs. | None | Vision 4 (V4-T1, V4-T2, V4-T5, V4-T7) |
+| `club-cover` | 72108 | 100 / 2 | Full swings. Camera A 0.20 m behind the reference point along the target line (the limit of the placement, [calibration fixture specification](calibration-fixture-spec.md), section 6.1). The first flash 20 µs to 700 µs after the impact: in the contact phase of the club (approximately 450 µs) or soon after it. | Club head, hosel and shaft | Vision 4 (V4-T2, V4-T5 flag `club_overlap`, V4-T7), Vision 6 (V6-T1, V6-T2) |
+| `two-images` | 72109 | 100 / 1 | Full swings with only 2 flashes after the impact. The other flashes of the profile come before the impact. | Club head, hosel and shaft | Vision 4 (V4-T2, V4-T4, V4-T5, V4-T7), Vision 6 (V6-T1, V6-T2) |
 
 The full swings of each club have random shot data in the ranges of `flopshot.synth.sets.clubs`. The driver and the 6-iron come from the USGA report R22-01 (launch conditions of golfers of different skill levels): from the slowest group to the professional men. The other clubs are between these values and the TrackMan PGA Tour averages. The horizontal launch angle is −4 to +4 degrees. The spin axis is −12 to +12 degrees.
 
 Limits of the sets:
 
-- **Club cover.** The club head covers only a part of a ball image. With camera A at the limit of the placement (0.20 m behind the reference point), the club head covers a part of the first ball image after the impact in each shot: 4 % to 11 % of the image at 0.5 m (median 9 %), 2 % to 6 % at 0.6 m (median 5 %) and 1 % to 4 % at 0.7 m (median 3 %), for the two profiles (the object truth of the 100 shots of the `full` size, `ball_covered` in `truth.json`). It covers no later ball image. At the position of each profile the club head covers no ball image. A larger cover needs a unit farther behind the ball than the placement permits, or a different club model.
-- **Two ball images.** With the `default` profile, each shot has 1 flash before the impact and 2 after it. Thus each set of the `default` profile has only 2 ball images after the impact. The set `two-images` is different from the full swings only by the club head. With the `study` profile it has 5 flashes before the impact and 2 after it.
+- **Club cover.** The club model of issue #166 has the loft, the contact time (approximately 450 µs: the ball stays on the face) and the real dimensions of a driver, an iron and a wedge (`flopshot.synth.objects.club`). The club head covers only a part of a ball image, never the full image. It covers a ball image only in a camera that is behind the face plane: approximately 0.04 m to 0.08 m or more behind the ball along the target line (more for a larger loft). In the set `club-cover` (camera A 0.20 m behind the reference point, the first flash in the contact phase or soon after it), the part of the first ball image after the impact that the club head covers (the object truth of the 100 shots of the `full` size, `ball_covered` in `truth.json`):
+
+  | Profile, camera | 0.5 m: median, maximum | 0.6 m: median, maximum | 0.7 m: median, maximum | More than 50 % (0.5 m, 0.6 m, 0.7 m) | 100 % |
+  | --- | --- | --- | --- | --- | --- |
+  | `study` and `study-7`, camera A | 31 %, 71 % | 24 %, 58 % | 19 %, 50 % | 22 %, 7 %, 0 % of the shots | None |
+  | `study` and `study-7`, camera B | 0 %, 5 % | 0 %, 5 % | 0 %, 6 % | None | None |
+  | `default`, camera A | 31 %, 71 % | 25 %, 59 % | 20 %, 50 % | 22 %, 7 %, 1 % of the shots | None |
+  | `default`, camera B | 12 %, 39 % | 9 %, 32 % | 7 %, 28 % | None | None |
+
+  A driver covers most (camera A at 0.5 m: median 54 %, maximum 71 %), an iron and a wedge less (median 25 % to 27 %, maximum 35 % to 42 %). Camera B of the `study` arrangement is in front of the face: it sees only the part that the face cuts from the compressed ball (5 % or less). In the set `two-images`, at the position of each profile, the club head covers 5 % or less of a ball image. The cover decreases quickly after the separation: the ball moves away from the face at approximately 20 m/s (wedge) to 37 m/s (driver), and the cover is 0 approximately 500 µs to 1000 µs after the separation.
+- **Two ball images.** With the `default` profile, each shot has 1 flash before the impact and 2 after it. Thus each set of the `default` profile has only 2 ball images after the impact. The set `two-images` is different from the full swings only by the club head. With the `study` profile it has 6 flashes before the impact and 2 after it (`study-7`: 5 and 2).
 - **Movement.** The sets have the movement only in the frames of the shots. The watch frames of a session are not in the shot record format (shot record format, section 13.1).
 - **Spin.** No set has a marked ball. Vision 8 needs a set of marked balls (task V8-T4).
 
