@@ -44,6 +44,7 @@ from flopshot.core.tee import WatcherFactory
 from flopshot.link.client import LinkClient
 from flopshot.link.linklog import LinkLog
 from flopshot.link.transport import Transport
+from flopshot.output.integration import OpenGolfSimConfig, ShotAnalyzer
 from flopshot.storage.disk import UsageFunction
 from flopshot.storage.model import SessionInfo, SessionNotes
 from flopshot.storage.session import Session
@@ -89,6 +90,8 @@ class CaptureApp:
         link_options: Mapping[str, object] | None = None,
         service_config: Callable[[CameraSetup], ServiceConfig] | None = None,
         tee_factory: WatcherFactory | None = None,
+        opengolfsim: OpenGolfSimConfig | None = None,
+        shot_analyzer: ShotAnalyzer | None = None,
     ) -> None:
         """``tee_factory``: makes the detector of the tee watcher (tests: a fake). Default:
         ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on."""
@@ -103,6 +106,8 @@ class CaptureApp:
         self._link_options = dict(link_options or {})
         self._service_config = service_config
         self._tee_factory = tee_factory
+        self._opengolfsim = opengolfsim
+        self._shot_analyzer = shot_analyzer
         self.session: Session | None = None
         self.link_log: LinkLog | None = None
         self.link: LinkClient | None = None
@@ -184,6 +189,8 @@ class CaptureApp:
             disk_usage=self._disk_usage,
             data_root=p.data_root,
             tee_factory=self._tee_factory,
+            opengolfsim=self._opengolfsim,
+            shot_analyzer=self._shot_analyzer,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long

@@ -53,6 +53,7 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
         {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
     "core/safety.py": frozenset({"ball present"}),
+    "output/opengolfsim.py": frozenset({"ready"}),
 }
 
 
