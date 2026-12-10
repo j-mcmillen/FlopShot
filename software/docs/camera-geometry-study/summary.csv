@@ -15,3 +15,5 @@ mean radius error px,-0.971
 best focus m,0.583
 "std of the normalised HLA error in the sweep (sigma_c 0.25 px, 90 % valid trials)",0.928 to 1.083
 "strobe energy for 220 DN at 0.5 m (e_per_us_at_ref, centre)",670.0
+selected pattern for 0.25 m toed (step_pattern),2+6@1750
+alternative pattern for 0.25 m toed (step_pattern),2+5@2000
