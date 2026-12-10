@@ -11,6 +11,7 @@
 #include <math.h>
 #include "strobe_logic.h"
 #include "watch_logic.h"
+#include "blank_logic.h"
 
 typedef enum { T_U32, T_FLOAT, T_SYNC } stype_t;
 
@@ -63,6 +64,8 @@ static const sdesc_t DESC[] = {
     U32(watch_flash_width_us, STROBE_WIDTH_MIN_US, STROBE_WIDTH_MAX_US, "us", "time of one watch flash"),
     U32(ball_gate, 0, 1, "", "1: in a normal arm, a trigger starts a shot only while the ball gate is open"),
     U32(ball_hold_s, WATCH_HOLD_MIN_S, WATCH_HOLD_MAX_S, "s", "the ball gate closes after this time"),
+    /* 0.6.0, controller-link.md section 9.1 (issue #162): the microphone blank after each flash. First value. */
+    U32(mic_blank_after_us, 0, BLANK_MIC_AFTER_MAX_US, "us", "microphone ignored after each flash (first value)"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
@@ -92,6 +95,7 @@ void settings_defaults(settings_t *s)
         .watch_flash_width_us = 12,
         .ball_gate = 0,
         .ball_hold_s = 120,
+        .mic_blank_after_us = BLANK_MIC_AFTER_DEFAULT_US,   /* 0.6.0: 1500 us, the value of 0.5.0 (first value) */
     };
 }
 

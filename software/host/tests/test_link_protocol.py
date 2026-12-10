@@ -8,6 +8,7 @@ from conftest import EXAMPLE
 
 from flopshot.link.linklog import read_link_log
 from flopshot.link.protocol import (
+    KNOWN_PROTOCOLS,
     Ack,
     ConsoleText,
     Dump,
@@ -154,6 +155,25 @@ def test_v2_dump_records() -> None:
     end = parse_line(V2_LINES["dump_end"])
     assert isinstance(end, DumpEnd)
     assert (end.complete, end.radar_chunks, end.det_chunks, end.send_ms) == (False, 500, 0, 4100)
+
+
+def test_v4_microphone_blank_fields() -> None:
+    # Controller link 9: the shot record and the dump record of protocol 4.
+    s = parse_line(
+        '@{"t":"shot","id":3,"trigger":"radar","mic_us":41209731,"gate":null,'
+        '"mic_blank_us":41209011,"mic_blanked":7}'
+    )
+    assert isinstance(s, Shot) and (s.mic_blank_us, s.mic_blanked) == (41_209_011, 7)
+    s = parse_line('@{"t":"shot","id":3,"mic_blank_us":null,"mic_blanked":0}')
+    assert isinstance(s, Shot) and (s.mic_blank_us, s.mic_blanked) == (None, 0)
+    s = parse_line('@{"t":"shot","id":3,"gate":null}')  # protocol 3: no fields
+    assert isinstance(s, Shot) and (s.mic_blank_us, s.mic_blanked) == (None, None)
+    d = parse_line('@{"t":"dump","dump":2,"mic_us":[5,9],"mic_blank_us":[3,7]}')
+    assert isinstance(d, Dump) and d.mic_us == [5, 9] and d.mic_blank_us == [3, 7]
+    d = parse_line(V2_LINES["dump"])
+    assert isinstance(d, Dump) and d.mic_blank_us == []
+    h = parse_line('@{"t":"hello","fw":"0.6.0","proto":4,"boot":5}')
+    assert isinstance(h, Hello) and h.proto == 4 and 4 in KNOWN_PROTOCOLS
 
 
 def test_unknown_type_and_unknown_fields_are_kept() -> None:

@@ -123,7 +123,8 @@ static void run_dump(const dump_req_t *rq)
     d->det_first_us = n_det ? s_det_t[0] : INT64_MIN;
     d->det_n = n_det;
     d->det_chunks = link_chunks(n_det, LINK_DET_CHUNK);
-    d->n_mic = mic_events(d->from_us, d->to_us, d->mic_us, DUMP_MIC_MAX);
+    d->n_mic = mic_events(d->from_us, d->to_us, d->mic_us, DUMP_MIC_MAX, d->mic_blank_us, DUMP_MIC_MAX,
+                          &d->n_mic_blank);   /* 0.6.0: also the blanked marks */
     d->n_ignored = shot_ignored(d->from_us, d->to_us, d->ignored_us, d->ignored_src, DUMP_IGNORED_MAX);
     d->n_shots = shot_starts(d->from_us, d->to_us, d->shots, DUMP_SHOTS_MAX);
     d->n_gated = shot_gated(d->from_us, d->to_us, d->gated_us, d->gated_src, DUMP_GATED_MAX);   /* 0.5.0 */

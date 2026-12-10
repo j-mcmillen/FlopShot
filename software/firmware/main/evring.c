@@ -49,3 +49,25 @@ void evring_sort(int64_t *t, uint32_t *tag, uint32_t n)
         if (tag != NULL) tag[j] = gv;
     }
 }
+
+uint32_t evring_split(const int64_t *t, const uint32_t *tag, uint32_t n, int64_t *a_out, uint32_t a_max,
+                      int64_t *b_out, uint32_t b_max, uint32_t *n_b)
+{
+    /* Count each kind, then skip the oldest events of a kind that has more than its maximum. */
+    uint32_t na = 0, nb = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        if (tag[k] == 0) na++; else nb++;
+    }
+    uint32_t skip_a = na > a_max ? na - a_max : 0;
+    uint32_t skip_b = nb > b_max ? nb - b_max : 0;
+    uint32_t ia = 0, ib = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        if (tag[k] == 0) {
+            if (skip_a > 0) skip_a--; else a_out[ia++] = t[k];
+        } else {
+            if (skip_b > 0) skip_b--; else b_out[ib++] = t[k];
+        }
+    }
+    *n_b = ib;
+    return ia;
+}

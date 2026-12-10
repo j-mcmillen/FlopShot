@@ -622,7 +622,8 @@ static void watch_frame(int64_t idx, int64_t due_us)
         if (flash_at != INT64_MIN) {
             if (watch_wait_until(flash_at)) {
                 strobe_record_t sr;
-                blank_begin();   /* the microphone and the radar ignore the watch flash too (1.5 ms) */
+                /* the microphone and the radar ignore the watch flash too (whole form, blank.h) */
+                blank_begin(s.mic_blank_after_us, false);
                 const char *why = strobe_watch_flash(s_sess.watch_flash_width_us, &sr);   /* R11: H1 */
                 blank_end_after_strobe();
                 portENTER_CRITICAL(&s_wc_mux);
@@ -798,7 +799,10 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     if (src_bit == BIT_RADAR) {
         r->trigger = TRIG_RADAR;
         r->t_radar_us = r->t_trigger_us = radar_detection_us();   /* the detector disarmed itself */
-        /* The microphone stays enabled: its edge is the impact time (wait up to mic_wait_ms). */
+        /* The microphone stays enabled: its edge is the impact time (wait up to mic_wait_ms).
+         * 0.6.0: count the blanked edges of this shot only (not those of a watch flash before it). The flashes of
+         * this shot come after this point. */
+        mic_blank_clear();
     } else if (src_bit == BIT_MIC) {
         r->trigger = TRIG_MIC;
         r->t_mic_us = r->t_trigger_us = mic_edge_us();
@@ -837,7 +841,8 @@ static void run_shot(uint32_t src_bit, bool gate_open)
         set_state(SQ_FLASH);
         if (wait_until_us(flash_at)) {
             strobe_record_t sr;
-            blank_begin();
+            /* 0.6.0 (issue #162): the microphone is blanked only near each flash (blank_logic.h). */
+            blank_begin(s->mic_blank_after_us, true);
             const char *why = strobe_flash(s->flash_count, s->flash_width_us, s->flash_period_us, &sr);
             blank_end_after_strobe();
             if (why != NULL) {
@@ -894,6 +899,13 @@ static void run_shot(uint32_t src_bit, bool gate_open)
     }
     mic_disable();
     s_mic_on = false;
+    /* 0.6.0: the blanked edges while this shot listened for the microphone (radar start only; mic_blank_clear()
+     * above). A trigger from the microphone or 'trig' stops the listening before the flashes: none. */
+    r->t_mic_blank_us = INT64_MIN;
+    r->mic_blanked = 0;
+    if (r->trigger == TRIG_RADAR) {
+        mic_blank_get(&r->t_mic_blank_us, &r->mic_blanked);
+    }
     camera_window_close(&r->shutter[0], &r->shutter[1]);
     const int32_t *q = NULL, *i = NULL;
     uint32_t n_det = 0;
@@ -1593,6 +1605,9 @@ static int cmd_radar(int argc, char **argv)
     cmd_printf("Microphone           %s, %u edges, %u blanked, %u events, %u kept as a trigger\n",
            ms.enabled ? "listening" : "not listening", (unsigned)ms.edges, (unsigned)ms.blanked,
            (unsigned)ms.events, (unsigned)ms.captures);
+    /* 0.6.0 (issue #162): the blanked marks in the ring, and the per-flash blanks with a late start estimate. */
+    cmd_printf("Microphone blank     %u marks recorded, %u sequences with a late start (more than %d us)\n",
+           (unsigned)ms.blank_marks, (unsigned)blank_late_count(), BLANK_SLACK_US);
     cmd_printf("Ring buffer          %u s of radar data and detector values\n", (unsigned)RADAR_RING_S);
     cmd_printf("Link lines dropped   %u\n", (unsigned)link_dropped());
     cmd_printf("Detection v0 is a placeholder. Its threshold and block count are first values.\n");

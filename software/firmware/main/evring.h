@@ -42,3 +42,12 @@ uint32_t evring_window(const evring_t *r, int64_t from_us, int64_t to_us, int64_
  * The pushes of the gated triggers come in the order of the decision, not of the event time.
  */
 void evring_sort(int64_t *t, uint32_t *tag, uint32_t n);
+
+/*
+ * 0.6.0: splits n events (oldest first, as evring_window() gives them) into two lists, the order kept: the events
+ * with the value 0 into a_out, the other events into b_out. If a list has more events than its maximum (a_max,
+ * b_max), it keeps the newest. Returns the number of events in a_out; *n_b gets the number in b_out.
+ * The microphone uses it: value 0 is an event, MIC_EV_BLANKED is a blanked mark (mic.h).
+ */
+uint32_t evring_split(const int64_t *t, const uint32_t *tag, uint32_t n, int64_t *a_out, uint32_t a_max,
+                      int64_t *b_out, uint32_t b_max, uint32_t *n_b);

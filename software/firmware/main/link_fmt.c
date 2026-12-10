@@ -20,9 +20,9 @@
     (LIT("{\"t\":\"dump\",\"dump\":,\"req\":,\"cmd_us\":,\"from_us\":,\"to_us\":,\"state\":\"lockout\"," \
          "\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":,\"chunks\":}," \
          "\"det\":{\"block_us\":5000,\"first_us\":,\"n\":,\"chunks\":}," \
-         "\"mic_us\":[],\"ignored\":[],\"shots\":[],\"settings\":}") \
+         "\"mic_us\":[],\"mic_blank_us\":[],\"ignored\":[],\"shots\":[],\"settings\":}") \
      + 2u * U32 + 3u * I64 + (I64 + 3u * U32) + (I64 + 2u * U32) \
-     + DUMP_MIC_MAX * (I64 + 1u) \
+     + DUMP_MIC_MAX * (I64 + 1u) /* 0.6.0: mic_us and mic_blank_us together (the ring of 64) */ \
      + DUMP_IGNORED_MAX * (LIT("{\"us\":,\"src\":\"radar\"}") + I64 + 1u) \
      + DUMP_SHOTS_MAX * (U32 + 1u) + SETTINGS_JSON_MAX)
 _Static_assert(FITS(DUMP_LINE_MAX), "the dump record must fit in one line: reduce a list cap");
@@ -86,8 +86,8 @@ _Static_assert(FITS(WATCH_STOP_LINE_MAX), "the watch stop and tick records must 
          "\"shutter_a_seen\":false,\"shutter_b_seen\":false,\"mic_seen\":false,\"aborted\":false," \
          "\"radar_ok\":false},\"ignored_triggers\":,\"radar\":{\"fs\":48000,\"first_us\":,\"n\":,\"missing\":," \
          "\"chunks\":,\"det_chunks\":},\"settings\":,\"camera_trigger_us\":[],\"frame_flash_us\":[[]]," \
-         "\"gate\":\"closed\"}") \
-     + U32 + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
+         "\"gate\":\"closed\",\"mic_blank_us\":,\"mic_blanked\":}") \
+     + U32 + I64 + U32 /* 0.6.0 */ + 4u * I64 + 2u * SHUTTER_MAX + STROBE_COUNT_MAX * (I64 + 1u) + LINK_REASON_MAX + 4u * U32 \
      + 3u * U32 + I64 + I64 + U32 + (I64 + 4u * U32) + SETTINGS_JSON_MAX + I64 + STROBE_COUNT_MAX * (I64 + 1u))
 _Static_assert(FITS(SHOT_LINE_MAX), "the shot record must fit in one line");
 
@@ -253,6 +253,10 @@ void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t de
     /* 0.5.0, section 8.5: "open" if the ball gate was open for this shot; null with ball_gate 0 or bench arm. */
     jsonw_key(w, "gate");
     str_or_null(w, r->gate_open ? "open" : NULL);
+    /* 0.6.0 (protocol 4, section 9): the first blanked microphone edge while the shot listened for the microphone,
+     * and the number of blanked edges. A value of mic_us after mic_blank_us is possibly late. */
+    jsonw_key(w, "mic_blank_us"); jsonw_time(w, r->t_mic_blank_us);
+    jsonw_key(w, "mic_blanked");  jsonw_u32(w, r->mic_blanked);
 }
 
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,
@@ -322,7 +326,16 @@ void linkf_dump(jsonw_t *w, const link_dump_info_t *d)
     jsonw_end_obj(w);
     jsonw_key(w, "mic_us");
     jsonw_begin_arr(w);
-    for (uint32_t k = 0; k < d->n_mic && k < DUMP_MIC_MAX; k++) jsonw_i64(w, d->mic_us[k]);
+    uint32_t nm = d->n_mic < DUMP_MIC_MAX ? d->n_mic : DUMP_MIC_MAX;
+    for (uint32_t k = 0; k < nm; k++) jsonw_i64(w, d->mic_us[k]);
+    jsonw_end_arr(w);
+    /* 0.6.0 (protocol 4, section 9): the blanked marks. The two lists come from one ring of 64, so together they
+     * have at most DUMP_MIC_MAX entries; the cap keeps the line bound also for wrong input (the newest are kept). */
+    jsonw_key(w, "mic_blank_us");
+    jsonw_begin_arr(w);
+    uint32_t cap = DUMP_MIC_MAX - nm;
+    uint32_t nb = d->n_mic_blank < DUMP_MIC_MAX ? d->n_mic_blank : DUMP_MIC_MAX;
+    for (uint32_t k = nb > cap ? nb - cap : 0; k < nb; k++) jsonw_i64(w, d->mic_blank_us[k]);
     jsonw_end_arr(w);
     jsonw_key(w, "ignored");
     jsonw_begin_arr(w);

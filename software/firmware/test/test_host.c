@@ -15,6 +15,7 @@
 #include "radar_dsp.h"
 #include "radar_ring.h"
 #include "watch_logic.h"
+#include "blank_logic.h"
 
 static int s_fail;
 static int s_pass;
@@ -283,6 +284,16 @@ static void test_settings(void)
     CHECK(settings_apply(&s, "auto_limit_s", "3600") == NULL && s.auto_limit_s == 3600);
     CHECK(settings_apply(&s, "auto_limit_s", "3601") != NULL && s.auto_limit_s == 3600);
     CHECK(settings_index("auto_limit_s") >= 0 && settings_index("nothing") < 0);
+    /* 0.6.0: mic_blank_after_us, default 1500 (the value of 0.5.0), 0 to 20000, at any time. */
+    CHECK(s.mic_blank_after_us == 1500);
+    CHECK(settings_apply(&s, "mic_blank_after_us", "0") == NULL && s.mic_blank_after_us == 0);
+    CHECK(settings_apply(&s, "mic_blank_after_us", "20000") == NULL && s.mic_blank_after_us == 20000);
+    CHECK(settings_apply(&s, "mic_blank_after_us", "20001") != NULL && s.mic_blank_after_us == 20000);
+    CHECK(settings_apply(&s, "mic_blank_after_us", "-1") != NULL && s.mic_blank_after_us == 20000);
+    CHECK(settings_check_when("mic_blank_after_us", false, true) == NULL);   /* not a watch setting */
+    char line[200];
+    CHECK(settings_line(&s, (size_t)settings_index("mic_blank_after_us"), line, sizeof(line)) &&
+          strstr(line, "(0 to 20000)") != NULL);
     /* The JSON of the defaults is the same text as the example session (controller-link.md 7.3, 7.7). */
     settings_defaults(&s);
     jsonw_t w;
@@ -293,7 +304,8 @@ static void test_settings(void)
                      "\"shutter_open_level\":0,\"trigger_high_us\":1000,\"radar_enable\":1,\"radar_threshold\":6.0,"
                      "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":50,\"radar_pre_ms\":50,"
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
-                     "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120}");
+                     "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
+                     "\"mic_blank_after_us\":1500}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -302,6 +314,7 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"auto_limit_s\":[0,3600]") != NULL);
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
+    CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000]}") != NULL);   /* 0.6.0 */
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
@@ -618,6 +631,8 @@ static void test_lines(void)
     r.radar_first_us = T_MIN_PLUS;
     r.radar_n = r.radar_missing = UINT32_MAX;
     r.gate_open = true;
+    r.t_mic_blank_us = T_MIN_PLUS;   /* 0.6.0 */
+    r.mic_blanked = UINT32_MAX;
     size_t shot_len = line_check("shot", fill_shot, &r);
     CHECK(shot_len > 3000);   /* the test really fills the record */
     line_check("radar / dump_radar", fill_radar, NULL);
@@ -634,11 +649,17 @@ static void test_lines(void)
     d.n_mic = DUMP_MIC_MAX;
     d.n_ignored = DUMP_IGNORED_MAX;
     d.n_shots = DUMP_SHOTS_MAX;
-    for (unsigned k = 0; k < DUMP_MIC_MAX; k++) d.mic_us[k] = T_MIN_PLUS;
+    for (unsigned k = 0; k < DUMP_MIC_MAX; k++) d.mic_us[k] = d.mic_blank_us[k] = T_MIN_PLUS;
+    d.n_mic_blank = DUMP_MIC_MAX;   /* 0.6.0: wrong input (more than the ring); the formatter keeps the bound */
     for (unsigned k = 0; k < DUMP_IGNORED_MAX; k++) { d.ignored_us[k] = T_MIN_PLUS; d.ignored_src[k] = LINK_SRC_RADAR; }
     for (unsigned k = 0; k < DUMP_SHOTS_MAX; k++) d.shots[k] = UINT32_MAX;
     memset(&d.settings, 0xff, sizeof(d.settings));
     line_check("dump", fill_dump, &d);
+    d.n_mic = 0;   /* 0.6.0: only blanked marks */
+    line_check("dump (64 blanked marks)", fill_dump, &d);
+    d.n_mic = DUMP_MIC_MAX / 2;
+    d.n_mic_blank = DUMP_MIC_MAX / 2;
+    line_check("dump (32 events, 32 marks)", fill_dump, &d);
     line_check("dump_gated", fill_dump_gated, NULL);
     line_check("dump_end", fill_dump_end, NULL);
 
@@ -658,6 +679,7 @@ static void test_lines(void)
     r.radar_ok = true;
     r.radar_first_us = 41153311;
     r.radar_n = 7200;
+    r.t_mic_blank_us = INT64_MIN;   /* 0.6.0: no blanked edge */
     jsonw_t w;
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
@@ -666,7 +688,7 @@ static void test_lines(void)
     CHECK(strstr(s_buf, "\"radar\":{\"fs\":48000,\"first_us\":41153311,\"n\":7200,\"missing\":0,\"chunks\":16,"
                         "\"det_chunks\":1}") != NULL);
     CHECK(strstr(s_buf, "\"camera_trigger_us\":[41203342],\"frame_flash_us\":[[41205431,41206931,41208431]],"
-                        "\"gate\":null}") != NULL);
+                        "\"gate\":null,\"mic_blank_us\":null,\"mic_blanked\":0}") != NULL);
     CHECK(strstr(s_buf, "\"settings\":{\"flash_count\":3,") != NULL);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
     /* No flash: frame_flash_us has one empty list. */
@@ -688,6 +710,32 @@ static void test_lines(void)
     jsonw_end_obj(&w);
     CHECK(strstr(s_buf, "\"req\":null") != NULL && strstr(s_buf, "\"first_us\":null") != NULL);
     CHECK(strstr(s_buf, "gated") == NULL);   /* 0.5.0: the gated triggers are in 'dump_gated' */
+    CHECK(strstr(s_buf, "\"mic_us\":[],\"mic_blank_us\":[],\"ignored\":[]") != NULL);   /* 0.6.0 */
+    /* 0.6.0: the two lists; together at most DUMP_MIC_MAX (the newest marks are kept). */
+    d.n_mic = 2; d.mic_us[0] = 10; d.mic_us[1] = 30;
+    d.n_mic_blank = 2; d.mic_blank_us[0] = 5; d.mic_blank_us[1] = 20;
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump(&w, &d);
+    jsonw_end_obj(&w);
+    CHECK(strstr(s_buf, "\"mic_us\":[10,30],\"mic_blank_us\":[5,20],") != NULL);
+    d.n_mic = DUMP_MIC_MAX - 1;
+    for (unsigned k = 0; k < DUMP_MIC_MAX; k++) d.mic_us[k] = 1000 + k;
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_dump(&w, &d);
+    jsonw_end_obj(&w);
+    CHECK(strstr(s_buf, "1062],\"mic_blank_us\":[20],") != NULL);
+    shot_record_t rb = r;   /* a radar shot with blanked edges */
+    rb.n_flash = 3;
+    rb.t_mic_blank_us = 41209011;
+    rb.mic_blanked = 7;
+    jsonw_init(&w, s_buf, sizeof(s_buf));
+    jsonw_begin_obj(&w);
+    linkf_shot(&w, &rb, 16, 1);
+    jsonw_end_obj(&w);
+    CHECK(strstr(s_buf, "\"gate\":null,\"mic_blank_us\":41209011,\"mic_blanked\":7}") != NULL);
+    if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
     if (s_lines != NULL) fprintf(s_lines, "@%s\n", s_buf);
 }
 
@@ -1050,9 +1098,9 @@ static void test_records_exact(void)
                      "\"watch\":false}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     jsonw_begin_obj(&w);
-    linkf_hello(&w, "0.5.0", 5000000, 7, 16);
+    linkf_hello(&w, "0.6.0", 5000000, 7, 16);
     jsonw_end_obj(&w);
-    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.5.0\",\"proto\":3,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
+    CHECK_STR(s_buf, "{\"t\":\"hello\",\"fw\":\"0.6.0\",\"proto\":4,\"now_us\":5000000,\"boot\":7,\"ring_s\":16}");
     CHECK_STR(link_src_name(LINK_SRC_MANUAL), "manual");
     /* the record dump_gated: [time, source], oldest first; also an empty list */
     int64_t gus[3] = { 41000000, 41500000, 42000000 };
@@ -1212,6 +1260,257 @@ static void test_urgent(void)
 #undef URG
 }
 
+/* ---------------------------------------------------------------------------------------------------------- */
+/* 0.6.0, issue #162: per-flash blank of the microphone (blank_logic.h)                                        */
+
+/* Reference: the intervals one by one (a loop over k), as the documents give them. */
+static bool blank_ref(const blank_mic_t *b, int64_t t)
+{
+    if (b->from_us == INT64_MAX) return t <= b->tail_us;
+    if (t <= b->tail_us) return true;
+    if (t < b->from_us) return false;
+    if (!b->plan) return b->until_us == INT64_MAX || t <= b->until_us + (int64_t)b->after_us;
+    for (uint32_t k = 0; k < b->count; k++) {
+        int64_t a = b->lo_us + (int64_t)k * b->period_us - BLANK_GUARD_US;
+        int64_t e = b->hi_us + (int64_t)k * b->period_us + b->width_us + b->after_us;
+        if (t >= a && t <= e) return true;
+    }
+    return false;
+}
+
+/* A window with a plan: begin at t0, anchor at a. */
+static blank_mic_t blank_seq(int64_t t0, int64_t a, uint32_t after, uint32_t n, uint32_t w, uint32_t p)
+{
+    blank_mic_t b;
+    blank_mic_init(&b);
+    blank_mic_begin(&b, t0, after);
+    CHECK(blank_mic_check(&b, t0) == BLANK_MIC_WHOLE);     /* the call runs, no plan yet: whole form */
+    CHECK(blank_mic_check(&b, a + 5) == BLANK_MIC_WHOLE);
+    CHECK(blank_mic_plan(&b, a, n, w, p));
+    return b;
+}
+
+/* Every interval k: one before its start, the start, the middle, the end, one after its end. hi = a + slack. */
+static void blank_check_intervals(const blank_mic_t *b, int64_t a, int64_t hi, uint32_t after, uint32_t n,
+                                  uint32_t w, uint32_t p, bool merged)
+{
+    for (uint32_t k = 0; k < n; k++) {
+        int64_t st = a + (int64_t)k * p - BLANK_GUARD_US;
+        int64_t en = hi + (int64_t)k * p + w + after;
+        if (k == 0 || !merged) CHECK(blank_mic_check(b, st - 1) == BLANK_MIC_NO);   /* before, or the gap */
+        if (!merged) {
+            CHECK(blank_mic_check(b, st) == k);
+            CHECK(blank_mic_check(b, st + (en - st) / 2) == k);   /* no overflow near 2^62 */
+            CHECK(blank_mic_check(b, en) == k);
+            CHECK(blank_mic_check(b, en + 1) == BLANK_MIC_NO);   /* the gap, or after the last interval */
+        } else {
+            CHECK(blank_mic_check(b, st) != BLANK_MIC_NO);
+            CHECK(blank_mic_check(b, en) != BLANK_MIC_NO);
+        }
+    }
+    int64_t last_end = hi + (int64_t)(n - 1u) * p + w + after;
+    CHECK(blank_mic_check(b, last_end) == n - 1u);
+    CHECK(blank_mic_check(b, last_end + 1) == BLANK_MIC_NO);
+    CHECK(blank_mic_end_us(b) == last_end);
+}
+
+/* Every microsecond from before the window to after it: the O(1) decision agrees with the reference. */
+static int blank_sweep(const blank_mic_t *b, int64_t from, int64_t to)
+{
+    int bad = 0;
+    for (int64_t t = from; t <= to; t++) {
+        uint32_t key = blank_mic_check(b, t);
+        if ((key != BLANK_MIC_NO) != blank_ref(b, t)) bad++;
+    }
+    return bad;
+}
+
+static void test_blank_mic(void)
+{
+    const int64_t T0 = 50000000, A = T0 + 700;   /* blank_begin(), then the anchor 700 us later (the mutex) */
+    const uint32_t W = 12;
+
+    /* No window since start-up. */
+    blank_mic_t b;
+    blank_mic_init(&b);
+    CHECK(blank_mic_check(&b, 0) == BLANK_MIC_NO && blank_mic_check(&b, INT64_MAX) == BLANK_MIC_NO);
+    CHECK(blank_mic_end_us(&b) == INT64_MIN);
+    CHECK(!blank_mic_plan(&b, A, 1, W, 1500));                    /* no window: no plan */
+    CHECK(!blank_mic_finish(&b, true, A, A + W, A + 100));
+
+    /* Single flash, default 1500 us: [A - 20, A + 200 + 12 + 1500]. As 0.5.0 after the flash. */
+    b = blank_seq(T0, A, 1500, 1, W, 1500);
+    CHECK(blank_mic_check(&b, T0) == BLANK_MIC_NO);              /* before the anchor: a flash cannot occur */
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 1500, 1, W, 1500, false);
+    CHECK(!blank_mic_finish(&b, true, A + 30, A + 30 + W, A + 90));   /* real start 30 us after the anchor */
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 1500, 1, W, 1500, false);
+    CHECK(blank_sweep(&b, T0 - 100, A + 3000) == 0);
+    CHECK(!blank_mic_plan(&b, A + 5000, 1, W, 1500));            /* the window is closed */
+
+    /* 7 flashes, 2000 us apart (the camera study), default 1500 us: gaps of 266 us between the intervals. */
+    b = blank_seq(T0, A, 1500, 7, W, 2000);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 1500, 7, W, 2000, false);
+    CHECK(blank_mic_check(&b, A + 1713) == BLANK_MIC_NO && blank_mic_check(&b, A + 1979) == BLANK_MIC_NO);
+    CHECK(blank_mic_check(&b, A + 1980) == 1);
+    CHECK(blank_sweep(&b, T0 - 10, A + 16000) == 0);
+    CHECK(!blank_mic_plan(&b, A, 7, W, 2000));                   /* one plan per window */
+    CHECK(!blank_mic_finish(&b, true, A + 10, A + 12010, A + 12100));
+    CHECK(blank_mic_check(&b, A + 12100) == 6);                  /* after the call: the last interval */
+    CHECK(blank_mic_check(&b, A + 13713) == BLANK_MIC_NO);
+    /* The same with mic_blank_after_us 300: an impact 5.8 ms after the first flash is in a gap. */
+    b = blank_seq(T0, A, 300, 7, W, 2000);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 300, 7, W, 2000, false);
+    CHECK(blank_mic_check(&b, A + 5800) == BLANK_MIC_NO);
+    CHECK(blank_mic_check(&b, A + 4512) == 2 && blank_mic_check(&b, A + 4513) == BLANK_MIC_NO);
+    CHECK(blank_sweep(&b, T0 - 10, A + 15000) == 0);
+
+    /* 8 flashes, 1500 us apart: with the default the intervals overlap, so the whole sequence is blanked. */
+    b = blank_seq(T0, A, 1500, 8, W, 1500);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 1500, 8, W, 1500, true);
+    int gaps = 0;
+    for (int64_t t = A - BLANK_GUARD_US; t <= A + BLANK_SLACK_US + 7 * 1500 + W + 1500; t++) {
+        if (blank_mic_check(&b, t) == BLANK_MIC_NO) gaps++;
+    }
+    CHECK(gaps == 0);
+    CHECK(blank_sweep(&b, T0 - 10, A + 15000) == 0);
+    /* 8 flashes, 1500 us apart, mic_blank_after_us 300: open gaps of 967 us. */
+    b = blank_seq(T0, A, 300, 8, W, 1500);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 300, 8, W, 1500, false);
+    CHECK(blank_sweep(&b, T0 - 10, A + 13000) == 0);
+
+    /* mic_blank_after_us 0: only the flash, the guard and the slack. */
+    b = blank_seq(T0, A, 0, 7, W, 2000);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 0, 7, W, 2000, false);
+    CHECK(blank_mic_check(&b, A + 212) == 0 && blank_mic_check(&b, A + 213) == BLANK_MIC_NO);
+    CHECK(blank_sweep(&b, T0 - 10, A + 13000) == 0);
+    /* A value larger than the gap: the intervals merge (whole sequence blanked); the maximum and above it. */
+    b = blank_seq(T0, A, 5000, 7, W, 2000);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 5000, 7, W, 2000, true);
+    CHECK(blank_sweep(&b, T0 - 10, A + 20000) == 0);
+    b = blank_seq(T0, A, 30000, 3, W, 1500);                       /* above the maximum: 20000 */
+    CHECK(b.after_us == BLANK_MIC_AFTER_MAX_US);
+    CHECK(blank_mic_end_us(&b) == A + BLANK_SLACK_US + 3000 + W + 20000);
+
+    /* A late real start within the slack: hi_us does not change, no count. Beyond the slack: hi_us moves, count. */
+    b = blank_seq(T0, A, 1500, 7, W, 2000);
+    CHECK(!blank_mic_finish(&b, true, A + BLANK_SLACK_US, A + BLANK_SLACK_US + 12012, A + 12500));
+    CHECK(b.hi_us == A + BLANK_SLACK_US);
+    blank_check_intervals(&b, A, A + BLANK_SLACK_US, 1500, 7, W, 2000, false);
+    b = blank_seq(T0, A, 300, 7, W, 2000);
+    CHECK(blank_mic_finish(&b, true, A + 350, A + 350 + 12012, A + 12500));
+    CHECK(b.hi_us == A + 350);
+    blank_check_intervals(&b, A, A + 350, 300, 7, W, 2000, false);
+    CHECK(blank_sweep(&b, T0 - 10, A + 15000) == 0);
+    /* Every real start from the anchor to the anchor + slack is fully inside its interval (flash and after_us). */
+    b = blank_seq(T0, A, 300, 8, W, 1500);
+    for (int64_t real = A; real <= A + BLANK_SLACK_US; real += 10) {
+        for (uint32_t k = 0; k < 8; k++) {
+            int64_t fs = real + (int64_t)k * 1500;
+            CHECK(blank_mic_check(&b, fs) == k && blank_mic_check(&b, fs + W + 300) == k);
+        }
+    }
+
+    /* The sequence is refused (no flash, no plan): blanked from blank_begin() to now + after, as 0.5.0. */
+    blank_mic_init(&b);
+    blank_mic_begin(&b, T0, 1500);
+    CHECK(!blank_mic_finish(&b, true, T0 - 100000, T0 - 99000, T0 + 40));   /* the last sequence is older */
+    CHECK(blank_mic_check(&b, T0 + 40 + 1500) == BLANK_MIC_WHOLE);
+    CHECK(blank_mic_check(&b, T0 + 40 + 1501) == BLANK_MIC_NO);
+    CHECK(blank_mic_check(&b, T0 - 1) == BLANK_MIC_NO);
+    blank_mic_begin(&b, T0 + 1000000, 1500);
+    CHECK(!blank_mic_finish(&b, false, 0, 0, T0 + 1000040));                  /* no transmission since start-up */
+    CHECK(blank_mic_end_us(&b) == T0 + 1000040 + 1500);
+    /* The plan is set, but the transmission failed: the whole call is blanked (conservative). */
+    b = blank_seq(T0, A, 300, 7, W, 2000);
+    CHECK(!blank_mic_finish(&b, true, T0 - 100000, T0 - 99000, A + 300));
+    CHECK(!b.plan && blank_mic_check(&b, T0) == BLANK_MIC_WHOLE && blank_mic_check(&b, A + 600) == BLANK_MIC_WHOLE);
+    CHECK(blank_mic_check(&b, A + 601) == BLANK_MIC_NO);
+    /* Parameters that the strobe module refuses: no plan. */
+    blank_mic_init(&b);
+    blank_mic_begin(&b, T0, 1500);
+    CHECK(!blank_mic_plan(&b, A, 0, W, 2000));
+    CHECK(!blank_mic_plan(&b, A, 17, W, 2000));
+    CHECK(!blank_mic_plan(&b, A, 2, W, 100));
+    CHECK(!b.plan && blank_mic_check(&b, A + 100000) == BLANK_MIC_WHOLE);   /* still open, whole form */
+
+    /* Whole form (watch flash, hold test, flash test): from blank_begin() to the end of the flash + after. */
+    blank_mic_init(&b);
+    blank_mic_begin(&b, T0, 1500);
+    CHECK(!blank_mic_finish(&b, true, T0 + 40, T0 + 52, T0 + 80));
+    CHECK(blank_mic_check(&b, T0) == BLANK_MIC_WHOLE && blank_mic_check(&b, T0 + 52 + 1500) == BLANK_MIC_WHOLE);
+    CHECK(blank_mic_check(&b, T0 + 52 + 1501) == BLANK_MIC_NO);
+
+    /* Tail: a new window starts before the blank of the last window ends. The end stays blanked. */
+    b = blank_seq(T0, A, 1500, 3, W, 2000);
+    CHECK(!blank_mic_finish(&b, true, A + 20, A + 4032, A + 4100));
+    int64_t end1 = blank_mic_end_us(&b);
+    CHECK(end1 == A + BLANK_SLACK_US + 4000 + W + 1500);
+    blank_mic_begin(&b, end1 - 900, 0);                            /* for example a watch flash */
+    CHECK(!blank_mic_finish(&b, true, end1 - 850, end1 - 838, end1 - 800));
+    CHECK(blank_mic_check(&b, end1 - 500) == BLANK_MIC_TAIL && blank_mic_check(&b, end1) == BLANK_MIC_TAIL);
+    CHECK(blank_mic_check(&b, end1 + 1) == BLANK_MIC_NO);
+    CHECK(blank_mic_check(&b, end1 - 838) == BLANK_MIC_WHOLE);
+    blank_mic_begin(&b, end1 + 10, 1500);                          /* after the tail: no tail */
+    CHECK(b.tail_us == INT64_MIN);
+
+    /* Large timer values (2^62 us): the arithmetic is int64, the division 32-bit. */
+    const int64_t BIG = (int64_t)1 << 62;
+    b = blank_seq(BIG, BIG + 700, 300, 16, 40, 31000);             /* 15 x 31000 + 40 <= 500000 */
+    blank_check_intervals(&b, BIG + 700, BIG + 700 + BLANK_SLACK_US, 300, 16, 40, 31000, false);
+    CHECK(blank_sweep(&b, BIG - 10, BIG + 700 + 15 * 31000 + 2000) == 0);
+    b = blank_seq(BIG, BIG + 700, 1500, 8, W, 1500);
+    CHECK(blank_mic_finish(&b, true, BIG + 700 + 400, BIG + 700 + 400 + 10512, BIG + 20000));
+    CHECK(blank_sweep(&b, BIG - 10, BIG + 20000) == 0);
+    CHECK(blank_mic_check(&b, INT64_MAX) == BLANK_MIC_NO);
+
+    /* Random windows against the reference. */
+    uint32_t rnd = 2026;
+    int bad = 0;
+    for (int i = 0; i < 300; i++) {
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t n = 1 + (rnd >> 8) % 16;
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t w = 1 + (rnd >> 8) % 40;
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t p = w + 400 + (rnd >> 8) % 3000;
+        rnd = rnd * 1103515245u + 12345u;
+        uint32_t after = (rnd >> 8) % 6000;
+        rnd = rnd * 1103515245u + 12345u;
+        int64_t late = (int64_t)((rnd >> 8) % 600);
+        blank_mic_init(&b);
+        blank_mic_begin(&b, T0, after);
+        if (!blank_mic_plan(&b, A, n, w, p)) { bad++; continue; }
+        bad += blank_sweep(&b, A - 50, A + (int64_t)n * p + after + 300);
+        (void)blank_mic_finish(&b, true, A + late, A + late + (int64_t)(n - 1) * p + w, A + late + (int64_t)n * p);
+        bad += blank_sweep(&b, A - 50, A + late + (int64_t)n * p + after + 300);
+    }
+    CHECK(bad == 0);
+}
+
+static void test_evring_split(void)
+{
+    int64_t t[6] = { 1, 2, 3, 4, 5, 6 };
+    uint32_t tag[6] = { 0, 1, 0, 1, 1, 0 };
+    int64_t a[6], bl[6];
+    uint32_t nb = 99;
+    uint32_t na = evring_split(t, tag, 6, a, 6, bl, 6, &nb);
+    CHECK(na == 3 && nb == 3 && a[0] == 1 && a[1] == 3 && a[2] == 6 && bl[0] == 2 && bl[1] == 4 && bl[2] == 5);
+    na = evring_split(t, tag, 6, a, 2, bl, 1, &nb);   /* caps: the newest of each kind */
+    CHECK(na == 2 && nb == 1 && a[0] == 3 && a[1] == 6 && bl[0] == 5);
+    na = evring_split(t, tag, 0, a, 6, bl, 6, &nb);
+    CHECK(na == 0 && nb == 0);
+    /* A burst of blanked edges: the ring gets one mark for each interval only (mic.c), so the events stay. */
+    evring_t r;
+    memset(&r, 0, sizeof(r));
+    for (uint32_t k = 0; k < 10; k++) evring_push(&r, 100 + k, 0);
+    for (uint32_t k = 0; k < 18; k++) evring_push(&r, 200 + k, 1);   /* 16 intervals, whole form, tail */
+    static int64_t ta[EVRING_N];
+    static uint32_t ga[EVRING_N];
+    uint32_t n = evring_window(&r, INT64_MIN, INT64_MAX, ta, ga, EVRING_N);
+    na = evring_split(ta, ga, n, a, 6, bl, 6, &nb);
+    CHECK(n == 28 && na == 6 && nb == 6 && a[5] == 109 && bl[5] == 217);
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -1234,6 +1533,8 @@ int main(int argc, char **argv)
     test_urgent();
     test_drift();
     test_sort();
+    test_blank_mic();
+    test_evring_split();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
     return s_fail == 0 ? 0 : 1;

@@ -1,8 +1,9 @@
-"""Records of the controller link, protocol versions 1, 2 and 3.
+"""Records of the controller link, protocol versions 1, 2, 3 and 4.
 
 The specification is software/docs/controller-link.md (version 1: sections 2 to 6,
-version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54). This
-module only converts text: it does no I/O.
+version 2: section 7, version 3: section 8, the tee watcher of issues #53 and #54, version 4:
+section 9, the microphone blank of issue #162). This module only converts text: it does no
+I/O.
 
 Rules that this module follows:
 
@@ -26,7 +27,7 @@ from typing import Any
 import numpy as np
 
 #: The protocol versions that this module knows.
-KNOWN_PROTOCOLS = (1, 2, 3)
+KNOWN_PROTOCOLS = (1, 2, 3, 4)
 
 #: Request numbers are 1 to 999999 (section 7.1).
 REQUEST_MIN = 1
@@ -165,6 +166,10 @@ class Shot(Record):
     camera_trigger_us: list[int] = field(default_factory=list)  # version 2
     frame_flash_us: list[list[int]] = field(default_factory=list)  # version 2
     gate: str | None = None  # version 3: "open" if the ball gate opened this shot, else None
+    #: Version 4: the first blanked microphone edge of the shot (None: none, or an older
+    #: protocol) and the number of blanked edges (None: an older protocol).
+    mic_blank_us: int | None = None
+    mic_blanked: int | None = None
 
     @property
     def radar_chunks(self) -> int | None:
@@ -250,6 +255,7 @@ class Dump(Record):
     radar: JsonDict = field(default_factory=dict)
     det: JsonDict = field(default_factory=dict)
     mic_us: list[int] = field(default_factory=list)
+    mic_blank_us: list[int] = field(default_factory=list)  # version 4: the blanked marks
     ignored: list[JsonDict] = field(default_factory=list)
     shots: list[int] = field(default_factory=list)
     settings: JsonDict | None = None
@@ -392,6 +398,8 @@ def _make_shot(raw: JsonDict) -> Record:
         camera_trigger_us=_int_list(raw, "camera_trigger_us"),
         frame_flash_us=frame_flash,
         gate="open" if _str(raw, "gate") == "open" else None,
+        mic_blank_us=_int(raw, "mic_blank_us"),
+        mic_blanked=_int(raw, "mic_blanked"),
     )
 
 
@@ -454,6 +462,7 @@ def _make_dump(raw: JsonDict) -> Record:
         radar=_dict(raw, "radar") or {},
         det=_dict(raw, "det") or {},
         mic_us=_int_list(raw, "mic_us"),
+        mic_blank_us=_int_list(raw, "mic_blank_us"),
         ignored=[x for x in ignored if isinstance(x, dict)] if isinstance(ignored, list) else [],
         shots=_int_list(raw, "shots"),
         settings=_dict(raw, "settings"),
