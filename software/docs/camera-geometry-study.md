@@ -48,7 +48,7 @@ This document does not change the Vision 1 documents. Section 15 lists the numbe
 | Common view along the target line (full ball in the two images) | 0.45 m at 0.5 m (from 0.080 m behind the tee to 0.370 m in front of it); 0.55 m at 0.7 m (0.080 m behind to 0.470 m in front) | 6.2 |
 | Flash pattern | **7 flashes, 2000 µs apart: 2 before the impact and 5 after it** | 7 |
 | Spin limit of this pattern | 15 000 RPM (30 / Δt) | 7 |
-| Safety calculation of this pattern | **Open. Do not use the pattern before the exposure calculation of the safety document is done for it** | 7.3 |
+| Safety calculation of this pattern | **Done on 10 December 2026 for 7 flashes, 2000 µs apart, with a flash width to 52 µs** ([safety document](../../docs/safety.md), section 2.4). The calibration flashes stay open (task V3-T9). | 7.3 |
 | Strobe position | Between the two cameras, near the centre of the baseline (0.05 m above it in the study) | 9, 13 |
 | Focus | One focus setting at 0.58 m. With F2.0 the geometric blur is 0.77 px at 0.5 m and at 0.7 m | 11 |
 
@@ -226,9 +226,9 @@ Largest centre error at which all three targets pass at 0.5 m and 0.7 m, recomme
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. THE PRODUCT IS USED IN HOMES WITH CHILDREN AND ANIMALS.**
 
-**CAUTION: THE SAFETY DOCUMENT DOES NOT CALCULATE THE EXPOSURE FOR THIS FLASH PATTERN. THE CALCULATION IS OPEN. DO NOT USE THE PATTERN BEFORE THE EXPOSURE CALCULATION OF THE SAFETY DOCUMENT IS DONE FOR IT (VISION-DESIGN 5.1, CONTROLLER LINK 7.7).**
+**CAUTION: THE EXPOSURE CALCULATION OF THE SAFETY DOCUMENT IS FOR 7 FLASHES, 2000 µs APART. DO THE CALCULATION AGAIN BEFORE YOU USE A PATTERN WITH MORE FLASHES OR WITH A SHORTER TIME BETWEEN THE FLASHES (VISION-DESIGN 5.1, CONTROLLER LINK 7.7). DO NOT USE CALIBRATION FLASHES BEFORE TASK V3-T9 GIVES THEIR CALCULATION.**
 
-This study does not state that the pattern is safe. [The safety document](../../docs/safety.md) (section 2.2) gives results for one flash, for flashes at the maximum rate, for the failure condition and for the watch flashes. It gives no result for a shot pattern of 7 flashes.
+This study does not state that the pattern is safe. [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation for this pattern (10 December 2026). It used the inputs of the table below, with each flash width to the hardware limit of 52 µs. It does not include the calibration flashes.
 
 Inputs for the calculation (by the method of safety section 2.2, file `hardware/timing-strobe-board/generator/eye_safety_revJ.py`):
 
@@ -485,7 +485,7 @@ The message tells that the model is first order and that a best fit is approxima
 
 | No. | Item | Who |
 | --- | --- | --- |
-| O1 | The exposure calculation of the safety document for the flash pattern (7 flashes, 2000 µs; and 24 µs flashes if the option of 12.2 is used). Section 7.3 gives the inputs. **Do not use the pattern before this calculation is done.** | Owner of the safety document |
+| O1 | Done on 10 December 2026: the exposure calculation of the safety document for the flash pattern (7 flashes, 2000 µs, flash width to 52 µs), [safety document](../../docs/safety.md), section 2.4. Open: the calculation for the calibration flashes (task V3-T9). | Owner of the safety document |
 | O2 | The centre error of the real detector (spread and bias) on the same synthetic images, and then on real images | Tasks V4-T1, V4-T7, V12-T3 |
 | O3 | The bias from the side light (section 9.1): a fit that finds the true outline on the dark side, or a correction | Task V4-T1 |
 | O4 | The outline fit of the fixture balls: the reference estimator does not obey FX-1 (section 9.3) | Tasks V3-T4, V4-T1 |
