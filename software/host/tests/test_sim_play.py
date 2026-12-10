@@ -229,6 +229,20 @@ def test_record_plays_a_synthetic_session_with_the_same_frames_and_flash_times(
     assert len(new_records) == 2
     offsets = [_compare(s, n) for s, n in zip(src_records, new_records, strict=True)]
     assert offsets[0] != offsets[1]  # each record has its own offset
+    # Vision 5: the benchmark runs on a played session (the truth was copied).
+    from flopshot.benchmark.cli import main as bench_main
+
+    report = tmp_path / "bench"
+    assert bench_main([str(data.folder), "--out", str(report), "--no-write-results"]) == 0
+    assert (report / "report.html").is_file()
+
+
+def test_the_rig_and_the_geometry_of_truth_json_are_read_again(source: Path) -> None:
+    from flopshot.synth.truth import geometry_from_json, geometry_json, rig_from_json, rig_json
+
+    truth = read_truth(source / "records" / "0001_shot")
+    assert rig_json(rig_from_json(truth["rig"])) == truth["rig"]
+    assert geometry_json(geometry_from_json(truth["geometry"])) == truth["geometry"]
 
 
 def test_play_is_refused_without_sim(source: Path, capsys: pytest.CaptureFixture[str]) -> None:
