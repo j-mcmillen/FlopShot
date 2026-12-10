@@ -23,10 +23,13 @@ import numpy as np
 
 from flopshot.analysis import errors as E
 from flopshot.synth.constants import BALL_RADIUS_M, FLASH_GAP_MIN_US
+from flopshot.synth.flight import ShotSpec
 from flopshot.synth.projection import project_ball
+from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import Strobe
 from flopshot.synth.study import fixture as fx
 from flopshot.synth.study import optics, rendered, stereo
+from flopshot.synth.study import pattern as pt
 from flopshot.synth.study.arrangement import (
     CONVERGE_M,
     HEIGHT_M,
@@ -79,6 +82,12 @@ class StudyConfig:
     fx1_baselines: tuple[float, ...]
     classes: tuple[ShotClass, ...] = SHOT_CLASSES
     quick: bool = False
+    # The flash pattern for the owner's arrangement (follow-up task F1, step_pattern).
+    pattern_plans: tuple[FlashPlan, ...] = pt.candidate_plans()
+    pattern_distances: tuple[float, ...] = (0.50, 0.55, 0.60, 0.65, 0.70)
+    pattern_sigma_search: tuple[float, ...] = tuple(round(0.05 * k, 2) for k in range(1, 13))
+    pattern_converge: tuple[float, ...] = (0.45, 0.50, 0.60, 0.70, 0.80, 1.00)
+    pattern_render_distances: tuple[float, ...] = (0.5, 0.6, 0.7)
 
 
 def _plans() -> tuple[FlashPlan, ...]:
@@ -127,6 +136,11 @@ QUICK = StudyConfig(
     fx1_baselines=(0.10, 0.25),
     classes=SHOT_CLASSES,
     quick=True,
+    pattern_plans=(FlashPlan(2, 5, 2000), FlashPlan(2, 6, 1750), FlashPlan(1, 6, 2000)),
+    pattern_distances=(0.50, 0.70),
+    pattern_sigma_search=(0.20, 0.25, 0.30),
+    pattern_converge=(0.60, 0.80),
+    pattern_render_distances=(0.7,),
 )
 
 
@@ -1342,6 +1356,512 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
     ctx.tables.append(ts)
 
 
+# ----------------------------------------------------------------- step 9: flash pattern (F1)
+
+#: The camera arrangement that the owner decided on 10 December 2026 (docs/critical-path.md):
+#: 0.25 m between the cameras, each camera turned toward the other (axes cross at 0.60 m).
+OWNER_ARRANGEMENT = Arrangement(0.25, "toed")
+
+
+def _ratio(w: tuple[float, float, float, float]) -> float:
+    """The largest part of a target that the worst 95th percentile uses (1.0: at the target)."""
+    return max(w[0] / TARGET_SPEED_PCT, w[1] / TARGET_VLA_DEG, w[2] / TARGET_HLA_DEG)
+
+
+def select_pattern(rows: list[dict]) -> tuple[dict | None, dict | None]:
+    """The rule of the pattern selection (study section 7.4).
+
+    A candidate is eligible if docs/safety.md section 2.4 covers it, it meets vision-design.md
+    section 5.1 (2 flashes before the impact) and it passes the three targets with the margin
+    (``SELECT_MARGIN``) at each distance of the comparison. Order: the largest centre error at
+    which it passes (the real detector is the largest unknown), then the smallest part of the
+    targets that it uses, then the fewest flashes, then the shortest sequence. The alternative:
+    the first eligible candidate with the other number of flashes (else the second one)."""
+    ok = [r for r in rows if r["in_safety_2_4"] and r["meets_5_1"] and r["passes_margin"]]
+
+    def key(r: dict) -> tuple:
+        return (-r["sigma_c_max_value"], r["worst_ratio"], r["flashes"], r["sequence_us"])
+
+    ok.sort(key=key)
+    if not ok:
+        return None, None
+    sel = ok[0]
+    other = [r for r in ok[1:] if r["flashes"] != sel["flashes"]] or ok[1:]
+    return sel, (other[0] if other else None)
+
+
+def step_pattern(ctx: Context) -> dict:
+    """The comparison of the flash patterns for the owner's arrangement (follow-up task F1):
+    7 or 8 flashes, 1 or 2 before the impact, 1500 to 2000 us apart (docs/safety.md 2.4)."""
+    cfg = ctx.cfg
+    arr = OWNER_ARRANGEMENT
+    sc0 = DESIGN_SIGMA_C
+    fastest = max(cfg.classes, key=lambda c: c.speed_mps)
+    acc = Table(
+        "pattern_accuracy",
+        f"Flash pattern candidates: Monte Carlo at {arr.label} (sigma_c = {sc0} px)",
+        [
+            "plan",
+            "distance_m",
+            "shot_class",
+            "covered",
+            "trials",
+            "valid",
+            "mean_used",
+            "frac_lost",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+        ],
+        note=(
+            f"{cfg.final_trials} trials each, with the calibration terms (aim and level "
+            f"{AIM_SIGMA_DEG} degree). mean_used: the mean number of images in the fit."
+        ),
+        markdown=False,
+    )
+    worst_t = Table(
+        "pattern_worst",
+        f"Flash pattern candidates: worst 95th percentile at each distance ({arr.label}, "
+        f"sigma_c = {sc0} px)",
+        [
+            "plan",
+            "distance_m",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+            "worst_ratio",
+            "margin_pct",
+            "passes",
+            "passes_margin",
+            "min_mean_used",
+            "images_in_view_fastest",
+            "images_in_view_35",
+            "all_in_view_up_to_mps",
+        ],
+        note=(
+            "Worst of the two shot classes, with and without a covered first image. "
+            "worst_ratio: the largest part of a target that the worst 95th percentile uses "
+            "(speed / 1 %, VLA / 0.5 degree, HLA / 0.5 degree). margin_pct: 100 x (1 - "
+            f"worst_ratio). passes_margin: worst_ratio less than {SELECT_MARGIN}. "
+            f"images_in_view: the images after the impact in the common view for the worst "
+            f"shot of the class ({fastest.name} {fastest.speed_mps:.0f} m/s, and the short iron "
+            "35 m/s): the corners of the launch angles, the last image after x dt after the "
+            "impact. all_in_view_up_to: the largest ball speed (driver launch angles) at "
+            "which all the images after the impact stay in the common view."
+        ),
+        formats={
+            "speed_p95_pct": ".2f",
+            "vla_p95_deg": ".2f",
+            "hla_p95_deg": ".2f",
+            "worst_ratio": ".2f",
+            "margin_pct": ".0f",
+            "min_mean_used": ".2f",
+            "all_in_view_up_to_mps": ".1f",
+        },
+    )
+    rows: list[dict] = []
+    t0 = time.time()
+    for plan in cfg.pattern_plans:
+        ratios = []
+        all_ok = True
+        all_margin = True
+        for d in cfg.pattern_distances:
+            rs = []
+            for cls in cfg.classes:
+                for cov in (False, True):
+                    r = _sim(ctx, arr, d, plan, cls, sc0, cov, cfg.final_trials)
+                    rs.append(r)
+                    acc.add(
+                        plan=plan.label,
+                        distance_m=d,
+                        shot_class=cls.name,
+                        covered=cov,
+                        trials=r.trials,
+                        valid=r.valid,
+                        mean_used=r.mean_used,
+                        frac_lost=r.frac_lost,
+                        speed_p95_pct=r.speed_p95_pct,
+                        vla_p95_deg=r.vla_cal_p95_deg,
+                        hla_p95_deg=r.hla_cal_p95_deg,
+                    )
+
+            def worst(vals) -> float:
+                return max(math.inf if math.isnan(v) else v for v in vals)
+
+            w = (
+                worst(r.speed_p95_pct for r in rs),
+                worst(r.vla_cal_p95_deg for r in rs),
+                worst(r.hla_cal_p95_deg for r in rs),
+                max(r.frac_lost for r in rs),
+            )
+            ratio = _ratio(w)
+            ratios.append(ratio)
+            all_ok &= ratio < 1.0
+            all_margin &= ratio < SELECT_MARGIN
+            p = ctx.placement(arr, d)
+            short = min(cfg.classes, key=lambda c: c.speed_mps)
+            worst_t.add(
+                plan=plan.label,
+                distance_m=d,
+                speed_p95_pct=w[0],
+                vla_p95_deg=w[1],
+                hla_p95_deg=w[2],
+                worst_ratio=ratio,
+                margin_pct=100.0 * (1.0 - ratio),
+                passes=ratio < 1.0,
+                passes_margin=ratio < SELECT_MARGIN,
+                min_mean_used=min(r.mean_used for r in rs),
+                images_in_view_fastest=pt.images_in_view(p, plan, fastest),
+                images_in_view_35=pt.images_in_view(p, plan, short),
+                all_in_view_up_to_mps=pt.fastest_all_in_view_mps(p, plan, fastest),
+            )
+        # The largest centre error at which all targets pass at all distances.
+        best = None
+        for sc in cfg.pattern_sigma_search:
+            ok = True
+            for d in cfg.pattern_distances:
+                for cls in cfg.classes:
+                    for cov in (False, True):
+                        ok &= all(_passes(_sim(ctx, arr, d, plan, cls, sc, cov, cfg.trials)))
+                        if not ok:
+                            break
+            if not ok:
+                break
+            best = sc
+        tm = pt.timing(plan)
+        light = pt.LAST_FLASH_LIGHT_2_4.get(plan.total, (math.nan, math.nan))
+        rows.append(
+            dict(
+                plan=plan.label,
+                flashes=plan.total,
+                before=plan.before,
+                after=plan.after,
+                period_us=plan.period_us,
+                in_safety_2_4=pt.in_safety_2_4(plan),
+                meets_5_1=pt.meets_5_1(plan),
+                worst_ratio=max(ratios),
+                passes=all_ok,
+                passes_margin=all_margin,
+                sigma_c_max_px=f"<{cfg.pattern_sigma_search[0]}" if best is None else f"{best:.2f}",
+                sigma_c_max_value=0.0 if best is None else best,
+                spin_limit_rpm=plan.spin_limit_rpm,
+                separate_above_mps=pt.separate_above_mps(plan),
+                sequence_us=tm.sequence_us,
+                lead_us=tm.lead_us,
+                lead_min_us=tm.lead_min_us,
+                exposure_us=tm.exposure_us,
+                blank_end_us=tm.blank_end_us,
+                sound_min_us=tm.sound_min_us,
+                sound_max_us=tm.sound_max_us,
+                sound_in_blank=tm.sound_in_blank,
+                last_flash_light=light[0],
+                last_flash_light_worst=light[1],
+            )
+        )
+        ctx.log(f"pattern {plan.label}: {time.time() - t0:.0f} s")
+    sel, alt = select_pattern(rows)
+    cand = Table(
+        "pattern_candidates",
+        f"Flash pattern candidates for {arr.label}: requirements and selection",
+        [
+            "plan",
+            "flashes",
+            "before",
+            "after",
+            "period_us",
+            "in_safety_2_4",
+            "meets_5_1",
+            "worst_ratio",
+            "passes",
+            "passes_margin",
+            "sigma_c_max_px",
+            "spin_limit_rpm",
+            "separate_above_mps",
+            "sequence_us",
+            "lead_us",
+            "lead_min_us",
+            "exposure_us",
+            "blank_end_us",
+            "sound_min_us",
+            "sound_max_us",
+            "sound_in_blank",
+            "last_flash_light",
+            "last_flash_light_worst",
+            "choice",
+        ],
+        note=(
+            "plan `B+A@P`. in_safety_2_4: 7 or 8 flashes, 1500 us or more apart (docs/safety.md "
+            "2.4). meets_5_1: 2 flashes before the impact and 4 or more after it "
+            "(vision-design 5.1). worst_ratio: the largest value of table pattern_worst (all "
+            "distances). sigma_c_max: the largest centre error of the grid at which all "
+            f"targets pass at all distances ({cfg.trials} trials). spin limit: 30 / dt. "
+            "separate_above: two moving images do not touch above this speed (2 R / dt). "
+            "sequence: the first flash start to the last flash end. lead: the first flash "
+            "before the impact (before x dt; lead_min if the first image after the impact "
+            "comes a full interval after it). exposure: flash_delay_us "
+            f"({pt.FLASH_DELAY_US} us) + sequence. blank_end: the end of the blank window of "
+            f"the firmware after the first flash (sequence + {pt.BLANK_AFTER_FLASH_US} us, "
+            "issue #162). sound: the impact sound at the unit after the first flash (lead + "
+            f"0.5 m to 0.7 m at {pt.SPEED_OF_SOUND_M_S:.0f} m/s). last_flash_light: the "
+            "current of the last flash / the first flash with flashes of 12 us (docs/safety.md "
+            "2.4, typical and worst case). choice: the rule of `select_pattern`."
+        ),
+        formats={
+            "worst_ratio": ".2f",
+            "spin_limit_rpm": ".0f",
+            "separate_above_mps": ".1f",
+            "sound_min_us": ".0f",
+            "sound_max_us": ".0f",
+            "last_flash_light": ".2f",
+            "last_flash_light_worst": ".2f",
+        },
+    )
+    for r in rows:
+        choice = "selected" if r is sel else "alternative" if r is alt else ""
+        cand.add(**{k: r[k] for k in cand.columns if k != "choice"}, choice=choice)
+    sel_plan = next((p for p in cfg.pattern_plans if sel and p.label == sel["plan"]), None)
+    alt_plan = next((p for p in cfg.pattern_plans if alt and p.label == alt["plan"]), None)
+    ctx.tables += [cand, worst_t, acc]
+    ctx.log(f"pattern selected {sel and sel['plan']}, alternative {alt and alt['plan']}")
+
+    # The turn angle: the distance at which the two optical axes cross.
+    toe_t = Table(
+        "pattern_toe",
+        "The turn of the cameras for the baseline of 0.25 m: common view and accuracy",
+        [
+            "converge_m",
+            "toe_deg",
+            "distance_m",
+            "common_x_min_m",
+            "common_x_max_m",
+            "common_width_m",
+            "plan",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+            "worst_ratio",
+            "passes_margin",
+        ],
+        note=(
+            "converge: the distance from the centre of the baseline at which the two optical "
+            "axes cross (the toe of each camera is atan(b / 2 / converge)). Common view along "
+            "the target line as table views (the tee 0.08 m from its left edge). The worst "
+            f"95th percentile of the selected and the alternative pattern, sigma_c = {sc0} px, "
+            f"{cfg.final_trials} trials."
+        ),
+        formats={
+            "converge_m": ".2f",
+            "toe_deg": ".1f",
+            "speed_p95_pct": ".2f",
+            "vla_p95_deg": ".2f",
+            "hla_p95_deg": ".2f",
+            "worst_ratio": ".2f",
+        },
+    )
+    toe_plans = [p for p in (sel_plan, alt_plan) if p is not None]
+    for conv in cfg.pattern_converge:
+        a = Arrangement(arr.baseline_m, "toed", converge_m=conv)
+        for d in sorted({0.5, 0.6, 0.7} & set(cfg.pattern_distances) | {0.5, 0.7}):
+            p = ctx.placement(a, d)
+            lo, hi = common_view_x(p.rig, p.geometry)
+            for pl in toe_plans:
+                rs = [
+                    _sim(ctx, a, d, pl, cls, sc0, cov, cfg.final_trials)
+                    for cls in cfg.classes
+                    for cov in (False, True)
+                ]
+                w = (
+                    max(r.speed_p95_pct for r in rs),
+                    max(r.vla_cal_p95_deg for r in rs),
+                    max(r.hla_cal_p95_deg for r in rs),
+                    0.0,
+                )
+                toe_t.add(
+                    converge_m=conv,
+                    toe_deg=a.toe_deg,
+                    distance_m=d,
+                    common_x_min_m=lo,
+                    common_x_max_m=hi,
+                    common_width_m=hi - lo,
+                    plan=pl.label,
+                    speed_p95_pct=w[0],
+                    vla_p95_deg=w[1],
+                    hla_p95_deg=w[2],
+                    worst_ratio=_ratio(w),
+                    passes_margin=_ratio(w) < SELECT_MARGIN,
+                )
+    ctx.tables.append(toe_t)
+    ctx.log(f"pattern toe: {time.time() - t0:.0f} s")
+
+    # Brightness of the objects that do not move (renderer, no noise).
+    light_t = Table(
+        "pattern_light",
+        f"Rendered frames of each candidate ({arr.label}): brightness (grey levels)",
+        [
+            "plan",
+            "distance_m",
+            "shot_class",
+            "camera",
+            "threshold_dn",
+            "rest_peak_dn",
+            "rest_saturated_fraction",
+            "tee_peak_dn",
+            "tee_saturated_fraction",
+            "mat_at_tee_dn",
+            "mat_near_path_dn",
+            "mat_over_threshold_fraction",
+            "moving_images",
+            "moving_min_peak_dn",
+            "moving_max_saturated_fraction",
+            "moving_min_contrast_dn",
+            "last_contrast_dn",
+        ],
+        markdown=False,
+    )
+    summ = Table(
+        "pattern_light_summary",
+        f"Rendered frames of each candidate ({arr.label}): worst values of the two cameras "
+        "and the two shot classes",
+        [
+            "plan",
+            "distance_m",
+            "threshold_dn",
+            "rest_saturated_fraction",
+            "tee_saturated_fraction",
+            "mat_at_tee_dn",
+            "tee_joins_mat",
+            "mat_near_path_dn",
+            "mat_over_threshold_pct",
+            "moving_max_saturated_fraction",
+            "moving_min_contrast_dn",
+            "last_contrast_droop_dn",
+        ],
+        note=(
+            "One shot of each class (driver 60 m/s, VLA 12 degrees; short iron 35 m/s, VLA 20 "
+            "degrees; HLA 0), the first image after the impact 0.75 dt after it, the ball, the "
+            "tee and the mat of the renderer of flopshot.synth (mat albedo 0.12, tee 0.80, ball "
+            "0.90), no noise, the strobe between the cameras with the energy of table "
+            "rendered_summary (a moving ball image at 0.5 m: 220 DN). Objects that do not move "
+            "get the light of each flash (vision-design 5, fact 1); the ball at rest gets the "
+            "flashes before the impact. threshold: the first detector (vision-design 7.3 step "
+            "2: the median of each 8th pixel + 40 DN, not below 30). saturated_fraction: the "
+            "part of the pixels inside the circle at 255. tee: its box without the ball. "
+            "mat_at_tee: the mat beside the foot of the tee; tee_joins_mat: mat_at_tee more "
+            "than the threshold (the region of the ball at rest then joins the tee and the "
+            "mat). mat_near_path: the largest median in a ring of 1.3 to 1.6 radii around the "
+            "moving images. mat_over_threshold_pct: the part of the frame (without balls and "
+            "tee) above the threshold. moving_*: the moving images fully in the view; "
+            "contrast: the mean inside 0.8 radii minus the median of the ring. "
+            "last_contrast_droop: the contrast of the last moving image x the worst-case "
+            "light of the last flash (docs/safety.md 2.4); an estimate: the renderer gives "
+            "each flash the same energy."
+        ),
+        formats={
+            "threshold_dn": ".0f",
+            "rest_saturated_fraction": ".2f",
+            "tee_saturated_fraction": ".2f",
+            "mat_at_tee_dn": ".0f",
+            "mat_near_path_dn": ".0f",
+            "mat_over_threshold_pct": ".1f",
+            "moving_max_saturated_fraction": ".2f",
+            "moving_min_contrast_dn": ".0f",
+            "last_contrast_droop_dn": ".0f",
+        },
+    )
+    strobe0 = rendered.calibrate_strobe(ctx.placement(arr, 0.5), "centre", cfg.pattern_plans[0])
+    shots = {"driver": (60.0, 12.0), "short_iron": (35.0, 20.0)}
+    for d in cfg.pattern_render_distances:
+        p = ctx.placement(arr, d)
+        strobe = Strobe(
+            position_unit_m=rendered.strobe_position(p, "centre"),
+            e_per_us_at_ref=strobe0.e_per_us_at_ref,
+        )
+        renderer = Renderer(p.rig, RenderSettings())
+        for plan in cfg.pattern_plans:
+            bs = []
+            for cls in cfg.classes:
+                v, vla = shots.get(cls.name, (cls.speed_mps, 0.5 * sum(cls.vla_deg)))
+                shot = ShotSpec(ball_speed_mps=v, vla_deg=vla, hla_deg=0.0, launch_us=1e6)
+                for b in pt.brightness(p, plan, strobe, shot=shot, renderer=renderer):
+                    bs.append(b)
+                    light_t.add(
+                        plan=plan.label,
+                        distance_m=d,
+                        shot_class=cls.name,
+                        **{k: getattr(b, k) for k in light_t.columns[3:]},
+                    )
+            droop = pt.LAST_FLASH_LIGHT_2_4.get(plan.total, (math.nan, math.nan))[1]
+            mat_tee = max(b.mat_at_tee_dn for b in bs)
+            thr = min(b.threshold_dn for b in bs)
+            summ.add(
+                plan=plan.label,
+                distance_m=d,
+                threshold_dn=thr,
+                rest_saturated_fraction=max(b.rest_saturated_fraction for b in bs),
+                tee_saturated_fraction=max(b.tee_saturated_fraction for b in bs),
+                mat_at_tee_dn=mat_tee,
+                tee_joins_mat=mat_tee > thr,
+                mat_near_path_dn=max(b.mat_near_path_dn for b in bs),
+                mat_over_threshold_pct=100.0 * max(b.mat_over_threshold_fraction for b in bs),
+                moving_max_saturated_fraction=max(b.moving_max_saturated_fraction for b in bs),
+                moving_min_contrast_dn=min(b.moving_min_contrast_dn for b in bs),
+                last_contrast_droop_dn=min(b.last_contrast_dn for b in bs) * droop,
+            )
+        ctx.log(f"pattern light {d} m: {time.time() - t0:.0f} s")
+    ctx.tables += [summ, light_t]
+
+    # The mount bar on the bed of the printer.
+    bar = Table(
+        "mount_bar",
+        "Mount bar: length for the baseline of 0.25 m and the largest baseline that prints in "
+        "one piece on the diagonal of the bed",
+        [
+            "board_width_mm",
+            "bar_width_mm",
+            "toe_deg",
+            "bar_length_mm",
+            "bed_limit_mm",
+            "spare_mm",
+            "fits",
+            "largest_baseline_m",
+        ],
+        note=(
+            f"Bed {pt.BED_SIDE_MM:.0f} x {pt.BED_SIDE_MM:.0f} mm (Bambu Lab P1S), the bar on "
+            f"the diagonal, {pt.BED_EDGE_MARGIN_MM:.0f} mm clear at each edge of the bed: "
+            "bed_limit = sqrt(2) x (256 - 2 x 5) - bar width. bar_length = b + w cos(toe) + 2 x "
+            f"{pt.OPTICAL_CENTRE_DEPTH_MM:.0f} mm x sin(toe) + 2 x {pt.BAR_END_WALL_MM:.0f} mm "
+            "(each board centred on its optical centre and turned by the toe; the rear of the "
+            f"board {pt.OPTICAL_CENTRE_DEPTH_MM:.0f} mm behind the optical centre; an end wall "
+            f"of {pt.BAR_END_WALL_MM:.0f} mm). The axes cross at {CONVERGE_M} m. The board "
+            "width, the bar width, the depth and the end wall are first values: the camera "
+            "board and the bar are not designed."
+        ),
+        formats={
+            "toe_deg": ".1f",
+            "bar_length_mm": ".1f",
+            "bed_limit_mm": ".1f",
+            "spare_mm": ".1f",
+            "largest_baseline_m": ".3f",
+        },
+    )
+    for w in pt.BOARD_WIDTHS_MM:
+        for bw in pt.BAR_WIDTHS_MM:
+            length = pt.bar_length_mm(arr.baseline_m, w)
+            lim = pt.bed_diagonal_max_mm(bw)
+            bar.add(
+                board_width_mm=w,
+                bar_width_mm=bw,
+                toe_deg=pt.toe_deg(arr.baseline_m),
+                bar_length_mm=length,
+                bed_limit_mm=lim,
+                spare_mm=lim - length,
+                fits=length <= lim,
+                largest_baseline_m=pt.largest_baseline_m(w, bw),
+            )
+    ctx.tables.append(bar)
+    return {"selected": sel, "alternative": alt}
+
+
 HEADER = """# Camera geometry study: result tables
 
 Made by `python -m flopshot.synth.study` (task V2-T6, issue #74). Do not edit: run the command
@@ -1371,6 +1891,7 @@ def run_study(
     step_fixture(ctx, arr, plan, rinfo)
     step_recommended(ctx, arr, plan, rinfo)
     step_optics(ctx, rinfo)
+    pinfo = step_pattern(ctx)
     summary = Table(
         "summary",
         "Summary",
@@ -1408,10 +1929,18 @@ def run_study(
             "strobe energy for 220 DN at 0.5 m (e_per_us_at_ref, centre)",
             f"{rinfo['strobes']['centre'].e_per_us_at_ref:.1f}",
         ),
+        (
+            "selected pattern for 0.25 m toed (step_pattern)",
+            pinfo["selected"]["plan"] if pinfo["selected"] else "-",
+        ),
+        (
+            "alternative pattern for 0.25 m toed (step_pattern)",
+            pinfo["alternative"]["plan"] if pinfo["alternative"] else "-",
+        ),
     ]
     for k, v in items:
         summary.add(item=k, value=v)
     ctx.tables.insert(0, summary)
     write_all(ctx.tables, Path(out_dir), HEADER)
     ctx.log(f"done in {time.time() - t0:.0f} s")
-    return {"arrangement": arr, "plan": plan, "tables": ctx.tables, **rinfo}
+    return {"arrangement": arr, "plan": plan, "tables": ctx.tables, **rinfo, **pinfo}

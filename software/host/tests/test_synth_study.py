@@ -19,7 +19,8 @@ import pytest
 from flopshot.analysis import errors as E
 from flopshot.synth import project_ball, stereo_rig
 from flopshot.synth.flight import launch_velocity_target
-from flopshot.synth.study import stereo
+from flopshot.synth.study import pattern as pt
+from flopshot.synth.study import run, stereo
 from flopshot.synth.study.arrangement import Arrangement, common_view_x, place
 from flopshot.synth.study.estimator import estimate_circle
 from flopshot.synth.study.montecarlo import DRIVER, SHORT_IRON, FlashPlan, linear_sigmas, simulate
@@ -218,12 +219,110 @@ def test_quick_study_writes_tables_and_is_repeatable(tmp_path: Path) -> None:
         "rendered_e2e.csv",
         "fixture_rendered.csv",
         "focus.csv",
+        "pattern_candidates.csv",
+        "pattern_worst.csv",
+        "pattern_accuracy.csv",
+        "pattern_toe.csv",
+        "pattern_light_summary.csv",
+        "pattern_light.csv",
+        "mount_bar.csv",
     ):
         assert n in names
     for n in names:
         assert (out1 / n).read_bytes() == (out2 / n).read_bytes(), n
     text = (out1 / "results.md").read_text(encoding="utf-8")
     assert "not measurements" in text
+    # The pattern comparison of the quick subset (follow-up task F1): only patterns of
+    # docs/safety.md section 2.4 can be selected, and the selection meets vision-design 5.1.
+    cand = _csv(out1 / "pattern_candidates.csv")
+    chosen = {r["choice"]: r for r in cand if r["choice"]}
+    assert set(chosen) <= {"selected", "alternative"}
+    assert "selected" in chosen
+    for r in chosen.values():
+        assert r["in_safety_2_4"] == "yes" and r["meets_5_1"] == "yes"
+        assert r["passes_margin"] == "yes"
+        assert int(r["flashes"]) in (7, 8) and int(r["period_us"]) >= 1500
+    assert any(r["meets_5_1"] == "no" and r["choice"] == "" for r in cand)
+    light = _csv(out1 / "pattern_light_summary.csv")
+    assert light and all(float(r["moving_max_saturated_fraction"]) <= 0.1 for r in light)
+
+
+def _csv(path: Path) -> list[dict[str, str]]:
+    import csv
+
+    with path.open(encoding="utf-8", newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def test_pattern_timing_and_rules() -> None:
+    """Timing of a candidate (vision-design 5.1, issue #162) and the range of docs/safety.md
+    section 2.4. 2 + 5 at 2000 us: the numbers of camera-geometry-study.md section 7.1."""
+    plan = FlashPlan(2, 5, 2000)
+    tm = pt.timing(plan)
+    assert tm.sequence_us == 12012
+    assert tm.lead_us == 4000 and tm.lead_min_us == 2000
+    assert tm.exposure_us == 12012 + pt.FLASH_DELAY_US
+    assert tm.blank_end_us == 12012 + 1500
+    # Issue #162: the sound comes approximately 5500 us to 6000 us after the first flash.
+    assert tm.sound_max_us == pytest.approx(4000 + 0.7 / 343.0 * 1e6)
+    assert tm.sound_in_blank
+    assert pt.in_safety_2_4(plan) and pt.meets_5_1(plan)
+    assert not pt.meets_5_1(FlashPlan(1, 6, 2000))
+    assert not pt.in_safety_2_4(FlashPlan(2, 7, 2000))  # 9 flashes
+    assert not pt.in_safety_2_4(FlashPlan(2, 6, 1250))  # less than 1500 us
+    assert len(pt.candidate_plans()) == 12
+    assert all(pt.in_safety_2_4(p) for p in pt.candidate_plans())
+    assert pt.separate_above_mps(plan) == pytest.approx(2 * 0.021335 / 0.002)
+
+
+def test_pattern_images_in_view() -> None:
+    """A longer interval puts fewer images of the fastest ball in the common view at 0.5 m."""
+    p = place(Arrangement(0.25, "toed"), 0.5)
+    n1500 = pt.images_in_view(p, FlashPlan(2, 6, 1500), DRIVER)
+    n2000 = pt.images_in_view(p, FlashPlan(2, 6, 2000), DRIVER)
+    assert 2 <= n2000 <= n1500 < 6
+    v = pt.fastest_all_in_view_mps(p, FlashPlan(2, 6, 1750), DRIVER)
+    assert pt.images_in_view(p, FlashPlan(2, 6, 1750), DRIVER, v) == 6
+    assert pt.images_in_view(p, FlashPlan(2, 6, 1750), DRIVER, v + 1.0) < 6
+    assert pt.images_in_view(p, FlashPlan(2, 6, 1750), SHORT_IRON, 10.0) == 6
+
+
+def test_pattern_selection_rule() -> None:
+    def row(plan, flashes, sigma, ratio, ok=True, five=True, seq=12000):
+        return dict(
+            plan=plan,
+            flashes=flashes,
+            in_safety_2_4=True,
+            meets_5_1=five,
+            passes_margin=ok,
+            sigma_c_max_value=sigma,
+            worst_ratio=ratio,
+            sequence_us=seq,
+        )
+
+    rows = [
+        row("a7", 7, 0.25, 0.80),
+        row("b8", 8, 0.30, 0.85),
+        row("c8", 8, 0.30, 0.75),
+        row("d7", 7, 0.40, 0.70, five=False),
+        row("e7", 7, 0.40, 0.70, ok=False),
+    ]
+    sel, alt = run.select_pattern(rows)
+    assert sel["plan"] == "c8"
+    assert alt["plan"] == "a7"  # the best with the other number of flashes
+    assert run.select_pattern([row("x", 7, 0.2, 0.95, ok=False)]) == (None, None)
+
+
+def test_mount_bar_geometry() -> None:
+    # The diagonal of the P1S bed is 362 mm; with 5 mm at each edge and a bar 40 mm wide:
+    assert pt.bed_diagonal_max_mm(0.0, margin_mm=0.0) == pytest.approx(362.04, abs=0.01)
+    lim = pt.bed_diagonal_max_mm(40.0)
+    assert lim == pytest.approx(math.sqrt(2) * 246 - 40)
+    # Parallel boards (no toe): the bar is b + w + 2 end walls.
+    assert pt.bar_length_mm(0.25, 38.0, converge_m=1e9) == pytest.approx(250 + 38 + 10)
+    assert pt.toe_deg(0.25) == pytest.approx(11.77, abs=0.01)
+    b = pt.largest_baseline_m(38.0, 40.0)
+    assert pt.bar_length_mm(b, 38.0) <= lim < pt.bar_length_mm(b + 0.001, 38.0)
 
 
 def test_study_and_analysis_do_not_import_qt() -> None:
