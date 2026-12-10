@@ -77,7 +77,7 @@ What changes the result:
 | --- | --- | --- |
 | Ball image diameter | 113.8 px at 0.5 m, 94.8 px at 0.6 m, 81.3 px at 0.7 m | 10 |
 | Ball image size for measured spin | Sufficient in the first-order estimate. Task V8-T1 must confirm it with the real marking pattern | 10 |
-| Light on the ball at 0.7 m | 0.51 of the light at 0.5 m (mean grey level of the rendered images) | 12 |
+| Light on the ball at 0.7 m | 0.508 of the light at 0.5 m (mean grey level of the rendered images; the inverse square gives 0.510) | 12 |
 | Centre error of a moving ball image (reference estimator) | Random part (spread) 0.248 px. Bias toward the strobe: 0.64 px to 1.39 px in x, and the radius is 0.73 px to 1.23 px too small | 9.1 |
 | Centre error of a fixture ball (reference estimator) | 0.54 px at 0.7 m and 0.94 px to 0.96 px at 0.5 m. Requirement FX-1 for the recommended arrangement: 0.239 px. **Fail.** | 9.3, 14 |
 | Calibration fixture | The positions of the balls do not change. FX-1 and the camera assumptions of the fixture specification (section 6.1) must change | 14 |
@@ -121,7 +121,7 @@ The sweep (table `sweep`, 15 120 configurations of 1000 trials each):
 | Shot class | Driver, short iron |
 | First image covered | No, yes |
 
-The final table of the recommendation (table `recommended`) uses 10 000 trials for each configuration. The Monte Carlo also gives the linear uncertainty of each trial. The error divided by this uncertainty has a standard deviation of 0.94 to 1.06 in the test `test_monte_carlo_agrees_with_the_linear_model`. Thus the linear model and the Monte Carlo agree.
+The final table of the recommendation (table `recommended`) uses 10 000 trials for each configuration. The Monte Carlo also gives the linear uncertainty of each trial. In the sweep (`σc` = 0.25 px, the configurations with 90 % or more valid trials), the HLA error divided by this uncertainty has a standard deviation of 0.928 to 1.083 (table `summary`). Thus the linear model and the Monte Carlo agree.
 
 ### 4.3 Level 3: rendered images and a reference estimator
 
@@ -155,7 +155,7 @@ The error of the HLA depends on the baseline (vision-design 9.4). A larger basel
 
 Cameras that are turned toward each other keep the common view. The turn does not make the angle between the two lines of sight larger (vision-design 9.4). It moves the view of each camera onto the same part of the target line.
 
-Smallest baseline that passes all three targets at all distances from 0.5 m to 0.7 m, with a margin of 10 % (95th percentile less than 0.9 × the target), `σc` = 0.25 px (table `smallest_baseline`):
+Smallest baseline that passes all three targets at all distances from 0.5 m to 0.7 m, with a margin of 10 % (95th percentile less than 0.9 × the target), `σc` = 0.25 px (table `smallest_baseline`, selected rows):
 
 | Flashes | Pattern | Toed cameras | Parallel cameras |
 | --- | --- | --- | --- |
@@ -328,9 +328,9 @@ The calibration fixture of the example definition (calibration-fixture-spec sect
 | 0.5 m | 1 | 0.961 px | 2.369 px | −0.864 px | 0.307 degree | 0.305 degree | −0.412 % |
 | 0.5 m | 8 | 0.939 px | 2.394 px | −0.829 px | 0.307 degree | 0.308 degree | −0.402 % |
 | 0.6 m | 8 | 0.652 px | 1.616 px | −0.677 px | 0.246 degree | 0.232 degree | −0.340 % |
-| 0.7 m | 8 | 0.546 px | 1.515 px | −0.541 px | 0.221 degree | 0.215 degree | −0.331 % |
+| 0.7 m | 8 | 0.546 px | 1.515 px | −0.541 px | 0.184 degree | 0.189 degree | −0.360 % |
 
-Requirement FX-1 for the recommended arrangement is 0.239 px at 0.7 m (section 14). **The reference estimator does not obey FX-1** (0.546 px). The mean of 8 frames does not decrease the error, because the error is systematic (calibration-fixture-spec 5.4). The aim, level and scale errors are the result of these centre errors through the linear fit of the fixture solver. They are more than the limits of calibration-fixture-spec 14.3 (0.1 degree, 0.3 %) and more than the target of Vision 3 (0.2 degree).
+Requirement FX-1 for the recommended arrangement is 0.239 px at 0.7 m (section 14). **The reference estimator does not obey FX-1** (0.546 px). The mean of 8 frames does not decrease the error, because the error is systematic (calibration-fixture-spec 5.4). The aim, level and scale errors are the result of these centre errors through the linear fit of the fixture solver. They are more than the limits of calibration-fixture-spec 14.3 (0.1 degree, 0.3 %) at all three distances. At 0.5 m and 0.6 m they are also more than the target of Vision 3 (0.2 degree).
 
 This is the largest risk that the study found. The fixture solver (task V3-T4) must have a fit of the sphere outline that is much better than this estimator. Section 17 lists it.
 
@@ -370,22 +370,22 @@ The F-number is the value of the seller. Nobody measured it. If the real lens ha
 
 ### 12.1 Light against the distance
 
-The strobe is near the cameras. The light on the ball decreases with the square of the distance. The rendered images with one fixed strobe setting (table `rendered_summary`, strobe between the cameras):
+The strobe is near the cameras. The light on the ball decreases with the square of the distance. The rendered images with one fixed strobe setting (strobe between the cameras):
 
-| Distance | Brightest pixel of a moving ball image | Mean grey level inside 0.8 × the radius |
-| --- | --- | --- |
-| 0.5 m | 243 to 248 | 168 to 173 |
-| 0.6 m | 168 to 169 | 119 to 122 |
-| 0.7 m | 122 to 124 | 85 to 88 |
+| Distance | Brightest pixel of a moving ball image | Mean grey level inside 0.8 × the radius | Ratio to 0.5 m | (0.5 / D)² |
+| --- | --- | --- | --- | --- |
+| 0.5 m | 248 | 171.4 | 1.000 | 1.000 |
+| 0.6 m | 169 | 120.7 | 0.704 | 0.694 |
+| 0.7 m | 124 | 87.1 | 0.508 | 0.510 |
 
-The mean grey level at 0.7 m is 0.51 of the value at 0.5 m. This agrees with vision-design section 5 ("approximately one half").
+(table `light`). The light at 0.7 m is 0.508 of the light at 0.5 m. This agrees with vision-design section 5 ("approximately one half").
 
 ### 12.2 What this means for exposure and gain
 
 - One fixed setting is possible. The study sets the strobe energy so that a moving ball image at 0.5 m is not saturated (brightest pixel 220 grey levels without noise). At 0.7 m the brightest pixel is then approximately 123. This is far above the threshold of the detector (background + 40 grey levels, vision-design 7.3). All targets pass with this setting (section 8 and 9).
 - The ball at rest gets the light of 2 flashes. It is saturated at 0.5 m. The vision design accepts this (vision-design 7.3, "a saturated ball before the impact").
 - A setting that changes with the session distance decreases the spread at 0.7 m (section 9.2). The session calibration gives the distance (vision-design 6.6). Two methods:
-  - A wider flash: 12 µs × (D / 0.5)², thus 24 µs at 0.7 m. The study examined it (section 9.2). The motion blur increases (2.74 px at 0.7 m and 60 m/s). The radiation of each flash increases: the safety calculation must use this width (section 7.3).
+  - A wider flash: 12 µs × (D / 0.5)², thus 24 µs at 0.7 m. The study examined it (section 9.2). The motion blur increases (2.74 px at 0.7 m and 60 m/s, table `ball_size`). The radiation of each flash increases: the safety calculation must use this width (section 7.3).
   - A larger camera gain: no increase of the radiation, but the noise of the image increases. The study did not examine a gain change (the renderer adds the noise before the gain). Section 17 lists it.
 - The exposure time of each camera must contain all the flashes of the pattern (12 012 µs) plus `flash_delay_us`. The cameras see only the light of the strobe (assumption A7). Thus a longer exposure adds no light from the room if the filter works (task V3-T11).
 
@@ -476,7 +476,7 @@ The message tells that the model is first order and that a best fit is approxima
 
 | Milestone | Target (first target) | What this study shows |
 | --- | --- | --- |
-| Vision 3 | Aim and level error less than 0.2 degree, a scale error of 0.5 % found | FX-1 is 0.239 px at 0.7 m (section 14.1). With the reference estimator, the aim error is 0.221 to 0.307 degree and the level error 0.215 to 0.308 degree: **fail** (section 9.3). The fixture solver needs a better outline fit. |
+| Vision 3 | Aim and level error less than 0.2 degree, a scale error of 0.5 % found | FX-1 is 0.239 px at 0.7 m (section 14.1). With the reference estimator and 8 frames, the aim error is 0.184 degree (0.7 m) to 0.307 degree (0.5 m) and the level error 0.189 to 0.308 degree: **fail** at 0.5 m and 0.6 m, and more than the limit of 0.1 degree of the fixture specification at 0.7 m (section 9.3). The fixture solver needs a better outline fit. |
 | Vision 6 | Club speed error less than 3 % | First order, 2 club images 2000 µs apart, a club point error of 3 px, 43 m/s: 1.85 % at 0.5 m and 2.59 % at 0.7 m (1 sigma) with two cameras; 4.41 % and 3.86 % with one camera (`ball_depth`). The target for 95 of 100 shots needs a club point error of 2.43 px or less at 0.5 m and 1.74 px or less at 0.7 m (table `spin_club`). |
 | Vision 7 | The targets of Vision 4 down to 5 m/s | At 2000 µs, the images touch below 21.3 m/s (28.4 m/s at 1500 µs). Vision 7 needs its own method (task V7-T1). |
 | Vision 8 | Spin rate within 10 %, spin axis within 3 degrees | Section 10. Ball image size sufficient (first order). Spin limit 15 000 RPM. |
