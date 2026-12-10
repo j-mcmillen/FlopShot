@@ -20,11 +20,16 @@ Physics of the impact (first values from the sources below; not measured with th
   (``V cos(loft)`` for a square face). This gives 449 us for a driver at 45 m/s and 480 us for
   a pitching wedge at 37 m/s (the Hertz law gives 49 us from 31 m/s to 54 m/s: near the
   measured 65 us).
-- Force and ball travel. The force is a half sine over the contact time
-  (``flopshot.synth.flight``). The ball moves ``v T / 2`` while it touches the face: 15 mm for
-  a driver (66.6 m/s, 448 us), 11 mm for a wedge. ``launch_us`` (vision-design.md section 8.4
-  step 5) is the impact plus ``T/2``: the free flight, extended back, passes the ball at rest
-  at that time. This agrees with section 8.6 step 5 and assumption A9.
+- Force and ball travel. The force on the head is the force on the ball (Newton) and the ball
+  is not compressed at the separation. With a coefficient of restitution ``e`` less than 1 the
+  force must come earlier than the middle of the contact time: the model uses a Beta(2, 2/e)
+  shape (``flopshot.synth.flight``). The ball moves ``v T / (1 + e)`` while it touches the
+  face: 16 mm for a driver (66.6 m/s, 448 us, e = 0.85), 15 mm for a 7-iron, 13.5 mm for a
+  pitching wedge. ``launch_us`` (vision-design.md section 8.4 step 5) is the impact plus
+  ``T e / (1 + e)``: the free flight, extended back, passes the ball at rest at that time
+  (206 us for the driver, 181 us to 185 us for the iron and the wedge). vision-design.md
+  section 8.6 step 5 and assumption A9 use ``T / 2`` (225 us): this is correct for ``e`` = 1
+  only.
 - Loft and launch direction. The ball leaves between the club path and the face normal, near
   the face normal ("D-plane"). With an attack angle of 0 (the model), the vertical launch angle
   is ``k x dynamic loft``. TrackMan PGA Tour averages: driver launch 10.9 degrees with an
@@ -69,18 +74,31 @@ The model
   side of the player). The lowest point of the arc is the reference point at the impact
   (attack angle 0, path along the target line). The radius is the shaft length plus ``ARM_M``.
   The full club turns about the axis of the arc.
-- Speed along the arc: ``V`` before the impact. During the contact the distance along the arc
-  is ``(v_n X(t) + c(t)) / (path . n)``: the ball moves ``X(t)`` along the face normal
-  (``v_n = v_ball . n``) and the ball is compressed by ``c(t)`` along the normal. ``c`` is 0 at
-  the impact and at the separation; its slope gives the head speed ``V`` at the impact and ``V'``
-  at the separation: ``c = T V (path . n) s (1 - s) (1 + (e_n - 1) s)``, ``s`` the part of the
-  contact time, ``e_n = (v_n - V' (path . n)) / (V (path . n))`` the restitution along the
-  normal. Thus the ball is on the face during the contact (at the distance ``R - c`` from the
-  face plane), and the position and the speed of the head are continuous. The largest ``c`` is
-  4.6 mm for a driver (a first value; the ball is a rigid sphere in the image, the face cuts
-  it). After the separation the head moves with ``V'``.
+- Speed along the arc: ``V`` before the impact. During the contact the head speed is
+  ``V - (V - V') F(s)`` and the ball speed ``v F(s)`` (the same force shape, ``s`` the part of
+  the contact time). The ball is compressed along the face normal by
+  ``c = T V (path . n) (s - (1 + e_n) X(s))``, ``e_n = (v_n - V' (path . n)) / (V (path . n))``
+  the restitution along the normal and ``v_n = v_ball . n``. ``c`` is 0 at the impact and at the
+  separation: the ball is on the face during the contact (at the distance ``R - c`` from the
+  face plane; the arc turns the face by approximately 0.5 degrees during the contact, which
+  changes this by 0.03 mm at most). The largest ``c`` is 5.8 mm for a driver, 4.5 mm for a
+  7-iron and 3.8 mm for a pitching wedge (the ball is a rigid sphere in the image: the face
+  cuts it). After the separation the head moves with ``V'``.
 - Without a contact phase (``ClubOptions.contact_time_us`` 0) the impact is at ``launch_us``:
   ``V`` before it and ``V'`` after it.
+
+What the geometry gives (issue #166; the pull request has the hand calculation)
+-------------------------------------------------------------------------------
+
+The head covers a ball image only in a camera that is behind the face plane (the camera sees
+the toe of the head between itself and the ball). With camera A 0.20 m behind the ball (the
+limit of calibration-fixture-spec.md section 6.1), a driver covers approximately 50 % to 67 %
+of the ball image at 0.5 m during the contact, 31 % to 48 % at 0.7 m; an iron and a wedge less
+(28 % to 47 % at 0.5 m). After the separation the cover decreases to 0 in approximately 500 us
+to 1000 us. The full ball image is never covered: that needs a toe of approximately 100 mm from
+the impact point. A camera in front of the face plane (camera B of the decided arrangement, or
+the cameras at the placement of the study) sees only the part that the face cuts from the
+compressed ball (5 % or less).
 """
 
 from __future__ import annotations
