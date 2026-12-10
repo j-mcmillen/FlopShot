@@ -2,10 +2,10 @@
 
 ## 1. About this document
 
-This document gives the result of the camera geometry study. It gives the position of camera B relative to camera A, the flash pattern, the accuracy of the ball speed and of the two launch angles from 0.5 m to 0.7 m, and the requirements for the enclosure and for the calibration fixture.
+This document gives the result of the camera geometry study. It gives the position of camera B relative to camera A, the flash pattern, the accuracy of the ball speed and of the two launch angles from 0.5 m to 0.7 m, and the requirements for the enclosure, the mount bar and the calibration fixture.
 The enclosure is not designed. This study gives the inputs for its design.
 
-Issue #74 is the record of this study. It is the task V2-T6 of [the vision plan](vision-plan.md).
+Issue #74 is the record of this study. It is the task V2-T6 of [the vision plan](vision-plan.md). Revision 2 is the follow-up task F1 of Vision 2: the comparison of the flash patterns for the camera arrangement that the owner decided (section 7.4).
 
 The text obeys the writing rules of ASD-STE100, Simplified Technical English.
 An STE checker tool did not examine the text.
@@ -22,14 +22,20 @@ Related documents:
 | [Calibration fixture specification](calibration-fixture-spec.md) | Sections 5.3, 5.4 (requirement FX-1), 6 (view of the two cameras), 14 and appendix A |
 | [Coordinate frames](vision-frames.md) | The frames, the signs, the shot data (section 8) |
 | [Hardware interface](hardware-interface.md) and [controller link](controller-link.md) section 7.7 | The strobe rules and the flash settings |
-| [Safety](../../docs/safety.md) | The exposure calculation for the infrared radiation (section 2) |
+| [Safety](../../docs/safety.md) | The exposure calculation for the infrared radiation (section 2). Section 2.4: the range of the flash patterns (7 or 8 flashes, 1500 µs or more apart) and the light of the last flash |
+| [Critical path](../../docs/critical-path.md) | The decisions of the owner of 10 December 2026: the arrangement, the mount bar, a maximum of 8 flashes |
 | [Filter cap](../../hardware/filter-cap/README.md) | The lens data: 4 mm, F2.0 (value of the seller) |
 
 The command `python -m flopshot.synth.study` calculates each number of this document (section 16). The result tables are in [camera-geometry-study/results.md](camera-geometry-study/results.md), with one CSV file for each table. This document gives the name of the table for each number, for example (table `recommended`).
 
 ## 2. Status
 
-**Status: draft, 9 December 2026.** Revision 1. Two reviewers must examine this document.
+**Status: draft, 10 December 2026.** Revision 2. Two reviewers must examine this document.
+
+| Revision | Date | Change |
+| --- | --- | --- |
+| 1 | 9 December 2026 | The study: arrangement, flash pattern, accuracy, enclosure, fixture |
+| 2 | 10 December 2026 | The owner decided the arrangement (0.25 m, cameras turned toward each other) and a maximum of 8 flashes. New: the comparison of 7 and 8 flashes for this arrangement and the selected pattern (section 7.4), the turn angle (section 6.3), the mount bar (section 13.1). The tables of revision 1 do not change. |
 
 This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). The first detector (task V4-T1) does not exist. Thus the study uses a reference estimator for the centres of the rendered ball images (section 4.3). The result of the real detector can be different. Tasks V4-T1 and V4-T7 must measure the centre error again.
 
@@ -37,18 +43,20 @@ This document does not change the Vision 1 documents. Section 15 lists the numbe
 
 ## 3. Summary
 
-### 3.1 Recommended arrangement and flash pattern
+### 3.1 Arrangement and flash pattern
 
-| Item | Recommendation | Section |
+| Item | Decision or recommendation | Section |
 | --- | --- | --- |
-| Baseline (distance between the optical centres of camera A and camera B) | **0.25 m** (0.25 m to 0.30 m is permitted) | 6 |
+| Baseline (distance between the optical centres of camera A and camera B) | **0.25 m. Decision of the owner, 10 December 2026.** | 6 |
 | Direction of the baseline | Horizontal, along the X axis of camera A (along the target line). Camera B is toward the target. | 6 |
-| Orientation | **Turned toward each other** ("toed"): each camera 11.8 degrees toward the other camera. The two optical axes cross 0.60 m in front of the centre of the baseline. Parallel cameras are not permitted for this baseline. | 6 |
+| Orientation | **Turned toward each other** ("toed"). Decision of the owner, 10 December 2026. Recommendation of the study: each camera 11.8 degrees toward the other camera. The two optical axes cross 0.60 m in front of the centre of the baseline. Parallel cameras are not permitted for this baseline. | 6, 6.3 |
 | Camera height | Level cameras, 0.10 m above the mat (first value) | 6, 14 |
 | Common view along the target line (full ball in the two images) | 0.45 m at 0.5 m (from 0.080 m behind the tee to 0.370 m in front of it); 0.55 m at 0.7 m (0.080 m behind to 0.470 m in front) | 6.2 |
-| Flash pattern | **7 flashes, 2000 µs apart: 2 before the impact and 5 after it** | 7 |
-| Spin limit of this pattern | 15 000 RPM (30 / Δt) | 7 |
-| Safety calculation of this pattern | **Done on 10 December 2026 for 7 flashes, 2000 µs apart, with a flash width to 52 µs** ([safety document](../../docs/safety.md), section 2.4). The calibration flashes stay open (task V3-T9). | 7.3 |
+| Mount bar | It prints in one piece on the diagonal of the bed of the Bambu Lab P1S for camera boards to 45 mm wide (with a bar 30 mm wide) or to 38 mm wide (with a bar 40 mm wide). The size of the camera board is open. | 13.1 |
+| Flash pattern (selected, revision 2) | **8 flashes, 1750 µs apart: 2 before the impact and 6 after it.** Firmware settings: `flash_count` 8, `flash_period_us` 1750, `flash_width_us` 12. | 7.4 |
+| Alternative pattern | 7 flashes, 2000 µs apart: 2 before the impact and 5 after it (the pattern of revision 1). `flash_count` 7, `flash_period_us` 2000, `flash_width_us` 12. | 7.1, 7.4 |
+| Spin limit | 17 143 RPM (30 / Δt) with the selected pattern, 15 000 RPM with the alternative | 7.4 |
+| Exposure calculation | [The safety document](../../docs/safety.md), section 2.4, covers the two patterns (7 or 8 flashes, 1500 µs or more apart, a flash width to 52 µs). The owner must accept it. The calibration flashes stay open (task V3-T9). | 7.3 |
 | Strobe position | Between the two cameras, near the centre of the baseline (0.05 m above it in the study) | 9, 13 |
 | Focus | One focus setting at 0.58 m. With F2.0 the geometric blur is 0.77 px at 0.5 m and at 0.7 m | 11 |
 
@@ -56,7 +64,20 @@ This document does not change the Vision 1 documents. Section 15 lists the numbe
 
 The targets of Vision 4 (first targets): for 95 of 100 full swings, the error of the ball speed is less than 1 %, and the error of each launch angle is less than 0.5 degree. A target passes when the 95th percentile of the absolute error is less than the target for the two shot classes (60 m/s and 35 m/s), with and without a first image that the club head covers (section 4.2).
 
-Recommended arrangement and flash pattern, centre error 0.25 px (the design value of vision-design section 7.3), with the aim and level uncertainty of the session calibration (0.1 degree each) (table `recommended`):
+Arrangement of the owner, centre error 0.25 px, with the aim and level uncertainty of the session calibration (0.1 degree each), 10 000 trials (table `pattern_worst`). The margin is 100 × (1 − the largest part of a target that a value uses):
+
+| Pattern | Distance | Speed (1 %) | VLA (0.5 degree) | HLA (0.5 degree) | Margin | Largest centre error that passes (table `pattern_candidates`) |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Selected: 8 flashes (2 + 6), 1750 µs** | 0.5 m | Pass (0.17 %) | Pass (0.21 degree) | Pass (0.38 degree) | 24 % | **0.35 px** |
+| **Selected: 8 flashes (2 + 6), 1750 µs** | 0.7 m | Pass (0.14 %) | Pass (0.21 degree) | Pass (0.36 degree) | 28 % | |
+| Alternative: 7 flashes (2 + 5), 2000 µs | 0.5 m | Pass (0.19 %) | Pass (0.21 degree) | Pass (0.41 degree) | 19 % | 0.25 px |
+| Alternative: 7 flashes (2 + 5), 2000 µs | 0.7 m | Pass (0.15 %) | Pass (0.21 degree) | Pass (0.42 degree) | 15 % | |
+
+The smallest margin at the distances 0.50, 0.55, 0.60, 0.65 and 0.70 m is 24 % for the selected pattern (at 0.5 m). It is 11 % for the alternative (at 0.6 m) (table `pattern_worst`). The largest centre error is for all these distances.
+
+The rest of this section and sections 8 and 9 give the results of revision 1 for the alternative pattern (7 flashes, 2000 µs). They stay correct for that pattern.
+
+Arrangement and flash pattern of revision 1 (7 flashes, 2000 µs), centre error 0.25 px (the design value of vision-design section 7.3), with the aim and level uncertainty of the session calibration (0.1 degree each) (table `recommended`):
 
 | Target | 0.5 m: worst 95th percentile | 0.5 m | 0.7 m: worst 95th percentile | 0.7 m | Largest distance (table `dmax`) |
 | --- | --- | --- | --- | --- | --- |
@@ -66,7 +87,7 @@ Recommended arrangement and flash pattern, centre error 0.25 px (the design valu
 
 What changes the result:
 
-- With a centre error of 0.5 px, the HLA fails at 0.5 m and at 0.7 m (0.73 degree and 0.74 degree). The speed and the VLA pass. The recommended pattern passes all the targets up to a centre error of 0.30 px (table `required_sigma_c`).
+- With a centre error of 0.5 px, the HLA fails at 0.5 m and at 0.7 m (0.73 degree and 0.74 degree). The speed and the VLA pass. The pattern of revision 1 passes all the targets at 0.5 m and 0.7 m up to a centre error of 0.30 px (table `required_sigma_c`). At all the distances from 0.5 m to 0.7 m, it passes up to 0.25 px (table `pattern_candidates`). The selected pattern passes up to 0.35 px.
 - With the firmware default of 3 flashes, 1500 µs apart (assumption A4), the HLA fails at 0.5 m and at 0.7 m with each arrangement of the study (table `tradeoff`: 0.90 degree and 1.67 degree for the recommended baseline).
 - With 6 flashes (2 before, 4 after), the HLA passes at 0.7 m only with a baseline of 0.30 m and 2500 µs between the flashes, without a margin (0.48 degree, table `smallest_baseline`).
 - On rendered images with the reference estimator (section 9.2), the shot values have a 95th percentile of 0.56 % or less (speed), 0.021 degree or less (VLA) and 0.28 degree or less (HLA), without the calibration terms. The speed has a bias of −0.32 % to −0.44 % from the side light (section 9.2).
@@ -75,6 +96,8 @@ What changes the result:
 
 | Item | Result | Section |
 | --- | --- | --- |
+| What the selected pattern needs from the trigger | The first flash 3500 µs before the impact (2 × 1750 µs), the sequence 12 262 µs, a camera exposure of 12 262 µs + `flash_delay_us`. The impact sound comes in the blank window of the firmware (issue #162). | 7.4.3 |
+| Objects that do not move, 8 flashes against 7 | The tee is saturated with 7 and with 8 flashes. At 0.5 m the mat at the foot of the tee is above the threshold of the detector with 7 and with 8 flashes (48 and 55 grey levels). The ball at rest gets only the 2 flashes before the impact: the same for 7 and 8 flashes. No moving ball image is saturated. 8 flashes do not change a result of this check. | 7.4.5 |
 | Ball image diameter | 113.8 px at 0.5 m, 94.8 px at 0.6 m, 81.3 px at 0.7 m | 10 |
 | Ball image size for measured spin | Sufficient in the first-order estimate. Task V8-T1 must confirm it with the real marking pattern | 10 |
 | Light on the ball at 0.7 m | 0.508 of the light at 0.5 m (mean grey level of the rendered images; the inverse square gives 0.510) | 12 |
@@ -173,6 +196,8 @@ Options for the owner:
 - 8 flashes (2 + 6 at 1500 µs or 1750 µs) permit a baseline of 0.20 m (a narrower enclosure, more radiation for each shot).
 - A baseline of 0.30 m gives more margin to the HLA with the recommended pattern (table `tradeoff`).
 
+The owner decided on 10 December 2026: 0.25 m, cameras turned toward each other, and a maximum of 8 flashes. Section 7.4 selects the pattern for this arrangement.
+
 ### 6.2 Common view
 
 Recommended arrangement (table `views`). The interval is along the target line, 30 mm above the mat, for a full ball in the two images. The vertical interval is at the centre of the view.
@@ -185,13 +210,30 @@ Recommended arrangement (table `views`). The interval is along the target line, 
 
 At 0.5 m, a driver at 60 m/s does not keep all 5 images after the launch in the common view: the Monte Carlo uses 3.13 images for each shot on average (2.13 with a covered first image, table `recommended`). The result passes with these images.
 
+### 6.3 Turn angle for the baseline of 0.25 m
+
+The owner decided that the cameras turn toward each other. The study examined the turn angle again for the baseline of 0.25 m and the selected and alternative patterns (table `pattern_toe`, 10 000 trials, `σc` = 0.25 px). The turn angle is atan(b / 2 / c). `c` is the distance from the centre of the baseline at which the two optical axes cross.
+
+| Axes cross at | Turn of each camera | Common view at 0.5 m / 0.6 m / 0.7 m | Worst part of a target, selected pattern (8 flashes, 1750 µs) | Worst part of a target, alternative (7 flashes, 2000 µs) |
+| --- | --- | --- | --- | --- |
+| 0.45 m | 15.5 degrees | 0.385 / 0.422 / 0.458 m | 1.29 (**fail**) | 1.39 (**fail**) |
+| 0.50 m | 14.0 degrees | 0.411 / 0.453 / 0.494 m | 0.98 (no margin) | 1.20 (**fail**) |
+| **0.60 m** | **11.8 degrees** | **0.450 / 0.501 / 0.550 m** | **0.76** | **0.89** |
+| 0.70 m | 10.1 degrees | 0.408 / 0.536 / 0.591 m | 0.89 | 0.85 |
+| 0.80 m | 8.9 degrees | 0.376 / 0.514 / 0.622 m | 0.94 (no margin) | 0.86 |
+| 1.00 m | 7.1 degrees | 0.332 / 0.465 / 0.588 m | 0.93 (no margin) | 1.04 (**fail**) |
+
+The worst part is the largest value of the three distances. "No margin" is 0.9 or more.
+
+Result: **keep 11.8 degrees** (the axes cross at 0.60 m, the centre of the range). It gives the widest common view at 0.5 m and the largest margin for the selected pattern. A larger turn makes the common view smaller at 0.6 m and 0.7 m. A smaller turn makes it smaller at 0.5 m. With 10.1 to 11.8 degrees the two patterns pass with the margin. The camera calibration measures the real turn. The mount must hold the turn of 11.8 degrees. The study did not calculate a tolerance between the grid values.
+
 ## 7. Flash pattern
 
 ### 7.1 Number and interval
 
-**Recommended: 7 flashes, 2000 µs apart. 2 flashes before the impact and 5 flashes after it.** Flash width 12 µs (firmware default).
+**Recommendation of revision 1: 7 flashes, 2000 µs apart. 2 flashes before the impact and 5 flashes after it.** Flash width 12 µs (firmware default). The rule of revision 1 (section 6.1) selects the fewest flashes. In revision 2 this pattern is the alternative. Section 7.4 selects the pattern for the arrangement of the owner.
 
-| Requirement | Recommended pattern | Source |
+| Requirement | Pattern of revision 1 | Source |
 | --- | --- | --- |
 | 1 flash or more before the impact (ball at rest, launch time) | 2 | Vision-design 5.1 |
 | 2 club images or more before the impact | 2 | Vision-design 5.1 |
@@ -228,26 +270,176 @@ Largest centre error at which all three targets pass at 0.5 m and 0.7 m, recomme
 
 **CAUTION: THE EXPOSURE CALCULATION OF THE SAFETY DOCUMENT IS FOR 7 FLASHES, 2000 µs APART, AND FOR 8 FLASHES, 1500 µs OR MORE APART. DO THE CALCULATION AGAIN BEFORE YOU USE A PATTERN WITH MORE FLASHES OR WITH A SHORTER TIME BETWEEN THE FLASHES (VISION-DESIGN 5.1, CONTROLLER LINK 7.7). DO NOT USE CALIBRATION FLASHES BEFORE TASK V3-T9 GIVES THEIR CALCULATION.**
 
-This study does not state that the pattern is safe. [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation for this pattern (10 December 2026). It used the inputs of the table below, with each flash width to the hardware limit of 52 µs. It does not include the calibration flashes.
+This study does not state that a pattern is safe. [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation and the bank calculation for 7 or 8 flashes that are 1500 µs or more apart, with each flash width to the hardware limit of 52 µs (10 December 2026). It includes the watch flashes between the shots. It does not include the calibration flashes. The owner must accept the calculation before the firmware uses a new pattern.
 
-Inputs for the calculation (by the method of safety section 2.2, file `hardware/timing-strobe-board/generator/eye_safety_revJ.py`):
+Only the patterns in this range are candidates in section 7.4. The selected pattern and the alternative are in this range:
 
-| Input | Value |
+| Pattern | Flashes | Time between the flashes (start to start) | First flash start to last flash end | Light of the last flash with flashes of 12 µs (safety section 2.4) |
+| --- | --- | --- | --- | --- |
+| Selected | 8 | 1750 µs | 12 262 µs | 94 % of the first flash (worst case 93 %) |
+| Alternative | 7 | 2000 µs | 12 012 µs | 95 % of the first flash (worst case 94 %) |
+
+If the option of section 12.2 (a wider flash at 0.7 m, 24 µs) is used, the flash width stays in the range of section 2.4 (52 µs or less). Section 2.4 gives the light of the last flash for wider flashes for 7 flashes only.
+
+### 7.4 Pattern for the arrangement of the owner (revision 2)
+
+#### 7.4.1 Candidates and rule
+
+The owner decided on 10 December 2026 ([critical path](../../docs/critical-path.md)): 0.25 m between the cameras, each camera turned toward the other, and a maximum of 8 flashes. [Safety section 2.4](../../docs/safety.md) covers 7 or 8 flashes that are 1500 µs or more apart. The study compares these candidates at this arrangement (function `step_pattern`, module `flopshot.synth.study.pattern`):
+
+| Parameter | Values |
 | --- | --- |
-| Flashes for each shot | 7 |
-| Flash width | 12 µs (firmware default). Use the worst case of the safety document: 52 µs (the hardware limit). If the option of section 12.2 (a wider flash at 0.7 m) is used: 24 µs. |
-| Time between the flashes | 2000 µs (start to start) |
-| Time from the first flash to the end of the last flash | 12 012 µs |
-| Shots | The largest number of shots in one second and in 1000 seconds that the app permits (one shot, then the lock-out; the lock-out time is a maximum of 5 seconds, hardware interface section 4) |
-| Other flashes | The watch flashes between the shots (9.5 per second, safety section 2.3) and the calibration flashes (task V3-T9) |
-| Current and emitter | As in safety section 2.2 (2.9 A worst corner, the brightest part) |
-| Distances | 100 mm (the distance that the enclosure must keep, safety section 2) and the distances of the safety table |
+| Flashes | 7, 8 |
+| Flashes before the impact | 1, 2 (the other flashes come after the impact) |
+| Time between the flashes | 1500, 1750, 2000 µs |
+| Flash width | 12 µs (firmware default) |
+| Session distance | 0.50, 0.55, 0.60, 0.65, 0.70 m |
+| Monte Carlo | As section 4.2: two shot classes, with and without a covered first image, `σc` = 0.25 px, the calibration terms, 10 000 trials for each configuration |
+
+The name of a candidate is `B + A, Δt`: `B` flashes before the impact, `A` after it.
+
+The rule of the selection (function `select_pattern`):
+
+1. The candidate is in the range of safety section 2.4.
+2. It meets vision-design 5.1: 2 flashes or more before the impact (2 club images for the club speed from the images) and 4 or more after it.
+3. It passes the three targets with the margin of 10 % (95th percentile less than 0.9 × the target) at each distance from 0.50 m to 0.70 m.
+4. Order: the largest centre error `σc` at which it passes all targets at all distances (grid of 0.05 px, 1000 trials), then the smallest part of the targets that it uses, then the fewest flashes, then the shortest sequence.
+5. The alternative: the first candidate of this order with the other number of flashes.
+
+Why the centre error is first in the order: the real detector does not exist. Its centre error is the largest unknown of the study (section 9.1: the reference estimator has a spread of 0.248 px and a bias of approximately 1 px). Safety section 2.4 covers 7 and 8 flashes. Thus the study selects the pattern that permits the largest centre error. Revision 1 selected the fewest flashes first (section 6.1). That rule gave 7 flashes.
+
+#### 7.4.2 Accuracy
+
+The speed and the VLA pass with a large margin for all candidates at all distances: the 95th percentile is 0.20 % or less for the speed and 0.22 degree or less for the VLA (table `pattern_worst`). The HLA sets the result:
+
+| Candidate | Flashes | Meets 5.1 | HLA, 95th percentile at 0.5 / 0.6 / 0.7 m | Smallest margin, 0.50 m to 0.70 m | Largest `σc` | Passes with the margin |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 + 6, 1500 µs | 7 | No | 0.30 / 0.33 / 0.40 degree | 19 % | 0.35 px | Yes |
+| 1 + 6, 1750 µs | 7 | No | 0.38 / 0.33 / 0.35 degree | 23 % | 0.30 px | Yes |
+| 1 + 6, 2000 µs | 7 | No | 0.41 / 0.46 / 0.37 degree | 8 % | 0.25 px | No |
+| 2 + 5, 1500 µs | 7 | Yes | 0.33 / 0.43 / 0.55 degree | −10 % (**fail** at 0.7 m) | 0.20 px | No |
+| 2 + 5, 1750 µs | 7 | Yes | 0.38 / 0.38 / 0.46 degree | 7 % | 0.25 px | No |
+| **2 + 5, 2000 µs (alternative)** | **7** | **Yes** | **0.41 / 0.44 / 0.42 degree** | **11 %** | **0.25 px** | **Yes** |
+| 1 + 7, 1500 µs | 8 | No | 0.30 / 0.31 / 0.33 degree | 34 % | 0.45 px | Yes |
+| 1 + 7, 1750 µs | 8 | No | 0.37 / 0.33 / 0.36 degree | 26 % | 0.35 px | Yes |
+| 1 + 7, 2000 µs | 8 | No | 0.41 / 0.46 / 0.37 degree | 9 % | 0.25 px | No |
+| 2 + 6, 1500 µs | 8 | Yes | 0.29 / 0.32 / 0.40 degree | 19 % | 0.30 px | Yes |
+| **2 + 6, 1750 µs (selected)** | **8** | **Yes** | **0.38 / 0.34 / 0.36 degree** | **24 %** | **0.35 px** | **Yes** |
+| 2 + 6, 2000 µs | 8 | Yes | 0.40 / 0.45 / 0.38 degree | 9 % | 0.25 px | No |
+
+Each value is the worst of the two shot classes, with and without a covered first image, with the calibration terms. The tables `pattern_worst` (all five distances) and `pattern_accuracy` (each class and case) give all the values.
+
+What the table shows:
+
+- The flashes before the impact do not change the fit. Thus `1 + A` and `2 + A` give almost the same values (different random numbers only).
+- At 0.5 m the common view limits the result. A longer interval puts fewer images of a fast ball in the common view. 2000 µs is worst at 0.5 m and 0.6 m.
+- At 0.7 m the common view is wider. A short interval with few images after the impact is then worst: 2 + 5 at 1500 µs fails the HLA at 0.7 m.
+- With 6 images after the impact at 1750 µs, the worst driver shot keeps 3 images in the common view at 0.5 m and 4 at 0.6 m and 0.7 m (section 7.4.4).
+
+#### 7.4.3 What each candidate needs from the trigger and the cameras
+
+Table `pattern_candidates`. Lead: the first flash before the impact (`B` × Δt, vision-design 5.1). The trigger must come this time plus the camera delay plus `flash_delay_us` before the impact. Exposure: the shortest camera exposure, `flash_delay_us` (first value 200 µs) + the sequence. Blank window: the firmware ignores the microphone and the radar from the first flash to the end of the last flash + 1500 µs (issue #162). Impact sound: the time at which the sound of the impact comes to the unit, after the first flash (0.5 m to 0.7 m, 343 m/s).
+
+| Candidate | Lead of the first flash | Sequence (first flash start to last flash end) | Shortest camera exposure | End of the blank window after the first flash | Impact sound after the first flash |
+| --- | --- | --- | --- | --- | --- |
+| 1 + 6, 1500 µs | 1500 µs | 9012 µs | 9212 µs | 10 512 µs | 1458 to 3541 µs |
+| 1 + 6, 1750 µs | 1750 µs | 10 512 µs | 10 712 µs | 12 012 µs | 1458 to 3791 µs |
+| 1 + 6, 2000 µs | 2000 µs | 12 012 µs | 12 212 µs | 13 512 µs | 1458 to 4041 µs |
+| 2 + 5, 1500 µs | 3000 µs | 9012 µs | 9212 µs | 10 512 µs | 2958 to 5041 µs |
+| 2 + 5, 1750 µs | 3500 µs | 10 512 µs | 10 712 µs | 12 012 µs | 3208 to 5541 µs |
+| **2 + 5, 2000 µs (alternative)** | **4000 µs** | **12 012 µs** | **12 212 µs** | **13 512 µs** | **3458 to 6041 µs** |
+| 1 + 7, 1500 µs | 1500 µs | 10 512 µs | 10 712 µs | 12 012 µs | 1458 to 3541 µs |
+| 1 + 7, 1750 µs | 1750 µs | 12 262 µs | 12 462 µs | 13 762 µs | 1458 to 3791 µs |
+| 1 + 7, 2000 µs | 2000 µs | 14 012 µs | 14 212 µs | 15 512 µs | 1458 to 4041 µs |
+| 2 + 6, 1500 µs | 3000 µs | 10 512 µs | 10 712 µs | 12 012 µs | 2958 to 5041 µs |
+| **2 + 6, 1750 µs (selected)** | **3500 µs** | **12 262 µs** | **12 462 µs** | **13 762 µs** | **3208 to 5541 µs** |
+| 2 + 6, 2000 µs | 4000 µs | 14 012 µs | 14 212 µs | 15 512 µs | 3458 to 6041 µs |
+
+- The study assumes that the image time of the first flash after the impact is 0 to Δt after the impact (assumption S5). Thus the first flash comes (`B` − 1) × Δt to `B` × Δt before the impact (1750 µs to 3500 µs for the selected pattern). The trigger must come `B` × Δt plus the camera delay plus `flash_delay_us` before the impact (vision-design 5.1). If it comes later, the frame can have fewer flashes before the impact.
+- **For all candidates, the impact sound comes in the blank window.** A shorter pattern does not correct this. Issue #162 gives the possible changes of the firmware.
+- The selected pattern needs a lead of 3500 µs: 500 µs less than the alternative. The radar detector evaluates blocks of 5 ms (issue #162).
+
+#### 7.4.4 Common view, fast balls and slow balls
+
+Table `pattern_worst`. The images after the impact in the common view for the worst shot of the class (the corners of the launch angles, the last image `A` × Δt after the impact):
+
+| Candidate | Driver 60 m/s: images in the common view at 0.5 / 0.6 / 0.7 m | All images in the common view up to (driver launch angles) at 0.5 / 0.6 / 0.7 m | Short iron 35 m/s at 0.5 m | Images touch below (2 R / Δt) | Spin limit (30 / Δt) |
+| --- | --- | --- | --- | --- | --- |
+| **2 + 6, 1750 µs (selected)** | 3 / 4 / 4 of 6 | 33.9 / 40.0 / 44.7 m/s | 5 of 6 | 24.4 m/s | 17 143 RPM |
+| 2 + 5, 2000 µs (alternative) | 2 / 3 / 3 of 5 | 35.7 / 42.0 / 46.9 m/s | 5 of 5 | 21.3 m/s | 15 000 RPM |
+| 2 + 6, 1500 µs | 3 / 4 / 5 of 6 | 39.6 / 46.7 / 52.1 m/s | 6 of 6 | 28.4 m/s | 20 000 RPM |
+
+- **A fast ball does not keep all its images in the common view.** At 60 m/s the images after the third (0.5 m) or the fourth (0.6 m and 0.7 m) leave the common view with the selected pattern. The Monte Carlo includes this: the fit of a covered driver at 0.5 m has 2.59 images on average (2.14 with the alternative). The targets pass with these images.
+- **A slow chip gives images that overlap.** Below 24.4 m/s two consecutive images of the selected pattern touch (21.3 m/s with the alternative). A chip of 15 m/s moves 26 mm in 1750 µs: the images overlap by approximately 40 % of the diameter. The targets of Vision 4 are for full swings. Vision 7 needs its own method for slow balls (task V7-T1).
+
+#### 7.4.5 Objects that do not move
+
+An object that does not move gets the light of each flash (vision-design 5, fact 1). The study rendered one shot of each class for each candidate at 0.5 m, 0.6 m and 0.7 m with the renderer of `flopshot.synth` (the ball, the tee and the mat; mat albedo 0.12, tee 0.80, ball 0.90; no noise; the strobe between the cameras with the energy of section 12). The threshold of the first detector is the median of the frame + 40 grey levels (vision-design 7.3 step 2). In these frames it is 40 grey levels. Table `pattern_light_summary`, 2 flashes before the impact:
+
+| Item | 7 flashes (2 + 5): 0.5 / 0.6 / 0.7 m | 8 flashes (2 + 6): 0.5 / 0.6 / 0.7 m |
+| --- | --- | --- |
+| Ball at rest: part of the pixels at 255 | 0.65 / 0.21 / 0.00 | 0.66 / 0.22 / 0.00 |
+| Tee: part of the pixels at 255 | 0.66 / 0.62 / 0.54 | 0.70 / 0.63 / 0.61 |
+| Mat beside the foot of the tee | 48 / 29 / 19 grey levels | 55 / 33 / 21 grey levels |
+| Part of the frame (no ball, no tee) above the threshold | 19.9 / 19.6 / 19.3 % | 21.8 / 21.3 / 21.0 % |
+| Moving ball images: largest part at 255 | 0.05 or less | 0.05 or less |
+| Moving ball images: smallest contrast to the mat around them | 156 / 103 / 71 grey levels | 156 / 103 / 71 grey levels |
+| Last moving image with the light of the last flash (worst case of safety 2.4) | 147 / 97 / 67 grey levels or more | 145 / 96 / 66 grey levels or more |
+
+(Each value is the worst of the three intervals, the two cameras and the two shot classes.)
+
+- **The ball at rest gets only the flashes before the impact.** Its saturation is the same for 7 and 8 flashes. With 2 flashes before the impact it is saturated at 0.5 m and 0.6 m. The vision design accepts this (vision-design 7.3, 8.2 step 1). With 1 flash before the impact, less than 1 % of its pixels are at 255 (table `pattern_light`).
+- **The tee is saturated with 7 and with 8 flashes** (more than half of its pixels at all distances).
+- **The mat near the unit is above the threshold of the detector in approximately one fifth of the frame** with 7 and with 8 flashes. This is the mat between the unit and the ball (the bottom of the frame). At 0.5 m the mat at the foot of the tee is above the threshold with 7 and with 8 flashes. Then the region of the ball at rest joins the tee and the mat. The moving ball images are above this part of the mat: the mat around them is 12 grey levels or less.
+- **8 flashes do not change a result of this check.** They give 1/7 more light to the tee and the mat. No moving ball image is saturated (the flag `saturated` of vision-design 10.1 needs more than 0.1). The smallest contrast of a moving image (66 grey levels with the light of the last flash) is more than the step of the threshold (40 grey levels).
+- The mat of the renderer is a flat surface with one albedo. A real mat or carpet in infrared light can be brighter. The real values must be measured (section 17).
+
+#### 7.4.6 Selected pattern and firmware settings
+
+**Selected: 8 flashes, 1750 µs apart. 2 flashes before the impact and 6 after it.**
+
+Reasons:
+
+- It is in the range of safety section 2.4 and it meets vision-design 5.1.
+- It passes all three targets at all distances from 0.5 m to 0.7 m with a margin of 24 % or more (`σc` = 0.25 px).
+- It passes up to a centre error of 0.35 px. This is the largest value of the candidates that meet 5.1 (the alternative: 0.25 px).
+- Its spin limit is 17 143 RPM (15 000 RPM for the alternative).
+- It needs a lead of 3500 µs (4000 µs for the alternative).
+- The 8th flash does not change the result of the brightness check (section 7.4.5).
+
+Costs against the alternative: one more flash for each shot (safety 2.4 covers it), a sequence of 12 262 µs (250 µs longer), slow images touch below 24.4 m/s (21.3 m/s), and the last flash has 94 % of the light of the first (95 %).
+
+**Alternative: 7 flashes, 2000 µs apart, 2 before the impact and 5 after it** (the pattern of revision 1). It passes all targets with a margin of 11 % or more and up to a centre error of 0.25 px. Use it if the owner prefers fewer flashes for each shot.
+
+Firmware settings (firmware README, settings; controller link 7.7, strobe rules):
+
+| Setting | Selected | Alternative | Limit |
+| --- | --- | --- | --- |
+| `flash_count` | 8 | 7 | 1 to 16; safety section 2.4: 8 or less |
+| `flash_period_us` | 1750 | 2000 | The width + 400 µs or more; safety section 2.4: 1500 or more |
+| `flash_width_us` | 12 (default) | 12 (default) | 1 to 40 (firmware); safety section 2.4 calculated to 52 |
+| (count − 1) × period + width | 12 262 µs | 12 012 µs | 500 000 µs or less |
+
+The number of flashes before the impact is not a firmware setting. It comes from the time of the trigger: the lead of section 7.4.3. The firmware keeps its default (3 flashes, 1500 µs) until the owner accepts the exposure calculation of safety section 2.4 for the pattern ([critical path](../../docs/critical-path.md)).
+
+#### 7.4.7 What is calculated and what must be measured
+
+| Item | Status |
+| --- | --- |
+| The 95th percentiles, the margins and the largest centre error | Calculated (Monte Carlo of the nominal lens with a random centre error). The real detector (tasks V4-T1, V4-T7) must give its centre error on synthetic images, then on real images. The selection is correct only if the real spread is near 0.25 px and the bias of section 9.1 is corrected (O3). |
+| The images in the common view | Calculated for the nominal lens and the placement of the study (S3). The real common view depends on the lens, the turn of the real mount and the place of the unit. |
+| The lead, the sequence and the exposure | Calculated from the pattern. The camera delay and `flash_delay_us` must be measured on the first board (camera probe). The trigger lead of the radar is not measured (issue #162). |
+| The impact sound in the blank window | Calculated. The time after a flash that the microphone must ignore must be measured on the first board (issue #162). |
+| The brightness of the objects that do not move | Calculated with the renderer and its first values (albedo, strobe energy, no noise). The real mat, tee and ball in infrared light, the real gain and the real exposure must be measured. |
+| The light of the last flash | From safety section 2.4 (a model of the current). No person measured it. |
 
 ## 8. Accuracy against the distance
 
+This section gives the results of revision 1 for the pattern of 7 flashes, 2000 µs apart (now the alternative). Section 7.4.2 gives the selected pattern.
+
 ### 8.1 Pass or fail at 0.5 m and 0.7 m
 
-Recommended arrangement and pattern, worst of the two shot classes, with and without a covered first image, with the calibration terms (table `recommended`, 10 000 trials):
+Recommended arrangement and pattern of revision 1, worst of the two shot classes, with and without a covered first image, with the calibration terms (table `recommended`, 10 000 trials):
 
 | `σc` | Distance | Speed (1 %) | VLA (0.5 degree) | HLA (0.5 degree) |
 | --- | --- | --- | --- | --- |
@@ -395,15 +587,36 @@ These are requirements of the study (first values). The enclosure design must ob
 
 | No. | Requirement | Source |
 | --- | --- | --- |
-| E1 | The optical centres of camera A and camera B are 0.25 m apart (0.25 m to 0.30 m). The camera calibration measures the real value. | Section 6.1 |
+| E1 | The optical centres of camera A and camera B are 0.25 m apart (decision of the owner, 10 December 2026). The camera calibration measures the real value. | Section 6.1 |
 | E2 | The baseline is horizontal. Camera B is on the X axis of camera A, toward the target (right-handed player). | Section 6, vision-frames 14 |
-| E3 | Each camera is turned toward the other camera by 11.8 degrees (the axes cross 0.60 m in front of the centre of the baseline). The two cameras are level and at the same height. | Section 6 |
+| E3 | Each camera is turned toward the other camera by 11.8 degrees (the axes cross 0.60 m in front of the centre of the baseline). The two cameras are level and at the same height. | Sections 6, 6.3 |
 | E4 | The optical centres are 0.10 m above the mat when the unit is on the floor or on its stand (first value; with level cameras the fixture is not fully in the view at 0.5 m and 0.6 m for a height of 0.20 m or more, table `fixture_view`). | Sections 6, 14 |
 | E5 | The window of each camera does not cut the field of view: 25.6 degrees on each side horizontally and 16.7 degrees vertically from the optical axis (table `lens_view`). With toed cameras, the windows are turned with the cameras. | Table `lens_view` |
 | E6 | The strobe (the emitter block of the timing and strobe board) is between the two cameras, near the centre of the baseline. The light must reach the full common view. | Section 9.1 |
 | E7 | The cameras, the filter caps and the lock rings of the focus do not move in the enclosure after the camera calibration (vision plan 4.3). | Vision plan 4.3 |
 | E8 | The front of the enclosure keeps the eyes of persons and animals 100 mm or more from the emitters (77 mm for the failure condition). This is a requirement of the safety document. This study does not change it. | Safety section 2 |
-| E9 | The inner width of the enclosure is the baseline plus the width of one camera board (each camera board extends half its width on each side of its optical centre), plus the walls. The size of the camera board is not in the documents. | Section 17 |
+| E9 | The inner width of the enclosure is the baseline plus the width of one camera board (each camera board extends half its width on each side of its optical centre), plus the walls. The size of the camera board is not in the documents. | Sections 13.1, 17 |
+| E10 | The mount bar that holds the two cameras prints in one piece on the Bambu Lab P1S (decision of the owner, 10 December 2026). | Section 13.1 |
+
+### 13.1 Mount bar on the bed of the printer
+
+The bed of the Bambu Lab P1S is 256 × 256 mm. Its diagonal is 362 mm. A bar of length `L` and width `W` on the diagonal fits if (`L` + `W`) / √2 is less than the side of the bed less the margin at the two edges. The study uses a margin of 5 mm at each edge: `L` = √2 × (256 − 10) − `W` (function `bed_diagonal_max_mm`).
+
+The length of the bar for the baseline `b` (function `bar_length_mm`): each camera board is centred on its optical centre and turned by the toe angle. Its outer rear corner is `w` / 2 × cos(toe) + 10 mm × sin(toe) from its optical centre along the bar (the rear face of the board 10 mm behind the optical centre). An end wall of 5 mm follows. Thus `L` = `b` + `w` cos(toe) + 20 mm × sin(toe) + 10 mm. The board, the depth and the walls are first values: the camera board and the bar are not designed.
+
+Table `mount_bar` (baseline 0.25 m, toe 11.8 degrees):
+
+| Camera board width | Bar length | Bed limit, bar 30 mm wide | Fits | Bed limit, bar 40 mm wide | Fits | Largest baseline, bar 30 mm wide | Largest baseline, bar 40 mm wide |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 30 mm | 293.4 mm | 317.9 mm | Yes (24.4 mm spare) | 307.9 mm | Yes (14.4 mm spare) | 0.274 m | 0.264 m |
+| 38 mm | 301.3 mm | 317.9 mm | Yes (16.6 mm spare) | 307.9 mm | Yes (6.6 mm spare) | 0.266 m | 0.257 m |
+| 45 mm | 308.1 mm | 317.9 mm | Yes (9.8 mm spare) | 307.9 mm | **No** (0.2 mm too long) | 0.260 m | 0.250 m |
+
+The largest baseline keeps the axes crossing at 0.60 m (the toe increases with the baseline).
+
+- With a board of 45 mm and a bar 40 mm wide, the bar for 0.25 m does not fit. A narrower bar, a smaller end wall or a smaller edge margin can correct this.
+- The baseline of 0.25 m leaves little room for a larger baseline. The largest baseline that prints in one piece is 0.250 m to 0.274 m for these values.
+- **The size of the camera board is an open item (O8).** Measure the camera board, the depth of its optical centre and the bar width before the design of the bar.
 
 ## 14. Calibration fixture
 
@@ -447,7 +660,7 @@ The study calculated 316 printed values again (table `printed_check`). These do 
 
 | No. | Document, section | Printed | Study | Note |
 | --- | --- | --- | --- | --- |
-| D1 | Vision design 5.1: "all the values together need 5 or 6 flashes" | 5 or 6 flashes | 7 flashes (2 + 5) for the HLA target at 0.7 m with a baseline of 0.25 m and `σc` = 0.25 px | Section 7.1. 6 flashes need b = 0.30 m and pass without a margin. |
+| D1 | Vision design 5.1: "all the values together need 5 or 6 flashes" | 5 or 6 flashes | 7 flashes (2 + 5) for the HLA target at 0.7 m with a baseline of 0.25 m and `σc` = 0.25 px. Revision 2 selects 8 flashes (2 + 6, 1750 µs) for more margin. | Sections 7.1 and 7.4. 6 flashes need b = 0.30 m and pass without a margin. |
 | D2 | Vision design 9.1: "agrees for the horizontal launch angle within 2 %" | Within 2 % | Agrees for a fit without weights. With the weighted fit of 8.4 step 2, the exact model is 0.69 (b = 0.1 m) to 0.94 (b = 0.3 m) of the first-order HLA at 0.6 m and 60 m/s | The printed "exact model" values of 9.3 and 9.8 are also for a fit without weights (9.8: 0.050 m/s; the weighted fit gives 0.0465 m/s). The tables of section 9 are pessimistic for a small baseline. |
 | D3 | Vision design 9.7: "The angles come from the first-order formulas" | VLA 0.10 / 0.11 degree at 0.5 m, 0.11 / 0.12 degree at 0.7 m | First-order formulas: 0.109 / 0.123 degree and 0.116 / 0.142 degree. The printed values agree with the exact model of two cameras | The status M does not change. |
 | D4 | Vision design 9.3, exact-model table, 0.5 m, b = 0.3 m, 35 m/s, centred | 0.10 % | 0.0946 % (fit without weights) | Small. |
@@ -461,7 +674,7 @@ The study calculated 316 printed values again (table `printed_check`). These do 
 ## 16. Answers to the message of vision-design section 14.1
 
 1. **The baseline and the orientation, and the common view.** Baseline 0.25 m, cameras turned toward each other by 11.8 degrees each (section 6). The common view along the target line is 0.45 m at 0.5 m and 0.55 m at 0.7 m (section 6.2). The enclosure must permit this (section 13).
-2. **The flash pattern.** 7 flashes, 2000 µs apart: 2 before the impact and 5 after it. It gives the flash budget of vision-design 5.1, it stays in the common view (3.13 images or more in the fit), and it is below the spin limit (15 000 RPM). The exposure calculation of the safety document is open for it (section 7.3). This pattern has one flash more than the "5 or 6" of vision-design 5.1 (D1).
+2. **The flash pattern.** Revision 2 selects 8 flashes, 1750 µs apart: 2 before the impact and 6 after it (section 7.4). The alternative is 7 flashes, 2000 µs apart: 2 before and 5 after (revision 1). The two patterns give the flash budget of vision-design 5.1 and pass the targets with the images that stay in the common view. The spin limit is 17 143 RPM (15 000 RPM for the alternative). [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation and the bank calculation for these patterns (section 7.3). These patterns have more flashes than the "5 or 6" of vision-design 5.1 (D1).
 3. **The centre error of a moving ball image on synthetic images.** With the reference estimator: a spread of 0.248 px and a bias of approximately 0.6 px to 1.4 px toward the strobe (section 9.1). The real detector must be measured again.
 4. **The largest session distance for each target of Vision 4.** With `σc` = 0.25 px: the ball speed and the VLA 1.00 m or more, the HLA 0.75 m (section 8.2).
 
@@ -470,7 +683,7 @@ The message tells that the model is first order and that a best fit is approxima
 ### 16.1 Assumptions A2 and A4
 
 - **A2 (b = 0.1 m, 0.2 m or 0.3 m, parallel cameras).** The study replaces it: b = 0.25 m with toed cameras. Parallel cameras with b = 0.2 m or more lose the common view at 0.5 m (section 6.1). No parallel arrangement of the sweep passes all targets.
-- **A4 (3 flashes, 12 µs, 1500 µs).** With 3 flashes, the HLA fails at 0.5 m and 0.7 m with each arrangement of the sweep (section 3.2), and the flash budget of vision-design 5.1 is not given. The study replaces it with 7 flashes, 2000 µs apart. The flash width of 12 µs stays.
+- **A4 (3 flashes, 12 µs, 1500 µs).** With 3 flashes, the HLA fails at 0.5 m and 0.7 m with each arrangement of the sweep (section 3.2), and the flash budget of vision-design 5.1 is not given. The study replaces it with 8 flashes, 1750 µs apart (revision 2; 7 flashes, 2000 µs apart, in revision 1). The flash width of 12 µs stays.
 
 ### 16.2 Other milestones
 
@@ -478,25 +691,28 @@ The message tells that the model is first order and that a best fit is approxima
 | --- | --- | --- |
 | Vision 3 | Aim and level error less than 0.2 degree, a scale error of 0.5 % found | FX-1 is 0.239 px at 0.7 m (section 14.1). With the reference estimator and 8 frames, the aim error is 0.184 degree (0.7 m) to 0.307 degree (0.5 m) and the level error 0.189 to 0.308 degree: **fail** at 0.5 m and 0.6 m, and more than the limit of 0.1 degree of the fixture specification at 0.7 m (section 9.3). The fixture solver needs a better outline fit. |
 | Vision 6 | Club speed error less than 3 % | First order, 2 club images 2000 µs apart, a club point error of 3 px, 43 m/s: 1.85 % at 0.5 m and 2.59 % at 0.7 m (1 sigma) with two cameras; 4.41 % and 3.86 % with one camera (`ball_depth`). The target for 95 of 100 shots needs a club point error of 2.43 px or less at 0.5 m and 1.74 px or less at 0.7 m (table `spin_club`). |
-| Vision 7 | The targets of Vision 4 down to 5 m/s | At 2000 µs, the images touch below 21.3 m/s (28.4 m/s at 1500 µs). Vision 7 needs its own method (task V7-T1). |
-| Vision 8 | Spin rate within 10 %, spin axis within 3 degrees | Section 10. Ball image size sufficient (first order). Spin limit 15 000 RPM. |
+| Vision 7 | The targets of Vision 4 down to 5 m/s | At 1750 µs (selected pattern), the images touch below 24.4 m/s (21.3 m/s at 2000 µs, 28.4 m/s at 1500 µs). Vision 7 needs its own method (task V7-T1). |
+| Vision 8 | Spin rate within 10 %, spin axis within 3 degrees | Section 10. Ball image size sufficient (first order). Spin limit 17 143 RPM (selected pattern). |
 
 ## 17. Items that are open
 
 | No. | Item | Who |
 | --- | --- | --- |
-| O1 | Done on 10 December 2026: the exposure calculation of the safety document for the flash pattern (7 flashes, 2000 µs, flash width to 52 µs), [safety document](../../docs/safety.md), section 2.4. Open: the calculation for the calibration flashes (task V3-T9). | Owner of the safety document |
+| O1 | Done on 10 December 2026: the exposure calculation of the safety document for 7 or 8 flashes, 1500 µs or more apart, flash width to 52 µs ([safety document](../../docs/safety.md), section 2.4). It covers the selected pattern and the alternative. Open: the acceptance by the owner, and the calculation for the calibration flashes (task V3-T9). | Owner, owner of the safety document |
 | O2 | The centre error of the real detector (spread and bias) on the same synthetic images, and then on real images | Tasks V4-T1, V4-T7, V12-T3 |
 | O3 | The bias from the side light (section 9.1): a fit that finds the true outline on the dark side, or a correction | Task V4-T1 |
 | O4 | The outline fit of the fixture balls: the reference estimator does not obey FX-1 (section 9.3) | Tasks V3-T4, V4-T1 |
 | O5 | The correction of the sphere image with the radial semi-axis, not the circle radius (D7) | Task V4-T3 |
 | O6 | The changes of the fixture specification: FX-1, section 6.1, the placement window, the height range, section 6.4 for toed cameras (section 14.3) | Task V1-T5 owner, V3-T3 |
 | O7 | The real F-number and the real lens distortion. Examine the focus again for a lens faster than F2.0 | Task V3-T1 |
-| O8 | The size of the camera board, for the width of the enclosure (E9) | Enclosure design |
-| O9 | The trigger time: the first flash 4000 µs before the impact (radar club detection early enough), and the camera exposure of 12 012 µs plus `flash_delay_us` | Tasks V6-T2, V7-T1, firmware, camera probe |
+| O8 | The size of the camera board (width, depth of the optical centre), for the width of the enclosure (E9) and the length of the mount bar (section 13.1) | Enclosure design, owner |
+| O9 | The trigger time: for the selected pattern the first flash 3500 µs before the impact (4000 µs for the alternative), thus the radar club detection early enough; the camera exposure of 12 262 µs (12 012 µs) plus `flash_delay_us` (section 7.4.3) | Tasks V6-T2, V7-T1, firmware, camera probe |
 | O10 | A camera gain that changes with the session distance (the study examined only a wider flash) | Task V3-T5 or V5 |
 | O11 | Shots with a VLA above 24 degrees and a ball that is not on the target line (tee positions) in the common view | Task V2-T4 (shot sets) |
 | O12 | A strobe position that gives a smaller bias (for example the emitters closer to each line of sight) | Enclosure design |
+| O13 | The impact sound comes in the blank window of the firmware for all the patterns of section 7.4 (issue #162) | Firmware |
+| O14 | The brightness of the real mat, tee and ball in infrared light with 8 flashes, and the light of the last flash, on the first board (section 7.4.5, 7.4.7) | Stage 1 and 2 tests, task V3-T11 |
+| O15 | The acceptance of the selected pattern by the owner. Then the firmware settings of section 7.4.6 | Owner, firmware |
 
 ## 18. How to make the numbers again
 
@@ -504,7 +720,7 @@ From `software/host`:
 
     uv run python -m flopshot.synth.study --out ../docs/camera-geometry-study
 
-The command uses fixed seeds. The same command gives the same files. It takes approximately 9 minutes. It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
+The command uses fixed seeds. The same command gives the same files. It takes approximately 15 minutes (2 processor cores). It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
 
 | Module | Contents |
 | --- | --- |
@@ -517,6 +733,7 @@ The command uses fixed seeds. The same command gives the same files. It takes ap
 | `flopshot/synth/study/fixture.py` | FX-1 (appendix A of the fixture specification), the fixture view |
 | `flopshot/synth/study/optics.py` | Focus, light, first-order spin and club speed |
 | `flopshot/synth/study/printed.py` | The printed numbers of the Vision 1 documents |
-| `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of the recommendation |
+| `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, mount bar |
+| `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4) |
 
 The tests are in `software/host/tests/test_synth_study.py`. They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
