@@ -46,8 +46,8 @@ Physics of the impact (first values from the sources below; not measured with th
   sum: the head turns and bends the shaft during the contact. A driver at 45 m/s with a smash
   factor of 1.48 gives ``V'`` = 0.66 ``V``; then ``(v_ball - V') / V`` = 0.82, the coefficient of
   restitution limit of the USGA (0.822). A 7-iron gives 0.78 ``V``, a pitching wedge 0.82 ``V``.
-- Head dimensions. The USGA limits for a wood head: 127 mm heel to toe, 127 mm front to back,
-  71 mm high, 460 cm3. A 460 cm3 driver head is approximately 116 mm x 110 mm x 60 mm. An iron
+- Head dimensions. The USGA limits for a wood head (Equipment Rules): 127 mm (5 in) or less
+  heel to toe and more than front to back, 71 mm (2.8 in) or less high, 460 cm3. A 460 cm3 driver head is approximately 116 mm x 110 mm x 60 mm. An iron
   blade is approximately 76 mm to 80 mm heel to toe and 45 mm to 55 mm high at the toe (first
   values). The hosel of an iron is approximately 65 mm to 75 mm long.
 
