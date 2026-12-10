@@ -19,6 +19,7 @@ flopshot-camera-probe = "flopshot.cameras.probe:main"
 flopshot-sim = "flopshot.sim.cli:main"
 flopshot-link-check = "flopshot.link.check:main"
 flopshot-record = "flopshot.runner.cli:main"
+flopshot-opengolfsim-test = "flopshot.output.cli:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
 
