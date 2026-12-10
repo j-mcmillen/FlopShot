@@ -227,7 +227,7 @@ Depends on: Vision 1. No board is necessary.
 | V2-T3 | #71 | `vision` | Club head, player, marked balls, the calibration fixture, the calibration target and a background in the synthetic images |
 | V2-T4 | #72 | `vision` | Shot sets: full swings for each club, chips, different tee positions, a unit that moved, difficult images |
 | V2-T5 | #73 | `vision`, `capture-app` | Benchmark runner: does the analysis on sessions, compares with the truth, writes a report. It runs in CI. |
-| V2-T6 | #74 | `vision`, `design` | Camera geometry study: accuracy against the camera arrangement, for 0.5 m to 0.7 m. It gives the requirements for the enclosure and the fixture. |
+| V2-T6 | #74 | `vision`, `design` | Camera geometry study: accuracy against the camera arrangement, for 0.5 m to 0.7 m. It gives the requirements for the enclosure and the fixture. Result: [the camera geometry study](camera-geometry-study.md). |
 | V2-T7 | #131 | `vision`, `capture-app` | Session player: the app plays a synthetic session as live shots, with the simulated controller |
 
 Complete when: A synthetic session opens in the shot browser as a real session does. The app can play a synthetic session as live shots. The benchmark report runs with an empty analysis.

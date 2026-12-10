@@ -20,6 +20,7 @@ The documents give the functions that the software must have and the rules from 
 | [docs/shot-record-format.md](docs/shot-record-format.md) | How the capture app stores each shot (draft), with an example session. Section 5.9: the image labels (`annotations.json`). Section 12: the analysis result (`analysis.json`). |
 | [docs/dataset-export.md](docs/dataset-export.md) | Format of the data set export of the shot browser |
 | [docs/vision-plan.md](docs/vision-plan.md) | Plan for the vision software (the analysis) and the OpenGolfSim output: design outline, milestones and tasks (draft) |
+| [docs/camera-geometry-study.md](docs/camera-geometry-study.md) | Camera geometry study (task V2-T6): the position of the two cameras, the flash pattern, the accuracy from 0.5 m to 0.7 m, the requirements for the enclosure and the fixture (draft). [docs/camera-geometry-study/](docs/camera-geometry-study/) has its result tables. |
 | [docs/vision-design.md](docs/vision-design.md) | Design of the analysis: steps, data types, detector interface, error model, quality flags (draft) |
 | [docs/vision-frames.md](docs/vision-frames.md) | Coordinate frames, sign conventions, relation to the OpenGolfSim values, worked examples (draft) |
 | [docs/calibration-fixture-spec.md](docs/calibration-fixture-spec.md) | Calibration fixture: ball positions, tolerances, sight line, spirit level, fixture definition, what the app examines (draft) |
