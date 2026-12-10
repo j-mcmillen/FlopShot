@@ -57,6 +57,9 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     # section 4.3) and the flash index of truth.json (shot record format section 13).
     "synth/session.py": frozenset({"flash"}),
     "synth/truth.py": frozenset({"flash"}),
+    # The flash index of the object truth in truth.json (shot record format section 13.4).
+    "synth/objects/club.py": frozenset({"flash"}),
+    "synth/objects/marked.py": frozenset({"flash"}),
 }
 
 
