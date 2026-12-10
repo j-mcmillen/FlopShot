@@ -26,7 +26,8 @@ use it):
     records after the movement), with and without a background.
 ``difficult-glare``, ``difficult-round``, ``difficult-out``
     Glare patches on the wall; round bright objects near the flight of the ball; more flashes
-    after the impact until a ball image is cut by the edge of an image or is outside it.
+    after the impact until a ball image is cut by the edge of an image or is outside it (8
+    flashes at most, then a longer time between the flashes: docs/safety.md section 2.4).
 ``club-cover``
     The club head and a unit behind the ball (camera A 0.20 m behind the reference point, the
     limit of calibration-fixture-spec.md section 6.1), the first flash 20 us to 700 us after the
@@ -63,6 +64,11 @@ DEFAULT_WINDOW_US: tuple[float, float | None] = (100.0, None)
 #: The window of the club-cover set: the first flash in the contact phase of the club model
 #: (approximately 450 us, ``flopshot.synth.objects.club``) or soon after it (issue #166).
 COVER_WINDOW_US: tuple[float, float | None] = (20.0, 700.0)
+#: The difficult-out set: after 8 flashes (docs/safety.md section 2.4), the time between the
+#: flashes increases in steps of ``OUT_PERIOD_STEP_US`` up to ``OUT_PERIOD_MAX_US`` until a ball
+#: image leaves the image.
+OUT_PERIOD_STEP_US = 250
+OUT_PERIOD_MAX_US = 10_000
 #: Camera A along the target line for the club-cover set: the limit of the placement
 #: (calibration-fixture-spec.md section 6.1: 0.20 m behind to 0.20 m in front).
 COVER_ALONG_M = -0.20
@@ -383,9 +389,9 @@ def _defs() -> list[SetDef]:
         SetDef(
             "difficult-out",
             72_107,
-            "Full swings with more flashes after the impact (profile interval) until a ball "
-            "image is cut by the edge of an image or is outside it: a ball that goes out of "
-            "the frame.",
+            "Full swings with more flashes after the impact until a ball image is cut by the "
+            "edge of an image or is outside it: a ball that goes out of the frame. 8 flashes "
+            "at most, then a longer time between the flashes (docs/safety.md section 2.4).",
             "V4-T1, V4-T2, V4-T5, V4-T7",
             "none",
             _counts(50, 1),

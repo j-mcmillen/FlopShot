@@ -144,21 +144,23 @@ def pattern(
     *,
     before: int | None = None,
     after: int | None = None,
+    period_us: int | None = None,
 ) -> FlashPattern:
     """The flashes of the profile around the impact (``ShotSpec.impact_us``: ``launch_us`` for a
     shot without a contact phase). ``first_after_us``: the image time of the first flash after
     the impact, from the impact. ``before``/``after``: other numbers of flashes before and after
-    the impact (None: the profile). The pattern must stay in the range of docs/safety.md
-    section 2.4."""
+    the impact (None: the profile). ``period_us``: another time between the flashes (None: the
+    profile). The pattern must stay in the range of docs/safety.md section 2.4."""
     n_before = profile.before if before is None else before
     n_after = profile.after if after is None else after
-    if n_before + n_after > SAFETY_FLASHES_MAX:
-        raise ValueError("more flashes than the range of docs/safety.md section 2.4")
+    period = profile.period_us if period_us is None else int(period_us)
+    if n_before + n_after > SAFETY_FLASHES_MAX or period < SAFETY_PERIOD_MIN_US:
+        raise ValueError("the pattern is outside the range of docs/safety.md section 2.4")
     return pattern_around_launch(
         impact_us,
         before=n_before,
         after=n_after,
-        period_us=profile.period_us,
+        period_us=period,
         width_us=profile.width_us,
         first_after_us=first_after_us,
     )

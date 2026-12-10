@@ -36,7 +36,12 @@ from flopshot.synth.sets.manifest import (
     platform_key,
     read_json,
 )
-from flopshot.synth.sets.profiles import unit
+from flopshot.synth.sets.profiles import (
+    SAFETY_FLASHES_MAX,
+    SAFETY_PERIOD_MIN_US,
+    Profile,
+    unit,
+)
 
 #: The sets of the issue bullets (each bullet is one set or more).
 ISSUE_SETS = {
@@ -245,21 +250,44 @@ def test_the_set_name_is_in_the_synthetic_mark(ci_out: Path) -> None:
 
 
 def test_the_study_profile_has_its_own_set_name_and_pattern() -> None:
-    job = jobs(sets=["two-images"], profiles=["study"], size="ci", distances=[0.6])[0]
-    spec = job.spec()
-    assert spec.set_name == "two-images-study"
-    (item,) = spec.items
-    assert item.pattern.count == 7 and item.pattern.period_us == 2000
-    rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.launch_us]
-    assert len(rest) == 5  # two-images: only 2 flashes after the impact
-    rig, _ = unit(PROFILES["study"], 0.6)
-    assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.25)
-    toe = math.degrees(math.acos(rig.R_unit_cam_b[2, 2]))
-    assert toe == pytest.approx(2 * math.degrees(math.atan(0.125 / 0.60)), abs=1e-6)
-    job = jobs(sets=["full-driver"], profiles=["study"], size="ci", distances=[0.6])[0]
-    item = job.spec().items[0]
-    rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.launch_us]
-    assert item.pattern.count == 7 and len(rest) == 2
+    """``study``: the decided arrangement and the selected pattern (8 flashes, 1750 us, 2 + 6);
+    ``study-7``: the alternative (7 flashes, 2000 us, 2 + 5)."""
+    for profile, count, period in (("study", 8, 1750), ("study-7", 7, 2000)):
+        job = jobs(sets=["two-images"], profiles=[profile], size="ci", distances=[0.6])[0]
+        spec = job.spec()
+        assert spec.set_name == f"two-images-{profile}"
+        (item,) = spec.items
+        assert item.pattern.count == count and item.pattern.period_us == period
+        rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.impact_us]
+        assert len(rest) == count - 2  # two-images: only 2 flashes after the impact
+        rig, _ = unit(PROFILES[profile], 0.6)
+        assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.25)
+        toe = math.degrees(math.acos(rig.R_unit_cam_b[2, 2]))
+        assert toe == pytest.approx(2 * math.degrees(math.atan(0.125 / 0.60)), abs=1e-6)
+        assert toe / 2 == pytest.approx(11.8, abs=0.05)
+        job = jobs(sets=["full-driver"], profiles=[profile], size="ci", distances=[0.6])[0]
+        item = job.spec().items[0]
+        rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.impact_us]
+        assert item.pattern.count == count and len(rest) == 2
+
+
+def test_the_patterns_are_in_the_range_of_the_safety_calculation() -> None:
+    """docs/safety.md section 2.4: 8 flashes or fewer, 1500 us or more apart. Each profile and
+    each pattern of each set (``ci`` plans of all the sets; the full plan of difficult-out,
+    which adds flashes)."""
+    for p in PROFILES.values():
+        assert p.count <= SAFETY_FLASHES_MAX and p.period_us >= SAFETY_PERIOD_MIN_US
+    with pytest.raises(ValueError, match="safety"):
+        Profile("x", 0.25, True, count=9, period_us=1750, before=2)
+    with pytest.raises(ValueError, match="safety"):
+        Profile("x", 0.25, True, count=8, period_us=1400, before=2)
+    todo = jobs(profiles=list(PROFILES), size="ci", distances=[0.5])
+    todo += jobs(sets=["difficult-out"], profiles=list(PROFILES), size="full", distances=[0.7])
+    for job in todo:
+        for item in job.spec().items:
+            offsets = item.pattern.offsets()
+            assert len(offsets) <= SAFETY_FLASHES_MAX, job.key
+            assert min(np.diff(offsets), default=SAFETY_PERIOD_MIN_US) >= SAFETY_PERIOD_MIN_US
 
 
 def test_the_default_profile_is_the_firmware_default_pattern(ci_out: Path) -> None:
@@ -273,47 +301,58 @@ def test_the_default_profile_is_the_firmware_default_pattern(ci_out: Path) -> No
 
 
 def test_club_cover_reaches_the_ball_image(ci_out: Path) -> None:
-    """The club head covers a part of the first ball image after the impact, with the unit
-    behind the ball (camera A 0.20 m behind the reference point, the placement limit)."""
+    """The club head covers a part of the first ball image after the impact in camera A, with
+    the unit behind the ball (camera A 0.20 m behind the reference point, the placement
+    limit). The first flash is in the contact phase or soon after it. Never the full image
+    (issue #166)."""
     covers: dict[float, list[float]] = {}
     for e in _entries(ci_out, "club-cover"):
         for t in _truths(ci_out, e):
             r = np.array(t["geometry"]["R_unit_fixture"])
             tt = np.array(t["geometry"]["t_unit_fixture"])
             assert -(tt @ r)[0] == pytest.approx(-0.20)
-            after = [f for f in t["objects"]["club"]["flashes"] if not f["before_impact"]]
-            first = max(after[0]["cameras"][c]["ball_covered"] for c in "ab")
-            covers.setdefault(e["distance_m"], []).append(first)
+            club = t["objects"]["club"]
+            assert t["times"]["impact_us"] == pytest.approx(club["contact_us"])
+            after = [f for f in club["flashes"] if not f["before_impact"]]
+            assert 20.0 <= after[0]["t_us"] - club["contact_us"] <= 700.0
+            covers.setdefault(e["distance_m"], []).append(after[0]["cameras"]["a"]["ball_covered"])
     assert set(covers) == set(DISTANCES_M)
     for values in covers.values():
-        assert all(v > 0.0 for v in values)
-    assert min(covers[0.5]) > 0.04
+        assert all(0.05 < v < 0.8 for v in values)
     assert max(covers[0.7]) < max(covers[0.5])
 
 
 def test_club_cover_of_the_full_size_plan() -> None:
-    """The covered fraction for the 100 shots of the full set at each distance, from the object
-    truth of the plan (no render). The numbers are in the pull request."""
+    """The covered fraction for each tenth shot of the full set at each distance, from the object
+    truth of the plan (no render). The pull request of issue #166 gives the numbers of all the
+    shots: camera A covers a part of each first image after the impact (up to approximately
+    0.7 at 0.5 m), never the full image; camera B of the decided arrangement (in front of the
+    face) covers only the part that the face cuts from the compressed ball."""
     from flopshot.synth.objects import ClubOptions, SceneOptions, record_objects
 
     (session,) = plan_set("club-cover", "full")
-    for d, lo in ((0.5, 0.02), (0.6, 0.01), (0.7, 0.0)):
-        spec = session_spec(
-            "club-cover", session, profile="default", distance_m=d, scale=0.25, seed=1
-        )
-        values = []
-        for item in spec.items[::10]:
-            objs = record_objects(
-                SceneOptions(club=ClubOptions()),
-                item.shot,
-                item.geometry,
-                spec.rig,
-                item.pattern,
-                club_label=item.club,
+    for profile in ("default", "study"):
+        for d in DISTANCES_M:
+            spec = session_spec(
+                "club-cover", session, profile=profile, distance_m=d, scale=0.25, seed=1
             )
-            after = [f for f in objs.objects_truth["club"]["flashes"] if not f["before_impact"]]
-            values.append(max(after[0]["cameras"][c]["ball_covered"] for c in "ab"))
-        assert min(values) > lo
+            a_values, b_values = [], []
+            for item in spec.items[::10]:
+                objs = record_objects(
+                    SceneOptions(club=ClubOptions()),
+                    item.shot,
+                    item.geometry,
+                    spec.rig,
+                    item.pattern,
+                    club_label=item.club,
+                )
+                flashes = objs.objects_truth["club"]["flashes"]
+                after = [f for f in flashes if not f["before_impact"]]
+                a_values.append(max(f["cameras"]["a"]["ball_covered"] for f in after))
+                b_values.append(max(f["cameras"]["b"]["ball_covered"] for f in after))
+            assert min(a_values) > 0.0 and max(a_values) < 0.8
+            if profile == "study":
+                assert max(b_values) < 0.1
 
 
 def test_two_images_have_two_flashes_after_the_impact(ci_out: Path) -> None:

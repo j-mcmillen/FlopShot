@@ -195,7 +195,8 @@ def shot_pattern(
     window of the set (the window is from the impact: ``ShotSpec.impact_us``, the start of the
     contact phase of the club model, or ``launch_us`` without it), and the changes of
     ``two_after`` and ``until_out`` (more flashes after the impact until a ball image leaves the
-    image of a camera, 8 flashes at most: the range of docs/safety.md section 2.4)."""
+    image of a camera, 8 flashes at most; then a longer time between the flashes: the range of
+    docs/safety.md section 2.4 is 8 flashes or fewer, 1500 us or more apart)."""
     lo, hi = session.window_us
     top = float(profile.period_us - 100) if hi is None else float(hi)
     first_after = lo + sp.phase * (top - lo)
@@ -211,6 +212,11 @@ def shot_pattern(
     ):
         after += 1
         pat = pattern(profile, impact, first_after, after=after)
+    # 8 flashes: a longer time between the flashes (also in the range of section 2.4).
+    period = profile.period_us
+    while not leaves_image(shot, geometry, rig, pat) and period < plans.OUT_PERIOD_MAX_US:
+        period += plans.OUT_PERIOD_STEP_US
+        pat = pattern(profile, impact, first_after, after=after, period_us=period)
     return pat
 
 
