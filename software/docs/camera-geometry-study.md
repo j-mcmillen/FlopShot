@@ -35,7 +35,7 @@ The command `python -m flopshot.synth.study` calculates each number of this docu
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 9 December 2026 | The study: arrangement, flash pattern, accuracy, enclosure, fixture |
-| 2 | 10 December 2026 | The owner decided the arrangement (0.25 m, cameras turned toward each other) and a maximum of 8 flashes. New: the comparison of 7 and 8 flashes for this arrangement and the selected pattern (section 7.4), the turn angle (section 6.3), the mount bar (section 13.1). The tables of revision 1 do not change. |
+| 2 | 10 December 2026 | The owner decided the arrangement (0.25 m, cameras turned toward each other) and a maximum of 8 flashes. New: the comparison of 7 and 8 flashes for this arrangement and the selected pattern (section 7.4), the turn angle (section 6.3), the mount bar (section 13.1), the rendered check of the selected pattern (section 9.4), the ball at rest with the tee and the mat (section 9.5). The tables of revision 1 do not change. |
 
 This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). The first detector (task V4-T1) does not exist. Thus the study uses a reference estimator for the centres of the rendered ball images (section 4.3). The result of the real detector can be different. Tasks V4-T1 and V4-T7 must measure the centre error again.
 
@@ -59,6 +59,15 @@ This document does not change the Vision 1 documents. Section 15 lists the numbe
 | Exposure calculation | [The safety document](../../docs/safety.md), section 2.4, covers the two patterns (7 or 8 flashes, 1500 µs or more apart, a flash width to 52 µs). The owner must accept it. The calibration flashes stay open (task V3-T9). | 7.3 |
 | Strobe position | Between the two cameras, near the centre of the baseline (0.05 m above it in the study) | 9, 13 |
 | Focus | One focus setting at 0.58 m. With F2.0 the geometric blur is 0.77 px at 0.5 m and at 0.7 m | 11 |
+
+**The choice for the owner: 8 flashes (selected) or 7 flashes (alternative).**
+
+| Pattern | Smallest margin, 0.5 m to 0.7 m | Largest centre error that passes | Flashes for each shot | Sequence |
+| --- | --- | --- | --- | --- |
+| Selected: 8 flashes (2 + 6), 1750 µs | 24 % | 0.35 px | 8 | 12 262 µs |
+| Alternative: 7 flashes (2 + 5), 2000 µs | 11 % | 0.25 px | 7 | 12 012 µs |
+
+**The rule of the selection changed in revision 2.** Revision 1 selected the fewest flashes first: that gave 7 flashes. Revision 2 selects first the pattern that passes with the largest centre error, because the centre error of the real detector is the largest unknown of the study (section 9.1: a spread of approximately 0.25 px and a bias of approximately 1 px with the reference estimator; section 9.4: a spread of 0.321 px at 0.5 m with the selected pattern). Safety section 2.4 covers the two patterns. If the owner prefers the fewest flashes, the alternative passes all targets with a margin of 11 % (section 7.4).
 
 ### 3.2 First targets of Vision 4 at 0.5 m and 0.7 m
 
@@ -98,6 +107,9 @@ What changes the result:
 | --- | --- | --- |
 | What the selected pattern needs from the trigger | The first flash 3500 µs before the impact (2 × 1750 µs), the sequence 12 262 µs, a camera exposure of 12 262 µs + `flash_delay_us`. The impact sound comes in the blank window of the firmware (issue #162). | 7.4.3 |
 | Objects that do not move, 8 flashes against 7 | The tee is saturated with 7 and with 8 flashes. At 0.5 m the mat at the foot of the tee is above the threshold of the detector with 7 and with 8 flashes (48 and 55 grey levels). The ball at rest gets only the 2 flashes before the impact: the same for 7 and 8 flashes. No moving ball image is saturated. 8 flashes do not change a result of this check. | 7.4.5 |
+| Ball at rest | At 0.5 m the reference estimator finds no circle for the ball at rest (with 2 and with 1 flash before the impact): its region joins the tee and the mat. At 0.6 m and 0.7 m the position error is 1.7 mm or less (9 µs of launch time at 60 m/s). | 9.5 |
+| Rendered check of the selected pattern | Spread 0.211 px to 0.321 px, the same bias as before; the end-to-end values pass | 9.4 |
+| Camera exposure | 12 462 µs or more for the selected pattern: 3.88 times the exposure of the firmware default. The light that is not from the strobe increases in the same ratio. Not examined. | 7.4.3, O16 |
 | Ball image diameter | 113.8 px at 0.5 m, 94.8 px at 0.6 m, 81.3 px at 0.7 m | 10 |
 | Ball image size for measured spin | Sufficient in the first-order estimate. Task V8-T1 must confirm it with the real marking pattern | 10 |
 | Light on the ball at 0.7 m | 0.508 of the light at 0.5 m (mean grey level of the rendered images; the inverse square gives 0.510) | 12 |
@@ -356,6 +368,7 @@ Table `pattern_candidates`. Lead: the first flash before the impact (`B` × Δt,
 | 2 + 6, 2000 µs | 4000 µs | 14 012 µs | 14 212 µs | 15 512 µs | 3458 to 6041 µs |
 
 - The study assumes that the image time of the first flash after the impact is 0 to Δt after the impact (assumption S5). Thus the first flash comes (`B` − 1) × Δt to `B` × Δt before the impact (1750 µs to 3500 µs for the selected pattern). The trigger must come `B` × Δt plus the camera delay plus `flash_delay_us` before the impact (vision-design 5.1). If it comes later, the frame can have fewer flashes before the impact.
+- **The camera exposure is long.** The selected pattern needs 12 462 µs or more: 3.88 times the 3212 µs of the firmware default (3 flashes, 1500 µs) (column `exposure_ratio_default`). The 850 nm filter passes the part of sunlight and of lamp light at 850 nm. That light increases in proportion to the exposure; the light of the strobe does not. The renderer has no light that is not from the strobe (assumption A7). O16 lists this.
 - **For all candidates, the impact sound comes in the blank window.** A shorter pattern does not correct this. Issue #162 gives the possible changes of the firmware.
 - The selected pattern needs a lead of 3500 µs: 500 µs less than the alternative. The radar detector evaluates blocks of 5 ms (issue #162).
 
@@ -388,7 +401,7 @@ An object that does not move gets the light of each flash (vision-design 5, fact
 
 (Each value is the worst of the three intervals, the two cameras and the two shot classes.)
 
-- **The ball at rest gets only the flashes before the impact.** Its saturation is the same for 7 and 8 flashes. With 2 flashes before the impact it is saturated at 0.5 m and 0.6 m. The vision design accepts this (vision-design 7.3, 8.2 step 1). With 1 flash before the impact, less than 1 % of its pixels are at 255 (table `pattern_light`).
+- **The ball at rest gets only the flashes before the impact.** Its saturation is the same for 7 and 8 flashes. With 2 flashes before the impact it is saturated at 0.5 m and 0.6 m. The vision design accepts this (vision-design 7.3, 8.2 step 1). Section 9.5 gives the centre error of the ball at rest: at 0.5 m the reference estimator finds no circle, because its region joins the tee and the mat. With 1 flash before the impact, less than 1 % of its pixels are at 255 (table `pattern_light`).
 - **The tee is saturated with 7 and with 8 flashes** (more than half of its pixels at all distances).
 - **The mat near the unit is above the threshold of the detector in approximately one fifth of the frame** with 7 and with 8 flashes. This is the mat between the unit and the ball (the bottom of the frame). At 0.5 m the mat at the foot of the tee is above the threshold with 7 and with 8 flashes. Then the region of the ball at rest joins the tee and the mat. The moving ball images are above this part of the mat: the mat around them is 12 grey levels or less.
 - **8 flashes do not change a result of this check.** They give 1/7 more light to the tee and the mat. No moving ball image is saturated (the flag `saturated` of vision-design 10.1 needs more than 0.1). The smallest contrast of a moving image (66 grey levels with the light of the last flash) is more than the step of the threshold (40 grey levels).
@@ -430,7 +443,9 @@ The number of flashes before the impact is not a firmware setting. It comes from
 | The images in the common view | Calculated for the nominal lens and the placement of the study (S3). The real common view depends on the lens, the turn of the real mount and the place of the unit. |
 | The lead, the sequence and the exposure | Calculated from the pattern. The camera delay and `flash_delay_us` must be measured on the first board (camera probe). The trigger lead of the radar is not measured (issue #162). |
 | The impact sound in the blank window | Calculated. The time after a flash that the microphone must ignore must be measured on the first board (issue #162). |
-| The brightness of the objects that do not move | Calculated with the renderer and its first values (albedo, strobe energy, no noise). The real mat, tee and ball in infrared light, the real gain and the real exposure must be measured. |
+| The brightness of the objects that do not move | Calculated with the renderer and its first values (albedo, strobe energy, no noise), one shot of each class. The real mat, tee and ball in infrared light, the real gain and the real exposure must be measured. |
+| The centre of the ball at rest | Calculated with the reference estimator, 4 frames for each case (section 9.5). The real detector must examine the ball at rest with the tee and the mat. |
+| The light that is not from the strobe | Not calculated (O16). |
 | The light of the last flash | From safety section 2.4 (a model of the current). No person measured it. |
 
 ## 8. Accuracy against the distance
@@ -526,6 +541,65 @@ Requirement FX-1 for the recommended arrangement is 0.239 px at 0.7 m (section 1
 
 This is the largest risk that the study found. The fixture solver (task V3-T4) must have a fit of the sphere outline that is much better than this estimator. Section 17 lists it.
 
+### 9.4 Moving ball images: the selected pattern and the alternative
+
+Revision 2 rendered the moving ball images again with the flashes after the impact of the selected pattern (6 images, 1750 µs) and of the alternative (5 images, 2000 µs): 16 shots for each distance and shot class, the strobe between the cameras, the same strobe energy, the lens blur and the noise (tables `pattern_rendered_centres` and `pattern_rendered_e2e`, function `step_pattern_rendered`).
+
+Centre error of the reference estimator (both classes):
+
+| Distance | Selected: images, spread, bias x of camera A / B | Alternative: images, spread, bias x of camera A / B |
+| --- | --- | --- |
+| 0.5 m | 309, **0.321 px**, +1.38 / −1.37 px | 258, 0.256 px, +1.33 / −1.29 px |
+| 0.6 m | 328, 0.211 px, +0.96 / −0.99 px | 279, 0.212 px, +0.97 / −0.98 px |
+| 0.7 m | 356, 0.252 px, +0.81 / −0.81 px | 302, 0.214 px, +0.81 / −0.76 px |
+
+End-to-end shot values, worst of the two shot classes, without the calibration terms:
+
+| Distance | Selected: speed / VLA / HLA, 95th percentile | Alternative: speed / VLA / HLA, 95th percentile |
+| --- | --- | --- |
+| 0.5 m | 0.544 % / 0.029 degree / 0.200 degree | 0.545 % / 0.018 degree / 0.272 degree |
+| 0.6 m | 0.515 % / 0.013 degree / 0.197 degree | 0.507 % / 0.011 degree / 0.119 degree |
+| 0.7 m | 0.506 % / 0.007 degree / 0.091 degree | 0.491 % / 0.007 degree / 0.131 degree |
+
+- The speed bias does not change with the pattern: −0.327 % to −0.466 % (selected) and −0.325 % to −0.446 % (alternative). It comes from the side light (section 9.1, O3).
+- The bias of the centre does not change with the pattern (approximately 0.8 px to 1.4 px toward the strobe).
+- The spread at 0.5 m is larger for the selected pattern (0.321 px). The selected pattern keeps more images of the fast driver at 0.5 m (3.6 against 3.1 for each shot), and the driver images have a larger spread (section 9.1). The Monte Carlo of the selected pattern passes up to `σc` = 0.35 px (section 7.4.2). Thus this spread is in its range. The spread of the alternative at 0.5 m (0.256 px) is just above 0.25 px, the largest value of the grid at which the alternative passes at all distances.
+- The HLA passes at all three distances with the two patterns. Each value comes from 16 shots only. The Monte Carlo (section 7.4.2) gives the 95th percentiles of the selection.
+
+### 9.5 Ball at rest with the tee and the mat
+
+The ball at rest gets the flashes before the impact. With 2 flashes it is saturated at 0.5 m (section 7.4.5). The study rendered the full frame (the ball, the tee and the mat, the lens blur, the noise) for the selected pattern (2 flashes before the impact) and, for comparison, for 8 flashes with 1 flash before the impact (`1 + 7`, 1750 µs). One driver shot, 4 frames with different noise for each row. The reference estimator measured the ball at rest with all the radial lines, and without the lines in a sector of 120 degrees around the down direction (the tee, as the seat of a fixture ball) (tables `rest_centre` and `rest_position`, function `step_rest`).
+
+All radial lines:
+
+| Distance | Flashes before the impact | Circle found | Pixels at 255 | Region / ball area | Centre error, camera A (x, y) | Centre error, camera B (x, y) | Position error X / Y / Z | Launch time error at 60 m/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.5 m | 2 | **0 of 4** | 0.61 | 18.6 (A), 23.1 (B) | - | - | - | - |
+| 0.5 m | 1 | **0 of 4** | 0.00 | 18.6 (A), 23.1 (B) | - | - | - | - |
+| 0.6 m | 2 | 4 of 4 | 0.22 (A), 0.21 (B) | 1.0 | +1.08, −0.13 px | −0.36, +0.76 px | 0.54 / −1.46 / 0.03 mm | 9 µs |
+| 0.6 m | 1 | 4 of 4 | 0.00 | 1.0 | +0.97, +0.93 px | +0.64, +2.57 px | 0.40 / −0.11 / −0.75 mm | 4 µs |
+| 0.7 m | 2 | 4 of 4 | 0.00 | 1.0 | +0.87, +0.23 px | −0.35, +0.63 px | 0.57 / −1.69 / −0.06 mm | 9 µs |
+| 0.7 m | 1 | 4 of 4 | 0.00 | 0.9 | **−3.38, +8.77 px** | **+2.01, +5.32 px** | **−2.35 / 7.69 / −4.50 mm** | **−54 µs** |
+
+Without the sector of the tee: at 0.5 m no circle (as above). At 0.6 m and 0.7 m the centre error is 1.44 px or less, the position error 2.29 mm or less and the launch time error 13 µs or less, with 1 and with 2 flashes before the impact.
+
+- **At 0.5 m the estimator finds no circle for the ball at rest, with 2 and with 1 flash before the impact.** The cause is not the saturation: the region above the threshold joins the tee and the mat (19 to 23 times the area of the ball). The mat near the unit is above the threshold (section 7.4.5).
+- At 0.6 m and 0.7 m with 2 flashes before the impact, the centre has the same bias toward the strobe as a moving image (approximately 1 px). The position error is 1.7 mm or less, mostly in depth (Y). It changes the launch time by approximately 9 µs at 60 m/s.
+- With 1 flash before the impact the ball at rest is darker than the saturated tee. At 0.7 m the radial lines toward the tee then find the edge of the tee: 8.77 px of error and 54 µs of launch time error. Without the sector of the tee the result is the same as with 2 flashes. Thus 1 flash before the impact does not correct the problem in this model.
+
+What uses the centre of the ball at rest (vision design):
+
+| Use | Section of the vision design | Without a ball at rest |
+| --- | --- | --- |
+| The launch time `launch_us` (the fitted path passes the ball at rest) | 8.4 step 5 | `launch_us` is `None` |
+| The position of the ball at rest `p0_unit` (stereo or radius depth) | 8.3, 8.4 | The position of the fit at the first image after the impact, moved back to the tee zone (8.4 step 6). The launch angles do not use it. |
+| The association of the moving images: the line passes within 3 radii of the ball at rest, the distance of the first moving image, the flashes at rest | 8.2 steps 1, 4, 5, 6 | The association has less information to resolve a covered first image |
+| The depth of the club point without a stereo club image | 8.6 step 2, assumption A8 | No depth of the ball at rest for the club point |
+
+The tee watcher (shot record format 5.8) and the movement check (vision-design 6.7) do not use the centre of the ball at rest of the shot frame: they use the watch frames and the background.
+
+Section 17 (O17) lists the options.
+
 ## 10. Ball image size and measured spin
 
 Table `ball_size`:
@@ -579,7 +653,7 @@ The strobe is near the cameras. The light on the ball decreases with the square 
 - A setting that changes with the session distance decreases the spread at 0.7 m (section 9.2). The session calibration gives the distance (vision-design 6.6). Two methods:
   - A wider flash: 12 µs × (D / 0.5)², thus 24 µs at 0.7 m. The study examined it (section 9.2). The motion blur increases (2.74 px at 0.7 m and 60 m/s, table `ball_size`). The radiation of each flash increases: the safety calculation must use this width (section 7.3).
   - A larger camera gain: no increase of the radiation, but the noise of the image increases. The study did not examine a gain change (the renderer adds the noise before the gain). Section 17 lists it.
-- The exposure time of each camera must contain all the flashes of the pattern (12 012 µs) plus `flash_delay_us`. The cameras see only the light of the strobe (assumption A7). Thus a longer exposure adds no light from the room if the filter works (task V3-T11).
+- The exposure time of each camera must contain all the flashes of the pattern (12 262 µs for the selected pattern, 12 012 µs for the alternative) plus `flash_delay_us`. The study assumes that the cameras see only the light of the strobe (assumption A7). The 850 nm filter does not stop sunlight and lamp light at 850 nm. That light increases with the exposure time (O16).
 
 ## 13. Requirements for the enclosure
 
@@ -713,6 +787,11 @@ The message tells that the model is first order and that a best fit is approxima
 | O13 | The impact sound comes in the blank window of the firmware for all the patterns of section 7.4 (issue #162) | Firmware |
 | O14 | The brightness of the real mat, tee and ball in infrared light with 8 flashes, and the light of the last flash, on the first board (section 7.4.5, 7.4.7) | Stage 1 and 2 tests, task V3-T11 |
 | O15 | The acceptance of the selected pattern by the owner. Then the firmware settings of section 7.4.6 | Owner, firmware |
+| O16 | The light that is not from the strobe. The exposure of the selected pattern (12 462 µs or more) is 3.88 times the exposure of the firmware default (3212 µs). The 850 nm filter passes sunlight and the light of lamps at 850 nm. This light increases with the exposure; the strobe light does not. The study does not model it (assumption A7). On the first real images: a frame with the same exposure and no flash in the room of the owner (window, lamps), and its grey level against the threshold of the detector (background + 40) | Stage 3 tests, task V3-T11, camera probe |
+| O17 | The ball at rest (section 9.5): at 0.5 m the reference estimator finds no circle (the region joins the tee and the mat). Options: a detector that limits the region of the ball at rest to the tee zone, or that ignores the edge points toward the tee; a darker surface under the unit and the tee; a lower camera gain (it also decreases the contrast of the moving images: 66 grey levels or more at 0.7 m, section 7.4.5); a different strobe position or angle that gives less light to the mat near the unit; a shorter flash (the firmware has one `flash_width_us` for all the flashes: it also decreases the light of the moving images). 1 flash before the impact does not correct it in this model, and it removes the club speed from the images. | Task V4-T1, V4-T2, enclosure design, owner |
+| O18 | The brightness check of section 7.4.5 uses one shot of each class and no noise. Examine more shots, the noise and the real detector | Task V4-T1 |
+| O19 | The profile `study` of the shot sets (`flopshot/synth/sets/profiles.py`) and its line in the vision plan (profiles table) use 7 flashes, 2000 µs ("the recommendation of the study", "the safety calculation is open"). They must use the selected pattern after the owner accepts it, with a link to safety section 2.4 | Design revision after this study |
+| O20 | Done in revision 2: the rendered moving images and the end-to-end values for 6 images after the impact (the selected pattern) and for the alternative (section 9.4) | - |
 
 ## 18. How to make the numbers again
 
@@ -720,7 +799,7 @@ From `software/host`:
 
     uv run python -m flopshot.synth.study --out ../docs/camera-geometry-study
 
-The command uses fixed seeds. The same command gives the same files. It takes approximately 15 minutes (2 processor cores). It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
+The command uses fixed seeds. The same command gives the same files. It takes approximately 20 minutes (2 processor cores). With the option `--cache <folder>`, the command keeps each stage in the folder. A new run with the same folder continues from the last stage that is complete. Thus the command can run in parts of a few minutes. The files are the same with and without the cache. Delete the folder after a change of the code. It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
 
 | Module | Contents |
 | --- | --- |
@@ -733,7 +812,7 @@ The command uses fixed seeds. The same command gives the same files. It takes ap
 | `flopshot/synth/study/fixture.py` | FX-1 (appendix A of the fixture specification), the fixture view |
 | `flopshot/synth/study/optics.py` | Focus, light, first-order spin and club speed |
 | `flopshot/synth/study/printed.py` | The printed numbers of the Vision 1 documents |
-| `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, mount bar |
-| `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4) |
+| `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, the ball at rest, mount bar |
+| `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4), `step_pattern_rendered` and `step_rest` give sections 9.4 and 9.5 |
 
 The tests are in `software/host/tests/test_synth_study.py`. They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
