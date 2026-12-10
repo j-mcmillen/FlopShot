@@ -423,6 +423,7 @@ SEND_CALLS = frozenset(
         "write_line",
         "_send_line",
         "_write_bytes",
+        "_send",  # the send method of a test transport (test_core_stop_path.FakeController)
         "write",
         "writelines",
         "send",
@@ -527,28 +528,45 @@ def test_the_data_key_is_never_sent() -> None:
 
 
 def _send_methods() -> set[str]:
-    """The methods of the link classes that send or write a line, with a parameter for it:
-    the link client, the SafeLink, the ArmLink, the transport and each of its subclasses."""
-    import inspect
-
-    from flopshot.link import transport
-    from flopshot.link.client import LinkClient
-
-    classes: list[type] = [LinkClient, SafeLink, ArmLink, transport.Transport]
-    todo = list(transport.Transport.__subclasses__())
-    while todo:
-        cls = todo.pop()
-        classes.append(cls)
-        todo += cls.__subclasses__()
-    assert {"SerialTransport", "TcpTransport"} <= {c.__name__ for c in classes}
+    """The methods that send or write a line, with a parameter for it, from the SOURCE TEXT
+    (the AST): each class of the link package (the client, the transports, the check tool,
+    the link log) and of core/safety.py (SafeLink, ArmLink), and each class of the package
+    with a transport class as a base. All classes and all branches of the source count, on
+    each platform. Not a run-time list: ``__subclasses__`` also gives the test doubles that
+    other tests loaded, so the result would depend on the test order."""
+    trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in sorted(SRC.rglob("*.py"))}
+    link_modules = {p for p in trees if p.is_relative_to(SRC / "link")}
+    link_modules.add(SRC / "core" / "safety.py")
+    classes: dict[str, ast.ClassDef] = {}
+    transports = {"Transport"}
+    changed = True
+    while changed:
+        changed = False
+        for p, tree in trees.items():
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ClassDef) or id(node) in {
+                    id(c) for c in classes.values()
+                }:
+                    continue
+                bases = {_name(b) for b in node.bases}
+                if p in link_modules or bases & transports:
+                    classes[f"{p.relative_to(SRC).as_posix()}:{node.name}"] = node
+                    if bases & transports or node.name == "Transport":
+                        transports.add(node.name)
+                    changed = True
+    assert {"Transport", "SerialTransport", "TcpTransport", "SafeTransport"} <= transports
+    assert {"LinkClient", "SafeLink", "ArmLink"} <= {c.name for c in classes.values()}
     found: set[str] = set()
-    for cls in classes:
-        for name, member in vars(cls).items():
-            if not inspect.isfunction(member) or not SEND_METHOD_NAME.search(name):
+    for cls in classes.values():
+        for item in cls.body:
+            if not isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
                 continue
-            params = list(inspect.signature(member).parameters)[1:]  # not self
-            if params:
-                found.add(name)
+            if not SEND_METHOD_NAME.search(item.name):
+                continue
+            a = item.args
+            params = [*a.posonlyargs, *a.args][1:] + a.kwonlyargs
+            if params or a.vararg or a.kwarg:
+                found.add(item.name)
     return found
 
 
