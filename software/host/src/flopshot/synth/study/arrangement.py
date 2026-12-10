@@ -1,0 +1,173 @@
+"""Camera arrangements of the study and their placement at a session distance.
+
+The enclosure is not designed (vision-design.md section 2). An arrangement is what the
+enclosure fixes:
+
+- ``baseline_m``: the distance between the optical centres of camera A and camera B. The
+  baseline is horizontal and along the X axis of camera A (calibration-fixture-spec.md section
+  6.1, vision-frames.md section 14): camera B is toward the target for a right-handed player.
+- ``orientation``: ``"parallel"`` (the two optical axes are parallel) or ``"toed"`` (each
+  camera is turned toward the other camera by the toe angle ``atan(b / 2 / converge_m)``, so
+  that the two optical axes cross at ``converge_m`` in front of the centre of the baseline).
+
+The placement at a session is what the user does (a setup requirement of this study, first
+value). The cameras are level and at ``height_m`` above the mat (assumption A3 of
+vision-design.md: camera A looks approximately horizontal and perpendicular to the target line).
+The centre of the baseline is opposite the point ``view_centre_x_m`` of the target line. The
+user puts the unit so that the tee is ``tee_margin_m`` from the left edge of the common view
+(the side where the club comes from, vision-frames.md section 12). The session distance is
+``|t_unit_fixture|``: from camera A to the reference point (vision-frames.md section 6.3).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+
+from flopshot.synth.camera import SensorModel, StereoRig, stereo_rig
+from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
+from flopshot.synth.geometry import SessionGeometry
+
+Orientation = Literal["parallel", "toed"]
+
+#: First values of the study (setup requirements, see the module text).
+HEIGHT_M = 0.10
+CONVERGE_M = 0.60
+TEE_MARGIN_M = 0.08
+#: Height of the centre of the ball at rest above the mat (ShotSpec default, on a tee).
+BALL_HEIGHT_M = 0.030
+
+
+@dataclass(frozen=True, slots=True)
+class Arrangement:
+    baseline_m: float
+    orientation: Orientation = "toed"
+    converge_m: float = CONVERGE_M
+    height_m: float = HEIGHT_M
+
+    @property
+    def toe_deg(self) -> float:
+        """The turn of each camera toward the other camera (0 for parallel cameras)."""
+        if self.orientation == "parallel":
+            return 0.0
+        return math.degrees(math.atan(self.baseline_m / 2.0 / self.converge_m))
+
+    @property
+    def label(self) -> str:
+        return f"b{self.baseline_m * 1000:.0f}-{self.orientation}"
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Placement:
+    """An arrangement at one session distance: the rig, the session geometry, and the
+    positions of the two optical centres in the fixture frame."""
+
+    arrangement: Arrangement
+    distance_m: float
+    rig: StereoRig
+    geometry: SessionGeometry
+    cam_a_fixture_m: np.ndarray
+    cam_b_fixture_m: np.ndarray
+    view_centre_x_m: float
+
+
+def _camera_axes(z: np.ndarray, y_rig: np.ndarray) -> np.ndarray:
+    """Columns x, y, z of an upright camera with the optical axis ``z``: ``x = y_rig x z``."""
+    z = z / np.linalg.norm(z)
+    x = np.cross(y_rig, z)
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    return np.stack([x, y, z], axis=1)
+
+
+def _place(
+    arr: Arrangement, distance_m: float, x_c: float, sensor: SensorModel | None = None
+) -> Placement:
+    h, b = arr.height_m, arr.baseline_m
+    x_a = x_c - b / 2.0
+    lat2 = distance_m**2 - x_a**2 - (h - 0.0) ** 2
+    if lat2 <= 0:
+        raise ValueError("the distance is too small for this placement")
+    y_m = -math.sqrt(lat2)
+    mid = np.array([x_c, y_m, h])
+    z_rig = np.array([0.0, 1.0, 0.0])
+    y_rig = np.array([0.0, 0.0, -1.0])
+    x_rig = np.cross(y_rig, z_rig)
+    a = mid - 0.5 * b * x_rig
+    bb = mid + 0.5 * b * x_rig
+    if arr.orientation == "parallel":
+        ra = rb = _camera_axes(z_rig, y_rig)
+    else:
+        conv = mid + arr.converge_m * z_rig
+        ra = _camera_axes(conv - a, y_rig)
+        rb = _camera_axes(conv - bb, y_rig)
+    r_unit_fixture = ra.T
+    t_unit_fixture = -r_unit_fixture @ a
+    rig = stereo_rig(R_unit_cam_b=ra.T @ rb, t_unit_cam_b=ra.T @ (bb - a), sensor=sensor)
+    geom = SessionGeometry(r_unit_fixture, t_unit_fixture)
+    return Placement(arr, distance_m, rig, geom, a, bb, x_c)
+
+
+def common_view_x(
+    rig: StereoRig,
+    geometry: SessionGeometry,
+    *,
+    z_m: float = BALL_HEIGHT_M,
+    margin_px: float | None = None,
+    y_m: float = 0.0,
+) -> tuple[float, float]:
+    """The interval of the line (X, ``y_m``, ``z_m``) of the fixture frame in which the centre
+    of a ball is in the two images with a margin of one ball radius (the full ball in each
+    image). The line is the target line for ``y_m`` = 0."""
+    xs = np.linspace(-1.5, 1.5, 6001)
+    pts = np.stack([xs, np.full_like(xs, y_m), np.full_like(xs, z_m)], axis=1)
+    p_unit = geometry.fixture_to_unit(pts)
+    ok = np.ones(xs.size, dtype=bool)
+    for cam in ("a", "b"):
+        pc = rig.to_cam(cam, p_unit)
+        uv = rig.model(cam).project_cam(pc)
+        m = margin_px if margin_px is not None else rig.model(cam).fx_px * BALL_RADIUS_M / pc[:, 2]
+        ok &= (
+            (pc[:, 2] > 0.05)
+            & (uv[:, 0] >= m - 0.5)
+            & (uv[:, 0] <= IMAGE_WIDTH_PX - 0.5 - m)
+            & (uv[:, 1] >= m - 0.5)
+            & (uv[:, 1] <= IMAGE_HEIGHT_PX - 0.5 - m)
+        )
+    if not np.any(ok):
+        return (math.nan, math.nan)
+    idx = np.nonzero(ok)[0]
+    return (float(xs[idx[0]]), float(xs[idx[-1]]))
+
+
+def place(
+    arr: Arrangement,
+    distance_m: float,
+    *,
+    tee_margin_m: float = TEE_MARGIN_M,
+    view_centre_x_m: float | None = None,
+    sensor: SensorModel | None = None,
+) -> Placement:
+    """The arrangement at the session distance ``distance_m``.
+
+    Without ``view_centre_x_m``, the placement moves the unit along the target line so that the
+    left edge of the common view (for a full ball on the target line) is ``tee_margin_m``
+    behind the tee (fixed-point iterations; the common view moves with the unit).
+    ``sensor``: the sensor of the two cameras (default ``SensorModel()``).
+    """
+    if view_centre_x_m is not None:
+        return _place(arr, distance_m, view_centre_x_m, sensor)
+    x_c = 0.15
+    for _ in range(8):
+        p = _place(arr, distance_m, x_c)
+        lo, _hi = common_view_x(p.rig, p.geometry)
+        if not math.isfinite(lo):
+            return p
+        step = -tee_margin_m - lo
+        x_c += step
+        if abs(step) < 1e-5:
+            break
+    return _place(arr, distance_m, x_c, sensor)
