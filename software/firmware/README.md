@@ -7,9 +7,9 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.5.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 3 of [the controller link](../docs/controller-link.md) (section 8).
+The firmware is version 0.6.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
 
-**Nobody has run this version on hardware.** The build has no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
+**Nobody has run this version on hardware.** The build of version 0.5.0 has no errors and no compiler warnings. Nobody built version 0.6.0 with ESP-IDF yet: do the build (section "Build") and correct the errors before you load it. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -26,6 +26,7 @@ The firmware is version 0.5.0. It operates the strobe, the cameras, the micropho
 - It sends the data of the last 1 s to 10 s on request (`dump`), while the capture continues.
 - It makes watch frames while it waits for a ball: it triggers the two cameras at a fixed rate and gives a short watch flash on some frames (0.5.0, section "The shot sequence").
 - It has a ball gate: in a normal arm with `ball_gate` 1, a trigger starts a shot only after the app sends `ball present` (0.5.0, rule R12).
+- It ignores the microphone only near each flash of a shot, and the shot record shows the first ignored edge (0.6.0, issue #162, section "The shot sequence").
 - It does not start Wi-Fi or Bluetooth.
 
 The radar detection (version 0) is a **placeholder**. It finds more signal power than usual. It does not find a club. Do not use it to decide that the club detection operates.
@@ -53,7 +54,7 @@ The owner loaded the bring-up build (0.1.0) on the controller board on 6 Decembe
 | `stop` | Sets the flash command to low, then ARM to low. The sequencer goes to IDLE. This command always operates. |
 | `trig` | Manual trigger. Only in READY. 0.5.0: if the ball gate is closed, the trigger is gated (rule R12). |
 | `shot` | Shows the state of the sequencer and the last shot record |
-| `radar` | Shows the radar statistics and the microphone statistics |
+| `radar` | Shows the radar statistics and the microphone statistics. 0.6.0: also the line "Microphone blank": the marks of ignored edges, and the flash sequences of a shot with a late start (controller link, section 9.2). |
 | `radar restart` | Stops the radar clocks for 20 ms and starts them again. Do this after the radar supply changes. |
 | `set <name> <value>` | Changes one setting. The section "Settings" gives the names. |
 | `get [name]` | Shows the settings, or one setting, with the range |
@@ -186,6 +187,7 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `watch_flash_width_us` | 12 | 1 to 40 | us | 0.5.0. Time of one watch flash |
 | `ball_gate` | 0 | 0 or 1 | - | 0.5.0. 1: in a normal arm, a trigger starts a shot only while the ball gate is open |
 | `ball_hold_s` | 120 | 10 to 600 | s | 0.5.0. The ball gate closes after this time if no shot starts |
+| `mic_blank_after_us` | 1500 (first value) | 0 to 20000 | us | 0.6.0. After each flash, the firmware ignores the microphone for this time. It does not change the radar. It changes at any time. |
 
 The five settings of 0.5.0 change only while the sequencer is IDLE and the strobe is disarmed. They apply from the next arm. If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` (`period_us` = 1000000 / `watch_hz`) must be 101000 us or more. Thus the lit frames are more than 100 ms apart. Exactly 10 watch flashes per second (for example `watch_hz` 20 and `watch_flash_div` 2) is refused. The app uses `watch_hz` 19 and `watch_flash_div` 2 (9.5 watch flashes per second). The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. After `stop`, a `set` of a watch setting waits up to 2.5 s until the sequencer is IDLE (the sequencer sends its last records first). Thus the `ack` of such a `set` can come up to 2.5 s after the command. The console does not read commands during this wait. Nothing can arm in this time. The default values switch the functions off. Firmware 0.5.0 with the default values operates as firmware 0.4.0.
 
@@ -210,6 +212,8 @@ The file `main/shot.c` has the sequencer. It is one task on processor core 1. It
 - If the radar started the shot, the microphone stays on. Its time is the time of the impact.
 - Each shot has one start only. The firmware ignores a second trigger during a shot or during the lock-out. It counts the ignored triggers.
 - The firmware ignores the microphone and the radar detection from the start of each flash to 1.5 ms after it (first value). It also ignores them for 5 s after start-up (microphone) and 5 s after the radar clocks start (radar).
+- 0.6.0 (issue #162): for the flashes of a shot, the firmware ignores the microphone only near each flash: from 20 us before the planned start of each flash to 200 us plus `flash_width_us` plus `mic_blank_after_us` after it. The planned start comes from the time immediately before the pulse generator starts. Between these intervals the firmware accepts the edges. The radar detection is ignored for all of the sequence and 1.5 ms after it, as before. For a watch flash, `flash`, `flashtest` and `hold`, the firmware ignores the microphone from the command to the end of the flash plus `mic_blank_after_us`. The values are first values. No person measured them. The rules are in [the controller link](../docs/controller-link.md), section 9.2.
+- 0.6.0: an ignored (blanked) edge is never a trigger, never the time of the microphone, and it does not start the hold-off of 20 ms. The firmware records the first blanked edge of each interval as a mark (the list `mic_blank_us` of the `dump` record). For a shot from the radar, the `shot` record has the first blanked edge (`mic_blank_us`) and their number (`mic_blanked`).
 - The firmware records the radar data, also during the flashes.
 - Microphone events (0.4.0): the firmware records the time of each falling edge on GPIO18 that is not in the flash blanking, also in IDLE. After each event it ignores GPIO18 for 20 ms (first value). It keeps the last 64 events. The first event while the microphone trigger listens starts the shot, as in 0.3.0.
 - Ignored triggers (0.4.0): the firmware keeps the time and the source (`radar` or `mic`) of the last 64 triggers that it ignored. An ignored `trig` command is counted, but it is not in this list.
@@ -288,6 +292,7 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
 - The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
+- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test).
 - A window that starts before the start-up of the controller starts at the first sample.
 
 PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console).
@@ -305,7 +310,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 5. Type `@5 dump 10`, and immediately after it `@6 dump 1`. Result: the second dump is refused (`"ok":false`). `dump_end` of the first dump has `radar_chunks` 1067 if the radar runs. Record `send_ms`: it gives the speed of the link.
 6. During a third `dump 10`, type `stop`. Result: the console shows "Disarmed" immediately. The dump continues.
 7. Type `ready bench 60`. Then type `@7 ready 60`. Result: `"ok":false`. A bench arm cannot be extended. Type `stop`. Result: a `state` record with `"fault":false`.
-8. Type `info`. Result: a `hello` record with `"proto":3` (firmware 0.5.0; firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
+8. Type `info`. Result: a `hello` record with `"proto":4` (firmware 0.6.0; firmware 0.5.0 gave 3, firmware 0.4.0 gave 2), `now_us`, `boot` and `"ring_s":16`. Push the reset button and type `info` again. `boot` must have a different value.
 9. Optional, for the extension rules: replace the jumper on GPIO10 with a voltage divider from 3V3 (10 kOhm from 3V3 to GPIO10, 12 kOhm from GPIO10 to GND). The firmware then reads a bank voltage of approximately 13.8 V. Type `@8 ready 30`, then `@9 ready auto 60`, then `@10 ready 20`. Each extension gives a `state` record with the new `seconds`. Type `@11 set auto_limit_s 5`, wait 6 s, type `@12 ready auto 30`. Result: `"ok":false`. Type `stop`.
 10. Dump during a shot with the largest radar window. Type `set radar_pre_ms 500` and `set radar_post_ms 1000`. Type `ready bench 60`. Type `@13 dump 10`, and immediately after it `trig`. Result: the lines of the shot (`shot`, 160 `radar` records and 2 `shot_det` records if the radar runs, and `shot_end`) and the lines of the dump come in mixed order. No line of the shot is missing: `shot_end` gives the numbers of records. The dump ends with `"complete":true`. If the link is slow, the shot can hold the link for more than 2 s. Then the dump ends with `"complete":false` and the reason "The link was busy for more than 2 s.". This result is permitted. Record `send_ms` and the reason. Type `stop`. Type `set radar_pre_ms 50` and `set radar_post_ms 100` (the default values).
 
@@ -321,7 +326,7 @@ Do this test only on a controller board without the timing and strobe board. The
 6. Type `@7 ball present`. Result: `"ok":false`, "Refused: The sequencer is IDLE. The ball gate is only in a normal arm.".
 7. Type `@8 ball absent`. Result: `"ok":true`, "The ball gate was not open.".
 8. Type `@9 ball`. Result: `"ok":true`. The text shows "Ball gate none", "Watch frames not running (settings: watch_hz 19, watch_flash_div 2, ball_gate 1)" and the counts.
-9. Type `info`. Result: a `hello` record with `"fw":"0.5.0"` and `"proto":3`.
+9. Type `info`. Result: a `hello` record with `"fw":"0.6.0"` and `"proto":4` (firmware 0.5.0 gave `"fw":"0.5.0"` and `"proto":3`).
 10. Type `@10 set watch_hz 0`, `@11 set watch_flash_div 0` and `@12 set ball_gate 0`. Result: `"ok":true` for each. The settings are the default values again.
 
 Optional, for the watch frames. Do these steps only on a controller board without the timing and strobe board. Install the voltage divider of step 9 of the test of protocol version 2 (approximately 13.8 V). Do the steps 1 to 5 of the bench procedure with nothing attached. Connect a logic analyser to GPIO8, GPIO17 and GPIO11.
@@ -335,6 +340,19 @@ Optional, for the watch frames. Do these steps only on a controller board withou
 17. Type `@16 ball present`, then `trig`. Result: a shot (`shot` record with `"gate":"open"`). After the lock-out: a `state` record with `"gate":"closed","watch":true` and a `watch` start record.
 18. Type `@17 trig`, then immediately `@18 dump 2`. Result: `"ok":false` for `trig` (the gate is closed again). Before `dump_end`, a `dump_gated` record has `"gated":[[<time>,"manual"]]`.
 19. Type `stop`. Result: a `watch` stop record with `"why":"stop"`, then a `state` record with `"state":"idle"`. Then type `set ball_gate 0`, `set watch_hz 0` and `set watch_flash_div 0`. Each `set` waits until the sequencer is IDLE (2.5 s maximum), so all three operate also when you type them immediately after `stop`.
+
+### Bench test of protocol version 4 (0.6.0)
+
+Do this test only on a controller board without the timing and strobe board. Do the steps 1 to 5 of the bench procedure with nothing attached first. This test does not examine the blank intervals: they need flashes and the microphone of the timing and strobe board.
+
+1. Type `@1 get`. Result: an `ack` record. `settings` ends with `"mic_blank_after_us":1500`. `ranges` has `"mic_blank_after_us":[0,20000]`.
+2. Type `@2 set mic_blank_after_us 20001`. Result: `"ok":false`. Type `@3 set mic_blank_after_us 300`. Result: `"ok":true`.
+3. Type `radar`. Result: the line "Microphone blank" shows 0 marks and 0 sequences with a late start.
+4. Type `ready bench 60`, then `trig`. Result: a `shot` record that ends with `"mic_blank_us":null,"mic_blanked":0`. Type `stop`.
+5. Type `@4 dump 2`. Result: the `dump` record has `"mic_blank_us":[]` after `mic_us`.
+6. Type `@5 set mic_blank_after_us 1500` (the default value).
+
+On the first board with the timing and strobe board, measure the false edges that a flash causes on GPIO18. Then set `mic_blank_after_us` ([the hardware interface document](../docs/hardware-interface.md), section 7). After many shots, type `radar`. The number of sequences with a late start must be 0. If it is not 0, increase the margin of 200 us in `main/blank_logic.h`.
 
 ## Known limits
 
@@ -360,7 +378,8 @@ Optional, for the watch frames. Do these steps only on a controller board withou
 - The camera trigger delay is not known. The firmware cannot use it.
 - The level of the shutter signal is not known. It is the setting `shutter_open_level`.
 - The microphone time is raw. The computer must subtract the sound delay (343 m/s).
-- The microphone is blanked during the flashes. If the impact sound arrives during a flash or less than 1.5 ms after it, the firmware records a later edge or no edge.
+- The microphone is blanked during the flashes. If the impact sound arrives during a flash or less than 1.5 ms after it, the firmware records a later edge or no edge. 0.6.0: the blank is near each flash only (`mic_blank_after_us`), and the `shot` record shows the first blanked edge (`mic_blank_us`). Thus the computer knows when the time is possibly late.
+- 0.6.0: the per-flash blank assumes that the first flash starts 200 us or less after the time that the firmware reads immediately before the pulse generator starts (first value, not measured). If the start estimate is later, the firmware counts the sequence (command `radar`, line "Microphone blank"). During such a sequence, an accepted edge between two flashes was possibly a false edge from a flash.
 - The radar clocks start again with `radar restart` only. The firmware cannot find a change of the radar supply.
 - The I2S channel order (left = Q) agrees with the hardware interface document. Nobody examined it on a board.
 - The link drops a record line if the computer does not read the port. The firmware does not repeat records.
@@ -376,11 +395,11 @@ Optional, for the watch frames. Do these steps only on a controller board withou
 2. Go to this folder.
 3. Do the command `idf.py set-target esp32s3`.
 4. Do the command `idf.py build`.
-5. Do the command `idf.py merge-bin -o flopshot-firmware-0.5.0-esp32s3.bin`. This makes one file in the folder `build/`.
+5. Do the command `idf.py merge-bin -o flopshot-firmware-0.6.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
 ## Tests on a computer
 
-The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records.
+The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields.
 
 1. Install gcc (and python3 for the JSON check).
 2. Do the command `sh software/firmware/test/run_host_tests.sh`.
@@ -406,6 +425,7 @@ If the page cannot connect: hold the BOOT button, push and release the RESET but
 | `main/strobe_logic.h`, `main/strobe_logic.c` | Parameter checks, arm decision, extension decision (0.4.0), watch flash decision (R11, 0.5.0) and pulse sequence. These functions do not use the hardware. |
 | `main/watch_logic.h`, `main/watch_logic.c` | 0.5.0. The ball gate (R12), the watch frames (R13): the gate decision, the schedule, `ball present`, the rate rule. These functions do not use the hardware. |
 | `main/blank.h`, `main/blank.c` | The time window around each flash in which the triggers are ignored |
+| `main/blank_logic.h`, `main/blank_logic.c` | 0.6.0. The per-flash blank of the microphone: the intervals and the decision for one edge. These functions do not use the hardware. |
 | `main/settings.h`, `main/settings.c` | Settings of the shot sequence: the store, commands `set` and `get` |
 | `main/settings_logic.c` | The table of the settings, checks, settings and ranges as JSON. These functions do not use the hardware. |
 | `main/radar.h`, `main/radar.c` | I2S reception from the radar converter, ring buffer, detection, `radar restart` |

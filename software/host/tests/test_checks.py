@@ -626,6 +626,30 @@ def test_impact_time() -> None:
     assert not r["pass"] and "no mic_seen flag" in r["text"]
 
 
+def test_impact_time_blanked_edge() -> None:
+    # Controller link 9 (protocol 4): the result does not change, the text tells that the time
+    # is possibly late (an earlier edge was in the flash blanking).
+    record = sim_record()
+    record["mic_blank_us"], record["mic_blanked"] = None, 0  # protocol 4, nothing blanked
+    r = one(make_input(record), "impact_time")
+    assert r["text"] == "The microphone heard the impact."
+    record["mic_blank_us"], record["mic_blanked"] = record["mic_us"] - 300, 4
+    r = one(make_input(record), "impact_time")
+    assert r["pass"] and r["value"] == record["mic_us"]
+    assert r["text"] == (
+        "The microphone heard the impact. The flash blanking ignored an earlier edge (4 edges): "
+        "the time is possibly late."
+    )
+    record["mic_us"], record["flags"]["mic_seen"] = None, False
+    r = one(make_input(record), "impact_time")
+    assert not r["pass"] and r["value"] is None
+    assert r["text"].startswith("No microphone time. The flash blanking ignored the edges")
+    # Records of protocol 3 and older have no such field: the text does not change.
+    record = sim_record()
+    assert "mic_blank_us" not in record
+    assert one(make_input(record), "impact_time")["text"] == "The microphone heard the impact."
+
+
 # --- detection_before_impact -------------------------------------------------------------------
 
 

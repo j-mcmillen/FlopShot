@@ -310,12 +310,24 @@ def check_impact_time(record: Mapping[str, Any] | None) -> CheckResult:
     if record is None:
         return _result(name, False, None, f"{RECORD_LOST} The impact time is not known.")
     seen = _mapping(record.get("flags")).get("mic_seen")
+    # Controller link 9 (protocol 4): a flash blanked a microphone edge before the time.
+    blanked = ""
+    if _is_int(record.get("mic_blank_us")):
+        n = _int_or_none(record.get("mic_blanked"))
+        count = f" ({n} edges)" if n is not None else ""
+        blanked = f" The flash blanking ignored an earlier edge{count}: the time is possibly late."
     if seen is True:
         return _result(
-            name, True, _int_or_none(record.get("mic_us")), "The microphone heard the impact."
+            name,
+            True,
+            _int_or_none(record.get("mic_us")),
+            "The microphone heard the impact." + blanked,
         )
     if seen is False:
-        return _result(name, False, None, "No microphone time.")
+        if blanked:
+            blanked = " The flash blanking ignored the edges of the microphone: the impact sound "
+            blanked += "possibly came during a flash."
+        return _result(name, False, None, "No microphone time." + blanked)
     return _result(name, False, None, "The controller record has no mic_seen flag.")
 
 

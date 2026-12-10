@@ -88,12 +88,12 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
 | `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the first camera trigger of the shot, changed to computer time. |
-| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). |
+| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). With controller protocol version 4, a value of `mic_blank_us` that is not `null` shows that the flash blanking ignored an earlier edge of the microphone: `mic_us` is then possibly late ([controller link](controller-link.md), section 9.3). |
 | `settings` | object | `controller`: all controller settings for this shot, from the `settings` field of the `shot` record. `cameras`: the settings of the two cameras (section 5.4). |
 | `cameras` | object | `a` and `b` (section 5.4) |
 | `radar` | object | Section 5.5 |
 | `checks` | object | Section 5.6 |
-| `tee` | object | Optional. The tee watcher for this shot (section 5.8). Only in a session with the tee watcher on and controller protocol version 3, and only when the ball gate opened for the shot. The app writes it as it knows it when it writes the record: `gone` is `null` here. Section 5.8 tells where the result of the check goes. |
+| `tee` | object | Optional. The tee watcher for this shot (section 5.8). Only in a session with the tee watcher on and controller protocol version 3 or later, and only when the ball gate opened for the shot. The app writes it as it knows it when it writes the record: `gone` is `null` here. Section 5.8 tells where the result of the check goes. |
 
 ### 5.2 labels.json
 
@@ -712,7 +712,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 | `labels.json` | As in section 5.2 | Yes |
 | `radar.npy` | The radar data of the dump. The same format as section 5.5. Approximately 3.8 MB for 10 s. | No |
 | `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block | No |
-| `link.txt` | The controller lines of the dump, without change. With controller protocol version 3, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
+| `link.txt` | The controller lines of the dump, without change. With controller protocol version 3 or later, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
 
 A missed-shot record has no images. The cameras did not get a trigger.
 
@@ -765,6 +765,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.9, issue #66) and the analysis results `analysis.json` and `analysis_<n>.json` (section 12, issue #65). Changed rules: a program can add a file to a complete record, and `annotations.json` can change (section 3). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Synthetic sessions (issue #70). New optional field: `synthetic` in `session.json` (section 6.1). New optional file in the record folder: `truth.json` (section 13), with its own `format_version`. The tee watcher does not take a camera delay from a synthetic session (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Played sessions (issue #131). New optional object `played` in the synthetic mark of `session.json` (section 6.1). `truth.json` of a played record: moved times and the object `played` (section 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
+| 1 | 2026-12 | Controller protocol version 4 (firmware 0.6.0, issue #162). Clarifications, no change of the data: `controller_record` can have the fields `mic_blank_us` and `mic_blanked` (section 5.1); `tee` and `link.txt` apply to protocol version 3 or later (sections 5.1 and 8). The check `impact_time` adds a sentence to its text when `mic_blank_us` is not `null`. Its result does not change. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 

@@ -55,6 +55,7 @@
 #include "board.h"
 #include "strobe.h"
 #include "link.h"
+#include "blank.h"
 
 static const char *TAG = "strobe";
 
@@ -668,6 +669,9 @@ const char *strobe_flash(uint32_t count, uint32_t width_us, uint32_t period_us, 
     uint32_t duration_us = 0;
     if (why == NULL) {
         duration_us = strobe_sequence_duration_us(count, width_us, period_us);
+        /* 0.6.0 (issue #162): the earliest start of the first flash for the per-flash blank of the microphone
+         * (blank_logic.h). It only reads the time and sets the blank plan. It does not change a rule or a pin. */
+        blank_seq_start(count, width_us, period_us);
         why = transmit_locked(n, duration_us);
     }
     if (why == NULL) {
