@@ -62,6 +62,7 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
 DATA_KEY_MODULE = SRC / "storage" / "fields.py"
 #: The names of the data key constants of DATA_KEY_MODULE and their text.
 DATA_KEYS = {"FLASH_KEY": "flash"}
+FIELDS_MODULE = "flopshot.storage.fields"
 
 
 def is_arm_command(line: str) -> bool:
@@ -131,9 +132,10 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     (``b"ball present"``). A name that the module gives one text constant counts as that
     constant in these forms (``W = "present"; f"ball {W}"``)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    # A data key constant imported from storage/fields.py counts as its text (``FLASH_KEY``
-    # is "flash"): thus f"{FLASH_KEY} 1" is found as "flash 1" in each module.
-    names = {**_data_key_names(tree), **_constant_names(tree)}
+    # A data key constant counts as its text (``FLASH_KEY`` is "flash"), through each import
+    # path and each local name (review F2 item 1): thus f"{FLASH_KEY} 1" is found as
+    # "flash 1" in each module. Where a name can have both, the data key wins (strict).
+    names = {**_constant_names(tree), **_data_key_names(tree)}
     skipped: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Compare):
@@ -177,15 +179,86 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
 
 
 def _data_key_names(tree: ast.AST) -> dict[str, str]:
-    """The names that the module gives to the data key constants of storage/fields.py
-    (``from flopshot.storage.fields import FLASH_KEY`` or ``... as K``), with their text."""
+    """The names that can hold a data key constant of storage/fields.py, with its text.
+    Strict (review F2 item 1): each import of the name ``FLASH_KEY`` from ANY module, at any
+    level (``from .fields import FLASH_KEY``, ``from flopshot.synth.truth import FLASH_KEY``,
+    ``... as K``), and each local name that the module assigns from a data key
+    (``KEY = FLASH_KEY``, ``KEY = fields.FLASH_KEY``, also in a function and through more
+    than one step). ``x.FLASH_KEY`` of any ``x`` counts as the text in ``_text``."""
     found: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.module == "flopshot.storage.fields":
+        if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if alias.name in DATA_KEYS:
                     found[alias.asname or alias.name] = DATA_KEYS[alias.name]
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            text = _data_key_text(value, found)
+            for target in targets:
+                if text is not None and isinstance(target, ast.Name) and target.id not in found:
+                    found[target.id] = text
+                    changed = True
     return found
+
+
+def _data_key_text(node: ast.AST, keys: dict[str, str]) -> str | None:
+    """The text of a data key constant: a name of ``keys`` or ``<x>.FLASH_KEY``, else None."""
+    if isinstance(node, ast.Name) and node.id in keys:
+        return keys[node.id]
+    if isinstance(node, ast.Attribute) and node.attr in DATA_KEYS:
+        return DATA_KEYS[node.attr]
+    return None
+
+
+def _absolute_module(node: ast.ImportFrom, where: str) -> str:
+    """The absolute module name of ``from <module> import ...`` in the package module
+    ``where`` (for example "storage/session.py"), also for a relative import."""
+    if node.level == 0:
+        return node.module or ""
+    package = ["flopshot", *where.split("/")[:-1]]
+    base = package[: len(package) - (node.level - 1)]
+    return ".".join([*base, *([node.module] if node.module else [])])
+
+
+def _data_key_import_problems(path: Path, where: str) -> list[str]:
+    """The imports of a data key constant that are not from flopshot.storage.fields (review
+    F2 item 1): ``from <other module> import FLASH_KEY``, a star import of the fields module,
+    and ``<x>.FLASH_KEY`` where ``<x>`` is not a name of the fields module."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    fields_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            module = _absolute_module(node, where)
+            for alias in node.names:
+                if alias.name in DATA_KEYS and module != FIELDS_MODULE:
+                    problems.append(f"{where}:{node.lineno}: {alias.name} from {module}")
+                if alias.name == "*" and module == FIELDS_MODULE:
+                    problems.append(f"{where}:{node.lineno}: import * from {module}")
+                if f"{module}.{alias.name}" == FIELDS_MODULE:
+                    fields_names.add(alias.asname or alias.name)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == FIELDS_MODULE and alias.asname:
+                    fields_names.add(alias.asname)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and node.attr in DATA_KEYS:
+            value = node.value
+            dotted = ast.unparse(value)
+            if not (
+                (isinstance(value, ast.Name) and value.id in fields_names)
+                or dotted == FIELDS_MODULE
+            ):
+                problems.append(f"{where}:{node.lineno}: {dotted}.{node.attr}")
+    return problems
 
 
 def _constant_names(tree: ast.AST) -> dict[str, str]:
@@ -337,11 +410,27 @@ DECIDED_ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
     ),  # the runtime guard and the ack time-outs
     "core/safety.py": frozenset({"ball present"}),  # the ArmLink guard
 }
-#: The calls that send a line to the controller or write to a port (the link client and a
-#: transport). The data key constant must never be in their arguments.
+#: The calls that send a line to the controller or write to a port (the link client, the
+#: SafeLink and ArmLink, a transport, a serial port or a socket). The data key constant must
+#: never be in their arguments. This is a SECOND check (review F2 item 2), not the guard: the
+#: guard is the text scan above (test_only_the_arm_manager_has_arm_command_text) and the arm
+#: guard of the link client at run time. test_send_calls_has_each_send_method_of_the_link
+#: takes the send methods from the link classes: a new one without an entry here fails it.
 SEND_CALLS = frozenset(
-    {"request", "send_console", "write_line", "_send_line", "write", "writelines", "send"}
+    {
+        "request",
+        "send_console",
+        "write_line",
+        "_send_line",
+        "_write_bytes",
+        "write",
+        "writelines",
+        "send",
+        "sendall",
+    }
 )
+#: A method name of the link classes that sends or writes (for the test above).
+SEND_METHOD_NAME = re.compile(r"request|send|write", re.IGNORECASE)
 
 
 def test_the_allow_list_is_the_decided_list() -> None:
@@ -407,23 +496,21 @@ def _data_key_sent(path: Path) -> list[str]:
         if isinstance(node, ast.Call) and _name(node.func) in SEND_CALLS:
             for arg in [*node.args, *(k.value for k in node.keywords)]:
                 for sub in ast.walk(arg):
-                    if (isinstance(sub, ast.Name) and sub.id in keys) or (
-                        isinstance(sub, ast.Attribute) and sub.attr in DATA_KEYS
-                    ):
+                    if _data_key_text(sub, keys) is not None:
                         found.append(f"{path.name}:{node.lineno}: {_name(node.func)}()")
     return found
 
 
 def test_the_data_key_is_never_sent() -> None:
-    """The modules that import the data key constant: none sends it, none imports it with a
-    star (the scan must see each name), and the ones of the old allow list use it."""
+    """No module sends the data key constant. Each module imports it only from
+    flopshot.storage.fields (no other module, no star import: the scan must see each name).
+    The modules of the old allow list use it."""
+    files = _scanned_files()
+    assert [f for p in files for f in _data_key_sent(p)] == []
+    assert [
+        f for p in files for f in _data_key_import_problems(p, p.relative_to(SRC).as_posix())
+    ] == []
     users = _data_key_users()
-    assert [f for p in users for f in _data_key_sent(p)] == []
-    for p in _scanned_files():
-        tree = ast.parse(p.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module == "flopshot.storage.fields":
-                assert all(a.name != "*" for a in node.names), p
     names = {p.relative_to(SRC).as_posix() for p in users}
     assert {
         "synth/session.py",
@@ -437,6 +524,40 @@ def test_the_data_key_is_never_sent() -> None:
         "core/checks.py",
         "ui/fake.py",
     } <= names
+
+
+def _send_methods() -> set[str]:
+    """The methods of the link classes that send or write a line, with a parameter for it:
+    the link client, the SafeLink, the ArmLink, the transport and each of its subclasses."""
+    import inspect
+
+    from flopshot.link import transport
+    from flopshot.link.client import LinkClient
+
+    classes: list[type] = [LinkClient, SafeLink, ArmLink, transport.Transport]
+    todo = list(transport.Transport.__subclasses__())
+    while todo:
+        cls = todo.pop()
+        classes.append(cls)
+        todo += cls.__subclasses__()
+    assert {"SerialTransport", "TcpTransport"} <= {c.__name__ for c in classes}
+    found: set[str] = set()
+    for cls in classes:
+        for name, member in vars(cls).items():
+            if not inspect.isfunction(member) or not SEND_METHOD_NAME.search(name):
+                continue
+            params = list(inspect.signature(member).parameters)[1:]  # not self
+            if params:
+                found.add(name)
+    return found
+
+
+def test_send_calls_has_each_send_method_of_the_link() -> None:
+    """SEND_CALLS (the second check) has each send method of the link classes: a new send
+    method without an entry fails this test (review F2 item 2)."""
+    methods = _send_methods()
+    assert {"request", "send_console", "_send_line", "write_line", "_write_bytes"} <= methods
+    assert methods <= SEND_CALLS, f"add to SEND_CALLS: {sorted(methods - SEND_CALLS)}"
 
 
 _KEY_IMPORT = re.compile(r"^[ \t]*from flopshot\.storage\.fields import FLASH_KEY\n", re.M)
@@ -459,8 +580,9 @@ def test_a_module_with_the_flash_literal_again_fails_the_scan(tmp_path: Path, wh
 
 
 def test_the_scan_finds_a_command_built_from_the_data_key(tmp_path: Path) -> None:
-    """The constant cannot hide a command: the scan resolves its name (also through an
-    alias or the module), and a send of the bare constant is found."""
+    """The constant cannot hide a command: the scan resolves its name through each import
+    path (also an alias, a relative import, an import from another module, the module) and
+    each local name, and a send of the constant is found (review F2 item 1)."""
     module = tmp_path / "k.py"
     module.write_text(
         "from flopshot.storage import fields\n"
@@ -484,6 +606,42 @@ def test_the_scan_finds_a_command_built_from_the_data_key(tmp_path: Path) -> Non
     ]
     sent = _data_key_sent(module)
     assert [s.split(":")[1] for s in sent] == ["4", "5", "6", "8", "9"]
+    assert _data_key_import_problems(module, "synth/truth.py") == []
+
+    # Other import paths and local names: each is resolved (strict).
+    other = tmp_path / "o.py"
+    other.write_text(
+        "from .fields import FLASH_KEY as A\n"  # 1: relative, in the storage package
+        "from . import fields as f\n"  # 2
+        "from flopshot.synth.truth import FLASH_KEY as B\n"  # 3: through another module
+        "import flopshot.synth.truth as t\n"  # 4
+        "KEY = A\n"  # 5: a local name
+        "KEY2: str = KEY\n"  # 6: a local name of a local name
+        "def g():\n"  # 7
+        "    k = f.FLASH_KEY\n"  # 8: a local name in a function
+        '    link.request(f"{k} 4")\n'  # 9
+        'link.request(B + " 5")\n'  # 10
+        'link.request(f"{KEY2} 6")\n'  # 11
+        'link.request(t.FLASH_KEY + " 7")\n'  # 12
+        "link.write_line(KEY2)\n",  # 13
+        "utf-8",
+    )
+    found = sorted(t for _, t in _string_constants(other) if is_arm_command(t))
+    assert found == ["flash 4", "flash 5", "flash 6", "flash 7"]
+    assert sorted(int(s.split(":")[1]) for s in _data_key_sent(other)) == [9, 10, 11, 12, 13]
+    # The import rule: only from flopshot.storage.fields.
+    assert _data_key_import_problems(other, "storage/x.py") == [
+        "storage/x.py:3: FLASH_KEY from flopshot.synth.truth",
+        "storage/x.py:12: t.FLASH_KEY",
+    ]
+    problems = _data_key_import_problems(other, "synth/x.py")  # .fields is synth.fields here
+    assert "synth/x.py:1: FLASH_KEY from flopshot.synth.fields" in problems
+    assert "synth/x.py:8: f.FLASH_KEY" in problems
+    star = tmp_path / "s.py"
+    star.write_text("from flopshot.storage.fields import *\n", "utf-8")
+    assert _data_key_import_problems(star, "ui/x.py") == [
+        "ui/x.py:1: import * from flopshot.storage.fields"
+    ]
 
 
 def test_the_arm_manager_has_the_three_arm_commands() -> None:

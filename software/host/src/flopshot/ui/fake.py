@@ -17,6 +17,9 @@ from typing import Any
 
 import numpy as np
 
+# A normal import: the UI import rules (tests/test_core_safety.py) permit flopshot.storage.
+from flopshot.storage.fields import FLASH_KEY
+
 # ---------------------------------------------------------------- outputs of m4-fix-core
 #
 # The two outputs below have the shape of the interface change of milestone 4 (fixes): the
@@ -191,7 +194,6 @@ def make_shot_record(
 
     ``tee``: the optional ``tee`` object of the record (tee watcher, contract section 3.1),
     kept as an unknown field of the format (``extra``), as the reader of this version does."""
-    from flopshot.storage.fields import FLASH_KEY
     from flopshot.storage.model import (
         AppInfo,
         CameraRecord,
