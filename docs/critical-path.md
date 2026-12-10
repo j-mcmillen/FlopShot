@@ -1,6 +1,6 @@
 # FlopShot critical path
 
-Status of this document: agreed on 5 December 2026. Changed on 8 December 2026 for [the vision plan](../software/docs/vision-plan.md): stage 4, stage 5, the present condition and the work that can start early. The values are first targets.
+Status of this document: agreed on 5 December 2026. Changed on 8 December 2026 for [the vision plan](../software/docs/vision-plan.md): stage 4, stage 5, the present condition and the work that can start early. Changed on 10 December 2026: the present condition (section 4), the mount of stage 1, the status of stage 4 and stage 5, the work that can start early and the open decisions. The values are first targets.
 
 ## 1. About this document
 
@@ -68,7 +68,11 @@ A shot from the second trigger has no speed of the club.
 - The controller firmware exists at version 0.5.0, with protocol version 3 of [the controller link](../software/docs/controller-link.md) (section 8). No person operated it with the board at this time. The radar detection of version 0.5.0 is a placeholder: it does not find a club. [The firmware README](../software/firmware/README.md) gives the status.
 - The requirements for the firmware are in [the hardware interface document](../software/docs/hardware-interface.md).
 - The computer software is the capture app in [software/host/](../software/host/). It records the shots of a session with the simulated controller. It can connect to the controller board, but no person did a test with the board at this time. It has the main window, the arm functions and the shot browser. It has the tee watcher: it finds the ball on the tee in the camera frames before the shot, then opens the ball gate of the firmware. It does not calculate the shot data at this time. [The capture app README](../software/host/README.md) gives the status.
-- The vision software (the analysis) and the OpenGolfSim output do not exist on the main branch at this time. [The vision plan](../software/docs/vision-plan.md) gives the milestones Vision 1 to Vision 12. Pull request #62 (not merged) adds the first OpenGolfSim output.
+- The work of the milestone Vision 1 is on the main branch (9 December 2026): the design documents of the analysis, the frames, the calibration fixture and the files. Section 11 gives the links.
+- The work of the milestone Vision 2 is on the main branch (10 December 2026): the generator of synthetic sessions (`flopshot-synth`), the shot sets, the benchmark (`flopshot-benchmark`), the session player (`flopshot-record --sim --play`) and [the camera geometry study](../software/docs/camera-geometry-study.md). All the numbers of this work are calculations on synthetic images. They are not measurements.
+- The analysis does not exist at this time. The package `flopshot.analysis` has only the error formulas. The benchmark thus reports 0 shots with shot data. The milestones Vision 3 (calibration) and Vision 4 (ball speed and launch angles) are the next work of stage 4.
+- The first OpenGolfSim output is on the main branch (pull request #62, 9 December 2026): the adapter and the test command `flopshot-opengolfsim-test`. [The OpenGolfSim output document](../software/docs/opengolfsim-output.md) gives the contract. The capture app does not use the adapter at this time. No person sent a shot to OpenGolfSim.
+- The camera geometry study recommends a camera arrangement and a flash pattern: 0.25 m between the cameras, each camera turned toward the other, and 7 flashes 2000 microseconds apart (2 before the impact and 5 after it). The firmware default of 3 flashes 1500 microseconds apart does not give the target for the horizontal launch angle. The owner decided on 10 December 2026: 0.25 m between the cameras, each camera turned toward the other, and a maximum of 8 flashes. The time between the flashes is not selected: the study runs again for 7 and 8 flashes. The firmware keeps its default until the exposure calculation is accepted. The exposure calculation of [the safety document](safety.md) is not done for this pattern. Do not use the pattern before that calculation is done.
 
 ## 5. Stage 1: capture hardware
 
@@ -83,7 +87,7 @@ Get hardware that can light the ball and record it with two cameras.
 3. Install the parts that the assembler does not install.
 4. Do the checks before power and the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md), sections 9 and 10.
 5. Install the band-pass filters and the lenses on the cameras.
-6. Make a rigid mount that holds the two cameras and the board in a fixed position. The mount, a cover or a barrier must keep the eyes of persons and animals 77 mm or more away from the emitters. [The safety document](safety.md) gives the reason.
+6. Make a rigid mount that holds the two cameras and the board in a fixed position. The mount, a cover or a barrier must keep the eyes of persons and animals 77 mm or more away from the emitters. [The safety document](safety.md) gives the reason. The owner decided the arrangement on 10 December 2026: 0.25 m between the cameras, each camera turned toward the other. [The camera geometry study](../software/docs/camera-geometry-study.md), section 13, gives the requirements for the enclosure. Measure the camera board before you make the mount.
 7. Connect the cameras to the computer and to the board.
 
 ### Complete when
@@ -287,13 +291,16 @@ These facts come from the help pages (read on 8 December 2026). No person sent a
 The signs of the horizontal launch angle and of the spin axis are not examined on OpenGolfSim. [The vision frames document](../software/docs/vision-frames.md#102-test-that-examines-the-signs), section 10.2, gives the test that examines them.
 
 The milestone "OpenGolfSim plugin: shot output" on GitHub contains the work of this stage (issues #57 to #61).
-A different contributor does this work. Pull request #62 (not merged at this time) adds the protocol document and the first output.
+A different contributor does this work. Pull request #62 added the protocol document and the first output. It is on the main branch (9 December 2026).
 The output sends the shot data of the analysis result.
+The first output sends a spin rate of 0 RPM. Step 3 of the work needs an estimated spin. Task V4-T8 (issue #150) gives this value.
+The capture app does not use the output at this time, because the analysis does not exist.
+[The OpenGolfSim output document](../software/docs/opengolfsim-output.md), section 3, gives the items that a test with OpenGolfSim must examine: the frame of a message, the acknowledgement, the connection and the limits of the angles.
 
 ### Work
 
 1. Find the method that OpenGolfSim uses to get shot data from a launch monitor. Done: the Developer API (section "Method").
-2. Write the link from the computer software to OpenGolfSim.
+2. Write the link from the computer software to OpenGolfSim. The adapter and the test command are done (pull request #62). The connection to the capture app is not done.
 3. Send the speed and the two launch angles of the ball for each shot. Send an estimated spin until the system measures the spin.
 4. Send the speed of the club if OpenGolfSim can use it. The `shot` message has no field for the speed of the club. Thus the OpenGolfSim output does not send it. The analysis result keeps the speed of the club.
 5. Do a session of shots from the start to the end.
@@ -319,14 +326,14 @@ Do this work only when it does not delay a stage.
 
 This work does not need the board. It can start before stage 1 is complete.
 
-| Work | Stage | Status on 9 December 2026 |
+| Work | Stage | Status on 10 December 2026 |
 | --- | --- | --- |
 | Select the development framework and write the structure of the firmware | 2 | Done. The framework is ESP-IDF. The firmware is at version 0.5.0 and no person operated it with the board. |
 | Write the recorder program with the two cameras | 3 | The capture app records sessions ([software/host/](../software/host/)). The final camera mode needs milestone 5 of the capture app. |
 | Write the camera calibration and the session calibration | 4 | No code exists. Milestone Vision 3. |
-| Write the analysis with synthetic sessions | 4 | The design documents of Vision 1 are written: [the vision design](../software/docs/vision-design.md), [the vision frames](../software/docs/vision-frames.md), [the calibration fixture specification](../software/docs/calibration-fixture-spec.md), and [the shot record format](../software/docs/shot-record-format.md), sections 5.9 and 12. No code exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |
+| Write the analysis with synthetic sessions | 4 | The design documents of Vision 1 are written: [the vision design](../software/docs/vision-design.md), [the vision frames](../software/docs/vision-frames.md), [the calibration fixture specification](../software/docs/calibration-fixture-spec.md), and [the shot record format](../software/docs/shot-record-format.md), sections 5.9 and 12. The synthetic sessions, the shot sets, the benchmark and the session player of Vision 2 are written. [The camera geometry study](../software/docs/camera-geometry-study.md) is written. No code of the analysis exists. Milestones Vision 1, 2 and 4 to 10. Only the milestone Vision 12 and the last check of Vision 7 need the board. Vision 11 needs the labelled real shots of Vision 12 (task V12-T3). |
 | Find the method that OpenGolfSim uses to get shot data | 5 | Done: the Developer API on TCP port 3111 (section 9). |
-| Write the OpenGolfSim output | 5 | Pull request #62 (not merged). Milestone "OpenGolfSim plugin: shot output". |
+| Write the OpenGolfSim output | 5 | The adapter and the test command are on the main branch (pull request #62). The capture app does not use them at this time. No test with OpenGolfSim occurred. Milestone "OpenGolfSim plugin: shot output". |
 
 ## 12. Decisions
 
@@ -339,9 +346,11 @@ This work does not need the board. It can start before stage 1 is complete.
 | Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. Synthetic sessions and the calibration fixture also examine the analysis (section 8). |
 | OpenGolfSim output | The Developer API of OpenGolfSim, on TCP port 3111 (section 9). |
 | Vision software | The milestones Vision 1 to Vision 12 of [the vision plan](../software/docs/vision-plan.md). |
+| Camera arrangement | 0.25 m between the cameras, each camera turned toward the other (10 December 2026). The mount bar must print in one piece on the printer of the owner. |
 | Values in this document | First targets. Change them when measured data is available. |
 | Sequence | A stage is complete only after the stage before it. Work without hardware can start early. |
 
 Decisions that are open:
 
 - The tolerance between the images and the side radar after the first recorded shots.
+- The flash pattern: 7 or 8 flashes, and the time between them. The owner permits a maximum of 8 flashes (10 December 2026). [The camera geometry study](../software/docs/camera-geometry-study.md) runs again to select the pattern. The decision sets the settings of stage 2 and stage 3. The exposure calculation of [the safety document](safety.md) for the pattern must come first.
