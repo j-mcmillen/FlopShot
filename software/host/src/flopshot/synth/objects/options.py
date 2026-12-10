@@ -27,7 +27,7 @@ from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
 from flopshot.synth.objects.background import BackgroundOptions, background_truth, make_background
-from flopshot.synth.objects.club import ClubOptions, club_truth, make_club
+from flopshot.synth.objects.club import ClubOptions, club_shot, club_truth, make_club
 from flopshot.synth.objects.fixture import CalibrationFrame, make_fixture, render_calibration_frames
 from flopshot.synth.objects.marked import BallPattern, make_marked_ball, marked_ball_truth
 from flopshot.synth.objects.player import PlayerOptions, make_player, player_truth
@@ -111,10 +111,14 @@ def record_objects(
     club_label: str | None = None,
 ) -> RecordObjects:
     """The objects of the options that are on, for one shot. ``club_label``: the club of the
-    record (it selects the shape of the club head when ``ClubOptions.kind`` is None)."""
+    record (it selects the shape of the club head when ``ClubOptions.kind`` is None). With the
+    club head, the objects use the shot with the contact time of the club model
+    (``club.club_shot``); ``record_spec`` gives the same shot to the record."""
     extra: list[SceneObject] = []
     truth: dict[str, Any] = {}
     ball: SceneObject | None = None
+    if options.club is not None:
+        shot = club_shot(shot, options.club, club_label)
     st = shot_truth(shot, geometry, rig, pattern)
     if options.club is not None:
         club = make_club(shot, geometry, options.club, club_label)
@@ -147,7 +151,11 @@ def record_spec(
 ) -> RecordSpec:
     """A ``RecordSpec`` with the objects of ``options``. ``geometry``: the geometry of this
     record (also given to ``RecordSpec.geometry``). ``kwargs``: the other fields of
-    ``RecordSpec`` (``club``, ``noise``, ``seed``, ...)."""
+    ``RecordSpec`` (``club``, ``noise``, ``seed``, ...). With the club head, the record gets the
+    shot with the contact time of the club model (``club.club_shot``): the ball, the truth and
+    the controller records use the same contact phase."""
+    if options.club is not None:
+        shot = club_shot(shot, options.club, kwargs.get("club"))
     objs = record_objects(options, shot, geometry, rig, pattern, club_label=kwargs.get("club"))
     return RecordSpec(
         shot,

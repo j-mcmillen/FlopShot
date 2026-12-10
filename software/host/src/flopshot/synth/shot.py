@@ -58,8 +58,13 @@ class ShotTruth:
     def flash_us(self) -> list[int]:
         return self.pattern.flash_us()
 
+    @property
+    def impact_us(self) -> float:
+        """The start of the contact (``launch_us`` without a contact phase)."""
+        return float(self.shot.impact_us)
+
     def moving(self) -> tuple[FlashTruth, ...]:
-        """The flashes with a moving ball image (the flash ends after the launch)."""
+        """The flashes with a moving ball image (the flash ends after the impact)."""
         return tuple(f for f in self.flashes if not f.at_rest)
 
 
@@ -76,7 +81,7 @@ def shot_truth(
         truths.append(
             FlashTruth(
                 flash=f,
-                at_rest=f.end_us <= shot.launch_us,
+                at_rest=f.end_us <= shot.impact_us,
                 p_unit_m=p,
                 p_target_m=geometry.unit_to_target(p, p0),
                 v_unit_mps=v,

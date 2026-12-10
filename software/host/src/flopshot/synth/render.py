@@ -6,7 +6,11 @@ Method (ray casting, no rasteriser):
    image. Their light is multiplied by the energy of all the flashes of the frame (an object
    that does not move gets the light of each flash: vision-design.md section 5, fact 1).
 2. For each flash, the rectangles (``bounds``) of the objects that are not static are merged
-   into regions. In each region, all the objects are cast again at the times of the flash, and
+   into regions. An object can also give smaller rectangles (``bounds_pieces``, optional, for
+   example a long thin shaft across the image): then the renderer casts the union of the
+   rectangles of the flash, in disjoint parts with a margin of 2 pixels, not the box around
+   them. A scene without such an object uses the merged regions as before. In each region,
+   all the objects are cast again at the times of the flash, and
    the result replaces the static layer for that flash. With more than one time, the static
    objects of the region are cast one time and only the other objects at each time (the same
    result: a static object does not move).
@@ -123,6 +127,43 @@ def merge_rects(rects: list[Rect]) -> list[Rect]:
             if changed:
                 break
     return out
+
+
+def union_rects(rects: list[Rect]) -> list[Rect]:
+    """Disjoint rectangles that cover exactly the union of ``rects``: a grid of all the edges,
+    the covered cells merged along each row band, then equal spans of the next bands merged."""
+    if not rects:
+        return []
+    xs = sorted({v for r in rects for v in (r[0], r[2])})
+    ys = sorted({v for r in rects for v in (r[1], r[3])})
+    xi = {v: i for i, v in enumerate(xs)}
+    yi = {v: i for i, v in enumerate(ys)}
+    cover = np.zeros((len(ys) - 1, len(xs) - 1), dtype=bool)
+    for x0, y0, x1, y1 in rects:
+        cover[yi[y0] : yi[y1], xi[x0] : xi[x1]] = True
+    out: list[Rect] = []
+    open_spans: dict[tuple[int, int], int] = {}  # span -> the first band
+    for band in range(cover.shape[0] + 1):
+        spans: set[tuple[int, int]] = set()
+        if band < cover.shape[0]:
+            row = cover[band]
+            j = 0
+            while j < row.size:
+                if row[j]:
+                    k = j
+                    while k < row.size and row[k]:
+                        k += 1
+                    spans.add((j, k))
+                    j = k
+                else:
+                    j += 1
+        for span in list(open_spans):
+            if span not in spans:
+                first = open_spans.pop(span)
+                out.append((xs[span[0]], ys[first], xs[span[1]], ys[band]))
+        for span in spans:
+            open_spans.setdefault(span, band)
+    return sorted(out, key=lambda r: (r[1], r[0]))
 
 
 @dataclass(slots=True)
@@ -363,6 +404,16 @@ class Renderer:
 
     # ------------------------------------------------------------------ frame
 
+    def _times(self, moving: list[tuple[Rect, bool]], rect: Rect, flash: Flash) -> np.ndarray:
+        """The times of a region: ``blur_samples`` times in the flash if a moving object is in
+        the region, else the image time of the flash."""
+        blur = any(mv for r, mv in moving if _overlap(r, rect))
+        k = self.settings.blur_samples if blur else 1
+        if k > 1:
+            t0, t1 = float(flash.start_us), float(flash.end_us)
+            return t0 + (t1 - t0) * (np.arange(k) + 0.5) / k
+        return np.array([flash.t_us])
+
     def render_electrons(self, scene: Scene, cam: Cam, flashes: tuple[Flash, ...]) -> np.ndarray:
         """The signal of one frame of camera ``cam`` in electrons (float32, no noise)."""
         m = self.rig.model(cam)
@@ -385,37 +436,65 @@ class Renderer:
             static_layer = self._region(scene, cam, full, statics, t_mid, t_mid[0], 0.0)
             image += static_layer * energy.sum()
         pad = self.settings.region_pad_px
+
+        def padded(r: Rect) -> Rect:
+            return (
+                max(0, r[0] - pad),
+                max(0, r[1] - pad),
+                min(m.width_px, r[2] + pad),
+                min(m.height_px, r[3] + pad),
+            )
+
         for flash, e in zip(flashes, energy, strict=True):
             t0, t1 = float(flash.start_us), float(flash.end_us)
             dyn: list[tuple[int, SceneObject, Rect]] = []
             moving = []
+            pieces: list[Rect] = []
+            has_pieces = False
             for i, obj in enumerate(scene.objects):
                 if obj.static:
                     continue
                 r = obj.bounds(self.rig, cam, t0, t1)
                 if r is None:
                     continue
-                r = (
-                    max(0, r[0] - pad),
-                    max(0, r[1] - pad),
-                    min(m.width_px, r[2] + pad),
-                    min(m.height_px, r[3] + pad),
-                )
+                r = padded(r)
                 dyn.append((i, obj, r))
                 moving.append((r, obj.moves(t0, t1)))
+                more = getattr(obj, "bounds_pieces", None)
+                own = more(self.rig, cam, t0, t1) if more is not None else None
+                if own:
+                    has_pieces = True
+                    pieces.extend(padded(p) for p in own)
+                else:
+                    pieces.append(r)
             if not dyn:
                 continue
             everything = statics + dyn
-            for region in merge_rects([r for _, _, r in dyn]):
-                blur = any(mv for r, mv in moving if _overlap(r, region))
-                k = self.settings.blur_samples if blur else 1
-                if k > 1:
-                    times = t0 + (t1 - t0) * (np.arange(k) + 0.5) / k
-                else:
-                    times = np.array([flash.t_us])
-                sub = self._region(scene, cam, region, everything, times, t0, t1 - t0)
-                x0, y0, x1, y1 = region
-                image[y0:y1, x0:x1] += e * (sub - static_layer[y0:y1, x0:x1])
+
+            if not has_pieces:
+                for region in merge_rects([r for _, _, r in dyn]):
+                    times = self._times(moving, region, flash)
+                    sub = self._region(scene, cam, region, everything, times, t0, t1 - t0)
+                    x0, y0, x1, y1 = region
+                    image[y0:y1, x0:x1] += e * (sub - static_layer[y0:y1, x0:x1])
+                continue
+            # An object with pieces (``bounds_pieces``): cast the union of the pieces, not the
+            # box around them. Each disjoint part is cast with a margin of 2 pixels, so that
+            # the edge pixels (the neighbours and the dilation of ``_region``) are the same as
+            # in one large region; only the pixels of the part are used.
+            for part in union_rects(pieces):
+                cast = (
+                    max(0, part[0] - 2),
+                    max(0, part[1] - 2),
+                    min(m.width_px, part[2] + 2),
+                    min(m.height_px, part[3] + 2),
+                )
+                times = self._times(moving, cast, flash)
+                sub = self._region(scene, cam, cast, everything, times, t0, t1 - t0)
+                x0, y0, x1, y1 = part
+                ox, oy = x0 - cast[0], y0 - cast[1]
+                inner = sub[oy : oy + (y1 - y0), ox : ox + (x1 - x0)]
+                image[y0:y1, x0:x1] += e * (inner - static_layer[y0:y1, x0:x1])
         return image.astype(np.float32)
 
 

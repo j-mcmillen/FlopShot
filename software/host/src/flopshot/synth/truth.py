@@ -11,8 +11,8 @@ section 12; vision-frames.md section 8), so that the benchmark can compare key b
   ``spin_axis_deg`` is null when vision-frames.md section 8.3 does not define it.
   ``club_speed_mps`` is null when the shot has no club speed.
 - ``times``: ``flash_us`` (the flash starts of the frame, as in ``shot.json``) and
-  ``launch_us`` (section 12.6). The generator has no model of the impact: ``impact_us`` is
-  null.
+  ``launch_us`` (section 12.6). ``impact_us``: the start of the contact of the club and the
+  ball, for a shot with a contact phase (the club model, issue #166); null without it.
 - ``ball_at_rest``: ``position_unit_m`` (``p0_unit``), ``position_fixture_m`` and, for each
   camera, the circle ``x``, ``y``, ``r`` of the ball image (section 12.6), with more truth.
 
@@ -221,6 +221,12 @@ def _flash_json(f: FlashTruth) -> dict[str, Any]:
     }
 
 
+def impact_json(shot: ShotSpec) -> float | None:
+    """``times.impact_us``: the start of the contact phase; null for a shot without one (shot
+    record format section 13.2)."""
+    return float(shot.impact_us) if shot.contact_time_us > 0.0 else None
+
+
 def _model_json(shot: ShotSpec) -> dict[str, Any]:
     flight_drag = 0.0 if shot.drag is None else float(shot.drag.k_per_m)
     return {
@@ -319,7 +325,7 @@ def truth_json(
         "times": {
             "flash_us": [int(v) for v in truth.flash_us],
             "launch_us": float(truth.launch_us),
-            "impact_us": None,
+            "impact_us": impact_json(truth.shot),
         },
         "ball_at_rest": {
             "position_unit_m": _vec(truth.p0_unit_m),

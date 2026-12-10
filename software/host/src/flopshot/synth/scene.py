@@ -12,6 +12,9 @@ Object interface (``SceneObject``). An object gives:
   object for each time in ``[t0_us, t1_us]``, or ``None`` if the object is not in the image.
   The renderer sends rays to the object only in this rectangle. A wrong (too small) rectangle
   cuts the image of the object.
+- Optional: ``bounds_pieces(rig, cam, t0_us, t1_us)``: smaller rectangles whose union contains
+  the image of the object (for a long thin object across the image). The renderer then casts
+  only their union (``render.Renderer.render_electrons``). ``bounds`` must still contain them.
 - ``intersect(origin, dirs, t_us)``: the first intersection of each ray with the object at the
   time of the ray. ``origin`` (3,) is the optical centre of the camera in the unit frame,
   ``dirs`` (N, 3) are unit vectors in the unit frame, ``t_us`` (N,) are controller times. It
@@ -160,10 +163,12 @@ def sphere_hit(
 
 @dataclass(frozen=True, slots=True, eq=False)
 class Ball:
-    """The ball of the shot: at rest before the launch, then in flight (``BallFlight``).
+    """The ball of the shot: at rest before the impact, then on the club face (a contact phase,
+    if the flight has one) and in flight (``BallFlight``).
 
-    The ball is not static: it is at rest only for the flashes before the launch. Thus the ball
-    at rest gets the light of each flash before the launch, and not of the flashes after it.
+    The ball is not static: it is at rest only for the flashes before the impact. Thus the ball
+    at rest gets the light of each flash before the impact, and not of the flashes after it.
+    Without a contact phase the impact is at the launch.
     """
 
     flight: BallFlight
@@ -173,7 +178,7 @@ class Ball:
     static: bool = False
 
     def moves(self, t0_us: float, t1_us: float) -> bool:
-        return t1_us > self.flight.launch_us
+        return t1_us > self.flight.impact_us
 
     def bounds(self, rig: StereoRig, cam: Cam, t0_us: float, t1_us: float) -> Rect | None:
         times = np.array([t0_us, 0.5 * (t0_us + t1_us), t1_us])
