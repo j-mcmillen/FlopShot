@@ -6,10 +6,16 @@ import argparse
 import json
 import socket
 
-from .opengolfsim import OpenGolfSimOutput, OpenGolfSimShot
+from .opengolfsim import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    MAX_RESPONSE_BYTES,
+    OpenGolfSimOutput,
+    OpenGolfSimShot,
+)
 
 
-def receive_once(host: str, port: int) -> None:
+def receive_once(host: str, port: int, *, timeout_s: float | None = None) -> None:
     """Receive one newline JSON shot and print its payload."""
     if not isinstance(host, str) or not host.strip():
         raise ValueError("host must not be empty")
@@ -21,9 +27,17 @@ def receive_once(host: str, port: int) -> None:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind((host, port))
         server.listen(1)
+        server.settimeout(0.5 if timeout_s is None else timeout_s)
         print(f"Listening on {host}:{port}", flush=True)
-        connection, address = server.accept()
+        while True:
+            try:
+                connection, address = server.accept()
+                break
+            except TimeoutError:
+                if timeout_s is not None:
+                    raise
         with connection:
+            connection.settimeout(5.0 if timeout_s is None else timeout_s)
             print(f"Connected from {address}", flush=True)
             data = b""
             while b"\n" not in data:
@@ -31,7 +45,11 @@ def receive_once(host: str, port: int) -> None:
                 if not part:
                     break
                 data += part
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise ValueError("incoming shot line exceeds maximum size")
             line = data.split(b"\n", 1)[0]
+            if not line.strip():
+                raise ValueError("client closed without sending a shot")
             payload = json.loads(line.decode("utf-8"))
             print(json.dumps(payload, indent=2), flush=True)
             connection.sendall(b'{"status":200,"message":"Shot received"}\n')
@@ -42,8 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--receiver", action="store_true", help="receive one test shot")
     mode.add_argument("--send", action="store_true", help="send one test shot")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=3111)
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--ball-speed", type=float, default=150.0)
     parser.add_argument("--vla", type=float, default=12.5)
     parser.add_argument("--hla", type=float, default=0.0)

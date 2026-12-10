@@ -17,6 +17,7 @@ from dataclasses import dataclass
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 3111
+MAX_RESPONSE_BYTES = 65_536
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,7 @@ class OpenGolfSimOutput:
         self.on_status = on_status
         self._jobs: queue.Queue[OpenGolfSimShot | object] = queue.Queue()
         self._stop = object()
+        self._lock = threading.Lock()
         self._closed = False
         self._thread: threading.Thread | None = None
 
@@ -113,31 +115,40 @@ class OpenGolfSimOutput:
         """Queue a shot. This method does not wait for network work."""
         if not isinstance(shot, OpenGolfSimShot):
             raise TypeError("shot must be an OpenGolfSimShot")
-        self._ensure_worker()
-        self._jobs.put(shot)
+        with self._lock:
+            self._ensure_worker()
+            self._jobs.put(shot)
 
-    def close(self, timeout_s: float = 2.0) -> None:
-        """Stop the writer and wait for the queue thread."""
-        if not isinstance(timeout_s, (int, float)) or isinstance(timeout_s, bool):
+    def close(self, timeout_s: float | None = None) -> bool:
+        """Stop the writer and wait for the queue thread.
+
+        Returns True if the worker thread is stopped (or was never started).
+        """
+        wait_s = max(2.0, self.timeout_s * 2.0 + 0.5) if timeout_s is None else timeout_s
+        if not isinstance(wait_s, (int, float)) or isinstance(wait_s, bool):
             raise ValueError("timeout_s must be a number")
-        if not math.isfinite(float(timeout_s)):
+        if not math.isfinite(float(wait_s)):
             raise ValueError("timeout_s must be finite")
-        if timeout_s < 0:
+        if wait_s < 0:
             raise ValueError("timeout_s must not be negative")
-        if self._closed:
-            return
-        self._closed = True
-        if self._thread is None:
-            self._status("closed")
-            return
-        self._jobs.put(self._stop)
-        self._status("closed")
-        self._thread.join(float(timeout_s))
+        with self._lock:
+            already_closed = self._closed
+            self._closed = True
+            thread = self._thread
+            if not already_closed and thread is not None:
+                self._jobs.put(self._stop)
+        if thread is None:
+            if not already_closed:
+                self._status("closed")
+            return True
+        thread.join(float(wait_s))
+        return not thread.is_alive()
 
     def send_now(self, shot: OpenGolfSimShot) -> dict[str, object]:
         """Send one shot synchronously and parse one JSON acknowledgement."""
-        if self._closed:
-            raise RuntimeError("OpenGolfSim output is closed")
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("OpenGolfSim output is closed")
         if not isinstance(shot, OpenGolfSimShot):
             raise TypeError("shot must be an OpenGolfSimShot")
         return self._send_now(shot)
@@ -149,9 +160,11 @@ class OpenGolfSimOutput:
             sock.settimeout(self.timeout_s)
             sock.sendall(line.encode("utf-8"))
             with sock.makefile("rb") as response_file:
-                response = response_file.readline()
+                response = response_file.readline(MAX_RESPONSE_BYTES + 1)
             if not response:
                 raise TimeoutError("OpenGolfSim gave no acknowledgement")
+            if len(response) > MAX_RESPONSE_BYTES and not response.endswith(b"\n"):
+                raise ValueError("OpenGolfSim acknowledgement is too long")
             try:
                 result = json.loads(response.decode("utf-8").strip())
             except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -180,6 +193,7 @@ class OpenGolfSimOutput:
         while True:
             job = self._jobs.get()
             if job is self._stop:
+                self._status("closed")
                 return
             if not isinstance(job, OpenGolfSimShot):
                 self._status("invalid queued shot")

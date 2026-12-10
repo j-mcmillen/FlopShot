@@ -7,7 +7,13 @@ import threading
 import pytest
 
 from flopshot.output import cli as opengolfsim_cli
-from flopshot.output.opengolfsim import OpenGolfSimOutput, OpenGolfSimShot
+from flopshot.output.opengolfsim import (
+    DEFAULT_HOST,
+    DEFAULT_PORT,
+    MAX_RESPONSE_BYTES,
+    OpenGolfSimOutput,
+    OpenGolfSimShot,
+)
 
 
 def free_port() -> int:
@@ -162,16 +168,16 @@ def test_close_timeout_validation() -> None:
 
 def test_submit_is_lazy_and_close_stops_worker() -> None:
     statuses: list[str] = []
-    output = OpenGolfSimOutput("127.0.0.1", 3111, on_status=statuses.append)
+    output = OpenGolfSimOutput("127.0.0.1", free_port(), timeout_s=0.1, on_status=statuses.append)
 
     assert output._thread is None
 
     output.submit(OpenGolfSimShot(150.0, 12.5))
     assert output._thread is not None
-    output.close()
+    assert output.close() is True
 
     assert "not connected" in statuses
-    assert "closed" in statuses
+    assert statuses[-1] == "closed"
 
 
 def test_submit_status_success_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,9 +211,9 @@ def test_status_callback_exception_does_not_stop_worker() -> None:
     def bad_status(text: str) -> None:
         raise RuntimeError("status UI failed")
 
-    output = OpenGolfSimOutput("127.0.0.1", 3111, on_status=bad_status)
+    output = OpenGolfSimOutput("127.0.0.1", free_port(), timeout_s=0.1, on_status=bad_status)
     output.submit(OpenGolfSimShot(150.0, 12.5))
-    output.close()
+    assert output.close() is True
 
 
 def test_send_now_and_submit_are_refused_after_close() -> None:
@@ -306,3 +312,81 @@ def test_cli_nan_shot_returns_error(capsys: pytest.CaptureFixture[str]) -> None:
 
     assert code == 1
     assert "ERROR:" in capsys.readouterr().out
+
+
+def test_close_emits_closed_after_queued_shot_and_returns_bool(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(DEFAULT_HOST, DEFAULT_PORT, on_status=statuses.append)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_send(shot: OpenGolfSimShot) -> dict[str, object]:
+        started.set()
+        release.wait(2.0)
+        return {"status": 200, "message": "Shot received"}
+
+    monkeypatch.setattr(output, "_send_now", slow_send)
+    output.submit(OpenGolfSimShot(150.0, 12.5))
+    assert started.wait(2.0)
+
+    assert output.close(timeout_s=0.0) is False
+    assert "closed" not in statuses
+
+    release.set()
+    assert output.close(timeout_s=2.0) is True
+    assert statuses == ["not connected", "sent: Shot received", "closed"]
+
+
+def test_oversized_acknowledgement_is_rejected() -> None:
+    port = free_port()
+
+    def server() -> None:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("127.0.0.1", port))
+            sock.listen(1)
+            connection, _ = sock.accept()
+            with connection:
+                connection.recv(4096)
+                connection.sendall(b"x" * (MAX_RESPONSE_BYTES + 16))
+
+    thread = threading.Thread(target=server)
+    thread.start()
+    output = OpenGolfSimOutput("127.0.0.1", port)
+    try:
+        with pytest.raises(ValueError, match="too long"):
+            output.send_now(OpenGolfSimShot(150.0, 12.5))
+    finally:
+        output.close()
+        thread.join(2)
+
+
+def test_cli_defaults_and_receiver_validation(capsys: pytest.CaptureFixture[str]) -> None:
+    args = opengolfsim_cli.build_parser().parse_args(["--send"])
+    assert args.host == DEFAULT_HOST
+    assert args.port == DEFAULT_PORT
+
+    assert opengolfsim_cli.main(["--receiver", "--port", "0"]) == 1
+    assert "ERROR:" in capsys.readouterr().out
+
+
+def test_cli_receiver_empty_disconnect_returns_error() -> None:
+    port = free_port()
+
+    def connect_and_close() -> None:
+        for _ in range(50):
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=1.0):
+                    return
+            except OSError:
+                threading.Event().wait(0.01)
+
+    thread = threading.Thread(target=connect_and_close, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(ValueError, match="without sending"):
+            opengolfsim_cli.receive_once("127.0.0.1", port, timeout_s=2.0)
+    finally:
+        thread.join(2)
