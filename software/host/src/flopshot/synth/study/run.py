@@ -630,9 +630,9 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
             "ball image. mean_dn: the mean grey level inside 0.8 x the radius. psf: the lens "
             f"blur (Gaussian sigma) for one focus at {focus:.3f} m and F2.0. The strobe "
             "energy is the same at all distances: the brightest moving ball pixel is "
-            f"{rendered.PEAK_TARGET_DN:.0f} DN at 0.5 m without noise. The strobe "
-            "'centre-gain' is the same strobe with (D / 0.5)^2 more light (a gain or a flash "
-            "energy that changes with the distance)."
+            f"{rendered.PEAK_TARGET_DN:.0f} DN at 0.5 m without noise. 'centre-wide': the "
+            "same strobe with a flash width of 12 us x (D / 0.5)^2 (24 us at 0.7 m): the same "
+            "light as at 0.5 m, and more motion blur."
         ),
         formats={
             k: ".2f"
@@ -694,21 +694,24 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
         strobes[mode] = rendered.calibrate_strobe(p_ref, mode, plan)
     cells = [(m, d, 1.0) for m in cfg.render_strobes for d in cfg.render_distances]
     if not cfg.quick:
-        cells.append(("centre-gain", cfg.render_distances[-1], 1.0))
+        cells.append(("centre-wide", cfg.render_distances[-1], 1.0))
     spreads = []
     biases = []
     for mode, d, _ in cells:
         p = ctx.placement(arr, d)
-        base_mode = "centre" if mode == "centre-gain" else mode
+        base_mode = "centre" if mode == "centre-wide" else mode
         e = strobes[base_mode].e_per_us_at_ref
-        if mode == "centre-gain":
-            e *= (d / 0.5) ** 2
+        plan_r = plan
+        if mode == "centre-wide":
+            plan_r = FlashPlan(
+                plan.before, plan.after, plan.period_us, round(plan.width_us * (d / 0.5) ** 2)
+            )
         strobe = Strobe(position_unit_m=rendered.strobe_position(p, base_mode), e_per_us_at_ref=e)
         psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
         for cls in cfg.classes:
             seed = config_seed("rendered", mode, d, cls.name)
             ie, se = rendered.moving_ball(
-                p, cls, plan, shots=cfg.render_shots, seed=seed, strobe=strobe, psf_sigma_px=psf
+                p, cls, plan_r, shots=cfg.render_shots, seed=seed, strobe=strobe, psf_sigma_px=psf
             )
             for x in ie:
                 imgs.add(
@@ -876,12 +879,18 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
             "fit_rms_x_px",
             "peak_dn",
             "fx1_px",
+            "aim_err_deg",
+            "level_err_deg",
+            "scale_err_pct",
         ],
         note="Calibration frames with one flash of the shot width, the same strobe as the "
         "shots. The mean of `frames` frames. After the correction of the sphere image. "
         "rms_total: sqrt(mean(dx^2 + dy^2) / 2) of all balls and cameras: the value that "
         "requirement FX-1 limits. fit_rms_x: the same without the correction (circle centre "
-        "minus ellipse centre, x only).",
+        "minus ellipse centre, x only). aim_err, level_err: the largest error of the aim and "
+        "of the level, and scale_err the mean scale error, that these centre errors give "
+        "through the linear fit of the fixture solver (one value for each placement; the "
+        "limits of the specification 14.3 are 0.1 degree and 0.3 %).",
         formats={
             k: ".3f"
             for k in (
@@ -894,6 +903,9 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
                 "bias_r_px",
                 "fit_rms_x_px",
                 "fx1_px",
+                "aim_err_deg",
+                "level_err_deg",
+                "scale_err_pct",
             )
         },
     )
@@ -901,6 +913,7 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
     for d in cfg.fixture_distances:
         for frames in cfg.fixture_frames:
             errs = []
+            fits = []
             for k, off in enumerate(cfg.fixture_offsets):
                 p0 = ctx.placement(arr, d)
                 p = place(arr, d, view_centre_x_m=p0.view_centre_x_m + off)
@@ -909,7 +922,7 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
                     e_per_us_at_ref=strobe0.e_per_us_at_ref,
                 )
                 psf = optics.psf_sigma_px(d, rinfo["focus_m"], optics.F_NUMBER_SELLER)
-                errs += rendered.fixture_balls(
+                one = rendered.fixture_balls(
                     p,
                     st,
                     frames=frames,
@@ -917,6 +930,12 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
                     psf_sigma_px=psf,
                     width_us=plan.width_us,
                 )
+                errs += one
+                got = {(e.camera, e.ball): (e.dx_corr_px, e.dy_corr_px) for e in one}
+                names = list(fx.design_balls())
+                if all((c, n) in got for n in names for c in ("a", "b")):
+                    delta = np.array([v for n in names for c in ("a", "b") for v in got[(c, n)]])
+                    fits.append(fx.fit_error(p.rig, p.geometry, delta))
             a = np.array([(e.dx_corr_px, e.dy_corr_px, e.dr_px, e.dx_px, e.peak_dn) for e in errs])
             tr.add(
                 distance_m=d,
@@ -932,6 +951,9 @@ def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -
                 fit_rms_x_px=float(np.sqrt(np.mean(a[:, 3] ** 2))),
                 peak_dn=int(a[:, 4].max()),
                 fx1_px=out.get((arr, 0.7), math.nan),
+                aim_err_deg=max((f.aim_deg for f in fits), default=math.nan),
+                level_err_deg=max((f.level_deg for f in fits), default=math.nan),
+                scale_err_pct=100 * float(np.mean([f.scale for f in fits])) if fits else math.nan,
             )
         ctx.log(f"fixture {d} m")
     ctx.tables.append(tr)
@@ -1226,12 +1248,15 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
             "orientation_from_marks_deg",
             "club_stereo_pct",
             "club_ball_depth_pct",
+            "club_point_px_for_3pct",
         ],
         note="orientation_needed: the orientation error of one image (1 sigma) that gives a "
         "spin rate error of 10 % for 95 of 100 shots (2 sigma) with 3 images (vision-design "
         "8.7.1). from_marks: ASSUMPTION of the study: 4 marks, 0.25 px each, an angle of "
         "sigma / r. club: 1 sigma of the club speed from 2 club images, 3 px each "
-        "(vision-design 8.6), at 43 m/s; ball_depth adds 20 mm of depth (assumption A8).",
+        "(vision-design 8.6), at 43 m/s; ball_depth adds 20 mm of depth (assumption A8). "
+        "club_point_px_for_3pct: the error of the club point (stereo) that gives 3 % for 95 "
+        "of 100 shots (1.5 % for 1 sigma).",
         formats={
             k: ".2f"
             for k in (
@@ -1240,6 +1265,7 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
                 "orientation_from_marks_deg",
                 "club_stereo_pct",
                 "club_ball_depth_pct",
+                "club_point_px_for_3pct",
             )
         },
     )
@@ -1258,6 +1284,9 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
                 club_stereo_pct=100 * optics.club_speed_rel_sigma(d, dt * 1e-6, 43.0),
                 club_ball_depth_pct=100
                 * optics.club_speed_rel_sigma(d, dt * 1e-6, 43.0, depth_sigma_m=0.020),
+                club_point_px_for_3pct=3.0
+                * 0.015
+                / optics.club_speed_rel_sigma(d, dt * 1e-6, 43.0),
             )
     ctx.tables.append(ts)
 

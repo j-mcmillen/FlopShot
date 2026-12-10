@@ -100,18 +100,42 @@ class FixtureAccuracy:
         )
 
 
-def fixture_accuracy(rig: StereoRig, geom: SessionGeometry) -> FixtureAccuracy:
+def _jacobian(rig: StereoRig, geom: SessionGeometry) -> np.ndarray:
+    """d(observations) / d(turns, positions, epsilon): (16, 7). The observations are in the
+    order of ``design_balls()``; for each ball camera A then camera B; x then y."""
     balls = design_balls()
     p0 = np.zeros(7)
-    base = _observations(rig, geom, balls, p0)
     steps = np.array([1e-6] * 3 + [1e-7] * 3 + [1e-7])
-    j = np.zeros((base.size, 7))
+    j = np.zeros((4 * len(balls), 7))
     for i in range(7):
         dp = np.zeros(7)
         dp[i] = steps[i]
         j[:, i] = (
             _observations(rig, geom, balls, p0 + dp) - _observations(rig, geom, balls, p0 - dp)
         ) / (2.0 * steps[i])
+    return j
+
+
+@dataclass(frozen=True, slots=True)
+class FitError:
+    """The error of the fixture fit that given centre errors cause (degrees, a ratio)."""
+
+    aim_deg: float
+    level_deg: float
+    scale: float
+
+
+def fit_error(rig: StereoRig, geom: SessionGeometry, delta_obs_px: np.ndarray) -> FitError:
+    """The change of the fit of the fixture solver (section 14.2 step 8, linear) when the ball
+    centres have the errors ``delta_obs_px`` (16 values, the order of ``_jacobian``)."""
+    j = _jacobian(rig, geom)
+    dp, *_ = np.linalg.lstsq(j, np.asarray(delta_obs_px, dtype=np.float64), rcond=None)
+    tx, ty, tz = (math.degrees(v) for v in dp[:3])
+    return FitError(math.hypot(tz, ty), math.hypot(tx, ty), float(dp[6]))
+
+
+def fixture_accuracy(rig: StereoRig, geom: SessionGeometry) -> FixtureAccuracy:
+    j = _jacobian(rig, geom)
     cov = np.linalg.inv(j.T @ j)
     sd = np.sqrt(np.diag(cov))
     tx, ty, tz = (math.degrees(v) for v in sd[:3])
