@@ -14,6 +14,7 @@ image.
 from __future__ import annotations
 
 import math
+import pickle
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -23,7 +24,7 @@ import numpy as np
 
 from flopshot.analysis import errors as E
 from flopshot.synth.constants import BALL_RADIUS_M, FLASH_GAP_MIN_US
-from flopshot.synth.flight import ShotSpec
+from flopshot.synth.flight import ShotSpec, launch_velocity_target
 from flopshot.synth.projection import project_ball
 from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import Strobe
@@ -1550,6 +1551,7 @@ def step_pattern(ctx: Context) -> dict:
                 lead_us=tm.lead_us,
                 lead_min_us=tm.lead_min_us,
                 exposure_us=tm.exposure_us,
+                exposure_ratio_default=tm.exposure_us / pt.timing(A4_PLAN).exposure_us,
                 blank_end_us=tm.blank_end_us,
                 sound_min_us=tm.sound_min_us,
                 sound_max_us=tm.sound_max_us,
@@ -1581,6 +1583,7 @@ def step_pattern(ctx: Context) -> dict:
             "lead_us",
             "lead_min_us",
             "exposure_us",
+            "exposure_ratio_default",
             "blank_end_us",
             "sound_min_us",
             "sound_max_us",
@@ -1599,7 +1602,10 @@ def step_pattern(ctx: Context) -> dict:
             "sequence: the first flash start to the last flash end. lead: the first flash "
             "before the impact (before x dt; lead_min if the first image after the impact "
             "comes a full interval after it). exposure: flash_delay_us "
-            f"({pt.FLASH_DELAY_US} us) + sequence. blank_end: the end of the blank window of "
+            f"({pt.FLASH_DELAY_US} us) + sequence. exposure_ratio_default: exposure / the exposure "
+            f"of the firmware default ({A4_PLAN.total} flashes, {A4_PLAN.period_us} us: "
+            f"{pt.timing(A4_PLAN).exposure_us} us); the light that is not from the strobe "
+            "increases in the same ratio. blank_end: the end of the blank window of "
             f"the firmware after the first flash (sequence + {pt.BLANK_AFTER_FLASH_US} us, "
             "issue #162). sound: the impact sound at the unit after the first flash (lead + "
             f"0.5 m to 0.7 m at {pt.SPEED_OF_SOUND_M_S:.0f} m/s). last_flash_light: the "
@@ -1610,6 +1616,7 @@ def step_pattern(ctx: Context) -> dict:
             "worst_ratio": ".2f",
             "spin_limit_rpm": ".0f",
             "separate_above_mps": ".1f",
+            "exposure_ratio_default": ".2f",
             "sound_min_us": ".0f",
             "sound_max_us": ".0f",
             "last_flash_light": ".2f",
@@ -1862,6 +1869,280 @@ def step_pattern(ctx: Context) -> dict:
     return {"selected": sel, "alternative": alt}
 
 
+def _plan_of(cfg: StudyConfig, row: dict | None) -> FlashPlan | None:
+    if row is None:
+        return None
+    return next((p for p in cfg.pattern_plans if p.label == row["plan"]), None)
+
+
+def step_pattern_rendered(ctx: Context, pinfo: dict) -> None:
+    """Rendered moving ball images and end-to-end shot values (as step_rendered, strobe
+    between the cameras) for the selected and the alternative pattern of step_pattern."""
+    cfg = ctx.cfg
+    arr = OWNER_ARRANGEMENT
+    plans = [p for p in (_plan_of(cfg, pinfo["selected"]), _plan_of(cfg, pinfo["alternative"]))]
+    plans = [p for p in plans if p is not None]
+    focus = optics.best_focus_m(0.5, 0.7)
+    e2e = Table(
+        "pattern_rendered_e2e",
+        f"Rendered shots of the selected and the alternative pattern ({arr.label}): shot values "
+        "from the reference estimator (end to end)",
+        [
+            "plan",
+            "distance_m",
+            "shot_class",
+            "shots",
+            "mean_used",
+            "speed_mean_pct",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_mean_deg",
+            "hla_p95_deg",
+        ],
+        note=(
+            "As table rendered_e2e (strobe between the cameras, the same strobe energy, the "
+            "flashes after the launch only, the lens blur, the noise), with the flashes after "
+            f"the impact of each pattern. {cfg.render_shots} shots for each row. No calibration "
+            "terms. mean_used: the images in the two cameras that the fit used."
+        ),
+        formats={
+            k: ".3f"
+            for k in (
+                "speed_mean_pct",
+                "speed_p95_pct",
+                "vla_p95_deg",
+                "hla_mean_deg",
+                "hla_p95_deg",
+            )
+        }
+        | {"mean_used": ".1f"},
+    )
+    cen = Table(
+        "pattern_rendered_centres",
+        f"Rendered moving ball images of the selected and the alternative pattern ({arr.label}): "
+        "centre error of the reference estimator",
+        [
+            "plan",
+            "distance_m",
+            "images",
+            "spread_px",
+            "bias_x_a_px",
+            "bias_x_b_px",
+            "bias_r_px",
+        ],
+        note=(
+            "spread: the pooled standard deviation of the x and y errors about the mean of each "
+            "camera and shot class (as the summary value of table rendered_summary). bias_x: the "
+            "mean x error of each camera (both classes). bias_r: the mean radius error."
+        ),
+        formats={k: ".3f" for k in ("spread_px", "bias_x_a_px", "bias_x_b_px", "bias_r_px")},
+    )
+    for pl in plans:
+        strobe0 = rendered.calibrate_strobe(ctx.placement(arr, 0.5), "centre", pl)
+        for d in cfg.pattern_render_distances:
+            p = ctx.placement(arr, d)
+            strobe = Strobe(
+                position_unit_m=rendered.strobe_position(p, "centre"),
+                e_per_us_at_ref=strobe0.e_per_us_at_ref,
+            )
+            psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+            groups = []
+            allx = {"a": [], "b": []}
+            radii = []
+            for cls in cfg.classes:
+                ie, se = rendered.moving_ball(
+                    p,
+                    cls,
+                    pl,
+                    shots=cfg.render_shots,
+                    seed=config_seed("pattern-rendered", pl.label, d, cls.name),
+                    strobe=strobe,
+                    psf_sigma_px=psf,
+                )
+                for cam in ("a", "b"):
+                    a = np.array([(x.dx_px, x.dy_px) for x in ie if x.camera == cam])
+                    if len(a) > 1:
+                        groups.append((len(a), a.std(axis=0, ddof=1)))
+                    allx[cam] += [x.dx_px for x in ie if x.camera == cam]
+                radii += [x.dr_px for x in ie]
+                if se:
+                    s = np.array([(x.speed_pct, x.vla_deg, x.hla_deg, x.n_used) for x in se])
+                    e2e.add(
+                        plan=pl.label,
+                        distance_m=d,
+                        shot_class=cls.name,
+                        shots=len(s),
+                        mean_used=float(s[:, 3].mean()),
+                        speed_mean_pct=float(s[:, 0].mean()),
+                        speed_p95_pct=float(np.percentile(np.abs(s[:, 0]), 95)),
+                        vla_p95_deg=float(np.percentile(np.abs(s[:, 1]), 95)),
+                        hla_mean_deg=float(s[:, 2].mean()),
+                        hla_p95_deg=float(np.percentile(np.abs(s[:, 2]), 95)),
+                    )
+            if groups:
+                n = np.array([g[0] for g in groups], dtype=float)
+                var = np.array([0.5 * (g[1][0] ** 2 + g[1][1] ** 2) for g in groups])
+                spread = float(math.sqrt(np.sum((n - 1) * var) / np.sum(n - 1)))
+            else:
+                spread = math.nan
+            cen.add(
+                plan=pl.label,
+                distance_m=d,
+                images=len(allx["a"]) + len(allx["b"]),
+                spread_px=spread,
+                bias_x_a_px=float(np.mean(allx["a"])) if allx["a"] else math.nan,
+                bias_x_b_px=float(np.mean(allx["b"])) if allx["b"] else math.nan,
+                bias_r_px=float(np.mean(radii)) if radii else math.nan,
+            )
+            ctx.log(f"pattern rendered {pl.label} {d} m")
+    ctx.tables += [cen, e2e]
+
+
+def step_rest(ctx: Context, pinfo: dict) -> None:
+    """The centre of the ball at rest on rendered frames with the tee and the mat, with the
+    reference estimator: the selected pattern (2 flashes before the impact) and the same
+    number of flashes with 1 flash before the impact."""
+    cfg = ctx.cfg
+    arr = OWNER_ARRANGEMENT
+    sel = _plan_of(cfg, pinfo["selected"])
+    if sel is None:
+        return
+    plans = [sel]
+    if sel.before > 1:
+        plans.append(FlashPlan(1, sel.total - 1, sel.period_us, sel.width_us))
+    focus = optics.best_focus_m(0.5, 0.7)
+    speed, vla = 60.0, 12.0
+    v_hat = launch_velocity_target(speed, vla, 0.0) / speed
+    seeds = max(1, cfg.render_shots // 4)
+    tc = Table(
+        "rest_centre",
+        f"Ball at rest with the tee and the mat ({arr.label}): reference estimator",
+        [
+            "plan",
+            "distance_m",
+            "camera",
+            "tee_sector_excluded",
+            "frames",
+            "found",
+            "saturated_fraction",
+            "region_ratio",
+            "dx_px",
+            "dy_px",
+            "dr_px",
+        ],
+        note=(
+            f"{seeds} frames (noise seeds) for each row: one driver shot ({speed:.0f} m/s, VLA "
+            f"{vla:.0f} degrees), the first image after the impact 0.75 dt after it, the ball, "
+            "the tee and the mat, the lens blur and the noise, the strobe of table "
+            "rendered_summary. found: the part of the frames in which the estimator gave a "
+            "circle. saturated_fraction: the part of the pixels of the ball at rest at 255. "
+            "region_ratio: the area of the region above the threshold that contains the ball / "
+            "the area of the ball image (more than 1: the region joins the tee and the mat). "
+            "dx, dy, dr: the mean error of the circle (estimator minus the true ellipse) of the "
+            "frames with a circle. tee_sector_excluded: no radial lines in 120 degrees around "
+            "the down direction (as the seat of a fixture ball)."
+        ),
+        formats={
+            "found": ".2f",
+            "saturated_fraction": ".2f",
+            "region_ratio": ".1f",
+            "dx_px": ".2f",
+            "dy_px": ".2f",
+            "dr_px": ".2f",
+        },
+    )
+    tp = Table(
+        "rest_position",
+        f"Ball at rest with the tee and the mat ({arr.label}): error of the position",
+        [
+            "plan",
+            "distance_m",
+            "tee_sector_excluded",
+            "frames",
+            "found",
+            "err_x_mm",
+            "err_y_mm",
+            "err_z_mm",
+            "launch_us_err_60",
+        ],
+        note=(
+            "The corrected centres of the two cameras, triangulated (vision-design 8.3), minus "
+            "the true centre, in the fixture frame (X along the target line, Y toward the unit "
+            "side is negative, Z up), the mean of the frames in which both cameras gave a "
+            "circle. launch_us_err_60: the error of the launch time that this position gives "
+            f"for a ball of {speed:.0f} m/s (the error along the path / the speed, vision-design "
+            "8.4 step 5)."
+        ),
+        formats={
+            "found": ".2f",
+            "err_x_mm": ".2f",
+            "err_y_mm": ".2f",
+            "err_z_mm": ".2f",
+            "launch_us_err_60": ".0f",
+        },
+    )
+    for d in cfg.pattern_render_distances:
+        p = ctx.placement(arr, d)
+        strobe0 = rendered.calibrate_strobe(ctx.placement(arr, 0.5), "centre", sel)
+        strobe = Strobe(
+            position_unit_m=rendered.strobe_position(p, "centre"),
+            e_per_us_at_ref=strobe0.e_per_us_at_ref,
+        )
+        psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+        renderer = Renderer(p.rig, RenderSettings())
+        shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=0.0, launch_us=1e6)
+        for pl in plans:
+            errs: list = []
+            pos: dict[bool, list] = {False: [], True: []}
+            for k in range(seeds):
+                e, ps = pt.rest_errors(
+                    p,
+                    pl,
+                    strobe,
+                    shot=shot,
+                    psf_sigma_px=psf,
+                    noise_seed=config_seed("rest", pl.label, d, k),
+                    renderer=renderer,
+                )
+                errs += e
+                for ex, v in ps.items():
+                    if v is not None:
+                        pos[ex].append(v)
+            for cam in ("a", "b"):
+                for ex in (False, True):
+                    rs = [x for x in errs if x.camera == cam and x.exclude == ex]
+                    ok = [x for x in rs if x.ok]
+                    tc.add(
+                        plan=pl.label,
+                        distance_m=d,
+                        camera=cam,
+                        tee_sector_excluded=ex,
+                        frames=len(rs),
+                        found=len(ok) / len(rs) if rs else math.nan,
+                        saturated_fraction=float(np.mean([x.saturated_fraction for x in rs])),
+                        region_ratio=float(np.mean([x.region_ratio for x in rs])),
+                        dx_px=float(np.mean([x.dx_px for x in ok])) if ok else math.nan,
+                        dy_px=float(np.mean([x.dy_px for x in ok])) if ok else math.nan,
+                        dr_px=float(np.mean([x.dr_px for x in ok])) if ok else math.nan,
+                    )
+            for ex in (False, True):
+                v = np.array(pos[ex]) if pos[ex] else None
+                m = v.mean(axis=0) if v is not None else np.full(3, math.nan)
+                tp.add(
+                    plan=pl.label,
+                    distance_m=d,
+                    tee_sector_excluded=ex,
+                    frames=seeds,
+                    found=len(pos[ex]) / seeds,
+                    err_x_mm=1e3 * float(m[0]),
+                    err_y_mm=1e3 * float(m[1]),
+                    err_z_mm=1e3 * float(m[2]),
+                    launch_us_err_60=float(m @ v_hat) / speed * 1e6,
+                )
+        ctx.log(f"rest {d} m")
+    ctx.tables += [tc, tp]
+
+
 HEADER = """# Camera geometry study: result tables
 
 Made by `python -m flopshot.synth.study` (task V2-T6, issue #74). Do not edit: run the command
@@ -1872,26 +2153,66 @@ All numbers are calculations on a model and on synthetic images. They are not me
 
 
 def run_study(
-    out_dir: Path, *, quick: bool = False, log: Callable[[str], None] | None = None
+    out_dir: Path,
+    *,
+    quick: bool = False,
+    log: Callable[[str], None] | None = None,
+    cache_dir: Path | None = None,
 ) -> dict:
+    """Run all the steps and write the tables to ``out_dir``.
+
+    ``cache_dir``: after each stage, keep the tables and the result of the stage in this folder
+    (pickle files of this study only). A run with the same folder takes the stages that are
+    in it and continues with the next stage. Thus a run that stops (for example a time limit)
+    can continue. The files are the same with and without the cache. Delete the folder after a
+    change of the code or of the configuration."""
     cfg = QUICK if quick else FULL
     ctx = Context(cfg, log or (lambda s: None))
     t0 = time.time()
-    step_printed(ctx)
-    ctx.log("printed numbers")
-    step_plans(ctx)
-    step_views(ctx)
-    ctx.log("views")
-    results = step_sweep(ctx)
-    arr, plan, sel = step_select(ctx, results)
-    ctx.log(f"selected {arr.label} {plan.label} ({sel})")
-    step_tradeoff(ctx, results, arr, plan)
-    rinfo = step_rendered(ctx, arr, plan)
+
+    def stage(name: str, fn: Callable[[], object]):
+        path = None
+        if cache_dir is not None:
+            path = Path(cache_dir) / f"{'quick' if quick else 'full'}-{name}.pkl"
+            if path.exists():
+                with path.open("rb") as fh:
+                    tables, out = pickle.load(fh)
+                ctx.tables[:] = tables
+                ctx.log(f"{name}: from the cache")
+                return out
+        out = fn()
+        if path is not None:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            with tmp.open("wb") as fh:
+                pickle.dump((list(ctx.tables), out), fh, protocol=pickle.HIGHEST_PROTOCOL)
+            tmp.replace(path)
+        ctx.log(f"{name}: {time.time() - t0:.0f} s")
+        return out
+
+    def first() -> None:
+        step_printed(ctx)
+        step_plans(ctx)
+        step_views(ctx)
+
+    stage("views", first)
+    results = stage("sweep", lambda: step_sweep(ctx))
+
+    def select():
+        arr, plan, sel = step_select(ctx, results)
+        ctx.log(f"selected {arr.label} {plan.label} ({sel})")
+        step_tradeoff(ctx, results, arr, plan)
+        return arr, plan, sel
+
+    arr, plan, sel = stage("select", select)
+    rinfo = stage("rendered", lambda: step_rendered(ctx, arr, plan))
     ctx.log(f"measured spread {rinfo['measured_sigma_c']:.3f} px")
-    step_fixture(ctx, arr, plan, rinfo)
-    step_recommended(ctx, arr, plan, rinfo)
-    step_optics(ctx, rinfo)
-    pinfo = step_pattern(ctx)
+    stage("fixture", lambda: step_fixture(ctx, arr, plan, rinfo))
+    stage("recommended", lambda: step_recommended(ctx, arr, plan, rinfo))
+    stage("optics", lambda: step_optics(ctx, rinfo))
+    pinfo = stage("pattern", lambda: step_pattern(ctx))
+    stage("pattern_rendered", lambda: step_pattern_rendered(ctx, pinfo))
+    stage("rest", lambda: step_rest(ctx, pinfo))
     summary = Table(
         "summary",
         "Summary",

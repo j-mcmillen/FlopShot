@@ -22,6 +22,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 
 from flopshot.synth.camera import CAMERAS
@@ -37,7 +38,14 @@ from flopshot.synth.flight import ShotSpec, launch_velocity_target
 from flopshot.synth.render import Renderer
 from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import render_shot
+from flopshot.synth.study import rendered, stereo
 from flopshot.synth.study.arrangement import BALL_HEIGHT_M, CONVERGE_M, Placement
+from flopshot.synth.study.estimator import (
+    THRESHOLD_ABOVE_BG,
+    THRESHOLD_MIN,
+    background_level,
+    estimate_circle,
+)
 from flopshot.synth.study.montecarlo import FlashPlan, ShotClass
 
 #: docs/safety.md section 2.4: the calculation covers 7 or 8 flashes, 1500 us or more apart.
@@ -412,3 +420,124 @@ def largest_baseline_m(board_width_mm: float, bar_width_mm: float, **kw: float) 
         else:
             hi = mid
     return lo
+
+
+# ----------------------------------------------------------------- ball at rest (renderer)
+
+
+@dataclass(frozen=True, slots=True)
+class RestError:
+    """The ball at rest of one rendered shot, measured with the reference estimator.
+
+    ``dx_px``, ``dy_px``, ``dr_px``: the circle of the estimator minus the ellipse of the
+    outline (as table rendered_images). ``ok``: the estimator gave a circle.
+    ``saturated_fraction``: the part of the pixels inside the true circle at 255.
+    ``region_ratio``: the area of the region above the threshold that contains the ball at rest
+    / the area of the ball image (1: the region is the ball only)."""
+
+    camera: str
+    exclude: bool
+    ok: bool
+    dx_px: float
+    dy_px: float
+    dr_px: float
+    saturated_fraction: float
+    region_ratio: float
+
+
+def _region_ratio(image: np.ndarray, x: float, y: float, r: float) -> float:
+    thr = max(background_level(image) + THRESHOLD_ABOVE_BG, THRESHOLD_MIN)
+    mask = (image > thr).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    _, labels = cv2.connectedComponents(mask, connectivity=8)
+    lab = labels[int(round(y)), int(round(x))]
+    if lab == 0:
+        return 0.0
+    return float(np.count_nonzero(labels == lab)) / (math.pi * r * r)
+
+
+def rest_errors(
+    placement: Placement,
+    plan: FlashPlan,
+    strobe: Strobe,
+    *,
+    shot: ShotSpec,
+    psf_sigma_px: float,
+    noise_seed: int,
+    renderer: Renderer | None = None,
+) -> tuple[list[RestError], dict[bool, np.ndarray | None]]:
+    """Render one shot with the ball, the tee and the mat (the flashes of ``plan``, the first
+    image after the impact 0.75 dt after it), add the lens blur and the noise, and measure the
+    ball at rest in each camera with the reference estimator: with all the radial lines, and
+    without the lines in a sector of 120 degrees around the down direction (the tee, as the
+    seat of a fixture ball, calibration-fixture-spec.md 14.2 step 3).
+
+    Second result: for each case, the error of the triangulated position of the ball at rest
+    (vision-design.md 8.3: the correction of the sphere image, then the triangulation) in the
+    fixture frame, in metres (None if a camera gave no circle)."""
+    pattern = pattern_around_launch(
+        shot.launch_us,
+        before=plan.before,
+        after=plan.after,
+        period_us=plan.period_us,
+        width_us=plan.width_us,
+        first_after_us=0.75 * plan.period_us,
+    )
+    fr = render_shot(
+        shot,
+        placement.geometry,
+        placement.rig,
+        pattern,
+        seed=None,
+        strobe=strobe,
+        renderer=renderer,
+    )
+    truth = fr.truth
+    assert truth is not None
+    rig, geom = placement.rig, placement.geometry
+    out: list[RestError] = []
+    pts: dict[bool, dict[str, tuple[float, float]]] = {False: {}, True: {}}
+    for cam in CAMERAS:
+        img = rendered.blur_and_expose(fr.electrons[cam], psf_sigma_px, placement, cam, noise_seed)
+        pr = truth.at_rest_images[cam]
+        e, r = pr.ellipse, pr.nominal_r_px
+        inside = _disc(img.shape, e.x_px, e.y_px, r)
+        sat = float(np.mean(img[inside] >= 255))
+        ratio = _region_ratio(img, e.x_px, e.y_px, r)
+        down = geom.dir_to_unit(np.array([0.0, 0.0, -0.02]))
+        a = rig.project(cam, truth.p0_unit_m[None])[0]
+        b = rig.project(cam, (truth.p0_unit_m + down)[None])[0]
+        down_deg = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
+        for exclude in (False, True):
+            est = estimate_circle(
+                img,
+                (e.x_px, e.y_px),
+                r,
+                exclude_dir_deg=down_deg if exclude else None,
+                exclude_half_deg=60.0,
+            )
+            out.append(
+                RestError(
+                    cam,
+                    exclude,
+                    est.ok,
+                    est.x_px - e.x_px if est.ok else math.nan,
+                    est.y_px - e.y_px if est.ok else math.nan,
+                    est.r_px - r if est.ok else math.nan,
+                    sat,
+                    ratio,
+                )
+            )
+            if est.ok:
+                cx, cy = stereo.sphere_corrected_centre(rig, cam, est.x_px, est.y_px, est.r_px)
+                pts[exclude][cam] = (float(cx), float(cy))
+    pos: dict[bool, np.ndarray | None] = {}
+    for exclude in (False, True):
+        if len(pts[exclude]) == 2:
+            p = stereo.triangulate(
+                rig, np.array([pts[exclude]["a"]]), np.array([pts[exclude]["b"]])
+            )
+            pos[exclude] = geom.dir_to_fixture(p[0] - truth.p0_unit_m)
+        else:
+            pos[exclude] = None
+    return out, pos

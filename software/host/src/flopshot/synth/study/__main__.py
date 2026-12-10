@@ -23,8 +23,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--quick", action="store_true", help="a small subset (for tests; not the results)"
     )
+    ap.add_argument(
+        "--cache",
+        type=Path,
+        default=None,
+        help="keep each stage in this folder; a new run continues from it (same files)",
+    )
     args = ap.parse_args(argv)
-    result = run_study(args.out, quick=args.quick, log=lambda s: print(s, flush=True))
+    result = run_study(
+        args.out, quick=args.quick, log=lambda s: print(s, flush=True), cache_dir=args.cache
+    )
     print(f"recommended: {result['arrangement'].label}, plan {result['plan'].label}")
     print(f"tables: {args.out / 'results.md'}")
     return 0

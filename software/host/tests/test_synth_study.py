@@ -206,7 +206,11 @@ def test_quick_study_writes_tables_and_is_repeatable(tmp_path: Path) -> None:
     out1 = tmp_path / "one"
     assert main(["--quick", "--out", str(out1)]) == 0
     out2 = tmp_path / "two"
-    assert main(["--quick", "--out", str(out2)]) == 0
+    cache = tmp_path / "cache"
+    assert main(["--quick", "--out", str(out2), "--cache", str(cache)]) == 0
+    # A run from the cache of all stages gives the same files.
+    out3 = tmp_path / "three"
+    assert main(["--quick", "--out", str(out3), "--cache", str(cache)]) == 0
     names = sorted(p.name for p in out1.iterdir())
     assert "results.md" in names
     for n in (
@@ -226,10 +230,15 @@ def test_quick_study_writes_tables_and_is_repeatable(tmp_path: Path) -> None:
         "pattern_light_summary.csv",
         "pattern_light.csv",
         "mount_bar.csv",
+        "pattern_rendered_e2e.csv",
+        "pattern_rendered_centres.csv",
+        "rest_centre.csv",
+        "rest_position.csv",
     ):
         assert n in names
     for n in names:
         assert (out1 / n).read_bytes() == (out2 / n).read_bytes(), n
+        assert (out1 / n).read_bytes() == (out3 / n).read_bytes(), n
     text = (out1 / "results.md").read_text(encoding="utf-8")
     assert "not measurements" in text
     # The pattern comparison of the quick subset (follow-up task F1): only patterns of
@@ -243,6 +252,11 @@ def test_quick_study_writes_tables_and_is_repeatable(tmp_path: Path) -> None:
         assert r["passes_margin"] == "yes"
         assert int(r["flashes"]) in (7, 8) and int(r["period_us"]) >= 1500
     assert any(r["meets_5_1"] == "no" and r["choice"] == "" for r in cand)
+    plans = {r["plan"] for r in _csv(out1 / "pattern_rendered_e2e.csv")}
+    assert plans == {chosen["selected"]["plan"], chosen["alternative"]["plan"]}
+    rest = _csv(out1 / "rest_centre.csv")
+    assert {r["plan"][0] for r in rest} == {"1", "2"}  # 2 flashes before, and 1 for comparison
+    assert all(float(r["exposure_ratio_default"]) > 2.5 for r in cand)
     light = _csv(out1 / "pattern_light_summary.csv")
     assert light and all(float(r["moving_max_saturated_fraction"]) <= 0.1 for r in light)
 
