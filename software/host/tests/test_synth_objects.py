@@ -42,8 +42,10 @@ from flopshot.synth.objects import (
     CircleGrid,
     ClubOptions,
     Exposure,
+    FixtureOptions,
     PlayerOptions,
     SceneOptions,
+    TargetOptions,
     WatchBall,
     WatchSettings,
     calibration_pattern,
@@ -59,6 +61,7 @@ from flopshot.synth.objects import (
     record_spec,
     render_calibration_frames,
     render_target_frame,
+    session_frames,
     target_pose,
     watch_frames,
 )
@@ -760,6 +763,26 @@ def test_the_command_switches_the_objects(tmp_path: Path) -> None:
     assert synth_cli.main(["session", str(tmp_path / "x"), "--glare"]) == 2
     plain = synth_cli.build_parser().parse_args(["session", str(tmp_path)])
     assert synth_cli.scene_options(plain) == SceneOptions()
+
+
+def test_session_frames_follow_the_options() -> None:
+    rig = stereo_rig(0.10, camera=QUARTER)
+    g = place_unit(0.6)
+    off = session_frames(SceneOptions(), g, rig, start_us=0, seed=1)
+    assert off.calibration == () and off.target == () and off.watch == ()
+    layout = Chessboard()
+    opts = SceneOptions(
+        fixture=FixtureOptions(frames=2),
+        target=TargetOptions(layout, poses=(target_pose(0.45, layout=layout),)),
+        watch=WatchSettings(),
+        background=BackgroundOptions(),
+    )
+    on = session_frames(opts, g, rig, start_us=1_000_000, seed=1, watch_count=3)
+    assert len(on.calibration) == 2 and len(on.target) == 1 and len(on.watch) == 3
+    assert on.calibration[0].flashes[0].start_us == 1_000_000
+    assert on.target[0].flashes[0].start_us > on.calibration[-1].flashes[-1].end_us
+    assert on.watch[0].trigger_us > on.target[0].flashes[0].start_us
+    assert len(on.target[0].truth["points"]) == 8 * 5
 
 
 def test_speed_with_all_objects() -> None:

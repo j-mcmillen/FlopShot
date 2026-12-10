@@ -45,8 +45,9 @@ Interface for the shot sets (task V2-T4)::
     rec = record_spec(shot, pattern, options, rig=rig, geometry=geometry, club="7i")
     write_session(SessionSpec(rig, geometry, [rec, ...]), data_root)
 
-The frames that are not shot records come from ``render_calibration_frames``,
-``render_target_frame`` and ``watch_frames``.
+The frames that are not shot records come from ``session_frames`` (the options ``fixture``,
+``target`` and ``watch``), or from ``render_calibration_frames``, ``render_target_frame`` and
+``watch_frames``.
 """
 
 from __future__ import annotations
@@ -93,9 +94,11 @@ from flopshot.synth.objects.options import (
     FixtureOptions,
     RecordObjects,
     SceneOptions,
+    SessionFrames,
     TargetOptions,
     record_objects,
     record_spec,
+    session_frames,
 )
 from flopshot.synth.objects.player import PlayerOptions, make_player, player_truth
 from flopshot.synth.objects.shapes import Composite
@@ -143,6 +146,7 @@ __all__ = [
     "PlayerOptions",
     "RecordObjects",
     "SceneOptions",
+    "SessionFrames",
     "TargetFrame",
     "TargetOptions",
     "WatchBall",
@@ -172,6 +176,7 @@ __all__ = [
     "render_calibration_frames",
     "render_frame",
     "render_target_frame",
+    "session_frames",
     "target_pose",
     "target_truth",
     "watch_frames",

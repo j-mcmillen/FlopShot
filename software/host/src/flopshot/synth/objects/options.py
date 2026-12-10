@@ -11,7 +11,9 @@
 
 ``record_objects`` gives the ``extra`` objects, the ball object and the ``objects`` truth of one
 record; ``record_spec`` gives the ``RecordSpec`` of the session writer. All options off gives
-the scene of task V2-T1: the same bytes as without this module.
+the scene of task V2-T1: the same bytes as without this module. ``session_frames`` gives the
+frames that are not shot records (calibration, target and watch frames) of the options that
+are on.
 """
 
 from __future__ import annotations
@@ -26,10 +28,17 @@ from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
 from flopshot.synth.objects.background import BackgroundOptions, background_truth, make_background
 from flopshot.synth.objects.club import ClubOptions, club_truth, make_club
+from flopshot.synth.objects.fixture import CalibrationFrame, make_fixture, render_calibration_frames
 from flopshot.synth.objects.marked import BallPattern, make_marked_ball, marked_ball_truth
 from flopshot.synth.objects.player import PlayerOptions, make_player, player_truth
-from flopshot.synth.objects.target import TargetLayout
-from flopshot.synth.objects.watch import WatchSettings
+from flopshot.synth.objects.target import (
+    TargetFrame,
+    TargetLayout,
+    make_target,
+    render_target_frame,
+)
+from flopshot.synth.objects.watch import WatchBall, WatchFrame, WatchSettings, watch_frames
+from flopshot.synth.render import Renderer
 from flopshot.synth.scene import SceneObject
 from flopshot.synth.session import RecordSpec
 from flopshot.synth.shot import shot_truth
@@ -149,3 +158,75 @@ def record_spec(
         objects_truth=objs.objects_truth,
         **kwargs,
     )
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class SessionFrames:
+    """The frames of a session that are not shot records (empty for an option that is off)."""
+
+    calibration: tuple[CalibrationFrame, ...]
+    target: tuple[TargetFrame, ...]
+    watch: tuple[WatchFrame, ...]
+
+
+def session_frames(
+    options: SceneOptions,
+    geometry: SessionGeometry,
+    rig: StereoRig,
+    *,
+    start_us: int,
+    seed: int | None,
+    watch_count: int = 20,
+    watch_ball: WatchBall | None = None,
+    renderer: Renderer | None = None,
+) -> SessionFrames:
+    """The calibration frames (from ``start_us``), then one frame of the flat target for each
+    pose (1 s apart, one flash of 12 us), then ``watch_count`` watch frames. With
+    ``options.background`` on, the background is in these frames too. Not written into a
+    session: the shot record format does not keep these frames (section 13.1)."""
+    r = renderer or Renderer(rig)
+    extra: tuple[SceneObject, ...] = ()
+    if options.background is not None:
+        extra = (make_background(geometry, options.background),)
+    t = int(start_us)
+    calibration: tuple[CalibrationFrame, ...] = ()
+    if options.fixture is not None:
+        fo = options.fixture
+        fixture = make_fixture(geometry, fo.definition, position_errors_m=fo.position_errors_m)
+        calibration = render_calibration_frames(
+            fixture,
+            rig,
+            first_us=t,
+            frames=fo.frames,
+            count=fo.flash_count,
+            width_us=fo.flash_width_us,
+            seed=seed,
+            extra=extra,
+            renderer=r,
+        )
+        t += fo.frames * 250_000 + 1_000_000
+    target: list[TargetFrame] = []
+    if options.target is not None:
+        for k, (rot, tr) in enumerate(options.target.poses):
+            board = make_target(options.target.layout, rot, tr)
+            flashes = FlashPattern(first_us=t, count=1, width_us=12, frame=k).flashes()
+            target.append(
+                render_target_frame(
+                    board, rig, flashes, seed=None if seed is None else seed + 1000 + k, renderer=r
+                )
+            )
+            t += 1_000_000
+    watch: tuple[WatchFrame, ...] = ()
+    if options.watch is not None:
+        watch = watch_frames(
+            geometry,
+            rig,
+            start_us=t,
+            count=watch_count,
+            ball=watch_ball,
+            watch=options.watch,
+            seed=seed,
+            extra=extra,
+            renderer=r,
+        )
+    return SessionFrames(calibration, tuple(target), watch)
