@@ -36,6 +36,8 @@ class ShotRun:
     bank_mv: int
     gate: str | None = None  # protocol 3: "open" if the ball gate opened this shot
     proto: int = 2
+    #: The session player (task V2-T7): the played record (``flopshot.sim.play.PlayedShot``).
+    played: Any = None
 
 
 def radar_record(

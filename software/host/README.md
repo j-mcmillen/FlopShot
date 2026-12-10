@@ -37,6 +37,8 @@ With the controller board, do the command (use your port name):
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
 
+With `--sim --play <session folder>`, the simulated controller plays the records of a synthetic session as live shots (section "Play a synthetic session").
+
 ### Main window
 
 | Part | Contents |
@@ -154,12 +156,15 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal. The port must be 1 to 65535. |
 | `--every 15` | With `--sim`: the time in seconds between two shots while the simulated controller is armed |
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
+| `--play FOLDER` | Only with `--sim`: the simulated controller plays the records of this synthetic session (section "Play a synthetic session") |
+| `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
+| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--env` | Show the versions and the clock resolution, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), and `--every` and `--seed` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, and `--speed` and `--play-calibration` without `--play`. The app refuses `--play` without `--sim`.
 
 The app keeps the club list, the players and the last values of the start-session window for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
@@ -379,6 +384,28 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
 
+### Play a synthetic session
+
+The simulated controller can play the records of a synthetic session to the app as live shots (task V2-T7, issue #131). The app then records a new session. Use it to test the app and, later, the analysis with known shots (vision plan, section 4.8).
+
+    uv run flopshot-record --sim --play <session folder> [--every S | --speed F]
+    uv run flopshot --sim --play <session folder> [--every S | --speed F]
+
+**`--play` operates only with `--sim`.** The tools refuse `--play` with `--port` or `--tcp`: a session is never played to a real controller.
+
+What occurs:
+
+1. The tool reads the session. It plays only a synthetic session (with the synthetic mark of `session.json`). It plays the shot records and ignores the missed-shot records.
+2. The shots come only while the simulated controller is armed, as in each `--sim` session. `flopshot-record` arms the simulated controller itself (no arm command). In the app, push R.
+3. For each record, the simulated controller sends the controller lines of the record (`link.txt`). Each controller time moves into the clock of the simulated controller by the same value (`offset_us`, a multiple of 5000 us). Thus the flash times relative to the trigger are equal to the source. At the camera trigger of the shot, the test cameras give the stored images of the record: the new images have the same pixels.
+4. The time between two shots is the time of the source session. `--speed F` divides it by F. `--every S` gives S seconds. A shot that is due waits until the simulated controller can start it (armed, and with the tee watcher, the ball gate open).
+5. Watch frames: the session does not keep them. The tool makes them again from `truth.json`: the ball of the next record on the tee before each shot, and no ball after the shot. Thus the tee watcher of the app sees the ball and opens the ball gate.
+6. After the last record, the player stops. `flopshot-record` tells it and ends the session when the last record is written. The app shows the message "The played session has no more records" in the window: end the session. The player does not start again at the first record.
+
+The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
+
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). The app has no session calibration yet (Vision 3).
+
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py
@@ -441,7 +468,10 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--sim` | The simulated controller and two test cameras |
 | `--port COM5` | The serial port of the controller |
 | `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
-| `--every 15` | With `--sim`: the time in seconds between two `trig` commands |
+| `--every 15` | With `--sim`: the time in seconds between two `trig` commands. With `--play`: the time in seconds between two shots. |
+| `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
+| `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
+| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |

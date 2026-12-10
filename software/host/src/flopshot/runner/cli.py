@@ -6,6 +6,12 @@ THIS PROGRAM NEVER ARMS THE STROBE. It sends only the commands of core/safety.py
 
 - ``--sim``: the simulated controller in this process and two test cameras in trigger mode
   (synthetic balls). The runner sends ``trig`` each ``--every`` seconds, so records appear.
+- ``--sim --play <session folder>`` (task V2-T7): the simulated controller plays the records of
+  a synthetic session as live shots (``flopshot.sim.play``). The runner sends no ``trig``: the
+  player gives the next shot when it is due (the spacing of the source session, ``--speed``,
+  or each ``--every`` seconds). After the last record is written, the runner tells the user
+  and ends the session. ``--play`` without ``--sim`` is refused: a session is never played
+  to a real controller.
 - Real mode: ``--port COM5`` and the OpenCV cameras in stream mode (``--camera-mode trigger``:
   in trigger mode, for the cameras with the hardware trigger; camera probe #26).
 
@@ -31,6 +37,7 @@ from typing import Any
 
 # No OpenCV import: prepare_environment() must run before anything loads cv2.
 from flopshot.cameras import prepare_environment
+from flopshot.sim.play import PLAY_SIM_ONLY
 
 KEYS_TEXT = "Keys: m missed shot, f false trigger, b bad capture, u undo, q quit."
 NO_ARM_TEXT = "This program does not arm the strobe."
@@ -38,6 +45,10 @@ ENDING_TEXT = "The session ends. Wait: the records are written. Ctrl+C does not 
 OPENCV_LATE_TEXT = (
     "WARNING OpenCV was loaded before the app set its environment: the cameras can open slowly."
 )
+DEFAULT_EVERY_S = 15.0
+#: After the lines of the last played record: the longest wait for its record.
+PLAY_END_WAIT_S = 30.0
+PLAY_END_TEXT = "The played session has no more records: {n} records were played. The session ends."
 IN_USE_TEXT = (
     "ERROR   The session folder is in use by another FlopShot program. Close it, then try again."
 )
@@ -53,7 +64,29 @@ def build_parser() -> argparse.ArgumentParser:
     where.add_argument("--port", help="serial port of the controller, e.g. COM5")
     where.add_argument("--tcp", metavar="HOST:PORT", help="a flopshot-sim on a TCP port")
     p.add_argument(
-        "--every", type=float, default=15.0, help="--sim: send 'trig' each S seconds (default 15)"
+        "--every",
+        type=float,
+        help="--sim: send 'trig' each S seconds (default 15); with --play: a shot each S "
+        "seconds (default: the spacing of the session)",
+    )
+    p.add_argument(
+        "--play",
+        type=Path,
+        metavar="SESSION",
+        help="--sim only: play the records of this synthetic session folder as live shots",
+    )
+    p.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="--play: divide the time between two shots of the session by this (default 1)",
+    )
+    p.add_argument(
+        "--play-calibration",
+        type=int,
+        default=0,
+        metavar="N",
+        help="--play: make N frames of the session calibration for the test cameras (Vision 3)",
     )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
     p.add_argument(
@@ -153,7 +186,16 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
 def main(argv: list[str] | None = None, keys: Any = None) -> int:
     # First: the OpenCV environment, before anything imports cv2 (camera probe, issue #26).
     environment_ok = prepare_environment()
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.play is not None and not args.sim:
+        parser.error(PLAY_SIM_ONLY)  # never a played session to a real controller
+    if args.every is not None and args.every <= 0:
+        parser.error("--every must be more than 0")
+    if args.speed <= 0:
+        parser.error("--speed must be more than 0")
+    if args.play_calibration < 0:
+        parser.error("--play-calibration must be 0 or more")
     if not environment_ok:
         print(OPENCV_LATE_TEXT, flush=True)
 
@@ -164,10 +206,31 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     from flopshot.storage.session import SessionInUseError
 
     sim = None
+    player = None
+    truth_writer = None
+    if args.play is not None:
+        from flopshot.runner.play import PlayError, TruthWriter, load_player
+
+        try:
+            player = load_player(
+                args.play,
+                every_s=args.every,
+                speed=args.speed,
+                calibration_frames=args.play_calibration,
+                progress=lambda text: print(f"play    {text}", flush=True),
+            )
+        except PlayError as exc:
+            print(f"ERROR   The session cannot be played: {exc}", flush=True)
+            return 1
+        truth_writer = TruthWriter(player)
+        print(
+            f"Play: {player.count} records of the synthetic session {player.source.name}.",
+            flush=True,
+        )
     if args.sim:
         from flopshot.runner.simulate import make_sim_setup
 
-        sim = make_sim_setup(seed=args.seed)
+        sim = make_sim_setup(seed=args.seed, player=player)
         transport: Any = TcpTransport("127.0.0.1", sim.server.port)
         cameras: dict[str, Any] = sim.cameras
     elif args.tcp:
@@ -188,7 +251,22 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     )
     # The listener runs in the core thread: it only puts the event in the queue.
     events: queue.SimpleQueue[Any] = queue.SimpleQueue()
-    app = CaptureApp(params, transport, cameras, listeners=[events.put])
+    listeners: list[Any] = [events.put]
+    completed: list[int] = []  # shot records that the core completed (play: the end)
+    if player is not None and truth_writer is not None:
+        from flopshot.core import outputs as out
+        from flopshot.runner.play import played_params
+
+        params = played_params(params, player)
+
+        def count_shot(event: Any) -> None:
+            if isinstance(event, out.RecordCompleted) and event.kind == "shot":
+                completed.append(event.number)
+
+        listeners += [truth_writer, count_shot]
+    app = CaptureApp(params, transport, cameras, listeners=listeners)
+    if truth_writer is not None:
+        truth_writer.bind(app)
     try:
         app.start()
     except SessionInUseError:
@@ -209,7 +287,9 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     print(KEYS_TEXT, flush=True)
     reader = keys if keys is not None else KeyReader()
     start = time.monotonic()
-    next_trig = start + args.every if sim is not None else None
+    every = args.every if args.every is not None else DEFAULT_EVERY_S
+    next_trig = start + every if sim is not None and player is None else None
+    done_at: float | None = None
     actions = {
         "m": cmd.MissedShot,
         "f": lambda: cmd.ToggleReport("false_trigger"),
@@ -228,8 +308,18 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
             now = time.monotonic()
             if args.seconds is not None and now - start >= args.seconds:
                 break
+            if sim is not None and player is not None:
+                sim.server.controller.test_ready()  # simulator only: see sim/controller.py
+                if player.done.is_set() and done_at is None:
+                    done_at = now
+                if done_at is not None and (
+                    len(completed) >= player.sent or now - done_at > PLAY_END_WAIT_S
+                ):
+                    print_queued(events)
+                    print(PLAY_END_TEXT.format(n=player.sent), flush=True)
+                    break
             if sim is not None and next_trig is not None and now >= next_trig:
-                next_trig = now + args.every
+                next_trig = now + every
                 sim.server.controller.test_ready()  # simulator only: see sim/controller.py
                 app.command(cmd.ManualTrigger())
     except KeyboardInterrupt:

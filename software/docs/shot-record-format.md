@@ -597,6 +597,21 @@ The synthetic mark (task V2-T2, issue #70):
 
     "synthetic": {"generator": "flopshot-synth", "version": "0.1.0", "seed": 7}
 
+A played session (task V2-T7, issue #131): the app recorded the shots that the simulated controller played from a synthetic session (`--sim --play`, [capture app design](capture-app-design.md), section 14). The images and the data come from the synthetic session, thus the new session is synthetic too. Its mark is the mark of the source session (`generator`, `version`, `seed`, `set`) with one more object `played`:
+
+    "synthetic": {"generator": "flopshot-synth", "version": "0.1.0", "seed": 7, "set": "chips",
+                  "played": {"player": "flopshot-sim", "version": "0.1.0",
+                             "session_id": "5c9e7239-...", "name": "chips-0.60m"}}
+
+| Field of `played` | Type | Meaning |
+| --- | --- | --- |
+| `player` | text | The program that played the session: `"flopshot-sim"` (the simulated controller) |
+| `version` | text | The version of the app that recorded the session |
+| `session_id` | text | The `session_id` of the source session |
+| `name` | text | The name of the source session |
+
+The rules of the synthetic mark apply to a played session. The benchmark groups a played session with its source when they have the same `set`.
+
 - The tools that count records of more than one session (the statistics, the report, the shot browser) do not count the records of a synthetic session together with real records. The shot browser shows the mark `[synthetic]` next to the name of the session. It does not select a synthetic session first. The data set export gives the mark of each record ([data set export](dataset-export.md)).
 - The app does not use the data of a synthetic session for a real session, for example the camera delay of the tee watcher (below).
 - A reader that does not know the field ignores it (section 3). It then reads a synthetic session as a session of real shots. The files are correct for that reader.
@@ -749,6 +764,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Tee watcher, second app review. New optional field: `settings.tee_watch_camera_delay_source` (section 6.1). The range of `settings.tee_watch.still_s` (0.5 s to 3 s). No change of `format_version` (section 10). |
 | 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.9, issue #66) and the analysis results `analysis.json` and `analysis_<n>.json` (section 12, issue #65). Changed rules: a program can add a file to a complete record, and `annotations.json` can change (section 3). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Synthetic sessions (issue #70). New optional field: `synthetic` in `session.json` (section 6.1). New optional file in the record folder: `truth.json` (section 13), with its own `format_version`. The tee watcher does not take a camera delay from a synthetic session (section 6.1). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Played sessions (issue #131). New optional object `played` in the synthetic mark of `session.json` (section 6.1). `truth.json` of a played record: moved times and the object `played` (section 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1214,6 +1230,7 @@ Issue #70 is the record of this section.
 - Positions are lists of 3 numbers in metres. A rotation matrix is a list of 3 rows (vision frames, section 3.1).
 - Times of the controller are microseconds (`_us`), as in `shot.json`. The flash times are the times that the generator used for the images. They are equal to `flash_us` of the frame in `shot.json` and of the controller record.
 - The truth of other objects of the scene (the club head, the legs and the shoes, a marked ball, a background) is in `objects` (section 13.4, task V2-T3). These fields did not change `format_version`.
+- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes.
 - Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the calibration record is not defined yet (issue #133), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
 - `format_version` increases only for a change that an older reader cannot read (section 10). A reader that cannot read the `format_version` of the file does not use it, and tells the user.
 
@@ -1380,3 +1397,13 @@ The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)�
 | `edges` | object or `null` | `mat_edge_y_fixture_m` (a light strip on the floor along the target line: the far edge of the mat) and `posts_fixture_m` (the bottom of two vertical posts in front of the wall) |
 | `round_objects` | list | Bright spheres, for example spare balls: `centre_fixture_m`, `radius_m`, `albedo`, `cameras` (`a` and `b`: the image of a ball) |
 | `glare_patches` | list | Discs on the wall that reflect the strobe strongly: `centre_fixture_m`, `radius_m`, `albedo` (more than 1) |
+
+### 13.5 Truth of a played record
+
+The app writes `truth.json` into each record of a played session (section 6.1, task V2-T7). It writes it into the `.partial` folder of the record before the other files, through the storage writer (section 13.1). The file is the `truth.json` of the source record with these changes:
+
+- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us` and `contact_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`) do not move.
+- `record` and `session_id` are those of the new record.
+- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number).
+
+`offset_us` is the difference of the controller clocks: each controller time of the new record (`shot.json` and `link.txt`) is the time of the source record plus `offset_us`. It is a multiple of 5000 us (one detector block of the radar, so that the radar samples stay on the sample grid of the controller). Thus the flash times relative to the trigger are equal to the source, and `times.flash_us` is equal to `flash_us` of the frame in `shot.json` (section 13.1). The other values (the shot data, the positions, the images of the ball) do not change: the images of the new record have the same pixels as the source.
