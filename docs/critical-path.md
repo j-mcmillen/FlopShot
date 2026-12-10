@@ -72,7 +72,7 @@ A shot from the second trigger has no speed of the club.
 - The work of the milestone Vision 2 is on the main branch (10 December 2026): the generator of synthetic sessions (`flopshot-synth`), the shot sets, the benchmark (`flopshot-benchmark`), the session player (`flopshot-record --sim --play`) and [the camera geometry study](../software/docs/camera-geometry-study.md). All the numbers of this work are calculations on synthetic images. They are not measurements.
 - The analysis does not exist at this time. The package `flopshot.analysis` has only the error formulas. The benchmark thus reports 0 shots with shot data. The milestones Vision 3 (calibration) and Vision 4 (ball speed and launch angles) are the next work of stage 4.
 - The first OpenGolfSim output is on the main branch (pull request #62, 9 December 2026): the adapter and the test command `flopshot-opengolfsim-test`. [The OpenGolfSim output document](../software/docs/opengolfsim-output.md) gives the contract. The capture app does not use the adapter at this time. No person sent a shot to OpenGolfSim.
-- The camera geometry study recommends a camera arrangement and a flash pattern: 0.25 m between the cameras, each camera turned toward the other, and 7 flashes 2000 microseconds apart (2 before the impact and 5 after it). The firmware default of 3 flashes 1500 microseconds apart does not give the target for the horizontal launch angle. The owner did not accept the recommendation at this time. The exposure calculation of [the safety document](safety.md) is not done for this pattern. Do not use the pattern before that calculation is done.
+- The camera geometry study recommends a camera arrangement and a flash pattern: 0.25 m between the cameras, each camera turned toward the other, and 7 flashes 2000 microseconds apart (2 before the impact and 5 after it). The firmware default of 3 flashes 1500 microseconds apart does not give the target for the horizontal launch angle. The owner decided on 10 December 2026: 0.25 m between the cameras, each camera turned toward the other, and a maximum of 8 flashes. The time between the flashes is not selected: the study runs again for 7 and 8 flashes. The firmware keeps its default until the exposure calculation is accepted. The exposure calculation of [the safety document](safety.md) is not done for this pattern. Do not use the pattern before that calculation is done.
 
 ## 5. Stage 1: capture hardware
 
@@ -87,7 +87,7 @@ Get hardware that can light the ball and record it with two cameras.
 3. Install the parts that the assembler does not install.
 4. Do the checks before power and the procedure "apply power for the first time" in [the hardware design](../hardware/docs/hardware-design.md), sections 9 and 10.
 5. Install the band-pass filters and the lenses on the cameras.
-6. Make a rigid mount that holds the two cameras and the board in a fixed position. The mount, a cover or a barrier must keep the eyes of persons and animals 77 mm or more away from the emitters. [The safety document](safety.md) gives the reason. The distance between the cameras and their directions are an open decision (section 12). [The camera geometry study](../software/docs/camera-geometry-study.md), section 13, gives the requirements for the enclosure. Decide before you make the mount.
+6. Make a rigid mount that holds the two cameras and the board in a fixed position. The mount, a cover or a barrier must keep the eyes of persons and animals 77 mm or more away from the emitters. [The safety document](safety.md) gives the reason. The owner decided the arrangement on 10 December 2026: 0.25 m between the cameras, each camera turned toward the other. [The camera geometry study](../software/docs/camera-geometry-study.md), section 13, gives the requirements for the enclosure. Measure the camera board before you make the mount.
 7. Connect the cameras to the computer and to the board.
 
 ### Complete when
@@ -346,10 +346,11 @@ This work does not need the board. It can start before stage 1 is complete.
 | Reference for the accuracy | No independent reference is available. The side radar is the second source. The software is adjusted for the best agreement. Synthetic sessions and the calibration fixture also examine the analysis (section 8). |
 | OpenGolfSim output | The Developer API of OpenGolfSim, on TCP port 3111 (section 9). |
 | Vision software | The milestones Vision 1 to Vision 12 of [the vision plan](../software/docs/vision-plan.md). |
+| Camera arrangement | 0.25 m between the cameras, each camera turned toward the other (10 December 2026). The mount bar must print in one piece on the printer of the owner. |
 | Values in this document | First targets. Change them when measured data is available. |
 | Sequence | A stage is complete only after the stage before it. Work without hardware can start early. |
 
 Decisions that are open:
 
 - The tolerance between the images and the side radar after the first recorded shots.
-- The camera arrangement and the flash pattern. [The camera geometry study](../software/docs/camera-geometry-study.md), section 3.1, gives the recommendation. The decision sets the width of the mount of stage 1 and the settings of stage 2 and stage 3. The exposure calculation of [the safety document](safety.md) for the pattern must come first.
+- The flash pattern: 7 or 8 flashes, and the time between them. The owner permits a maximum of 8 flashes (10 December 2026). [The camera geometry study](../software/docs/camera-geometry-study.md) runs again to select the pattern. The decision sets the settings of stage 2 and stage 3. The exposure calculation of [the safety document](safety.md) for the pattern must come first.
