@@ -212,10 +212,13 @@ def simulate(
     d_vla = (a_e - a_0)[ok]
     d_hla = (h_e - h_0)[ok]
     aim = rng.normal(0.0, aim_sigma_deg, size=t_n)[ok]
+    n_used = used.sum(axis=1)
+    if int(ok.sum()) < 2:
+        nan = math.nan
+        return MCResult(t_n, int(ok.sum()), nan, float(np.mean(n_used < planned)), *([nan] * 16))
     lev = rng.normal(0.0, level_sigma_deg, size=t_n)[ok]
     tan_v = np.tan(np.radians(a_0[ok]))
     sig_s, sig_v, sig_h = stereo.shot_value_sigmas(v_est_t[ok], cov_t[ok])
-    n_used = used.sum(axis=1)
     return MCResult(
         trials=t_n,
         valid=int(ok.sum()),

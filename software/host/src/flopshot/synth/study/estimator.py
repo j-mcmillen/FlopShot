@@ -10,7 +10,7 @@ simple estimator that follows the steps of vision-design.md section 7.3 in a sho
    the pixel nearest to a given start point (the study gives the true centre: it measures the
    error of the centre, not the detection). Its centroid is the start of the radial lines.
 4. Edge points: ``n_rays`` radial lines from the centroid. On each line, the samples
-   (bilinear, 0.25 px steps) from 0.4 to 1.6 times the expected radius; the maximum of the
+   (bicubic, 0.25 px steps) from 0.4 to 1.6 times the expected radius; the maximum of the
    negative gradient along the line with a parabola through three samples (sub-pixel). The
    point is kept if the gradient is 10 grey levels per pixel or more, and if the line does not
    cross the excluded sector (a sector of the image directions, for the seat of a fixture
@@ -97,21 +97,12 @@ def geometric_circle(
     return cx, cy, r, float(np.sqrt(np.mean(res * res)))
 
 
-def _bilinear(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-    h, w = image.shape
-    x = np.clip(x, 0.0, w - 1.001)
-    y = np.clip(y, 0.0, h - 1.001)
-    x0 = np.floor(x).astype(np.int64)
-    y0 = np.floor(y).astype(np.int64)
-    fx = x - x0
-    fy = y - y0
-    i = image
-    return (
-        i[y0, x0] * (1 - fx) * (1 - fy)
-        + i[y0, x0 + 1] * fx * (1 - fy)
-        + i[y0 + 1, x0] * (1 - fx) * fy
-        + i[y0 + 1, x0 + 1] * fx * fy
-    )
+def _sample(image: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Bicubic samples of the image at the points (x, y) (OpenCV ``remap``)."""
+    mx = np.asarray(x, dtype=np.float32).reshape(1, -1)
+    my = np.asarray(y, dtype=np.float32).reshape(1, -1)
+    out = cv2.remap(image, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+    return out.reshape(-1).astype(np.float64)
 
 
 def estimate_circle(
@@ -128,7 +119,7 @@ def estimate_circle(
     ``exclude_dir_deg``: the image direction (degrees from +x toward +y) of the centre of a
     sector of ``2 * exclude_half_deg`` that gives no edge points (the seat of a fixture ball:
     the down direction of the scene in the image)."""
-    img = image.astype(np.float64)
+    img = image.astype(np.float32)
     bg = background_level(image)
     thr = max(bg + THRESHOLD_ABOVE_BG, THRESHOLD_MIN)
     mask = (image > thr).astype(np.uint8)
@@ -158,7 +149,7 @@ def estimate_circle(
             if abs(diff) <= exclude_half_deg:
                 continue
         ca, sa = math.cos(a), math.sin(a)
-        prof = _bilinear(img, cx0 + s * ca, cy0 + s * sa)
+        prof = _sample(img, cx0 + s * ca, cy0 + s * sa)
         g = -np.gradient(prof, STEP_PX)
         i = int(np.argmax(g[1:-1])) + 1
         gm = g[i]

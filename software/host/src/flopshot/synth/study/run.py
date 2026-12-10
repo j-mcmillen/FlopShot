@@ -1,0 +1,1328 @@
+"""The camera geometry study: all the steps and all the result tables (task V2-T6, #74).
+
+``run_study(out_dir, quick=False)`` makes the tables of ``camera-geometry-study.md`` and writes
+them to ``out_dir`` (one CSV file for each table and ``results.md``). All random values come from
+fixed seeds. ``quick=True`` runs a small subset (for the tests); its numbers are not the results.
+
+Targets (vision-plan.md, Vision 4 "Complete when", first targets): for 95 of 100 shots, the
+error of the ball speed is less than 1 percent and the error of each launch angle is less than
+0.5 degrees. The study gives a target a pass when the 95th percentile of the absolute error of
+the Monte Carlo is less than the target, for each shot class, with and without a covered first
+image.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+
+from flopshot.analysis import errors as E
+from flopshot.synth.constants import BALL_RADIUS_M, FLASH_GAP_MIN_US
+from flopshot.synth.projection import project_ball
+from flopshot.synth.scene import Strobe
+from flopshot.synth.study import fixture as fx
+from flopshot.synth.study import optics, rendered, stereo
+from flopshot.synth.study.arrangement import (
+    CONVERGE_M,
+    HEIGHT_M,
+    TEE_MARGIN_M,
+    Arrangement,
+    common_view_x,
+    place,
+)
+from flopshot.synth.study.montecarlo import (
+    SHOT_CLASSES,
+    FlashPlan,
+    MCResult,
+    ShotClass,
+    config_seed,
+    simulate,
+)
+from flopshot.synth.study.printed import printed_checks
+from flopshot.synth.study.tables import Table, write_all
+
+TARGET_SPEED_PCT = 1.0
+TARGET_VLA_DEG = 0.5
+TARGET_HLA_DEG = 0.5
+#: The recommendation needs this part of each target (a margin for the statistical error of
+#: the Monte Carlo and for the parts of the error that the model does not include).
+SELECT_MARGIN = 0.9
+DESIGN_SIGMA_C = 0.25
+AIM_SIGMA_DEG = 0.1
+LEVEL_SIGMA_DEG = 0.1
+
+A4_PLAN = FlashPlan(0, 3, 1500)
+
+
+@dataclass(frozen=True, slots=True)
+class StudyConfig:
+    baselines: tuple[float, ...]
+    orientations: tuple[str, ...]
+    distances: tuple[float, ...]
+    plans: tuple[FlashPlan, ...]
+    sigmas: tuple[float, ...]
+    trials: int
+    final_trials: int
+    dmax_distances: tuple[float, ...]
+    sigma_search: tuple[float, ...]
+    render_distances: tuple[float, ...]
+    render_shots: int
+    render_strobes: tuple[str, ...]
+    fixture_frames: tuple[int, ...]
+    fixture_distances: tuple[float, ...]
+    fixture_offsets: tuple[float, ...]
+    fx1_baselines: tuple[float, ...]
+    classes: tuple[ShotClass, ...] = SHOT_CLASSES
+    quick: bool = False
+
+
+def _plans() -> tuple[FlashPlan, ...]:
+    out = [A4_PLAN]
+    for after in (3, 4, 5, 6):
+        for dt in (1500, 1750, 2000, 2250, 2500):
+            out.append(FlashPlan(2, after, dt))
+    return tuple(out)
+
+
+FULL = StudyConfig(
+    baselines=(0.06, 0.10, 0.15, 0.20, 0.25, 0.30),
+    orientations=("parallel", "toed"),
+    distances=(0.50, 0.55, 0.60, 0.65, 0.70),
+    plans=_plans(),
+    sigmas=(0.10, 0.25, 0.50),
+    trials=1000,
+    final_trials=10000,
+    dmax_distances=tuple(round(0.50 + 0.05 * k, 2) for k in range(11)),
+    sigma_search=tuple(round(0.05 * k, 2) for k in range(1, 13)),
+    render_distances=(0.5, 0.6, 0.7),
+    render_shots=16,
+    render_strobes=("centre", "side"),
+    fixture_frames=(1, 8),
+    fixture_distances=(0.5, 0.6, 0.7),
+    fixture_offsets=(-0.02, 0.0, 0.02),
+    fx1_baselines=(0.06, 0.10, 0.15, 0.20, 0.25, 0.30),
+)
+
+QUICK = StudyConfig(
+    baselines=(0.25,),
+    orientations=("toed",),
+    distances=(0.50, 0.70),
+    plans=(A4_PLAN, FlashPlan(2, 4, 2000), FlashPlan(2, 5, 2000)),
+    sigmas=(0.25,),
+    trials=200,
+    final_trials=400,
+    dmax_distances=(0.50, 0.60, 0.70),
+    sigma_search=(0.15, 0.25),
+    render_distances=(0.7,),
+    render_shots=1,
+    render_strobes=("centre",),
+    fixture_frames=(1,),
+    fixture_distances=(0.7,),
+    fixture_offsets=(0.0,),
+    fx1_baselines=(0.10, 0.25),
+    classes=SHOT_CLASSES,
+    quick=True,
+)
+
+
+@dataclass(slots=True)
+class Context:
+    cfg: StudyConfig
+    log: Callable[[str], None]
+    tables: list[Table] = field(default_factory=list)
+    placements: dict = field(default_factory=dict)
+
+    def placement(self, arr: Arrangement, d: float):
+        key = (arr, round(d, 4))
+        if key not in self.placements:
+            self.placements[key] = place(arr, d)
+        return self.placements[key]
+
+
+def _passes(r: MCResult, margin: float = 1.0) -> tuple[bool, bool, bool]:
+    return (
+        r.speed_p95_pct < TARGET_SPEED_PCT * margin,
+        r.vla_cal_p95_deg < TARGET_VLA_DEG * margin,
+        r.hla_cal_p95_deg < TARGET_HLA_DEG * margin,
+    )
+
+
+def _sim(ctx: Context, arr: Arrangement, d: float, plan: FlashPlan, cls, sc, cov, trials):
+    return simulate(
+        ctx.placement(arr, d),
+        plan,
+        cls,
+        sc,
+        covered=cov,
+        trials=trials,
+        aim_sigma_deg=AIM_SIGMA_DEG,
+        level_sigma_deg=LEVEL_SIGMA_DEG,
+    )
+
+
+# ----------------------------------------------------------------- step 1: printed numbers
+
+
+def step_printed(ctx: Context) -> None:
+    t = Table(
+        "printed_check",
+        "Printed numbers of the Vision 1 documents, calculated again",
+        ["document", "section", "item", "kind", "printed", "calculated", "agrees"],
+        note=(
+            "kind `check`: the calculation that the document tells. kind `comparison`: a "
+            "different calculation of the same value (not expected to agree)."
+        ),
+        formats={"printed": "g", "calculated": ".4f"},
+        markdown=False,
+    )
+    for c in printed_checks():
+        t.add(
+            document=c.document,
+            section=c.section,
+            item=c.item,
+            kind=c.kind,
+            printed=c.printed,
+            calculated=c.calculated,
+            agrees=c.agrees,
+        )
+    ctx.tables.append(t)
+    bad = [r for r in t.rows if r["kind"] == "check" and not r["agrees"]]
+    t2 = Table(
+        "printed_disagree",
+        "Printed numbers that do not agree (kind check)",
+        ["document", "section", "item", "printed", "calculated"],
+        formats={"printed": "g", "calculated": ".4f"},
+    )
+    for r in bad:
+        t2.add(**{k: r[k] for k in t2.columns})
+    ctx.tables.append(t2)
+
+
+# ----------------------------------------------------------------- step 2: views
+
+
+def step_views(ctx: Context) -> None:
+    t = Table(
+        "views",
+        "Placement and common view of each arrangement",
+        [
+            "arrangement",
+            "toe_deg",
+            "distance_m",
+            "view_centre_x_m",
+            "cam_a_x_m",
+            "cam_a_y_m",
+            "one_camera_width_m",
+            "common_x_min_m",
+            "common_x_max_m",
+            "common_width_m",
+            "common_z_min_m",
+            "common_z_max_m",
+        ],
+        note=(
+            "Common view: the interval of the target line (fixture X, 30 mm above the mat) in "
+            "which the full ball is in the two images. Vertical: the interval of heights at the "
+            "view centre. Camera A position in the fixture frame. "
+            f"Cameras {HEIGHT_M} m above the mat, level; toed cameras cross at "
+            f"{CONVERGE_M} m; the tee {TEE_MARGIN_M} m from the left edge of the common view."
+        ),
+        formats={c: ".3f" for c in ("view_centre_x_m", "cam_a_x_m", "cam_a_y_m")}
+        | {"toe_deg": ".1f"},
+    )
+    for b in ctx.cfg.baselines:
+        for o in ctx.cfg.orientations:
+            arr = Arrangement(b, o)
+            for d in ctx.cfg.distances:
+                p = ctx.placement(arr, d)
+                lo, hi = common_view_x(p.rig, p.geometry)
+                zs = np.linspace(-0.3, 0.6, 1801)
+                okz = []
+                for z in zs:
+                    pu = p.geometry.fixture_to_unit(np.array([p.view_centre_x_m, 0.0, z]))
+                    ok = True
+                    for cam in ("a", "b"):
+                        pc = p.rig.to_cam(cam, pu[None])[0]
+                        uv = p.rig.model(cam).project_cam(pc[None])[0]
+                        r = p.rig.model(cam).fx_px * BALL_RADIUS_M / pc[2]
+                        ok &= r - 0.5 <= uv[1] <= 799.5 - r and r - 0.5 <= uv[0] <= 1279.5 - r
+                    okz.append(ok)
+                zz = zs[np.array(okz)]
+                t.add(
+                    arrangement=arr.label,
+                    toe_deg=arr.toe_deg,
+                    distance_m=d,
+                    view_centre_x_m=p.view_centre_x_m,
+                    cam_a_x_m=float(p.cam_a_fixture_m[0]),
+                    cam_a_y_m=float(p.cam_a_fixture_m[1]),
+                    one_camera_width_m=E.view_m(abs(p.cam_a_fixture_m[1]), 1280),
+                    common_x_min_m=lo,
+                    common_x_max_m=hi,
+                    common_width_m=hi - lo,
+                    common_z_min_m=float(zz.min()) if zz.size else math.nan,
+                    common_z_max_m=float(zz.max()) if zz.size else math.nan,
+                )
+    ctx.tables.append(t)
+
+
+# ----------------------------------------------------------------- step 3: flash plans
+
+
+def step_plans(ctx: Context) -> None:
+    t = Table(
+        "flash_plans",
+        "Flash plans",
+        [
+            "plan",
+            "flashes",
+            "period_us",
+            "sequence_us",
+            "spin_limit_rpm",
+            "separate_above_mps",
+            "span_60_m",
+            "span_35_m",
+            "first_flash_before_impact_us",
+            "meets_5_1",
+        ],
+        note=(
+            "plan `B+A@P`: B flashes before the launch, A after it, P microseconds apart. "
+            "sequence: first flash start to last flash end. spin limit: 30 / dt "
+            "(vision-design 8.7.1). separate above: the speed at which two ball images do not "
+            "touch (2 R / dt). span: the largest distance from the ball at rest to the last "
+            "image (A x dt x v). first flash before impact: B x dt (vision-design 5.1). meets "
+            "5.1: 2 flashes or more before and 3 or more after (vision-design 5.1)."
+        ),
+        formats={"span_60_m": ".3f", "span_35_m": ".3f", "separate_above_mps": ".1f"},
+    )
+    for pl in ctx.cfg.plans:
+        t.add(
+            plan=pl.label,
+            flashes=pl.total,
+            period_us=pl.period_us,
+            sequence_us=(pl.total - 1) * pl.period_us + pl.width_us,
+            spin_limit_rpm=pl.spin_limit_rpm,
+            separate_above_mps=2 * BALL_RADIUS_M / pl.dt_s,
+            span_60_m=pl.after * pl.dt_s * 60.0,
+            span_35_m=pl.after * pl.dt_s * 35.0,
+            first_flash_before_impact_us=pl.before * pl.period_us,
+            meets_5_1=pl.before >= 2
+            and pl.after >= 3
+            and pl.period_us - pl.width_us >= FLASH_GAP_MIN_US,
+        )
+    ctx.tables.append(t)
+
+
+# ----------------------------------------------------------------- step 4: Monte Carlo sweep
+
+
+SWEEP_COLUMNS = [
+    "arrangement",
+    "baseline_m",
+    "orientation",
+    "distance_m",
+    "plan",
+    "flashes",
+    "sigma_c_px",
+    "shot_class",
+    "covered",
+    "trials",
+    "valid",
+    "mean_used",
+    "frac_lost",
+    "speed_std_pct",
+    "speed_p95_pct",
+    "vla_std_deg",
+    "vla_p95_deg",
+    "vla_cal_p95_deg",
+    "hla_mean_deg",
+    "hla_std_deg",
+    "hla_p95_deg",
+    "hla_cal_p95_deg",
+    "speed_lin_pct",
+    "vla_lin_deg",
+    "hla_lin_deg",
+    "hla_norm_std",
+    "hla_first_order_deg",
+]
+
+
+def _row(arr, d, plan, sc, cls, cov, r: MCResult) -> dict:
+    n_fit = max(plan.after - (1 if cov else 0), 2)
+    vla_mid = 0.5 * sum(cls.vla_deg)
+    return dict(
+        arrangement=arr.label,
+        baseline_m=arr.baseline_m,
+        orientation=arr.orientation,
+        distance_m=d,
+        plan=plan.label,
+        flashes=plan.total,
+        sigma_c_px=sc,
+        shot_class=cls.name,
+        covered=cov,
+        trials=r.trials,
+        valid=r.valid,
+        mean_used=r.mean_used,
+        frac_lost=r.frac_lost,
+        speed_std_pct=r.speed_std_pct,
+        speed_p95_pct=r.speed_p95_pct,
+        vla_std_deg=r.vla_std_deg,
+        vla_p95_deg=r.vla_p95_deg,
+        vla_cal_p95_deg=r.vla_cal_p95_deg,
+        hla_mean_deg=r.hla_mean_deg,
+        hla_std_deg=r.hla_std_deg,
+        hla_p95_deg=r.hla_p95_deg,
+        hla_cal_p95_deg=r.hla_cal_p95_deg,
+        speed_lin_pct=r.speed_lin_pct,
+        vla_lin_deg=r.vla_lin_deg,
+        hla_lin_deg=r.hla_lin_deg,
+        hla_norm_std=r.hla_norm_std,
+        hla_first_order_deg=E.sigma_hla_fit_deg(
+            d, arr.baseline_m, sc, plan.dt_s, n_fit, cls.speed_mps, vla_mid
+        ),
+    )
+
+
+def step_sweep(ctx: Context) -> dict:
+    cfg = ctx.cfg
+    t = Table(
+        "sweep",
+        "Monte Carlo sweep (all configurations)",
+        SWEEP_COLUMNS,
+        note=(
+            "One row for each arrangement, distance, flash plan, centre error, shot class and "
+            "covered first image. Errors: speed in percent, angles in degrees. p95: 95th "
+            "percentile of the absolute error. cal: with the aim and the level of the session "
+            f"calibration ({AIM_SIGMA_DEG} and {LEVEL_SIGMA_DEG} degrees, vision-design 8.5). "
+            "lin: the linear model of the same trials. first_order: the formula of "
+            "vision-design 9.4 (parallel cameras) with N = the planned number of images."
+        ),
+        markdown=False,
+    )
+    results: dict = {}
+    t0 = time.time()
+    for b in cfg.baselines:
+        for o in cfg.orientations:
+            arr = Arrangement(b, o)
+            for d in cfg.distances:
+                for plan in cfg.plans:
+                    for sc in cfg.sigmas:
+                        for cls in cfg.classes:
+                            for cov in (False, True):
+                                r = _sim(ctx, arr, d, plan, cls, sc, cov, cfg.trials)
+                                results[(arr, d, plan, sc, cls.name, cov)] = r
+                                t.add(**_row(arr, d, plan, sc, cls, cov, r))
+            ctx.log(f"sweep {arr.label}: {len(results)} configurations, {time.time() - t0:.0f} s")
+    ctx.tables.append(t)
+    return results
+
+
+def _worst(results, arr, d, plan, sc, classes) -> tuple[float, float, float, float]:
+    rs = [results[(arr, d, plan, sc, c.name, cov)] for c in classes for cov in (False, True)]
+
+    def worst(values) -> float:
+        # No valid trial (NaN) counts as a fail.
+        return max(math.inf if math.isnan(v) else v for v in values)
+
+    return (
+        worst(r.speed_p95_pct for r in rs),
+        worst(r.vla_cal_p95_deg for r in rs),
+        worst(r.hla_cal_p95_deg for r in rs),
+        max(r.frac_lost for r in rs),
+    )
+
+
+def step_select(ctx: Context, results: dict) -> tuple[Arrangement, FlashPlan, dict]:
+    """The recommendation rule (see the module text and the document): the configurations
+    that pass all three targets with ``SELECT_MARGIN`` at each distance of the sweep, for the
+    design centre error, for each shot class, with and without a covered first image. Order:
+    the fewest flashes, then the smallest baseline, then the shortest interval, then toed
+    before parallel."""
+    cfg = ctx.cfg
+    sc = DESIGN_SIGMA_C if DESIGN_SIGMA_C in cfg.sigmas else cfg.sigmas[0]
+    t = Table(
+        "smallest_baseline",
+        f"Smallest baseline that passes all targets at all distances (sigma_c = {sc} px)",
+        [
+            "plan",
+            "flashes",
+            "orientation",
+            "baseline_m",
+            "worst_speed_p95_pct",
+            "worst_vla_p95_deg",
+            "worst_hla_p95_deg",
+            "margin",
+        ],
+        note=(
+            "For each flash plan and orientation: the smallest baseline of the sweep whose "
+            "worst 95th percentile (all distances 0.5 m to 0.7 m, both shot classes, with and "
+            f"without a covered first image) is less than {SELECT_MARGIN} x the target "
+            "(margin 0.9), or else less than the target (margin 1.0). '-': no baseline of the "
+            "sweep passes."
+        ),
+        formats={
+            "worst_speed_p95_pct": ".2f",
+            "worst_vla_p95_deg": ".2f",
+            "worst_hla_p95_deg": ".2f",
+            "baseline_m": ".2f",
+        },
+    )
+    candidates = []
+    for plan in cfg.plans:
+        for o in cfg.orientations:
+            found = None
+            for margin in (SELECT_MARGIN, 1.0):
+                for b in cfg.baselines:
+                    arr = Arrangement(b, o)
+                    ws = [_worst(results, arr, d, plan, sc, cfg.classes) for d in cfg.distances]
+                    worst = tuple(max(w[i] for w in ws) for i in range(3))
+                    if (
+                        worst[0] < TARGET_SPEED_PCT * margin
+                        and worst[1] < TARGET_VLA_DEG * margin
+                        and worst[2] < TARGET_HLA_DEG * margin
+                    ):
+                        found = (b, worst, margin)
+                        break
+                if found:
+                    break
+            if found:
+                b, worst, margin = found
+                t.add(
+                    plan=plan.label,
+                    flashes=plan.total,
+                    orientation=o,
+                    baseline_m=b,
+                    worst_speed_p95_pct=worst[0],
+                    worst_vla_p95_deg=worst[1],
+                    worst_hla_p95_deg=worst[2],
+                    margin=margin,
+                )
+                if margin == SELECT_MARGIN and plan.before >= 2:
+                    candidates.append((plan.total, b, plan.period_us, o != "toed", o, plan))
+            else:
+                t.add(
+                    plan=plan.label,
+                    flashes=plan.total,
+                    orientation=o,
+                    baseline_m=math.nan,
+                    worst_speed_p95_pct=math.nan,
+                    worst_vla_p95_deg=math.nan,
+                    worst_hla_p95_deg=math.nan,
+                    margin="-",
+                )
+    ctx.tables.append(t)
+    if not candidates:
+        # No configuration passes: take the largest baseline, toed, the plan with most images.
+        arr = Arrangement(max(cfg.baselines), "toed" if "toed" in cfg.orientations else "parallel")
+        plan = max(cfg.plans, key=lambda p: (p.after, p.period_us))
+        return arr, plan, {"passes": False}
+    candidates.sort(key=lambda c: c[:4])
+    total, b, _, _, o, plan = candidates[0]
+    return Arrangement(b, o), plan, {"passes": True}
+
+
+def step_tradeoff(ctx: Context, results: dict, arr: Arrangement, plan: FlashPlan) -> None:
+    cfg = ctx.cfg
+    sc = DESIGN_SIGMA_C if DESIGN_SIGMA_C in cfg.sigmas else cfg.sigmas[0]
+    t = Table(
+        "tradeoff",
+        f"Worst 95th percentile at 0.5 m and 0.7 m for each arrangement (sigma_c = {sc} px)",
+        [
+            "plan",
+            "arrangement",
+            "distance_m",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+            "frac_lost",
+            "passes",
+        ],
+        note=(
+            "Worst of both shot classes, with and without a covered first image, with the "
+            "calibration terms. frac_lost: the largest part of the trials in which an image "
+            "is not in the common view. Plans: the recommended plan, the plan of assumption "
+            "A4 and the 6-flash plans."
+        ),
+        formats={
+            "speed_p95_pct": ".2f",
+            "vla_p95_deg": ".2f",
+            "hla_p95_deg": ".2f",
+            "frac_lost": ".2f",
+        },
+    )
+    plans = [plan, A4_PLAN] + [p for p in cfg.plans if p.total == 6 and p != plan]
+    for pl in plans:
+        if pl not in cfg.plans:
+            continue
+        for b in cfg.baselines:
+            for o in cfg.orientations:
+                a = Arrangement(b, o)
+                for d in (cfg.distances[0], cfg.distances[-1]):
+                    w = _worst(results, a, d, pl, sc, cfg.classes)
+                    t.add(
+                        plan=pl.label,
+                        arrangement=a.label,
+                        distance_m=d,
+                        speed_p95_pct=w[0],
+                        vla_p95_deg=w[1],
+                        hla_p95_deg=w[2],
+                        frac_lost=w[3],
+                        passes=w[0] < TARGET_SPEED_PCT
+                        and w[1] < TARGET_VLA_DEG
+                        and w[2] < TARGET_HLA_DEG,
+                    )
+    ctx.tables.append(t)
+
+
+# ----------------------------------------------------------------- step 5: rendered images
+
+
+def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
+    cfg = ctx.cfg
+    focus = optics.best_focus_m(0.5, 0.7)
+    p_ref = ctx.placement(arr, 0.5)
+    imgs = Table(
+        "rendered_images",
+        "Rendered moving ball images: the error of each centre (reference estimator)",
+        [
+            "strobe",
+            "distance_m",
+            "shot_class",
+            "camera",
+            "true_x_px",
+            "true_y_px",
+            "true_r_px",
+            "dx_px",
+            "dy_px",
+            "dr_px",
+            "fit_rms_px",
+            "n_points",
+            "peak_dn",
+            "mean_dn",
+        ],
+        markdown=False,
+    )
+    summ = Table(
+        "rendered_summary",
+        "Rendered moving ball images: bias and spread of the centre (reference estimator)",
+        [
+            "strobe",
+            "distance_m",
+            "shot_class",
+            "camera",
+            "n",
+            "bias_x_px",
+            "bias_y_px",
+            "bias_r_px",
+            "std_x_px",
+            "std_y_px",
+            "std_r_px",
+            "peak_dn",
+            "mean_dn",
+            "psf_px",
+        ],
+        note=(
+            "bias: the mean error (estimated circle centre minus the true ellipse centre). "
+            "std: the standard deviation about the bias. peak_dn: the brightest pixel of a "
+            "ball image. mean_dn: the mean grey level inside 0.8 x the radius. psf: the lens "
+            f"blur (Gaussian sigma) for one focus at {focus:.3f} m and F2.0. The strobe "
+            "energy is the same at all distances: the brightest moving ball pixel is "
+            f"{rendered.PEAK_TARGET_DN:.0f} DN at 0.5 m without noise. The strobe "
+            "'centre-gain' is the same strobe with (D / 0.5)^2 more light (a gain or a flash "
+            "energy that changes with the distance)."
+        ),
+        formats={
+            k: ".2f"
+            for k in (
+                "bias_x_px",
+                "bias_y_px",
+                "bias_r_px",
+                "std_x_px",
+                "std_y_px",
+                "std_r_px",
+                "psf_px",
+            )
+        }
+        | {"mean_dn": ".0f"},
+    )
+    e2e = Table(
+        "rendered_e2e",
+        "Rendered shots: shot values from the reference estimator (end to end)",
+        [
+            "strobe",
+            "distance_m",
+            "shot_class",
+            "shots",
+            "mean_used",
+            "speed_mean_pct",
+            "speed_std_pct",
+            "speed_p95_pct",
+            "vla_mean_deg",
+            "vla_std_deg",
+            "vla_p95_deg",
+            "hla_mean_deg",
+            "hla_std_deg",
+            "hla_p95_deg",
+        ],
+        note=(
+            f"Plan {plan.label} (only the {plan.after} flashes after the launch are rendered), "
+            f"arrangement {arr.label}. The centres of the reference estimator, the correction "
+            "of the sphere image (vision-design 8.3 step 1), the triangulation and the fit. "
+            "No calibration terms (the true aim and level)."
+        ),
+        formats={
+            k: ".3f"
+            for k in (
+                "speed_mean_pct",
+                "speed_std_pct",
+                "speed_p95_pct",
+                "vla_mean_deg",
+                "vla_std_deg",
+                "vla_p95_deg",
+                "hla_mean_deg",
+                "hla_std_deg",
+                "hla_p95_deg",
+            )
+        }
+        | {"mean_used": ".1f"},
+    )
+    strobes = {}
+    for mode in cfg.render_strobes:
+        strobes[mode] = rendered.calibrate_strobe(p_ref, mode, plan)
+    cells = [(m, d, 1.0) for m in cfg.render_strobes for d in cfg.render_distances]
+    if not cfg.quick:
+        cells.append(("centre-gain", cfg.render_distances[-1], 1.0))
+    spreads = []
+    biases = []
+    for mode, d, _ in cells:
+        p = ctx.placement(arr, d)
+        base_mode = "centre" if mode == "centre-gain" else mode
+        e = strobes[base_mode].e_per_us_at_ref
+        if mode == "centre-gain":
+            e *= (d / 0.5) ** 2
+        strobe = Strobe(position_unit_m=rendered.strobe_position(p, base_mode), e_per_us_at_ref=e)
+        psf = optics.psf_sigma_px(d, focus, optics.F_NUMBER_SELLER)
+        for cls in cfg.classes:
+            seed = config_seed("rendered", mode, d, cls.name)
+            ie, se = rendered.moving_ball(
+                p, cls, plan, shots=cfg.render_shots, seed=seed, strobe=strobe, psf_sigma_px=psf
+            )
+            for x in ie:
+                imgs.add(
+                    strobe=mode,
+                    distance_m=d,
+                    shot_class=cls.name,
+                    camera=x.camera,
+                    true_x_px=x.true_x_px,
+                    true_y_px=x.true_y_px,
+                    true_r_px=x.true_r_px,
+                    dx_px=x.dx_px,
+                    dy_px=x.dy_px,
+                    dr_px=x.dr_px,
+                    fit_rms_px=x.rms_px,
+                    n_points=x.n_points,
+                    peak_dn=x.peak_dn,
+                    mean_dn=x.mean_dn,
+                )
+            for cam in ("a", "b"):
+                a = np.array(
+                    [
+                        (x.dx_px, x.dy_px, x.dr_px, x.peak_dn, x.mean_dn)
+                        for x in ie
+                        if x.camera == cam
+                    ]
+                )
+                if a.size == 0:
+                    continue
+                std = a[:, :3].std(axis=0, ddof=1) if len(a) > 1 else np.full(3, math.nan)
+                summ.add(
+                    strobe=mode,
+                    distance_m=d,
+                    shot_class=cls.name,
+                    camera=cam,
+                    n=len(a),
+                    bias_x_px=a[:, 0].mean(),
+                    bias_y_px=a[:, 1].mean(),
+                    bias_r_px=a[:, 2].mean(),
+                    std_x_px=std[0],
+                    std_y_px=std[1],
+                    std_r_px=std[2],
+                    peak_dn=int(a[:, 3].max()),
+                    mean_dn=a[:, 4].mean(),
+                    psf_px=psf,
+                )
+                if mode == "centre" and len(a) > 1:
+                    spreads.append((len(a), std[0], std[1]))
+                    biases.append((len(a), a[:, 0].mean(), a[:, 1].mean(), a[:, 2].mean()))
+            if se:
+                s = np.array([(x.speed_pct, x.vla_deg, x.hla_deg, x.n_used) for x in se])
+
+                def sd(v):
+                    return float(v.std(ddof=1)) if v.size > 1 else math.nan
+
+                e2e.add(
+                    strobe=mode,
+                    distance_m=d,
+                    shot_class=cls.name,
+                    shots=len(s),
+                    mean_used=float(s[:, 3].mean()),
+                    speed_mean_pct=float(s[:, 0].mean()),
+                    speed_std_pct=sd(s[:, 0]),
+                    speed_p95_pct=float(np.percentile(np.abs(s[:, 0]), 95)),
+                    vla_mean_deg=float(s[:, 1].mean()),
+                    vla_std_deg=sd(s[:, 1]),
+                    vla_p95_deg=float(np.percentile(np.abs(s[:, 1]), 95)),
+                    hla_mean_deg=float(s[:, 2].mean()),
+                    hla_std_deg=sd(s[:, 2]),
+                    hla_p95_deg=float(np.percentile(np.abs(s[:, 2]), 95)),
+                )
+        ctx.log(f"rendered {mode} {d} m")
+    ctx.tables += [summ, e2e, imgs]
+    # Pooled spread (one value for x and y): the "measured" random centre error.
+    if spreads:
+        n = np.array([s[0] for s in spreads], dtype=float)
+        var = np.array([0.5 * (s[1] ** 2 + s[2] ** 2) for s in spreads])
+        measured = float(math.sqrt(np.sum((n - 1) * var) / np.sum(n - 1)))
+        bx = float(np.sqrt(np.mean([b[1] ** 2 for b in biases])))
+        br = float(np.mean([b[3] for b in biases]))
+    else:
+        measured, bx, br = math.nan, math.nan, math.nan
+    return {
+        "measured_sigma_c": measured,
+        "bias_x_rms": bx,
+        "bias_r_mean": br,
+        "strobes": strobes,
+        "focus_m": focus,
+    }
+
+
+# ----------------------------------------------------------------- step 6: fixture
+
+
+def step_fixture(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -> dict:
+    cfg = ctx.cfg
+    t = Table(
+        "fixture_fx1",
+        "Requirement FX-1 for each arrangement (method of calibration-fixture-spec appendix A)",
+        ["arrangement", "distance_m", "aim_deg", "level_deg", "scale_pct", "fx1_px", "limited_by"],
+        note="aim, level and scale (1 sigma) for sigma_c = 0.1 px. FX-1: the largest sigma_c "
+        "that gives aim and level of 0.1 degree or less and 3 x the scale uncertainty of 0.3 % "
+        "or less. The placement of this study (not of the specification).",
+        formats={"aim_deg": ".3f", "level_deg": ".3f", "scale_pct": ".3f", "fx1_px": ".3f"},
+    )
+    out = {}
+    for b in cfg.fx1_baselines:
+        for o in cfg.orientations:
+            a = Arrangement(b, o)
+            for d in (0.5, 0.7):
+                p = ctx.placement(a, d)
+                acc = fx.fixture_accuracy(p.rig, p.geometry)
+                lim = {
+                    "aim": fx.AIM_LIMIT_DEG / acc.aim_deg,
+                    "level": fx.LEVEL_LIMIT_DEG / acc.level_deg,
+                    "scale": fx.SCALE_LIMIT / 3.0 / acc.scale,
+                }
+                t.add(
+                    arrangement=a.label,
+                    distance_m=d,
+                    aim_deg=0.1 * acc.aim_deg,
+                    level_deg=0.1 * acc.level_deg,
+                    scale_pct=100 * 0.1 * acc.scale,
+                    fx1_px=acc.fx1_px(),
+                    limited_by=min(lim, key=lim.get),
+                )
+                out[(a, d)] = acc.fx1_px()
+    ctx.tables.append(t)
+    tv = Table(
+        "fixture_view",
+        f"Fixture in the view of the two cameras ({arr.label})",
+        ["distance_m", "height_m", "shift_m", "all_in_view", "min_gap_ratio", "min_edge_px"],
+        note="The four balls of the fixture (design positions). height: the camera height. "
+        "shift: the unit along the target line from its nominal place. min_gap_ratio: the "
+        "smallest gap between two ball outlines / the smaller radius (requirement 0.20, "
+        "calibration-fixture-spec 6.3). min_edge_px: the smallest distance of a ball outline "
+        "from the edge of an image.",
+        formats={"min_gap_ratio": ".2f", "min_edge_px": ".0f"},
+    )
+    dists = (0.5, 0.6, 0.7) if not cfg.quick else (0.7,)
+    for d, h, s, v in fx.arrangement_view_check(arr, distances_m=dists):
+        tv.add(
+            distance_m=d,
+            height_m=h,
+            shift_m=s,
+            all_in_view=v.all_in_view,
+            min_gap_ratio=v.min_gap_ratio,
+            min_edge_px=v.min_edge_px,
+        )
+    ctx.tables.append(tv)
+    # Rendered fixture balls.
+    tr = Table(
+        "fixture_rendered",
+        f"Rendered fixture balls: centre error (reference estimator, {arr.label})",
+        [
+            "distance_m",
+            "frames",
+            "n",
+            "bias_x_px",
+            "bias_y_px",
+            "std_x_px",
+            "std_y_px",
+            "rms_total_px",
+            "max_abs_px",
+            "bias_r_px",
+            "fit_rms_x_px",
+            "peak_dn",
+            "fx1_px",
+        ],
+        note="Calibration frames with one flash of the shot width, the same strobe as the "
+        "shots. The mean of `frames` frames. After the correction of the sphere image. "
+        "rms_total: sqrt(mean(dx^2 + dy^2) / 2) of all balls and cameras: the value that "
+        "requirement FX-1 limits. fit_rms_x: the same without the correction (circle centre "
+        "minus ellipse centre, x only).",
+        formats={
+            k: ".3f"
+            for k in (
+                "bias_x_px",
+                "bias_y_px",
+                "std_x_px",
+                "std_y_px",
+                "rms_total_px",
+                "max_abs_px",
+                "bias_r_px",
+                "fit_rms_x_px",
+                "fx1_px",
+            )
+        },
+    )
+    strobe0 = rinfo["strobes"]["centre"]
+    for d in cfg.fixture_distances:
+        for frames in cfg.fixture_frames:
+            errs = []
+            for k, off in enumerate(cfg.fixture_offsets):
+                p0 = ctx.placement(arr, d)
+                p = place(arr, d, view_centre_x_m=p0.view_centre_x_m + off)
+                st = Strobe(
+                    position_unit_m=rendered.strobe_position(p, "centre"),
+                    e_per_us_at_ref=strobe0.e_per_us_at_ref,
+                )
+                psf = optics.psf_sigma_px(d, rinfo["focus_m"], optics.F_NUMBER_SELLER)
+                errs += rendered.fixture_balls(
+                    p,
+                    st,
+                    frames=frames,
+                    seed=config_seed("fixture", d, frames, k),
+                    psf_sigma_px=psf,
+                    width_us=plan.width_us,
+                )
+            a = np.array([(e.dx_corr_px, e.dy_corr_px, e.dr_px, e.dx_px, e.peak_dn) for e in errs])
+            tr.add(
+                distance_m=d,
+                frames=frames,
+                n=len(a),
+                bias_x_px=a[:, 0].mean(),
+                bias_y_px=a[:, 1].mean(),
+                std_x_px=a[:, 0].std(ddof=1) if len(a) > 1 else math.nan,
+                std_y_px=a[:, 1].std(ddof=1) if len(a) > 1 else math.nan,
+                rms_total_px=float(np.sqrt(np.mean(a[:, 0] ** 2 + a[:, 1] ** 2) / 2.0)),
+                max_abs_px=float(np.abs(a[:, :2]).max()),
+                bias_r_px=a[:, 2].mean(),
+                fit_rms_x_px=float(np.sqrt(np.mean(a[:, 3] ** 2))),
+                peak_dn=int(a[:, 4].max()),
+                fx1_px=out.get((arr, 0.7), math.nan),
+            )
+        ctx.log(f"fixture {d} m")
+    ctx.tables.append(tr)
+    return out
+
+
+# ----------------------------------------------------------------- step 7: recommendation
+
+
+def step_recommended(ctx: Context, arr: Arrangement, plan: FlashPlan, rinfo: dict) -> None:
+    cfg = ctx.cfg
+    measured = rinfo["measured_sigma_c"]
+    sigmas = [0.10, DESIGN_SIGMA_C, 0.50]
+    if math.isfinite(measured):
+        sigmas.insert(2, round(measured, 3))
+    t = Table(
+        "recommended",
+        f"Pass or fail of the first targets: {arr.label}, plan {plan.label}",
+        [
+            "sigma_c_px",
+            "distance_m",
+            "shot_class",
+            "covered",
+            "mean_used",
+            "speed_p95_pct",
+            "vla_p95_deg",
+            "hla_p95_deg",
+            "speed_pass",
+            "vla_pass",
+            "hla_pass",
+        ],
+        note=(
+            f"{cfg.final_trials} trials each. p95 with the calibration terms (aim and level "
+            f"{AIM_SIGMA_DEG} degree). Targets (Vision 4): speed 1 %, VLA 0.5 degree, HLA 0.5 "
+            f"degree for 95 of 100 shots. sigma_c {measured:.3f} px: the spread that the "
+            "rendered images give with the reference estimator (bias not included)."
+        ),
+        formats={
+            "speed_p95_pct": ".2f",
+            "vla_p95_deg": ".2f",
+            "hla_p95_deg": ".2f",
+            "mean_used": ".2f",
+        },
+    )
+    for sc in sigmas:
+        for d in sorted({0.5, 0.6, 0.7} & set(cfg.dmax_distances) | {0.5, 0.7}):
+            for cls in cfg.classes:
+                for cov in (False, True):
+                    r = _sim(ctx, arr, d, plan, cls, sc, cov, cfg.final_trials)
+                    ps = _passes(r)
+                    t.add(
+                        sigma_c_px=sc,
+                        distance_m=d,
+                        shot_class=cls.name,
+                        covered=cov,
+                        mean_used=r.mean_used,
+                        speed_p95_pct=r.speed_p95_pct,
+                        vla_p95_deg=r.vla_cal_p95_deg,
+                        hla_p95_deg=r.hla_cal_p95_deg,
+                        speed_pass=ps[0],
+                        vla_pass=ps[1],
+                        hla_pass=ps[2],
+                    )
+    ctx.tables.append(t)
+    # Largest distance for each target.
+    td = Table(
+        "dmax",
+        "Largest session distance at which each first target passes",
+        ["arrangement", "plan", "sigma_c_px", "speed_dmax_m", "vla_dmax_m", "hla_dmax_m"],
+        note=(
+            "The largest distance of the grid "
+            f"{cfg.dmax_distances[0]:.2f} m to {cfg.dmax_distances[-1]:.2f} m (steps of 0.05 m) "
+            "at which the target passes, with all the smaller distances of the grid, for both "
+            "shot classes, with and without a covered first image. A value at the end of the "
+            "grid means 'this value or more'. The range of the product is 0.5 m to 0.7 m "
+            "(owner decision): a larger value shows the margin only. '<0.50': fails at 0.5 m."
+        ),
+    )
+    combos = [(arr, plan)]
+    if plan != A4_PLAN:
+        combos.append((arr, A4_PLAN))
+    for a, pl in combos:
+        for sc in sigmas:
+            last = [None, None, None]
+            stopped = [False, False, False]
+            for d in cfg.dmax_distances:
+                ok = [True, True, True]
+                for cls in cfg.classes:
+                    for cov in (False, True):
+                        r = simulate(
+                            ctx.placement(a, d),
+                            pl,
+                            cls,
+                            sc,
+                            covered=cov,
+                            trials=cfg.trials,
+                            aim_sigma_deg=AIM_SIGMA_DEG,
+                            level_sigma_deg=LEVEL_SIGMA_DEG,
+                        )
+                        ps = _passes(r)
+                        ok = [ok[i] and ps[i] for i in range(3)]
+                for i in range(3):
+                    if not stopped[i]:
+                        if ok[i]:
+                            last[i] = d
+                        else:
+                            stopped[i] = True
+            vals = ["<0.50" if v is None else f"{v:.2f}" for v in last]
+            td.add(
+                arrangement=a.label,
+                plan=pl.label,
+                sigma_c_px=sc,
+                speed_dmax_m=vals[0],
+                vla_dmax_m=vals[1],
+                hla_dmax_m=vals[2],
+            )
+    ctx.tables.append(td)
+    # Required centre error for each plan.
+    tr = Table(
+        "required_sigma_c",
+        f"Largest centre error that passes all targets at 0.5 m and 0.7 m ({arr.label})",
+        ["plan", "flashes", "spin_limit_rpm", "sigma_c_max_px"],
+        note=(
+            "The largest value of the grid "
+            f"{cfg.sigma_search[0]} px to {cfg.sigma_search[-1]} px (steps of 0.05 px) at which "
+            "all three targets pass at 0.5 m and at 0.7 m for both shot classes, with and "
+            "without a covered first image. '<' the first value of the grid: no value passes."
+        ),
+        formats={"spin_limit_rpm": ".0f"},
+    )
+    for pl in cfg.plans:
+        best = None
+        for sc in cfg.sigma_search:
+            ok = True
+            for d in (0.5, 0.7):
+                for cls in cfg.classes:
+                    for cov in (False, True):
+                        r = simulate(
+                            ctx.placement(arr, d),
+                            pl,
+                            cls,
+                            sc,
+                            covered=cov,
+                            trials=cfg.trials,
+                            aim_sigma_deg=AIM_SIGMA_DEG,
+                            level_sigma_deg=LEVEL_SIGMA_DEG,
+                        )
+                        ok &= all(_passes(r))
+            if ok:
+                best = sc
+            else:
+                break
+        tr.add(
+            plan=pl.label,
+            flashes=pl.total,
+            spin_limit_rpm=pl.spin_limit_rpm,
+            sigma_c_max_px=f"<{cfg.sigma_search[0]}" if best is None else f"{best:.2f}",
+        )
+    ctx.tables.append(tr)
+
+
+# ----------------------------------------------------------------- step 8: optics, light
+
+
+def step_optics(ctx: Context, rinfo: dict) -> None:
+    t = Table(
+        "ball_size",
+        "Ball image size",
+        ["distance_m", "radius_px", "diameter_px", "one_px_mm", "motion_60_px", "motion_35_px"],
+        note="Pinhole radius f R / D (f = 1333.3 px). motion: the movement during one flash "
+        "of 12 us.",
+        formats={
+            "radius_px": ".1f",
+            "diameter_px": ".1f",
+            "one_px_mm": ".3f",
+            "motion_60_px": ".2f",
+            "motion_35_px": ".2f",
+        },
+    )
+    for d in (0.5, 0.6, 0.7):
+        t.add(
+            distance_m=d,
+            radius_px=E.ball_radius_px(d),
+            diameter_px=2 * E.ball_radius_px(d),
+            one_px_mm=1e3 * E.pixel_size_m(d),
+            motion_60_px=E.motion_during_flash_px(60, 12, d),
+            motion_35_px=E.motion_during_flash_px(35, 12, d),
+        )
+    ctx.tables.append(t)
+    tsc = Table(
+        "sphere_correction",
+        "Correction of the sphere image (vision-design 8.3 step 1): what remains",
+        [
+            "distance_m",
+            "offset_px",
+            "ellipse_minus_centre_px",
+            "residual_circle_r_px",
+            "residual_major_axis_px",
+        ],
+        note="A ball at the depth D, offset_px from the image centre along x (camera without "
+        "distortion). ellipse_minus_centre: the difference that the step corrects (9.6). "
+        "residual: the corrected centre minus the image of the sphere centre, with r = "
+        "sqrt(a b) (the radius of a circle fit) and with r = the semi-major axis a (the "
+        "radial extent of the ellipse).",
+        formats={
+            "ellipse_minus_centre_px": ".3f",
+            "residual_circle_r_px": ".3f",
+            "residual_major_axis_px": ".4f",
+        },
+    )
+    rig0 = ctx.placement(Arrangement(0.1, "parallel"), 0.6).rig
+    for d in (0.5, 0.7):
+        for off in (0.0, 160.0, 320.0, 480.0, 640.0):
+            pr = project_ball(rig0, "a", np.array([off * d / E.FOCAL_NOMINAL_PX, 0.0, d]))
+            e = pr.ellipse
+            c1, _ = stereo.sphere_corrected_centre(rig0, "a", e.x_px, e.y_px, pr.nominal_r_px)
+            c2, _ = stereo.sphere_corrected_centre(rig0, "a", e.x_px, e.y_px, e.semi_major_px)
+            tsc.add(
+                distance_m=d,
+                offset_px=off,
+                ellipse_minus_centre_px=e.x_px - pr.x_px,
+                residual_circle_r_px=float(c1) - pr.x_px,
+                residual_major_axis_px=float(c2) - pr.x_px,
+            )
+    ctx.tables.append(tsc)
+    focus = optics.best_focus_m(0.5, 0.7)
+    tf = Table(
+        "focus",
+        f"Focus: one setting at {focus:.3f} m (the same blur at 0.5 m and 0.7 m)",
+        [
+            "f_number",
+            "blur_0_45_px",
+            "blur_0_5_px",
+            "blur_0_7_px",
+            "blur_0_8_px",
+            "airy_px",
+            "psf_sigma_0_5_px",
+            "psf_sigma_0_7_px",
+            "dof_1px_near_m",
+            "dof_1px_far_m",
+            "dof_2px_near_m",
+            "dof_2px_far_m",
+        ],
+        note="blur: the geometric blur diameter (thin lens, f = 4 mm). 0.45 m and 0.8 m: a "
+        "ball nearer than the range (HLA toward the unit) and the far row of the fixture at "
+        "0.7 m. airy: the diameter of the first dark ring at 850 nm. dof: the near and far "
+        "limits for a blur of 1 px (3 um) and 2 px. F2.0 is the value of the seller (not "
+        "measured).",
+        formats={
+            k: ".2f"
+            for k in (
+                "blur_0_45_px",
+                "blur_0_5_px",
+                "blur_0_7_px",
+                "blur_0_8_px",
+                "airy_px",
+                "psf_sigma_0_5_px",
+                "psf_sigma_0_7_px",
+            )
+        }
+        | {
+            k: ".3f" for k in ("dof_1px_near_m", "dof_1px_far_m", "dof_2px_near_m", "dof_2px_far_m")
+        },
+    )
+    for n in (1.4, 2.0, 2.8, 4.0):
+        n1, f1 = optics.depth_of_field_m(focus, n, optics.PIXEL_UM)
+        n2, f2 = optics.depth_of_field_m(focus, n, 2 * optics.PIXEL_UM)
+        tf.add(
+            f_number=n,
+            blur_0_45_px=optics.blur_diameter_um(0.45, focus, n) / optics.PIXEL_UM,
+            blur_0_5_px=optics.blur_diameter_um(0.5, focus, n) / optics.PIXEL_UM,
+            blur_0_7_px=optics.blur_diameter_um(0.7, focus, n) / optics.PIXEL_UM,
+            blur_0_8_px=optics.blur_diameter_um(0.8, focus, n) / optics.PIXEL_UM,
+            airy_px=optics.airy_diameter_um(n) / optics.PIXEL_UM,
+            psf_sigma_0_5_px=optics.psf_sigma_px(0.5, focus, n),
+            psf_sigma_0_7_px=optics.psf_sigma_px(0.7, focus, n),
+            dof_1px_near_m=n1,
+            dof_1px_far_m=f1,
+            dof_2px_near_m=n2,
+            dof_2px_far_m=f2,
+        )
+    ctx.tables.append(tf)
+    # Spin and club speed (first order).
+    ts = Table(
+        "spin_club",
+        "Spin and club speed: first-order estimates",
+        [
+            "distance_m",
+            "period_us",
+            "orientation_needed_3000_deg",
+            "orientation_needed_8000_deg",
+            "orientation_from_marks_deg",
+            "club_stereo_pct",
+            "club_ball_depth_pct",
+        ],
+        note="orientation_needed: the orientation error of one image (1 sigma) that gives a "
+        "spin rate error of 10 % for 95 of 100 shots (2 sigma) with 3 images (vision-design "
+        "8.7.1). from_marks: ASSUMPTION of the study: 4 marks, 0.25 px each, an angle of "
+        "sigma / r. club: 1 sigma of the club speed from 2 club images, 3 px each "
+        "(vision-design 8.6), at 43 m/s; ball_depth adds 20 mm of depth (assumption A8).",
+        formats={
+            k: ".2f"
+            for k in (
+                "orientation_needed_3000_deg",
+                "orientation_needed_8000_deg",
+                "orientation_from_marks_deg",
+                "club_stereo_pct",
+                "club_ball_depth_pct",
+            )
+        },
+    )
+    for d in (0.5, 0.7):
+        for dt in (1500, 2000, 2500):
+            ts.add(
+                distance_m=d,
+                period_us=dt,
+                orientation_needed_3000_deg=optics.spin_orientation_sigma_needed_deg(
+                    3000, 0.10, dt * 1e-6, 3
+                ),
+                orientation_needed_8000_deg=optics.spin_orientation_sigma_needed_deg(
+                    8000, 0.10, dt * 1e-6, 3
+                ),
+                orientation_from_marks_deg=optics.orientation_sigma_from_marks_deg(d, 0.25, 4),
+                club_stereo_pct=100 * optics.club_speed_rel_sigma(d, dt * 1e-6, 43.0),
+                club_ball_depth_pct=100
+                * optics.club_speed_rel_sigma(d, dt * 1e-6, 43.0, depth_sigma_m=0.020),
+            )
+    ctx.tables.append(ts)
+
+
+HEADER = """# Camera geometry study: result tables
+
+Made by `python -m flopshot.synth.study` (task V2-T6, issue #74). Do not edit: run the command
+again. The document `software/docs/camera-geometry-study.md` explains the tables.
+
+All numbers are calculations on a model and on synthetic images. They are not measurements.
+"""
+
+
+def run_study(
+    out_dir: Path, *, quick: bool = False, log: Callable[[str], None] | None = None
+) -> dict:
+    cfg = QUICK if quick else FULL
+    ctx = Context(cfg, log or (lambda s: None))
+    t0 = time.time()
+    step_printed(ctx)
+    ctx.log("printed numbers")
+    step_plans(ctx)
+    step_views(ctx)
+    ctx.log("views")
+    results = step_sweep(ctx)
+    arr, plan, sel = step_select(ctx, results)
+    ctx.log(f"selected {arr.label} {plan.label} ({sel})")
+    step_tradeoff(ctx, results, arr, plan)
+    rinfo = step_rendered(ctx, arr, plan)
+    ctx.log(f"measured spread {rinfo['measured_sigma_c']:.3f} px")
+    step_fixture(ctx, arr, plan, rinfo)
+    step_recommended(ctx, arr, plan, rinfo)
+    step_optics(ctx, rinfo)
+    summary = Table(
+        "summary",
+        "Summary",
+        ["item", "value"],
+        note="The recommended arrangement and plan come from the rule of `step_select`.",
+    )
+    p5, p7 = ctx.placement(arr, 0.5), ctx.placement(arr, 0.7)
+    lo5, hi5 = common_view_x(p5.rig, p5.geometry)
+    lo7, hi7 = common_view_x(p7.rig, p7.geometry)
+    items = [
+        ("recommended arrangement", arr.label),
+        ("baseline m", f"{arr.baseline_m:.2f}"),
+        ("orientation", arr.orientation),
+        ("toe of each camera deg", f"{arr.toe_deg:.2f}"),
+        ("axes cross at m (from the centre of the baseline)", f"{arr.converge_m:.2f}"),
+        ("recommended plan", plan.label),
+        ("flashes", str(plan.total)),
+        ("passes with margin at the design centre error", str(sel["passes"])),
+        ("common view at 0.5 m along the target line m", f"{lo5:.3f} to {hi5:.3f}"),
+        ("common view at 0.7 m along the target line m", f"{lo7:.3f} to {hi7:.3f}"),
+        ("measured spread of a moving ball centre px", f"{rinfo['measured_sigma_c']:.3f}"),
+        ("rms bias x of a moving ball centre px", f"{rinfo['bias_x_rms']:.3f}"),
+        ("mean radius error px", f"{rinfo['bias_r_mean']:.3f}"),
+        ("best focus m", f"{rinfo['focus_m']:.3f}"),
+        (
+            "strobe energy for 220 DN at 0.5 m (e_per_us_at_ref, centre)",
+            f"{rinfo['strobes']['centre'].e_per_us_at_ref:.1f}",
+        ),
+    ]
+    for k, v in items:
+        summary.add(item=k, value=v)
+    ctx.tables.insert(0, summary)
+    write_all(ctx.tables, Path(out_dir), HEADER)
+    ctx.log(f"done in {time.time() - t0:.0f} s")
+    return {"arrangement": arr, "plan": plan, "tables": ctx.tables, **rinfo}
