@@ -417,3 +417,14 @@ def test_the_ci_sets_run_through_the_benchmark(ci_out: Path, tmp_path: Path) -> 
     shots = sum(len(_truths(ci_out, e)) for e in _index(ci_out).values())
     total = [r for r in rows if r["group_kind"] == "all" and r["key"] == "ball_speed_mps"]
     assert int(total[0]["shots"]) == shots
+
+
+def test_an_empty_set_name_is_refused(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from flopshot.synth.session import write_session
+
+    spec = jobs(sets=["chips"], size="ci", distances=[0.5])[0].spec()
+    with pytest.raises(ValueError, match="set name"):
+        write_session(replace(spec, set_name=" "), tmp_path)
+    assert not any(tmp_path.iterdir())

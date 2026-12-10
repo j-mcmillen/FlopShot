@@ -270,6 +270,50 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
 The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
 
+### Make the shot sets (flopshot-synth sets)
+
+    uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
+                               [--profile default|study|all] [--size full|ci]
+                               [--scale S] [--count N]
+    uv run flopshot-synth sets <output folder> --verify
+    uv run flopshot-synth sets --list
+
+The command makes the fixed shot sets of the benchmark (task V2-T4). The vision plan (`../docs/vision-plan.md`, section 4.8.1) gives the sets, their purpose, their counts and the tasks that use them. The sets come from fixed seeds: each run gives the same images. Do not put the images into the repository. Make them when you need them.
+
+| Option | Meaning |
+| --- | --- |
+| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
+| `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
+| `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
+| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern. `study`: the recommendation of the camera geometry study. `all`: both. |
+| `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
+| `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
+| `--verify` | Check the sessions of the output folder. Make no sessions. |
+| `--manifest` | The manifest. Default: the manifest of the package (`flopshot/synth/sets/manifest.json`). |
+| `--write-manifest` | Put the hashes of the sessions of this run into the manifest. Only for the owner of the sets, after a change of the generator. |
+| `--list` | Show the sets with their seeds and counts. |
+
+The file `<output>/sets.json` (the index) lists each session that the command wrote, with its hashes and the time to make it. A session that the index has is not written again. Thus a run that stopped continues when you do the same command again. If the command finds a session folder that is not in the index (a run that stopped during a session), it stops: remove that folder and start again.
+
+**Hashes.** The command keeps three hashes for each session:
+
+- `spec`: the specification of the session (the set, the profile, the distance, the scale, the seed and all the shot data). It is the same on each computer.
+- `pixels`: the pixels of the images (not the PNG bytes).
+- `files`: the bytes of all the files of the session (without the session lock). These bytes include the version of the program.
+
+NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
+
+Time to make the sets (one process, one core of the build computer; the tests run at the same time):
+
+| Size | Profile | Time |
+| --- | --- | --- |
+| `ci` | `default` | 16 s for all the sets at the three distances (42 sessions, 75 shots) |
+| `ci` | `study` | 30 s (75 shots) |
+| `full` | `default` | approximately 90 minutes (96 sessions, 3 510 shots) |
+| `full` | `study` | approximately 3 hours (3 510 shots), estimate from samples |
+
+A full swing takes approximately 0.7 s (`default`) or 0.85 s (`study`). A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 4 s (`default`) or 10 s to 14 s (`study`, 7 flashes). The club head is the largest part of the time.
+
 ### Benchmark (flopshot-benchmark)
 
     uv run flopshot-benchmark <session folder>... [--out <report folder>] [--records 3-10]
