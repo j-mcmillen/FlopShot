@@ -171,7 +171,7 @@ Rules:
 - Each set is one or more synthetic sessions. `session.json` has the name of the set in `set` of the synthetic mark (shot record format, section 6.1). The benchmark groups the records by this name.
 - Each set is at 0.5 m, 0.6 m and 0.7 m. Each distance has the same shot data. Only the noise is different.
 - The sets have two sizes. `full`: the counts of the table below, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels, for the tests.
-- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). `flopshot-synth sets --verify` checks a set against the manifest.
+- The manifest (`flopshot/synth/sets/manifest.json`) has the sets, the seeds, the counts, the profiles and three hashes for each session: the specification (the same on each computer), the pixels and the files (for each platform). `flopshot-synth sets --verify` checks a set against the manifest. The manifest has the pixel and file hashes of the `ci` size only (Linux, x86-64). For the `full` size it has only the specification hash: one run of the `full` size takes approximately 96 minutes for each profile (`default`), thus it is not part of the work of each change.
 - The values of the shot data are first values. Change them when real data (issue #138) is available.
 
 Profiles (the camera arrangement and the flash pattern):

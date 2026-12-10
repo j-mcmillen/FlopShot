@@ -301,7 +301,7 @@ The file `<output>/sets.json` (the index) lists each session that the command wr
 - `pixels`: the pixels of the images (not the PNG bytes).
 - `files`: the bytes of all the files of the session (without the session lock). These bytes include the version of the program.
 
-NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
+NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
 
 Time to make the sets (one process, one core of the build computer; the tests run at the same time):
 
@@ -309,7 +309,7 @@ Time to make the sets (one process, one core of the build computer; the tests ru
 | --- | --- | --- |
 | `ci` | `default` | 16 s for all the sets at the three distances (42 sessions, 75 shots) |
 | `ci` | `study` | 30 s (75 shots) |
-| `full` | `default` | approximately 90 minutes (96 sessions, 3 510 shots) |
+| `full` | `default` | approximately 96 minutes (96 sessions, 3 510 shots). Measured for each set (three distances): `full-*` approximately 190 s each, `chips` 193 s, `tee-offset` 200 s, `moved-background` 469 s, `moved-plain` 122 s, `difficult-glare` 439 s, `difficult-round` 491 s, `difficult-out` 151 s, `club-cover` 460 s for each distance. `two-images` approximately 450 s for each distance (estimate). |
 | `full` | `study` | approximately 3 hours (3 510 shots), estimate from samples |
 
 A full swing takes approximately 0.7 s (`default`) or 0.85 s (`study`). A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 4 s (`default`) or 10 s to 14 s (`study`, 7 flashes). The club head is the largest part of the time.
