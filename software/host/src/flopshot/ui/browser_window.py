@@ -71,8 +71,10 @@ from flopshot.ui.browser_model import (
     RecordKey,
     RecordsModel,
     VerdictDelegate,
+    is_synthetic,
     record_key,
     session_text,
+    session_title,
 )
 from flopshot.ui.browser_stats import StatsPanel
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, action_for_key
@@ -617,9 +619,14 @@ class BrowserWindow(QWidget):
         self.on_sessions_selected()
 
     def _default_selection(self) -> set[Path]:
+        """The running session, else the newest real session, else the newest session. A
+        synthetic session is not selected first: the user selects it (shot record format,
+        section 6.1)."""
         if self.own_folder is not None:
             return {self.own_folder}
-        return {Path(self.sessions[0].folder)} if self.sessions else set()
+        real = [s for s in self.sessions if not is_synthetic(s)]
+        first = real[0] if real else (self.sessions[0] if self.sessions else None)
+        return {Path(first.folder)} if first is not None else set()
 
     def _filter_session_list(self, text: str) -> None:
         """The Find box: show only the sessions with the text. A session that the box hides
@@ -1121,7 +1128,7 @@ class BrowserWindow(QWidget):
             if generation != self._records_generation:
                 return
             self.stats, self.stats_total = result
-            columns = [(s.name, st) for s, st in self.stats]
+            columns = [(session_title(s), st) for s, st in self.stats]
             self.stats_panel.show_stats(columns, self.stats_total)
 
         def failed(exc: BaseException) -> None:

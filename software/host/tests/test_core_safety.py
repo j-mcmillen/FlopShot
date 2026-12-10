@@ -53,6 +53,10 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
         {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
     "core/safety.py": frozenset({"ball present"}),
+    # Data keys, not commands: the "flash" object of the shot record (controller-link.md
+    # section 4.3) and the flash index of truth.json (shot record format section 13).
+    "synth/session.py": frozenset({"flash"}),
+    "synth/truth.py": frozenset({"flash"}),
 }
 
 

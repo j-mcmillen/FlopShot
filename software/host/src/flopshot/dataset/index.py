@@ -16,6 +16,9 @@ Rules (shot record format, sections 3 and 4):
 - ``is_running``: the session lock (``session.lock``) is held, by another app or by the
   running session of this app. The index tests the lock only if the file exists, so it
   never makes a file in a session.
+- ``synthetic``: session.json has the synthetic mark (shot record format, section 6.1). The
+  session and each of its records carry it, so that the statistics keep synthetic sessions
+  apart from real sessions. A session without the field (an older session) is real.
 
 ``Filter`` and ``apply`` select records for the shot browser and the export.
 """
@@ -37,7 +40,13 @@ from flopshot.core.checks import is_real_shot
 from flopshot.storage import names
 from flopshot.storage.labels import CHANGE_SOURCES
 from flopshot.storage.lock import LOCK_FILE, SessionInUseError, SessionLock
-from flopshot.storage.model import FORMAT_LABELS, FORMAT_RECORD, FORMAT_SESSION, FORMAT_VERSION
+from flopshot.storage.model import (
+    FORMAT_LABELS,
+    FORMAT_RECORD,
+    FORMAT_SESSION,
+    FORMAT_VERSION,
+    synthetic_mark,
+)
 
 RecordKind = Literal["shot", "missed"]
 
@@ -62,7 +71,7 @@ class RecordSummary:
     Additional fields (after the contract fields): ``missed_status`` (``status`` of
     missed.json), ``can_undo`` (labels.json has a change of the user, or the automatic
     false-trigger report of the tee watcher, that undo can revert),
-    ``session_id``.
+    ``session_id``, ``synthetic`` (the record is in a synthetic session).
     """
 
     session_folder: Path
@@ -87,6 +96,7 @@ class RecordSummary:
     missed_status: str | None = None
     can_undo: bool = False
     session_id: str = ""
+    synthetic: bool = False
 
     @property
     def key(self) -> tuple[str, int, str]:
@@ -107,7 +117,8 @@ class SessionSummary:
     folders are in ``partial``).
     ``end_utc``: None if the session did not end, or if it is running now.
     Additional fields: ``partial``, ``problems`` (damaged records and a damaged session.json,
-    known after the records of the session were read), ``session_id``.
+    known after the records of the session were read), ``session_id``, ``synthetic`` (the
+    synthetic mark of session.json, shot record format section 6.1).
     """
 
     folder: Path
@@ -119,6 +130,7 @@ class SessionSummary:
     partial: int = 0
     problems: int = 0
     session_id: str = ""
+    synthetic: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,6 +221,7 @@ class _SessionMeta:
     end_utc: str | None
     session_id: str
     problem: str | None
+    synthetic: bool = False
 
 
 def _start_from_folder_name(folder: Path) -> str:
@@ -235,6 +248,7 @@ def _read_session_meta(folder: Path) -> _SessionMeta | None:
             _text(data.get("end_utc")),
             str(data.get("session_id") or ""),
             None,
+            synthetic_mark(data) is not None,
         )
     except _Damaged as exc:
         m = _SESSION_FOLDER_RE.match(folder.name)
@@ -300,6 +314,7 @@ def _summarise(meta: _SessionMeta, folder: Path, number: int, kind: str) -> Reco
         "bad_capture": reports.get("bad_capture") is True,
         "can_undo": can_undo,
         "session_id": meta.session_id,
+        "synthetic": meta.synthetic,
     }
     if kind == names.SHOT:
         checks = _mapping(data.get("checks"))
@@ -419,6 +434,7 @@ class DataIndex:
             partial=partial,
             problems=problems,
             session_id=cached.meta.session_id,
+            synthetic=cached.meta.synthetic,
         )
 
     def _session(self, folder: Path) -> _CachedSession | None:
@@ -560,6 +576,7 @@ def _with_meta(summary: RecordSummary, meta: _SessionMeta) -> RecordSummary:
         session_name=meta.name,
         session_start_utc=meta.start_utc,
         session_id=meta.session_id,
+        synthetic=meta.synthetic,
     )
 
 
@@ -596,6 +613,8 @@ class Filter:
     - ``false_trigger`` / ``bad_capture``: the report must have this value.
     - ``failed_check``: the record failed at least one of these checks.
     - ``text``: in the note (no difference between upper and lower case).
+    - ``synthetic``: True selects only the records of synthetic sessions, False only the
+      records of real sessions (shot record format, section 6.1).
     """
 
     sessions: set[Path] | None = None
@@ -609,6 +628,7 @@ class Filter:
     bad_capture: bool | None = None
     failed_check: set[str] | None = None
     text: str | None = None
+    synthetic: bool | None = None
 
     def matches(self, r: RecordSummary, session_keys: set[str] | None = None) -> bool:
         if self.sessions:
@@ -637,6 +657,8 @@ class Filter:
             return False
         if self.failed_check and not self.failed_check.intersection(r.failed_checks):
             return False
+        if self.synthetic is not None and getattr(r, "synthetic", False) != self.synthetic:
+            return False
         return not (self.text and self.text.casefold() not in (r.note or "").casefold())
 
     def describe(self) -> str:
@@ -664,6 +686,8 @@ class Filter:
             parts.append(f"bad capture {'yes' if self.bad_capture else 'no'}")
         if self.text:
             parts.append(f"note contains {self.text!r}")
+        if self.synthetic is not None:
+            parts.append("synthetic sessions only" if self.synthetic else "real sessions only")
         return "; ".join(parts) if parts else "all records"
 
 
