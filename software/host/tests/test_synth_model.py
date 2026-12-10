@@ -408,7 +408,7 @@ def test_synth_does_not_import_qt() -> None:
     import sys
 
     code = (
-        "import sys, flopshot.synth; "
+        "import sys, flopshot.synth, flopshot.synth.objects; "
         "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
         "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
     )

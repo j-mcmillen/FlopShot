@@ -108,10 +108,16 @@ def build_scene(
     tee: bool = True,
     mat: bool = True,
     extra: tuple[SceneObject, ...] = (),
+    ball: SceneObject | None = None,
 ) -> Scene:
-    """The scene of task V2-T1: the ball, a simple tee and the mat, plus ``extra`` objects."""
+    """The scene of task V2-T1: the ball, a simple tee and the mat, plus ``extra`` objects.
+
+    ``ball``: the object of the ball of the shot. None: ``Ball`` (a plain white ball). A
+    different ball object (for example a marked ball of task V2-T3) must have the flight of
+    ``shot``: the truth comes from ``shot``.
+    """
     objects: list[SceneObject] = [
-        Ball(shot.flight(geometry), radius_m=shot.ball_radius_m),
+        Ball(shot.flight(geometry), radius_m=shot.ball_radius_m) if ball is None else ball,
     ]
     bx, by, bz = shot.ball_fixture_m
     tee_radius = 0.0025
@@ -171,11 +177,13 @@ def render_shot(
     tee: bool = True,
     mat: bool = True,
     extra: tuple[SceneObject, ...] = (),
+    ball: SceneObject | None = None,
     settings: RenderSettings | None = None,
     renderer: Renderer | None = None,
 ) -> SynthFrames:
-    """The two frames of a shot with the ball, the tee and the mat, and the truth."""
-    scene = build_scene(shot, geometry, strobe=strobe, tee=tee, mat=mat, extra=extra)
+    """The two frames of a shot with the ball, the tee and the mat, and the truth.
+    ``ball``: see ``build_scene``."""
+    scene = build_scene(shot, geometry, strobe=strobe, tee=tee, mat=mat, extra=extra, ball=ball)
     flashes = pattern.flashes()
     frames = render_frames(scene, rig, flashes, seed=seed, settings=settings, renderer=renderer)
     return SynthFrames(

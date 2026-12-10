@@ -3,8 +3,11 @@
     flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
 
 writes one new session folder in ``<data root>`` with full-swing shots of random shot data
-(from the seed). The fixed shot sets of the benchmark are task V2-T4: they use the Python API
-of ``flopshot.synth.session``. ``full_swing_session`` gives the ``SessionSpec`` of this command.
+(from the seed). The options ``--club-head``, ``--player``, ``--player-sway``,
+``--marked-ball``, ``--background`` and ``--glare`` add the objects of task V2-T3
+(``flopshot.synth.objects``) to each record. The fixed shot sets of the benchmark are task
+V2-T4: they use the Python API of ``flopshot.synth.session``. ``full_swing_session`` gives
+the ``SessionSpec`` of this command.
 
 The same arguments give the same bytes in each file (no wall clock: ``--start`` gives the start
 time of the session).
@@ -33,10 +36,18 @@ from flopshot.synth.constants import (
 from flopshot.synth.flash import pattern_around_launch
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import place_unit
+from flopshot.synth.objects import (
+    PATTERN_KINDS,
+    BackgroundOptions,
+    BallPattern,
+    ClubOptions,
+    PlayerOptions,
+    SceneOptions,
+    record_spec,
+)
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
     DEFAULT_START_UTC,
-    RecordSpec,
     SessionSpec,
     SynthRecord,
     write_session,
@@ -114,9 +125,11 @@ def full_swing_session(
     scale: float = 1.0,
     noise: bool = True,
     player: str | None = "Synthetic",
+    objects: SceneOptions | None = None,
 ) -> SessionSpec:
     """The ``SessionSpec`` of ``flopshot-synth session``: ``shots`` full swings with random
-    shot data from ``seed``, the clubs in turn, one shot each ``interval_s``."""
+    shot data from ``seed``, the clubs in turn, one shot each ``interval_s``. ``objects``:
+    the objects of task V2-T3 in each record (None: none)."""
     if shots < 1:
         raise ValueError("give 1 shot or more")
     if interval_s < 2.0:
@@ -125,16 +138,30 @@ def full_swing_session(
     if not clubs or unknown:
         raise ValueError(f"the clubs must be some of {', '.join(CLUBS)}")
     rng = np.random.default_rng([int(seed) & 0xFFFFFFFF, 100])
+    rig = stereo_rig(baseline_m, camera=scaled_camera(scale))
+    geometry = place_unit(distance_m, height_m=height_m)
+    options = objects or SceneOptions()
     items = []
     for k in range(shots):
         club = CLUBS[clubs[k % len(clubs)]]
         launch = DEFAULT_CONTROLLER_START_US + round((FIRST_SHOT_AFTER_S + k * interval_s) * 1e6)
         shot = random_full_swing(rng, club, float(launch))
         pattern = pattern_around_launch(shot.launch_us, before=flashes_before, after=flashes_after)
-        items.append(RecordSpec(shot, pattern, noise=noise, club=club.club, player=player))
+        items.append(
+            record_spec(
+                shot,
+                pattern,
+                options,
+                rig=rig,
+                geometry=geometry,
+                noise=noise,
+                club=club.club,
+                player=player,
+            )
+        )
     return SessionSpec(
-        rig=stereo_rig(baseline_m, camera=scaled_camera(scale)),
-        geometry=place_unit(distance_m, height_m=height_m),
+        rig=rig,
+        geometry=geometry,
         items=tuple(items),
         seed=seed,
         name=name,
@@ -205,7 +232,49 @@ def build_parser() -> argparse.ArgumentParser:
         help="image size factor, more than 0 to 1, for a quick run (1: 1280 x 800)",
     )
     s.add_argument("--no-noise", action="store_true", help="frames without sensor noise")
+    o = s.add_argument_group("objects in each record (task V2-T3; all off by default)")
+    o.add_argument(
+        "--club-head", action="store_true", help="the club head and the shaft (shape from the club)"
+    )
+    o.add_argument("--player", action="store_true", help="the legs and the shoes of the player")
+    o.add_argument(
+        "--player-sway",
+        type=float,
+        default=0.0,
+        metavar="MM",
+        help="a slow movement of the legs along the target line, amplitude in mm (0)",
+    )
+    o.add_argument(
+        "--marked-ball",
+        choices=PATTERN_KINDS,
+        default=None,
+        help="a ball with a pattern that turns with the spin",
+    )
+    o.add_argument(
+        "--background",
+        action="store_true",
+        help="a wall, edges and round bright objects on the far side of the mat",
+    )
+    o.add_argument(
+        "--glare", action="store_true", help="glare patches on the wall (with --background)"
+    )
     return parser
+
+
+def scene_options(args: argparse.Namespace) -> SceneOptions:
+    """The objects of the command line options."""
+    if args.glare and not args.background:
+        raise ValueError("--glare needs --background")
+    if args.player_sway and not args.player:
+        raise ValueError("--player-sway needs --player")
+    if not math.isfinite(args.player_sway) or not 0.0 <= args.player_sway <= 100.0:
+        raise ValueError("--player-sway must be 0 mm to 100 mm")
+    return SceneOptions(
+        club=ClubOptions() if args.club_head else None,
+        player=PlayerOptions(sway_m=args.player_sway / 1000.0) if args.player else None,
+        marked_ball=BallPattern(args.marked_ball) if args.marked_ball else None,
+        background=BackgroundOptions(glare=args.glare) if args.background else None,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -225,6 +294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             start_utc=args.start,
             scale=args.scale,
             noise=not args.no_noise,
+            objects=scene_options(args),
         )
     except ValueError as exc:
         print(f"flopshot-synth: {exc}", file=sys.stderr)

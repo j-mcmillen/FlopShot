@@ -68,7 +68,8 @@ of all the flashes. An object that is not static is cast again for each flash, a
 that flash. Occlusion: for each ray, the nearest hit of all the objects. A new object (club
 head, legs and shoes, a marked ball, the calibration fixture, a flat target, a background)
 needs only a new class with these members, in ``Scene.objects`` (or ``extra=`` of
-``render_shot``). The renderer core does not change. See the text of ``scene`` and ``render``.
+``render_shot``; a different ball object goes in ``ball=``). See the text of ``scene`` and
+``render``. Task V2-T3 put these objects in the package ``flopshot.synth.objects``.
 
 Example::
 
