@@ -38,35 +38,30 @@ CONSOLE_ARM_TEXT = re.compile(r"^\s*(@\d+\s+)?(arm|flash|flashtest|hold|selftest
 #: Protocol 3 (issues #53 and #54): the command that opens the ball gate, so that a trigger
 #: can fire the strobe. Only the arm manager sends it (through its ArmLink).
 GATE_TEXT = re.compile(r"^\s*(@\d+\s+)?ball\s+present\b", re.IGNORECASE)
-#: Word constants that are not commands: the ``flash`` key of a controller record (the checks,
-#: the fake shot record and the radar plot of the UI), and the word lists of the link client
-#: (the ack time-outs and the arm guard). Exact text, file by file: "flash 1" is still found.
-#: The two guard modules check the gate command, so they have its exact text (review finding
-#: A9: the text is a literal, not built from words to pass this scan): link/client.py (the
-#: runtime guard and the ack time-out) and core/safety.py (the ArmLink). They are the guard;
-#: no other module may have the text.
+#: Word constants that are not commands. Exact text, file by file: "flash 1" is still found.
+#: The data key ``flash`` of the records (controller-link.md section 4.3, shot record format
+#: sections 5.9.3 and 13) has its text in ONE module, storage/fields.py (owner decision of
+#: 10 December 2026): the other modules import ``FLASH_KEY``. That module has only constants
+#: (test_the_data_key_module_has_only_constants). Other words: the user text "1 flash of 3"
+#: of the checks, the marker name "flash" of the radar plot of the UI, and the word lists of
+#: the link client (the ack time-outs and the arm guard). The two guard modules check the
+#: gate command, so they have its exact text (review finding A9: the text is a literal, not
+#: built from words to pass this scan): link/client.py (the runtime guard and the ack
+#: time-out) and core/safety.py (the ArmLink). They are the guard; no other module may have
+#: the text.
 ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
+    "storage/fields.py": frozenset({"flash"}),
     "core/checks.py": frozenset({"flash"}),
-    "ui/fake.py": frozenset({"flash"}),
     "ui/radar_plot.py": frozenset({"flash"}),
     "link/client.py": frozenset(
         {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
     "core/safety.py": frozenset({"ball present"}),
-    # Data keys, not commands: the "flash" object of the shot record (controller-link.md
-    # section 4.3) and the flash index of truth.json (shot record format section 13).
-    "synth/session.py": frozenset({"flash"}),
-    "synth/truth.py": frozenset({"flash"}),
-    # The flash index of the object truth in truth.json (shot record format section 13.4).
-    "synth/objects/club.py": frozenset({"flash"}),
-    "synth/objects/marked.py": frozenset({"flash"}),
-    # The flash number of truth.json, of a ball image and of a position, and the column of
-    # centres.csv (task V2-T5, the benchmark).
-    "benchmark/compare.py": frozenset({"flash"}),
-    "benchmark/interface.py": frozenset({"flash"}),
-    "benchmark/report.py": frozenset({"flash"}),
-    "benchmark/resultfile.py": frozenset({"flash"}),
 }
+#: The module that holds the data key constants: the only exemption for the data key.
+DATA_KEY_MODULE = SRC / "storage" / "fields.py"
+#: The names of the data key constants of DATA_KEY_MODULE and their text.
+DATA_KEYS = {"FLASH_KEY": "flash"}
 
 
 def is_arm_command(line: str) -> bool:
@@ -136,7 +131,9 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     (``b"ball present"``). A name that the module gives one text constant counts as that
     constant in these forms (``W = "present"; f"ball {W}"``)."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    names = _constant_names(tree)
+    # A data key constant imported from storage/fields.py counts as its text (``FLASH_KEY``
+    # is "flash"): thus f"{FLASH_KEY} 1" is found as "flash 1" in each module.
+    names = {**_data_key_names(tree), **_constant_names(tree)}
     skipped: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Compare):
@@ -176,6 +173,18 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
             if text is not None:
                 found.append((node.lineno, text))
                 skipped.update(id(n) for n in ast.walk(node))  # not its parts again
+    return found
+
+
+def _data_key_names(tree: ast.AST) -> dict[str, str]:
+    """The names that the module gives to the data key constants of storage/fields.py
+    (``from flopshot.storage.fields import FLASH_KEY`` or ``... as K``), with their text."""
+    found: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module == "flopshot.storage.fields":
+            for alias in node.names:
+                if alias.name in DATA_KEYS:
+                    found[alias.asname or alias.name] = DATA_KEYS[alias.name]
     return found
 
 
@@ -228,6 +237,8 @@ def _text(node: ast.AST, names: dict[str, str] | None = None) -> str | None:
         return node.value
     if isinstance(node, ast.Name) and node.id in names:
         return names[node.id]
+    if isinstance(node, ast.Attribute) and node.attr in DATA_KEYS:
+        return DATA_KEYS[node.attr]  # fields.FLASH_KEY
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
         left, right = _text(node.left, names), _text(node.right, names)
         if left is not None and right is not None:
@@ -292,10 +303,14 @@ def _scanned_files() -> list[Path]:
     ]
 
 
-def _arm_text_found(path: Path) -> list[str]:
-    allowed = ARM_WORD_ALLOWED.get(path.relative_to(SRC).as_posix(), frozenset())
+def _arm_text_found(path: Path, where: str | None = None) -> list[str]:
+    """The arm command texts of a module that its entry of ARM_WORD_ALLOWED does not permit.
+    ``where``: the name of the module in the package (default: from ``path``); a copy of a
+    module in a temporary folder is scanned with the name of the module."""
+    where = where or path.relative_to(SRC).as_posix()
+    allowed = ARM_WORD_ALLOWED.get(where, frozenset())
     return [
-        f"{path.relative_to(SRC).as_posix()}:{line}: {text!r}"
+        f"{where}:{line}: {text!r}"
         for line, text in _string_constants(path)
         if is_arm_command(text) and text not in allowed
     ]
@@ -307,6 +322,168 @@ def test_only_the_arm_manager_has_arm_command_text() -> None:
     assert any(p.is_relative_to(SRC / "runner") for p in files)
     assert any(p.is_relative_to(SRC / "core") for p in files)
     assert [f for p in files for f in _arm_text_found(p)] == []
+
+
+#: The allow list as the owner decided it (10 December 2026). Do NOT add an entry or a word
+#: here only to make a test pass: each entry is a module that the arm text scan does not
+#: examine for that word. A new entry needs the decision of the owner (docs/safety.md, the
+#: arm rules). Change ARM_WORD_ALLOWED and this set in the same change, with the decision.
+DECIDED_ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
+    "storage/fields.py": frozenset({"flash"}),  # the data key constant (owner, 10 Dec 2026)
+    "core/checks.py": frozenset({"flash"}),  # the user text "1 flash of 3"
+    "ui/radar_plot.py": frozenset({"flash"}),  # the marker name of the radar plot
+    "link/client.py": frozenset(
+        {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
+    ),  # the runtime guard and the ack time-outs
+    "core/safety.py": frozenset({"ball present"}),  # the ArmLink guard
+}
+#: The calls that send a line to the controller or write to a port (the link client and a
+#: transport). The data key constant must never be in their arguments.
+SEND_CALLS = frozenset(
+    {"request", "send_console", "write_line", "_send_line", "write", "writelines", "send"}
+)
+
+
+def test_the_allow_list_is_the_decided_list() -> None:
+    """The allow list does not grow without a visible decision, and each entry is still in
+    use: a word that its module no longer has is removed from the list."""
+    assert ARM_WORD_ALLOWED == DECIDED_ARM_WORD_ALLOWED, (
+        "ARM_WORD_ALLOWED changed: get the decision of the owner first, then change "
+        "DECIDED_ARM_WORD_ALLOWED in the same change."
+    )
+    for where, words in ARM_WORD_ALLOWED.items():
+        texts = {t for _, t in _string_constants(SRC / where) if is_arm_command(t)}
+        assert words == texts, f"{where}: allowed {sorted(words)}, has {sorted(texts)}"
+
+
+def test_the_data_key_module_has_only_constants() -> None:
+    """storage/fields.py, the only exemption for the data key, cannot send a line: no import
+    (only ``__future__``), so no import of the link, the arm manager or the serial code; no
+    function, class or call. Each statement is a text constant or its docstring."""
+    tree = ast.parse(DATA_KEY_MODULE.read_text(encoding="utf-8"))
+    imports = [
+        (node.module if isinstance(node, ast.ImportFrom) else a.name)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for a in node.names
+    ]
+    assert set(imports) <= {"__future__"}
+    for forbidden in ("flopshot.link", "flopshot.core.arm", "flopshot.core.safety", "serial"):
+        assert not any(str(m).startswith(forbidden) for m in imports)
+    assert not any(
+        isinstance(node, ast.Call | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+        for node in ast.walk(tree)
+    )
+    constants: dict[str, str] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "__future__":
+            continue
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant):
+            assert isinstance(stmt.value.value, str)  # a docstring
+            continue
+        assert isinstance(stmt, ast.Assign), ast.dump(stmt)
+        assert len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name)
+        assert isinstance(stmt.value, ast.Constant) and isinstance(stmt.value.value, str)
+        constants[stmt.targets[0].id] = stmt.value.value
+    assert constants == DATA_KEYS
+    from flopshot.storage import fields
+
+    assert {k: getattr(fields, k) for k in DATA_KEYS} == DATA_KEYS
+    assert DATA_KEY_MODULE in _scanned_files()  # "flash 1" in it is still found
+
+
+def _data_key_users() -> list[Path]:
+    return [
+        p for p in _scanned_files() if _data_key_names(ast.parse(p.read_text(encoding="utf-8")))
+    ]
+
+
+def _data_key_sent(path: Path) -> list[str]:
+    """The calls of SEND_CALLS with a data key constant in their arguments."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    keys = _data_key_names(tree)
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and _name(node.func) in SEND_CALLS:
+            for arg in [*node.args, *(k.value for k in node.keywords)]:
+                for sub in ast.walk(arg):
+                    if (isinstance(sub, ast.Name) and sub.id in keys) or (
+                        isinstance(sub, ast.Attribute) and sub.attr in DATA_KEYS
+                    ):
+                        found.append(f"{path.name}:{node.lineno}: {_name(node.func)}()")
+    return found
+
+
+def test_the_data_key_is_never_sent() -> None:
+    """The modules that import the data key constant: none sends it, none imports it with a
+    star (the scan must see each name), and the ones of the old allow list use it."""
+    users = _data_key_users()
+    assert [f for p in users for f in _data_key_sent(p)] == []
+    for p in _scanned_files():
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "flopshot.storage.fields":
+                assert all(a.name != "*" for a in node.names), p
+    names = {p.relative_to(SRC).as_posix() for p in users}
+    assert {
+        "synth/session.py",
+        "synth/truth.py",
+        "synth/objects/club.py",
+        "synth/objects/marked.py",
+        "benchmark/compare.py",
+        "benchmark/interface.py",
+        "benchmark/report.py",
+        "benchmark/resultfile.py",
+        "core/checks.py",
+        "ui/fake.py",
+    } <= names
+
+
+_KEY_IMPORT = re.compile(r"^[ \t]*from flopshot\.storage\.fields import FLASH_KEY\n", re.M)
+
+
+@pytest.mark.parametrize(
+    "where",
+    sorted({p.relative_to(SRC).as_posix() for p in _data_key_users()} - set(ARM_WORD_ALLOWED)),
+)
+def test_a_module_with_the_flash_literal_again_fails_the_scan(tmp_path: Path, where: str) -> None:
+    """Mutation check: a copy of the module (in a temporary folder, not in the source tree)
+    with the literal "flash" in place of FLASH_KEY. The scan, with the name of the module and
+    thus its entry of the allow list, finds it: the module has no exemption."""
+    source = (SRC / where).read_text(encoding="utf-8")
+    assert _arm_text_found(SRC / where) == []
+    copy = tmp_path / Path(where).name
+    copy.write_text(_KEY_IMPORT.sub("", source).replace("FLASH_KEY", '"flash"'), "utf-8")
+    found = _arm_text_found(copy, where)
+    assert found and all(f.endswith(": 'flash'") for f in found)
+
+
+def test_the_scan_finds_a_command_built_from_the_data_key(tmp_path: Path) -> None:
+    """The constant cannot hide a command: the scan resolves its name (also through an
+    alias or the module), and a send of the bare constant is found."""
+    module = tmp_path / "k.py"
+    module.write_text(
+        "from flopshot.storage import fields\n"
+        "from flopshot.storage.fields import FLASH_KEY\n"
+        "from flopshot.storage.fields import FLASH_KEY as K\n"
+        'link.request(f"{FLASH_KEY} 3 12 1000")\n'
+        'link.request(K + " 1")\n'
+        'link.request("{} 2".format(fields.FLASH_KEY))\n'
+        "x = (FLASH_KEY, 1)\n"
+        "link.request(FLASH_KEY)\n"
+        "link.send_console(K)\n"
+        "record[FLASH_KEY] = 3\n",
+        "utf-8",
+    )
+    found = sorted(t for _, t in _string_constants(module) if is_arm_command(t))
+    assert found == ["flash 1", "flash 2", "flash 3 12 1000"]
+    assert _arm_text_found(module, "synth/truth.py") == [
+        "synth/truth.py:4: 'flash 3 12 1000'",
+        "synth/truth.py:5: 'flash 1'",
+        "synth/truth.py:6: 'flash 2'",
+    ]
+    sent = _data_key_sent(module)
+    assert [s.split(":")[1] for s in sent] == ["4", "5", "6", "8", "9"]
 
 
 def test_the_arm_manager_has_the_three_arm_commands() -> None:

@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from flopshot.benchmark.targets import CENTRE_SIGMA_FLOOR_PX, SHOT_KEYS
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.model import Labels, ShotRecord
 from flopshot.storage.reader import SessionData
 
@@ -452,7 +453,7 @@ def centre_reports(result: Any, floor_px: float = CENTRE_SIGMA_FLOOR_PX) -> list
         s_c = _finite(getattr(obs, "centre_sigma_px", None)) or 0.0
         s_r = _finite(getattr(obs, "r_sigma_px", None)) or 0.0
         rest = bool(getattr(img, "at_rest", False))
-        flash = getattr(img, "flash", None)
+        flash = getattr(img, FLASH_KEY, None)
         out.append(
             CentreReport(
                 camera=str(obs.camera),

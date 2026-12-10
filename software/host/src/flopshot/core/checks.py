@@ -19,6 +19,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 import numpy as np
 
 from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, find_balls
+from flopshot.storage.fields import FLASH_KEY
 
 CHECKS_VERSION = 1
 SPEED_OF_SOUND_M_S = 343.0
@@ -169,7 +170,7 @@ def check_flash_count(record: Mapping[str, Any] | None) -> CheckResult:
     name = "flash_count"
     if record is None:
         return _result(name, False, None, RECORD_LOST)
-    count = _mapping(record.get("flash")).get("count")
+    count = _mapping(record.get(FLASH_KEY)).get("count")
     flash_us = record.get("flash_us")
     if not _is_int(count) or not isinstance(flash_us, list):
         return _result(name, False, None, "The controller record has no flash data.")

@@ -73,6 +73,7 @@ from flopshot.sim.records import (
     shot_records,
 )
 from flopshot.sim.settings import default_settings
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.fileio import fsync_dir, write_bytes_durable
 from flopshot.storage.labels import new_labels
 from flopshot.storage.model import SYNTHETIC_FIELD, AppInfo, CameraDevice, SessionNotes
@@ -320,7 +321,7 @@ def _apply_offsets(record: dict[str, Any], pattern: FlashPattern) -> None:
     flash_us = pattern.flash_us()
     record["flash_us"] = flash_us
     record["frame_flash_us"] = [list(flash_us)]
-    record["flash"]["offsets_us"] = list(pattern.offsets())
+    record[FLASH_KEY]["offsets_us"] = list(pattern.offsets())
     record["settings"]["flash_offsets_us"] = list(pattern.offsets())
     end = flash_us[-1] + SHUTTER_CLOSE_AFTER_US
     inside = True

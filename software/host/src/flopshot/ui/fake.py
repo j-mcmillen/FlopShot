@@ -191,6 +191,7 @@ def make_shot_record(
 
     ``tee``: the optional ``tee`` object of the record (tee watcher, contract section 3.1),
     kept as an unknown field of the format (``extra``), as the reader of this version does."""
+    from flopshot.storage.fields import FLASH_KEY
     from flopshot.storage.model import (
         AppInfo,
         CameraRecord,
@@ -249,7 +250,7 @@ def make_shot_record(
         "camera_us": t0 + 31,
         "camera_trigger_us": [t0 + 31],
         "flash_us": flashes,
-        "flash": {"count": 3, "width_us": 12, "period_us": 1500, "delay_us": 200},
+        FLASH_KEY: {"count": 3, "width_us": 12, "period_us": 1500, "delay_us": 200},
     }
     return ShotRecord(
         number=number,

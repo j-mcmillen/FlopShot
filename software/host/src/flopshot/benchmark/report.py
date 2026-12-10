@@ -37,6 +37,7 @@ from flopshot.benchmark.compare import (
 )
 from flopshot.benchmark.runner import BenchmarkRun
 from flopshot.benchmark.targets import TARGETS, UNITS, Z_MEAN_RANGE, Z_SD_RANGE
+from flopshot.storage.fields import FLASH_KEY
 
 SHOTS_CSV = "shots.csv"
 SUMMARY_CSV = "summary.csv"
@@ -218,7 +219,7 @@ CENTRES_HEADER = (
     "record",
     "camera",
     "frame",
-    "flash",
+    FLASH_KEY,
     "at_rest",
     "truth_x",
     "truth_y",

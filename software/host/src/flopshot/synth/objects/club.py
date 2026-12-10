@@ -34,6 +34,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.synth.camera import CAMERAS, Cam, StereoRig
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import Hand, SessionGeometry
@@ -274,7 +275,7 @@ def club_truth(club: ClubHead, truth: ShotTruth, rig: StereoRig) -> dict[str, An
             cams[cam] = {**image_point_json(rig, cam, p_u), "ball_covered": cover}
         flashes.append(
             {
-                "flash": int(f.flash.flash),
+                FLASH_KEY: int(f.flash.flash),
                 "t_us": t,
                 "before_impact": bool(t < path.impact_us),
                 "p_fixture_m": vec(p_f),
