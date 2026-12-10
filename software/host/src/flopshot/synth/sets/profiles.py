@@ -1,18 +1,23 @@
-"""The camera arrangement and the flash pattern of a shot set: two named profiles.
+"""The camera arrangement and the flash pattern of a shot set: three named profiles.
 
 - ``default``: the rig of the model (vision-frames.md section 14: camera B parallel to camera A,
   0.10 m toward the target), the unit placed with ``place_unit`` (camera A 0.10 m above the mat,
   opposite the reference point), and the firmware default pattern: 3 flashes, 12 us wide,
   1500 us apart (vision-design.md assumption A4). 1 flash before the impact and 2 after it, as
   ``flopshot-synth session``.
-- ``study``: the recommendation of camera-geometry-study.md section 3.1: baseline 0.25 m, the
-  cameras turned toward each other (axes cross 0.60 m in front of the centre of the baseline),
-  the placement of the study (``flopshot.synth.study.arrangement.place``), and 7 flashes,
+- ``study``: the camera arrangement that the owner decided on 10 December 2026 (baseline
+  0.25 m, the cameras turned toward each other: the axes cross 0.60 m in front of the centre of
+  the baseline, 11.8 degrees for each camera; camera-geometry-study.md revision 2), the
+  placement of the study (``flopshot.synth.study.arrangement.place``), and the flash pattern
+  that the study selects (section 7.4): 8 flashes, 1750 us apart, 2 before the impact and 6
+  after it.
+- ``study-7``: the same arrangement and the alternative pattern of the study: 7 flashes,
   2000 us apart, 2 before the impact and 5 after it.
 
-The owner has NOT accepted the recommendation of the study. Thus ``default`` is the default
-profile. The safety calculation of the 7-flash pattern is in docs/safety.md section 2.4
-(10 December 2026). This module uses the pattern only for synthetic images.
+The owner has not accepted a flash pattern yet. Thus ``default`` is the default profile. The two
+study patterns are in the range of the exposure calculation of docs/safety.md section 2.4
+(8 flashes or fewer, 1500 us or more apart). ``SAFETY_FLASHES_MAX`` and ``SAFETY_PERIOD_MIN_US``
+are the limits of that range: a set must not make a pattern outside it.
 
 ``unit(profile, distance_m, scale, along_m)`` gives the rig and the session geometry.
 ``along_m`` (None: the placement of the profile) puts camera A at this position along the
@@ -49,6 +54,12 @@ class Profile:
     def after(self) -> int:
         return self.count - self.before
 
+    def __post_init__(self) -> None:
+        if self.count > SAFETY_FLASHES_MAX or (
+            self.count > 1 and self.period_us < SAFETY_PERIOD_MIN_US
+        ):
+            raise ValueError("the flash pattern is outside the range of docs/safety.md section 2.4")
+
     def json(self) -> dict[str, object]:
         return {
             "baseline_m": self.baseline_m,
@@ -61,6 +72,17 @@ class Profile:
             "note": self.note,
         }
 
+
+#: The range of the exposure calculation of docs/safety.md section 2.4 (owner decision of
+#: 10 December 2026): 8 flashes or fewer for each shot, 1500 us or more between two flashes.
+SAFETY_FLASHES_MAX = 8
+SAFETY_PERIOD_MIN_US = 1500
+
+_STUDY_NOTE = (
+    "Camera arrangement of the owner decision of 10 December 2026 (camera-geometry-study.md "
+    "revision 2). The flash pattern is in the range of the exposure calculation of "
+    "docs/safety.md section 2.4. The owner has not accepted a flash pattern yet."
+)
 
 PROFILES: dict[str, Profile] = {
     "default": Profile(
@@ -76,12 +98,19 @@ PROFILES: dict[str, Profile] = {
         "study",
         baseline_m=0.25,
         toed=True,
+        count=8,
+        period_us=1750,
+        before=2,
+        note="The pattern that camera-geometry-study.md section 7.4 selects. " + _STUDY_NOTE,
+    ),
+    "study-7": Profile(
+        "study-7",
+        baseline_m=0.25,
+        toed=True,
         count=7,
         period_us=2000,
         before=2,
-        note="Recommendation of camera-geometry-study.md section 3.1. Not accepted by the "
-        "owner. The safety calculation of this flash pattern is open (study section 7.3): "
-        "synthetic images only.",
+        note="The alternative pattern of camera-geometry-study.md section 7.4. " + _STUDY_NOTE,
     ),
 }
 DEFAULT_PROFILE = "default"
@@ -110,19 +139,25 @@ def unit(
 
 def pattern(
     profile: Profile,
-    launch_us: float,
+    impact_us: float,
     first_after_us: float,
     *,
     before: int | None = None,
     after: int | None = None,
 ) -> FlashPattern:
-    """The flashes of the profile around the launch. ``first_after_us``: the image time of the
-    first flash after the launch, from the launch. ``before``/``after``: other numbers of
-    flashes before and after the impact (None: the profile)."""
+    """The flashes of the profile around the impact (``ShotSpec.impact_us``: ``launch_us`` for a
+    shot without a contact phase). ``first_after_us``: the image time of the first flash after
+    the impact, from the impact. ``before``/``after``: other numbers of flashes before and after
+    the impact (None: the profile). The pattern must stay in the range of docs/safety.md
+    section 2.4."""
+    n_before = profile.before if before is None else before
+    n_after = profile.after if after is None else after
+    if n_before + n_after > SAFETY_FLASHES_MAX:
+        raise ValueError("more flashes than the range of docs/safety.md section 2.4")
     return pattern_around_launch(
-        launch_us,
-        before=profile.before if before is None else before,
-        after=profile.after if after is None else after,
+        impact_us,
+        before=n_before,
+        after=n_after,
         period_us=profile.period_us,
         width_us=profile.width_us,
         first_after_us=first_after_us,

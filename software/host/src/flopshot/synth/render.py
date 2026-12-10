@@ -9,7 +9,8 @@ Method (ray casting, no rasteriser):
    into regions. An object can also give smaller rectangles (``bounds_pieces``, optional, for
    example a long thin shaft across the image): then the renderer casts the union of the
    rectangles of the flash, in disjoint parts with a margin of 2 pixels, not the box around
-   them. A scene without such an object uses the merged regions as before. In each region,
+   them, if this saves much area (``PIECES_AREA_RATIO``). A scene without such an object uses
+   the merged regions as before. In each region,
    all the objects are cast again at the times of the flash, and
    the result replaces the static layer for that flash. With more than one time, the static
    objects of the region are cast one time and only the other objects at each time (the same
@@ -127,6 +128,19 @@ def merge_rects(rects: list[Rect]) -> list[Rect]:
             if changed:
                 break
     return out
+
+
+#: The pieces of an object (``bounds_pieces``) are used only if the cast area of their union is
+#: less than this part of the area of the merged regions.
+PIECES_AREA_RATIO = 0.6
+
+
+def _area(r: Rect) -> int:
+    return (r[2] - r[0]) * (r[3] - r[1])
+
+
+def _grow(r: Rect, px: int, width: int, height: int) -> Rect:
+    return (max(0, r[0] - px), max(0, r[1] - px), min(width, r[2] + px), min(height, r[3] + px))
 
 
 def union_rects(rects: list[Rect]) -> list[Rect]:
@@ -471,8 +485,15 @@ class Renderer:
                 continue
             everything = statics + dyn
 
+            merged = merge_rects([r for _, _, r in dyn])
+            parts = union_rects(pieces) if has_pieces else []
+            if has_pieces:
+                # The parts are cast with a margin: use them only if they save much area.
+                cost = sum(_area(_grow(p, 2, m.width_px, m.height_px)) for p in parts)
+                if cost > PIECES_AREA_RATIO * sum(_area(r) for r in merged):
+                    has_pieces = False
             if not has_pieces:
-                for region in merge_rects([r for _, _, r in dyn]):
+                for region in merged:
                     times = self._times(moving, region, flash)
                     sub = self._region(scene, cam, region, everything, times, t0, t1 - t0)
                     x0, y0, x1, y1 = region
@@ -482,13 +503,8 @@ class Renderer:
             # box around them. Each disjoint part is cast with a margin of 2 pixels, so that
             # the edge pixels (the neighbours and the dilation of ``_region``) are the same as
             # in one large region; only the pixels of the part are used.
-            for part in union_rects(pieces):
-                cast = (
-                    max(0, part[0] - 2),
-                    max(0, part[1] - 2),
-                    min(m.width_px, part[2] + 2),
-                    min(m.height_px, part[3] + 2),
-                )
+            for part in parts:
+                cast = _grow(part, 2, m.width_px, m.height_px)
                 times = self._times(moving, cast, flash)
                 sub = self._region(scene, cam, cast, everything, times, t0, t1 - t0)
                 x0, y0, x1, y1 = part

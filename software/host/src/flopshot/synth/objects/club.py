@@ -119,7 +119,7 @@ CONTACT_EXPONENT = -0.2
 #: The height of the bottom edge of the face above the mat at the impact.
 FACE_BOTTOM_M = 0.003
 #: The number of pieces of the shaft for the rectangles of the renderer (``bounds_pieces``).
-SHAFT_PIECES = 16
+SHAFT_PIECES = 8
 #: The reference point stays this far inside the face outline (a ball that is teed high moves
 #: the face up).
 FACE_MARGIN_M = 0.005
@@ -629,8 +629,8 @@ class ClubHead:
 
     def intersect(self, origin: np.ndarray, dirs: np.ndarray, t_us: np.ndarray) -> Hit:
         """The first hit of each ray. Each part is tested only with the rays that pass a quick
-        test at the time of each ray (a bounding sphere, or the line of a cylinder); only these
-        rays are turned into the frame of the impact (one fixed axis: Rodrigues)."""
+        test at the time of each ray (a bounding sphere, or the line of the shaft); only these
+        rays are turned into the frame of the impact, one time (one fixed axis: Rodrigues)."""
         g = self.geometry
         o = g.unit_to_fixture(origin)
         d = g.dir_to_fixture(dirs)
@@ -642,40 +642,55 @@ class ClubHead:
         k = self.path.axis_fixture
         c = self.path.centre_fixture_m
         one = uniq.size == 1
-        dist = np.full(n_rays, np.inf)
-        normal = np.zeros((n_rays, 3))
-        albedo = np.zeros(n_rays)
-        for shape in self.parts.all():
-            if isinstance(shape, Cylinder):
-                may = self._near_line(shape, o, d, inv, cos_u, sin_u)
-            else:
-                centre, radius = bounding_sphere(shape)
-                cen = c + _turn(np.broadcast_to(centre - c, (uniq.size, 3)), k, cos_u, sin_u)
-                oc = o[None, :] - (cen if one else cen[inv])
-                b = np.einsum("ij,ij->i", d, oc)
-                cc = np.einsum("ij,ij->i", oc, oc) - radius * radius
-                a = np.einsum("ij,ij->i", d, d)
-                may = (b * b - a * cc >= 0.0) & ((cc < 0.0) | (b < 0.0))
-            sel = np.nonzero(may)[0]
-            if sel.size == 0:
+        shapes = self.parts.all()
+        masks = []
+        for shape in shapes:
+            if shape is self.parts.shaft:
+                masks.append(self._near_line(shape, o, d, inv, cos_u, sin_u))
                 continue
+            centre, radius = bounding_sphere(shape)
+            cen = c + _turn(np.broadcast_to(centre - c, (uniq.size, 3)), k, cos_u, sin_u)
+            oc = o[None, :] - (cen if one else cen[inv])
+            b = np.einsum("ij,ij->i", d, oc)
+            cc = np.einsum("ij,ij->i", oc, oc) - radius * radius
+            a = np.einsum("ij,ij->i", d, d)
+            masks.append((b * b - a * cc >= 0.0) & ((cc < 0.0) | (b < 0.0)))
+        sel = np.nonzero(np.logical_or.reduce(masks))[0]
+        dist = np.full(n_rays, np.inf)
+        normal_u = np.zeros((n_rays, 3))
+        albedo = np.zeros(n_rays)
+        if sel.size == 0:
+            return Hit(dist, normal_u, albedo)
+        # The candidate rays into the frame of the impact, one time: p_imp = R^T (p - c) + c.
+        if one:
+            r = rotation(k, float(ang[0]))
+            o_a: np.ndarray = c + (o - c) @ r
+            d_a = d[sel] @ r
+        else:
             cs = cos_u[inv[sel]]
             sn = sin_u[inv[sel]]
-            # Into the frame of the impact: p_imp = R^T (p - c) + c.
             o_a = c + _turn(np.broadcast_to(o - c, (sel.size, 3)), k, cs, -sn)
             d_a = _turn(d[sel], k, cs, -sn)
-            h = shape.hit(o_a, d_a)
-            closer = h.dist < dist[sel]
-            if not np.any(closer):
+        best = np.full(sel.size, np.inf)
+        nrm = np.zeros((sel.size, 3))
+        alb = np.zeros(sel.size)
+        for shape, may in zip(shapes, masks, strict=True):
+            sub = np.nonzero(may[sel])[0]
+            if sub.size == 0:
                 continue
-            idx = sel[closer]
-            dist[idx] = h.dist[closer]
-            normal[idx] = _turn(h.normal[closer], k, cs[closer], sn[closer])
-            albedo[idx] = h.albedo[closer]
-        found = np.isfinite(dist)
-        normal_u = np.zeros((n_rays, 3))
-        if np.any(found):
-            normal_u[found] = g.dir_to_unit(normal[found])
+            h = shape.hit(o_a if one else o_a[sub], d_a[sub])
+            closer = h.dist < best[sub]
+            idx = sub[closer]
+            best[idx] = h.dist[closer]
+            nrm[idx] = h.normal[closer]
+            alb[idx] = h.albedo[closer]
+        found = np.nonzero(np.isfinite(best))[0]
+        if found.size:
+            n_now = nrm[found] @ r.T if one else _turn(nrm[found], k, cs[found], sn[found])
+            hit_rays = sel[found]
+            dist[hit_rays] = best[found]
+            normal_u[hit_rays] = g.dir_to_unit(n_now)
+            albedo[hit_rays] = alb[found]
         return Hit(dist, normal_u, albedo)
 
     def _near_line(
@@ -696,17 +711,29 @@ class ClubHead:
         ax = _turn(np.broadcast_to(cyl.axis, (nk, 3)), k, cos_u, sin_u)
         if nk > 1:
             base, ax = base[inv], ax[inv]
-        w = o[None, :] - base
-        cr = np.cross(d, ax)
-        nn = np.einsum("ij,ij->i", cr, cr)
-        num = np.einsum("ij,ij->i", cr, w)
+        else:
+            base, ax = base[0], ax[0]
+        w = o - base
+        dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
+        if nk > 1:
+            ax_x, ax_y, ax_z = ax[:, 0], ax[:, 1], ax[:, 2]
+            wx, wy, wz = w[:, 0], w[:, 1], w[:, 2]
+        else:
+            ax_x, ax_y, ax_z = ax
+            wx, wy, wz = w
+        # cr = d x ax
+        cx = dy * ax_z - dz * ax_y
+        cy = dz * ax_x - dx * ax_z
+        cz = dx * ax_y - dy * ax_x
+        nn = cx * cx + cy * cy + cz * cz
+        num = cx * wx + cy * wy + cz * wz
         r2 = cyl.radius_m * cyl.radius_m
         near = (num * num <= r2 * nn) | (nn < 1e-18)
         # The point of the axis nearest to the ray line: in the length (with the radius).
-        dd = np.einsum("ij,ij->i", d, d)
-        da = np.einsum("ij,ij->i", d, ax)
-        wa = np.einsum("ij,ij->i", w, ax)
-        wd = np.einsum("ij,ij->i", w, d)
+        dd = dx * dx + dy * dy + dz * dz
+        da = dx * ax_x + dy * ax_y + dz * ax_z
+        wa = wx * ax_x + wy * ax_y + wz * ax_z
+        wd = wx * dx + wy * dy + wz * dz
         with np.errstate(divide="ignore", invalid="ignore"):
             s_axis = (dd * wa - da * wd) / nn
         inside = ~np.isfinite(s_axis) | (
