@@ -11,8 +11,8 @@
   2000 us apart, 2 before the impact and 5 after it.
 
 The owner has NOT accepted the recommendation of the study. Thus ``default`` is the default
-profile. The safety calculation of the 7-flash pattern is open (camera-geometry-study.md
-section 7.3, item O1): this module uses the pattern only for synthetic images.
+profile. The safety calculation of the 7-flash pattern is in docs/safety.md section 2.4
+(10 December 2026). This module uses the pattern only for synthetic images.
 
 ``unit(profile, distance_m, scale, along_m)`` gives the rig and the session geometry.
 ``along_m`` (None: the placement of the profile) puts camera A at this position along the
