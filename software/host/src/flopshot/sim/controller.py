@@ -19,8 +19,9 @@ What it has:
   separate thread, and ``fault`` records on request.
 
 The test methods (``inject_shot``, ``inject_swing``, ``inject_fault``, ``restart``,
-``test_ready``) and the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``
-are not functions of the firmware. The simulator has no strobe: a watch flash is only a count
+``test_ready``), the hooks ``on_camera_trigger``, ``on_watch_frame`` and ``watch_late_us``, and
+the session player (``player``, ``flopshot.sim.play``, task V2-T7) are not functions of the
+firmware. The simulator has no strobe: a watch flash is only a count
 and the ``lit`` argument of ``on_watch_frame``.
 
 Protocol 3 follows the order of firmware 0.5.0 (controller link 8.6): at the start of an arm,
@@ -46,12 +47,15 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flopshot.link.protocol import dumps_record, parse_request
 from flopshot.sim import settings as cfg
 from flopshot.sim.output import SimOutput
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
+
+if TYPE_CHECKING:
+    from flopshot.sim.play import SessionPlayer
 from flopshot.sim.records import (
     CAMERA_DELAY_US,
     CHUNK,
@@ -91,6 +95,8 @@ MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 NORMAL_BANK_MV = (13_000, 15_800)
 
 REASON_STOP = "The command 'stop' was given."
+#: The session player (not a firmware text): all records of the session were played.
+PLAYER_END = "Refused: the played session has no more records (simulator)."
 NOT_ARMED = "The strobe is not armed."
 REASON_DISARM = "The strobe is disarmed (the arm time ended, or a disarm or a fault occurred)."
 DEFAULT_FAULT = (
@@ -114,6 +120,11 @@ class SimClock:
     def to_perf_ns(self, controller_us: int) -> int:
         """A controller time as ``time.perf_counter_ns()`` time (the inverse of ``now_us``)."""
         return self._base_ns + (controller_us - BOOT_START_US) * 1000
+
+    def from_perf_ns(self, perf_ns: int) -> int:
+        """A ``time.perf_counter_ns()`` time as controller time (us): the inverse of
+        ``to_perf_ns``."""
+        return BOOT_START_US + (perf_ns - self._base_ns) // 1000
 
 
 @dataclass
@@ -146,6 +157,7 @@ class SimController:
         proto: int = PROTO,
         watch_late_us: Callable[[int], int] | None = None,
         stop_records_delay_s: float = STOP_RECORDS_DELAY_S,
+        player: SessionPlayer | None = None,
     ) -> None:
         """``on_camera_trigger``: a test hook, called with the controller time (us) of each
         camera trigger of a shot, at the moment of the trigger (with ``cameras`` only). Use
@@ -161,7 +173,13 @@ class SimController:
         camera trigger of watch frame i. A frame later than a quarter period is skipped (as
         the firmware does): for example ``lambda i: 10**6 if i == 0 else 0`` drops frame 0.
 
-        ``stop_records_delay_s``: the time from the ack of ``stop`` to the last records."""
+        ``stop_records_delay_s``: the time from the ack of ``stop`` to the last records.
+
+        ``player``: a session player (NOT A FIRMWARE FUNCTION, ``flopshot.sim.play``). Each
+        shot then plays the next record of a synthetic session, and the player tells when the
+        next shot is due. The rules of the arm and of the ball gate do not change: a shot
+        starts only in READY of an arm, with the gate open when it applies. ``shot_every_s``
+        does not apply."""
         if proto not in (2, 3):
             raise ValueError("proto must be 2 or 3")
         self.proto = proto
@@ -176,11 +194,14 @@ class SimController:
         self.ring_s = ring_s
         self.cameras = cameras
         self.on_camera_trigger = on_camera_trigger
-        self.shot_every_s = shot_every_s
+        self.player = player
+        self.shot_every_s = None if player is not None else shot_every_s
         self._tick_s = tick_s
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self.clock = SimClock()
+        if player is not None:
+            player.attach(self.clock)
         #: All command lines that arrived, as received (for tests).
         self.lines_received: list[str] = []
         self._thread = threading.Thread(target=self._loop, name="sim-controller", daemon=True)
@@ -734,6 +755,8 @@ class SimController:
         if self._gate_blocks():
             self._gated_trigger("manual", self.clock.now_us())
             return _Result(False, REASON_GATE)
+        if self.player is not None and self.player.finished:
+            return _Result(False, PLAYER_END)
         self._start_shot("manual", self.clock.now_us())
         return _Result(True, "Manual trigger.")
 
@@ -845,6 +868,22 @@ class SimController:
             gate=gate,
             proto=self.proto,
         )
+        camera_us = now + CAMERA_DELAY_US  # the camera_us of the shot record
+        if self.player is not None:
+            played = self.player.begin(
+                run.id,
+                now,
+                gate=gate,
+                proto=self.proto,
+                ignored_triggers=self.ignored_triggers,
+                lockout_ms=int(self.settings["lockout_ms"]),
+            )
+            if played is not None:
+                run.played = played
+                run.send_at_us = played.send_at_us
+                camera_us = played.camera_us
+                if played.mic_us is not None:
+                    self._mic_events.append(played.mic_us)
         self._shot = run
         self._shot_times.append((run.id, now))
         self.seq = "shot"
@@ -852,7 +891,7 @@ class SimController:
         if hook is not None and self.cameras:
             # A test hook must not stop the simulated sequencer.
             with contextlib.suppress(Exception):
-                hook(now + CAMERA_DELAY_US)  # the camera_us of the shot record
+                hook(camera_us)
         return run
 
     def _trigger(self, source: str, swing: bool) -> bool:
@@ -883,6 +922,8 @@ class SimController:
             if source == "mic":
                 self._mic_events.append(now)
             return False
+        if self.player is not None and self.player.finished:
+            return False  # the played session has no more records: no shot
         self._start_shot(source, now)
         return True
 
@@ -916,6 +957,16 @@ class SimController:
             self._close_gate()  # ball_hold_s
         if self._idle_due_us is None:  # after stop: the last records come at IDLE
             self._update_watch(now)
+        if (
+            self.player is not None
+            and self.seq == "ready"
+            and self.armed
+            and self._idle_due_us is None
+            and not self._gate_blocks()
+            and self.player.due(now)
+        ):
+            # The session player: the next record as a shot (rules of the arm and the gate).
+            self._start_shot(self._played_trigger(), now)
         if self.shot_every_s and self.seq == "ready" and now >= self._next_auto_us:
             self._next_auto_us = now + int(self.shot_every_s * 1_000_000)
             self._trigger("radar", swing=True)
@@ -923,7 +974,22 @@ class SimController:
 
     # --- shot records --------------------------------------------------------------------------
 
+    def _played_trigger(self) -> str:
+        """The trigger source of the next played record (as in the source record)."""
+        assert self.player is not None
+        k = self.player.started
+        recs = self.player.source.records
+        source = recs[k].records[0].get("trigger") if k < len(recs) else None
+        return source if source in ("radar", "mic", "manual") else "radar"
+
     def _send_shot(self, run: ShotRun, *, aborted: bool) -> None:
+        played = run.played
+        if played is not None and self.player is not None:
+            # A played record: its lines as in the source (also after a stop: not modelled).
+            for record in played.records:
+                self._send_record(record)
+            self.player.lines_sent(played)
+            return
         for record in shot_records(
             run,
             self.radar,

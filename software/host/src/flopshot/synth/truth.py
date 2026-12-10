@@ -53,7 +53,9 @@ __all__ = [
     "camera_image_json",
     "check_json_ready",
     "geometry_json",
+    "geometry_from_json",
     "read_truth",
+    "rig_from_json",
     "rig_json",
     "truth_json",
     "truth_text",
@@ -142,6 +144,54 @@ def rig_json(rig: StereoRig) -> dict[str, Any]:
         "baseline_m": float(np.linalg.norm(rig.t_unit_cam_b)),
         "sensors": {c: _sensor_json(rig.sensor(c)) for c in CAMERAS},
     }
+
+
+def rig_from_json(data: Mapping[str, Any]) -> StereoRig:
+    """The rig of ``rig_json`` (``truth.json`` ``rig``) again. The session player (task V2-T7)
+    renders the frames that a session does not keep with it. ``KeyError``, ``TypeError`` or
+    ``ValueError`` for a bad object."""
+    cams = data["cameras"]
+    sensors = data["sensors"]
+
+    def model(d: Mapping[str, Any]) -> CameraModel:
+        return CameraModel(
+            fx_px=float(d["fx_px"]),
+            fy_px=float(d["fy_px"]),
+            cx_px=float(d["cx_px"]),
+            cy_px=float(d["cy_px"]),
+            dist=tuple(float(v) for v in d["dist"]),  # type: ignore[arg-type]
+            width_px=int(d["width_px"]),
+            height_px=int(d["height_px"]),
+        )
+
+    def sensor(d: Mapping[str, Any]) -> SensorModel:
+        return SensorModel(
+            width_px=int(d["width_px"]),
+            height_px=int(d["height_px"]),
+            pixel_pitch_um=float(d["pixel_pitch_um"]),
+            full_well_e=float(d["full_well_e"]),
+            gain_dn_per_e=float(d["gain_dn_per_e"]),
+            read_noise_e=float(d["read_noise_e"]),
+            black_level_dn=float(d["black_level_dn"]),
+            bit_depth=int(d["bit_depth"]),
+        )
+
+    return StereoRig(
+        camera_a=model(cams["a"]),
+        camera_b=model(cams["b"]),
+        R_unit_cam_b=np.asarray(data["R_unit_cam_b"], dtype=np.float64),
+        t_unit_cam_b=np.asarray(data["t_unit_cam_b"], dtype=np.float64),
+        sensor_a=sensor(sensors["a"]),
+        sensor_b=sensor(sensors["b"]),
+    )
+
+
+def geometry_from_json(data: Mapping[str, Any]) -> SessionGeometry:
+    """The geometry of ``geometry_json`` (``truth.json`` ``geometry``) again (task V2-T7)."""
+    return SessionGeometry(
+        np.asarray(data["R_unit_fixture"], dtype=np.float64),
+        np.asarray(data["t_unit_fixture"], dtype=np.float64),
+    )
 
 
 def geometry_json(geometry: SessionGeometry) -> dict[str, Any]:
