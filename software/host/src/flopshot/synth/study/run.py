@@ -697,6 +697,7 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
         cells.append(("centre-wide", cfg.render_distances[-1], 1.0))
     spreads = []
     biases = []
+    light: dict[float, list] = {}
     for mode, d, _ in cells:
         p = ctx.placement(arr, d)
         base_mode = "centre" if mode == "centre-wide" else mode
@@ -757,6 +758,8 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
                     mean_dn=a[:, 4].mean(),
                     psf_px=psf,
                 )
+                if mode == "centre":
+                    light.setdefault(d, []).append((len(a), a[:, 4].mean(), a[:, 3].max()))
                 if mode == "centre" and len(a) > 1:
                     spreads.append((len(a), std[0], std[1]))
                     biases.append((len(a), a[:, 0].mean(), a[:, 1].mean(), a[:, 2].mean()))
@@ -783,7 +786,28 @@ def step_rendered(ctx: Context, arr: Arrangement, plan: FlashPlan) -> dict:
                     hla_p95_deg=float(np.percentile(np.abs(s[:, 2]), 95)),
                 )
         ctx.log(f"rendered {mode} {d} m")
-    ctx.tables += [summ, e2e, imgs]
+    tl = Table(
+        "light",
+        "Light on the ball against the distance (rendered, one strobe setting)",
+        ["distance_m", "mean_dn", "peak_dn", "ratio_to_0_5", "inverse_square"],
+        note="Strobe between the cameras, the same energy at all distances. mean_dn: the mean "
+        "grey level inside 0.8 x the radius of all moving ball images (both cameras, both "
+        "classes). ratio_to_0_5: mean_dn / mean_dn at 0.5 m. inverse_square: (0.5 / D)^2.",
+        formats={"mean_dn": ".1f", "ratio_to_0_5": ".3f", "inverse_square": ".3f"},
+    )
+    ref = None
+    for d in sorted(light):
+        v = light[d]
+        mean = sum(n * m for n, m, _ in v) / sum(n for n, _, _ in v)
+        ref = mean if ref is None else ref
+        tl.add(
+            distance_m=d,
+            mean_dn=mean,
+            peak_dn=int(max(pk for _, _, pk in v)),
+            ratio_to_0_5=mean / ref,
+            inverse_square=(0.5 / d) ** 2,
+        )
+    ctx.tables += [summ, e2e, tl, imgs]
     # Pooled spread (one value for x and y): the "measured" random centre error.
     if spreads:
         n = np.array([s[0] for s in spreads], dtype=float)
@@ -1122,15 +1146,25 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
     t = Table(
         "ball_size",
         "Ball image size",
-        ["distance_m", "radius_px", "diameter_px", "one_px_mm", "motion_60_px", "motion_35_px"],
+        [
+            "distance_m",
+            "radius_px",
+            "diameter_px",
+            "one_px_mm",
+            "motion_60_px",
+            "motion_35_px",
+            "motion_60_wide_px",
+        ],
         note="Pinhole radius f R / D (f = 1333.3 px). motion: the movement during one flash "
-        "of 12 us.",
+        "of 12 us. motion_60_wide: at 60 m/s during a flash of 12 us x (D / 0.5)^2 (the "
+        "'centre-wide' option of table rendered_summary).",
         formats={
             "radius_px": ".1f",
             "diameter_px": ".1f",
             "one_px_mm": ".3f",
             "motion_60_px": ".2f",
             "motion_35_px": ".2f",
+            "motion_60_wide_px": ".2f",
         },
     )
     for d in (0.5, 0.6, 0.7):
@@ -1141,6 +1175,7 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
             one_px_mm=1e3 * E.pixel_size_m(d),
             motion_60_px=E.motion_during_flash_px(60, 12, d),
             motion_35_px=E.motion_during_flash_px(35, 12, d),
+            motion_60_wide_px=E.motion_during_flash_px(60, round(12 * (d / 0.5) ** 2), d),
         )
     ctx.tables.append(t)
     tl = Table(
@@ -1345,6 +1380,11 @@ def run_study(
     p5, p7 = ctx.placement(arr, 0.5), ctx.placement(arr, 0.7)
     lo5, hi5 = common_view_x(p5.rig, p5.geometry)
     lo7, hi7 = common_view_x(p7.rig, p7.geometry)
+    norm = [
+        r.hla_norm_std
+        for (_a, _d, _p, sc, _c, _v), r in results.items()
+        if sc == DESIGN_SIGMA_C and r.valid >= 0.9 * r.trials
+    ]
     items = [
         ("recommended arrangement", arr.label),
         ("baseline m", f"{arr.baseline_m:.2f}"),
@@ -1360,6 +1400,10 @@ def run_study(
         ("rms bias x of a moving ball centre px", f"{rinfo['bias_x_rms']:.3f}"),
         ("mean radius error px", f"{rinfo['bias_r_mean']:.3f}"),
         ("best focus m", f"{rinfo['focus_m']:.3f}"),
+        (
+            "std of the normalised HLA error in the sweep (sigma_c 0.25 px, 90 % valid trials)",
+            f"{min(norm):.3f} to {max(norm):.3f}" if norm else "-",
+        ),
         (
             "strobe energy for 220 DN at 0.5 m (e_per_us_at_ref, centre)",
             f"{rinfo['strobes']['centre'].e_per_us_at_ref:.1f}",
