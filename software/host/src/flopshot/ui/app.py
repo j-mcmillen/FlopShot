@@ -3,6 +3,9 @@
 - ``--sim``: the simulated controller (NOT THE FIRMWARE) in this process and two test
   cameras in trigger mode with synthetic balls (runner/simulate.py). The simulated
   controller gives a shot each ``--every`` seconds while it is armed.
+- ``--sim --play <session folder>`` (task V2-T7): the simulated controller plays the records
+  of a synthetic session as live shots while it is armed (``flopshot.sim.play``). After the
+  last record the window tells the user. The new session has the synthetic mark.
 - ``--port COM5`` or ``--tcp HOST:PORT``: the controller; the OpenCV cameras in stream mode
   (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
   opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
@@ -52,6 +55,12 @@ class AppOptions:
     start_dialog: bool = True
     #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
     camera_mode: str = "stream"
+    #: ``--play``: the synthetic session that the simulated controller plays (with ``sim``).
+    play: Path | None = None
+    #: ``--every`` with ``--play``: the time between two shots (None: as in the session).
+    play_every: float | None = None
+    speed: float = 1.0
+    play_calibration: int = 0
 
 
 #: The modes of the real cameras (``--camera-mode``).
@@ -79,15 +88,42 @@ def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
     from flopshot.core.app import CaptureApp
     from flopshot.link.transport import SerialTransport, TcpTransport
 
+    if options.play is not None and not options.sim:
+        from flopshot.sim.play import PLAY_SIM_ONLY
+
+        raise ValueError(PLAY_SIM_ONLY)
     if options.sim:
         from flopshot.runner.simulate import make_sim_setup
 
-        sim = make_sim_setup(seed=options.seed, shot_every_s=options.every)
+        player = None
+        if options.play is not None:
+            from flopshot.runner.play import load_player
+
+            player = load_player(
+                options.play,
+                every_s=options.play_every,
+                speed=options.speed,
+                calibration_frames=options.play_calibration,
+            )
+        sim = make_sim_setup(seed=options.seed, shot_every_s=options.every, player=player)
 
         def sim_factory(params: Any, listeners: Sequence[Listener]) -> Any:
             transport = TcpTransport("127.0.0.1", sim.server.port)
-            return CaptureApp(params, transport, sim.cameras, listeners=listeners)
+            if player is None:
+                return CaptureApp(params, transport, sim.cameras, listeners=listeners)
+            from flopshot.runner.play import TruthWriter, played_params
 
+            writer = TruthWriter(player)
+            app = CaptureApp(
+                played_params(params, player),
+                transport,
+                sim.cameras,
+                listeners=[*listeners, writer],
+            )
+            writer.bind(app)
+            return app
+
+        sim_factory.sim = sim  # type: ignore[attr-defined]  # the tests reach the simulator
         return sim_factory, sim.close
 
     def factory(params: Any, listeners: Sequence[Listener]) -> Any:
@@ -101,6 +137,32 @@ def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
         return CaptureApp(params, transport, real_cameras(options), listeners=listeners)
 
     return factory, lambda: None
+
+
+#: The text of the window after the last played record.
+PLAY_END_TEXT = (
+    "The played session has no more records: {n} records were played. No more shots come. "
+    "End the session."
+)
+
+
+def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> QTimer | None:
+    """A timer that tells the user when the player sent the last record (once)."""
+    sim = getattr(factory, "sim", None)
+    player = None if sim is None else sim.player
+    if player is None:
+        return None
+    timer = QTimer(window)
+    timer.setInterval(interval_ms)
+
+    def check() -> None:
+        if player.done.is_set():
+            timer.stop()
+            window.messages.add("info", "", PLAY_END_TEXT.format(n=player.sent))
+
+    timer.timeout.connect(check)
+    timer.start()
+    return timer
 
 
 def settings_store() -> QSettings:
@@ -121,7 +183,16 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     store = settings_store()
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
     window.showMaximized()  # the window fits a 1366 x 768 screen too
-    if options.sim:
+    play_timer = None
+    if options.sim and options.play is not None:
+        window.messages.add(
+            "warning",
+            "",
+            "Simulated controller (not the firmware) and test cameras. After R, the simulated "
+            f"controller plays the records of the synthetic session {options.play.name}.",
+        )
+        play_timer = watch_play_end(factory, window)
+    elif options.sim:
         window.messages.add(
             "warning",
             "",
@@ -134,6 +205,8 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     try:
         code = app.exec()
     finally:
+        if play_timer is not None:
+            play_timer.stop()
         restore_console_interrupt(old_handler)
         # The window closes only without a session; this is a last guard: end the session
         # (stop is its last command).

@@ -38,8 +38,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--every",
         type=float,
-        default=DEFAULT_EVERY_S,
-        help="--sim: a shot each S seconds while the simulated controller is armed (default 15)",
+        help="--sim: a shot each S seconds while the simulated controller is armed (default "
+        "15; with --play: the spacing of the session)",
+    )
+    p.add_argument(
+        "--play",
+        type=Path,
+        metavar="SESSION",
+        help="--sim only: the simulated controller plays the records of this synthetic "
+        "session folder as live shots",
+    )
+    p.add_argument(
+        "--speed",
+        type=float,
+        default=1.0,
+        help="--play: divide the time between two shots of the session by this (default 1)",
+    )
+    p.add_argument(
+        "--play-calibration",
+        type=int,
+        default=0,
+        metavar="N",
+        help="--play: make N frames of the session calibration for the test cameras (Vision 3)",
     )
     p.add_argument("--seed", type=int, help="--sim: random seed of the simulator")
     p.add_argument(
@@ -83,11 +103,22 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
         ]
         if unused:
             out.append(f"--sim uses the test cameras: {', '.join(unused)} is ignored.")
+        if args.play is None:
+            unused = [
+                name
+                for name, given in (
+                    ("--speed", args.speed != 1.0),
+                    ("--play-calibration", args.play_calibration != 0),
+                )
+                if given
+            ]
+            if unused:
+                out.append(f"{', '.join(unused)} is ignored without --play.")
     else:
         unused = [
             name
             for name, given in (
-                ("--every", args.every != DEFAULT_EVERY_S),
+                ("--every", args.every is not None),
                 ("--seed", args.seed is not None),
             )
             if given
@@ -109,6 +140,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if not (args.sim or args.port or args.tcp):
         parser.error("give --sim, --port PORT or --tcp HOST:PORT")
+    if args.play is not None and not args.sim:
+        from flopshot.sim.play import PLAY_SIM_ONLY
+
+        parser.error(PLAY_SIM_ONLY)  # never a played session to a real controller
+    if args.every is not None and args.every <= 0:
+        parser.error("--every must be more than 0")
+    if args.speed <= 0:
+        parser.error("--speed must be more than 0")
+    if args.play_calibration < 0:
+        parser.error("--play-calibration must be 0 or more")
     if args.tcp and tcp_port(args.tcp) is None:
         parser.error(
             "--tcp needs HOST:PORT with a port from 1 to 65535, for example 127.0.0.1:7878"
@@ -128,11 +169,21 @@ def main(argv: list[str] | None = None) -> int:
         camera_b=args.camera_b,
         no_cameras=args.no_cameras,
         data_root=args.data_root,
-        every=args.every,
+        every=DEFAULT_EVERY_S if args.every is None else args.every,
         seed=args.seed,
         camera_mode=args.camera_mode,
+        play=args.play,
+        play_every=args.every,
+        speed=args.speed,
+        play_calibration=args.play_calibration,
     )
-    return run_app(options)
+    from flopshot.sim.play import PlayError
+
+    try:
+        return run_app(options)
+    except PlayError as exc:
+        print(f"ERROR   The session cannot be played: {exc}", flush=True)
+        return 1
 
 
 if __name__ == "__main__":
