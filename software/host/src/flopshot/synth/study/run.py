@@ -1143,6 +1143,22 @@ def step_optics(ctx: Context, rinfo: dict) -> None:
             motion_35_px=E.motion_during_flash_px(35, 12, d),
         )
     ctx.tables.append(t)
+    tl = Table(
+        "lens_view",
+        "Field of view of one camera (nominal lens)",
+        ["direction", "half_angle_deg", "full_angle_deg"],
+        note="atan(half the image size / f), f = 1333.3 px. The window of the enclosure must "
+        "not cut these angles; with toed cameras, add the toe angle on the inner side.",
+        formats={"half_angle_deg": ".1f", "full_angle_deg": ".1f"},
+    )
+    for name, half_px in (
+        ("horizontal", 640.0),
+        ("vertical", 400.0),
+        ("diagonal", math.hypot(640.0, 400.0)),
+    ):
+        a = math.degrees(math.atan(half_px / E.FOCAL_NOMINAL_PX))
+        tl.add(direction=name, half_angle_deg=a, full_angle_deg=2 * a)
+    ctx.tables.append(tl)
     tsc = Table(
         "sphere_correction",
         "Correction of the sphere image (vision-design 8.3 step 1): what remains",
