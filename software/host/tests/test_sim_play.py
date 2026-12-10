@@ -94,8 +94,10 @@ def test_shift_moves_the_times_and_keeps_the_durations(source: Path) -> None:
         assert moved[key] == raw[key]
     with pytest.raises(PlayError, match="does not know"):
         shift_shot_record({**raw, "new_time_us": 1}, 0)
-    # Protocol 4 (controller link 9): the time of the first blanked edge moves too.
-    assert raw["mic_blank_us"] is None and moved["mic_blank_us"] is None
+    # Protocol 4 (controller link 9): the time of the first blanked edge moves too. The
+    # synthetic sessions have protocol 3: no such field.
+    assert "mic_blank_us" not in raw and "mic_blank_us" not in moved
+    assert shift_shot_record({**raw, "mic_blank_us": None}, 15_000)["mic_blank_us"] is None
     blanked = shift_shot_record({**raw, "mic_blank_us": 7_000, "mic_blanked": 3}, 15_000)
     assert blanked["mic_blank_us"] == 22_000 and blanked["mic_blanked"] == 3
 
@@ -182,6 +184,10 @@ def _compare(src_dir: Path, new_dir: Path) -> int:
         assert isinstance(a, np.ndarray) and isinstance(b, np.ndarray)
         assert np.array_equal(a, b)
     assert n_head["flash"] == s_head["flash"]  # count, width, period, delay
+    # The source has protocol 3; the simulated controller (protocol 4) adds the fields of the
+    # microphone blank (controller link 9.3): it blanks no edge.
+    assert "mic_blank_us" not in s_head
+    assert n_head["mic_blank_us"] is None and n_head["mic_blanked"] == 0
     assert len(n_head["flash_us"]) == s_head["flash"]["count"]
     # The checks and the verdict as in the source. impact_time gives mic_us: it moves too.
     assert new_shot["checks"]["verdict"] == src_shot["checks"]["verdict"]
