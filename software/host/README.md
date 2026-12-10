@@ -260,6 +260,81 @@ To measure the time of the index for 50 sessions of 500 records, do the command 
 
     uv run python tests/bench_dataset_index.py 50 500 4
 
+## Synthetic sessions and the benchmark
+
+The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthetic shot data proves the calculations only** (vision plan, section 7): the images and the truth come from a model.
+
+### Make a synthetic session (flopshot-synth)
+
+    uv run flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
+
+The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+
+### Benchmark (flopshot-benchmark)
+
+    uv run flopshot-benchmark <session folder>... [--out <report folder>] [--records 3-10]
+                              [--analysis auto|empty|<module>:<function>]
+                              [--write-results | --no-write-results] [--copy-to <folder>]
+                              [--utc <time>]
+
+The command does the analysis on each shot record of the sessions. It compares each value with `truth.json` and writes a report. The design is in `../docs/vision-design.md`, section 12.5.
+
+| Option | Meaning |
+| --- | --- |
+| `<session folder>...` | One or more session folders. The command ignores the `.partial` folders and the missed-shot records. A record without `truth.json` is not used: the report tells it. |
+| `--out` | The report folder. Default: `benchmark-report` in the current folder. |
+| `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
+| `--analysis` | `auto` (default): `flopshot.analysis.analyse_record` if it exists, else the empty analysis. `empty`: the empty analysis. `<module>:<function>`: a function with the signature of `analyse_record`. The empty analysis gives no values: each value has the status `none`. Until Vision 4, `auto` gives the empty analysis, and the report tells it. |
+| `--write-results` | Write a result file into each record: `analysis.json`, or `analysis_<n>.json` if the record has a result (shot record format, section 12.2), with the origin `benchmark`. The default is to write with a real analysis and not to write with the empty analysis. |
+| `--no-write-results` | Write no result files. |
+| `--copy-to` | Copy each session into this folder first, and use the copy. The command writes only into synthetic sessions or into copies. A session that is not synthetic needs this option. |
+| `--utc` | The time for the report and for `created_utc` of the result files (ISO 8601, for example `2026-12-21T10:00:00Z`). Without it, the report has no time, and the result files have the time of the computer. |
+
+The command takes the session lock while it writes result files. It does not write into a session that an app has open. Exit status: 0 when the report is written (also if a target is not met), 1 when a session cannot be used or a file cannot be written, 2 for a bad argument.
+
+Rules of the comparison:
+
+- The targets are in one table: `flopshot.benchmark.targets.TARGETS` (from the "Complete when" of Vision 4, 6 and 8 in the vision plan). Ball speed 1 %, vertical and horizontal launch angle 0.5 degrees, club speed 3 %, spin rate 10 %, spin axis 3 degrees, each for 95 of 100 shots.
+- M is the number of shots with a true value for the key. N is the number of shots inside the target. The target is met when N is 95 of 100 or more of M.
+- Only a value with the status `measured` counts. A result from one camera only does not count (shot record format, section 12.8). A shot that does not count stays in M.
+- The error is the value minus the truth. For a target in percent, the error is in percent of the truth. The difference of two angles is wrapped to −180 to +180 degrees.
+- The report groups the shots by set, by distance (`geometry.distance_m` of `truth.json`) and by the club label. The set name is the text `set` of the synthetic mark in `session.json` if it is there (the shot sets of task V2-T4), else the session name.
+- If the analysis gives ball centres, the report compares them with the truth circle of the ball image, and does the check of the reported uncertainty (vision design, section 7.3).
+
+The same inputs give the same report bytes. The files contain no absolute path.
+
+#### Report files
+
+All CSV files are UTF-8, with a header line and the separator `,`. A number has 6 significant digits. An empty cell is a value that is not known. `yes` and `no` are true and false.
+
+`shots.csv`: one row for each shot and each value.
+
+| Column | Meaning |
+| --- | --- |
+| `set`, `session`, `record` | The set, the session folder name, the record number |
+| `club`, `distance` | The club label (`(no club)` if none), the distance of the unit (for example `0.60 m`) |
+| `key`, `unit` | The shot data key (shot record format, section 12.5) and its unit |
+| `truth` | The true value from `truth.json` |
+| `value`, `uncertainty`, `status`, `method`, `confidence` | The value object of the analysis (shot record format, section 12.4) |
+| `cameras_used` | `a+b`, `a`, `b` or empty |
+| `flags` | The names of the quality flags, with a space between them |
+| `counts` | `yes` if the value counts for the target (status `measured`, two cameras) |
+| `error` | Value minus truth, in the unit of the key |
+| `error_pct` | The error in percent of the truth |
+| `target`, `target_unit` | The limit of the target and its unit (`%` or the unit of the key) |
+| `target_error` | The error in the unit of the target |
+| `inside` | `yes` if the shot counts and the absolute `target_error` is less than `target`. Empty if the truth has no value. |
+| `z` | The error divided by the uncertainty |
+| `analysis_error` | The exception text if the analysis stopped, else empty |
+
+`summary.csv`: one row for each group and each value. `group_kind` is `all`, `set`, `distance` or `club`. The columns `shots` (M), `measured`, `estimated`, `none`, `one_camera` (a value from one camera only), `failed` (the analysis stopped), `counted`, `inside` (N), `required` (the N that the target needs) and `result` (`pass`, `fail` or `no shots`). The error statistics of the counted values, in the unit of the target: `error_mean`, `error_sd`, `error_rms`, `error_p95_abs`, `error_max_abs`. The statistics of the error divided by the uncertainty: `z_mean`, `z_sd`. The estimated values apart: `estimated_count`, `estimated_error_rms`.
+
+`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty.
+
+`centre_check.csv`: the check of vision design section 7.3, for all centres (`all`) and for each set. `zx_mean`, `zx_sd`, `zy_mean`, `zy_sd`, `zr_mean`, `zr_sd`, `error_xy_rms`, `error_r_rms`, `floor_px` (the `centre_sigma_floor_px` that the analysis used), `result`, and `suggested_floor_px` (the new value of `centre_sigma_floor_px` if the check fails: the RMS of the errors of x, y and r).
+
+`report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
+
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py

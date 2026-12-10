@@ -590,7 +590,7 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
-| `synthetic` | object | Optional. The synthetic mark: a program calculated the images and the data of this session from known shot data (section 13). Only a synthetic session has this field. `generator` (text, the program, for example `"flopshot-synth"`), `version` (text, the version of the program), `seed` (number, the seed of the random values). A session without this field, or with a value that is not an object, is a session of real shots. |
+| `synthetic` | object | Optional. The synthetic mark: a program calculated the images and the data of this session from known shot data (section 13). Only a synthetic session has this field. `generator` (text, the program, for example `"flopshot-synth"`), `version` (text, the version of the program), `seed` (number, the seed of the random values). Optional: `set` (text, the name of the shot set of the session, task V2-T4). The benchmark (task V2-T5) groups the records by `set`. Without `set`, it uses `name`. A session without this field, or with a value that is not an object, is a session of real shots. |
 | `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms` and `tee_watch_camera_delay_source`: the camera delay of the watch frames and its source (below). |
 
 The synthetic mark (task V2-T2, issue #70):
@@ -755,7 +755,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 The analysis (package `flopshot.analysis`) calculates the shot data of one shot record. This section gives the files that it adds to the record folder.
 Issue #65 is the record of this section.
 
-**Status: draft.** No program writes these files at this time. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
+**Status: draft.** The analysis (Vision 4) does not exist at this time. Only the benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. Until Vision 4, its result has no values (the empty analysis). The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
 
 This section gives the encoding and the file mechanics: the file names, the fields, the names of the methods and of the flags, and who writes the file. [The vision design](vision-design.md) gives the rules: the steps of the analysis, the rule of the value status, the rule of each quality flag and the calculation of the confidence. [The vision frames](vision-frames.md) give the frames, the axes and the signs.
 
@@ -791,6 +791,8 @@ How a program writes a file:
 2. It gives the final name to the content with an operation that fails if a file with the final name exists. Examples: `os.link` from the temporary file to the final name, then the removal of the temporary file; or an open of the final name with the mode `"x"`, then a copy of the content. A rename that can replace a file is not permitted: `os.rename` replaces a file on Linux.
 3. If the operation fails because the file exists, the program writes the temporary file again with `run` = `<n>` + 1, and tries the next name.
 4. When the app opens a session again, it removes the temporary files of the analysis, as it does for `labels.json` (section 3).
+
+The module `flopshot.storage.results` does steps 1 to 3 (`write_analysis_file`). The live analysis, the replay tool and the benchmark use it.
 
 Who can write:
 
