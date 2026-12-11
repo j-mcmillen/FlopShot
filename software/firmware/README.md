@@ -465,7 +465,7 @@ If the page cannot connect: hold the BOOT button, push and release the RESET but
 
 ## Load the firmware from the capture app
 
-The capture app has the command `flopshot-firmware-update` (issue #195). It uses esptool. It does not need ESP-IDF or a web page. [The README of the capture app](../host/README.md), section "Firmware update", gives all the details.
+The capture app has the command `flopshot-firmware-update` (issue #195). It uses esptool. It does not need ESP-IDF or a web page. [The README of the capture app](../host/README.md), section "Firmware update", gives all the details. The settings window of the capture app also has the tab "Firmware" for the same update while a session runs.
 
 1. Close the capture app and all other programs that use the port.
 2. Open a terminal in the folder `software/host`.

@@ -697,6 +697,18 @@ Exit codes:
 - If the write failed after it started, the controller possibly does not start. Do the command again. The chip is then possibly still in the ROM download mode: the command says so.
 - If the version is not confirmed (code 4): push the RESET button and look at the link status. If the controller does not answer, do the command again.
 
+### The Firmware tab of the capture app
+
+The settings window of the capture app has the tab "Firmware" (issue #195; [capture app design](../docs/capture-app-design.md), section 10.2). It does the same steps and has the same notes as the command (the same checks of the file, the same refusals, the NOTICE above, the same recovery steps). The differences:
+
+- The tab shows the firmware and the protocol version of the controller from the link of the session. It opens no port for them.
+- "Select file..." opens a file window. The app keeps the last folder. Nothing comes from the network.
+- The Update button operates only with a good file, while a session runs with a real controller on a serial port, and while the strobe is not armed. Next to the button the tab gives each reason that it does not operate. With `--sim` the tab says that the simulated controller has no firmware to load.
+- You do not close the capture app first: after the confirmation, the app releases the port (it refuses while the strobe is armed or a shot record is open), runs the update in a worker thread and connects to the controller again at the end. The tab shows a progress bar and the stage. Cancel operates only before the write.
+- While the update runs, the app does not arm, does not end the session and does not close, and the settings window does not close.
+- At the end the tab shows the outcome, the recovery text after a failure in the ROM download mode, and "Show details" (the notes and the lines of esptool). The message area of the main window gets one line.
+- Without a session the tab does not update: use the command.
+
 The module `flopshot.firmware` has the code (`inspect_image`, `read_controller`, `update_firmware`). It does not import Qt. It does not import esptool: it starts esptool as a separate process (`python -m esptool`), so the app operates without esptool. Without esptool the update refuses with the text "The program esptool is not installed".
 
 ## OpenGolfSim output test
