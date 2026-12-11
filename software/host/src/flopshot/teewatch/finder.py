@@ -5,7 +5,8 @@ a whole shot frame and gives centres only. The tee watcher needs the radius too 
 pixels into millimetres), works on a small region around the tee zone, and must find a ball
 that touches the tee. Thus it uses the same first steps as ``ballfind`` (median background,
 small box filter, threshold above the background, connected components) and then a different
-shape test:
+shape test. The background and the threshold use the functions of the first detector of the
+analysis (``flopshot.analysis.detect.regions``), with the values of the tee watcher below:
 
 1. For each bright region (largest first): the distance transform gives the largest disc
    inside the region. Its centre is the ball centre candidate.
@@ -49,6 +50,8 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+
+from flopshot.analysis.detect.regions import background_level, bright_threshold
 
 # --- Tuning constants (FIRST VALUES) -----------------------------------------------------------
 
@@ -308,8 +311,8 @@ def find_spots(image: np.ndarray, r_min: float, r_max: float) -> FindResult:
     """
     if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
         raise ValueError("find_spots needs a non-empty 2-D uint8 image")
-    background = float(np.median(image[::TEE_BACKGROUND_STEP, ::TEE_BACKGROUND_STEP]))
-    threshold = int(max(TEE_MIN_LEVEL, background + TEE_ABOVE_BACKGROUND))
+    background = background_level(image, TEE_BACKGROUND_STEP)
+    threshold = bright_threshold(background, TEE_ABOVE_BACKGROUND, TEE_MIN_LEVEL)
     if threshold >= 255:
         return FindResult((), background, 255)
     smooth = cv2.blur(image, (TEE_BLUR_PX, TEE_BLUR_PX))

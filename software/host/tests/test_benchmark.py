@@ -59,6 +59,7 @@ from flopshot.benchmark.report import (
 from flopshot.benchmark.runner import BenchmarkError, parse_records, run_benchmark
 from flopshot.benchmark.targets import SHOT_KEYS, TARGETS
 from flopshot.storage import names
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.lock import LOCK_FILE, SessionLock
 from flopshot.storage.results import (
     analysis_file_name,
@@ -254,10 +255,10 @@ def test_the_report_runs_with_the_empty_analysis_and_shows_0_of_n(
     sessions: list[Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "report"
-    assert bench_cli.main([*map(str, sessions), "--out", str(out)]) == 0
+    assert bench_cli.main([*map(str, sessions), "--out", str(out), "--analysis", "empty"]) == 0
     text = capsys.readouterr().out
     total = FAR_SHOTS + NEAR_SHOTS
-    assert "flopshot.analysis.analyse_record does not exist" in text
+    assert "The empty analysis was selected" in text
     assert f"ball_speed_mps: 0 of {total} shots inside the target" in text
 
     assert sorted(p.name for p in out.iterdir()) == sorted(
@@ -301,6 +302,7 @@ def test_the_empty_analysis_writes_valid_result_files_on_request(
     out = tmp_path / "report"
     utc = "2026-12-21T10:00:00Z"
     args = [str(sessions[0]), "--out", str(out), "--write-results", "--utc", utc]
+    args += ["--analysis", "empty"]
     assert bench_cli.main(args) == 0
     files = _result_files([sessions[0]])
     assert [p.name for p in files] == [names.ANALYSIS_JSON] * FAR_SHOTS
@@ -525,6 +527,52 @@ def test_the_centre_check_runs_on_the_set(sessions: list[Path], tmp_path: Path) 
     assert "Set centre_sigma_floor_px to" in (out / REPORT_HTML).read_text("utf-8")
 
 
+def test_ball_images_in_the_contact_phase_are_reported_apart(tmp_path: Path) -> None:
+    """A shot with the club model: the second flash is in the contact phase (the ball on the
+    club face). ``centres.csv`` marks its centres ``in_contact`` and the report gives the
+    count (shot record format section 13.2, issue #166)."""
+    import csv
+
+    from flopshot.synth import ShotSpec, pattern_around_launch
+    from flopshot.synth.objects import ClubOptions, SceneOptions, club_shot, record_spec
+    from flopshot.synth.session import SessionSpec
+    from flopshot.synth.sets.profiles import PROFILES, unit
+
+    rig, g = unit(PROFILES["study"], 0.6, 0.25)
+    shot = ShotSpec(
+        ball_speed_mps=66.6,
+        vla_deg=10.9,
+        hla_deg=0.0,
+        launch_us=20_000_000.0,
+        club_speed_mps=45.0,
+    )
+    options = SceneOptions(club=ClubOptions())
+    shot = club_shot(shot, options.club, "DR")
+    first_after = 0.5 * shot.contact_time_us
+    pat = pattern_around_launch(shot.impact_us, before=1, after=2, first_after_us=first_after)
+    rec = record_spec(shot, pat, options, rig=rig, geometry=g, club="DR", noise=False)
+    written = write_session(SessionSpec(rig, g, [rec], seed=4, name="contact"), tmp_path / "d")
+    truth = read_truth(written.records[0].path)
+    assert [f["in_contact"] for f in truth["flashes"]] == [False, True, False]
+    assert [f["at_rest"] for f in truth["flashes"]] == [True, False, False]
+
+    def exact(inp: Any, detector: Any = None) -> Result:
+        return _truth_result(read_truth(inp.record_dir))
+
+    run = run_benchmark([written.folder], _analysis(exact, "exact"), write_results=False)
+    assert run.contact_images == 2  # one flash, two cameras
+    out = tmp_path / "report"
+    write_report(run, out)
+    with (out / CENTRES_CSV).open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    contact = [r for r in rows if r["in_contact"] == "yes"]
+    assert {(r["camera"], r[FLASH_KEY]) for r in contact} == {("a", "1"), ("b", "1")}
+    assert all(r["in_contact"] == "no" for r in rows if r not in contact)
+    page = (out / REPORT_HTML).read_text(encoding="utf-8")
+    assert "The truth has 2 ball images in the contact phase" in page
+    assert "2 of the ball centres are of these images" in page
+
+
 # ---------------------------------------------------------------- sessions and options
 
 
@@ -601,10 +649,16 @@ def test_the_set_name_comes_from_the_synthetic_mark(sessions: list[Path]) -> Non
 
 
 def test_the_analysis_is_found_at_run_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not hasattr(flopshot.analysis, "analyse_record")
+    # Vision 4 (task V4-T4) gives analyse_record and record_input: "auto" finds them, and the
+    # input has the calibration of the synthetic session.
+    real = resolve_analysis("auto")
+    assert not real.empty and real.analyse is flopshot.analysis.analyse_record
+    assert "SyntheticCalibrationProvider" in real.note
+    monkeypatch.delattr(flopshot.analysis, "analyse_record")
     a = resolve_analysis("auto")
     assert a.empty and a.analyse is empty_analysis and "does not exist" in a.note
     monkeypatch.setattr(flopshot.analysis, "analyse_record", perfect_analysis, raising=False)
+    monkeypatch.delattr(flopshot.analysis, "record_input")
     b = resolve_analysis("auto")
     assert not b.empty and b.analyse is perfect_analysis
     assert "record_input does not exist" in b.note

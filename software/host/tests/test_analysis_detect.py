@@ -1,0 +1,460 @@
+"""Tests of the detector interface and of the first detector without a render (task V4-T1,
+issue #83; vision-design.md sections 6, 7 and 11.2).
+
+The images are drawn here: discs with an exact area of each pixel (a box filter), on a dark
+background. The accuracy on rendered frames of ``flopshot.synth`` is in
+``test_analysis_detect_synth.py``.
+"""
+
+from __future__ import annotations
+
+import math
+import warnings
+
+import cv2
+import numpy as np
+import pytest
+
+from flopshot.analysis.detect import (
+    ClassicDetector,
+    DetectContext,
+    Detector,
+    circlefit,
+    classic,
+    edge_points,
+    find_regions,
+    fit_circle,
+    regions,
+    shading,
+)
+from flopshot.analysis.types import BallObservation, FrameDetections
+from flopshot.core import ballfind
+
+H, W = 400, 640
+
+
+def disc_image(
+    discs: list[tuple[float, float, float]],
+    level: float = 200.0,
+    background: float = 8.0,
+    shape: tuple[int, int] = (H, W),
+) -> np.ndarray:
+    """Discs ``(x, y, r)`` with the exact covered area of each pixel (8 x 8 samples)."""
+    n = 8
+    off = (np.arange(n) + 0.5) / n - 0.5
+    yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float64)
+    cover = np.zeros(shape)
+    for x, y, r in discs:
+        inside = np.zeros(shape)
+        for oy in off:
+            for ox in off:
+                inside += ((xx + ox - x) ** 2 + (yy + oy - y) ** 2 <= r * r).astype(np.float64)
+        cover = np.maximum(cover, inside / (n * n))
+    img = background + (level - background) * cover
+    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+
+
+def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> DetectContext:
+    return DetectContext(camera, 0, 3, r_min, r_max)  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------- interface (section 7.1)
+
+
+def test_the_classic_detector_obeys_the_detector_interface() -> None:
+    det = ClassicDetector()
+    assert isinstance(det, Detector)
+    assert (det.name, det.version) == ("classic", "1.2.0")
+    out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
+    assert isinstance(out, FrameDetections)
+    assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
+    assert (out.detector, out.detector_version) == ("classic", "1.2.0")
+    assert all(isinstance(b, BallObservation) for b in out.balls)
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        np.zeros((H, W), np.float32),
+        np.zeros((H, W, 3), np.uint8),
+        np.zeros((0, 0), np.uint8),
+        "not an image",
+    ],
+)
+def test_a_bad_image_gives_the_status_no_image_and_no_exception(image: object) -> None:
+    out = ClassicDetector().detect(image, context())  # type: ignore[arg-type]
+    assert out.status == "no_image" and out.balls == () and out.clubs == ()
+
+
+def test_a_dark_frame_gives_the_status_dark() -> None:
+    out = ClassicDetector().detect(np.full((H, W), 5, np.uint8), context())
+    assert out.status == "dark" and out.balls == ()
+    assert out.background_level == 5.0
+
+
+# ---------------------------------------------------------------- regions (steps 1 to 3)
+
+
+def test_the_background_and_the_threshold_are_those_of_the_ball_finder_of_the_checks() -> None:
+    # Section 7.3 steps 1 and 2: background + 40 grey levels, not below 30, as ballfind.
+    assert regions.bright_threshold(10.0) == 50
+    assert regions.bright_threshold(0.0) == 40
+    assert regions.bright_threshold(0.0, above=20.0) == 30  # never below 30
+    assert regions.bright_threshold(215.0) == 255
+    img = np.full((80, 80), 3, np.uint8)
+    img[::8, ::8] = 20  # only the sub-sampled pixels count
+    assert regions.background_level(img) == 20.0
+    assert ballfind.BALL_BACKGROUND_STEP == regions.BACKGROUND_STEP == 8
+    assert ballfind.BALL_THRESHOLD_ABOVE_BACKGROUND == regions.THRESHOLD_ABOVE_BACKGROUND == 40
+    assert ballfind.BALL_MIN_LEVEL == regions.THRESHOLD_MIN_LEVEL == 30
+    assert ballfind.find_balls(disc_image([(300.0, 200.0, 40.0)])).threshold == 48
+
+
+def test_find_regions_gives_the_area_the_box_and_the_centre_of_a_disc() -> None:
+    img = disc_image([(300.25, 180.75, 45.0)])
+    found = find_regions(img, context())
+    assert found.background_level == 8.0 and found.threshold == 48
+    assert len(found.regions) == 1
+    reg = found.regions[0]
+    assert (reg.x, reg.y) == pytest.approx((300.25, 180.75), abs=0.1)
+    assert reg.radius_px == pytest.approx(45.0, abs=0.7)
+    assert not reg.merged and reg.moment_ratio > 0.97
+    # Box convention of section 7.2: the outer edges of the pixels.
+    assert reg.box_x_min == pytest.approx(300.25 - 45.0, abs=1.0)
+    assert reg.box_x_max == pytest.approx(300.25 + 45.0, abs=1.0)
+    assert reg.box_x_min % 1.0 == 0.5 and reg.box_y_max % 1.0 == 0.5
+    assert found.mask(reg).sum() == reg.area_px
+
+
+def test_two_ball_images_that_overlap_are_one_merged_region() -> None:
+    img = disc_image([(250.0, 200.0, 45.0), (310.0, 200.0, 45.0)])
+    found = find_regions(img, context(30.0, 50.0))
+    assert len(found.regions) == 1 and found.regions[0].merged
+
+
+def test_a_dark_mark_does_not_cut_the_region_into_pieces() -> None:
+    img = disc_image([(300.0, 200.0, 45.0)])
+    img[150:251, 299:301] = 8  # a dark line of 2 px across the ball (a marked ball)
+    found = find_regions(img, context())
+    assert len(found.regions) == 1 and found.regions[0].area_px > 0.95 * math.pi * 45.0**2
+
+
+def test_regions_that_are_too_small_or_too_large_are_not_kept() -> None:
+    img = disc_image([(100.0, 100.0, 10.0), (400.0, 200.0, 45.0)])
+    img[300:, :] = 200  # a bright area much larger than 4 ball images
+    found = find_regions(img, context(40.0, 50.0))
+    assert [round(r.radius_px) for r in found.regions] == [45]
+    assert found.bright_regions == 3
+
+
+def test_a_white_frame_has_no_regions() -> None:
+    found = find_regions(np.full((H, W), 250, np.uint8), context())
+    assert found.threshold >= 255 and found.regions == () and found.labels is None
+
+
+def ball_on_tee_before_a_mat(ball: tuple[float, float, float] = (300.3, 170.6, 45.0)) -> np.ndarray:
+    """A ball on a tee in front of a bright mat: the mat (grey level 60 to 130, above the
+    threshold of step 2) fills the lower part of the image, and the tee (255) joins the ball to
+    it. As the study profile at 0.5 m (review of #173, fix 2)."""
+    img = disc_image([ball])
+    x, y, r = ball
+    rows = np.arange(240, H)
+    img[240:, :] = np.rint(60.0 + 70.0 * (rows - 240) / (H - 240))[:, None].astype(np.uint8)
+    img[int(y + r) - 2 : 241, int(x) - 6 : int(x) + 7] = 255
+    return img
+
+
+def test_a_ball_on_a_tee_before_a_bright_mat_is_cut_out_of_the_large_region() -> None:
+    # Step 3a: the ball, the tee and the mat are one region, more than 4 ball images. Without
+    # step 3a (detector 1.1.0) no region is kept; with it, the ball and the tee are one piece.
+    img = ball_on_tee_before_a_mat()
+    ctx = context(30.0, 50.0)
+    old = find_regions(img, ctx, split_large=False)
+    assert old.regions == () and old.bright_regions == 1
+    found = find_regions(img, ctx)
+    assert len(found.regions) == 1
+    piece = found.regions[0]
+    assert piece.piece and not piece.merged
+    # The piece is the ball and the tee: its centre is near the ball centre.
+    assert math.hypot(piece.x - 300.3, piece.y - 170.6) < 3.0
+    assert 0.98 * math.pi * 45.0**2 < piece.area_px < 1.1 * math.pi * 45.0**2
+    # The smooth part of the large region (the mat) is background now.
+    assert found.labels is not None and found.labels[300, 100] == 0
+    out = ClassicDetector().detect(img, ctx)
+    assert len(out.balls) == 1 and out.clubs == ()
+    ball = out.balls[0]
+    assert (ball.x, ball.y) == pytest.approx((300.3, 170.6), abs=0.1)
+    assert ball.r == pytest.approx(45.0, abs=0.5) and not ball.merged
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        disc_image([(312.37, 188.81, 47.3), (100.0, 300.0, 44.0)]),
+        disc_image([(250.0, 200.0, 45.0), (310.0, 200.0, 45.0)]),
+        disc_image([(300.0, 200.0, 45.0)], level=255.0),
+    ],
+    ids=["two discs", "merged", "saturated"],
+)
+def test_step_3a_changes_nothing_in_a_frame_without_a_large_region(image: np.ndarray) -> None:
+    ctx = context(30.0, 50.0)
+    old = find_regions(image, ctx, split_large=False)
+    new = find_regions(image, ctx)
+    assert new.regions == old.regions and new.bright_regions == old.bright_regions
+    assert old.labels is not None and new.labels is not None
+    np.testing.assert_array_equal(new.labels, old.labels)
+
+
+# ---------------------------------------------------------------- circle fit (steps 5 and 7)
+
+
+def circle_points(
+    x: float, y: float, r: float, n: int = 64, start: float = 0.0, arc: float = 360.0
+):
+    a = np.radians(start + arc * np.arange(n) / n)
+    return np.stack([x + r * np.cos(a), y + r * np.sin(a)], axis=1)
+
+
+def test_fit_circle_gives_the_exact_circle_of_exact_points() -> None:
+    fit = fit_circle(circle_points(123.4, 56.7, 41.0))
+    assert (fit.x, fit.y, fit.r) == pytest.approx((123.4, 56.7, 41.0), abs=1e-9)
+    assert fit.rms_px == pytest.approx(0.0, abs=1e-9)
+    assert fit.arc_deg == pytest.approx(360.0)
+    assert fit.n_points == 64 and fit.inliers.all()
+    assert fit.centre_sigma_px == circlefit.SIGMA_MIN_PX  # the minimum of section 7.3 step 7
+
+
+def _covariance_sigmas(fit: circlefit.CircleFit, points: np.ndarray, weights: np.ndarray):
+    """The uncertainty of section 7.3 step 7, computed here from its formula: ``(J^T W J)^-1
+    x sum(W r^2) / (n - 3)`` on the kept points, W = weight x Huber weight."""
+    p, w = points[fit.inliers], weights[fit.inliers] / weights.max()
+    d = np.hypot(p[:, 0] - fit.x, p[:, 1] - fit.y)
+    res = d - fit.r
+    w = w * np.minimum(1.0, circlefit.HUBER_PX / np.maximum(np.abs(res), 1e-12))
+    j = np.stack([-(p[:, 0] - fit.x) / d, -(p[:, 1] - fit.y) / d, -np.ones_like(d)], axis=1)
+    cov = np.linalg.inv((j.T * w) @ j) * np.sum(w * res * res) / (len(p) - 3)
+    return math.sqrt(np.linalg.eigvalsh(cov[:2, :2])[-1]), math.sqrt(cov[2, 2])
+
+
+def test_the_reported_uncertainty_follows_the_residuals() -> None:
+    # Section 7.3 step 7, checked with a Monte Carlo of 400 circles (fixed seed).
+    rng = np.random.default_rng(7)
+    base = circle_points(300.0, 200.0, 50.0, n=64)
+    normal = (base - [300.0, 200.0]) / 50.0
+    noisy = [base + normal * rng.normal(0.0, 0.5, 64)[:, None] for _ in range(400)]
+    fits = [fit_circle(p) for p in noisy]
+    for fit, pts in zip(fits[:5], noisy[:5], strict=True):
+        c_sig, r_sig = _covariance_sigmas(fit, pts, np.ones(64))
+        assert fit.centre_sigma_px == pytest.approx(c_sig)
+        assert fit.r_sigma_px == pytest.approx(r_sig)
+        # A full circle with equal weights: the formula of the first version, with n - 3.
+        assert fit.centre_sigma_px == pytest.approx(
+            fit.rms_px * math.sqrt(2.0 / (fit.n_points - 3)), rel=0.05
+        )
+    sigma = float(np.mean([f.centre_sigma_px for f in fits]))
+    assert np.std([f.x for f in fits]) == pytest.approx(sigma, rel=0.2)
+    assert np.std([f.y for f in fits]) == pytest.approx(sigma, rel=0.2)
+    assert np.std([f.r for f in fits]) == pytest.approx(
+        float(np.mean([f.r_sigma_px for f in fits])), rel=0.2
+    )
+
+
+@pytest.mark.parametrize("weighted", [False, True], ids=["equal_weights", "weights"])
+@pytest.mark.parametrize("arc_deg", [240.0, 180.0, 130.0])
+def test_the_reported_uncertainty_is_right_for_a_partial_arc(
+    arc_deg: float, weighted: bool
+) -> None:
+    # Review finding F5: the uncertainty comes from the covariance of the fit, thus it is
+    # right for a partial arc (the detector accepts arcs down to 120 degrees) and with
+    # weights. Monte Carlo of 300 circles of 40 points, 0.5 px radial noise (fixed seed). The
+    # weights are relative inverse variances: the noise of a point is 0.5 px / sqrt(weight).
+    # The first version reported 1 / 2.3 of the real spread at 180 degrees and 1 / 4 at 130.
+    rng = np.random.default_rng(int(arc_deg) + (1000 if weighted else 0))
+    a = np.radians(np.linspace(0.0, arc_deg, 40))
+    base = np.stack([300.0 + 50.0 * np.cos(a), 200.0 + 50.0 * np.sin(a)], axis=1)
+    normal = (base - [300.0, 200.0]) / 50.0
+    w = 0.3 + 0.7 * (1.0 + np.cos(a - 0.3)) / 2.0 if weighted else np.ones(a.size)
+    noise = 0.5 / np.sqrt(w)
+    fits = [
+        fit_circle(base + normal * (rng.normal(0.0, 1.0, a.size) * noise)[:, None], w)
+        for _ in range(300)
+    ]
+    assert np.median([f.arc_deg for f in fits]) == pytest.approx(arc_deg, abs=10.0)
+    # The centre value is for the worse axis (toward the gap of the arc).
+    worst = max(np.std([f.x for f in fits]), np.std([f.y for f in fits]))
+    assert worst == pytest.approx(float(np.mean([f.centre_sigma_px for f in fits])), rel=0.2)
+    assert np.std([f.r for f in fits]) == pytest.approx(
+        float(np.mean([f.r_sigma_px for f in fits])), rel=0.2
+    )
+
+
+def test_fit_circle_removes_the_edge_points_of_a_tee() -> None:
+    pts = circle_points(300.0, 200.0, 50.0, n=64)
+    below = np.degrees(np.arctan2(pts[:, 1] - 200.0, pts[:, 0] - 300.0)) % 360.0
+    tee = (below > 75.0) & (below < 105.0)  # the lines toward the tee find its far edge
+    pts[tee, 1] += 12.0
+    fit = fit_circle(pts)
+    assert (fit.x, fit.y, fit.r) == pytest.approx((300.0, 200.0, 50.0), abs=1e-6)
+    assert not fit.inliers[tee].any() and fit.inliers[~tee].all()
+
+
+def test_fit_circle_uses_the_weights_of_the_caller() -> None:
+    pts = circle_points(300.0, 200.0, 50.0, n=64)
+    side = pts[:, 0] > 300.0
+    biased = pts.copy()
+    biased[side, 0] -= 0.8  # an edge inside the outline on one side (less than 1 px)
+    w_low = np.where(side, 0.05, 1.0)
+    heavy = fit_circle(biased)
+    light = fit_circle(biased, w_low)
+    assert abs(light.x - 300.0) < 0.5 * abs(heavy.x - 300.0)
+
+
+def test_fit_circle_reports_the_arc_of_the_used_points() -> None:
+    fit = fit_circle(circle_points(100.0, 100.0, 40.0, n=32, start=10.0, arc=180.0))
+    assert fit.arc_deg == pytest.approx(180.0, abs=0.5)
+    assert (fit.x, fit.y, fit.r) == pytest.approx((100.0, 100.0, 40.0), abs=1e-6)
+
+
+@pytest.mark.parametrize(
+    ("points", "weights"),
+    [
+        (np.zeros((2, 2)), None),
+        (np.zeros((5, 3)), None),
+        (np.full((5, 2), 3.0), None),
+        (np.stack([np.arange(6.0), np.arange(6.0)], axis=1), None),
+        (circle_points(0.0, 0.0, 10.0, n=8), np.zeros(8)),
+        (circle_points(0.0, 0.0, 10.0, n=8), np.ones(7)),
+        (circle_points(0.0, 0.0, 10.0, n=8), -np.ones(8)),
+    ],
+)
+def test_fit_circle_refuses_bad_input(points: np.ndarray, weights: np.ndarray | None) -> None:
+    with pytest.raises(ValueError):
+        fit_circle(points, weights)
+
+
+# ---------------------------------------------------------------- the first detector
+
+
+def test_edge_points_lie_on_the_outline_of_a_disc() -> None:
+    img = disc_image([(300.4, 190.6, 48.0)])
+    edges = edge_points(img, 300.0, 190.0, 48.0)
+    assert edges.points.shape == (64, 2) and np.all(edges.gradients > 10.0)
+    d = np.hypot(edges.points[:, 0] - 300.4, edges.points[:, 1] - 190.6)
+    assert np.abs(d - 48.0).max() < 0.2
+
+
+def test_the_detector_finds_a_drawn_disc_to_a_small_part_of_a_pixel() -> None:
+    img = disc_image([(312.37, 188.81, 47.3), (100.0, 300.0, 44.0)])
+    before = img.copy()
+    out = ClassicDetector().detect(img, context())
+    np.testing.assert_array_equal(img, before)  # the detector does not change the array
+    assert out.status == "ok" and len(out.balls) == 2 and out.clubs == ()
+    ball = min(out.balls, key=lambda b: abs(b.x - 312.37))
+    assert (ball.x, ball.y) == pytest.approx((312.37, 188.81), abs=0.05)
+    assert ball.r == pytest.approx(47.3, abs=0.5)
+    assert ball.arc_deg == pytest.approx(360.0, abs=0.5) and not ball.merged
+    assert ball.brightness == pytest.approx(200.0, abs=3.0) and ball.saturated_fraction == 0.0
+    assert 0.5 < ball.confidence <= 1.0
+    assert ball.centre_sigma_px >= circlefit.SIGMA_MIN_PX
+
+
+def test_the_detector_keeps_no_data_between_calls() -> None:
+    det = ClassicDetector()
+    a = disc_image([(312.37, 188.81, 47.3)])
+    first = det.detect(a, context())
+    det.detect(disc_image([(100.0, 100.0, 60.0)]), context())
+    assert det.detect(a, context()) == first
+
+
+def test_a_ball_out_of_the_radius_range_gives_no_observation() -> None:
+    img = disc_image([(300.0, 200.0, 45.0)])
+    assert ClassicDetector().detect(img, context(50.0, 60.0)).balls == ()
+
+
+def test_a_saturated_ball_gives_its_saturated_fraction() -> None:
+    img = disc_image([(300.0, 200.0, 45.0)], level=255.0)
+    ball = ClassicDetector().detect(img, context()).balls[0]
+    assert ball.saturated_fraction > 0.9
+    assert (ball.x, ball.y) == pytest.approx((300.0, 200.0), abs=0.1)
+
+
+def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None:
+    img = np.full((H, W), 8, np.uint8)
+    img[100:180, 200:420] = 180  # 220 x 80 px: more than 2 ball images, not round
+    out = ClassicDetector().detect(img, context(30.0, 50.0))
+    assert out.balls == () and len(out.clubs) == 1
+    club = out.clubs[0]
+    assert (club.box_x_min, club.box_y_min, club.box_x_max, club.box_y_max) == (
+        199.5,
+        99.5,
+        419.5,
+        179.5,
+    )
+    assert (club.x, club.y) == pytest.approx((309.5, 139.5))
+    assert club.confidence == 0.5
+
+
+def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:
+    # Section 7.3 step 6a: a flat disc is not the image of a lit sphere. The fit of the
+    # refinement does not reach the noise (here only the rounding), thus the detector gives
+    # the circle of step 5, with refined false and the bias term in its uncertainty.
+    img = disc_image([(312.37, 188.81, 47.3)])
+    ball = ClassicDetector().detect(img, context()).balls[0]
+    assert not ball.refined
+    assert (ball.x, ball.y) == pytest.approx((312.37, 188.81), abs=0.05)
+    assert ball.centre_sigma_px == pytest.approx(classic.EDGE_BIAS_FRACTION * ball.r, rel=0.05)
+
+
+def test_the_outline_of_degenerate_sphere_parameters_gives_no_warning() -> None:
+    # Review finding F9: the outline of a sphere whose cone is not an ellipse (a sphere very
+    # near the camera or far from the axis) took the square root of a negative number.
+    lens = shading._Lens.of(None, (800, 1280))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert shading._outline(lens, np.array([2600.0, 400.0, 6000.0, 0.0, 0.0, 0.0])) is None
+        good = shading._outline(lens, np.array([640.0, 400.0, 50.0, 0.0, 0.0, 0.0]))
+    assert good is not None and good[2] == pytest.approx(50.0, rel=1e-3)
+
+
+def _fuzz_images(chosen: set[int]) -> list[np.ndarray]:
+    """The random images of the robustness probe of the review of PR #173 (``fuzz.py``, seed
+    7): noise, discs and shaded blobs, some across the border of the image. The random draws
+    of all 300 images are made in their order; only the ``chosen`` images are built."""
+    rng = np.random.default_rng(7)
+    out = []
+    for i in range(300):
+        h, w = int(rng.integers(5, 800)), int(rng.integers(5, 1280))
+        level, spread = rng.integers(0, 120), rng.uniform(0, 15)
+        noise = rng.normal(level, spread, (h, w))
+        img = np.clip(noise, 0, 255).astype(np.uint8) if i in chosen else None
+        for _ in range(int(rng.integers(0, 6))):
+            c = (int(rng.integers(-60, w + 60)), int(rng.integers(-60, h + 60)))
+            r = int(rng.integers(5, 120))
+            if rng.random() < 0.5:
+                value = int(rng.integers(0, 256))
+                if img is not None:
+                    cv2.circle(img, c, r, value, -1)
+            else:
+                gain = rng.uniform(80, 400)
+                if img is not None:
+                    yy, xx = np.mgrid[0:h, 0:w]
+                    d2 = (xx - c[0]) ** 2 + (yy - c[1]) ** 2
+                    z = np.sqrt(np.maximum(r * r - d2, 0)) / r
+                    val = np.clip(gain * np.maximum(0, 0.6 * z - 0.5 * (xx - c[0]) / r), 0, 255)
+                    img = np.where(d2 < r * r, np.maximum(img, val), img).astype(np.uint8)
+        if img is not None:
+            out.append(img)
+    return out
+
+
+def test_the_detector_gives_no_warning_on_the_images_of_the_robustness_probe() -> None:
+    # Review finding F9: image 234 of the probe gave "invalid value encountered in sqrt" in
+    # the refinement (the outline of degenerate parameters). The images around it too.
+    det = ClassicDetector()
+    ctx = DetectContext("a", 0, 3, 30.0, 74.0)  # type: ignore[arg-type]
+    images = _fuzz_images(set(range(228, 241)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for img in images:
+            for ball in det.detect(img, ctx).balls:
+                assert np.all(np.isfinite([ball.x, ball.y, ball.r, ball.centre_sigma_px]))

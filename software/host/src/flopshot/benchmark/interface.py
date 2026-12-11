@@ -289,12 +289,28 @@ def _versions_of(module: Any) -> dict[str, str]:
     }
 
 
+def _with_synthetic_calibration(make: Callable[..., Any]) -> InputFn:
+    """``flopshot.analysis.record_input`` with the calibration provider of the synthetic
+    sessions (task V4-T4). The benchmark uses only synthetic sessions, or copies of sessions
+    with ``truth.json``: the provider reads only the rig and the geometry of ``truth.json``
+    (the values of a perfect calibration), never the shot data."""
+    from flopshot.synth.calibration import SyntheticCalibrationProvider
+
+    provider = SyntheticCalibrationProvider()
+
+    def make_input(session: SessionData, record_dir: Path, record: ShotRecord) -> Any:
+        return make(session, record_dir, record, provider)
+
+    return make_input
+
+
 def resolve_analysis(name: str = "auto") -> Analysis:
     """The analysis of the name.
 
     - ``"auto"``: ``flopshot.analysis.analyse_record`` if it exists, else the empty analysis
-      (the note tells it). The input comes from ``flopshot.analysis.record_input`` if it
-      exists, else from ``record_input`` of this module (the note tells it).
+      (the note tells it). The input comes from ``flopshot.analysis.record_input`` with the
+      calibration provider of the synthetic sessions if it exists, else from ``record_input``
+      of this module (the note tells it).
     - ``"empty"``: the empty analysis.
     - ``"<module>:<function>"``: a function with the signature of ``analyse_record``.
 
@@ -323,6 +339,12 @@ def resolve_analysis(name: str = "auto") -> Analysis:
             note += (
                 " flopshot.analysis.record_input does not exist: the benchmark made the "
                 "input itself, without calibrations."
+            )
+        else:
+            make = _with_synthetic_calibration(make)
+            note += (
+                " The input came from flopshot.analysis.record_input with the calibration of "
+                "the synthetic session (flopshot.synth.calibration.SyntheticCalibrationProvider)."
             )
         return Analysis(
             name="flopshot.analysis.analyse_record",

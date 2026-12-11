@@ -15,6 +15,10 @@ Method:
    has a square bounding box.
 7. Merge blob centres that are closer than BALL_MIN_SEPARATION_PX: they are one position.
 
+Steps 1, 3 and 6 use the functions of the region stage of the first detector of the analysis
+(``flopshot.analysis.detect.regions``: ``background_level``, ``bright_threshold``,
+``moment_ratio``), with the same values (vision-design.md section 7.3).
+
 Known limit (owner decision, capture-app-design.md section 13): the method counts bright round
 objects. It cannot tell the images of a moving ball from objects that do not move (a second
 ball, a lamp). Slow balls (overlapping images) and a frame that is more than half bright give
@@ -33,16 +37,27 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from flopshot.analysis.detect.regions import (
+    BACKGROUND_STEP,
+    THRESHOLD_ABOVE_BACKGROUND,
+    THRESHOLD_MIN_LEVEL,
+    background_level,
+    bright_threshold,
+    moment_ratio,
+)
+
 # --- Tuning constants (FIRST VALUES: milestone 5 tunes them with real shot images) -------------
 
 # Smoothing box size in pixels, before the threshold. Removes single-pixel sensor noise.
 BALL_BLUR_PX = 5
+# Steps 1 and 3 are the first steps of the first detector of the analysis
+# (``flopshot.analysis.detect.regions``, vision-design.md section 7.3), with the same values:
 # Step of the sub-sampling for the background estimate (median of every Nth pixel and row).
-BALL_BACKGROUND_STEP = 8
+BALL_BACKGROUND_STEP = BACKGROUND_STEP
 # A pixel is "bright" when it is this many grey levels above the background median.
-BALL_THRESHOLD_ABOVE_BACKGROUND = 40
+BALL_THRESHOLD_ABOVE_BACKGROUND = THRESHOLD_ABOVE_BACKGROUND
 # A pixel is never "bright" below this grey level, also with a very dark background.
-BALL_MIN_LEVEL = 30
+BALL_MIN_LEVEL = THRESHOLD_MIN_LEVEL
 # Area of one ball image in pixels (after the threshold). The ball (43 mm) is approximately
 # 30 px to 40 px wide in the example images; the range is wide until real images exist.
 BALL_MIN_AREA_PX = 30
@@ -133,8 +148,8 @@ def find_balls(image: np.ndarray) -> BallFindResult:
     """
     if image.dtype != np.uint8 or image.ndim != 2 or image.size == 0:
         raise ValueError("find_balls needs a non-empty 2-D uint8 image")
-    background = float(np.median(image[::BALL_BACKGROUND_STEP, ::BALL_BACKGROUND_STEP]))
-    threshold = int(max(BALL_MIN_LEVEL, background + BALL_THRESHOLD_ABOVE_BACKGROUND))
+    background = background_level(image, BALL_BACKGROUND_STEP)
+    threshold = bright_threshold(background, BALL_THRESHOLD_ABOVE_BACKGROUND, BALL_MIN_LEVEL)
     if threshold >= 255:
         # Nothing can be brighter than the threshold (a white image).
         return BallFindResult((), 0, 0, 255)
@@ -161,25 +176,7 @@ def find_balls(image: np.ndarray) -> BallFindResult:
 
     def round_points() -> Iterator[tuple[float, float]]:
         for i in idx:
-            if _moment_ratio(labels, stats[i + 1], i + 1) >= BALL_MIN_MOMENT_RATIO:
+            if moment_ratio(labels, stats[i + 1], i + 1) >= BALL_MIN_MOMENT_RATIO:
                 yield (float(centroids[i + 1, 0]), float(centroids[i + 1, 1]))
 
     return BallFindResult(tuple(_distinct(round_points())), n - 1, len(idx), threshold)
-
-
-def _moment_ratio(labels: np.ndarray, stat: np.ndarray, label: int) -> float:
-    """Smallest / largest eigenvalue of the second central moments of one labelled region.
-
-    1.0 for a disc (the same spread in all directions), 0.0 for a line.
-    """
-    x, y = int(stat[cv2.CC_STAT_LEFT]), int(stat[cv2.CC_STAT_TOP])
-    w, h = int(stat[cv2.CC_STAT_WIDTH]), int(stat[cv2.CC_STAT_HEIGHT])
-    region = (labels[y : y + h, x : x + w] == label).astype(np.uint8)
-    m = cv2.moments(region, binaryImage=True)
-    a, b, c = m["mu20"], m["mu11"], m["mu02"]
-    mean = (a + c) / 2.0
-    spread = math.hypot((a - c) / 2.0, b)
-    largest = mean + spread
-    if largest <= 0.0:
-        return 0.0
-    return max(0.0, mean - spread) / largest

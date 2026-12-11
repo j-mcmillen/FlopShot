@@ -5,9 +5,9 @@
 This document gives the host-software contract for the OpenGolfSim output.
 The capture app sends one completed shot result to OpenGolfSim on the local network.
 
-## 2. Confirmed protocol (OpenGolfSim documentation)
+## 2. Confirmed protocol (OpenGolfSim documentation and live test)
 
-The items in this section come from the public OpenGolfSim help pages (checked 8 December 2026):
+The items in this section come from the public OpenGolfSim help pages (checked 8 December 2026) and live testing against OpenGolfSim Desktop on Windows (checked 9 December 2026):
 
 - [OpenGolfSim Developer API](https://help.opengolfsim.com/desktop/apis/)
 - [OpenGolfSim Shot Data API](https://help.opengolfsim.com/desktop/apis/shot-data/)
@@ -27,9 +27,9 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 | `type` | - | Yes | Must be `shot`. |
 | `unit` | - | Optional | `imperial` (default) for mph and degrees, or `metric`. |
 | `ballSpeed` | mph | Yes | Ball speed. |
-| `verticalLaunchAngle` | degrees | Yes | Vertical launch angle (documented range `0` to `45`). |
+| `verticalLaunchAngle` | degrees | Yes | Vertical launch angle (documented range `0` to `45`; `50` accepted in live test). |
 | `horizontalLaunchAngle` | degrees | Yes | Horizontal launch angle (documented range `-45` to `45`). |
-| `spinSpeed` | rpm | Yes for the FUSE object | Total spin speed. |
+| `spinSpeed` | rpm | Yes for the FUSE object | Total spin speed (`0` accepted in live test). |
 | `spinAxis` | degrees | Yes for the FUSE object | Spin-axis tilt angle (documented range `-45` to `45`). |
 
 2. `device`: sets the launch monitor status (`"ready"` or `"busy"`):
@@ -38,69 +38,72 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 {"type":"device","status":"ready"}
 ```
 
-### Server events
+### Live-tested server behavior (9 December 2026)
 
-The server can send `player` (selected player/club) and `result` (simulated shot outcome) JSON events on the socket.
+- **Echo & errors**: OpenGolfSim echoes each accepted shot as `{"type":"shot","shot":{...}}` (omitting `unit`) and returns `{"status":400,"error":"Unable to parse payload"}` for malformed JSON.
+- **Message pacing**: Sending two JSON messages back-to-back in a single TCP read buffer causes `{"status":400,"error":"Unable to parse payload"}`. Send one JSON line per write and pause or wait for the echo before sending the next message.
+- **Connection lifetime**: OpenGolfSim accepts shots over both one-shot and persistent TCP connections, and records them in `RECENT SHOTS`. Closing the socket causes the `LAUNCH MONITOR` card to show `Connecting...`; keeping a persistent connection open after sending `{"type":"device","status":"ready"}` keeps the link active and delivers `player` and `result` events (`apex`, `carry`, `roll`, `total`, `lateral`) while in Practice Range / Course mode.
+- **Second observation (10 December 2026)**: one shot sent with `flopshot-opengolfsim-test --send` (OpenGolfSim 1.21.2 on Windows, the same computer, open on the driving range before the test) over a one-shot connection, without a `device` message. OpenGolfSim played the shot and returned the `type: "shot"` echo with the five values unchanged and without `unit`. Not examined: whether OpenGolfSim needs `device: ready` to leave "Initializing" when it is not on the range before the shot, and the reply to a shot with an angle outside the ranges of the help pages (a VLA of 50 was accepted, section 4.1).
 
-## 3. Test with real OpenGolfSim
+## 3. Not confirmed (requires directional sign test)
 
-The items in this section are not specified in the OpenGolfSim help pages.
-A test with a running OpenGolfSim desktop installation must confirm each item before issue #59.
-
-### 3.1 Confirmed by one test (10 December 2026)
-
-The test used OpenGolfSim 1.21.2 on Windows, on the same computer as the sender.
-OpenGolfSim was open on the driving range before the test.
-The command was:
-
-    uv run flopshot-opengolfsim-test --send --ball-speed 150 --vla 12.5 --hla -2.5 --spin 2500 --spin-axis -3.2
-
-The test sent one shot. It is one observation, not a repeated test.
-
-| Item | Adapter behaviour | Result |
+| Item | Current status | Test to confirm |
 | --- | --- | --- |
-| Framing | One JSON object followed by `\n` per send. | OpenGolfSim accepted the shot and showed the flight of the ball. |
-| Acknowledgement of a valid shot | Reads until a `type: "shot"` echo or `status`/`Code` JSON line. | OpenGolfSim replied with a `type: "shot"` echo. The echo had the five values of `shot` with no change. It did not have the key `unit`. |
-| Connection lifetime and `device` message | Opens one TCP connection per shot and does not send `{"type":"device","status":"ready"}`. | OpenGolfSim played the shot. A persistent connection and a `device: ready` message were not necessary in this condition. |
+| Horizontal launch angle sign | Examined with one shot (11 December 2026, [vision-frames.md §10.2.1](vision-frames.md)): a shot with `HLA -3.61` went to the left of the target line (lateral distance −18 yd on the shot panel). Thus negative is to the left, the same sign as FlopShot, and the output does not change the sign. This is one shot: a shot with a positive angle was not sent. An earlier Practice Range test with `HLA 0`, `spin 0` returned `lateral: 20.32` (likely range aim/wind offset), so one lateral value alone is not a calibration. | Run the shots `HLA +5` and `HLA 0` of the spaced sign test of `vision-frames.md` §10.2 in Practice Range. |
+| Spin-axis sign | Not examined. The shot of 11 December 2026 had `spinAxis 0`. | Run the shot `spinAxis +10` of `vision-frames.md` §10.2 in Practice Range. |
 
-The test did not examine the signs of the horizontal launch angle and of the spin axis (section 4).
+## 4. FlopShot values and integration (`#59`)
 
-### 3.2 Not confirmed
+- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". The option `--opengolfsim` of the headless runner (`flopshot-record --opengolfsim`) turns the live output on with these limits; a bad `--opengolfsim-host` or `--opengolfsim-port` gives an argument error. To send recorded or synthetic shots, use the command of section 8.
+- **The test shot is a real shot.** The command `TestOpenGolfSim` (`OpenGolfSimBridge.send_test_shot`) sends its values as given, without the rule of the values. OpenGolfSim plays it as a real shot: it goes into the session of the simulator (its shot list, and the score of a round on a course). Send it on the practice range.
+- **Shot-result conversion** ([shot-record-format.md §12.9](shot-record-format.md), [vision-frames.md §10.1](vision-frames.md)):
+  - `ball_speed_mph = ball_speed_mps / 0.44704`
+  - `vertical_launch_angle_deg = vla_deg`
+  - `horizontal_launch_angle_deg = hla_deg`
+  - `spin_speed_rpm = spin_rate_rpm`
+  - `spin_axis_deg = spin_axis_deg`
+  - `club_speed_mps` is kept on FlopShot's `ShotResult` model and omitted from the OpenGolfSim FUSE payload.
+- **Eligibility**: Only completed `ShotRecord`s that pass required checks and ball-seen checks (`checks.is_real_shot`), are not `manual` triggers (unless configured), and are not marked `false_trigger` or `bad_capture` are sent. Never send `MissedRecord`s or incomplete records.
+- **Live `analysis.json` rule**: When reading from disk, send only `analysis.json` with `origin == "live"`, with the rule of the values below.
 
-| Item | Current adapter assumption | Test to confirm |
-| --- | --- | --- |
-| Acknowledgement of a refused shot | Reads a `status`/`Code` JSON line, or treats read timeout/EOF after `sendall` as `"sent (no acknowledgement)"`. Public connector reports for OpenGolfSim 1.21.2 describe `{"status":400,"error":...}` refusals. | Send an invalid payload to live OpenGolfSim on port `3111` and inspect the reply. |
-| `device` message from the state "Initializing" | Does not send `{"type":"device","status":"ready"}`. | Verify whether OpenGolfSim needs a `device: ready` message to leave "Initializing" when it was not open on the driving range before the shot. |
-| `player` and `result` events | Does not read them. | Verify whether `player`/`result` events need a persistent reader. |
-| Angle limits | Adapter does not clamp or reject angles outside `0`–`45` or `-45`–`45`. | Send a high-VLA shot (`> 45` degrees) to live OpenGolfSim to see if OpenGolfSim accepts or refuses it. |
+### 4.1 Rule of the values (live output)
 
-## 4. FlopShot first values
+The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The command of section 8 uses the same code with its own options (section 8.2). `OpenGolfSimConfig` gives the options of the live output:
 
-Version 1 does not measure spin.
-The first plugin therefore sends:
+| Value status | Sent by the live output |
+| --- | --- |
+| `result` | `"ok"`. `"partial"` only with `allow_estimated`. `"failed"`: never. |
+| Ball speed, VLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"`: not sent. |
+| HLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"` (each real session until Vision 3): sent as 0, with the note "direction not measured: sent as 0" (`hla_if_none` `"zero"`, the default; `"refuse"` does not send). |
+| Spin rate | `"measured"`. `"estimated"` only with `allow_estimated`, except the spin of the spin model (method `"model"`): it goes in both positions of the switch, because it is the only spin until Vision 8. The note names it "model". This exception trusts the `method` field of the file. `"none"` (no club selected, an unknown club name, the putter): the spin policy `spin_if_none`, see below. |
+| Spin axis | `"measured"` or `"estimated"`: an `"estimated"` spin axis is sent in both positions of the `allow_estimated` switch. `"none"`: sent as 0 (pure back spin, the rule of the spin model). Only the debug log tells it: this is the one replacement without a note for the user. Another status: not sent. |
 
-- `spinSpeed`: `0` RPM;
-- `spinAxis`: `0` degrees.
-
-The club speed is not part of the first Developer API payload unless OpenGolfSim confirms that a compatible field exists.
-
-The horizontal-launch-angle sign and spin-axis sign need a hardware calibration test.
-Until that test occurs, FlopShot sends the values that its shot-calculation model produces.
-The documentation must not call these signs calibrated values before a real test.
+- **`allow_estimated`** (one switch). The default is ON: most shots are estimated today. Off: a shot goes only when the ball speed and the VLA are `"measured"`, and the HLA and the spin rate are `"measured"` or absent under the rules of the table.
+- **`spin_if_none`** (the decision of the owner is open). Three choices: `"refuse"`: do not send, the reason is "no spin: select a club"; `"default"`: send `spin_default_rpm` (default `DEFAULT_SPIN_RPM`, 3000 rpm, a guess near the spin of a driver); `"zero"`: send 0. The default is `"refuse"`: the one constant `DEFAULT_SPIN_IF_NONE` sets it.
+- **Plausible ranges.** A shot with a value out of its range is not sent, and the reason names the value: ball speed more than 0 and at most 100 m/s (`MAX_BALL_SPEED_MPS`: more than any golf shot); VLA -10 to 60 degrees (the help pages give 0 to 45; a live test accepted 50); HLA -45 to 45 degrees and spin axis -45 to 45 degrees (the help pages, [vision-frames.md §10.1](vision-frames.md)); spin rate 0 to 15000 rpm (`MAX_SPIN_RPM`). The ranges apply also to a result of an analyzer of the app.
+- **A shot that does not go is visible.** Each shot record that is not sent gives one status text (`OpenGolfSimSnapshot.last_refusal`, the event `OpenGolfSimStatus.last_refusal`) and one message with the reason, for example "OpenGolfSim record 3 not sent: the spin rate is none: no spin: select a club." A missed-shot record, a false trigger, a bad capture and a manual trigger stay quiet (debug log only). A sent shot shows the notes of the rule in its status text, in its message and in `notes`.
 
 ## 5. Transport rules
 
 - Default host: `127.0.0.1`.
 - Default port: `3111`.
-- Each TCP send writes one JSON object and one newline.
-- The adapter uses a finite socket timeout.
-- The adapter does not block the capture core.
-- A connect or socket-write failure gives `"send failed (not sent): ..."`.
+- Each TCP write sends one JSON object and one newline, spaced from previous writes.
+- The adapter uses a finite socket timeout and bounded queue (`max_queue`, dropping oldest queued shots when full).
+- In persistent session mode, the worker maintains a socket, sends `device` status (`ready`/`busy`), receives `player`/`result` events, and reconnects automatically without blocking the capture core.
+- **Reconnect rule (persistent mode).** After each loss of the connection (OpenGolfSim closes it, a read or write error, connect refused, connect timed out) the next connect waits. The first wait is `reconnect_s` (`RECONNECT_INTERVAL_S`, 2 s). Each further failure in a row doubles the wait, up to `reconnect_max_s` (`RECONNECT_MAX_S`, 15 s). A connection that lasted `STABLE_CONNECTION_S` (5 s) or more resets the wait to `reconnect_s`. Thus, when OpenGolfSim starts after FlopShot, the connection comes within 15 s plus one connect time-out.
+- **Status on a change only.** The worker gives one `"connected"` when the connection comes, and one `"disconnected: <reason>"` when it goes or when the first attempt fails. A failed attempt while the state is already "disconnected" gives no status. The bridge gives one message to the user for each such change.
+- **A shot does not wait for the back-off.** If there is no connection when a shot is next, the worker makes one connect attempt at once. If that attempt fails, or the connection is lost before the shot line is written, the shot is not sent (`"send failed (not sent): ..."`). A shot causes at most one extra attempt.
+- The persistent socket is non-blocking. Each wait of the worker is at most `IO_SLICE_S` (0.1 s) and the worker examines `close()` after each wait. Thus the worker ends within about 0.1 s after `close()`, also while it waits for an answer (a name look-up of a host name can take longer).
+- A connect or socket-write failure gives `"send failed (not sent): ..."`. A connect without an answer (refused or timed out; on Windows a refused local port can time out) gives a plain text with the technical reason after it: `"disconnected: no answer from 127.0.0.1:3111 (is OpenGolfSim running?) [timed out]"`, and the same text in the `"send failed (not sent): ..."` of the shot.
+- **One outcome for each shot.** `submit` gives the shot a token (the bridge gives its own). Each shot gets exactly one status, and `on_shot_status(token, text)` names the token: `"sent..."`, `"send failed..."`, or `"send warning: queue full, dropped oldest queued shot"` (not sent). The bridge finds the record by the token, not by the place in a list. Without `on_shot_status` the status goes to `on_status`, and the drop warning names the token in its text.
+- **No write after `close()`.** The worker examines `close()` immediately before it writes a shot (after the spacing wait; in per-shot mode after the connect), under the lock of `close()`. After `close()` returns, no shot write starts. A shot that is not written for this reason, and each queued shot that `close()` drops, gives `"send failed (not sent): output closed"`.
 - A JSON refusal (`status >= 400` or `Code >= 400`) or invalid JSON gives `"send failed: ..."`.
 - A successful write with no response before timeout gives `"sent (no acknowledgement)"`.
 - A send failure does not change a shot record or stop capture recording.
-- `on_status` may be called from the worker thread or from the thread calling `close()`.
-- `close()` drops unstarted queued shots and waits for the worker thread so `"closed"` is emitted last.
+- `on_status` and `on_event` may be called from the worker thread or from the thread calling `close()`.
+- `OpenGolfSimOutput.close(timeout_s)` drops unstarted queued shots, stops the worker and waits at most `timeout_s` for it (`0`: no wait). The worker gives `"closed"` last.
+- **Non-blocking rule.** The core thread calls the bridge (`OpenGolfSimBridge`): `configure` (the command `SetOpenGolfSim`), the delivery of a record and of an `analysis.json`, `send_test_shot` (the command `TestOpenGolfSim`), the ball gate (`device` status) and `snapshot`. None of these calls waits on the network or on the worker thread: they only put work in the queue of the worker. `configure` retires the old output with `close(0)`: its daemon worker ends by itself (persistent mode: within about 0.1 s; per-shot mode: after the send that runs). The bridge ignores each later status of a retired output, except the outcome of a shot: it gives the message of its record (an outcome after "off" is "not sent: output closed", level info). The retire-and-start sequence of `configure` is one step: a second `configure` from another thread waits for it (no network wait is in it). At the app end, `OpenGolfSimBridge.close()` waits at most `CLOSE_WAIT_S` (0.5 s) for the worker.
+- `OpenGolfSimConfig.timeout_s` (connect, write, wait for the answer) is more than 0 and at most `MAX_TIMEOUT_S` (10 s).
 
 ## 6. Validation
 
@@ -115,7 +118,7 @@ The adapter rejects:
 - a port outside `1` through `65535`, or a Boolean/float port;
 - a non-finite, Boolean, or invalid `timeout_s`.
 
-The adapter does not reject launch or spin-axis angles outside the documented `0`–`45` / `-45`–`45` ranges as long as they are finite numbers.
+The adapter (`OpenGolfSimShot`) does not reject launch or spin-axis angles outside the documented `0`–`45` / `-45`–`45` ranges as long as they are finite numbers. The rule of the values (section 4.1) refuses a value out of its plausible range before it comes to the adapter.
 
 ## 7. Not on the first plugin
 
@@ -126,3 +129,64 @@ The first plugin does not:
 - replace shot calculation;
 - make a hardware false trigger into a shot;
 - send missed shots or incomplete records.
+
+## 8. Send a recorded session (`flopshot-opengolfsim-send`)
+
+The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the rule of the values and the transport of this document: `decide_shot` (section 4.1, with the options of section 8.2) and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
+
+    flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
+                              [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--allow-estimated]
+                              [--missing-hla-as-zero] [--spin-if-none RPM]
+
+For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count; the line of the record names each of them. The command sends one shot line for each record, on one connection for each shot.
+
+**Each run sends each selected shot again.** The command keeps no record of what it sent. Two runs on the same records give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
+
+### 8.1 The gates of sections 4 and 7 for a recorded session
+
+Sections 4 and 7 give the gates of the live output. For a recorded session the command applies them as this table tells. Where the table differs from sections 4 and 7, the table is the rule of this command; sections 4 and 7 stay the rule of the live output.
+
+| Gate of the live output (section) | For a recorded session |
+| --- | --- |
+| Never a `MissedRecord` (4, 7) | Applies: never sent. |
+| Not marked `false_trigger` or `bad_capture` (4, 7) | Applies: never sent. |
+| Not a `manual` trigger, unless configured (4) | Applies, and stricter: a manual trigger in each letter case (`"Manual"`, `"MANUAL"`) is never sent, and no option sends it. |
+| The trigger (not a gate of section 4: the live output sends a record without a trigger or with an unknown trigger word) | Stricter: only the shot triggers `"radar"` and `"mic"` ([shot-record-format.md](shot-record-format.md), section 4) are sent. A record without a trigger or with another trigger word is never sent. The trigger is `trigger` of `shot.json`, else `trigger` of the controller record. |
+| Pass the required checks (`checks.verdict`) and the ball-seen check (`checks.is_real_shot`) (4) | Does not apply. The analysis examined the images, and the value status of the result is the gate. The line of the record shows the failed check as a note. |
+| Never an incomplete record (4, 7) | Does not apply to a record without a controller record: the analysis result decides. A missed-shot record and a `.partial` folder are never sent. |
+| Only `analysis.json` with `origin` `"live"` (4) | Does not apply. The command sends the best result of section 12.2 with the origin `"live"`, `"replay"` or `"benchmark"`. A result of another origin is not sent. |
+| The rule of the values (4.1; the live output sends estimated values by default) | Applies with the options of this command, strict by default: the table of section 8.2. |
+| Do not make a hardware false trigger into a shot (7) | Applies through the label false trigger and the trigger rule above. |
+
+### 8.2 Rule of the values
+
+The command uses the rule of the values of section 4.1 (`decide_shot`) with its own options (`session_send.value_rules`): strict by default, because it is an explicit tool. For the spin axis a 0 for the status `"none"` is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
+
+| Value | Sent by default | Option |
+| --- | --- | --- |
+| Ball speed, VLA | `"measured"` only | `--allow-estimated`: also `"estimated"` |
+| HLA | `"measured"` only | `--allow-estimated`: also `"estimated"`. `--missing-hla-as-zero`: a record with HLA `"none"` goes with HLA 0. |
+| Spin rate | `"measured"` or `"estimated"` (until Vision 8 the spin rate comes from the spin model and is always `"estimated"`) | `--spin-if-none RPM` (0 to 15000 rpm): a record with spin rate `"none"` goes with this spin rate |
+| Spin axis | `"measured"` or `"estimated"`; `"none"` goes as 0. Another status: not sent. | - |
+| `result` | `"ok"`. `"failed"` is never sent. | `--allow-estimated`: also `"partial"` (the reader of section 4 sends `"partial"` only with estimated values enabled) |
+
+A value with the status `"measured"` or `"estimated"` must be a finite number (not negative for the ball speed and the spin rate), and in the plausible range of section 4.1. A record that the rule refuses is not sent. Its line tells the reason and the option. A value that the conversion cannot send (for example a ball speed so large that it is not finite in mph) gives a "not sent" line for its record, and the next records follow.
+
+### 8.3 Other rules
+
+- `--analyse` first does the analysis with the code of `flopshot-analyse` for each selected shot record that has no result. That analysis takes the session lock and writes the result files (and the lock file `session.lock`). If an app has the session open and a selected record needs the analysis, the command stops with the exit status 3 and sends nothing. If each selected shot record has a result, `--analyse` does nothing, and the command does not take the lock.
+- Without `--analyse` the command only reads. It does not take the session lock and it changes no file of the session.
+- `--dry-run` prints each shot line that the command would send, and opens no connection.
+- `--gap SECONDS` (default 5, 0 to 60): the wait between two sent shots. No wait after the last shot and none with `--dry-run`. Section 2 tells that two messages in one read buffer give an error; the command uses one connection for each shot, but OpenGolfSim very probably also cannot play several shots that arrive together. **The right gap is not measured on OpenGolfSim yet.**
+- If the connection fails (refused, timed out), the command does not try the next records. An answer of OpenGolfSim that refuses one shot (`Code` or `status` 400 or more) does not stop the next records.
+- If OpenGolfSim received the shot but its answer is not understood (not JSON, not an object, too long), the line says that the shot was delivered and the answer was not understood. The shot can be in OpenGolfSim: look in OpenGolfSim (`RECENT SHOTS`) before you send that record again. The exit status is 1. The next records follow.
+- An error in the handling of one record gives a "not sent" line for that record. The next records and the summary follow.
+- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary. The summary names at most 5 selected record numbers that are not in the session, then their count.
+
+Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, a shot was delivered with an answer that is not understood, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, a trigger that is not a shot trigger) do not change the exit status.
+
+From a synthetic session to OpenGolfSim in three commands (the host README gives the details):
+
+    uv run flopshot-synth session data --seed 7 --shots 3 --scale 0.25
+    uv run flopshot-analyse data\<session folder>
+    uv run flopshot-opengolfsim-send data\<session folder> --allow-estimated --missing-hla-as-zero

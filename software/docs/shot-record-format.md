@@ -14,6 +14,7 @@ Issue #21 is the record of this specification.
 **Status: draft.** The storage package of the capture app (`flopshot.storage` in `software/host`) writes and reads this format. No data set uses it at this time.
 The folder [examples/shot-record/](examples/shot-record/) has one example session with one shot. The images and the radar data of the example are synthetic. They are not from a camera or a radar.
 The generator of synthetic sessions (package `flopshot.synth`, command `flopshot-synth`, task V2-T2) also writes this format, through the storage package. Its sessions have the synthetic mark (section 6.1), and each record has the file `truth.json` (section 13).
+The calibration records of section 6.5 are designed, not implemented (task V3-T10, issue #133).
 
 ## 3. Rules
 
@@ -45,6 +46,8 @@ The data root is a folder on the local disk of the capture computer. The default
                 0003_missed\                   one record: a missed shot that the user reported
                 0004_shot.partial\             a record that is not complete: ignore it
             orphans\                           camera frames that the app could not match to a shot
+            calibrations\                      the calibration records of the session (section 6.5; designed, not implemented)
+                0001_calibration\              one session calibration
 
 ### 4.1 Names
 
@@ -666,6 +669,7 @@ Each object has `utc` (time) and `type` (text). The other fields depend on the t
 | `orphan_frame` | A camera frame with no shot. Fields: `camera`, `file`. |
 | `controller` | The link connected, disconnected, or found a restart. Fields: `event` (`"connect"`, `"disconnect"`, `"restart"`), `boot` (the restart count), `hello` (the `hello` record, or `null`). |
 | `error` | An error. Fields: `source`, `text`. The source `"storage"` is the storage writer: a record or a file that it could not write, a problem in the data of a record (section 3), or a rename that Windows refused. |
+| `calibration` | The app completed a calibration record (section 6.5, designed, not implemented). Fields: `calibration_number`, `status`. The field `recovered` (`true`) as for `record`. |
 
 ### 6.3 link.log
 
@@ -688,6 +692,64 @@ Camera frames that the app could not match to a shot. The name is `<utc>_<camera
 If a file with that name exists (two frames of one camera with the same time), the app adds `_2`, `_3` and so on: `2026-12-20T19-30-05-123456Z_a_2.png`. It does not overwrite a file.
 
 The `orphan_frame` event tells about each file.
+
+### 6.5 Calibration records (designed, not implemented)
+
+**Status: designed for issue #133 (task V3-T10), not implemented.** The storage package does not write or read calibration records at this time. The calibration flashes (issue #132, task V3-T9) and the fixture solver (issue #78, task V3-T4) do not exist. Task V3-T10 implements this section. It can change it before the implementation; then it changes this section and section 11.
+
+A calibration record keeps the frames of one session calibration and the data that the fixture solver needs ([vision plan](vision-plan.md), section 4.4, step 4). Thus a later program can run the fixture solver again on the same frames, and examine the aim, the level, the distance and the scale check of the session. This is the smallest data for that purpose. The watch frames of the tee watcher stay not stored (section 5.8, [capture app design](capture-app-design.md), section 7.3).
+
+Folder (section 4):
+
+    <session folder>\
+        calibrations\
+            0001_calibration\              one session calibration
+                calibration.json             the record (fields below); the app writes it last
+                cam_a_0.png, cam_b_0.png     the calibration frames, one file for each frame
+                cam_a_1.png, cam_b_1.png     ...
+                fixture.json                 a copy of the fixture definition that the app used
+                link.txt                     the controller lines of the calibration frames
+            0002_calibration.partial\       a calibration record that is not complete: ignore it
+
+Rules:
+
+- **Name.** `<number>_calibration`. `<number>` has 4 digits, starts at 0001 in each session and increases by 1 for each session calibration. It is the sequence number of the calibration record (issue #133), the field `calibration_number` of `calibration.json`. It is a different sequence from the record numbers of `records\`. A session can have more than one calibration record (for example a new session calibration after a movement, task V3-T7). The app does not use a number again, also if a folder stays `.partial`.
+- **The rules of section 3 apply:** the app does not delete a calibration record; it writes the files one time; it writes into a `.partial` folder and renames it when all files are complete; it writes `calibration.json` last; it completes the `.partial` folders with a valid `calibration.json` when it opens or ends the session.
+- **A calibration that fails is kept.** The app writes the calibration record when the frames are complete, also if the fixture solver then fails or the user cancels. The result of the fixture solver tells the failure, not the absence of the record.
+- **The images** have the format of section 5.4 (PNG 8 bits grey, or the JPEG data without change) and the names `cam_<camera>_<frame>.<extension>`. `<frame>` is the index of the calibration frame in the record, from 0. Each calibration frame is one camera trigger of the calibration command (issue #132).
+- **`link.txt`** has the controller lines of the calibration frames (the records of the calibration command, issue #132), with the rules of section 3.
+- **`fixture.json`** is a copy, without change, of the fixture definition data that the app gave to the fixture solver ([calibration fixture specification](calibration-fixture-spec.md), section 13). The user can measure the printed part again and change the definition later. The copy keeps the definition of this calibration.
+- **The camera calibration is not copied in this design.** The record keeps only its identifier `calibration_id`. Open point for Vision 3 (tasks V3-T2 and V3-T10): copy the file of the camera calibration into the record, as `fixture.json`, if the app can replace or delete that file later. Task V3-T2 (issue #76) defines the file.
+- **The identifier.** When the app starts a session calibration, it makes its `session_calibration_id` ([vision design](vision-design.md), section 6.6) and writes it into `calibration.json`. The result of the fixture solver in `session.json` (task V3-T5) and `session_calibration_id` of each analysis result (section 12) use the same value. Thus the identifier of a result gives its calibration record, and the folder number gives the identifier.
+- **The result.** The calibration record does not contain the result of the fixture solver. The result that the app used goes into `session.json` with the `session_calibration_id` and the `calibration_number` of the calibration record (task V3-T5, issue #79; its fields are the result of the [calibration fixture specification](calibration-fixture-spec.md), section 14.5). A later run of the fixture solver does not change the calibration record. It can add a result file to the folder with the rule of section 3 (a new file with a temporary name, then a rename). Task V3-T4 gives its name and its fields.
+
+Fields of `calibration.json`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | text | `"flopshot-calibration"` |
+| `format_version` | number | `1` |
+| `calibration_number` | number | The sequence number (the number of the folder) |
+| `session_calibration_id` | text | The identifier of this session calibration (rule "The identifier" above) |
+| `session_id` | text | The `session_id` of the session |
+| `start_utc` | time | When the app started the session calibration |
+| `created_utc` | time | When the app completed the record, as in `shot.json` (section 5.1) |
+| `app` | object | `version`, `commit`, as in `shot.json` |
+| `controller` | object | The `hello` record of the controller at that time (firmware version and protocol version), or `null` |
+| `clock` | object | The relation of the controller clock and the computer clock, as in `shot.json` (section 5.3), or `null` if the app had none |
+| `calibration_id` | text or `null` | The identifier of the camera calibration that the app had for the session (task V3-T2, issue #76), the same name as in the [vision design](vision-design.md), section 6.6, and in the analysis result. The fixture solver uses it. `null` if none. |
+| `fixture_id` | text | The `fixture_id` of the fixture definition, as in `fixture.json` |
+| `level_reference` | text or `null` | The answer of the user about the spirit level of the fixture (issue #79): `"mat"` (the mat was not made level) or `"spirit_level_adjusted"` (the user made the mat level with the spirit level). The same values as `level_reference` of the [vision design](vision-design.md), section 6.6. The app asks the question before the calibration frames. `null`: no answer. |
+| `cameras` | object | `a` and `b`, with the fields of section 5.4: `status`, `device`, `frames`, `error`. Each object in `frames` has the fields of section 5.4: `frame`, `status`, `file`, `width`, `height`, `encoding`, `trigger_us`, `trigger_utc`, `flash_us`, `frame_utc`, `frame_delay_ms`, `error`. `flash_us` gives the times of the calibration flashes in the exposure of the frame. |
+| `settings` | object | `controller`: the flash settings that the controller used for the calibration frames (for example the number of flashes, the flash width and the time between the flashes; issue #132 gives the names). `cameras`: the camera settings (`exposure`, `gain` and the other controls), as `settings.cameras` of `shot.json` (section 5.4). |
+| `status` | text | `"ok"` (all the calibration frames are there), `"partial"` (some frames are missing) or `"failed"` (no frame) |
+| `error` | text or `null` | The reason, if `status` is not `"ok"` |
+
+`calibration.json` gives the times of the flashes and of the frames, the flash settings and the exposure. Thus a later program can examine the light of each frame against the settings (for example the brightness of the fixture balls against requirement FX-1, [calibration fixture specification](calibration-fixture-spec.md), section 5.4).
+
+Event: when the app completes a calibration record, it adds the event `calibration` to `events.jsonl` (section 6.2), with the fields `calibration_number` and `status`. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session, as for the event `record` (section 3).
+
+A reader of an older program: the folder `calibrations` is a new optional folder of the session. A reader that does not know it reads only `records` and `orphans` (section 4) and ignores the folder. The storage package of this time does this: it lists only `records\`. Thus the records and the counts of `session.json` (section 6.1) do not change. The data set export ([data set export](dataset-export.md)) copies only record folders: an exported data set has no calibration records. It also ignores the event type `calibration` (the counts use only the types of section 6.2). A calibration record of a synthetic session has no truth file in this design: the generator gives the truth of the fixture through its Python interface only (section 13.1). Open point for task V3-T8 (issue #82): a truth file for a synthetic calibration record. A session without the folder `calibrations` has no calibration record: a session of an older app, or a session without a session calibration. A reader must accept it. No change of `format_version` (section 10).
 
 ## 7. Club names
 
@@ -738,6 +800,7 @@ Estimates. Nobody measured them.
 | Radar data of one shot (150 ms) | 0.06 MB |
 | One shot record | 0.5 MB to 2 MB |
 | One missed-shot record | Approximately 8 MB (radar data and `link.txt`) |
+| One calibration record (section 6.5) | 0.2 MB to 1 MB for each image: two images for each calibration frame. Task V3-T9 gives the number of calibration frames. |
 | 10 000 shots | 5 GB to 20 GB |
 
 The app warns when the free space is less than 10 GB. It does not arm the strobe when the free space is less than 2 GB, and it disarms after the current record if the free space goes below 2 GB while the strobe is armed.
@@ -766,13 +829,15 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Synthetic sessions (issue #70). New optional field: `synthetic` in `session.json` (section 6.1). New optional file in the record folder: `truth.json` (section 13), with its own `format_version`. The tee watcher does not take a camera delay from a synthetic session (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Played sessions (issue #131). New optional object `played` in the synthetic mark of `session.json` (section 6.1). `truth.json` of a played record: moved times and the object `played` (section 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 | 1 | 2026-12 | Controller protocol version 4 (firmware 0.6.0, issue #162). Clarifications, no change of the data: `controller_record` can have the fields `mic_blank_us` and `mic_blanked` (section 5.1); `tee` and `link.txt` apply to protocol version 3 or later (sections 5.1 and 8). The check `impact_time` adds a sentence to its text when `mic_blank_us` is not `null`. Its result does not change. No change of `format_version` (section 10). |
+| 1 | 2026-12 | Club head model with a contact phase (issue #166). `truth.json`: `times.impact_us` has a value for a shot with a contact phase, else `null` (section 13.2); the new field `in_contact` of each flash (section 13.2); `at_rest` means "the flash ends before the impact" (before: "before the launch"; the same for a shot without a contact phase, because then the impact is at the launch); new fields of the object `club` and `separation_us` with the moved times of a played record (sections 13.4 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`: a reader of version 1 can read each file, the old meaning of `at_rest` applies without change to all the records without the club head, and only synthetic records with the club head have a contact phase (a reader that knows `in_contact` can tell these flashes apart). |
+| 1 | 2026-12 | Calibration records, designed, not implemented (issues #168 and #133). New optional folder `calibrations` in the session folder with one folder `<number>_calibration` for each session calibration: `calibration.json`, the calibration frames, `fixture.json` and `link.txt` (section 6.5). New event type `calibration` (section 6.2). A reader that does not know the folder reads the session as before. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
 The analysis (package `flopshot.analysis`) calculates the shot data of one shot record. This section gives the files that it adds to the record folder.
 Issue #65 is the record of this section.
 
-**Status: draft.** The analysis (Vision 4) does not exist at this time. Only the benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. Until Vision 4, its result has no values (the empty analysis). The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
+**Status: draft.** The benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. The replay tool `flopshot-analyse` (task V4-T6) writes them with the origin `"replay"`. The live analysis in the app (task V5-T1) does not exist at this time. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
 
 This section gives the encoding and the file mechanics: the file names, the fields, the names of the methods and of the flags, and who writes the file. [The vision design](vision-design.md) gives the rules: the steps of the analysis, the rule of the value status, the rule of each quality flag and the calculation of the confidence. [The vision frames](vision-frames.md) give the frames, the axes and the signs.
 
@@ -822,8 +887,8 @@ Which file to read:
 
 | Purpose | File |
 | --- | --- |
-| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9) |
-| The best shot data of the record | The analysis result with the highest `analysis_version` (compared as version numbers), then the highest `run` |
+| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9). The command `flopshot-opengolfsim-send` keeps no record of what it sent: no file tells which result it sent, or when. |
+| The best shot data of the record | The analysis result with the highest `analysis_version` (compared as version numbers), then the highest `run` (`flopshot.storage.results.best_result`; a file whose `analysis_version` is not a version number does not count) |
 | A comparison of the runs | All analysis result files, in the sequence of `run` |
 
 A reader that cannot read the `format_version` of a file uses the file with the highest `run` that it can read. It tells the user that a newer result exists.
@@ -1038,7 +1103,7 @@ Section 12.11 gives an example.
 
 The OpenGolfSim output (issue #59) sends the shot data of an analysis result to OpenGolfSim. The analysis side gives these guarantees:
 
-- The output sends only the shot data of `analysis.json` with `origin` `"live"`. A result of the replay tool or of the benchmark does not go to OpenGolfSim.
+- The live output sends only the shot data of `analysis.json` with `origin` `"live"`. It does not send a result of the replay tool or of the benchmark. The one exception is the command `flopshot-opengolfsim-send` ([OpenGolfSim shot output](opengolfsim-output.md), section 8): the user starts it to send the results of a recorded session, also with `origin` `"replay"` or `"benchmark"`. It is not the live output. It reads the best result of section 12.2. It changes no file, except with `--analyse`: then it first writes the missing result files with the code of the replay tool (and takes the session lock, `session.lock`).
 - In the app, the output gets a result only after its `analysis.json` is on the disk (section 12.1). Thus each result that the output can send is in the record folder.
 - No program changes or deletes that file (section 12.2). Thus the result that went to OpenGolfSim stays.
 - The file gives the value status of each value. The output decides what it sends for each status.
@@ -1246,7 +1311,7 @@ Issue #70 is the record of this section.
 | `generator` | object | `name` (text, `"flopshot-synth"`), `version` (text, the version of the program) |
 | `shot` | object | The shot data: the six keys of section 12.5 (`ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg`). Each value is a number. `club_speed_mps` is `null` if the shot has no club speed. `spin_axis_deg` is `null` if the vision frames (section 8.3) do not define it. |
 | `launch` | object | The vectors of the launch: `v_target_mps` (the velocity of the ball immediately after the impact, in the target frame), `omega_target_radps` (the spin vector, in the target frame, radians per second), `v_unit_mps` (the velocity in the unit frame) |
-| `times` | object | `flash_us`: the start of each flash of the frame, in controller time (as `flash_us` of section 5.4). `launch_us`: the time when the ball leaves the position at rest, in controller time (the definition of section 12.6). `impact_us`: `null` (the generator has no model of the impact). |
+| `times` | object | `flash_us`: the start of each flash of the frame, in controller time (as `flash_us` of section 5.4). `launch_us`: the time when the ball leaves the position at rest, in controller time (the definition of section 12.6). `impact_us`: the start of the contact of the club face and the ball, in controller time, for a shot with the contact phase of the club model (section 13.4, `club`). `null` for a shot without a contact phase (a scene without the club head). |
 | `ball_at_rest` | object | The ball before the impact: `position_unit_m` (`p0_unit`), `position_fixture_m` (the same point in the fixture frame), `cameras` (`a` and `b`: the image of the ball, table below) |
 | `geometry` | object | The position of the unit for this shot: `R_unit_fixture`, `t_unit_fixture` and `distance_m`, as in the session calibration ([vision design](vision-design.md), section 6.6). A different value in two records of one session is a unit that moved. |
 | `rig` | object | The two cameras: `cameras` (`a` and `b`: the fields of `CameraModel`, [vision design](vision-design.md), section 6.5: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist`, `width_px`, `height_px`), `R_unit_cam_b`, `t_unit_cam_b`, `baseline_m` (the length of `t_unit_cam_b`), `sensors` (`a` and `b`: the model of the sensor: size, pixel pitch, full well, gain, read noise, black level, bits) |
@@ -1264,7 +1329,8 @@ Fields of each object in `flashes`:
 | `start_us` | number | The start of the flash, in controller time |
 | `t_us` | number | The time of the images of this flash: `start_us` + `width_us` / 2 ([vision design](vision-design.md), section 6.3) |
 | `width_us` | number | The flash width |
-| `at_rest` | true or false | `true`: the flash ends before the launch. The image of this flash is the ball at rest. |
+| `at_rest` | true or false | `true`: the flash ends before the impact (`times.impact_us`, or `times.launch_us` for a shot without a contact phase). The image of this flash is the ball at rest. |
+| `in_contact` | true or false | `true`: `t_us` is in the contact phase of the club (from `times.impact_us` to the separation, section 13.4, `club`). The ball touches the club face: its image is not on the line of the free flight, and the club can cover a part of it. `false` for a shot without a contact phase. The benchmark reports these images apart (`in_contact` of `centres.csv`). |
 | `p_unit_m` | list | The centre of the ball at `t_us`, in the unit frame |
 | `p_target_m` | list | The same point in the target frame ([vision frames](vision-frames.md), section 7) |
 | `v_unit_mps` | list | The velocity of the ball at `t_us`, in the unit frame |
@@ -1322,12 +1388,12 @@ The first record of the session of `flopshot-synth session <data root> --seed 7`
            "strobe": {"position_unit_m": [-0.1, -0.08, 0.0], "e_per_us_at_ref": 700.0, "ref_distance_m": 0.5},
            "render": {"supersample": 8, "blur_samples": 8, "shading": "lambert"}},
  "flashes": [
-  {"frame": 0, "flash": 0, "start_us": 29998794, "t_us": 29998800.0, "width_us": 12, "at_rest": true,
+  {"frame": 0, "flash": 0, "start_us": 29998794, "t_us": 29998800.0, "width_us": 12, "at_rest": true, "in_contact": false,
    "p_unit_m": [-0.0986, 0.0019, 0.5875], "p_target_m": [0.0, 0.0, 0.0], "v_unit_mps": [0.0, 0.0, 0.0],
    "cameras": {"a": {"x": 415.4398, "y": 403.8888, "r": 48.7875, "centre_x_px": 415.7353, "centre_y_px": 403.883,
                      "ellipse": {...}, "depth_m": 0.5875, "range_m": 0.5957, "visible": true},
                "b": {...}}},
-  {"frame": 0, "flash": 1, "start_us": 30000294, "t_us": 30000300.0, "width_us": 12, "at_rest": false,
+  {"frame": 0, "flash": 1, "start_us": 30000294, "t_us": 30000300.0, "width_us": 12, "at_rest": false, "in_contact": false,
    "p_unit_m": [-0.08, -0.0036, 0.5912], "p_target_m": [0.0191, 0.0012, 0.0051], "v_unit_mps": [62.022, -18.4677, 12.3747],
    "cameras": {"a": {"x": 458.8655, "y": 391.3497, "r": 48.3643, "centre_x_px": 459.1008, "centre_y_px": 391.3603,
                      "ellipse": {...}, "depth_m": 0.5912, "range_m": 0.5966, "visible": true},
@@ -1350,18 +1416,45 @@ Words in this section:
 - "The image of a ball" has the fields of the table of the image of the ball in section 13.2.
 - A rotation `R_a_b` changes a vector of frame `b` to frame `a`: `p_a = R_a_b p_b` ([vision frames](vision-frames.md), section 3).
 
-**`club`**: the club head and the shaft. The reference point of the club is the centre of the face. At the impact it touches the ball at rest. The club turns on a circle (the arc) in the swing plane. The model has no contact time: the impact is at `times.launch_us`. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12).
+**`club`**: the club head, the hosel and the shaft (issue #166). The reference point of the club is the point of the face that touches the ball at the impact. The club turns on a circle (the arc) in the swing plane. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12). The module `flopshot.synth.objects.club` gives the model and its sources. In short:
+
+- The head is a union of simple solids: for a `"driver"`, a box for the front of the head (the face) and an ellipsoid for the body; for an `"iron"` and a `"wedge"`, a thin box for the blade and a box behind it at the bottom. The face has the dynamic loft `loft_deg` and the face angle `face_angle_deg`: the vertical launch angle and the horizontal launch angle of the shot, divided by `launch_ratio`.
+- The contact phase: the ball touches the face from `contact_us` (the impact) to `separation_us`. The contact time `contact_time_us` comes from the Hertz law (approximately 450 µs for a driver at 45 m/s). The ball is compressed by 0 to `compression_max_m` during the contact. The time of the force on the ball has its centre at `times.launch_us`. Thus `times.launch_us` keeps the definition of section 12.6, and `contact_us` = `times.impact_us` = `launch_us` − `contact_time_us` × e / (1 + e), with e = `restitution_normal`. For e = 1 this is half the contact time ([vision design](vision-design.md), section 8.6 step 5 and assumption A9). For e less than 1 it is less than half the contact time.
+- The head speed after the impact `speed_after_mps` comes from the momentum along the club path, with `head_mass_kg` and `ball_mass_kg`.
+- `ClubOptions(contact_time_us=0)` gives the model without a contact phase: the impact is at `times.launch_us`, `contact_time_us` is 0 and `times.impact_us` is `null`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `kind` | text | The shape of the head: `"driver"` (also the woods and the hybrids), `"iron"` or `"wedge"` |
 | `hand` | text | `"right"` or `"left"`: the hand of the player, from the position of the unit |
 | `club_speed_mps` | number | The speed of the reference point before the impact. It is equal to `shot.club_speed_mps`. |
-| `speed_after_mps` | number | The speed of the reference point after the impact (less than the ball speed) |
-| `contact_us` | number | The time of the impact in the model (controller time) |
+| `speed_after_mps` | number | The speed of the reference point after the separation (less than the ball speed) |
+| `head_mass_kg`, `ball_mass_kg` | number | The masses of the momentum |
+| `loft_deg`, `face_angle_deg` | number | The dynamic loft and the face angle at the impact (degrees) |
+| `launch_ratio` | number | The launch angles divided by the loft and by the face angle |
+| `normal_fixture` | list | The face normal at the impact (fixture frame, unit vector toward the target) |
+| `reference_fixture_m` | list | The reference point at the impact (fixture frame) |
+| `contact_us` | number | The time of the impact (controller time). It is equal to `times.impact_us` (or to `times.launch_us` without a contact phase). |
+| `separation_us` | number | The time when the ball leaves the face (controller time) |
+| `contact_time_us` | number | `separation_us` − `contact_us` (a duration, µs) |
+| `restitution_normal` | number | e: the restitution along the face normal, from the shot data and the momentum |
+| `compression_max_m` | number | The largest compression of the ball during the contact |
 | `arc` | object | `centre_fixture_m` (the centre of the arc), `axis_fixture` (the axis of the turn, a unit vector), `radius_m`, `plane_deg` (the angle of the swing plane above the horizontal) |
-| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
-| `flashes` | list | One object for each flash, in the sequence of `flash_us`: `flash`, `t_us`, `before_impact` (`true` if `t_us` is before the impact), `p_fixture_m` and `p_unit_m` (the reference point), `v_unit_mps` (its velocity), `cameras` (`a` and `b`: the image of the reference point, and `ball_covered`) |
+| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `face_width_m`, `face_height_m`, `hosel_length_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
+| `flashes` | list | One object for each flash, in the sequence of `flash_us` (table below) |
+
+Fields of each object in `flashes` of `club`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `flash`, `t_us` | number | The flash and the time of its images |
+| `before_impact` | true or false | `true` if `t_us` is before `contact_us` |
+| `in_contact` | true or false | `true` if `t_us` is from `contact_us` to `separation_us` |
+| `p_fixture_m`, `p_unit_m` | list | The reference point |
+| `v_unit_mps` | list | The velocity of the reference point |
+| `normal_unit` | list | The face normal (unit frame) |
+| `ball_gap_m` | number | The distance of the ball from the face plane along the normal. Negative: the ball is compressed (in the contact phase). |
+| `cameras` | object | `a` and `b`: the image of the reference point, and `ball_covered` |
 
 `ball_covered` is the part of the silhouette of the ball of that flash (0 to 1) that the club covers in that camera, at `t_us`. The club covers a point of the ball when it is nearer to the camera on the same line of sight. `null` if the ball is behind the camera. The benchmark can compare it with the quality flag `club_overlap` ([vision design](vision-design.md), sections 5 and 10.1).
 
@@ -1403,7 +1496,7 @@ The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)�
 
 The app writes `truth.json` into each record of a played session (section 6.1, task V2-T7). It writes it into the `.partial` folder of the record before the other files, through the storage writer (section 13.1). The file is the `truth.json` of the source record with these changes:
 
-- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us` and `contact_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`) do not move.
+- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us`, `contact_us` and `separation_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`, `contact_time_us`) do not move.
 - `record` and `session_id` are those of the new record.
 - One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number).
 

@@ -26,11 +26,18 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 
 ## 2. Status
 
-**Status: draft, revision 2, 8 December 2026.** No code of the analysis exists at this time.
-Revision 2 includes the results of an independent review and the decisions of the owner of 8 December 2026. The most important decision: the unit is 0.5 m to 0.7 m from the ball (was 0.5 m to 1.0 m). Section 9.9 gives the reason.
-Two reviewers examine this document. The code of Vision 2 and Vision 4 starts after their approval.
+**Status: draft, revision 3, 11 December 2026.** The code of the tasks V4-T1 to V4-T4, V4-T6 and V4-T8 is in the package `flopshot.analysis` (section 12.1). Revision 3 is the design revision of issue #168: it puts the decisions of the owner of 10 December 2026 and the results of the camera geometry study, of the club head model and of the simulator into this document.
 
-The position of camera B relative to camera A is not designed. This document uses the symbol `b` (the baseline) and the angle `γ` (the angle between the two lines of sight at the ball). The numbers for `b` in section 9 are assumptions. The camera geometry study (task V2-T6, issue #74) gives the real requirement.
+| Revision | Date | Change |
+| --- | --- | --- |
+| 1 | 8 December 2026 | First version (task V1-T1, issue #63) |
+| 2 | 8 December 2026 | The results of an independent review and the decisions of the owner of 8 December 2026. The most important decision: the unit is 0.5 m to 0.7 m from the ball (was 0.5 m to 1.0 m). Section 9.9 gives the reason. |
+| - | 10 to 11 December 2026 | Changes without a new revision number: the tasks of Vision 4 added the detector (section 7.3), the associate step (section 8.2), the position step (section 8.3), the fit and the reference (sections 8.4 and 8.5), the spin model (section 8.7.2), the first quality step (section 8.8), `analyse_record` and `record_input` (sections 12.2 and 12.5), the command (section 12.4) and the measured errors (section 9.10). They did not change the revision number. |
+| 3 | 11 December 2026 | Design revision (issue #168). The camera arrangement and the flash pattern of the owner decisions of 10 December 2026 (sections 2, 5, 5.1, 9.11). The open choice of 7 or 8 flashes, with the evidence (section 5.1). The club head covers a part of a ball image, never all of it; the contact phase; the impact time (sections 5, 8.4, 8.6, 10.1). A bias term in the error model (section 9.12). The acceptance conditions of the detector and of the fixture solver (section 9.13). The numbers of section 9 that the camera geometry study did not agree with (sections 5, 8.3, 9.1 to 9.8). Section 14.1 is answered. The status of the assumptions (section 15). |
+
+Two reviewers examine this document.
+
+The owner decided the camera arrangement on 10 December 2026 ([critical path](../../docs/critical-path.md), section 12): the baseline `b` is 0.25 m, and each camera is turned toward the other camera. The [camera geometry study](camera-geometry-study.md) recommends a turn of 11.8 degrees for each camera (the two optical axes cross 0.60 m in front of the centre of the baseline, study section 6.3). Sections 9.1 to 9.9 keep the symbol `b` and the values 0.1 m, 0.2 m and 0.3 m of assumption A2 for the general model. Section 9.11 gives the values for the decided arrangement.
 
 ## 3. Scope
 
@@ -121,7 +128,13 @@ The three places call one function, `analyse_record` (section 12.2). They give t
 Each camera gives one frame for each shot (shot record format, section 5.4). The frame contains one image of each object for each flash. These facts make the frame difficult. The synthetic sessions include them (vision plan, section 4.8).
 
 1. **An object that does not move gets the light of each flash.** Each flash in the exposure lights the ball before the impact, the tee and the mat. Thus they are brighter than one image of a ball that moves. The ball before the impact gets the light of each flash before the impact only. If `k` flashes occur before the impact, the image of the ball before the impact is approximately `k` times as bright as one image of the ball that moves. It is frequently saturated. The associate step uses this fact (section 8.2).
-2. **The club head can cover ball images after the impact.** The club head follows the ball. In the first flash after the impact, the club head can be on the line of sight to the ball. Thus a fast shot can give only two ball images in a frame with three flashes. The associate step and the quality flag `club_overlap` (section 10.1) use this fact.
+2. **The club head can cover a part of a ball image after the impact. It does not cover the full image.** The club head follows the ball. In the flashes immediately after the impact, the club face can be on the line of sight to a part of the ball. The club head model of issue #166 (pull request #170, `flopshot.synth.objects.club`) gives these facts:
+   - A full cover does not occur. It needs a toe of approximately 100 mm from the impact point, two times the toe of a real driver. The largest cover is approximately two thirds of the ball image: a driver at 0.5 m, in the middle of the contact, with camera A 0.20 m behind the ball (50 % to 67 % during the contact in the module text of `flopshot.synth.objects.club`; the largest value of one shot in the set `club-cover` is 71 %, below).
+   - Only a camera behind the face plane sees a cover: more than approximately 40 mm behind the ball along the target line for a driver, 80 mm for a wedge (camera 0.07 m above the ball). With the placement of the camera geometry study (both cameras in front of the ball, study section 6.2) the cover is 5 % or less. In the set `club-cover` (camera A 0.20 m behind the ball) camera A sees a cover of up to 71 % at 0.5 m and camera B 6 % or less ([vision plan](vision-plan.md), section 4.8.1).
+   - The cover depends on the time. It is largest during the contact (approximately 450 µs: the ball is on the face). It decreases to 0 approximately 0.5 ms to 1 ms after the separation.
+   - A flash in the contact phase (from the impact to the separation) gives a ball image that is not on the line of the free flight: the ball moves 13.5 mm to 16 mm on the face during the contact (section 8.4).
+
+   Thus a ball image after the impact can have a part of its outline hidden (`arc_deg` less than 360, section 7.2). It is not missing because of the club head, unless the detector refuses the partial arc (section 7.3, "Cases that fail"). The associate step and the quality flag `club_overlap` (section 10.1) use this fact.
 3. **A result from one camera has no measured horizontal launch angle.** One camera measures the movement in its image plane well. It measures the depth only from the radius of the ball image, and this depth is not accurate (section 9.5). The horizontal launch angle depends on the depth (section 9.4). Thus a result from one camera gives the horizontal launch angle the status `estimated` or `none`, never `measured`.
 
 Other facts:
@@ -131,7 +144,7 @@ Other facts:
 - A ball at 0.7 m gets approximately one half of the light of a ball at 0.5 m.
 - Each flash has a width of 12 microseconds (firmware default). A ball at 60 m/s moves 0.72 mm during one flash: 1.9 pixels at 0.5 m and 1.4 pixels at 0.7 m. The ball image is a little longer in the direction of the movement. The centre of the image is the position at the centre of the flash. Thus the time of each image is the start of the flash plus half the flash width (section 8.2).
 - A frame without a flash is dark. The cameras see only the light of the strobe (vision plan, section 4.1).
-- A slow ball gives ball images that overlap. With 1500 microseconds between the flashes, the images are separate only above approximately 33 m/s (capture app design, section 13). Vision 7 gives the method for chips. The first version gives the flag `few_ball_images` or `ball_not_found` for these shots.
+- A slow ball gives ball images that overlap. Two consecutive ball images touch below the speed 2 `R` / Δt: 28.4 m/s with 1500 µs between the flashes, 24.4 m/s with 1750 µs and 21.3 m/s with 2000 µs (camera geometry study, table `flash_plans` and section 7.4.4). The value of approximately 33 m/s of the capture app design (section 13) is for the ball finder of the capture checks on synthetic images, not for this formula. The study did not examine it (study section 15, D10). Vision 7 gives the method for chips. The first version gives the flag `few_ball_images` or `ball_not_found` for these shots, or uses the merged circles of detector 1.2.0 (section 7.3, step 10).
 
 ### 5.1 Flashes necessary for each value
 
@@ -144,13 +157,40 @@ The firmware gives 1 to 16 flashes for each camera trigger (`flash_count`, defau
 | Ball speed and the two launch angles (sections 8.4, 8.5) | 3 moving ball images after the impact (2 minimum), and 1 more that the club head can cover |
 | Spin (section 8.7) | 2 moving ball images or more that the club head does not cover (3 preferred) |
 
-Thus all the values together need 5 or 6 flashes: 2 before the impact and 3 or 4 after the impact. With the default of 3 flashes, one shot gives either a club speed from the images or a fit of 3 ball images, not the two.
+This table gives the smallest count for each value: 5 or 6 flashes, 2 before the impact and 3 or 4 after the impact. With the default of 3 flashes, one shot gives either a club speed from the images or a fit of 3 ball images, not the two.
 
-The first flash must come 2 × Δt or more before the impact (3000 µs with 1500 µs between the flashes). Thus the club detection of the radar must come before the impact by the camera delay, plus `flash_delay_us`, plus 2 × Δt.
+The count of the table does not give the accuracy of the horizontal launch angle at 0.7 m. The camera geometry study (task V2-T6, study sections 7.1 and 7.4) found that the targets of Vision 4 at 0.5 m to 0.7 m, with the decided arrangement (0.25 m, cameras turned toward each other) and `σ_c` = 0.25 px, need 7 or 8 flashes: 2 before the impact and 5 or 6 after it. The fast ball leaves the common view of the two cameras after 3 or 4 images at 0.5 m, and a short iron with a covered image keeps too few images with 4 flashes after the impact (study, table `tradeoff`).
 
-This is a requirement for the camera geometry study (task V2-T6), for Vision 6 (task V6-T2) and for Vision 7 (task V7-T1, issue #42).
+**Flash budget (revision 3): 7 or 8 flashes for each shot, a maximum of 8.** The owner permits a maximum of 8 flashes, 1500 µs or more apart (decision of 10 December 2026, [critical path](../../docs/critical-path.md), section 12). [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation for the shot patterns of 7 or 8 flashes, 1500 µs or more apart. A pattern with more than 8 flashes, or with less than 1500 µs between two flashes, is not permitted in a recommendation, a default or a profile. The firmware default and the profile `default` (3 flashes, 1500 µs apart) obey this rule.
 
-**CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. DO THE EXPOSURE CALCULATION OF [THE SAFETY DOCUMENT](../../docs/safety.md) AGAIN FOR EACH NEW FLASH PATTERN ([CONTROLLER LINK](controller-link.md), SECTION 7.7).**
+**Decision for the owner (open): 8 flashes or 7 flashes.** The study selects one pattern and gives one alternative (study section 7.4.6). The owner has not chosen. The profiles of the synthetic sets have the two patterns: `study` (8 flashes) and `study-7` (7 flashes) ([vision plan](vision-plan.md), section 4.8). The evidence:
+
+| Item | 8 flashes: 2 + 6, 1750 µs (selected by the study) | 7 flashes: 2 + 5, 2000 µs (alternative) | Source |
+| --- | --- | --- | --- |
+| Smallest margin of the three targets, `σ_c` = 0.25 px, at 0.50, 0.55, 0.60, 0.65 and 0.70 m | 24 % (at 0.5 m) | 11 % (at 0.6 m) | Study 7.4.2, table `pattern_worst`, column `margin_pct` |
+| Largest centre error at which all targets pass, at all five distances (the worst distance decides; a grid of 0.05 px, 1000 trials) | 0.35 px | 0.25 px | Table `pattern_candidates`, column `sigma_c_max_px` |
+| Largest centre error at which all targets pass, at 0.5 m and 0.7 m only (the same grid) | 0.35 px | 0.30 px | Table `required_sigma_c`, column `sigma_c_max_px` |
+| Centre spread of the reference estimator on rendered images at 0.5 m, against the limit of the row "all five distances" | 0.321 px (limit 0.35 px) | 0.256 px (limit 0.25 px; limit at 0.5 m and 0.7 m only: 0.30 px) | Study 9.4, table `pattern_rendered_centres`, column `spread_px` |
+| Fewest images of a driver at 60 m/s in the common view, at 0.5 / 0.6 / 0.7 m | 3 / 4 / 4 of 6 | 2 / 3 / 3 of 5 | Table `pattern_worst`, column `images_in_view_fastest` |
+| Spin limit (30 / Δt) | 17 143 RPM | 15 000 RPM | Study 7.4.4, table `pattern_candidates` |
+| First flash before the impact (the lead of the trigger) | 3500 µs | 4000 µs | Study 7.4.3, table `pattern_candidates`, column `lead_us` |
+| Sequence (first flash start to last flash end) and shortest camera exposure | 12 262 µs and 12 462 µs | 12 012 µs and 12 212 µs | Table `pattern_candidates`, columns `sequence_us`, `exposure_us` |
+| Two consecutive images touch below | 24.4 m/s | 21.3 m/s | Table `pattern_candidates`, column `separate_above_mps` |
+| Flashes for each shot (radiation; safety section 2.4 covers the two) | 8 | 7 | Safety section 2.4 |
+| Light of the last flash (12 µs flashes) | 94 % of the first flash (worst case 93 %) | 95 % (worst case 94 %) | Study 7.3, table `pattern_candidates`, columns `last_flash_light`, `last_flash_light_worst` |
+| Microphone (firmware 0.6.0, the default `mic_blank_after_us` of 1500 µs, `flash_width_us` 12): the time after the planned start of each flash in which the firmware accepts an edge (all the flashes except the last) | 1713 µs to 1729 µs: 17 µs in each interval | 1713 µs to 1979 µs: 267 µs in each interval | [Controller link](controller-link.md), section 9.2 (the formula of the intervals and the example for 2000 µs) |
+| The impact sound after the first flash (0.5 m to 0.7 m) | 3208 µs to 5541 µs | 3458 µs to 6041 µs | Study 7.4.3, table `pattern_candidates`, columns `sound_min_us`, `sound_max_us` |
+| The analysis of Vision 4 | Three weak cases in pull request #185: the search of the associate step stops at its limit for a slow wedge shot at 0.5 m (`search-limit`, section 8.2 step 3); a last ball image that the edge of the image cuts gives a radius residual of 2.35 px at 0.5 m (the limit of the test is 1.0 px, section 8.3); 1 of 98 wrong pairs is not removed and not marked, at 0.5 m to 0.7 m (section 8.3). Issue #190 examines them. Pull request #187 examined them (section 9.10, the last table): settings 0.5.2 remove the `search-limit` case, but a frame with 8 to 10 ball candidates then takes about 1 s in the associate step (section 8.2 step 3); a cut image is marked `radius_contradiction` or is accurate; a wrong pair escapes in 0.1 % to 0.4 % of the cases with 7 flashes too. It found two more: 3 slow wedges (below 20 m/s) for each distance give one merged circle and no two-camera result (1 with 7 flashes), and at 0.5 m fewer shots have all three values `measured` (33 of 100; 44 with 7 flashes). | No weak case known. The measurements of Vision 4 in this document (sections 7.3, 8.2, 8.3, 8.4 and 9.10) used this pattern: the profile `study` before pull request #170, now `study-7`. | Pull request #185 |
+
+The microphone row is evidence against 8 flashes with the default setting: the impact sound comes during the flashes (the row below it), and the firmware accepts its first edge only in an interval of 17 µs after each flash (267 µs with 7 flashes). Else `mic_us` is a later edge and possibly late (section 8.6). The setting `mic_blank_after_us` (0 µs to 20 000 µs, default 1500 µs, a first value) changes the intervals: a smaller value makes each open interval longer by the same time (controller link, section 9.2: with 7 flashes 2000 µs apart and 300 µs, the firmware accepts an edge from 513 µs to 1979 µs). The controller link (sections 9.1 and 9.2) tells to set the value after a measurement of the false signals that a flash causes in the microphone trigger on the first board. That measurement does not exist.
+
+The decision sets the firmware settings (`flash_count`, `flash_period_us`), the lead of the trigger (Vision 6, task V6-T2) and the profile that the benchmark uses for the milestone of Vision 4. The owner must also accept the exposure calculation of safety section 2.4 for the pattern. Until then the firmware keeps its default (3 flashes, 1500 µs).
+
+The first flash must come 2 × Δt or more before the impact: 3500 µs with 8 flashes 1750 µs apart, 4000 µs with 7 flashes 2000 µs apart. Thus the club detection of the radar must come before the impact by the camera delay, plus `flash_delay_us`, plus 2 × Δt. The number of flashes before the impact is not a firmware setting: it comes from the time of the trigger (study section 7.4.6).
+
+This is a requirement for Vision 6 (task V6-T2) and for Vision 7 (task V7-T1, issue #42).
+
+**CAUTION: MORE FLASHES FOR EACH SHOT GIVE MORE INFRARED RADIATION. [THE SAFETY DOCUMENT](../../docs/safety.md), SECTION 2.4, GIVES THE EXPOSURE CALCULATION FOR 7 OR 8 FLASHES, 1500 µs OR MORE APART. A PATTERN WITH MORE THAN 8 FLASHES, OR WITH LESS THAN 1500 µs BETWEEN TWO FLASHES, NEEDS THE CALCULATION AGAIN ([CONTROLLER LINK](controller-link.md), SECTION 7.7).**
 
 ## 6. Common data types
 
@@ -257,6 +297,7 @@ Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (t
 | `pointing_sigma_deg` | float | deg | The estimated error of the user who points the fixture (first value 0.4 degrees). It is an offset that is the same for all the shots of the session. |
 | `level_reference` | text or `None` | - | `"mat"` (the default: the level is the plane of the mat), `"spirit_level_adjusted"` (the user made the mat level with the spirit level of the fixture), or `None` if not known |
 | `scale_error_ratio` | float | - | (Distances from the two cameras) / (measured distances) − 1. For example 0.004 is 0.4 %. |
+| `scale_error_ratio_sigma` | float or `None` | - | The standard uncertainty of `scale_error_ratio` ([calibration fixture specification](calibration-fixture-spec.md), section 14.5). The fit adds it to the uncertainty of the ball speed of stereo positions (section 8.4). `None`: not known. The analysis does not use 0 for it: the ball speed then gets the best status `estimated`. Added by the review of task V4-T4. The synthetic calibration provider gives 0 (its scale is exact). |
 
 Rules:
 
@@ -299,6 +340,7 @@ class Detector(Protocol):
 | `flash_count` | int | - | The number of flashes in the exposure of this frame |
 | `ball_r_min_px`, `ball_r_max_px` | float | px | The range of the radius of a ball image (section 11.2) |
 | `tee_zone` | `Circle` or `None` | px | The tee zone of this camera, if known. A hint only. |
+| `camera_model` | `CameraModel` or `None` | - | The lens of this camera from the camera calibration (section 6.5), if known. `None`: the nominal lens (section 11.4). The first detector uses it for the image of the ball (section 7.3, step 6a). |
 
 ### 7.2 Output types
 
@@ -311,12 +353,15 @@ class Detector(Protocol):
 | `x`, `y` | float | px | The centre of the circle, in image coordinates |
 | `r` | float | px | The radius of the circle |
 | `confidence` | float | 0 to 1 | The confidence of the detector that this is one image of a ball |
-| `centre_sigma_px` | float | px | The standard uncertainty of `x` and of `y`, from the residuals of the circle fit |
+| `centre_sigma_px` | float | px | The standard uncertainty of `x` and of `y` (section 7.3, step 7: from the fit, and the model error or the bias of the edge) |
 | `r_sigma_px` | float | px | The standard uncertainty of `r` |
 | `brightness` | float | grey level | The mean grey level inside the circle |
 | `saturated_fraction` | float | 0 to 1 | The part of the pixels inside the circle with the level 255 |
 | `arc_deg` | float | deg | The angle of the edge that the circle fit used. 360 for a full edge. Less for a ball that the club covers or that is at the edge of the image. |
 | `merged` | bool | - | `true` if the region is larger than one ball image and can contain two ball images that overlap |
+| `refined` | bool | - | `true` if the circle comes from the shading refinement (section 7.3, step 6a). `false`: the circle of the edge fit only; its uncertainty then contains the bias of the side light (section 7.3, step 7). Default `false` (a detector without a refinement). Added by the review of task V4-T1. |
+
+The benchmark (`flopshot.benchmark.interface`) has its own minimal `BallObservation` with the fields that it reads (`camera`, `frame`, `x`, `y`, `r`, `centre_sigma_px`, `r_sigma_px`, `confidence`). It reads the observations of the analysis by these names only, thus it needs no `refined` field.
 
 `ClubObservation`: one image of the club head in one frame.
 
@@ -342,24 +387,89 @@ Box convention: the box contains the outer edges of its pixels. A box from the p
 
 ### 7.3 First detector (task V4-T1)
 
-The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit. All thresholds are first values.
+The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit and a shading refinement. All thresholds are first values.
 
-Two stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
+Three stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
 
-- `find_regions(image, context)`: steps 1 to 3. It gives the regions with their area, box and centre.
-- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4. The fixture solver gives it its own points.
+- `find_regions(image, context)`: steps 1 to 3a. It gives the regions with their area, box and centre. `split_large=False` gives steps 1 to 3 only (detector version 1.1.0).
+- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4 (`edge_points`). The fixture solver gives it its own points.
+- `refine_circle(image, x, y, r, use=..., background=..., camera_model=...)`: step 6a.
+
+The ball finder of the capture checks (`flopshot.core.ballfind`) and the tee watcher (`flopshot.teewatch.finder`) use the background and threshold functions of step 1 and 2 (`flopshot.analysis.detect.regions`: `background_level`, `bright_threshold`, `moment_ratio`), with their own values. The ball finder keeps its 5 px box blur before the threshold; the detector does not blur, because a blur moves the edge of a ball that is lit from one side.
 
 1. Background: the median of a sub-sampled image (each 8th pixel and row).
 2. Threshold: background + 40 grey levels, not below 30 (as `ballfind`). Close small holes (a morphological close of 3 px). A dark mark on a marked ball must not cut the region into pieces (vision plan, section 7).
-3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round, can be a club head or two ball images that overlap (`merged`).
-4. Edge points: from the centre of the region, 64 radial lines. On each line, find the maximum of the gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 10 grey levels for each pixel.
-5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit.
-6. Accept the circle if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less.
-7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px. This is the fit part of the error only. The position step adds a minimum from the settings (section 8.3).
-8. `confidence` = (`arc_deg` / 360) × exp(−RMS / 0.5 px) × min(1, contrast / 80 grey levels).
-9. Club head: a region that is not a ball and that has an area of 2 or more ball images. The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
+3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round (second moments: smaller / larger axis less than 0.6), can be a club head or two ball images that overlap (`merged`).
+
+   3a. A region that is larger than the area limit (added by version 1.2.0). With the study profile at 0.5 m, the mat near the tee is 50 to 160 grey levels, above the threshold of step 2. Thus the ball at rest, the tee and the mat were one region of approximately 200 000 px (the limit is approximately 69 000 px), and version 1.1.0 did not find the ball at rest in either camera. Step 3a: the local background of the region is the grey level opening of the image with a square of 2.5 × `ball_r_max_px` on each side (the minimum over the square, then the maximum). The opening removes each bright object that does not contain the square (a ball image) and keeps a large bright area, also with a slope of its grey level (the mat). The pixels of the region that are 40 grey levels or more above the local background, closed as in step 2, give pieces. A piece in the area limits is a region (`piece` true). The other pixels of the region (the mat) become background: the background plane of step 6a models them. A piece out of the area limits keeps the label of the large region, thus step 6a does not use its pixels. A piece is never a club head (step 9). Regions in the area limits do not change. A geometric cut at the narrow parts of the region (the tee) was tried first; it does not work, because the mat touches the lower edge of the ball, not only the tee.
+4. Edge points: from the centre of the region, 64 radial lines. On each line, the image is sampled (bicubic, 0.25 px steps) from 0.4 to 1.6 times the radius of the region. Find the maximum of the falling gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 0.1 × the contrast of the region (its 95th percentile less the background), not below 4 and not above 10 grey levels for each pixel. (The first version used 10 for all regions; a dim ball, peak approximately 50 grey levels, then had too few points on its dark side.)
+5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit. Then the points with a residual of more than max(2 px, 4 × 1.4826 × the median absolute residual) are removed (the edge of a tee, of the seat of a fixture ball or of a club) and the fit is done again one time.
+6. Accept the circle for step 6a if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 0.15 × `r` or less. `arc_deg`: 360 degrees less the gaps between the angles of the remaining edge points, each gap less the median gap. The RMS limit is loose because the edge points are not on a circle for a ball lit from the side (RMS 1 px to 2 px with toed cameras) or for a marked ball (the marks give edge points inside the ball: RMS 3 px to 7 px); step 6a then decides. The strict limit, an RMS of 1.0 px or less, applies to a circle of step 5 that the detector gives without step 6a.
+
+   6a. Shading refinement (added by task V4-T1). The strobe lights the ball from one side. The maximum of the gradient is then inside the true outline, more on the dark side: on synthetic frames the circle of step 5 is 0.6 px to 1.5 px too small and its centre is 0.5 px to 2.5 px toward the strobe (the same as the [camera geometry study](camera-geometry-study.md), section 9.1). That is more than the design value. Thus a least-squares fit (Levenberg-Marquardt, Huber 10 grey levels) of a model image to the pixels of the ball follows: a sphere through the lens of the camera (`context.camera_model`, with its distortion), Lambert light from a point source (3 parameters), a brightness, a background plane (a level and two slopes: the mat below the ball is lit by the strobe; with a constant background the centre was 0.02 px to 0.06 px too low), the pixels near the outline as the mean of 4 × 4 samples, the model limited to 255. The pixels of other regions and the outer part of the sectors of the removed edge points are not used. The fit stops at a minimum: no step decreases the cost, the step of the centre is less than 0.002 px, or the cost decreases by less than 10⁻⁴ of its value. It stops after 25 iterations at the most (a limit of the time only; the result is then also used). The result is the circle of the outline of the fitted sphere: the centre of its ellipse and the square root of the product of its half axes (with distortion: the least-squares circle through the distorted outline), the same definition as the truth of `flopshot.synth`. The quality of the fit is the fit ratio: the robust RMS of the grey level residuals (1.4826 × their median absolute value) divided by the pixel noise inside the ball, which the image itself gives (the median absolute response of the 3 × 3 kernel [[1, −2, 1], [−2, 4, −2], [1, −2, 1]] divided by 6 × 0.6745, at least 1/√12 grey levels). On synthetic frames the fit ratio is 0.6 to 1.0 (up to 1.36 for a marked ball); it is not known for a ball that is saturated inside. The detector uses the refined circle (`refined` true) if the fit gives a result, its radius is in the range of the context, its centre and its radius are within 0.15 × `r` of the circle of step 5, and the fit ratio is 3 or less (or not known). Else it gives the circle of step 5 if it passes the strict limit of step 6 (`refined` false), or no observation. The model has no motion blur (a 12 µs flash moves the ball image by up to 2 px at 0.5 m): a model with the blur (two more parameters) halved the remaining bias (0.07 px to 0.04 px, study profile, 0.5 m) but made the fit 2.5 to 3 times slower, thus step 7 covers it instead. The model fits the synthetic renderer; a real ball can need a different model (open item 6 of section 14). Time of the detector (one processor core, for each ball image): approximately 0.11 s at 0.5 m and 0.08 s at 0.7 m, 0.4 s for a saturated ball at 0.5 m (the first version: 0.14 s, 0.08 s and 0.34 s).
+7. The uncertainty of the circle fit comes from the covariance of the weighted fit: C = (Jᵀ W J)⁻¹ × Σ(W × residual²) / (n − 3). J: the derivatives of the residuals for `x`, `y`, `r`; W: the weight of each point (the weight of the caller times the robust weight); n: the number of edge points. The weights are relative inverse variances. `centre_sigma_px` = √ of the larger eigenvalue of the `x`, `y` part of C (the axis toward the gap of a partial arc), minimum 0.05 px; `r_sigma_px` = √C(r, r), minimum 0.05 px. For equal weights on a full circle this is RMS × √(2 / (n − 3)) and RMS × √(1 / (n − 3)). For a partial arc it is larger: a Monte Carlo (0.5 px noise, 40 points) gives approximately 1.4 times the full-circle value at 240 degrees, 2.3 times at 180 degrees and 4 to 5 times at 130 degrees, and the formula agrees with the real spread within 20 % for these arcs, with and without weights (`tests/test_analysis_detect.py`). The uncertainty of the observation:
+   - A refined circle (`refined` true): `centre_sigma_px` = √((s × max(1, q))² + (m × `r`)² + (0.003 × f × `r`)²), minimum 0.05 px. s: the uncertainty of the refinement from its normal equations and the RMS of its grey level residuals (0.005 px to 0.015 px: the noise part only); q: the fit ratio; m = 0.001 × (1 + 12 × max(0, q − 1)): the model error (the motion blur and the other errors of the model that remain on synthetic frames; it grows when the model does not fit to the noise); f: the saturated fraction. `r_sigma_px` in the same way with the radius part of s. The values of m: the RMS error of a refined centre for each axis is 0.0005 × `r` (default profile, 0.5 m) to 0.0013 × `r` (study profile, 0.5 m), thus 0.001 × `r` (0.057 px at 0.5 m, 0.041 px at 0.7 m) covers the larger case. The saturated part: the error of a saturated ball at 0.5 m is 0.1 px to 0.3 px.
+   - The circle of step 5 (`refined` false): √(fit part² + (0.02 × `r`)²). The second term is the bias of the side light: the RMS of the error of step 5 for each axis is 0.020 × `r` to 0.023 × `r` at 0.5 m (1.1 px to 1.3 px) and 0.014 × `r` to 0.017 × `r` at 0.7 m (0.6 px to 0.7 px), default and study profiles, normal and saturated balls (6 shots each); the largest error is 0.05 × `r` (default profile) and 0.09 × `r` (study profile). The detector keeps these observations and does not drop them: the associate step needs each ball image to count the flashes, and the uncertainty gives them a small weight in the fit.
+
+   This uncertainty is for one image. The position step adds a minimum from the settings (section 8.3).
+8. `confidence` = (`arc_deg` / 360) × exp(−e / 0.5 px) × min(1, contrast / 80 grey levels). e: the RMS of the circle fit for a circle of step 5; 0.5 px × max(0, q − 1) for a refined circle (the edge points of a ball lit from the side are not on a circle; the fit ratio tells more). The contrast is `brightness` less the background.
+9. Club head: a region that is not a ball and that has an area of 2 or more ball images (π × `r`², `r` the middle of the range of the context). The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
+10. A region with more than one ball image (added by version 1.2.0, `balls_in_region`). Version 1.1.0 gave one circle for a region with two ball images that overlap. When the first moving image was 16 px to 27 px from the ball at rest (a launch near a flash), that circle was 0.2 px to 1.5 px wrong with `merged` false and an uncertainty of 0.17 px, or there was no observation. The region can have more than one image if it is `merged` (step 3), if steps 4 to 6 give no circle, or if the region pixels more than 2 px outside the circle of step 5 are more than 0.08 × the area of the circle (a tee: 0.02 to 0.03; a second image 16 px to 27 px away: 0.13 or more; on 279 regions with one image, 0.05 or less). Then:
+   - Edge candidates: 128 radial lines from the centre of the region; on each line, the 3 largest maxima of the falling gradient above the threshold of step 4. They include the edge of one image inside another (the grey level falls from the sum of two images to one).
+   - Circles: a random sample search with a fixed seed (the same result each time). A circle through 3 candidates gets a score: the number of lines with a candidate within 0.04 × `r` (not below 1.5 px). In the order of the score (40 trials at the most), the fit of step 5 with the candidates near the circle, and the gate of step 6. The arc is the number of occupied angle bins (64 bins): the arc of step 5 is too small for candidates that are not at equal angle steps. A rejected circle does not take its candidates (it can go through the edges of two images). At the most 4 circles; a circle less than 0.2 × `ball_r_min_px` from a circle found before is the same image (the edge of the light inside a saturated ball). Up to 3 passes: a next pass starts from the centre of the region pixels outside the circles found (an image at the end of a chain of three).
+   - With 2 circles or more (or one circle with more than 0.08 of its area outside it): step 6a for each circle, without the pixels inside the other circles (each 2 px larger). Only a refined circle gives an observation: a circle through the edges of two images does not fit the model of one lit sphere. Each observation has `merged` true. Its uncertainty gets a merged part of 0.02 × `r` (the bias term of step 7 for a circle of step 5). The circle of steps 4 to 8 is also given (`merged` true) if it is not near a refined circle (a ball image beside a round object whose refinement failed).
+   - Else: the circle of steps 4 to 8, with `merged` true and the merged part if more than 0.08 of its area is outside it.
+
+   Measured (ci shots driver-60 and wedge-28 of the sets, default and study profiles, 0.5 m and 0.7 m, full size): the error of a refined merged ball image is 0.01 px to 0.2 px (error / uncertainty 0.2 or less); in one case (study, 0.5 m, camera B, a saturated ball at rest with a moving image 22 px away) it is 3.1 px with an uncertainty of 3.2 px, and the moving image is not found. The merged part is large for most cases, but it covers this case and a 1.4 px error of an earlier version of step 10. Time: step 10 adds 0.1 s to 0.3 s for each merged region (most in step 6a).
 
 The circle fit is a separate function (`flopshot.analysis.detect.circlefit`). A trained detector uses it as its last step (vision plan, task V11-T3).
+
+Measured centre error of the first detector on `flopshot.synth` frames (task V4-T1; full size, default profile, the reference is the truth circle of the outline; RMS of the errors of `x` and `y`; test `tests/test_analysis_detect_synth.py`):
+
+| Ball image | 0.5 m | 0.7 m |
+| --- | --- | --- |
+| Moving, sharp (16 images each) | 0.032 px (`r`: 0.036 px) | 0.013 px (`r`: 0.016 px) |
+| Moving, lens blur 0.5 px (16 images each) | 0.046 px (`r`: 0.057 px) | 0.022 px (`r`: 0.042 px) |
+| Moving, 0.6 m, a lens with distortion and an offset principal point (8 images) | 0.014 px | |
+| Moving, saturated (strobe 2.5 times, 8 images each) | 0.105 px | 0.034 px |
+| Moving, study profile (2 shots) | 0.073 px, 14 images | 0.030 px, 17 images |
+| Moving, marked ball with dots (8 images each) | 0.030 px | 0.016 px |
+| Moving, dim (strobe 0.43 times, peak approximately 50 grey levels) | | 0.022 px, 6 of 8 found (2 below the threshold of the regions) |
+| Ball at rest (8 images) | 0.032 px | 0.025 px |
+| Ball at rest, study profile (2 shots, 4 images; version 1.1.0: 0 of 4 found at 0.5 m) | 0.127 px (camera A 0.17 px: a saturated ball) | 0.019 px |
+| Ball at rest and the first moving image in one region (shot driver-60, merged, 2 cameras) | default 0.03 px and 0.04 px; study 0.02 px and 3.1 px (uncertainty 3.2 px) | 0.01 px to 0.03 px |
+| All ball images wholly inside the frame (default: 4 shots and 2 ci shots; study: 2 shots and 2 ci shots) | default 36 of 36, study 39 of 40 | default 36 of 36, study 44 of 44 |
+| Fixture ball (8 images; the default rig, `b` = 0.10 m, parallel cameras) | 0.075 px | 0.102 px (FX-1 for this rig: 0.19 px. FX-1 for the decided arrangement: 0.239 px, section 9.13) |
+| Without step 6a, moving (6 shots, 24 images) | 1.18 px | 0.59 px |
+
+Version 1.2.0 (steps 3a and 10): time for one full-size frame, the 40 frames of these tests with the ball at rest: mean 0.38 s, largest 0.79 s (version 1.1.0: 0.29 s and 0.49 s). The increase is the refinement of the saturated ball at rest of the study profile at 0.5 m and step 10. On 48 frames with a club head, round objects or glare (2 shots, both profiles, both distances): mean 0.97 s (version 1.1.0: 0.46 s), largest 3.3 s. The club head is a merged region: step 10 searches circles in it and the refinement of each circle fails. Not solved: a gate before the refinement of step 10 (for example the grey level inside the circle) can remove most of this time. The earlier tests counted only the moving images that are alone, thus they did not see that version 1.1.0 missed the ball at rest. The test of all ball images inside the frame (`test_each_ball_image_wholly_inside_the_frame_is_found`) counts each image, at rest or moving, alone or merged, and lists the misses with the reason.
+
+With 6 shots of each case (24 to 50 images, `flopshot.synth`, the probe of the review of task V4-T1): all moving ball images are found except the cases of open item 5 of section 14; the centre error is 0.027 px (default), 0.114 px (saturated), 0.073 px (study) at 0.5 m and 0.014 px to 0.035 px at 0.7 m. The first version: 0.043 px (default), 1.08 px (saturated, 21 of 24 found), 0.118 px (study, 33 of 40 found) at 0.5 m.
+
+These are errors on frames of the same light model as the model of step 6a. The errors on real frames can be larger (section 7.3.1 and open item 6 of section 14).
+
+#### 7.3.1 Sensitivity to the light model
+
+The model of step 6a is the light model of the synthetic renderer. The table shows the error when the frames have a light that the model does not have (6 shots, 24 moving ball images for each distance, default profile, sharp; review of task V4-T1). Centre RMS: the RMS of the errors of `x` and `y`. Covered: the part of the centre errors with |error / `centre_sigma_px`| of 3 or less. The model of the detector was not changed to fit this table.
+
+| Frames | Centre RMS 0.5 m | Covered 0.5 m | Centre RMS 0.7 m | Covered 0.7 m |
+| --- | --- | --- | --- | --- |
+| The light model of the detector (reference) | 0.027 px | 100 % | 0.014 px | 100 % |
+| Without motion blur (a flash of 0 µs) | 0.015 px | 100 % | 0.013 px | 100 % |
+| No step 6a (the circle of step 5 only) | 1.18 px | 100 % | 0.59 px | 100 % |
+| Area light (a ring of 30 mm diameter, 13 points, not one point) | 0.027 px | 100 % | 0.015 px | 100 % |
+| Strobe moved to (0, −0.15, 0) m (default (−0.10, −0.08, 0) m) | 0.028 px | 100 % | 0.023 px | 100 % |
+| Strobe moved to (0.25, −0.05, 0) m (the other side of the cameras) | 0.016 px | 100 % | 0.014 px | 100 % |
+| Specular part 0.5 (Blinn, exponent 40) | 0.107 px | 100 % | 0.091 px | 100 % (mean error / sigma +2.1) |
+| Ambient light 5 % of the strobe light at 0.6 m | 0.094 px | 98 % | 0.138 px | 73 % |
+| Ambient light 15 % of the strobe light at 0.6 m | 0.265 px | 62 % | 0.480 px | 92 % |
+| Minnaert k = 0.7 | 1.18 px, 22 of 24 found, none refined (fit ratio 6 to 9) | 100 % | 0.58 px, none refined | 100 % |
+| Minnaert k = 0.9 | 0.112 px | 100 % | 0.120 px | 100 % |
+| Minnaert k = 1.1 | 0.149 px | 77 % | 0.093 px | 92 % |
+| Minnaert k = 1.3 | 0.98 px, 18 of 24 found | 92 % | 0.35 px | 98 % |
+| Lens blur 1.0 px | 0.085 px | 100 % | 0.052 px | 100 % |
+
+A light that is different from the model by a small amount (ambient light, k = 1.1) gives an error of 0.1 px to 0.5 px with a fit ratio near 1, thus the detector cannot see it and the reported uncertainty is too small; only a large difference (k = 0.7) is seen by the fit ratio. The refinement therefore needs a check on real frames before its uncertainty is trusted (open item 6 of section 14).
 
 Error of a ball centre (one rule for all the Vision 1 documents):
 
@@ -367,6 +477,7 @@ Error of a ball centre (one rule for all the Vision 1 documents):
 | --- | --- | --- |
 | A moving ball image (one flash) | 0.25 px for `x`, `y` and `r` (first target) | The error model (section 9) and the setting `centre_sigma_floor_px` (section 8.3). Section 9 also shows 0.1 px and 0.5 px. |
 | A ball of the calibration fixture (it does not move and gets many flashes) | Requirement FX-1 ([calibration fixture specification](calibration-fixture-spec.md), section 5.4) | The fixture solver |
+| The bias of a centre toward the strobe (the same direction for all the images of one camera) | Not in the design value. Section 9.12 gives the bias term, section 9.13 the acceptance condition. | The error model (section 9.12) |
 
 The mean of many frames decreases only the sensor noise, not the other errors.
 
@@ -374,7 +485,7 @@ Benchmark requirement (tasks V4-T1 and V4-T7): on each synthetic set, divide the
 
 Cases that fail:
 
-- **Ball images that overlap.** A slow ball (less than approximately 33 m/s) gives one region with two or more ball images. The detector gives one observation with `merged` `true`, or no observation. Vision 7 gives the fit for this case.
+- **Ball images that overlap.** A slow ball (section 5: the images touch below 2 `R` / Δt), or a launch near a flash, gives one region with two or more ball images. Step 10 gives one observation for each image that it finds, with `merged` `true` and a larger uncertainty, or one observation for the region, or no observation. It fails when a saturated ball at rest overlaps a moving image: the overlap is 255, thus the edges inside are lost (study profile, 0.5 m: the moving image is not found, the ball at rest has an error of 3.1 px with an uncertainty of 3.2 px). Vision 7 gives the fit for this case.
 - **A ball that the club head covers.** The edge is partly hidden. If `arc_deg` is less than 120 degrees, the detector gives no observation. If the ball region touches the club region, the two can become one region.
 - **A ball at the edge of the image.** As a covered ball.
 - **A saturated ball before the impact.** The light of many flashes can make the image larger than the ball (blooming). The radius is then too large. The centre stays correct if the blooming is the same in all directions.
@@ -405,8 +516,9 @@ Each step is a function without state. It gets its input as arguments and gives 
 
 | Item | Value |
 | --- | --- |
-| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed (a hint, or `None`) |
+| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed and its uncertainty (a hint, or `None`), the impact time from the microphone (a hint, or `None`: `mic_us` of the controller record minus `sound_delay_us`), the session calibration (a hint, or `None`), the image size of each camera, `AnalysisSettings` |
 | Output | `Association` |
+| Code | `flopshot.analysis.associate`: `associate(...)`; `record_flashes(record)` makes the flashes of section 6.3; `impact_from_microphone(record, sound_delay_us)` makes the impact time |
 
 `BallImage`: one ball observation with its place in the shot.
 
@@ -441,48 +553,127 @@ Each step is a function without state. It gets its input as arguments and gives 
 | `flashes` | tuple of `Flash` | - | All the flashes of the record |
 | `at_rest` | dict of camera to `BallImage` or `None` | - | The ball before the impact in each camera |
 | `flashes_at_rest` | int or `None` | - | The approximate number of flashes before the impact (`k` in section 5). `None` if not known. |
+| `flashes_at_rest_range` | (int, int) or `None` | - | The range of `flashes_at_rest` that the evidence permits (method, step 6). The two values are equal if the count is exact. Use the range, not the count, if they differ (saturated ball at rest, a ratio between two integers, the cameras do not agree). |
 | `moving` | dict of camera to tuple of `BallImage` | - | The images of the ball that moves, in the sequence of the flashes |
 | `pairs` | tuple of `StereoPair` | - | The flashes with an image in the two cameras that pass the epipolar check |
 | `club` | dict of camera to tuple of `ClubImage` | - | The club head images |
 | `rejected` | tuple of `BallObservation` | - | The ball observations that the step did not use. The review queue (task V9-T4) can show them. |
-| `ambiguous` | bool | - | `true` if two assignments of the flash numbers were almost equally good (method, step 5) |
+| `ambiguous` | bool | - | `true` if the flash numbers can be wrong: two assignments were almost equally good, or the evidence does not fix the numbers (method, step 5) |
+| `reasons` | tuple of str | - | Why `ambiguous` is `true` (empty if not): `rival`, `no-line`, `no-launch`, `launch-at-flash`, `unused-on-path`, `search-limit`, `hint-conflict` (method, step 5) |
 
-Method (first version, task V4-T2). All thresholds are first values.
+Method (task V4-T2, with the fixes of the review of pull request #174). All thresholds are in `AnalysisSettings` (`flopshot.analysis.settings`, version 0.2.1: the use of the merged observations of detector 1.2.0). Each frame (camera trigger) is associated alone, with its own flashes.
 
 1. **Ball at rest.** In each camera, a ball observation is a candidate for the ball at rest if one or more of these conditions are true:
    - Its `brightness` is 1.5 times or more the median `brightness` of the other ball observations of the frame.
    - Its `saturated_fraction` is more than 0.3.
    - Its centre is in the tee zone.
 
-   The step selects the candidate that is nearest to the start of the line of the moving images (step 2). The other candidates are objects that do not move, for example a second ball on the mat. They go to `rejected`.
-2. **Line of the moving ball.** The images of the moving ball are on an approximately straight line in the image. Gravity bends the line by less than 0.1 px in 3 ms. The spaces between the images are in proportion to the differences of the flash times (the intervals can be different, section 6.3). The direction of the movement in the image comes from [the coordinate frames document](vision-frames.md), section 12 (for a right-handed player, the ball image goes to the right).
-3. **Search.** For each set of 2 or more candidates (maximum 10 candidates) and for each assignment of increasing flash numbers along the direction of the movement, fit `x(t)` and `y(t)` as straight lines in time. Calculate the residual, normalised with `centre_sigma_px`. The radii of the images must agree within 15 percent. The step selects the assignment with the smallest value of (normalised residual) − 2 × (number of images). Thus it prefers more images.
-4. **Two images.** Two images give no residual. The step accepts them only if the speed (from the spacing and the expected distance) is 3 m/s to 90 m/s and the direction is within 45 degrees of the expected direction. If a ball at rest is there, the line must pass within 3 radii of it.
-5. **Missing images.** If the club head covers the first image after the impact, an image is missing. Equal spaces between the flashes then make the assignment ambiguous: flash numbers (1, 2) and (0, 2) give a speed that is different by a factor of 2. The step uses these facts to decide:
-   - The approximate number of flashes at rest (step 6).
-   - The distance of the first moving image from the ball at rest.
-   - The radar ball speed, if known.
-   - The box of the club head over the place of a missing image.
+   - It is `merged` (a ball image of a region with more than one ball image, section 7.3 step 10).
 
-   Two assignments can stay almost equal (a score difference of less than 1). The step then selects the assignment nearest to the radar ball speed. Without a radar ball speed, it selects the assignment with consecutive flash numbers. It sets `ambiguous`.
-6. **Flashes at rest.** `flashes_at_rest` = round(brightness of the ball at rest / median brightness of the moving images), limited to 0 to (number of flashes − number of moving images). If the ball at rest is saturated, this value is a lower limit only.
-7. **Pairs.** For each flash with an image in the two cameras, calculate `epipolar_px` with the camera calibration (undistorted centres). Accept the pair if `epipolar_px` is 2 px or less. If the two cameras have different flash numbers for the same images (for example, one camera did not see the first image), try the flash numbers of camera B shifted by −1 and +1. Use the shift with the smallest sum of `epipolar_px`. Without a camera calibration, the step makes no pairs.
-8. **Club images.** Sort the club observations of each camera along the direction of the movement. The club head gets the light of each flash. Thus the last club image gets the last flash number, the one before it the flash number before, and so on. If two club images overlap (`merged` region), the step gives `flash` `None` for them.
+   An observation with the brightness condition gets the light of more than one flash: it is never a moving image. A `merged` observation can be the ball at rest or a moving image: detector 1.2.0 gives one circle for each ball image of a region (the ball at rest and the first image after the impact, two images that touch, a ball image and a round object), each with a larger uncertainty (the merged part 0.02 × `r`). The brightness of a merged observation includes the light of the overlap with the other images: if another observation overlaps it, the brightness condition does not make it a ball at rest only. For each line of step 3, the ball at rest is an observation that is not in the line, near the start of the line (the line of sight passes within 3 ball radii of the fitted movement), at a time before the first image, with a radius of 0.75 to 1.5 times the radius of the first image. The candidates come first, then the one nearest to the start of the line. An observation that is not a candidate is not the ball at rest if the fitted movement passes it at the time of a flash (it is a moving image). If the hints tell the place of the ball at rest, they limit it: with a tee zone, the centre of the ball at rest is in the zone or less than 0.5 of its radius outside it; with the session calibration, its height above the mat is 18 mm to 70 mm (within 3 sigma of its position). A moving image some radii along the path, or a static round object away from the tee, is then not the ball at rest. The time at which the fitted movement passes the ball at rest is the launch time. The other ball observations go to `rejected`.
+2. **Line of the moving ball.** The images of the moving ball are on a line. For a right-handed player the ball image goes to the right ([the coordinate frames document](vision-frames.md), section 12). If the cameras are turned toward each other (study profile), the spaces between the images are not in proportion to the time differences. Thus the step tests a line in 3D. Each image gives a line of sight and a distance from its radius. The inversion of the circle is exact, also with lens distortion (`geometry.sphere_from_circles` is the inverse of `geometry.sphere_circles` to below 0.001 px). The step fits a straight movement with the nominal gravity. The weight is precise across the line of sight (`centre_sigma_px`, floor 0.25 px) and weak along it (`r_sigma_px`, floor 0.25 px). The fit uses the flash times (the intervals can be different).
+3. **Search.** The candidates are the ball observations (merged ones too), maximum 16 (the highest `confidence`), sorted by `x`. A merged observation has its larger uncertainty in the fit. A depth-first search adds one image at a time, with increasing `x` and increasing flash numbers. The fit is updated at each step (recursive least squares). A branch stops if the chi-square of the new image against the line (with the uncertainty of the line) is more than 25, if the flash numbers jump by more than 3, or if it skips an image that fits a skipped flash. Other conditions: the radii of consecutive images agree within a factor of 1.3; the speed is 3 m/s to 90 m/s; the direction is within 45 degrees of the expected direction; the residual sqrt(chi-square / (3N − 6)) is 3 or less. A line that another image extends is not a result. The score of a line is (residual) − 2 × (number of images). The search stops at 900 nodes, and step 5 evaluates 500 lines at most (settings 0.5.2; 400 and 300 before). If a limit stops the work, the result is `ambiguous` (`search-limit`). Perfect detections (the fuzz of `tests/associate_rig.py`, 2640 searches for each profile) need up to 355 nodes and 232 lines with 7 flashes, and up to 539 nodes and 316 lines with the 8 flashes of the study profile (140 lines with one circle for each region; the larger uncertainty of the merged circles lets more lines fit). With the old limits 2.4 % of the searches of the 8-flash pattern stopped (`search-limit`). 16 equal images on one image line (8 or 16 flashes) take 0.35 s to 0.40 s (development PC): the search stops at its limit early. This is not the worst case. The review of pull request #187 searched for the slowest input with a probe: 5 to 12 equal images between the ball at rest and the last image of a study shot at 0.5 m, on the image line of the path or scattered 2 radii across it, with each hint. With 8 to 10 candidates on the image line or in a cloud near the path, the search completes under 900 nodes and step 5 then evaluates up to 500 lines. 9 images on the line with the session calibration take 1.03 s to 1.11 s, 8 to 9 images in a cloud 0.65 s to 1.02 s (development PC; 0.2 s with the limits 400 and 300). Thus the larger limits raised the time of the step on such input from about 0.2 s to about 1 s. All these results are `ambiguous`. The live target of the whole analysis is 2 s (section 12.3), and `analyse_record` already takes up to 2.56 s at 0.5 m on rendered records (section 9.10): a frame like this uses half of the target in the associate step alone, and the shot goes above the target. Smaller limits or a time limit of the step are a decision for the owner. `tests/test_analysis_associate.py` checks the two inputs (9 images on the line, 9 images in a cloud) against 4 s (a margin for a loaded test machine) and checks the flag. The larger limits also change results on harder input (the fuzz of the review: 1020 shots for each profile with missed images, 2 to 3 false detections and club boxes). On the study profile 92 shots go from flagged to correct and 1 shot goes from flagged (`search-limit`) to a wrong result without the flag: all flash numbers shifted by one (one missed image in each camera, 3 false detections, the last image missed in the two cameras). The fit finds that shot (`launch_outside_window`): the speed and the launch time are `estimated`; the VLA and the HLA are `measured` and correct (a shift does not change the path). On `study-7` 20 shots go from flagged to correct, on the default profile nothing changes.
+4. **Two images.** Two images give no residual. The conditions of step 3 apply. A ball at rest counts as one more image (score − 2).
+5. **Evaluation and decision.** For each camera the step evaluates the best lines, each with its ball at rest, and keeps the 30 best. It also keeps up to 6 hypotheses with one moving image and a ball at rest, and "no line". The parts of the score of one camera:
+   - A flash after the first image without an image adds 3, unless a fact explains it: the predicted circle is outside the image or within 2 radii of its edge, it overlaps another ball observation or a merged region, or it is in the box of a club head. An unused image that fits the predicted position is not an explanation (it is an image that the line does not use).
+   - Each unused image on the path adds 3 (more than the weight 2 of one image of the line): an image whose position fits the path (chi-square 25 or less) after the launch, in this camera or in the other camera, or before the launch (the ball was at rest there: it can be the true ball at rest). Without a ball at rest, an image on the path before the first image counts too (it can be the ball at rest that the hypothesis leaves).
+   - The brightness of the ball at rest gives the number of flashes at rest: (brightness of the ball at rest) / (brightness of the first moving image) ± 0.5 (a lower limit only if saturated). The number from the launch time is a range. The launch time has an uncertainty (a quarter radius of movement), and a moving image less than one radius from the ball at rest (merged or not), or in a merged region (2.2 radii), adds its flash. If the two ranges do not overlap, each flash of difference adds 3. This is equal to the penalty of a missed image: the two causes are equally probable. Merged circles (detector 1.2.0): if moving images of the line overlap the ball at rest, the detector found them as separate circles. Then the ratio is reduced by their light in the circle of the ball at rest (the part of its area that each covers), and only a flash near the launch, or in the region without an image of the line, can add to the range. The reference brightness is the first moving image that is not merged (an overlap adds light to a merged one). A saturated ball at rest gives a lower limit; if the first moving image is not saturated and the saturated part of the ball at rest minus the overlap is more than 0.05, the lower limit is 2 flashes (one flash does not saturate a moving image).
 
-Cases that fail:
+   The step then decides the two cameras together (all combinations of the hypotheses of the two cameras):
+   - The launch window: the launch time of a ball at rest. Without a ball at rest, a window from the hints: the tee zone (the path passes the zone), the session calibration (the height of the path above the mat is 18 mm to 70 mm), the impact time of the microphone (launch = impact + 225 µs, ± 600 µs). With a ball at rest, a launch outside the window of the microphone adds 3.
+   - The launch times of the two cameras differ by more than half the shortest interval: + 3. A first image at or before the launch: + 3. A flash after the launch and before the first image without an image and without an explanation adds 3; the first such flash adds 0.5 (once for the two cameras: the club head or the region of the ball at rest can hide it).
+   - Each pair of step 7 that passes gives −1, each pair that fails gives +3 (the balls at rest are a pair too). The movements of the two cameras must agree (chi-square 100 or less of the difference of the two lines, or of a line and one image in the unit frame), else + 6.
 
-- Ball images that overlap (a slow ball): too few separate images. The quality flag is `few_ball_images` or `ball_not_found`.
-- The club head covers ball images: missing images and a possible wrong assignment (step 5). The quality flag is `club_overlap`.
-- A bright object that is on the line of the ball by chance: a wrong image in the line. The fit residual (section 8.4) finds it if there are 4 or more positions.
-- No ball at rest: all the flashes were after the ball left its position. The analysis then has no `p0_unit` from the image. Section 8.4 tells what it uses.
-- A camera without a frame: no pairs. The quality flag is `one_camera`.
+   The step selects the combination with the lowest score. **Ambiguous.** The step sets `ambiguous` and gives the reasons (`Association.reasons`) in these cases:
+   - `rival`: another combination that gives other flash numbers to the same images is 1 or less worse. If a flash is at the limit of the ball at rest (at the launch, or at the edge of its region), the margin is 1 + 3: one more missed image is then almost as probable. Then the radar speed (with its uncertainty: ≥ radar − 3 sigma; the side radar measures a part of the speed) removes slower combinations; of the rest the lowest score (equal within 0.001), then consecutive flash numbers, then with a ball at rest the fewest flashes at rest (the lowest first flash number: a saturated ball at rest gives a lower limit only), without a ball at rest the later flash numbers. The radar never clears `ambiguous`.
+   - `no-line`: one moving image in each camera (no speed).
+   - `no-launch`: no ball at rest and no hint for the launch window. Then nothing fixes the first flash number.
+   - `launch-at-flash`: the launch is within 0.1 interval of a flash that has a moving image, unless in a camera the image of that flash is a separate circle a quarter radius or more from the ball at rest (the ball moved before that flash). Also without a ball at rest: a labelled flash is in the launch window of the hints (the image can be the ball at rest lit by that flash; with one flash at rest it has the brightness of a moving image).
+   - `hint-conflict`: the launch time of the ball at rest is outside the window of the microphone (the ball at rest or the impact time is not right).
+   - `unused-on-path`: the selected combination leaves an image on the path.
+   - `search-limit`: step 3 or step 5 stopped at its limit.
+6. **Flashes at rest.** `flashes_at_rest` = round(brightness of the ball at rest / brightness of the first moving image), limited to 0 to (number of flashes − number of moving images), from camera A, else from camera B. The first moving image is the nearest to the ball at rest: the light of the strobe falls along the path (on rendered study frames at 0.7 m from 80 to 50 over four images), so the median of the moving images gave a ratio of 2.5 for 2 flashes and the count 3. The first image that is not merged is used (an overlap adds light). `flashes_at_rest_range` gives the counts that the evidence permits: one value if the ratio is within 0.3 of an integer (`rest_count_tolerance`); the two integers around the ratio if not; from round down (1 or more; 2 or more if the first moving image is not saturated, as in step 5) to the largest count if the ball at rest is saturated (a lower limit only; `flashes_at_rest` is then the ratio rounded up after less 0.3, and at least the lower limit: on rendered study frames at 0.5 m the saturated ball at rest of 2 flashes gives ratios of 1.4 to 1.9); the union of the two cameras. For a merged region: the number of flashes before the launch time. Without a ball at rest: the number of flashes before the launch window, if no flash is in the window; else `None`. A count from the launch time or from the flash numbers (merged region, launch window) has the range ± 1 if the result is `ambiguous` (the flash numbers can be wrong).
+7. **Pairs.** For each flash with an image in the two cameras, the step calculates `epipolar_px` from the lines of sight of step 2 (`geometry.epipolar_distance_px`). The pair passes if `epipolar_px` is 2 px or less. Without a camera calibration, or with a calibration of another image size, the step uses the nominal lens (section 11.4) and makes no pairs.
+8. **Club images.** The club observations of each camera are sorted along the movement. The last club image gets the last flash number, the one before it the flash number before, and so on. Club images that overlap get `flash` `None`.
+
+The microphone, the tee zone and the session calibration as hints of the launch time are additions of task V4-T2 (decisions for the owner).
+
+**Results with perfect detections** (`tests/associate_rig.py`: the circles of the synthetic truth, 0.25 px noise). The table below is the measurement of settings 0.2.0 with the rig of detector 1.1.0 (a moving image that overlaps the ball at rest is in one merged circle with it); the table after it gives the conditions measured again with settings 0.2.1. The shots cover the range of the design: speed 20 m/s to 80 m/s, VLA 0 to 40 degrees, HLA −8 to 8 degrees, 0.5 m to 0.7 m, 1 to 3 flashes at rest, the launch at any time (one shot in five at the time of a flash). 1000 shots for each condition (seed 101). Correct: all labels right, no flag. Flagged: `ambiguous` (the labels can be right). None: no label. Silent: a wrong label without the flag.
+
+| Missed images (or hint without the ball at rest) | Study: correct / flagged / none / silent | Default: correct / flagged / none / silent |
+| --- | --- | --- |
+| none | 888 / 112 / 0 / 0 | 324 / 635 / 41 / 0 |
+| one in camera A | 820 / 180 / 0 / 0 | 288 / 668 / 44 / 0 |
+| one in camera B | 840 / 160 / 0 / 0 | 302 / 659 / 39 / 0 |
+| one in each camera | 764 / 234 / 0 / 2 | 0 / 802 / 198 / 0 |
+| two in camera B | 756 / 244 / 0 / 0 | 171 / 788 / 41 / 0 |
+| two in each camera | 410 / 572 / 5 / 13 | 0 / 0 / 1000 / 0 |
+| the first image after the impact in both cameras | 588 / 412 / 0 / 0 | 0 / 961 / 39 / 0 |
+| no ball at rest, no hint | 0 / 1000 / 0 / 0 | 0 / 372 / 628 / 0 |
+| no ball at rest, impact time (launch − 225 µs ± 300 µs) | 395 / 605 / 0 / 0 | 130 / 254 / 616 / 0 |
+| no ball at rest, tee zone | 357 / 643 / 0 / 0 | 338 / 56 / 606 / 0 |
+| no ball at rest, session calibration | 334 / 666 / 0 / 0 | 12 / 360 / 628 / 0 |
+
+Settings 0.2.1, the same shots (seed 101, study profile). Rig 1.2.0: a moving image that overlaps the ball at rest by less than 0.55 of the diameter is a separate merged circle (sigma + 0.02 × `r`, the brightness with the light of the overlap); a larger overlap gives one merged circle. Rig 1.1.0: the model of the table above.
+
+| Missed images | Rig 1.2.0: correct / flagged / none / silent | Rig 1.1.0: correct / flagged / none / silent |
+| --- | --- | --- |
+| none | 886 / 114 / 0 / 0 | 888 / 112 / 0 / 0 |
+| one in each camera | 770 / 228 / 0 / 2 | 765 / 233 / 0 / 2 |
+| two in each camera | 507 / 467 / 15 / 11 | 426 / 557 / 4 / 13 |
+
+Silent wrong results remain only when images are missed in both cameras: 2 in 1000 with one missed image in each camera and 11 in 1000 (rig 1.2.0) with two missed images in each camera. The 2 silent shots with one missed image in each camera have the launch near a flash (a shift of the flash numbers by one). Before the fixes the reviewer found silent wrong results also with perfect detections.
+
+The silent cases with two missed images in each camera are aliases. For example images of the flashes 3 and 5 are left in each camera: flashes 2 and 3 at two times the speed explain them with fewer missed images. The data cannot tell the two cases apart; a larger margin for lines of two images flags most shots of the default profile.
+
+**Results on rendered frames** (detector 1.2.0, settings 0.2.1, the shots of the `ci` size of `full-driver` and `full-wedges`, `tests/test_analysis_associate_synth.py`). A cell is "correct labels / ball images", and the flag with its reasons. No case gives a wrong label without the flag. With the impact time of the microphone (225 µs before the launch) the cases that are flagged without it:
+
+| Profile | Distance | Shot | Scale 0.25 | Full size | With the impact time: scale 0.25 / full size |
+| --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | driver-56 | 6/6 | 6/6 | - |
+| default | 0.5 m | driver-60 | 5/5 | 6/6 | - |
+| default | 0.5 m | wedge-40 | 6/6 | 6/6 | - |
+| default | 0.5 m | wedge-28 | 3/3, flagged (`unused-on-path`) | 6/6 | 3/3, flagged (`unused-on-path`) / - |
+| default | 0.7 m | driver-56 | 6/6 | 6/6 | - |
+| default | 0.7 m | driver-60 | 6/6, flagged (`unused-on-path`) | 6/6 | 6/6, flagged (`unused-on-path`) / - |
+| default | 0.7 m | wedge-40 | 6/6 | 6/6 | - |
+| default | 0.7 m | wedge-28 | 2/2, flagged (`rival`, `no-line`, `no-launch`) | 6/6 | 2/2, flagged (`rival`, `no-line`) / - |
+| study | 0.5 m | driver-56 | 8/8, flagged (`rival`) | 8/8, flagged (`rival`) | 8/8 / 8/8 |
+| study | 0.5 m | driver-60 | 9/9, flagged (`rival`) | 9/9, flagged (`rival`) | 9/9 / 9/9 |
+| study | 0.5 m | wedge-40 | 12/12 | 12/12 | - |
+| study | 0.5 m | wedge-28 | 11/11 | 12/12 | - |
+| study | 0.7 m | driver-56 | 11/11 | 11/11 | - |
+| study | 0.7 m | driver-60 | 11/11 | 12/12 | - |
+| study | 0.7 m | wedge-40 | 12/12 | 12/12 | - |
+| study | 0.7 m | wedge-28 | 12/12 | 12/12 | - |
+
+The render and the detector take 0.3 s to 0.7 s for each shot at the scale 0.25 and 1.4 s to 3.6 s at the full size.
+
+`flashes_at_rest` on the rendered study records of the five full-swing sessions (detector 1.2.0, full size, 2 flashes at rest each, 100 records at each distance). At 0.7 m: 98 give 2 (range 2 to 2); wedges 12 gives 1 with the flag and the range 0 to 2; wedges 8 and 19 give `None` (no ball at rest found, flagged). The median of the moving images gave 3 without a flag on driver 6 and 19 and woods 8. At 0.5 m: the ball at rest is saturated; 95 give 2 (the range has no upper limit, or a merged region with the flag gives 1 to 3); irons 3 and 19 and wedges 12 give 1 with the flag and the range 0 to 2; wedges 8 and 19 give `None`. The range holds the true count in all 200 records.
+
+The study profile at 0.5 m works on rendered frames. Detector 1.2.0 finds the ball at rest in front of the bright mat in the two cameras for the four shots, at the scale 0.25 and at the full size. The wedges get all the labels right without a flag. The drivers get all the labels right with the flag `rival`: their ball at rest is saturated, thus its brightness gives a lower limit of the flashes at rest only, and the last images are outside the image. Then the flash numbers shifted by one are equally good. The impact time of the microphone removes the shift: all four shots correct without a flag.
+
+The default profile with a slow ball or a launch just after the first flash (driver-60, wedge-28): detector 1.2.0 gives a merged circle for the ball at rest and for the first image after the impact. The step uses the merged image as a moving image. At the full size all 8 shots are correct without a flag. At the scale 0.25 three shots keep a flag: an extra circle in the region of the ball at rest (default 0.7 m driver-60), or images that the detector does not find at that scale (wedge-28).
+
+On the sets `difficult-round`, `club-cover` and `two-images` (16 shots of the `ci` size, both profiles, 0.5 m and 0.7 m, full size) the step gives no wrong label without the flag. No club observation and no static object gets a flash number without the flag (two objects are used, both with the flag). Detection of the two cameras: 0.2 s to 3.0 s for each shot; association: 1 ms to 31 ms, and up to 0.4 s with the spheres of `difficult-round` (study profile).
+
+Cases that fail (and how the step reports them):
+
+- Ball images that overlap (a slow ball): detector 1.2.0 gives a merged circle for each, with a larger uncertainty; the step uses them. If the detector does not separate them (centres less than about 0.45 radius apart), too few separate images: no label, or `no-line`. Quality flag `few_ball_images` or `ball_not_found`.
+- A saturated ball at rest and the last images outside the image (study profile, drivers at 0.5 m): the flash numbers shifted by one are equally good. `rival`; the impact time of the microphone removes the shift.
+- The club head covers ball images: missing images; an alias with other flash numbers can then be better. Flag `rival` if it is almost as good; else a silent wrong result is possible (see the table: two missed images in each camera). Quality flag `club_overlap`.
+- A bright object on the path of the ball by chance: an unused image on the path sets `unused-on-path`; an object used in the line gives a larger fit residual (section 8.4) if there are 4 or more positions.
+- No ball at rest (all the flashes after the launch, or the detector does not find it): the hints give the launch window; without a hint `no-launch`. The analysis has no `p0_unit` from the image (section 8.4).
+- The launch at the time of a flash: the brightness cannot tell if that flash lit the ball at rest. The margin of step 5 grows (`rival`), or `launch-at-flash`.
+- A camera without a frame: no pairs. Quality flag `one_camera`.
 
 ### 8.3 Step 3: position
 
 | Item | Value |
 | --- | --- |
-| Input | The `Association`, the camera calibration (or `None`) |
+| Input | The `Association`, the camera calibration (or `None`), the session calibration (or `None`: for `t_unit_cam_b` and `p_fixture_m`), the image size of each camera, `AnalysisSettings` |
 | Output | `BallPositions` |
+| Code | `flopshot.analysis.position`: `position(association, calibration, session_calibration, image_sizes=..., settings=...)`. The geometry is in `flopshot.analysis.geometry`: `triangulate_circles`, `radius_points`, `ball_circles`. |
 
 `BallPosition`:
 
@@ -493,28 +684,42 @@ Cases that fail:
 | `p_unit_m` | `Vec3` | m | The centre of the ball in the unit frame |
 | `p_unit_cov` | `Mat3` | m² | The covariance of `p_unit_m` |
 | `method` | text | - | `"stereo"` (two cameras) or `"radius"` (one camera, the depth from the radius of the ball image). These names are also the values of `method` in `analysis.json`. |
-| `reprojection_px` | float or `None` | px | The RMS reprojection error of a stereo position |
+| `reprojection_px` | float or `None` | px | The RMS reprojection error of a stereo position: the root of the mean over the two cameras of the squared distance between the observed centre and the centre of the circle that the position gives. `None` for the method `"radius"`. |
+| `frame` | int | - | The frame of the images (added by task V4-T3) |
+| `images` | dict of camera to `BallImage` | - | The ball images that the position uses (added by task V4-T3). The quality step uses them (for example `saturated`). |
+| `reprojection_chi2` | float or `None` | - | The sum of the squared normalised centre residuals (`x` and `y` of the two cameras, each divided by its `σ` of step 4). A chi-square with 1 degree of freedom. `None` for the method `"radius"`. Added by task V4-T3. |
+| `radius_residual_px` | dict of camera to float | px | The observed radius less the radius that the stereo position gives. The stereo position does not use the radius, thus this is a free check of the radius against the distance. Empty for the method `"radius"`. Added by task V4-T3. |
+| `radius_chi2` | float or `None` | - | The sum over the two cameras of (`radius_residual_px` / `σ` of `r`)². `None` for the method `"radius"`. Added by task V4-T3. |
+| `radius_contradiction` | bool | - | `true` if `radius_chi2` is more than `radius_chi2_max` (13.82: a chi-square of 2 degrees of freedom with the probability 0.001 above it). The radii contradict the distance of the stereo position: for example a wrong pair with a small reprojection error, or a saturated ball image. A marker for the quality step; the step keeps the position. Always `false` for the method `"radius"`. Added by the review of task V4-T3. |
 
 `BallPositions`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `moving` | tuple of `BallPosition` | One position for each flash of the moving ball, in the sequence of the flashes |
-| `at_rest` | `BallAtRest` or `None` | The ball before the impact (below) |
+| `at_rest` | `BallAtRest` or `None` | The ball before the impact (below). The first version always gives a `BallAtRest`; its status is `none` if no camera found the ball at rest. |
 | `method` | text | `"stereo"`, `"radius"` or `"none"`: the method of the positions in `moving` |
 | `radius_camera` | text or `None` | The camera of the radius method |
+| `unused` | tuple of `BallPosition` | The positions that `moving` does not contain: the radius positions of the ball images without a stereo position, and with the method `"radius"` the positions of the other camera and a single stereo position. The fit does not use them. Added by task V4-T3. |
+| `failures` | tuple of `PositionFailure` | The ball images and pairs that gave no position (cases that fail, below). Added by task V4-T3. |
+| `nominal_lens` | bool | `true` if the camera calibration does not apply to the two cameras (no camera calibration, or a calibration of another image size for one camera, section 11.4). Then only camera A gives positions. Added by task V4-T3. |
+| `too_few_positions` | bool | `true` if `moving` has fewer than 2 positions: the fit cannot give a velocity. The step keeps a single radius position in `moving` (method `"radius"`). Added by the review of task V4-T3. |
+| `ambiguous`, `ambiguous_reasons` | bool, tuple of text | `ambiguous` and `reasons` of the `Association`, carried so that the later steps cannot lose them. Added by the review of task V4-T3. |
+
+`PositionFailure` (added by task V4-T3): `frame`, `flash` (`None` for the ball at rest), `cameras` (`("a", "b")` for a pair) and `reason`: `non_finite`, `parallel`, `behind_camera`, `reprojection`, `no_pose`, and (added by the review of task V4-T3) `no_lens`, `outside_image`, `large_sigma`, `out_of_range`, `no_flash` or `duplicate` (cases that fail, below).
 
 `BallAtRest`: the ball before the impact. `analysis.json` keeps it in the object `ball_at_rest` (section 8.9).
 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `p_unit_m` | `Vec3` | m | The centre of the ball in the unit frame. It is `p0_unit` of [the coordinate frames document](vision-frames.md), section 7. |
-| `p_unit_cov` | `Mat3` | m² | Its covariance. The file keeps one value: `uncertainty_m` = the square root of the largest eigenvalue of `p_unit_cov`. |
+| `p_unit_m` | `Vec3` or `None` | m | The centre of the ball in the unit frame. It is `p0_unit` of [the coordinate frames document](vision-frames.md), section 7. `None` if the status is `none`. |
+| `p_unit_cov` | `Mat3` or `None` | m² | Its covariance. The file keeps one value: `uncertainty_m` = the square root of the largest eigenvalue of `p_unit_cov` (the property `uncertainty_m` of the type). `None` if the status is `none`. |
 | `p_fixture_m` | `Vec3` or `None` | m | The same point in the fixture frame: `R_unit_fixtureᵀ · (p_unit_m − t_unit_fixture)`. `None` without a session calibration. |
-| `status` | text | - | `measured` for the method `"stereo"`, `estimated` for the method `"radius"`, `none` if no camera found the ball at rest |
-| `method` | text | - | `"stereo"` or `"radius"` |
+| `status` | text | - | `measured` for the method `"stereo"`, `estimated` for the method `"radius"`, `none` if no camera found the ball at rest or no position was possible |
+| `method` | text or `None` | - | `"stereo"` or `"radius"`. `None` if the status is `none`. |
 | `circles` | dict of camera to `Circle` or `None` | px | The ball circle (`x`, `y`, `r`) in each camera |
 | `flashes_at_rest` | int or `None` | - | From the associate step. Not in the file. |
+| `reprojection_px`, `radius_residual_px`, `radius_contradiction` | as `BallPosition` | px | The residuals of the position and the marker (added by task V4-T3 and its review). Not in the file. |
 
 Method (first version, task V4-T3):
 
@@ -525,17 +730,78 @@ Method (first version, task V4-T3):
         α  = (θ₂ − θ₁) / 2          half-angle of the cone that touches the sphere
 
    The line of sight to the centre of the sphere is in the radial direction of the circle centre, at the angle `θ` from the optical axis. For a circle at the principal point, `θ` is 0.
-2. **Stereo.** If the flash has a `StereoPair`, intersect the two lines of sight. Use the mid-point of the shortest segment between the lines as the first value, then 2 Gauss-Newton iterations that make the reprojection error in the two images a minimum. Use `t_unit_cam_b` of the session calibration if it has one, else the value of the camera calibration.
+
+   These formulas are a first approximation. The code uses `geometry.sphere_from_circles`: the exact inverse of the definition of the circle of a ball image (section 8.2 step 2), also with lens distortion. The approximation with the radius `r` of the circle (the square root of the product of the half axes of the ellipse) leaves an error at the edge of the image: 0.115 px at 640 px from the image centre and 0.016 px at 320 px at 0.5 m, 0.059 px and 0.008 px at 0.7 m. With the radial half axis of the ellipse in place of `r` the formulas are exact (camera geometry study, table `sphere_correction`, item D7). The code does not use the approximation, thus this error is not in the results.
+2. **Stereo.** If the flash has a `StereoPair`, intersect the two lines of sight. Use the mid-point of the shortest segment between the lines as the first value, then Gauss-Newton iterations that make the reprojection error in the two images a minimum. Use `t_unit_cam_b` of the session calibration if it has one, else the value of the camera calibration. Details of the first version (task V4-T3):
+   - The reprojection error is the difference between the observed circle centre and the centre of the circle of a ball at the position (`geometry.ball_circles`, the same circle definition as the truth, with the distortion), divided by `σ` of step 4. The derivatives are numerical (central differences of 1 µm).
+   - The iterations stop when the step is less than 10⁻¹⁰ m, after 5 iterations at the most. For perfect circles the mid-point is already exact (the line of sight is exact); 2 iterations converge for real circles.
+   - The radius does not go into the stereo position. Its depth is 3 to 9 times less accurate than the stereo depth (section 9.5 and the results below), and a saturated ball or blooming makes it too large (section 7.3). The step gives the difference between the observed radius and the radius of the position (`radius_residual_px`, `radius_chi2`) as a check for the quality step.
 3. **Radius.** Without a pair, the distance from the optical centre to the centre of the ball is `BALL_RADIUS_M / sin(α)`. The position is this distance along the line of sight.
-4. **Covariance.** Propagate the uncertainty of the image values through the Jacobian of the calculation: `p_unit_cov = J · diag(σ²) · Jᵀ`. For `x` and `y`, `σ` = max(`centre_sigma_px`, `centre_sigma_floor_px`). For `r`, `σ` = max(`r_sigma_px`, `centre_sigma_floor_px`). `centre_sigma_floor_px` is a setting (first value 0.25 px, the design value of section 7.3). The detector gives only the fit part of the error. The minimum includes the other parts (noise, blur, the lens model). The benchmark measures it (section 7.3). Thus the live status and the error model of section 9 use the same value.
-5. **Selection.** If 2 or more flashes have a stereo position, `moving` contains only the stereo positions. Else it contains the radius positions of the camera with more moving images (camera A if they are equal). The step does not mix the two methods in one fit.
-6. **Ball at rest.** Stereo if the two cameras have it, else radius. A saturated ball at rest can have a radius that is too large (section 7.3). Thus its radius depth is less accurate.
+4. **Covariance.** Propagate the uncertainty of the image values through the Jacobian of the calculation: `p_unit_cov = J · diag(σ²) · Jᵀ`. For `x` and `y`, `σ` = max(`centre_sigma_px`, `centre_sigma_floor_px`). For `r`, `σ` = max(`r_sigma_px`, `centre_sigma_floor_px`). `centre_sigma_floor_px` is a setting (first value 0.25 px, the design value of section 7.3). The detector gives only the fit part of the error. The minimum includes the other parts (noise, blur, the lens model). The benchmark measures it (section 7.3). Thus the live status and the error model of section 9 use the same value. For a stereo position the covariance is `(Jᵀ J)⁻¹` of the normalised residuals of step 2: this is `J · diag(σ²) · Jᵀ` for that estimate. For a radius position, `J` is the numerical derivative of the position for `x`, `y` and `r` (central differences of 0.01 px). A value that is not a finite number is not hidden by the minimum: it gives the failure `non_finite`. A reported uncertainty of 0 gets the minimum: it is the limit of a small reported uncertainty, and the minimum exists for that case (an image label can give 0). A negative reported uncertainty gives the failure `non_finite`: it breaks the contract of the detector (a sign error or a fault), and the step does not guess which other values of that observation are also wrong. A ball image of a merged region (detector 1.2.0, section 7.3 step 10) has the larger uncertainty `hypot(σ, 0.02 · r)` of the detector; the associate step passes it on, and this step uses it as it is (the minimum does not remove it, the flag `merged` does not add to it a second time). The covariance has no term for the error of the camera calibration (results, below), and the step does not use `rms_px` of the camera calibration yet (section 9.6, open item 7 of section 14).
+5. **Selection.** If 2 or more flashes have a stereo position, `moving` contains only the stereo positions. Else it contains the radius positions of the camera with more moving images (camera A if they are equal). The step does not mix the two methods in one fit. The first version counts the images that give a radius position. One flash gives one position at the most: of two pairs of one flash, the pair with the smaller reprojection chi-square stays; of two images of one flash in one camera, the first in the `Association` stays. The other gets the failure `duplicate`. A moving image without a flash number or a time (an image of the ball at rest in `moving`, a fault of the associate step) gives the failure `no_flash` and does not go into `moving`. With fewer than 2 positions in `moving`, `too_few_positions` is `true`. The other positions go to `unused`: for example the radius position of a flash with a ball image in one camera only (the edge of the frame, the club head, a missed image). The fit does not use them. Thus a result from one camera is always marked: `BallPositions.method` `"radius"`, `radius_camera`, and `method` `"radius"` in each position. The quality step then sets `one_camera` (section 10.1), and the targets of Vision 4 count only results from the two cameras (section 12.5).
+6. **Ball at rest.** Stereo if the two cameras have it, else radius. A saturated ball at rest can have a radius that is too large (section 7.3). Thus its radius depth is less accurate. The first version: if the stereo position fails (cases that fail, below), the step uses the radius of one camera. Of two radius positions it uses the one with the smaller `uncertainty_m`. A ball at rest with `saturated_fraction` more than `rest_saturated_limit` (0.05) gets the radius uncertainty max(`σ` of `r`, `rest_saturated_r_sigma_ratio` × `r`) (first value 0.02, the bias of an edge fit of section 7.3 step 7): approximately 10 mm of depth at 0.5 m.
 
-Cases that fail:
+Cases that fail (each gives a `PositionFailure` with its reason, never an exception; the other flashes are not changed):
 
-- No camera calibration: the step uses the nominal lens (section 6.5), no distortion and the radius method. The quality flags are `no_camera_calibration` and `one_camera`.
-- A pair with a reprojection error of more than 2 px: the step removes the pair.
+- No camera calibration, or a camera calibration of another image size for one camera (section 11.4): the lens of each camera is the lens of the associate step (`associate._models`): the calibrated lens if the calibration has the image size of the camera, else the nominal lens (section 6.5) of the image size without distortion. Only camera A gives positions, with the radius method: the unit frame is camera frame A, and without the calibration of the two cameras the position of camera B in the unit frame is not used (`no_pose` for each image of camera B). `nominal_lens` is `true`. The quality flags are `no_camera_calibration` and `one_camera`. A camera without a size in `image_sizes` takes the size of its calibration (the associate step takes 1280 × 800); keys other than `"a"` and `"b"` are ignored.
+- An image size that is not positive or not finite, and no calibration of the camera with a valid size: `no_lens` for each image of that camera.
+- A pose of camera B that is not valid: `R_unit_cam_b` that is not a rotation (a value that is not finite, `RᵀR ≠ I`, or a mirror), or `t_unit_cam_b` (of the camera calibration or of the session calibration) that is not finite or shorter than 1 mm: no stereo positions, `no_pose` for each image of camera B, and the radius method of camera A. A lens model with a value that is not finite is not used (the nominal lens of the image size, `nominal_lens` `true`).
+- A pair with a reprojection chi-square of more than `reprojection_chi2_max` (10.83, 1 degree of freedom: 1 correct pair in 1000 with honest uncertainties) or an RMS reprojection error of more than `reprojection_max_px` (5 px, a ceiling for large reported uncertainties): the step removes the pair (`reprojection`). Its two images then give radius positions in `unused`. The first version had a gate of 2 px RMS only. It removed 16 % of the correct pairs when one camera had an honest uncertainty of 2 px, and it kept wrong pairs with a chi-square of up to 88 when the uncertainty was 0.25 px (results, below). A pair that passes the chi-square gate has an RMS error of at most `sqrt(10.83 / 2)` = 2.33 times the larger uncertainty, thus the ceiling of 5 px removes no such pair for uncertainties up to 2.15 px.
+- A value of an observation that is not a finite number, a radius of 0 or less, or an uncertainty that is negative or not finite: `non_finite`. A line of sight that is not finite (for example a lens model whose undistortion does not converge): `non_finite`.
+- A circle that cannot be a ball image of the camera: the centre outside the image by more than the radius, or a radius of more than half the image height: `outside_image`. (A centre 10⁶ px outside the image gave a ball at rest 11 km away in the first version.)
+- A reported uncertainty of `x`, `y` (and, for the radius method, `r`) of more than the radius of the circle: `large_sigma`. (A huge uncertainty gave the reason `parallel` in the first version.)
+- A position nearer to camera A than `position_distance_min_m` (0.2 m) or farther than `position_distance_max_m` (1.5 m): `out_of_range`. A limit of sanity, not of accuracy. A radius position from a tiny radius is the typical case.
+- Lines of sight with an angle of less than `stereo_angle_min_deg` (first value 1 degree; the smallest real angle is approximately 8 degrees, baseline 0.10 m at 0.7 m), or a normal matrix with a condition number of more than 10¹²: `parallel`.
+- Lines of sight that meet behind a camera, or a position that is not more than one ball radius in front of each camera: `behind_camera`.
+- A session calibration with the status `"fail"` (section 6.6): the step does not use it (no `t_unit_cam_b`, no `p_fixture_m`). A `p_fixture_m` with a value that is not finite (a session calibration with such values) is `None`.
 - A ball near the edge of the image: the distortion model is less accurate there.
+
+The settings of the step are `reprojection_chi2_max`, `reprojection_max_px`, `radius_chi2_max`, `position_distance_min_m`, `position_distance_max_m`, `stereo_angle_min_deg` and `rest_saturated_r_sigma_ratio` (settings version 0.3.1; 0.3.0 had only the gate of 2 px).
+
+**Results** (task V4-T3, `tests/test_analysis_position.py`). Perfect circles of the synthetic truth give the positions of the truth to 10⁻⁹ m: the default profile (parallel cameras) and the study profile (toed cameras), 0.5 m and 0.7 m, without and with a strong lens distortion (k1 = −0.25), stereo and radius, and the worked example of [the coordinate frames document](vision-frames.md), section 11.1. The time of the step is approximately 10 ms for each shot without distortion and 0.1 s to 0.15 s with distortion (most of it in the undistortion of `sphere_from_circles`).
+
+Monte Carlo with perfect circles and 0.25 px of normal noise on `x`, `y` and `r` (the design value; typical shots: 35 m/s to 70 m/s, VLA 8 to 30 degrees, HLA −5 to 5 degrees, seed 85). RMS error of each axis of the unit frame (X across, Y down, Z the depth of camera A), the reported uncertainty, and the normalised error (error / reported σ):
+
+| Profile | Distance | Positions | RMS error X / Y / Z | Reported σ X / Y / Z | Normalised error: mean, sd (X / Y / Z) | Mean chi-square / 3 |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 600 | 0.134 / 0.078 / 0.654 mm | 0.131 / 0.077 / 0.650 mm | 0.05 / 0.00 / −0.04, 1.02 / 1.02 / 1.01 | 1.03 |
+| default | 0.7 m | 600 | 0.190 / 0.115 / 1.288 mm | 0.187 / 0.108 / 1.288 mm | −0.02 / 0.01 / 0.01, 1.04 / 1.06 / 1.00 | 1.06 |
+| study | 0.5 m | 462 | 0.084 / 0.071 / 0.263 mm | 0.090 / 0.071 / 0.272 mm | 0.04 / −0.05 / 0.00, 0.94 / 1.00 / 0.97 | 0.95 |
+| study | 0.7 m | 543 | 0.159 / 0.104 / 0.503 mm | 0.153 / 0.101 / 0.515 mm | −0.01 / 0.02 / 0.01, 1.03 / 1.02 / 0.98 | 1.00 |
+| study, k1 = −0.25 | 0.5 m | 80 | | | | 1.12 |
+
+The normalised errors of each axis do not see a wrong correlation of the axes (the review of task V4-T3 removed the correlations from the covariance, and these tests passed). Thus the test also whitens the errors (`L⁻¹ e` with `L Lᵀ` = the reported covariance): their sample covariance must be the identity, ±0.2 on the diagonal and ±0.15 off the diagonal (3 standard errors for 460 positions), and 2.5 % to 7.5 % of the chi-squares must be above the 95 % point of 3 degrees of freedom. Measured: diagonal 0.88 to 1.09, off the diagonal 0.08 or less, 5.2 % to 6.5 % above the 95 % point. A covariance without its correlations gives 0.25 to 0.74 off the diagonal; a covariance 1.5 times too large, or a Z variance 1.69 times too large, gives a diagonal value of 0.67 or 0.59. Each of these three changes of the covariance fails the test for each profile and distance.
+
+The chi-square gate (10.83) removed 4 of the 2209 correct positions of this Monte Carlo (0.18 %, all study 0.7 m; 0.1 % is expected).
+
+The reprojection gate (the probes `p7_wrong_pair.py` and `p8_large_sigma.py` of the review of task V4-T3, and the tests of the gate). Correct pairs at one point with an honest uncertainty, 4000 draws each: with 2 px in one camera and 0.3 px in the other the gate of 2 px RMS kept 84 % to 85 %, the chi-square gate keeps 99.88 % to 99.95 %; with 2 px in both cameras 84 % to 86 % against 99.88 %; with 0.25 px in both cameras 100 % against 99.90 % to 100 %. Wrong pairs of perfect circles (the images of A and B swapped, or the image of the next flash in camera B; 60 shots of each profile, 0.5 m to 0.7 m): the default profile gives no wrong pair that passes either gate; of 480 wrong pairs of the study profile, 69 passed the gate of 2 px (the worst with a chi-square of 88) and 38 pass the chi-square gate. 37 of these 38 have `radius_contradiction` (a position error of up to 292 mm). Of 388 correct pairs with 0.25 px of noise, 1 has `radius_contradiction`. Thus a wrong pair of the study profile with a small reprojection error is a real risk; the associate step (its epipolar check and the movement of the two cameras) must not give it, and the quality step must read `radius_contradiction` (task V4-T5).
+
+The effect on the shot values (a simple generalised least-squares fit with gravity in the test, the noisy positions against the exact positions; task V4-T4 writes the real fit). 95th percentile of the absolute error, and the standard deviation against the uncertainty that the fit propagates:
+
+| Profile | Distance | Shots | Ball speed | VLA | HLA | sd / propagated σ (speed %, VLA, HLA) |
+| --- | --- | --- | --- | --- | --- | --- |
+| default (2 moving images) | 0.5 m | 300 | 0.40 % | 0.22° | 1.46° | 0.18 / 0.18, 0.11 / 0.10, 0.74 / 0.75 |
+| default | 0.7 m | 300 | 0.54 % | 0.28° | 2.77° | 0.27 / 0.27, 0.15 / 0.14, 1.51 / 1.50 |
+| study (up to 5 moving images) | 0.5 m | 120 | 0.07 % | 0.04° | 0.14° | 0.04 / 0.04, 0.02 / 0.02, 0.07 / 0.07 |
+| study | 0.7 m | 120 | 0.09 % | 0.04° | 0.19° | 0.05 / 0.05, 0.02 / 0.02, 0.10 / 0.10 |
+
+The standard deviation of the HLA error against the prediction of section 9.4 (first order, with the number of positions and the interval of each shot, RMS over the shots): default 0.74° against 0.79° at 0.5 m and 1.51° against 1.54° at 0.7 m (ratio 0.94 and 0.98); study 0.065° against 0.085° and 0.098° against 0.122° (ratio 0.77 and 0.81: the first-order model is pessimistic for the toed cameras, section 9.1). The test requires a ratio of 0.7 to 1.05.
+
+Thus with the design value 0.25 px and an exact camera calibration the milestone limits (1 % and 0.5 degrees for 95 of 100 shots) are reachable for the ball speed and the VLA with both profiles. The HLA is reachable with the study profile only. The default profile (baseline 0.10 m, 2 moving images) gives 1.5 to 2.8 degrees, as section 9.4 predicts. These numbers do not include the error of the aim and the level.
+
+**All these numbers assume an exact camera calibration.** The analysis gets the calibration of the synthetic rig. A small error of the calibration gives a bias of each shot, not a random error: the fit cannot average it away, and the reported covariance has no term for it. Perfect circles, the analysis with a wrong calibration, a simple fit with gravity, the mean bias of 12 shots (`p3_calibration.py` of the review of task V4-T3, rerun on 11 December 2026; the test `test_a_calibration_error_gives_the_shot_value_bias_of_the_design` holds the same values with 4 shots):
+
+| Calibration error | Default 0.5 m | Default 0.7 m | Study 0.5 m | Study 0.7 m | Effect |
+| --- | --- | --- | --- | --- | --- |
+| `cx` of camera A or B +1 px | ball speed ±0.37 % | ±0.53 % | ±0.13 to 0.15 % | ±0.19 to 0.21 % | A disparity error of 1 px: `D / (f · b)` of the depth, thus of the speed (section 9.4) |
+| Baseline +0.5 mm | ball speed +0.50 % | +0.50 % | +0.20 % | +0.20 % | A scale error `ε = 0.5 mm / b` (section 9.6) |
+| Toe of camera B 0.05° | ball speed +0.45 % | +0.62 % | +0.17 % | +0.25 % | A disparity error of `f · 0.05°` = 1.16 px |
+| Focal length of camera A +0.1 % | HLA −0.28° | −0.40° | −0.12° | −0.16° | The depth changes across the image |
+| Pitch of camera B 0.05°, `cy` of camera B +1 px | less than 0.03° and 0.02 % | | | | Along the epipolar line: no depth error |
+
+The depth error of the positions is 1.9 mm to 4.5 mm on the default profile (cx +1 px, baseline +0.5 mm, toe 0.05°) against a reported depth σ of 0.65 mm at 0.5 m and 1.29 mm at 0.7 m; on the study profile 0.8 mm to 2 mm against 0.27 mm and 0.52 mm. The VLA does not depend on the depth: less than 0.04° in all cases. Thus a calibration that is good to 1 px of the principal point, 0.5 mm of the baseline and 0.05° of the toe uses the full error budget of the ball speed of the default profile (0.5 % measured limit, section 10.2), and a focal length error of 0.1 % uses most of the HLA budget. The step does not use `rms_px` of the camera calibration (section 9.6 says that it adds to `σ_c` for the positions far from the centre; the design does not say how it changes across the image, and it is a systematic error, not an independent error of each image). The accuracy that the Vision 3 calibration must give is open item 7 of section 14.
+
+Rendered frames (detector 1.2.0, settings 0.3.2, `tests/test_analysis_position.py`): at the scale 0.25 study 0.5 m driver-56, wedge-40 and wedge-28, study 0.7 m driver-56 and wedge-40, default 0.5 m and 0.7 m driver-56 and wedge-40; at the full size study 0.5 m wedge-40, study 0.7 m driver-56 and default 0.5 m wedge-40. All pairs give a position; the reprojection error is 0.023 px or less. The largest error of a position (moving or the ball at rest) is 0.091 mm (X), 0.084 mm (Y) and 0.32 mm (Z). Against the error model of the design (`σ_c` = 0.25 px at the full image size): the error across the line of sight is 1.18 or less of `σ_l` of section 9.2 (0.094 mm at 0.5 m, 0.13 mm at 0.7 m; the largest values are at the scale 0.25 at 0.5 m), the depth error along the line of sight from the centre of the baseline is 0.52 or less of `σ_Z` of section 9.4 (with the real angle between the two lines of sight). The test requires less than 3 for each moving position and the ball at rest. No position has `radius_contradiction` (the largest `radius_chi2` is 0.19). The normalised error is 0.36 or less: the reported covariance is conservative on these frames, because the minimum 0.25 px is much more than the error of the detector on synthetic frames (section 7.3: 0.01 px to 0.1 px). The minimum stays until the benchmark measures the error on real frames (section 7.3.1 and open item 6 of section 14). The study profile at 0.5 m works since detector 1.2.0 (detector 1.1.0 found no ball at rest there). Its driver shots keep the flag `rival` of the associate step (section 8.2: a saturated ball at rest); the positions carry the flag (`BallPositions.ambiguous_reasons`), and the positions of the pairs still agree with the truth. On driver-60 at 0.5 m (scale 0.25) the saturated ball at rest gives a stereo position 5.4 mm wrong in depth with `radius_contradiction` set; it is not in the test list.
 
 ### 8.4 Step 4: fit
 
@@ -561,6 +827,48 @@ Cases that fail:
 | `chi2_per_dof` | float or `None` | - | The sum of the squares of the normalised residuals, divided by the degrees of freedom. `None` for 2 positions. |
 | `gravity` | bool | - | `true` if the fit included gravity |
 
+Task V4-T4 added these fields. The quality step (task V4-T5) and the debug view use them. The result file does not keep them (section 8.9).
+
+| Field | Type | Unit | Meaning |
+| --- | --- | --- | --- |
+| `status` | text | - | `"ok"`: a velocity that passed the checks. `"rejected"`: a velocity that a check of "Cases that fail" rejected. The values stay in the type, but the quality step gives no value. `"none"`: no velocity. |
+| `reason` | text or `None` | - | Why the status is not `"ok"`: `few_positions` (fewer than 2 usable positions), `singular` (the fit is not defined, for example all the positions at one time), `speed`, `direction`, `chi2` |
+| `method`, `radius_camera` | text | - | `BallPositions.method` and `BallPositions.radius_camera` of the positions that the fit used |
+| `p_unit_cov` | `Mat3` or `None` | m² | The covariance of `p_unit_m` |
+| `residuals` | tuple | m | For each position that the fit used: the flash, the time, the residual vector and its chi-square |
+| `checks` | `FitChecks` | - | The evidence that does not come from the residual (see below) |
+| `ball_speed_fit_sigma_mps` | float or `None` | m/s | The part of `ball_speed_sigma_mps` from the fit only, without the scale of the calibration and the air drag (review of task V4-T4) |
+| `scale_sigma_ratio` | float or `None` | - | The relative scale uncertainty of the calibration that `ball_speed_sigma_mps` includes: `scale_error_ratio_sigma` of the session calibration for stereo positions. `None`: not known (no session calibration, or the method `radius`) (review of task V4-T4) |
+| `drag_sigma_ratio` | float | - | The relative bias of the speed from the air drag (step 7) that `ball_speed_sigma_mps` includes (review of task V4-T4) |
+
+`FitChecks` (all values `None` if not known):
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `rest_miss_m`, `rest_miss_chi2` | m, - | The distance from the centre of the ball at rest to the fitted path, and its chi-square (2 degrees of freedom, across the path). A large value tells that the path in space does not go through the ball at rest: a wrong position, or a wrong ball at rest. It does not find a wrong flash number: see "What the checks can find" below. |
+| `flashes_before_launch` | - | The number of flashes of the frame before `launch_us`. Compare it with `flashes_at_rest` of the associate step. |
+| `flashes_skipped` | - | The number of flashes between `launch_us` and the first position. Not 0: the first moving image is missing (for example it merged with the ball at rest). |
+| `launch_lead_us`, `launch_lead_z` | µs, - | The time from `launch_us` to the first position, and the same time divided by `launch_sigma_us` |
+| `flash_period_us` | µs | The interval from the flash before the first position to the first position |
+| `launch_window_lo_us`, `launch_window_hi_us` | µs | The window of the launch time from the flash timing (review of task V4-T4). The ball at rest was seen at `flashes_at_rest` flashes: the launch is after the last of them (`lo`), and before the next flash and before the first position (`hi`). With `Association.flashes_at_rest_range` `(k_lo, k_hi)` (section 8.2 step 6) the window is the union of the windows of the counts in the range: from the flash `k_lo` to the flash `k_hi + 1` (and before the first position). The associate step gives a range when the count is not certain: a saturated ball at rest (`k_hi` is then the largest possible count), a brightness ratio between two integers, a flagged result. Without a range (a caller that gives only the count): the window of the one count, and with a saturated ball at rest (`flashes_at_rest` is a lower limit) `hi` is the first position only. |
+| `launch_window_z`, `launch_outside_window` | -, bool | The distance of `launch_us` outside the window, divided by `launch_sigma_us` (0 inside), and `true` if it is more than `launch_window_z_max` (3) |
+| `mic_launch_difference_us` | µs | `launch_us` − (the impact time of the microphone + half the contact time) |
+| `mic_launch_z`, `mic_contradiction` | -, bool | The same difference divided by the combined standard uncertainty (`launch_sigma_us` and `impact_sigma_us`, 300 µs), and `true` if its size is more than `mic_launch_z_max` (3) |
+| `radar_ball_difference`, `radar_ball_z` | -, - | (fit speed − radar ball speed) / radar ball speed, and the same difference divided by the combined standard uncertainty. The radar ball speed is a lower limit for a ball that the radar sees late. |
+| `radar_contradiction` | bool | The rule of the flag `radar_disagrees` (section 10.1): the difference is more than 5 % and more than 3 combined standard uncertainties |
+| `radius_contradictions`, `rest_radius_contradiction` | int, bool | The number of positions of the fit with `radius_contradiction` (section 8.3), and the marker of the ball at rest. The fit keeps these positions. |
+
+**What the checks can find** (review of task V4-T4; measured with the probe of the review: the truth circles with 0.25 px of noise through the position step and the fit, `tests/test_analysis_fit.py`). A wrong flash number changes the time of a position, not its place. The path in space stays the same; only its time scale or its time offset changes.
+
+- **The geometry is independent of the time.** `rest_miss_m`, the residual of the fit, the radius checks of section 8.3 (`radius_contradiction`: the apparent size of the ball against the stereo depth) and the depth along the path do not change when the times change. Thus they cannot find a wrong flash number. Example: images of the flashes 3, 4 and 5 numbered 3, 5 and 7 (a spacing error) give a speed 50 % low with `rest_miss_m` 1.6 mm, as the correct numbers.
+- **A shift of all flash numbers by one** (the speed is correct, `launch_us` is wrong by one period): the launch window finds it (`launch_window_z` 190 to 350 on the study profile, 240 on the default profile), and the microphone finds it (`mic_launch_z` 5.0 to 6.7 in size). The status: the speed and the launch time `estimated` (cause `launch_outside_window` or `mic_disagrees`). The margin of the microphone: z = period / hypot(`launch_sigma_us`, `impact_sigma_us`), approximately period / 300 µs: 6.7 at 2000 µs, 5.8 at 1750 µs, 5.0 at the safety minimum of 1500 µs, against the limit 3. This margin rests on the assumed `impact_sigma_us` = 300 µs (task V5-T1 measures it): above about 500 µs the microphone alone does not find a shift of one flash at 1500 µs.
+- **A spacing error** (the speed is wrong by a factor): the launch stays inside its window (the lead becomes 1.4 ms, less than the period of 1.75 ms of the study profile; 2 ms for `study-7`), and the microphone gives only 2.3 sigma (0.7 ms against 0.3 ms). Only the radar finds it (`radar_ball_z` −28 to −56). Without the radar this error is not detectable.
+- **A moving image taken as the ball at rest**: its brightness is that of one flash, thus `flashes_at_rest` is 1 and the launch is one period after the window: found. If the count is still the true count (for example a second error in the brightness), the launch is at the end of the window: not found.
+- **A first moving image that merged with the ball at rest** (its centre halfway): with 3 positions or more the residual rejects the fit (`chi2`). With 2 positions (the default profile) the speed is 23 % high with no residual, and the launch is inside its window: only the radar finds it. With enough positions after it (the 8 flashes of the study profile) the outlier step can remove the merged position instead. If the first image is near the ball at rest, the merge moves it little and the fit keeps it: then the speed is `measured` with an error up to about 0.7 % (section 9.10).
+- **A count that is not certain** (`flashes_at_rest_range` wider than one count; a saturated ball at rest gives a range up to the largest possible count): the window is the union over the range. A shift inside the range is not found by the window (only by the microphone); a shift outside the range is found. Before the range, the fit used the one count: with detector 1.1.0, 5 correct shots of the study profile at 0.7 m had `launch_outside_window` because the count was wrong (section 9.10).
+
+Thus the microphone impact time and the radar ball speed are the only independent evidence of the time and the speed. `record_input` gives neither today (`sound_delay_us` and `radar` are `None` until tasks V5-T1 and V6-T3); the input fields are the seam, and the tests inject values. Without them, a spacing error where both cameras miss the images of the same flashes is not detectable: the values then have the status of a correct shot. The associate step must make such an assignment improbable (section 8.2: the penalty of an unused image on the path, `ambiguous` for near-equal assignments).
+
 Method (first version, task V4-T4):
 
 1. Model, with `t` in seconds from `t0`:
@@ -572,13 +880,32 @@ Method (first version, task V4-T4):
 2. Weighted least squares with the full covariance of each position (generalised least squares). The depth of a stereo position is much less accurate than its other two components. The covariance gives each component its correct weight.
 3. Two positions or more are necessary. With two positions, the fit has no residual.
 4. Outliers: with 4 positions or more, if `chi2_per_dof` is more than 9, remove the position with the largest normalised residual and fit again. Do this one time only.
-5. Launch time: find `t` where `(p(t) − p_rest) · v = 0`, with `p_rest` the position of the ball at rest. Then move the reference time to `launch_us` and give `p_unit_m` and `v_unit_mps` at that time. The ball leaves the club during the contact time (approximately 0.45 ms, assumption A9). Thus `launch_us` is approximately the time of the impact plus half the contact time.
+5. Launch time: find `t` where `(p(t) − p_rest) · v = 0`, with `p_rest` the position of the ball at rest. Then move the reference time to `launch_us` and give `p_unit_m` and `v_unit_mps` at that time. The ball touches the club face from the impact to the separation, during the contact time `T` (approximately 450 µs to 480 µs, assumption A9). With `e` the restitution along the face normal, `launch_us` is the impact plus `T · e / (1 + e)`: 206 µs for a driver and 181 µs to 185 µs for an iron and a wedge in the club head model (`flopshot.synth.objects.club`, issue #166). Half the contact time (225 µs) is correct only for `e` = 1. The separation is the impact plus `T`, thus `T / (1 + e)` after `launch_us`.
+
+   **The contact phase.** A flash between the impact and the separation gives a ball image in the contact phase. The ball is then on the face: it moves `v · T / (1 + e)` during the contact (16 mm for a driver, 15 mm for a 7-iron, 13.5 mm for a pitching wedge), not on the line of the free flight. Thus such a position is not a position of the free flight, and the model of step 1 does not fit it. The truth of a synthetic record marks these images (`in_contact` of each flash, [shot record format](shot-record-format.md), section 13.2), and the benchmark reports them apart (column `in_contact` of `centres.csv`). The set `club-cover` puts the first flash after the impact 20 µs to 700 µs after the impact: in the contact phase or soon after it ([vision plan](vision-plan.md), section 4.8.1). The first version of the fit uses all positions after the ball at rest and does not find these images. Open item 9 of section 14 gives the two options (remove the position, or a model of the contact phase). The decision is for the tasks V4-T5 and V4-T7, after the benchmark measures the error of these shots.
 6. Without a ball at rest, `p0_unit` is the position of the fit at the first flash after the impact, moved back along `v` to the tee zone if one is known. The launch angles do not use `p0_unit` (coordinate frames, section 7).
-7. Air drag is not in the model. At 60 m/s it reduces the speed by approximately 0.07 m/s (0.1 %) in 3 ms (assumption A10). The first version does not correct it.
+7. Air drag is not in the model. At 60 m/s it reduces the speed by approximately 0.07 m/s (0.1 %) in 3 ms (assumption A10). The first version does not correct it. The review of task V4-T4 adds its bias to the uncertainty of the speed: `k × speed × (t_c − t0)` (relative), with `t_c` the mean time of the positions, `t0` the launch time (else the first position) and `k = ρ Cd A / (2 m)` = 0.005623 /m (`drag_k_per_m`: ρ = 1.204 kg/m³, Cd = 0.30, the drag model of the synthetic flight). At 80 m/s this is 0.065 % (default pattern) and 0.211 % (study pattern, 5 positions over 8 ms): the bias of a flight integrated with this drag is the same (−0.065 % and −0.211 %). A correction of the value (and its coefficient, which depends on the ball and the spin) is a decision for the owner.
+8. The uncertainty of the speed. Two terms along the velocity add to the covariance of the fit: `(s² + d²) · v vᵀ`, with `s` the scale uncertainty of the calibration (`scale_error_ratio_sigma` of the session calibration for stereo positions) and `d` the drag term of step 7. They change the speed, not the angles. The fit does not know the scale uncertainty without a session calibration, and for the method `radius` (its scale is the focal length; no field of the calibration gives its uncertainty): `scale_sigma_ratio` is then `None`, and the ball speed gets the best status `estimated` (cause `calibration_scale_not_known`). The limit: the uncertainty can only include what the calibration says about itself. The synthetic calibration says 0. Thus with a focal length 1 % too large in both cameras, the speed is 1.06 % low and still `measured` (`tests/test_analysis_pipeline.py`). The fit does not use `rms_px` of the camera calibration (section 8.3).
+
+Implementation (task V4-T4, module `fit.py`):
+
+- The unknowns are the position and the velocity at the mean time `t_c` of the positions. The velocity is scaled by the time span. Thus the normal matrix is well conditioned. If its condition number (after a diagonal scaling) is more than 10¹², the fit is `singular`. The step then moves the result to `t0_us`.
+- A position with a value that is not a finite number, or with a covariance that is not positive definite, is not used. Its flash goes into `removed`.
+- The launch time (step 5) uses Newton iterations of `f(τ) = (p(τ) − p_rest) · v(τ) = 0`, from the straight-line value (`launch_iterations` = 8, `launch_tolerance_s` = 1 ns). The uncertainty of `launch_us`, `p_unit_m` and `v_unit_mps` is a linear propagation of the covariance of the fit and of the covariance of the ball at rest. Thus a ball at rest from one camera (a depth uncertainty of approximately 13 mm) gives a larger `launch_sigma_us` (30 µs to 80 µs on the full-size study frames) than a stereo ball at rest (3 µs to 6 µs).
+- Without a ball at rest (step 6), `t0_us` is the time of the first position and `launch_us` is `None`. The first version does not move `p0_unit` back to the tee zone.
+- The direction check: the horizontal angle from the target line (with the session calibration, else with the nominal orientation of section 8.5) more than `fit_side_max_deg` (60 degrees) to either side. This includes a ball that moves back (an angle of more than 90 degrees).
+- The thresholds are in `AnalysisSettings` (version 0.5.2): `fit_outlier_min_positions`, `fit_chi2_per_dof_max`, `fit_speed_min_mps`, `fit_speed_max_mps`, `fit_side_max_deg`, `launch_iterations`, `launch_tolerance_s`, and from the review: `launch_window_z_max`, `mic_launch_z_max`, `radar_difference_min`, `drag_k_per_m`.
+- The positions with `radius_contradiction` (section 8.3) stay in the fit: the stereo position does not use the radius, and a saturated image can have a wrong radius but a correct centre. The values of such a fit get the best status `estimated` (section 8.8). The position step keeps at most one position for each flash and never a position without a flash; with a single radius position (`too_few_positions`) the fit gives `few_positions`.
+
+Measured (task V4-T4, `tests/test_analysis_fit.py`):
+
+- The exact positions of the synthetic truth give the exact values for 32 shots of the range (5 m/s to 80 m/s, VLA 0 to 45 degrees, HLA −15 to 15 degrees, both profiles, 0.5 m and 0.7 m): speed error less than 10⁻⁷ %, angle errors less than 10⁻⁶ degrees, `launch_us` error less than 0.001 µs.
+- Gravity: a chip at 5 m/s and 45 degrees with the study pattern (9 ms) gives a VLA error of 0.38 degrees without gravity in the model, and 10⁻¹⁴ degrees with it.
+- Air drag of assumption A10 at 80 m/s: the speed is −0.07 % (default pattern) and −0.21 % (study pattern, a longer time) low. The angles do not change (less than 0.001 degrees). The drag term of step 7 predicts the bias within 1 %, and the reported uncertainty contains it (0.135 % and 0.212 %). The synthetic sets have no drag; thus the milestone measurement does not show this bias.
 
 Cases that fail:
 
-- A wrong assignment of the flash numbers with 2 positions: a wrong speed and no residual to find it. The associate step sets `ambiguous` (section 8.2).
+- A wrong assignment of the flash numbers: see "What the checks can find" above. With 2 positions there is also no residual. The associate step sets `ambiguous` when it sees two near-equal assignments (section 8.2).
 - A speed of less than 3 m/s or more than 90 m/s (first values). A full swing or a chip cannot give it. The quality flag is `fit_rejected`.
 - A velocity that goes more than 60 degrees toward the side of the unit (first value). The quality flag is `fit_rejected`.
 - `chi2_per_dof` stays more than 9 after the removal of an outlier: the quality flag is `fit_rejected`.
@@ -596,14 +923,17 @@ Cases that fail:
 | --- | --- | --- | --- |
 | `v_target_mps` | `Vec3` | m/s | The velocity in the target frame |
 | `v_target_cov` | `Mat3` | m²/s² | Its covariance |
-| `vla_deg`, `vla_sigma_deg` | float | deg | The vertical launch angle and its standard uncertainty |
-| `hla_deg`, `hla_sigma_deg` | float | deg | The horizontal launch angle and its standard uncertainty |
+| `vla_deg`, `vla_sigma_deg` | float, float or `None` | deg | The vertical launch angle and its standard uncertainty. The uncertainty is `None` if the level is not known (step 4). |
+| `hla_deg`, `hla_sigma_deg` | float, float or `None` | deg | The horizontal launch angle and its standard uncertainty. The uncertainty is `None` if the aim is not known (step 4): the HLA then has the status `none`. |
 | `orientation_source` | text | - | `"session_calibration"` or `"nominal"` |
 | `session_calibration_id` | text or `None` | - | The session calibration that the step used |
+| `vla_fit_sigma_deg`, `hla_fit_sigma_deg` | float | deg | `σ_fit` of step 4 below, without the aim and the level (addition of task V4-T4). The benchmark does not use them: it compares the error with `ShotValue.uncertainty` (with the aim and the level of the session calibration, 0.1 degree for the synthetic provider). The tests and the measurements of section 9.10 compare the error of a synthetic shot with these values, because the synthetic geometry has no aim error. |
+
+The HLA and its uncertainty are `None` for a velocity without a horizontal part. The step gives no `LaunchAngles` (`None`) if the fit has no velocity. A session calibration with the status `"fail"` does not apply (section 11.1): the step uses the nominal orientation.
 
 Method (first version, task V4-T4):
 
-1. `R = R_unit_fixture` of the session calibration (section 11.1). Without a session calibration, `R` is the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12 (the unit level, camera A perpendicular to the target line). `orientation_source` is then `"nominal"`.
+1. `R = R_unit_fixture` of the session calibration (section 11.1). Without a session calibration, `R` is the nominal orientation: the designed mounting of the unit (assumption A3 of section 15; camera geometry study, assumption S2: the baseline is horizontal and along the target line, the unit is perpendicular to the target line and level). The step makes it from the pose of camera B of the camera calibration (`fit.nominal_r_unit_fixture`): fixture +X along `t_unit_cam_b`, fixture +Y the mean of the two optical axes without its part along the baseline, +Z = X × Y. For parallel cameras this is the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12; for toed cameras camera A is turned toward the target by half the angle between the axes (review of task V4-T4). Without a valid pose of camera B: the orientation of vision-frames.md section 12. `orientation_source` is then `"nominal"`.
 2. `v_target = Rᵀ · v_unit`, `v_target_cov = Rᵀ · v_unit_cov · R` ([coordinate frames](vision-frames.md), section 7).
 3. The angles: the formulas of [the coordinate frames document](vision-frames.md), section 8.2. This document does not repeat them.
 4. The uncertainty: propagate `v_target_cov` through the Jacobian of the formulas (`σ_fit`). Then add the uncertainty of the reference:
@@ -611,7 +941,9 @@ Method (first version, task V4-T4):
         vla_sigma² = σ_fit,vla² + level_sigma²
         hla_sigma² = σ_fit,hla² + aim_sigma² + (level_sigma × tan(vla))²
 
-   The last term is a tilt of the level about the target line. It turns a part of the vertical velocity into a horizontal velocity. With the nominal orientation, `aim_sigma_deg` and `level_sigma_deg` are 3 degrees (first value).
+   The last term is a tilt of the level about the target line. It turns a part of the vertical velocity into a horizontal velocity. With the nominal orientation, `aim_sigma_deg` and `level_sigma_deg` are the settings `nominal_aim_sigma_deg` and `nominal_level_sigma_deg`. A value `None` is not known: the angle that needs it gets no uncertainty and the status `none`. A value of the session calibration that is not a finite number of 0 or more is also not known.
+
+   The settings (review of task V4-T4, a decision for the owner): the aim `None`, the level 3 degrees. The design does not give the spread of the turn of a unit that the user places by eye: the only limit is the aim check of 45 degrees ([coordinate frames](vision-frames.md), section 6.5). The synthetic rigs show the size: the study rig is placed as designed (error 0), but the default rig of the synthetic model looks at a point 0.10 m past the ball, 8 to 11 degrees turned and 6 to 8 degrees down. With the designed mounting its HLA error is up to 10.8 degrees and its VLA error up to 2.6 degrees (both profiles, 0.5 m to 0.7 m). The first version reported this HLA as `estimated` with σ 3.2 degrees. Now the HLA has the status `none` without a session calibration, and the VLA is `estimated` with σ ≥ 3 degrees (its error is at most 1.2 σ, `tests/test_analysis_fit.py`). When the enclosure fixes the mounting with a known spread, the owner can set `nominal_aim_sigma_deg`.
 
    The uncertainty does not include two errors that are the same for all the shots of a session:
    - The pointing error of the user (`pointing_sigma_deg`, first value 0.4 degrees). The aim is relative to the sight line of the fixture. The analysis result keeps a copy of `pointing_sigma_deg`.
@@ -621,7 +953,7 @@ Only this step and the spin axis use the aim and the level (vision plan, section
 
 Cases that fail:
 
-- No session calibration: the angles come from the nominal orientation. The quality flag is `no_session_calibration`.
+- No session calibration: the VLA comes from the nominal orientation, the HLA has the status `none` (step 4). The quality flag is `no_session_calibration`.
 - The unit moved after the session calibration: an offset of the angles. The quality flag is `unit_moved`, if the movement check found it.
 - The user pointed the fixture incorrectly: the error goes into each horizontal launch angle of the session, at a ratio of 1 to 1. Nothing in the analysis finds it (vision plan, section 7). `pointing_sigma_deg` gives its size.
 - The mat is not level: an offset of the vertical launch angle (vision plan, section 7). The quality flag is `level_not_confirmed` if the user did not confirm the level.
@@ -656,11 +988,13 @@ Cases that fail:
 Method (first version, tasks V6-T1 and V6-T2):
 
 1. Select the club images before the impact: `t_us` less than `launch_us`. Without `launch_us`, select the club images of the flashes before the first moving ball image.
-2. Position of the club point for each flash. If the two cameras have a club image of that flash, use the stereo position. Else put the point on its line of sight, at the depth of the ball at rest (assumption A8).
+2. Position of the club point for each flash. If the two cameras have a club image of that flash, use the stereo position. Else put the point on its line of sight, at the depth of the ball at rest (assumption A8). The club head model (issue #166) puts the reference point of the club at the impact point of the face: at the depth of the ball at rest at the impact, moved by the face angle. Task V6-T2 examines A8 with the club truth of the synthetic records (`p_unit_m` and `reference_fixture_m` of the object `club`, [shot record format](shot-record-format.md), section 13.4). Without a ball at rest (section 8.2, "Cases that fail") this step has no depth for the club point.
 3. Speed: the distance between the positions of the last two club images before the impact, divided by their time difference. With 3 images or more, a straight-line fit of the last 3.
 4. Uncertainty: 3 px for the club point (first value: the centre of a region is less accurate than a circle fit), and 20 mm for the assumed depth (assumption A8).
-5. `impact_us` = `launch_us` − 225 µs (half the contact time, assumption A9).
+5. `impact_us` = `launch_us` − `T · e / (1 + e)` (section 8.4 step 5, assumption A9). The club head model gives 181 µs to 206 µs (`flopshot.synth.objects.club`). Half the contact time (225 µs) is correct only for `e` = 1: it gives an impact time that is early by the difference (approximately 15 µs to 45 µs, pull request #170). `T` depends on the speed of the face along its normal (the Hertz law: 449 µs for a driver at 45 m/s, 480 µs for a pitching wedge at 37 m/s), and `e` on the club. Task V6-T2 selects the value or the model, and its uncertainty. The associate step (section 8.2 step 5: the launch window of the microphone, 225 µs ± 600 µs) and the fit (section 8.4, `mic_launch_difference_us`) use 225 µs now. That difference is small against the uncertainty of the microphone time (300 µs, section 8.4). Change them with this step.
 6. Calculate the differences to the radar and the microphone. The comparison report (task V6-T4) uses them.
+
+The microphone time and firmware 0.6.0 (controller protocol version 4, issue #162). During the flashes of a shot, the firmware ignores the microphone only near each flash: from 20 µs before the planned start of each flash to the planned start plus 200 µs plus the flash width plus `mic_blank_after_us` ([controller link](controller-link.md), sections 9.1 and 9.2). A sound edge in these intervals is not `mic_us`. The firmware records the first such edge in `mic_blank_us` of the controller record (section 9.3 of the controller link). If `mic_blank_us` is not `null` and `mic_us` is later, the impact sound possibly started in a blanked interval: the impact time from the microphone is then possibly late. If `mic_blank_us` is not `null` and the shot has no `mic_us`, the sound possibly came only during the flashes. The check `impact_time` of the capture app tells it ([shot record format](shot-record-format.md), section 11). The analysis does not read `mic_blank_us` now (`associate.impact_from_microphone`). Open item 8 of section 14 gives the rule to add.
 
 Cases that fail:
 
@@ -691,6 +1025,7 @@ Definition (owner decision, 8 December 2026): FlopShot gives the spin as OpenGol
 | `omega_target_radps` | `Vec3` or `None` | rad/s | The full spin vector in the target frame ([coordinate frames](vision-frames.md), section 8.1). Not in the file. |
 | `method` | text | - | `"pattern"` (measured from a marked ball), `"model"` (section 8.7.2) or `"none"` |
 | `orientations` | tuple of (`flash`, quaternion, `sigma_deg`) | - | The orientation of the ball for each flash, in the unit frame. Not in the file. |
+| `model_club` | text or `None` | - | The row of the club table that the spin model used (section 8.7.2). Not in the file. Added by task V4-T8. |
 
 #### 8.7.1 Spin from a marked ball (Vision 8, tasks V8-T2 and V8-T3)
 
@@ -718,7 +1053,24 @@ Until Vision 8 measures the spin, the analysis gives a spin rate from a model (o
 - Output: `spin_rate_rpm` and its uncertainty, with `method` `"model"`. Its best status is `estimated`. It is never `measured`.
 - `spin_axis_deg` gets the status `none`.
 - The task V4-T8 makes the model, its values and its uncertainty. It also tells what the model gives without a club label.
-- The model does not run if the ball speed or the vertical launch angle has the status `none`.
+- The model does not run if the ball speed or the vertical launch angle has the status `none`. It runs with an `estimated` ball speed or vertical launch angle.
+
+The model, first version (task V4-T8):
+
+1. A table gives for each club a reference shot: the usual spin rate `S_ref` at a reference ball speed `v_ref` and a reference vertical launch angle `vla_ref`. It has a row for each club of [shot record format](shot-record-format.md), section 7, except `PT`. The case of the club label does not matter (`"Dr"` is `DR`). The label `"Driver"` (any case) is an alias of `DR`.
+2. `spin_rate_rpm = S_ref × (v / v_ref)^a × (vla / vla_ref)^b`. Each row of the table has its exponents `a` and `b`. The ratio `v / v_ref` is limited to 0.3 to 1.3, the ratio `vla / vla_ref` to 0.5 to 2.0, and the spin rate to 500 RPM to 12 000 RPM.
+   - The irons, the hybrids and the wedges: `a` = 0.5 and `b` = 0.5. For `a`, 1 is the same spin loft with a faster swing, and 0 is the observation that good and weak players have similar averages for one club. From the ground, a higher launch with the same club usually comes from more dynamic loft, thus more spin.
+   - The driver and the fairway woods (`DR`, `3W`, `5W`, `7W`): `b` = 0. The vertical launch angle does not change the spin. A driver from a tee gets a higher launch from a hit up and a hit high on the face, and these go with less spin, not more. The model does not know the angle of attack or the point of impact, thus it does not use the angle for these clubs. The fairway woods get the same rule (a tee or a sweep).
+   - The driver: `a` = 0.25. A slower driver swing has less spin than the tour average, but less than with 0.5 (a slower player usually has more spin loft and hits less up).
+   - All exponents are first values. No data in the repo supports them. Change them when real data is available (issue #138).
+3. The uncertainty is 30 % of the spin rate (k = 1). With the limits of section 10.2, the confidence `c_u` is 0.72.
+4. No club label, a club label that is not in the table (a name that the user added, for example `"7 iron"`) and the putter (`PT`, not a full swing) give no value: the spin rate has the status `none`. The reason: without the club, the ball speed and the vertical launch angle do not tell the spin well enough. A driver and a long iron or a hybrid launch at about the same angle, but the driver has about half the spin. A straight line of the reference spin over the reference angle of all rows (least squares) gives 1.76 times the spin of the driver row. That error is more than the estimated limit of 50 % (section 10.2). An output must decide what it sends when a record has no spin value.
+5. A measured spin (section 8.7.1) takes precedence: the model is the result only if no measured spin rate is available (`select_spin`; the seam is `pipeline.measured_spin`).
+6. Limit: the model does not know chips, pitches or topped shots. For these it gives the spin of a full swing with the status `estimated`. For example, `SW` at 15 m/s and 35° gives about 6700 RPM, and a topped `7i` at 45 m/s and 8° gives about 4600 RPM.
+
+Source of the table values. The rows `DR`, `3W`, `5W`, `3H` (the "hybrid" row of the source), `3i` to `9i` and `PW` are the TrackMan PGA Tour averages of the ball speed, the launch angle and the spin rate, as they are widely published (for example the driver: 167 mph, 10.9°, 2686 RPM; the 7-iron: 120 mph, 16.3°, 7097 RPM; the pitching wedge: 102 mph, 24.2°, 9304 RPM). These values are from general public knowledge of typical launch monitor averages. They are not verified against a cited document. The other rows (`7W`, `2H`, `4H` to `6H`, `2i`, `GW`, `SW`, `LW`) are interpolated or extrapolated from those rows by task V4-T8. The values are in `spinmodel.CLUB_SPIN`. Replace them when real data is available (issue #138).
+
+Comparison with the synthetic truth (task V4-T8, the 500 full swings of the sets `full-driver`, `full-woods`, `full-hybrids`, `full-irons` and `full-wedges` at the size `full`): the mean ratio model / truth for each club is 0.84 (`3W`) to 1.08 (`6H`, `7i`); the worst ratio of one shot is 0.53 (driver) to 1.47 (`6i`). The relative error has an RMS of 20 %; 83 % of the shots are within the stated uncertainty. For each set (mean ratio, RMS of the relative error, part within the uncertainty): driver 0.85, 28 %, 59 %; woods 0.87, 21 %, 80 %; hybrids 1.00, 17 %, 91 %; irons 0.98, 15 %, 95 %; wedges 0.98, 18 %, 89 %. The driver is the weakest: its RMS is near the stated uncertainty, and the model is low on average. The synthetic truth spin is random in a range for each club and does not depend on the ball speed or the angle. Its ranges come from the same tour averages. Thus this comparison is not an independent check of the model: it only shows that 30 % covers the spread of the synthetic data.
 
 ### 8.8 Step 8: quality
 
@@ -755,8 +1107,20 @@ Until Vision 8 measures the spin, the analysis gives a spin rate from a model (o
 | `examined` | tuple of text | The names of all the flags that this version of the analysis examined |
 | `values` | dict of key to `ShotValue` | The six values of the shot data |
 | `result` | text | `"ok"`: `ball_speed_mps` and `vla_deg` are `measured`. `"partial"`: one value or more is not `none`, but not the two values of `"ok"`. `"failed"`: no value. |
+| `causes` | tuple of `StatusCause` | The rules of the first quality step that limited a best status: `name`, `keys` (shot data keys, and `launch_us` for the launch time), `best` (`estimated` or `none`), `text`. Task V4-T5 turns each into a flag. In the memory only. Added by the review of task V4-T4. |
+| `launch_status` | text | The status of `BallFit.launch_us`: `none` without a launch time, `estimated` if a cause limits it, else `measured`. In the memory only. Added by the review of task V4-T4. |
 
 Section 10 gives the rules.
+
+First version (task V4-T4, module `quality.py`). It gives the six values, their status (section 10.3), their uncertainty, `c_u` of section 10.4 and `result`. It sets no flag: `flags` and `examined` are empty (shot record format, section 12.6: no flag was examined). Task V4-T5 adds the flags and their factors. The rules of this version that limit the best status follow from the steps, not from a flag. Each is a `StatusCause` with the name of the flag of section 10.1 that it becomes, or a new name for the owner to accept (marked "new"):
+
+- `one_camera`: the method `radius`: the HLA `estimated`.
+- `no_camera_calibration`: the nominal lens (`BallPositions.nominal_lens`): BS, VLA, HLA `estimated`.
+- `no_session_calibration`: the nominal orientation (`LaunchAngles.orientation_source` `"nominal"`): VLA `estimated`; HLA `estimated`, or `none` if the aim is not known (section 8.5).
+- `few_ball_images`: an ambiguous association (`Association.ambiguous` or `BallPositions.ambiguous`): BS, VLA, HLA and the launch time `estimated`. This is the best status of `few_ball_images` with `ambiguous` (section 10.1).
+- Added by the review of task V4-T4, the contradictions of section 8.4 ("What the checks can find"): `launch_outside_window` (new) and `mic_disagrees` (new): BS and the launch time `estimated`; `radar_disagrees`: BS and the launch time `estimated`; `radius_contradiction` (new; a position of the fit or the ball at rest with `radius_contradiction`): BS, VLA, HLA and the launch time `estimated`; `calibration_scale_not_known` (new; `BallFit.scale_sigma_ratio` is `None`): BS `estimated`.
+
+A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS and SA have the status `none` until the club step (task V6-T1) and the measured spin (Vision 8) exist. SR comes from the spin model (section 8.7.2, task V4-T8): after the status of BS and VLA, `quality.with_spin` adds it, with the best status `estimated`.
 
 ### 8.9 From the data types to `analysis.json`
 
@@ -793,16 +1157,16 @@ This section tells how an error of a ball centre in pixels changes the ball spee
 | `D` | Distance from camera A to the ball | 0.5 m, 0.6 m and 0.7 m |
 | `σ_c` | Random error of one ball centre, one standard deviation, the same in `x` and `y`, independent for each image and each camera | 0.25 px, the design value of a moving ball image (section 7.3, assumption A1). The tables also show 0.1 px and 0.5 px. The results are in proportion to `σ_c`. |
 | `σ_r` | Random error of one radius | 0.25 px (assumption A1) |
-| `Δt` | Time between the flashes | 1500 µs (interface note) |
-| `N` | Number of moving ball images in the fit | 3 and 2 (one image covered or before the impact) |
-| `v` | Ball speed | 60 m/s (a driver of an amateur player) and 35 m/s (a short iron, above the limit of 33 m/s for separate images) |
+| `Δt` | Time between the flashes | 1500 µs (interface note, assumption A4). Section 9.11: 1750 µs or 2000 µs. |
+| `N` | Number of moving ball images in the fit | 3 and 2 (one image covered or before the impact). Section 9.11: up to 6 or 5, fewer when the ball leaves the common view. |
+| `v` | Ball speed | 60 m/s (a driver of an amateur player) and 35 m/s (a short iron, above 28.4 m/s: two images touch below 2 `R` / Δt at 1500 µs, section 5) |
 | `vla` | Vertical launch angle | 0 degrees in the formulas, 12 degrees in sections 9.7 and 9.8 |
-| `b` | Baseline: the distance between the optical centres of the two cameras | Not designed. 0.1 m, 0.2 m and 0.3 m are assumptions for the tables only (assumption A2). |
+| `b` | Baseline: the distance between the optical centres of the two cameras | 0.1 m, 0.2 m and 0.3 m in sections 9.2 to 9.9: assumptions for the tables only (assumption A2). The decided value is 0.25 m, cameras turned toward each other (section 9.11). |
 | `γ` | Angle between the two lines of sight at the ball | `γ ≈ 2 · atan(b / (2D))` (assumption A2) |
 
 Assumption A3: camera A looks approximately perpendicular to the target line and approximately horizontal (the nominal orientation of [the coordinate frames document](vision-frames.md), section 12). Thus the image plane is approximately the X-Z plane of the target frame, and the depth is approximately the Y axis of the target frame.
 
-The calculations are first order. A check with an exact model of two parallel cameras (linear propagation of the pixel errors through the triangulation and the fit) agrees for the horizontal launch angle within 2 %. For the vertical launch angle the exact model gives approximately 30 % less, because it uses the two cameras. Thus the tables are a little pessimistic.
+The calculations are first order. A check with an exact model of two parallel cameras (linear propagation of the pixel errors through the triangulation and the fit) agrees for the horizontal launch angle within 2 % for a fit without weights. The fit of section 8.4 step 2 uses the covariance of each position (weights). With the weights, the exact model gives 0.69 (`b` = 0.1 m), 0.89 (`b` = 0.2 m) and 0.94 (`b` = 0.3 m) times the first-order value of the horizontal launch angle, at 0.6 m and 60 m/s (camera geometry study, table `printed_check`, item D2). For the vertical launch angle the exact model gives approximately 30 % less (0.71 times), because it uses the two cameras. Thus the tables are pessimistic, most for a small baseline. The printed values of the exact model in sections 9.3 and 9.8 are for a fit without weights.
 
 ### 9.2 Error of a position in the image plane
 
@@ -814,7 +1178,7 @@ One pixel at the distance `D` is `D / f` metres:
 | --- | --- | --- | --- | --- |
 | 0.5 m | 0.375 mm | 0.038 mm | 0.094 mm | 0.19 mm |
 | 0.6 m | 0.45 mm | 0.045 mm | 0.11 mm | 0.23 mm |
-| 0.7 m | 0.525 mm | 0.052 mm | 0.13 mm | 0.26 mm |
+| 0.7 m | 0.525 mm | 0.053 mm | 0.13 mm | 0.26 mm |
 
 ### 9.3 Ball speed and vertical launch angle
 
@@ -844,7 +1208,7 @@ The ball speed with the depth term, from the exact model of two parallel cameras
 
 | `D` | `b` = 0.1 m, 60 / 35 m/s | `b` = 0.2 m | `b` = 0.3 m |
 | --- | --- | --- | --- |
-| 0.5 m | 0.11–0.15 % / 0.13–0.22 % | 0.07–0.09 % / 0.10–0.13 % | 0.06–0.07 % / 0.10–0.11 % |
+| 0.5 m | 0.11–0.15 % / 0.13–0.22 % | 0.07–0.09 % / 0.10–0.13 % | 0.06–0.07 % / 0.09–0.11 % |
 | 0.7 m | 0.15–0.21 % / 0.18–0.30 % | 0.10–0.12 % / 0.14–0.19 % | 0.09–0.10 % / 0.13–0.16 % |
 
 Result: with `σ_c` = 0.25 px, the ball speed and the vertical launch angle are below their measured limits (section 10.2: 0.5 % and 0.25 degrees) over the full range, also with 2 images. With `σ_c` = 0.5 px and 2 images at 0.7 m and 35 m/s, they are not: 0.71 % and 0.41 degrees.
@@ -867,6 +1231,8 @@ The depth velocity and the angle:
 For `N` = 3 and parallel cameras, this becomes `σ_hla ≈ D² · σ_c / (f · b · Δt · v · cos(vla))`.
 
 `σ_hla` from the fit, `N` = 3, `vla` = 0, in degrees, at 60 m/s / 35 m/s (for `N` = 2, multiply by 2):
+
+The values of this table use `σ_Z = σ_l / (√2 · sin(γ / 2))` with `γ = 2 · atan(b / (2D))` (`flopshot.analysis.errors.sigma_hla_fit_deg` with `exact_gamma=True`). The parallel approximation above gives values that are different by up to 0.02 degrees (camera geometry study, item D6).
 
 | `σ_c` | `D` | `b` = 0.1 m | `b` = 0.2 m | `b` = 0.3 m |
 | --- | --- | --- | --- | --- |
@@ -933,6 +1299,7 @@ Thus a result from one camera has no measured horizontal launch angle (section 5
 | Error of the flash intervals | Speed error | 0.1 µs in 1500 µs: 0.007 %. Not important. |
 | Latency of the first flash time | All times move by the same value | No effect on a speed. A few microseconds on `impact_us`. |
 | Image of a sphere off the axis | The centre of the ellipse is not the image of the centre of the sphere | 0.58 px at 320 px from the image centre and 1.17 px at 640 px, at 0.5 m. 0.30 px and 0.60 px at 0.7 m. The position step corrects it (section 8.3). |
+| Bias of the centre toward the strobe (section 9.12) | The same direction for all the images of one camera. Opposite directions in the two cameras change the disparity: a scale error of the depth and a bias of the ball speed | Reference estimator of the study: 0.64 px to 1.39 px, a speed bias of −0.32 % to −0.47 %. Detector 1.2.0 with step 6a: much less on synthetic frames (section 7.3). Acceptance condition AC2 (section 9.13). |
 | Movement during a flash (12 µs) | The image is longer along the movement: 1.9 px at 0.5 m and 1.4 px at 0.7 m at 60 m/s | No error of the centre if the time of the image is the centre of the flash (section 6.3) |
 | Gravity | 0.044 mm in 3 ms | The fit includes it (section 8.4) |
 | Air drag | Approximately 0.1 % of the speed in 3 ms at 60 m/s (assumption A10) | Not corrected in the first version |
@@ -960,7 +1327,7 @@ Expected status of each value from the uncertainty (section 10.2), without flags
 | 0.7 m | 0.2 m | M 0.10 / M 0.14 | M 0.11 / M 0.12 | E 0.32 / E 0.52 |
 | 0.7 m | 0.3 m | M 0.09 / M 0.13 | M 0.11 / M 0.12 | M 0.22 / E 0.36 |
 
-The ball speed in this table comes from the exact model with images centred between the cameras. The angles come from the first-order formulas.
+The ball speed in this table comes from the exact model with images centred between the cameras (a fit without weights). The HLA comes from the first-order formulas. The VLA values agree with the exact model of two cameras, not with the first-order formulas: these give 0.109 / 0.123 degrees at 0.5 m and 0.116 / 0.142 degrees at 0.7 m (camera geometry study, table `printed_disagree`, item D3). The status does not change.
 
 ### 9.8 Worked example
 
@@ -968,7 +1335,7 @@ A shot at `D` = 0.6 m, `b` = 0.2 m (assumption), parallel cameras, `N` = 3, `σ_
 
 1. `σ_l` = 0.6 × 0.25 / 1333.3 = 0.1125 mm. `σ_v` = 0.0001125 / (0.0015 × √2) = 0.053 m/s.
 2. `γ` = 2 × atan(0.2 / 1.2) = 18.9°. `σ_Z` = 0.1125 / (√2 × sin 9.46°) = 0.484 mm. `σ_vZ` = 0.000484 / (0.0015 × √2) = 0.228 m/s.
-3. Ball speed: the 3 images cover 0.176 m. The first and the last image are 0.088 m from the centre line: `θ_e` = atan(0.088 / 0.6) = 8.3°, sin `θ_e` = 0.145. `σ_speed` = √(0.053² + (0.145 × 0.228)²) = 0.063 m/s = 0.10 %. (The exact model gives 0.050 m/s.)
+3. Ball speed: the 3 images cover 0.176 m. The first and the last image are 0.088 m from the centre line: `θ_e` = atan(0.088 / 0.6) = 8.3°, sin `θ_e` = 0.145. `σ_speed` = √(0.053² + (0.145 × 0.228)²) = 0.063 m/s = 0.10 %. (The exact model gives 0.050 m/s with a fit without weights, and 0.047 m/s with the weighted fit of section 8.4: camera geometry study, table `printed_check`.)
 4. Vertical launch angle: `σ_fit` = 0.053 / 60 = 0.00088 rad = 0.051°. With the level: √(0.051² + 0.1²) = 0.11°.
 5. Horizontal launch angle: `σ_fit` = 0.228 / (60 × cos 12°) = 0.0039 rad = 0.22°. With the aim and the tilt: √(0.22² + 0.1² + (0.1 × tan 12°)²) = 0.25°.
 6. Status (section 10.3): the ball speed (0.10 % ≤ 0.5 %), the vertical launch angle (0.11° ≤ 0.25°) and the horizontal launch angle (0.245° ≤ 0.25°) are `measured`. With `b` = 0.1 m, the same shot gives approximately 0.45° for the horizontal launch angle: `estimated`.
@@ -987,6 +1354,173 @@ The owner made the range smaller on 8 December 2026 (it was 0.5 m to 1.0 m), bec
 
 If a later decision makes the range larger, a flash pattern that changes with the session distance is the most effective change.
 
+### 9.10 Measured with the fit (task V4-T4)
+
+These are measurements with the code of tasks V4-T1 to V4-T4: the detector, the associate step, the position step, the fit and the reference step, on synthetic shots. The profile `study` of this section is the profile before pull request #170: 7 flashes, 2000 µs apart (now the profile `study-7`, section 5.1). The exception is the last milestone table of this section ("The milestone after the club head model"): it uses the profile `study` after pull request #170 (8 flashes, 1750 µs apart) and settings 0.5.2. The first measurements used detector 1.1.0; the other milestone tables use the whole chain with detector 1.2.0 and settings 0.5.1. The synthetic calibration is perfect. Thus the errors have no part from the aim, the level or the lens.
+
+**Perfect observations with 0.25 px of noise** (the truth circles, `tests/associate_rig.py`, through the position step and the fit, `tests/test_analysis_fit.py`; 160 shots of the range of `draw_shot` for each case, 20 m/s to 80 m/s, VLA 0 to 40 degrees). The 95th percentile of the absolute error, and the standard deviation of the normalised error (error / reported `σ_fit`):
+
+| Profile | `D` | Speed | VLA | HLA | Launch time | Normalised error sd (speed, VLA, HLA, launch) |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 0.36 % | 0.26° | 1.87° | 7.6 µs | 0.87, 1.01, 0.90, 0.90 |
+| default | 0.7 m | 0.94 % | 0.35° | 3.57° | 20.7 µs | 1.04, 0.92, 0.96, 1.03 |
+| study (7 flashes, 2000 µs) | 0.5 m | 0.12 % | 0.05° | 0.24° | 6.6 µs | 1.04, 1.00, 1.16, 1.00 |
+| study (7 flashes, 2000 µs) | 0.7 m | 0.11 % | 0.04° | 0.25° | 10.5 µs | 0.98, 0.93, 1.00, 1.00 |
+| study (8 flashes, 1750 µs) | 0.5 m | 0.10 % | 0.04° | 0.17° | 5.1 µs | 1.05, 0.98, 0.98, 0.96 |
+| study (8 flashes, 1750 µs) | 0.7 m | 0.09 % | 0.04° | 0.24° | 9.5 µs | 0.93, 0.88, 0.99, 1.06 |
+
+Pull request #170 (11 December 2026) changed the flash pattern of the profile `study` from 7 flashes 2000 µs apart to 8 flashes 1750 µs apart (2 before the impact). The 7-flash pattern is now the profile `study-7`. The rows "8 flashes" are the same test on the new profile (with 3 flashes at rest, `draw_shot` gives 5 flashes after the launch: 8 flashes at most, docs/safety.md section 2.4).
+
+The reported uncertainty tells the real error (a standard deviation of the normalised error of 0.87 to 1.16). The speed uses `ball_speed_fit_sigma_mps` (the synthetic flight has no drag; the drag term of section 8.4 step 7 makes the total larger on the study profile). The test requires the 95th percentile below 1.35 × the prediction 1.96 × RMS(`σ_fit`) of each cell (the largest ratio over three seeds is 1.25), not the milestone number: the default profile at 0.7 m is predicted at 0.76 % for the speed, near the milestone 1 %. The numbers of section 8.3 (the simple fit of the test of task V4-T3, typical shots) are smaller, because this range has more slow and high shots. With the design value 0.25 px, the HLA of the default profile is far above the limit of 0.5 degrees (section 9.4).
+
+The same observations through the associate step as well (100 shots for each case): the study profile gives a two-camera result for 100 of 100 shots, and 100 (0.5 m) and 99 (0.7 m) of them have all three values inside the limits. The default profile gives a two-camera result for only 34 (0.5 m) and 28 (0.7 m) of 100 shots: in 57 of 100 shots each camera has only one moving image that is apart from the ball at rest (1 flash before and 2 after the impact; the first moving image often merges with the ball at rest). In 12 of the 34 shots at 0.5 m the associate step gave the merged image a flash number without `ambiguous`. Its centre is between the two balls: the speed is then 0.2 % to 0.3 % low (normalised error mean −2). This is inside the limit of 1 %, but the quality step (task V4-T5) or the associate step must find it. The review of task V4-T4 found that no check of the fit finds a merged first image with 2 positions without the radar (section 8.4, "What the checks can find").
+
+**Rendered frames, the milestone of Vision 4 by hand, with detector 1.1.0** (100 full swings for each case, 20 of each set `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges`, full size, through `analyse_record`; 400 shots, 563 s on 4 processes). "Inside": speed error 1 % or less, VLA and HLA errors 0.5 degrees or less, for the two-camera results.
+
+| Profile | `D` | Two-camera results | Inside: speed / VLA / HLA / all three | Inside and `measured`: speed / VLA / HLA |
+| --- | --- | --- | --- | --- |
+| default | 0.5 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
+| default | 0.7 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
+| study | 0.5 m | 97 | 97 / 97 / 97 / 97 | 9 / 9 / 9 |
+| study | 0.7 m | 97 | 97 / 97 / 97 / 97 | 85 / 90 / 85 (90 / 90 / 85 before the review of task V4-T4) |
+
+The review of task V4-T4 ran the same 400 shots again (the records on disk, settings 0.5.0, 163 s on 4 processes). The values and the errors are the same; only the status changed. The new causes on the two-camera results: `launch_outside_window` for 2 shots of the study profile at 0.5 m (both correct: `launch_us` 3.0 ms and 3.1 ms early, with a moving image taken as the ball at rest; these were already `estimated`) and for 5 shots at 0.7 m (all false: `launch_us` correct within 46 µs, and within 1.5 σ). In these 5 shots `flashes_at_rest` of the associate step is 3, but the ball was at rest at 2 flashes: the third flash comes 0.25 ms to 1.8 ms after the launch (in the 3 driver and wood shots the image of the ball at rest in camera A is brighter, 164 against 155 for a count of 2; the 2 iron shots have a saturated ball at rest. The cause is not confirmed, probably the club at the place of the ball). Thus the speed of 5 correct shots is now `estimated`. This is a defect of the count of the associate step (section 8.2 step 6), not of the window; the window uses the count as it is. No other cause was set (`radius_contradiction`, `calibration_scale_not_known`: 0). No two-camera `measured` speed is outside 1 %.
+
+- The largest errors of the two-camera results: speed 0.07 %, VLA 0.07 degrees, HLA 0.15 degrees. No two-camera result is outside the limits.
+- The default profile: 60 of 100 shots give no fit (fewer than 2 positions; most irons and wedges). The same limit shows with perfect observations (above): it is the flash pattern of the profile, not the detector. The HLA has the status `estimated` for all its results (its uncertainty is more than 0.25 degrees).
+- The study profile at 0.5 m: the detector 1.1.0 does not find the ball at rest (section 8.2). Thus the associate step sets `ambiguous` (`rival`) for 88 of 100 shots, and the values are `estimated` (section 8.8). This case waits for the fix of the detector. In 10 shots the associate step took a moving ball image (40 mm to 85 mm along the path) as the ball at rest. `launch_us` is then wrong by 0.3 ms to 3 ms, but each of these shots has `ambiguous`.
+- The study profile at 0.7 m: 3 wedge shots give no fit, 7 shots are `ambiguous` (`rival`), and 5 shots have an HLA uncertainty above 0.25 degrees.
+- The normalised error (error / reported `σ_fit`) on rendered frames has a standard deviation of 0.04 to 0.5: the reported uncertainty is 2 to 25 times too large, because the minimum of 0.25 px is much more than the error of the detector on synthetic frames (section 8.3).
+- Without a ball at rest the fit gives the velocity at the first position (section 8.4, step 6). Gravity has then changed the VLA: the VLA is 0.03 degrees low on average (at most 0.065 degrees) in these sets. The uncertainty does not include this bias.
+- With a stereo ball at rest, `launch_us` is correct within 0.7 µs (default) and 14 µs (study 0.7 m).
+
+**Time** (one CPU thread of the development PC, full-size frames, median of 12 shots): `analyse_record` 1.18 s. Of this, the detect step 1.01 s, the associate step 0.05 s (0.07 s to 0.24 s for the study profile), the position step 0.012 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The largest time was 1.84 s (and 4.2 s with 4 analyses in parallel). After the review of task V4-T4 (12 shots again): `analyse_record` median 1.0 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The live target is 2 s (section 12.3). The detector is the risk (open item 6 of section 14).
+
+**The milestone again with the whole chain at its latest state** (detector 1.2.0, the associate step with `flashes_at_rest_range`, settings 0.5.1: the merge of the branches `v4-t2-association` and `v4-t3-position` into `v4-t4-fit`; the same 400 records on disk; one process). All counts are against the 100 shots of a cell. "Inside": speed error 1 % or less, VLA and HLA errors 0.5 degrees or less; a value without a number is not inside. Reading (a): two-camera result and inside all three limits. Reading (b): the same, and the three values `measured`. The milestone is 95 of 100.
+
+| Profile | `D` | Two-camera results | Inside: speed / VLA / HLA / all three (a) | Inside and `measured`: speed / VLA / HLA / all three (b) | (a) reached | (b) reached |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 100 (40 before) | 100 / 99 / 92 / 92 | 54 / 40 / 0 / 0 | no | no |
+| default | 0.7 m | 100 (40 before) | 99 / 100 / 81 / 81 | 52 / 40 / 0 / 0 | no | no |
+| study | 0.5 m | 99 (97 before) | 98 / 98 / 98 / 98 | 44 / 44 / 44 / 44 (9 / 9 / 9 before) | yes | no |
+| study | 0.7 m | 99 (97 before) | 99 / 99 / 99 / 99 | 96 / 96 / 93 / 93 (85 / 90 / 85 before) | yes | no |
+
+- No value with the status `measured` is outside its limit (0 of 400 shots). The largest errors of a value with a number: default 0.5 m speed 0.46 %, VLA 1.98 degrees, HLA 0.17 degrees (the VLA in one iron shot with 2 positions, `estimated` with σ 1.07 degrees); default 0.7 m speed 0.05 %, VLA 0.33 degrees, HLA 19.1 degrees (one iron shot with the flag `unused-on-path`, `estimated` with σ 3.75 degrees); study 0.5 m speed 0.05 %, VLA 0.05 degrees, HLA 0.24 degrees; study 0.7 m speed 0.35 %, VLA 0.01 degrees, HLA 0.41 degrees (two flagged wedge shots).
+- The default profile: detector 1.2.0 gives a separate merged circle for the first image after the impact, thus all 100 shots of each distance give 2 stereo positions and a two-camera result (40 before). The HLA has no `measured` status in any shot: its uncertainty is 0.52 degrees or more at 0.5 m and 1.0 degree or more at 0.7 m (section 9.4), more than the limit 0.25 degrees; above 5 degrees the HLA has no value (section 10.2) (8 shots at 0.5 m, 18 at 0.7 m, most of them wedges). Thus reading (a) is not reached (92 and 81) and reading (b) is 0. This is the flash pattern and the baseline of the profile, not a defect of a step. The associate step flags 3 shots (0.5 m) and 5 shots (0.7 m) (`unused-on-path`, `rival`).
+- The study profile at 0.5 m: reading (a) is reached (98). Reading (b) misses 56 shots. 55 of them have the flag of the associate step (the quality step gives the cause `few_ball_images`, the values `estimated`): 48 `rival` only (drivers, woods, hybrids, irons: the ball at rest is saturated, thus the count is a range such as 2 to 4, and the last images are outside the image; the flash numbers shifted by one are equally good, section 8.2), 2 `rival` and `unused-on-path` (irons 3 and 19: a moving image taken as the ball at rest, `launch_us` 1.6 ms and 1.9 ms early; irons 3 also has `radius_contradiction`), 2 `rival` and `launch-at-flash` (wedges 8 and 19: no ball at rest found), 2 `unused-on-path` (wedges 11 and 15), 1 `rival`, `no-line`, `no-launch` (wedges 12: one camera only, no fit). The values of the flagged shots are inside the limits, except wedges 12 and driver 19 (no values: the fit is rejected, `chi2`; the last image is a circle at the right edge of the image in the two cameras, 6 mm off the path with `radius_contradiction`, and with 3 positions the fit cannot remove it). The one shot without a flag: irons 20 (`radius_contradiction` of the saturated, merged ball at rest; values correct). The impact time of the microphone removes the shift of the drivers on rendered frames (section 8.2); `record_input` does not give it yet (task V5-T1).
+- The study profile at 0.7 m: reading (b) misses 7 shots: 3 wedges with an HLA uncertainty above 0.25 degrees (`estimated`), 2 wedges without a ball at rest (`rival`, `launch-at-flash`), wedges 12 (one camera, no fit), and driver 18 (`radius_contradiction`: the last image in camera B is a circle at the right edge of the image, 9 mm off the path; its chi-square in the fit is 56, but the fit keeps it because `chi2_per_dof` 6.6 is less than 9; the values are inside the limits). The 5 shots with a false `launch_outside_window` of the review of task V4-T4 are gone: the count of the associate step is right in 97 shots, and no shot has `launch_outside_window`.
+- The count of the flashes at rest: the range holds the true count in 98 of 100 shots at each study distance (the other 2: no ball at rest found). At 0.5 m 57 shots have a range wider than one count. The default profile: the count is right in all 200 shots.
+- The launch time: with the status `measured` its error is 45.8 µs or less (default 0.5 m), 1.9 µs (default 0.7 m), 23.1 µs (study 0.5 m) and 2.9 µs (study 0.7 m). The errors above 100 µs (one default shot, 3 study shots at 0.5 m, 0.28 ms to 1.9 ms) are all `estimated` with a flag of the associate step.
+- Time (one process on the development PC, 8 threads, the processor 14 % to 25 % loaded during the run, full-size frames). `analyse_record` median / largest: default 0.5 m 0.67 s / 0.97 s, default 0.7 m 0.46 s / 0.63 s, study 0.5 m 1.61 s / 2.65 s, study 0.7 m 1.01 s / 1.24 s. The detect step is most of it (median 0.43 s to 1.38 s, largest 2.36 s); the associate step median 16 ms (default) and 0.18 s to 0.22 s (study), largest 0.66 s; the position step 11 ms to 12 ms (largest 20 ms); the fit 1 ms (largest 3 ms); the reference and the quality step less than 1 ms. The study profile at 0.5 m goes above the live target of 2 s (section 12.3) in some shots.
+
+**The milestone after the club head model** (11 December 2026). Pull request #170 (issue #166, the club head model with loft and contact time) changed the synthetic data: the profile `study` now has 8 flashes 1750 µs apart (2 before the impact), not 7 flashes 2000 µs apart (that pattern is now the profile `study-7`), and a shot with the club head has a contact phase (the flashes are placed from the impact, `truth.json` has `impact_us` and `in_contact`). The full-swing sets of the milestone have no club head: for them only the flash pattern of the study profile changed; the shots of the plan are the same, and the default profile gives the same records and the same results as before. New records (rendered again with the code of `main` after #170, full size, 100 full swings for each cell, 20 of each set `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges`), detector 1.2.0, settings 0.5.2 (the search limits of section 8.2 step 3 for 8 flashes); in brackets the result with the limits of settings 0.5.1, and the table above (7 flashes):
+
+| Profile | `D` | Two-camera results | Inside: all three (a) | Inside and `measured`: all three (b) | (a) reached | (b) reached |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 100 (100) | 92 (92; 92 before #170) | 0 (0; 0) | no | no |
+| default | 0.7 m | 100 (100) | 81 (81; 81) | 0 (0; 0) | no | no |
+| study | 0.5 m | 97 (97; 99) | 97 (97; 98) | 33 (10; 44) | yes | no |
+| study | 0.7 m | 97 (97; 99) | 97 (97; 99) | 93 (49; 93) | yes | no |
+
+- No value with the status `measured` is outside its limit (0 of 400 shots, also with the limits of settings 0.5.1). The largest errors of a two-camera result of the study profile: speed 0.05 % (0.5 m) and 0.09 % (0.7 m), VLA 0.007 degrees, HLA 0.046 degrees.
+- The search limits of settings 0.5.1 were too small for 8 flashes: the associate step set `search-limit` for 27 shots at 0.5 m and 45 shots at 0.7 m (the values `estimated`). Settings 0.5.2 (900 nodes, 500 lines) remove all of them.
+- 3 wedges for each study distance give no two-camera result (wedges 8, 12, 19; ball speed 17.6 m/s to 19.7 m/s): with 1750 µs between the flashes the ball images of a slow ball overlap in one region, and the detector gives one merged circle for each camera. With 2000 µs only wedges 12 failed. This is a limit of the detector for slow balls with the 8-flash pattern (section 7.3, step 10), not fixed here.
+- The study profile at 0.5 m: reading (b) is 33 (44 with 7 flashes). 64 shots have the flag of the associate step: 61 `rival` only (the count of the flashes at rest is a range, 63 shots with a range wider than one count; the last images are outside the image), 2 `unused-on-path`, 1 `rival`, `no-line`, `no-launch`. The impact time of the microphone removes the shift (section 8.2); `record_input` does not give it yet (task V5-T1). The study profile at 0.7 m: reading (b) misses 7 shots: the 3 wedges without a two-camera result, 2 woods with `radius_contradiction`, 1 driver with `rival`, 1 wedge with an HLA uncertainty above 0.25 degrees.
+- With 8 flashes the last image is more often at the edge of the image. A ball image that the edge cuts by more than about half can give a circle biased by 3 mm to 12 mm; these were marked with `radius_contradiction`, and the quality step gives no `measured` value from them. A less cut image was accurate. The review of pull request #187 (these records, full size): of 27 positions cut by the edge, 7 were marked (all cut by more than 50 %, errors 3 mm to 12.5 mm) and 20 were not marked (cut 4 % to 59 %, errors 0.15 mm or less, values correct); about 150 positions moved to be cut 10 %, 30 % or 50 % at the four edges: none marked, all accurate. The cause `radius_contradiction` is on 3 shots at 0.5 m and 2 shots at 0.7 m (1 and 1 before #170); in 3 of these 5 shots the marked position is the last image, cut by the right edge of the image (the other 2: the ball at rest, and the first image after the impact).
+- Time (one quiet process, 20 shots of each study cell, full size): the associate step median 0.26 s (0.5 m) and 0.37 s (0.7 m), largest 0.60 s (0.18 s and 0.25 s with the limits of settings 0.5.1); `analyse_record` median 1.89 s (0.5 m) and 1.40 s (0.7 m), largest 2.56 s and 1.90 s.
+
+Known limits after pull request #170 (the review of pull request #187):
+
+- A merged first image that the fit keeps gives a `measured` speed with an error up to about 0.7 %: inside the limit of 1 %, but not by design. The test of the fit (the truth circles with the first image moved halfway to the ball at rest, 300 shots at each study distance): the fit is rejected (`chi2`), or the outlier step removes the merged position, or, if the first image is near the ball at rest, the fit keeps it: 34 shots at 0.5 m and 43 at 0.7 m, of them 33 and 42 with a `measured` speed, the largest speed error 0.26 % and 0.70 % (section 8.4, "What the checks can find").
+- The time of the associate step on a frame with 8 to 10 ball candidates on the path is about 1 s (settings 0.5.2; about 0.2 s before): section 8.2 step 3.
+- The set `club-cover` (the club head covers ball images) gives no two-camera result in either profile (8 records of the `ci` size for each profile), also before pull request #170. Not done.
+
+### 9.11 The decided arrangement and the two flash patterns (revision 3)
+
+The owner decided on 10 December 2026: a baseline of 0.25 m, each camera turned toward the other camera, and a maximum of 8 flashes (section 5.1). The turn does not change `γ` (section 9.4). It keeps the common view of the two cameras on the target line ([camera geometry study](camera-geometry-study.md), sections 6.1 and 6.2: with parallel cameras and `b` = 0.25 m the common view at 0.5 m is only 0.16 m).
+
+| Item | 0.5 m | 0.6 m | 0.7 m | Source |
+| --- | --- | --- | --- | --- |
+| Common view along the target line (full ball in the two images) | 0.45 m | 0.50 m | 0.55 m | Study 6.2, table `views` |
+| Driver at 60 m/s: images after the impact in the common view, worst shot, 8 flashes (2 + 6, 1750 µs) | 3 of 6 | 4 of 6 | 4 of 6 | Study 7.4.4, table `pattern_worst`, column `images_in_view_fastest` |
+| The same, 7 flashes (2 + 5, 2000 µs) | 2 of 5 | 3 of 5 | 3 of 5 | The same |
+| Short iron at 35 m/s: images in the common view, worst shot, 8 flashes | 5 of 6 | 6 of 6 | 6 of 6 | Table `pattern_worst`, column `images_in_view_35` |
+| The same, 7 flashes | 5 of 5 | 5 of 5 | 5 of 5 | The same |
+
+A covered first image (section 5, fact 2) removes one more image in the Monte Carlo of the study.
+
+First-order `σ_hla` of the fit (section 9.4, `b` = 0.25 m, `σ_c` = 0.25 px, `vla` = 0, in degrees; `flopshot.analysis.errors.sigma_hla_fit_deg` with `exact_gamma=True`). `N` is the number of images in the common view of the table above, for each pattern and distance (without a covered image):
+
+| Pattern | Shot | 0.5 m | 0.6 m | 0.7 m |
+| --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | Driver 60 m/s | 0.105 (`N` = 3) | 0.095 (`N` = 4) | 0.129 (`N` = 4) |
+| 7 flashes, 2000 µs | Driver 60 m/s | 0.185 (`N` = 2) | 0.132 (`N` = 3) | 0.178 (`N` = 3) |
+| 8 flashes, 1750 µs | Short iron 35 m/s | 0.081 (`N` = 5) | 0.087 (`N` = 6) | 0.118 (`N` = 6) |
+| 7 flashes, 2000 µs | Short iron 35 m/s | 0.071 (`N` = 5) | 0.101 (`N` = 5) | 0.137 (`N` = 5) |
+
+For the same `N` the longer interval gives the smaller error (the short iron at 0.5 m). But the longer interval puts fewer images of a fast ball into the common view. The first-order model does not include the common view. Thus the Monte Carlo of the study decides (study section 7.4, 10 000 trials, the worst of the two shot classes, with and without a covered first image, with the aim and the level of the session calibration, 0.1 degrees each, `σ_c` = 0.25 px, table `pattern_worst`). The 95th percentile of the absolute error:
+
+| Pattern | Distance | Ball speed (target 1 %) | VLA (target 0.5 degrees) | HLA (target 0.5 degrees) |
+| --- | --- | --- | --- | --- |
+| 8 flashes (2 + 6), 1750 µs | 0.5 m | 0.17 % | 0.21 degrees | 0.38 degrees |
+| 8 flashes (2 + 6), 1750 µs | 0.6 m | 0.14 % | 0.21 degrees | 0.34 degrees |
+| 8 flashes (2 + 6), 1750 µs | 0.7 m | 0.14 % | 0.21 degrees | 0.36 degrees |
+| 7 flashes (2 + 5), 2000 µs | 0.5 m | 0.19 % | 0.21 degrees | 0.41 degrees |
+| 7 flashes (2 + 5), 2000 µs | 0.6 m | 0.19 % | 0.21 degrees | 0.44 degrees |
+| 7 flashes (2 + 5), 2000 µs | 0.7 m | 0.15 % | 0.21 degrees | 0.42 degrees |
+
+The two patterns pass all three targets at all distances from 0.5 m to 0.7 m. Section 5.1 gives the margins and the open choice. These values have no bias term (section 9.12) and assume an exact camera calibration (section 8.3, results).
+
+### 9.12 Bias term
+
+The design value `σ_c` (section 7.3, assumption A1) is a random error: independent for each image and each camera. The fit decreases it with more images. A part of the centre error is not random: the strobe lights the ball from one side, and an edge fit puts the circle inside the true outline on the dark side. Then the centre moves toward the strobe. This bias has the same direction for all the images of one camera in one shot.
+
+The error of the centre of image `i` in camera `c`:
+
+    e_ci = β_c + ε_ci
+
+`ε_ci` is the random part (standard deviation `σ_c`). `β_c` is the bias term of camera `c`: toward the strobe, thus +x in camera A and −x in camera B for a strobe between the two cameras, with a small part in `y`. The radius has a bias `β_r` too (the circle is too small).
+
+Effects:
+
+- The fit does not decrease `β_c`: more images or a longer interval do not change it.
+- Two biases in opposite directions in the two cameras change the disparity. Thus they change the depth by a factor, as a scale error (section 9.6). The ball speed then has a bias. A bias of 1 px in one camera has the effect of an error of 1 px of the principal point `cx` of that camera: 0.13 % to 0.15 % of the ball speed at 0.5 m and 0.19 % to 0.21 % at 0.7 m for the study arrangement (section 8.3, results, the calibration table).
+- The VLA and the HLA change much less (study section 9.1, table `rendered_e2e`).
+- The reported uncertainty (`σ_fit`, section 8.4) does not include the bias term. The benchmark requirement of section 7.3 (the mean of the normalised error from −0.2 to +0.2) finds a bias of the detector on synthetic sets.
+
+Measured values:
+
+| Centre estimator | Images | Bias of the centre toward the strobe | Effect on the ball speed | Source |
+| --- | --- | --- | --- | --- |
+| Reference estimator of the study (an edge fit, no shading model) | Study images, 0.5 m to 0.7 m | 0.64 px to 1.39 px in `x`; the radius 0.73 px to 1.23 px too small | Mean −0.32 % to −0.44 % | Study 9.1, tables `rendered_summary` and `rendered_e2e` |
+| The same, the selected pattern and the alternative | Study images, 0.5 m to 0.7 m | 0.76 px to 1.38 px | Mean −0.325 % to −0.466 % | Study 9.4, table `pattern_rendered_centres` |
+| Detector 1.2.0 without step 6a (the circle of step 5) | `flopshot.synth` frames, 6 shots | RMS 1.18 px (0.5 m), 0.59 px (0.7 m), bias and spread together | Not measured | Section 7.3.1 |
+| Detector 1.2.0 with the shading refinement (step 6a) | `flopshot.synth` frames | RMS 0.073 px (0.5 m) and 0.030 px (0.7 m) for the study profile of that time (7 flashes), bias and spread together. Step 6a has no motion blur in its model: approximately 0.07 px of bias remain at 0.5 m (section 7.3 step 6a). | Not measured on the study images | Section 7.3, `tests/test_analysis_detect_synth.py` |
+
+**The direction of the bias depends on the strobe position.** The study has the strobe between the cameras, 0.05 m above the centre of the baseline (study assumption S9, requirement E6). The camera bar of pull request #183 (open) puts the strobe approximately 100 mm below the baseline. Then the light comes from below the cameras, and the direction of the bias of an edge fit can change (toward the strobe, thus more in `y`). Its size is not calculated. With the strobe 0.10 m beside camera A the study found a smaller speed bias but an HLA bias of −0.138 to −0.206 degrees for the short iron (study section 9.1, table `rendered_e2e`, strobe `side`). No study table has the strobe below the baseline. Open item 13 of section 14.
+
+Thus the shading refinement removes most of the bias on synthetic frames. Its model is the light model of the renderer. A light that is different by a small amount gives 0.1 px to 0.5 px of error that the fit ratio does not show (section 7.3.1, open item 6 of section 14). The bias on real frames is not known. Section 9.13 gives the acceptance condition. A correction of a known bias (a value for each camera and distance) is an option if the condition is not met; it is not designed.
+
+### 9.13 Acceptance conditions for the detector and the fixture solver
+
+The camera geometry study found the largest risks of the analysis with a reference estimator: the bias of section 9.12, a fixture ball error that does not meet requirement FX-1, and a ball at rest at 0.5 m that it does not find (study sections 9.1, 9.3 and 9.5). The first detector (task V4-T1, issue #83, `flopshot.analysis.detect`) exists. The fixture solver (task V3-T4, issue #78) does not exist. These conditions apply to the two, on the same synthetic images.
+
+**The images.** The rendered images of the camera geometry study: the command `python -m flopshot.synth.study` with its fixed seeds (study section 18), the decided arrangement (`b250-toed`), the strobe between the cameras, the lens blur and the noise. The steps `step_pattern_rendered` (moving ball images, 16 shots for each distance and shot class, the selected pattern and the alternative), `step_fixture` (the rendered fixture balls, 3 placements at each distance, 1 and 8 frames) and `step_rest` (the ball at rest with the tee and the mat, 4 frames for each case). The study measures them with its reference estimator (`flopshot.synth.study.estimator`). For the conditions, the detector (and the outline fit of the fixture solver) replaces the reference estimator, with the same images and the same comparison. The study code does not have this option yet (issue #188). Also: the benchmark check of section 7.3 on the sets of the profiles `study` and `study-7` ([vision plan](vision-plan.md), section 4.8).
+
+| No. | Condition (first values) | Images | Limit | Measured now | For |
+| --- | --- | --- | --- | --- | --- |
+| AC1 | Spread of the centre of a moving ball image: the standard deviation about the mean, `x` and `y`, at each distance | `step_pattern_rendered` (table `pattern_rendered_centres`) | The largest `σ_c` at which the pattern passes all targets at all five distances, 0.50 m to 0.70 m (the worst distance decides; a grid of 0.05 px): 0.35 px with 8 flashes, 0.25 px with 7 flashes (table `pattern_candidates`, column `sigma_c_max_px`). The same limit applies at each distance. For comparison, at 0.5 m and 0.7 m only: 0.35 px and 0.30 px (table `required_sigma_c`) | Reference estimator (column `spread_px`) at 0.5 / 0.6 / 0.7 m: 0.321 / 0.211 / 0.252 px (8 flashes: pass), 0.256 / 0.212 / 0.214 px (7 flashes: fail at 0.5 m against 0.25 px). Detector 1.2.0, `flopshot.synth` frames of the study profile of that time (7 flashes), bias and spread together: 0.073 px at 0.5 m (14 images), 0.030 px at 0.7 m (17 images) (section 7.3). Not measured on the study images (issue #188). | Detector (#83) |
+| AC2 | Bias of the centre toward the strobe (section 9.12): the mean error of `x` in each camera, at each distance. And the mean error of the ball speed, end to end. | `step_pattern_rendered` (tables `pattern_rendered_centres`, `pattern_rendered_e2e`) | 0.1 px or less in each camera; the mean speed error 0.1 % or less (one tenth of the target of Vision 4). First values. | Reference estimator: 0.76 px to 1.38 px (columns `bias_x_a_px`, `bias_x_b_px`), −0.325 % to −0.466 % (column `speed_mean_pct`): fail. Detector 1.2.0: not measured on the study images (issue #188; see AC1 for the `flopshot.synth` frames). | Detector (#83) |
+| AC3 | Requirement FX-1: the total error of the centre of a fixture ball (bias and spread, after the correction of the sphere image, without the sector of the seat) | `step_fixture` (table `fixture_rendered`, the column `rms_total_px`) | 0.239 px at 0.7 m ([calibration fixture specification](calibration-fixture-spec.md), section 5.4); at 0.5 m the same method gives 0.321 px | Reference estimator: 0.546 px at 0.7 m (fail). Detector 1.2.0: 0.102 px at 0.7 m and 0.075 px at 0.5 m, but with the default rig (`b` = 0.10 m, parallel cameras) and the fixture of `flopshot.synth`, not the study images (section 7.3) | Detector (#83) and the outline fit of the fixture solver (#78) |
+| AC4 | The errors of the aim, of the level and of the scale that the centre errors of AC3 give through the linear fit of the fixture solver (errors, not uncertainties) | `step_fixture` (table `fixture_rendered`) | Column `aim_err_deg`: 0.1 degrees or less. Column `level_err_deg`: 0.1 degrees or less. Column `scale_err_pct`: 0.3 % or less in size. These are the limits of the calibration fixture specification, section 14.3 (there for the uncertainty of the aim and of the level, and for 3 × the uncertainty of the scale), used here as limits of the error: first values. Also the first targets of Vision 3 (issue #78): aim and level errors less than 0.2 degrees, a distance error less than 5 mm, a scale error of 0.5 % found | Reference estimator, all rows (1 and 8 frames, 0.5 m to 0.7 m): aim 0.184 to 0.307 degrees, level 0.189 to 0.308 degrees, scale −0.325 % to −0.412 %: fail for each column | Fixture solver (#78) |
+| AC5 | The ball at rest is found in the two cameras, and its centre error | `step_rest` (table `rest_centre`): 0.5 m, 0.6 m and 0.7 m, 2 flashes before the impact (and 1 flash, `1 + 7`), 4 frames for each case | Found in 4 of 4 frames in each camera at each distance; the RMS centre error 0.239 px or less. First values of this revision (the value of FX-1 for the decided arrangement). The test of task V4-T1 uses 0.19 px for the ball at rest (`FX1_LIMIT_PX`, `tests/test_analysis_detect_synth.py`, line 69). | Reference estimator: no circle at 0.5 m (column `found` 0); at 0.6 m and 0.7 m found, but the centre errors (columns `dx_px`, `dy_px`) are up to 1.28 px with 2 flashes before the impact and up to 8.77 px with 1 flash (with and without the sector of the tee): fail at the three distances. Detector 1.2.0, `flopshot.synth` frames of the study profile of that time (7 flashes) (2 shots, 4 images): found at 0.5 m and 0.7 m, 0.127 px at 0.5 m (camera A 0.17 px, saturated), 0.019 px at 0.7 m (section 7.3, step 3a). Not measured on the study images (issue #188). | Detector (#83) |
+| AC6 | The uncertainty that the detector reports: the error divided by `centre_sigma_px` (for `x` and `y`) and by `r_sigma_px` (for `r`), without the floor `centre_sigma_floor_px` | The sets of the profiles `study` and `study-7`, the benchmark (section 12.5) | A standard deviation of 0.8 to 1.25 and a mean of −0.2 to +0.2 (the numbers of the benchmark requirement of section 7.3). With the floor of 0.25 px this condition cannot pass on synthetic frames: the floor is larger than the error of the detector (section 8.3, results). The benchmark check of section 7.3 with the floor stays for real frames. | Not met: on moving images of the default profile at 0.5 m and 0.7 m the mean of `x` and `r` is +0.2 to +0.5 and the standard deviations are 0.3 to 0.5; each error is within 3 uncertainties (`tests/test_analysis_detect_synth.py`, `test_the_reported_uncertainty_of_a_refined_circle_agrees_with_the_error`, a decision for the owner of section 7.3) | Detector (#83), benchmark |
+
+- The limits of AC1 and AC3 come from committed calculations (the tables of the study). The limits of AC2 (0.1 px, 0.1 %), of AC4 (the limits of section 14.3 used for the error) and of AC5 (4 of 4 frames, 0.239 px) are first values: a decision for the owner.
+- The conditions use synthetic images. They do not show the error on real frames (section 7.3.1). Vision 12 measures the real error.
+- AC1 depends on the open choice of section 5.1.
+- A condition that fails does not stop the work. It goes to the benchmark report with its numbers, and the owner decides.
+
 ## 10. Quality flags and confidence
 
 The vision design owns these rules. Section 12 of the shot record format gives their encoding in `analysis.json`.
@@ -1003,10 +1537,10 @@ The nine flags of the start list of the interface note, and four flags that this
 | `one_camera` | The positions of the fit use the radius method (section 8.3): fewer than 2 flashes have a stereo pair. | HLA: `estimated`. CS: `estimated`. | BS, VLA: 0.8 | The camera of the positions (`"a"` or `"b"`) |
 | `no_camera_calibration` | The analysis has no camera calibration, or its image size is not the size of the frames. The analysis uses the nominal lens. `one_camera` is also set. | BS, VLA, HLA, CS: `estimated` | BS, VLA, HLA, CS: 0.5 | `null` |
 | `few_ball_images` | The fit uses fewer than 3 positions, or the associate step set `ambiguous`. | No limit: the uncertainty decides. If `ambiguous`: BS, VLA, HLA: `estimated`. | BS, VLA, HLA, SR, SA: 0.9 | The number of positions |
-| `club_overlap` | For a flash after `launch_us`, the projected circle of the fitted ball position overlaps the box of a club observation (box made larger by 2 px) in one camera or more. | No limit | BS, VLA, HLA, SR, SA, CS: 0.9 | The number of flashes with an overlap |
+| `club_overlap` | For a flash after `launch_us`, the club covers a part of the ball image in one camera or more: the box of a club observation (made larger by 2 px) covers more than 20 % (first value) of the area of the projected circle of the fitted ball position. The club head never covers the full ball image (section 5, fact 2). The benchmark compares the flag with `ball_covered` of the object `club` of `truth.json` ([shot record format](shot-record-format.md), section 13.4). | No limit | BS, VLA, HLA, SR, SA, CS: 0.9 | The number of flashes with a cover |
 | `saturated` | A moving ball image that the fit uses has a `saturated_fraction` of more than 0.1. The ball at rest does not count. | SR, SA: `estimated` | BS, VLA, HLA: 0.9 | The largest `saturated_fraction` |
 | `fit_rejected` | The fit gives a speed or a direction that is not possible, or `chi2_per_dof` stays more than 9 (section 8.4). | BS, VLA, HLA, SR, SA: `none` | - | `chi2_per_dof`, or `null` |
-| `no_session_calibration` | No session calibration applies to the record (section 11.1). The reference step uses the nominal orientation. | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
+| `no_session_calibration` | No session calibration applies to the record (section 11.1). The reference step uses the nominal orientation. | VLA, SA: `estimated`. HLA: `estimated`, or `none` while the aim of the nominal orientation is not known (section 8.5) | VLA, HLA, SA: 0.5 | `null` |
 | `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
 | `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"`. The owner accepts this risk (vision plan, section 7). | No limit | VLA, HLA, SA: 0.95 | The movement status |
 | `calibration_scale_warning` | The `reasons` of the session calibration that applies contain `scale_corrected`, `scale_check_weak` or `fixture_not_measured` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 | The first of these reasons |
@@ -1028,7 +1562,7 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 
-The estimated limits of the angles (5 degrees) let a shot without a session calibration give `estimated` angles from the nominal orientation (3 degrees, section 8.5).
+The estimated limits of the angles (5 degrees) let a shot without a session calibration give an `estimated` VLA from the nominal orientation (3 degrees, section 8.5). Its HLA has the status `none`: the aim of the nominal orientation is not known (section 8.5, review of task V4-T4).
 
 ### 10.3 Status of each value
 
@@ -1085,11 +1619,11 @@ The ball speed, the club speed and the spin rate do not use the aim and the leve
 
 A session can have no session calibration, for example an early test session. The aim cannot be calculated later (vision plan, section 7). The analysis then:
 
-- Uses the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12, with an uncertainty of 3 degrees for the aim and the level.
+- Uses the nominal orientation of section 8.5 (the designed mounting of the unit from the pose of camera B; without a camera calibration the `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12), with an uncertainty of 3 degrees for the level. The aim is not known (review of task V4-T4): the HLA has the status `none`.
 - Fits without gravity (section 8.4).
 - Uses the radius range of the full permitted distance (0.5 m to 0.7 m): `ball_r_min_px` = 0.75 × 41 px = 30 px, `ball_r_max_px` = 1.3 × 57 px = 74 px.
-- Sets the flag `no_session_calibration`. VLA, HLA and SA get the best status `estimated`.
-- Calculates the ball speed, the club speed and the spin rate as usual.
+- Sets the flag `no_session_calibration`. VLA and SA get the best status `estimated`, the HLA `none`.
+- Calculates the ball speed, the club speed and the spin rate as usual. Without the scale uncertainty of the session calibration the ball speed gets the best status `estimated` (section 8.4, step 8).
 
 ### 11.4 Session without a camera calibration
 
@@ -1103,12 +1637,14 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         __init__.py        analyse_record, AnalysisInput, AnalysisResult, ANALYSIS_VERSION
         types.py           the data types of sections 6 to 8
         settings.py        AnalysisSettings: the thresholds (first values) and their version
-        calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1
+        calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1;
+                           CalibrationProvider and RecordCalibration (section 12.5)
         detect/
             interface.py   Detector, DetectContext
             regions.py     find_regions: the region stage (section 7.3, steps 1 to 3), public
             circlefit.py   fit_circle: the sub-pixel circle fit with edge points from the caller, public
-            classic.py     the first detector (section 7.3)
+            shading.py     refine_circle: the shading refinement (section 7.3, step 6a), public
+            classic.py     the first detector (section 7.3), edge_points (step 4)
             labels.py      the image label detector (section 7.4)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
@@ -1120,7 +1656,7 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
-        pipeline.py        the sequence of the steps
+        pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         consumer.py        the record consumer of the app (section 12.3)
         cli.py             the command flopshot-analyse (section 12.4)
@@ -1131,11 +1667,11 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
 | `detect` | One frame in, observations out. `find_regions` and `fit_circle` are public for the fixture solver. | Know the flash, read files, keep state between calls |
 | `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. | Do input or output, use a clock |
 | `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
-| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin)`), and a failed result after an exception (`failed_json(error, run, origin)`). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
+| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin, ...)`), and a failed result after an exception (`failed_json(error, run, origin, ...)`). The other arguments are keyword arguments of the caller: the record number, the `session_id`, `created_utc`, `app`, the clock relation, the radar values and `duration_ms` (section 8.9). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
 | `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
-The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records, and `flopshot.core.ballfind` for the first stage of the detector (task V4-T1 can move these functions into `flopshot.analysis.detect`). It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
+The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
 
 ### 12.2 Main function
 
@@ -1155,8 +1691,16 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | `quality` | `Quality` | The flags, the six values and `result` (section 8.8) |
 | `ball_at_rest` | `BallAtRest` or `None` | Section 8.3 |
 | `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | In the memory only, for the debug view and the benchmark. The result file does not keep them (section 8.9). |
+| `cameras_used` | tuple of text | `("a", "b")` for the method `stereo`, the one camera for the method `radius`, empty without positions (addition of task V4-T4; section 8.9) |
+| `camera_text` | dict of camera to text | `cameras.<x>.text` of `analysis.json`: why a camera gave no position, and why the fit failed. Empty text if the camera gave positions. |
+| `ambiguous`, `ambiguous_reasons` | bool, tuple of text | Copies of `Association.ambiguous` and `Association.reasons` (section 8.2). The quality step (task V4-T5) gives the flag. |
+| `input_problems` | tuple of text | Problems of the input that the analysis found and worked around (review of task V4-T4): `no_record` (the record is not a `ShotRecord`), `no_cameras` (`cameras` is not a mapping), `no_frames_<x>` (`frames` of camera x is not a list), `camera_calibration_not_valid` (a lens value or a pose value that is not a finite number, or a focal length or an image size that is not positive: the analysis uses no camera calibration, section 11.4). |
 
-`analyse_record` does not write files. The caller gives the result to the writer.
+`analyse_record` does not write files. The caller gives the result to the writer. If a frame has no image in the memory, `analyse_record` reads it from `record_dir` (read only). A frame that is missing, that cannot be read, that is not a 2-D 8-bit image or that is smaller than 16 × 16 pixels gives `FrameDetections` with the status `"no_image"` and the camera note "No usable frame.".
+
+`analyse_record` does not catch exceptions (section 12.1). Thus it must not raise one for any content of a record. The tests (task V4-T4) give it damaged and hostile records (no cameras, no frames, images that are not decoded, images of a wrong type or size, black, white and noise images, flash lists that are empty, not numbers, not in sequence or very long, frames that repeat, a bad controller record, bad input fields, and from the review: no record, `cameras` or `frames` of the wrong type, a camera calibration with a lens value that is NaN, infinite or negative). Each gives a defined result.
+
+The time of the steps for one full-size shot (task V4-T4, one CPU thread of the development PC): section 9.10.
 
 ### 12.3 Live analysis in the app (task V5-T1)
 
@@ -1174,14 +1718,24 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
 The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1) and calls `analyse_record` for each record. It ignores the `.partial` folders. It takes the session lock while it writes. It writes `analysis.json` if the record has no result, else `analysis_<n>.json`, with `origin` `"replay"` (shot record format, section 12). It writes a summary line for each record: the record number, the status of each value and the flags.
 
+Implementation (task V4-T6, issue #88): `flopshot.analysis.cli`, the command `flopshot-analyse` (`software/host/README.md` gives the options). Additions to the text above:
+
+- **The lock.** The command takes the session lock before it reads the session, and keeps it to the end of the run. A session that an app has open is refused (exit status 3). The command does not wait.
+- **The rule for a newer analysis** (`flopshot.storage.results.decide`). A record that has a result gets a new file only if the analysis is newer than each result that the command can read: `analysis_version`, then `settings_version`, then `detector_version`, compared as version numbers. The same versions: no new file. A result of a newer analysis: no file (shot record format, section 12.2: an older analysis writes outside the record folder). The origin of a result does not count. A file with a later `format_version`, or a version that is not a version number, cannot be compared: no file. `--force` adds a file over a result of the same versions, or over a version that is not a version number. It adds no file over a result of a newer analysis or over a file with a later `format_version` (a newer program wrote it; this program can be an older analysis).
+- **The calibration.** Until Vision 3 gives the calibration files, `--calibration auto` uses `flopshot.synth.calibration.SyntheticCalibrationProvider` for a session with the synthetic mark (shot record format, section 6.1), and no calibration for another session (section 11.4). The result tells the source: `calibration_id` and `session_calibration_id` are `"synthetic"`, or `null` without a calibration.
+- **Errors.** An exception of the analysis, or a record that cannot be read, gives a result with `result` `"failed"` and the reason in `error` (`result.failed_json`). The next record follows. The exit status is then 1.
+- **The check of the file.** `flopshot.storage.results.check_analysis_object` examines each field of shot record format sections 12.3 to 12.7 before the write. A result that does not agree is not written.
+- The records are analysed one after the other, in one thread.
+
 ### 12.5 Benchmark (task V2-T5)
 
 The benchmark calls `analyse_record` with the same input as the command. It reads `truth.json` itself and compares. A result that it writes has `origin` `"benchmark"`. It can use the image label detector (section 7.4) to measure the steps after the detect step alone. It also does the check of the reported uncertainty (section 7.3).
 
 Implementation (task V2-T5): the package `flopshot.benchmark` and the command `flopshot-benchmark` (`software/host/README.md` gives the options and the report columns).
 
-- **The analysis is found at run time.** The benchmark imports `flopshot.analysis` and uses `analyse_record` if it exists. Else it uses the empty analysis: each value has the status `none`, and the report tells it. To give the same input as the command of section 12.4, Vision 4 adds `record_input(session, record_dir, record) -> AnalysisInput` to `flopshot.analysis` (`session` is the `SessionData` of `flopshot.storage.reader`, `record` the `ShotRecord` with the images). The command `flopshot-analyse` uses the same function. Until it exists, the benchmark makes an input with the field names of section 6.4 and without calibrations.
-- **The benchmark reads the result by the names of this document.** `quality.values` (`ShotValue`), `quality.flags`, `positions.method` and `positions.radius_camera` (for `cameras_used`), and `association.at_rest` and `association.moving` (`BallImage` with `obs`, for the ball centres). The version fields of section 12.2. Thus `AnalysisResult` needs no change for the benchmark.
+- **The analysis is found at run time.** The benchmark imports `flopshot.analysis` and uses `analyse_record` if it exists. Else it uses the empty analysis: each value has the status `none`, and the report tells it. To give the same input as the command of section 12.4, Vision 4 adds `record_input(session, record_dir, record, calibration=None) -> AnalysisInput` to `flopshot.analysis` (`session` is the `SessionData` of `flopshot.storage.reader`, `record` the `ShotRecord` with the images). The command `flopshot-analyse` uses the same function. Until it exists, the benchmark makes an input with the field names of section 6.4 and without calibrations.
+- **The calibration input (task V4-T4).** `calibration` is a `CalibrationProvider` (module `calibration.py`): `calibration(session, record_dir, record) -> RecordCalibration` gives the camera calibration, the session calibration and the movement status of the record. The analysis then applies the two rules of section 11.1 that apply to one given session calibration (status `"fail"`, a different `calibration_id`). For synthetic sessions, `flopshot.synth.calibration.SyntheticCalibrationProvider` gives the values of a perfect calibration from the objects `rig` and `geometry` of `truth.json` only. It never gives the shot data, the times or the positions of the truth. The session calibration comes from the geometry of the first shot record of the session (a calibration before the first shot). Thus a unit that moved later in a session is not hidden. The movement status is `"not_run"`. Vision 3 adds the provider for real sessions (the selection of section 11.1). The benchmark uses `record_input` with the synthetic provider. `record_input` reads the tee zones from `settings.tee_watch.zones` of the session (shot record format, section 6.1). The synthetic sessions have none. The radar values and the sound delay are `None` until tasks V6-T3 and V5-T1.
+- **The benchmark reads the result by the names of this document.** `quality.values` (`ShotValue`), `quality.flags`, `cameras_used` (or `positions.method` and `positions.radius_camera`), and `association.at_rest` and `association.moving` (`BallImage` with `obs`, for the ball centres). The version fields of section 12.2. Thus `AnalysisResult` needs no change for the benchmark.
 - **The targets** are in one table, `flopshot.benchmark.targets.TARGETS`, from the "Complete when" of Vision 4, 6 and 8 in the vision plan. Only a `measured` value from the two cameras counts (shot record format, sections 12.4 and 12.8). A shot that does not count stays in the number of shots.
 - **The check of section 7.3** uses the truth circle (`x`, `y`, `r`) of the ball image as the reference, because the detector gives that circle (section 7.2). The reported uncertainty is `max(centre_sigma_px, centre_sigma_floor_px)` for `x` and `y`, and `max(r_sigma_px, centre_sigma_floor_px)` for `r` (section 8.3). If the check fails, the report gives the RMS of the errors of `x`, `y` and `r` as the new value of `centre_sigma_floor_px`.
 - **Result files.** The benchmark writes them with the shared writer `flopshot.storage.results` (shot record format, section 12.2). By default it writes them for a real analysis, not for the empty analysis.
@@ -1205,10 +1759,19 @@ This design is for right-handed players only. For a left-handed player, the unit
 
 | No. | Item | For |
 | --- | --- | --- |
-| 1 | The position of camera B and the flash pattern (section 14.1) | Task V2-T6 (#74) |
+| 1 | Closed (revision 3): the position of camera B and the flash pattern (section 14.1). The camera geometry study answered; the owner decided the arrangement. The choice of 7 or 8 flashes stays open (item 10). | Task V2-T6 (#74) |
 | 2 | The design value of the centre error (0.25 px) is a first target. The benchmark measures it (section 7.3). | Tasks V4-T1, V4-T7 |
 | 3 | The status rule of the radar values. Until task V6-T3 gives the uncertainty of the radar values, they are `measured` or `none`. | Task V6-T3 |
 | 4 | The rule for what an output sends for each status | Issue #59 (OpenGolfSim output) |
+| 5 | The first version of the detector missed ball images that it can see: the review of task V4-T1 found that the cause was not a dim ball or a merge with the mat, but the gate of step 6 (an RMS of 1 px on the edge points of a ball lit from the side or of a marked ball) and the stop rule of step 6a (saturated balls). Both are fixed. The detector still misses on synthetic frames (6 shots of each case): dim balls (strobe at 0.43 times) whose image is below the threshold of the regions, 4 of 24 at 0.7 m; one marked ball at 0.5 m whose circle of step 5 is 13 px wrong (1 of 24); balls with a Minnaert light law (k = 0.7: 2 of 24, k = 1.3: 6 of 24, at 0.5 m). | Tasks V4-T7, V3-T4 |
+| 6 | The model of the shading refinement (section 7.3, step 6a) is the light model of the synthetic renderer. Section 7.3.1 shows how the error changes when the light is different. Measure the centre error on real frames (dimples, lens blur, a light that is not a point, ambient light) and change or remove the model. Its time (approximately 0.1 s for each ball image, 0.4 s for a saturated ball at 0.5 m) is also a risk for the time target of section 12.3. | Tasks V4-T7, V5-T4, Vision 12 |
+| 7 | The accuracy that the camera calibration of Vision 3 must give. The results of section 8.3 assume an exact calibration. An error of 1 px of the principal point, 0.5 mm of the baseline or 0.05° of the toe of camera B gives a bias of the ball speed of 0.37 % to 0.62 % with the default profile and 0.13 % to 0.25 % with the study profile, and an error of 0.1 % of the focal length of camera A an HLA bias of 0.28° / 0.40° (default, 0.5 m / 0.7 m) and 0.12° / 0.16° (study) (section 8.3, results). These biases are not in the reported covariance. Give the required accuracy of each value of the calibration (from the error budget of section 9), the check of the calibration that shows it, and the rule for `rms_px`: section 9.6 says that it adds to `σ_c`, but the position step does not use it yet (how it changes across the image is not defined, and it is a systematic error). | Tasks V3-T2, V3-T4, V4-T5 |
+| 8 | The microphone time with firmware 0.6.0 (section 8.6). Proposed rule, not implemented: if `mic_blank_us` of the controller record is not `null` and `mic_us` is later, the impact time from the microphone is possibly late; the associate step does not use it as a hint, and the fit does not set `mic_contradiction` from it (the check `impact_time` of the app already tells the user). `associate.impact_from_microphone` does not read `mic_blank_us` now. Until task V5-T1 gives `sound_delay_us`, `record_input` gives no microphone time, thus this has no effect now. | Tasks V4-T5, V5-T1 |
+| 9 | Ball images in the contact phase (sections 5 and 8.4). Options: (a) the fit does not use a position with a time before the separation (`launch_us` + `T / (1 + e)`, section 8.4 step 5); (b) a model of the contact phase in the fit. Measure first: the benchmark reports these images apart (`in_contact`); the set `club-cover` has them. | Tasks V4-T5, V4-T7 |
+| 10 | **Decision for the owner: 8 flashes or 7 flashes** (section 5.1). With 8 flashes the analysis of Vision 4 has three weak cases (pull request #185): the search limit of the associate step for a slow wedge shot at 0.5 m, the radius residual of a last image that the edge of the image cuts at 0.5 m, and 1 of 98 wrong pairs not marked at 0.5 m to 0.7 m. Issue #190 examines them. Pull request #187 corrects the first with larger search limits (settings 0.5.2), explains the other two, and adds two (slow wedges that merge; fewer `measured` shots at 0.5 m): section 5.1 and section 9.10. With the default `mic_blank_after_us`, 8 flashes leave 17 µs of each interval open for the microphone (7 flashes: 267 µs, section 5.1). | Owner; issue #190; tasks V4-T2, V4-T3, V4-T7 |
+| 11 | **Decision for the owner: the ball at rest at 0.5 m** (camera geometry study, O17). The mat near the tee is above the threshold of the detector at 0.5 m, thus the region of the ball at rest joins the tee and the mat. The reference estimator of the study finds no ball at rest there. Detector 1.2.0 cuts the region with a local background (section 7.3, step 3a): this is the option "a detector rule" of the study, and it finds the ball at rest on the frames of `flopshot.synth` (section 7.3, table). It is not measured on the study images (section 9.13, AC5) and not on a real mat. The other options of the study: a darker surface under the unit and the tee, a lower camera gain (less contrast of the moving images), a strobe position or angle with less light on the mat near the unit, a shorter flash (one `flash_width_us` for all flashes). 1 flash before the impact does not correct it in the model and removes the club speed from the images. The owner decides if the detector rule is sufficient, or if a hardware or setup option is also necessary (issue #189). | Owner; issues #189 and #188 (AC5); task V4-T1, enclosure design |
+| 12 | The light that is not from the strobe (camera geometry study, O16, assumption A7). The camera exposure for 7 or 8 flashes is 12 212 µs (7 flashes) or 12 462 µs (8 flashes) or more: 3.80 or 3.88 times the exposure of the firmware default, 3212 µs (study, table `pattern_candidates`). Sunlight and lamp light at 850 nm increase with the exposure. Section 7.3.1 shows that ambient light of 5 % of the strobe light at 0.6 m gives a centre error of 0.094 px to 0.138 px. Measure on the first real frames. | Task V3-T11, camera probe |
+| 13 | The strobe position and the direction of the bias (section 9.12). The study used the strobe 0.05 m above the centre of the baseline. The camera bar of pull request #183 puts it approximately 100 mm below the baseline. Render the study images (issue #188) also with the strobe at the position of the enclosure, and measure AC1, AC2 and AC5 for it. | Issue #188, enclosure design |
 
 Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.7.2), a session calibration after a record (section 11.1), the distance range (section 14.2).
 
@@ -1222,6 +1785,15 @@ Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.
 > 3. The centre error that you measure on synthetic images for a moving ball image (design value 0.25 px).
 > 4. For each target of Vision 4, the largest session distance at which it passes.
 > The model is first order. The review of the vision design reports that a best-possible fit is approximately 30 % better. All these numbers are calculations, not measurements.
+
+**Answered (revision 3).** The camera geometry study answers each point in its section 16 ([camera geometry study](camera-geometry-study.md), revision 2):
+
+1. The baseline 0.25 m, each camera turned 11.8 degrees toward the other, level, 0.10 m above the mat. The common view along the target line: 0.45 m at 0.5 m, 0.55 m at 0.7 m (section 9.11). The owner decided the arrangement on 10 December 2026.
+2. The flash pattern: 8 flashes, 1750 µs apart (2 before the impact, 6 after it), selected; 7 flashes, 2000 µs apart (2 + 5), the alternative. Both have more flashes than the "5 or 6" of the message. Section 5.1 now gives 7 or 8, a maximum of 8, and the open choice. [The safety document](../../docs/safety.md), section 2.4, gives the exposure calculation for this range.
+3. The centre error of the reference estimator of the study: a spread of 0.248 px and a bias of 0.64 px to 1.39 px toward the strobe. The error model had no bias term: section 9.12 adds it. The first detector gives a smaller error on `flopshot.synth` frames (section 7.3). Section 9.13 gives the conditions to measure it on the study images.
+4. With `σ_c` = 0.25 px and the pattern of revision 1 of the study: the ball speed and the VLA pass to 1.00 m or more, the HLA to 0.75 m (study section 8.2).
+
+The study confirms that the best fit is better than the first-order model: 0.71 times for the VLA, and 0.69 to 0.94 times for the HLA with weights (section 9.1).
 
 ### 14.2 Record of the owner decision on the range
 
@@ -1241,3 +1813,16 @@ The owner decided on 8 December 2026 that the unit is 0.5 m to 0.7 m from the ba
 | A8 | Without a stereo club image, the club point is at the depth of the ball at rest, with an uncertainty of 20 mm | Section 8.6 | Task V6-T2 |
 | A9 | The contact time of the club and the ball is approximately 0.45 ms | Sections 8.4, 8.6 | Task V6-T4 (microphone comparison) |
 | A10 | Air drag reduces the speed by approximately 0.1 % in 3 ms at 60 m/s | Sections 8.4, 9.6 | Benchmark with a drag model (task V2-T1) |
+
+Status of the assumptions after the camera geometry study, the club head model (issue #166) and the code of Vision 4 (revision 3):
+
+| No. | Status |
+| --- | --- |
+| A1 | Examined on synthetic images, not on real images. The reference estimator of the study gives a spread of 0.248 px (study section 9.1); detector 1.2.0 gives less on `flopshot.synth` frames (section 7.3). The assumption has no bias term: section 9.12 adds it. Section 9.13 gives the acceptance conditions. |
+| A2 | Replaced. The owner decided a baseline of 0.25 m with the cameras turned toward each other (10 December 2026). Parallel cameras with `b` = 0.2 m or more lose the common view at 0.5 m (study section 6.1). Sections 9.2 to 9.9 keep A2 for the general model; section 9.11 gives the decided arrangement. |
+| A3 | No change. With toed cameras, the nominal orientation turns camera A by half the angle between the axes (section 8.5, step 1). |
+| A4 | Replaced for the analysis: 7 or 8 flashes, 12 µs, 1750 µs or 2000 µs apart (section 5.1; the choice is open). With 3 flashes the HLA fails at 0.5 m and 0.7 m with each arrangement of the study (study section 16.1). The firmware keeps the default of 3 flashes until the owner accepts the pattern and safety section 2.4. The flash width of 12 µs stays. |
+| A7 | Open (study O16, open item 12 of section 14). The exposure for 7 or 8 flashes is approximately 3.8 to 3.9 times the default exposure (study, table `pattern_candidates`). |
+| A8 | Open, now with a model: the club head model gives the reference point of the face at the impact (section 8.6, step 2). Task V6-T2 examines A8 with the club truth. |
+| A9 | Corrected. The contact time is approximately 449 µs (driver at 45 m/s) to 480 µs (pitching wedge at 37 m/s) in the model. The impact is `T · e / (1 + e)` before `launch_us` (181 µs to 206 µs), not `T / 2` (225 µs) (sections 8.4 step 5 and 8.6 step 5). Task V6-T4 compares it with the microphone. |
+| A10 | Examined by task V4-T4: the fit adds the bias of the drag to the uncertainty of the speed (section 8.4, step 7). The study Monte Carlo and the synthetic sets have no drag (study assumption S11). A correction of the value is a decision for the owner (section 8.4, step 7). |

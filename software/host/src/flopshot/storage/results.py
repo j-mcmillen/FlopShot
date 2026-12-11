@@ -1,9 +1,10 @@
-"""The analysis result files of a shot record: names and the write rule (shot record format,
-sections 12.1 and 12.2).
+"""The analysis result files of a shot record: names, the write rule, the check of the fields
+and the rule for a newer analysis (shot record format, sections 12.1 to 12.7).
 
-The analysis makes the JSON object of a result (``flopshot.analysis.result``, Vision 4; the
-benchmark has its own until then). This module owns only the file mechanics, so that the live
-analysis (V5-T1), the replay tool (V4-T6) and the benchmark (V2-T5) use the same code:
+The analysis makes the JSON object of a result (``flopshot.analysis.result``, task V4-T6; the
+benchmark has its own, ``flopshot.benchmark.resultfile``). This module owns only the file
+mechanics, so that the live analysis (V5-T1), the replay tool (V4-T6) and the benchmark (V2-T5)
+use the same code:
 
 - The first result is ``analysis.json`` with ``run`` 1. A newer result is
   ``analysis_<n>.json`` with ``run`` ``<n>``: the next number that has no file (2, 3, ...).
@@ -14,17 +15,37 @@ analysis (V5-T1), the replay tool (V4-T6) and the benchmark (V2-T5) use the same
   used.
 - No result goes into a ``.partial`` folder (section 12.1). No file is changed or deleted.
 
-The caller holds the session lock (section 12.2: the replay tool and the benchmark) or is the
-storage writer of the app that has the session open.
+Task V4-T6 (issue #88) adds:
+
+- ``check_analysis_object``: the check of each field of an analysis result object against
+  sections 12.3 to 12.7 (also: no number that is not finite, section 3). The replay tool
+  checks each object before the write (``write_analysis_file(..., check=True)``).
+- ``decide``: the rule for a newer analysis of the replay tool (section 12.2). A record without
+  a result gets ``analysis.json``. A record with results gets ``analysis_<n>.json`` only if the
+  analysis is newer than each result (``analysis_version``, then ``settings_version``, then
+  ``detector_version``, compared as version numbers), or if the caller forces it. The force
+  does not apply when a result of a newer analysis or a file of a later ``format_version`` is
+  there: an older analysis writes outside the record folder (section 12.2).
+
+The command ``flopshot-opengolfsim-send`` adds:
+
+- ``best_result``: the best shot data of a record (section 12.2, "Which file to read"): the
+  result with the highest ``analysis_version``, then the highest ``run``. It only reads.
+
+A caller that writes holds the session lock (section 12.2: the replay tool and the benchmark)
+or is the storage writer of the app that has the session open.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +56,36 @@ FORMAT_ANALYSIS = "flopshot-analysis"
 ANALYSIS_FORMAT_VERSION = 1
 ORIGINS = ("live", "replay", "benchmark")
 """The values of ``origin`` (shot record format, section 12.3)."""
+ORIGIN_REPLAY = "replay"
+"""The ``origin`` of the replay tool ``flopshot-analyse`` (section 12.3)."""
+
+SHOT_DATA_KEYS = (
+    "ball_speed_mps",
+    "vla_deg",
+    "hla_deg",
+    "club_speed_mps",
+    "spin_rate_rpm",
+    "spin_axis_deg",
+)
+"""The keys of ``shot`` (section 12.5), in the sequence of the format."""
+RADAR_KEYS = ("club_speed_mps", "ball_speed_mps")
+"""The keys of ``radar`` (section 12.7)."""
+COMPARISON_KEYS = {
+    "radar_ball_difference": "ball_speed_mps",
+    "radar_club_difference": "club_speed_mps",
+}
+"""The keys of ``comparison`` and the key of ``shot`` and ``radar`` that each compares (12.7)."""
+STATUSES = ("measured", "estimated", "none")
+"""The value status (section 12.4)."""
+METHODS = ("stereo", "radius", "ball_depth", "pattern", "model", "radar")
+"""The names of ``method`` that this version knows (section 12.4). A reader that does not know a
+name uses the status only: the check accepts any text."""
+RESULTS = ("ok", "partial", "failed")
+"""The values of ``result`` (section 12.3)."""
+LEVEL_REFERENCES = ("mat", "spirit_level_adjusted")
+"""The values of ``level_reference`` that are not ``null`` (section 12.3)."""
+NOT_NEGATIVE_KEYS = ("ball_speed_mps", "club_speed_mps", "spin_rate_rpm")
+"""The keys with the sign "0 or more" (section 12.5)."""
 
 #: The largest number of names that ``write_analysis_file`` tries (a guard against a loop).
 MAX_TRIES = 1000
@@ -105,13 +156,16 @@ def _claim(tmp: Path, final: Path, data: bytes) -> bool:
 
 
 def write_analysis_file(
-    record_dir: Path, build: Callable[[int], Mapping[str, Any]]
+    record_dir: Path, build: Callable[[int], Mapping[str, Any]], *, check: bool = False
 ) -> tuple[int, Path]:
     """Write a new analysis result file into the complete record folder ``record_dir``.
 
     ``build(run)`` gives the JSON object for the run number (its ``run`` field must be that
     number). Returns the run number and the path. ``ValueError`` for a ``.partial`` folder or
     a folder that is not a shot record; ``OSError`` if the write fails.
+
+    ``check``: examine the object with ``check_analysis_object`` before the write. A problem
+    gives ``ValueError`` and no file. The replay tool uses it.
     """
     folder = Path(record_dir)
     parsed = names.parse_record_folder(folder.name)
@@ -126,6 +180,13 @@ def write_analysis_file(
         obj = build(run)
         if obj.get("run") != run:
             raise ValueError(f"the result object has run {obj.get('run')!r}, not {run}")
+        if check:
+            problems = check_analysis_object(obj)
+            if problems:
+                raise ValueError(
+                    f"{folder}: the result object does not agree with the format: "
+                    + "; ".join(problems)
+                )
         data = json_text(obj).encode("utf-8")
         final = folder / analysis_file_name(run)
         tmp = folder / f"{final.name}.{uuid.uuid4().hex[:8]}.tmp"
@@ -157,11 +218,584 @@ def read_analysis_file(path: Path) -> dict[str, Any]:
     return data
 
 
+# ---------------------------------------------------------------- the check of the fields
+
+_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
+_CAMERAS = ("a", "b")
+
+
+def _is_int(v: Any) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_utc(v: Any) -> bool:
+    """A computer time of section 4.2: UTC, ISO 8601 with ``Z``, and a real date and time (not
+    ``9999-99-99T99:99:99Z``)."""
+    if not isinstance(v, str) or not _UTC_RE.match(v):
+        return False
+    try:
+        datetime.strptime(v[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return False
+    return True
+
+
+def _is_num(v: Any) -> bool:
+    """A finite JSON number (a bool is not a number)."""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return False
+    return math.isfinite(float(v))
+
+
+class _Checker:
+    """Collects the problems of one object. Each problem names the field with its path."""
+
+    def __init__(self) -> None:
+        self.problems: list[str] = []
+
+    def bad(self, where: str, text: str) -> None:
+        self.problems.append(f"{where}: {text}")
+
+    def obj(self, data: Any, where: str) -> Mapping[str, Any] | None:
+        if not isinstance(data, Mapping):
+            self.bad(where, "must be an object")
+            return None
+        return data
+
+    def has(self, data: Mapping[str, Any], key: str, where: str) -> bool:
+        if key not in data:
+            self.bad(f"{where}{key}", "missing")
+            return False
+        return True
+
+    def text(self, data: Mapping[str, Any], key: str, where: str, *, null: bool = False) -> None:
+        if not self.has(data, key, where):
+            return
+        v = data[key]
+        if v is None and null:
+            return
+        if not isinstance(v, str):
+            self.bad(f"{where}{key}", "must be text" + (" or null" if null else ""))
+
+    def number(
+        self,
+        data: Mapping[str, Any],
+        key: str,
+        where: str,
+        *,
+        null: bool = False,
+        low: float | None = None,
+        high: float | None = None,
+    ) -> None:
+        if not self.has(data, key, where):
+            return
+        v = data[key]
+        if v is None and null:
+            return
+        if not _is_num(v):
+            self.bad(f"{where}{key}", "must be a finite number" + (" or null" if null else ""))
+            return
+        if low is not None and float(v) < low:
+            self.bad(f"{where}{key}", f"must be {low} or more")
+        if high is not None and float(v) > high:
+            self.bad(f"{where}{key}", f"must be {high} or less")
+
+    def one_of(
+        self, data: Mapping[str, Any], key: str, where: str, values: tuple[Any, ...]
+    ) -> None:
+        if self.has(data, key, where) and data[key] not in values:
+            self.bad(f"{where}{key}", f"must be one of {values!r}, not {data[key]!r}")
+
+    def vec3(self, data: Mapping[str, Any], key: str, where: str) -> None:
+        if not self.has(data, key, where):
+            return
+        v = data[key]
+        if v is None:
+            return
+        if not isinstance(v, list) or len(v) != 3 or not all(_is_num(x) for x in v):
+            self.bad(f"{where}{key}", "must be a list of 3 finite numbers or null")
+
+
+def _check_value_object(c: _Checker, v: Any, where: str, key: str, *, radar: bool) -> str:
+    """The value object of section 12.4. Returns its status (``"none"`` if not valid)."""
+    data = c.obj(v, where)
+    if data is None:
+        return "none"
+    for field in ("value", "uncertainty", "status", "confidence", "method"):
+        c.has(data, field, f"{where}.")
+    status = data.get("status")
+    if status not in STATUSES:
+        c.bad(f"{where}.status", f"must be one of {STATUSES!r}, not {status!r}")
+        return "none"
+    if status == "none":
+        for field in ("value", "uncertainty", "confidence", "method"):
+            if data.get(field) is not None:
+                c.bad(f"{where}.{field}", 'must be null when the status is "none"')
+        return status
+    c.number(data, "value", f"{where}.", low=0.0 if key in NOT_NEGATIVE_KEYS else None)
+    c.number(data, "uncertainty", f"{where}.", null=True, low=0.0)
+    if radar:
+        if status != "measured":
+            c.bad(f"{where}.status", 'a radar value has the status "measured" or "none"')
+        if data.get("confidence") is not None:
+            c.bad(f"{where}.confidence", "must be null for a radar value")
+        if data.get("method") != "radar":
+            c.bad(f"{where}.method", 'must be "radar"')
+    else:
+        c.number(data, "confidence", f"{where}.", low=0.0, high=1.0)
+        if not isinstance(data.get("method"), str) or not data.get("method"):
+            c.bad(f"{where}.method", 'must be text when the status is not "none"')
+    return status
+
+
+def _check_cameras(c: _Checker, data: Mapping[str, Any]) -> None:
+    if c.has(data, "cameras_used", ""):
+        used = data["cameras_used"]
+        if (
+            not isinstance(used, list)
+            or any(cam not in _CAMERAS for cam in used)
+            or len(set(used)) != len(used)
+        ):
+            c.bad("cameras_used", 'must be a list of "a" and "b", each one time at most')
+    cams = c.obj(data.get("cameras"), "cameras") if c.has(data, "cameras", "") else None
+    if cams is None:
+        return
+    for cam in _CAMERAS:
+        one = c.obj(cams.get(cam), f"cameras.{cam}")
+        if one is None:
+            continue
+        where = f"cameras.{cam}."
+        if c.has(one, "frames", where):
+            frames = one["frames"]
+            if not isinstance(frames, list) or not all(_is_int(f) and f >= 0 for f in frames):
+                c.bad(f"{where}frames", "must be a list of frame numbers")
+        for key in ("ball_images", "club_images"):
+            if c.has(one, key, where) and not (_is_int(one[key]) and one[key] >= 0):
+                c.bad(f"{where}{key}", "must be a whole number, 0 or more")
+        c.text(one, "text", where)
+
+
+def _check_times(c: _Checker, data: Mapping[str, Any]) -> None:
+    times = c.obj(data.get("times"), "times") if c.has(data, "times", "") else None
+    if times is None:
+        return
+    if c.has(times, "flash_us", "times."):
+        flash_us = times["flash_us"]
+        # A controller time is a value of the esp_timer clock (section 4.2), and this clock
+        # starts at 0 (controller link document, section 3): never negative.
+        if not isinstance(flash_us, list) or not all(_is_int(t) and t >= 0 for t in flash_us):
+            c.bad("times.flash_us", "must be a list of whole numbers, 0 or more (controller us)")
+    for key in ("launch_us", "impact_us", "mic_difference_us"):
+        c.number(times, key, "times.", null=True)
+    c.number(times, "duration_ms", "times.", null=True, low=0.0)
+    if c.has(times, "impact_utc", "times."):
+        utc = times["impact_utc"]
+        if utc is not None and not _is_utc(utc):
+            c.bad("times.impact_utc", "must be a UTC time (ISO 8601 with Z) or null")
+        # Section 12.6: impact_utc is "the same time" as impact_us, changed to computer time.
+        # Without impact_us that time is not known.
+        if utc is not None and "impact_us" in times and times["impact_us"] is None:
+            c.bad("times.impact_utc", "must be null when times.impact_us is null")
+
+
+def _check_ball_at_rest(c: _Checker, data: Mapping[str, Any]) -> None:
+    rest = (
+        c.obj(data.get("ball_at_rest"), "ball_at_rest") if c.has(data, "ball_at_rest", "") else None
+    )
+    if rest is None:
+        return
+    where = "ball_at_rest."
+    c.vec3(rest, "position_unit_m", where)
+    c.vec3(rest, "position_fixture_m", where)
+    c.number(rest, "uncertainty_m", where, null=True, low=0.0)
+    c.one_of(rest, "status", where, STATUSES)
+    if rest.get("status") == "none":
+        for key in ("position_unit_m", "position_fixture_m", "uncertainty_m", "method"):
+            if rest.get(key) is not None:
+                c.bad(f"{where}{key}", 'must be null when the status is "none"')
+    elif rest.get("status") in STATUSES:
+        c.one_of(rest, "method", where, ("stereo", "radius"))
+        if rest.get("position_unit_m") is None:
+            c.bad(f"{where}position_unit_m", 'must have a value when the status is not "none"')
+    cams = c.obj(rest.get("cameras"), f"{where}cameras") if c.has(rest, "cameras", where) else None
+    if cams is None:
+        return
+    for cam in _CAMERAS:
+        if not c.has(cams, cam, f"{where}cameras."):
+            continue
+        circle = cams[cam]
+        if circle is None:
+            continue
+        circle = c.obj(circle, f"{where}cameras.{cam}")
+        if circle is not None:
+            for key in ("x", "y", "r"):
+                c.number(circle, key, f"{where}cameras.{cam}.")
+
+
+def _check_quality(c: _Checker, data: Mapping[str, Any]) -> None:
+    q = c.obj(data.get("quality"), "quality") if c.has(data, "quality", "") else None
+    if q is None:
+        return
+    examined: list[str] | None = None
+    if c.has(q, "examined", "quality."):
+        if isinstance(q["examined"], list) and all(isinstance(n, str) for n in q["examined"]):
+            examined = q["examined"]
+        else:
+            c.bad("quality.examined", "must be a list of flag names")
+    if not c.has(q, "flags", "quality."):
+        return
+    if not isinstance(q["flags"], list):
+        c.bad("quality.flags", "must be a list")
+        return
+    for i, flag in enumerate(q["flags"]):
+        f = c.obj(flag, f"quality.flags[{i}]")
+        if f is None:
+            continue
+        where = f"quality.flags[{i}]."
+        c.text(f, "name", where)
+        c.text(f, "text", where)
+        if c.has(f, "keys", where) and not (
+            isinstance(f["keys"], list) and all(k in SHOT_DATA_KEYS for k in f["keys"])
+        ):
+            c.bad(f"{where}keys", "must be a list of shot data keys")
+        if c.has(f, "value", where):
+            v = f["value"]
+            if not (v is None or isinstance(v, str) or _is_num(v)):
+                c.bad(f"{where}value", "must be a finite number, text or null")
+        # Section 12.6: a flag in flags applies; a flag that is not in examined was not
+        # examined, and its condition is not known. Thus a flag that applies is in examined.
+        name = f.get("name")
+        if examined is not None and isinstance(name, str) and name not in examined:
+            c.bad(f"{where}name", f"{name!r} is not in quality.examined")
+
+
+def _check_numbers_finite(c: _Checker, v: Any, where: str) -> None:
+    """Section 3: a number that is not finite is never in the file."""
+    if isinstance(v, float) and not math.isfinite(v):
+        c.bad(where or "(object)", "a number that is not finite")
+    elif isinstance(v, Mapping):
+        for k, x in v.items():
+            _check_numbers_finite(c, x, f"{where}.{k}" if where else str(k))
+    elif isinstance(v, list | tuple):
+        for i, x in enumerate(v):
+            _check_numbers_finite(c, x, f"{where}[{i}]")
+
+
+def check_analysis_object(data: Any) -> list[str]:
+    """The problems of an analysis result object against the fields of sections 12.3 to 12.7.
+    An empty list: the object agrees with the format. Fields that the format does not know are
+    permitted (section 3).
+
+    The relations between fields that the format states are also checked: ``result`` and
+    ``error`` against the value status (12.3); a real date and time in ``created_utc`` and
+    ``times.impact_utc`` (4.2); ``times.flash_us`` not negative (4.2); ``times.impact_utc``
+    only with ``times.impact_us`` (12.6); each flag of ``flags`` in ``examined`` (12.6); a
+    ``comparison`` value only when the two values have a status (12.7); no measured
+    ``hla_deg`` with one camera in ``cameras_used`` (12.8)."""
+    c = _Checker()
+    obj = c.obj(data, "(object)")
+    if obj is None:
+        return c.problems
+    _check_numbers_finite(c, obj, "")
+    c.one_of(obj, "format", "", (FORMAT_ANALYSIS,))
+    c.one_of(obj, "format_version", "", (ANALYSIS_FORMAT_VERSION,))
+    for key in ("record", "run"):
+        if c.has(obj, key, "") and not (_is_int(obj[key]) and obj[key] >= 1):
+            c.bad(key, "must be a whole number, 1 or more")
+    c.text(obj, "session_id", "")
+    c.one_of(obj, "origin", "", ORIGINS)
+    if c.has(obj, "created_utc", "") and not _is_utc(obj["created_utc"]):
+        c.bad("created_utc", "must be a real UTC time (ISO 8601 with Z, section 4.2)")
+    app = c.obj(obj.get("app"), "app") if c.has(obj, "app", "") else None
+    if app is not None:
+        c.text(app, "version", "app.")
+        c.text(app, "commit", "app.", null=True)
+    for key in ("analysis_version", "settings_version", "detector", "detector_version"):
+        c.text(obj, key, "")
+    c.text(obj, "calibration_id", "", null=True)
+    c.text(obj, "session_calibration_id", "", null=True)
+    c.one_of(obj, "level_reference", "", (*LEVEL_REFERENCES, None))
+    c.number(obj, "pointing_sigma_deg", "", null=True, low=0.0)
+    c.one_of(obj, "result", "", RESULTS)
+    c.text(obj, "error", "", null=True)
+    _check_cameras(c, obj)
+    _check_times(c, obj)
+    _check_ball_at_rest(c, obj)
+
+    statuses: dict[str, str] = {}
+    shot = c.obj(obj.get("shot"), "shot") if c.has(obj, "shot", "") else None
+    if shot is not None:
+        for key in SHOT_DATA_KEYS:
+            if c.has(shot, key, "shot."):
+                statuses[key] = _check_value_object(c, shot[key], f"shot.{key}", key, radar=False)
+    radar_statuses: dict[str, str] = {}
+    radar = c.obj(obj.get("radar"), "radar") if c.has(obj, "radar", "") else None
+    if radar is not None:
+        for key in RADAR_KEYS:
+            if c.has(radar, key, "radar."):
+                radar_statuses[key] = _check_value_object(
+                    c, radar[key], f"radar.{key}", key, radar=True
+                )
+    comp = c.obj(obj.get("comparison"), "comparison") if c.has(obj, "comparison", "") else None
+    if comp is not None:
+        for name, key in COMPARISON_KEYS.items():
+            c.number(comp, name, "comparison.", null=True)
+            # Section 12.7: the difference is null if one of the two values has the status
+            # "none" (the club difference is "the same calculation").
+            none = statuses.get(key) == "none" or radar_statuses.get(key) == "none"
+            if none and comp.get(name) is not None:
+                c.bad(
+                    f"comparison.{name}",
+                    f'must be null when shot.{key} or radar.{key} has the status "none"',
+                )
+    _check_quality(c, obj)
+
+    # Section 12.8: a result from one camera has no measured horizontal launch angle.
+    used = obj.get("cameras_used")
+    if isinstance(used, list) and len(used) == 1 and statuses.get("hla_deg") == "measured":
+        c.bad("shot.hla_deg.status", 'must not be "measured" when cameras_used has one camera')
+
+    # The relations of section 12.3: result, error and the status of the values.
+    word = obj.get("result")
+    if len(statuses) == len(SHOT_DATA_KEYS) and word in RESULTS:
+        ok = statuses["ball_speed_mps"] == "measured" and statuses["vla_deg"] == "measured"
+        some = any(s != "none" for s in statuses.values())
+        expected = "ok" if ok else ("partial" if some else "failed")
+        if word != expected:
+            c.bad("result", f"is {word!r}, but the values give {expected!r}")
+    if word == "failed" and not (isinstance(obj.get("error"), str) and obj["error"].strip()):
+        c.bad("error", 'must tell why the result is "failed"')
+    if word in ("ok", "partial") and obj.get("error") is not None:
+        c.bad("error", 'must be null when the result is not "failed"')
+    return c.problems
+
+
+# ---------------------------------------------------------------- the rule for a newer analysis
+
+
+def version_key(text: Any) -> tuple[int, ...] | None:
+    """``MAJOR.MINOR.PATCH`` (or any number of parts) as a tuple of numbers, for a comparison
+    as version numbers (section 12.2). ``None`` if the text is not a version number."""
+    if not isinstance(text, str) or not re.fullmatch(r"\d+(\.\d+)*", text.strip()):
+        return None
+    return tuple(int(p) for p in text.strip().split("."))
+
+
+VERSION_FIELDS = ("analysis_version", "settings_version", "detector_version")
+"""The version fields that the rule for a newer analysis compares, in this sequence."""
+
+
+def analysis_key(versions: Mapping[str, Any]) -> tuple[tuple[int, ...], ...] | None:
+    """The key of the rule for a newer analysis: ``analysis_version``, then
+    ``settings_version``, then ``detector_version``, each as a version number. ``None`` if one
+    of them is not a version number."""
+    keys = [version_key(versions.get(f)) for f in VERSION_FIELDS]
+    if any(k is None for k in keys):
+        return None
+    return tuple(k for k in keys if k is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class ResultFile:
+    """One analysis result file of a record folder, as the rule for a newer analysis sees it."""
+
+    run: int
+    path: Path
+    data: dict[str, Any] | None
+    #: Why the file cannot be read, else empty.
+    problem: str = ""
+    #: True if the file has a later ``format_version`` than this program can read.
+    later_format: bool = False
+
+
+def result_files(record_dir: Path) -> list[ResultFile]:
+    """The result files of a record folder, read, in the sequence of ``run``."""
+    out: list[ResultFile] = []
+    for run, path in analysis_files(record_dir):
+        try:
+            out.append(ResultFile(run, path, read_analysis_file(path)))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+            later = isinstance(exc, ValueError) and "cannot be read by this version" in str(exc)
+            out.append(ResultFile(run, path, None, str(exc), later))
+    return out
+
+
+NEW = "new"
+"""The record has no result file: the analysis writes ``analysis.json``."""
+NEWER = "newer"
+"""The analysis is newer than each result of the record: it writes ``analysis_<n>.json``."""
+FORCED = "forced"
+"""The caller asked for a new result (``--force``)."""
+UP_TO_DATE = "up_to_date"
+"""A result of the same versions exists: no new file."""
+OLDER = "older"
+"""A result of a newer analysis exists: an older analysis writes no file into the record folder
+(section 12.2)."""
+NOT_KNOWN = "not_known"
+"""A result file has a version that is not a version number, or the versions of this analysis
+are not version numbers: the rule cannot compare. No new file without ``--force``."""
+LATER_FORMAT = "later_format"
+"""A result file has a later ``format_version`` than this program can read: a newer program
+wrote it (section 12.2: the reader "tells the user that a newer result exists"). No new file,
+also with ``--force``: this program can be an older analysis, and an older analysis writes
+outside the record folder (section 12.2)."""
+
+
+@dataclass(frozen=True, slots=True)
+class Decision:
+    """What the rule for a newer analysis decides for one record."""
+
+    action: str
+    #: The result that decided it: the newest result for ``UP_TO_DATE``, ``OLDER`` and
+    #: ``NEWER``; the file that cannot be compared for ``NOT_KNOWN`` and ``LATER_FORMAT``;
+    #: for ``FORCED``, the file of the decision that the force changed. Else None.
+    file: ResultFile | None = None
+    #: The files that cannot be read (damaged), for a note to the user.
+    unreadable: tuple[ResultFile, ...] = ()
+
+    @property
+    def write(self) -> bool:
+        return self.action in (NEW, NEWER, FORCED)
+
+
+def decide(record_dir: Path, versions: Mapping[str, Any], *, force: bool = False) -> Decision:
+    """The rule for a newer analysis of the replay tool (section 12.2; issue #88).
+
+    - No result file: ``NEW`` (``analysis.json``).
+    - A file with a later ``format_version``: ``LATER_FORMAT`` (no file, also with ``force``).
+    - The key of ``versions`` (``analysis_key``) is compared with the key of each result that
+      can be read. A result with a larger key: ``OLDER`` (an older analysis writes outside the
+      record folder; no file, also with ``force``). Else a key that is not a version number:
+      ``NOT_KNOWN``. Else a result with the same key: ``UP_TO_DATE``. Else ``NEWER``.
+    - ``force`` changes only ``UP_TO_DATE`` and ``NOT_KNOWN`` to ``FORCED`` (a new file with
+      the next number).
+    - A damaged file (not JSON, another format) does not count; the decision lists it.
+
+    The origin of a result does not count: a live result and a benchmark result of the same
+    versions are the same analysis.
+    """
+    files = result_files(record_dir)
+    readable = [f for f in files if f.data is not None]
+    unreadable = tuple(f for f in files if f.data is None and not f.later_format)
+    if not files:
+        return Decision(NEW)
+    later = [f for f in files if f.later_format]
+    if later:
+        return Decision(LATER_FORMAT, later[-1], unreadable)
+    mine = analysis_key(versions)
+    best: ResultFile | None = None
+    best_key: tuple[tuple[int, ...], ...] | None = None
+    unknown: ResultFile | None = None
+    for f in readable:
+        assert f.data is not None
+        key = analysis_key(f.data)
+        if key is None:
+            # A result of the empty analysis of the benchmark or of an unknown program has
+            # an empty version: it is older than a real analysis. Other text is not known.
+            if any(str(f.data.get(k, "") or "") for k in VERSION_FIELDS):
+                unknown = f
+            continue
+        if best_key is None or key >= best_key:
+            best, best_key = f, key
+    if mine is not None and best_key is not None and best_key > mine:
+        return Decision(OLDER, best, unreadable)
+    if mine is None or unknown is not None:
+        action, file = NOT_KNOWN, unknown
+    elif best_key is None:
+        # Only damaged files or results without versions: the record has files, thus the new
+        # result is analysis_<n>.json.
+        action, file = NEWER, None
+    elif best_key == mine:
+        action, file = UP_TO_DATE, best
+    else:
+        action, file = NEWER, best
+    if force and action in (UP_TO_DATE, NOT_KNOWN):
+        action = FORCED
+    return Decision(action, file, unreadable)
+
+
+@dataclass(frozen=True, slots=True)
+class BestResult:
+    """The best shot data of a record (section 12.2, ``best_result``) and the files that do
+    not count."""
+
+    #: The result with the highest ``analysis_version``, then the highest ``run``. None if no
+    #: file counts.
+    file: ResultFile | None
+    #: The files that cannot be read (damaged).
+    unreadable: tuple[ResultFile, ...] = ()
+    #: The files of a later ``format_version`` than this program can read: a newer result
+    #: can exist (section 12.2: the reader "tells the user that a newer result exists").
+    later_format: tuple[ResultFile, ...] = ()
+    #: The files whose ``analysis_version`` is not a version number (for example the empty
+    #: analysis of the benchmark): the rule cannot compare them.
+    no_version: tuple[ResultFile, ...] = ()
+
+
+def best_result(record_dir: Path) -> BestResult:
+    """The best shot data of the record (section 12.2, table "Which file to read"): "the
+    analysis result with the highest ``analysis_version`` (compared as version numbers), then
+    the highest ``run``".
+
+    - A file that cannot be read, a file of a later ``format_version`` and a file whose
+      ``analysis_version`` is not a version number do not count. ``BestResult`` lists them, so
+      that the caller can tell the user.
+    - Only ``analysis_version`` and ``run`` count, as section 12.2 says. ``decide`` (the rule
+      for a newer analysis of the replay tool) compares also ``settings_version`` and
+      ``detector_version``; this function does not change it.
+    """
+    files = result_files(record_dir)
+    best: ResultFile | None = None
+    best_key: tuple[tuple[int, ...], int] | None = None
+    no_version: list[ResultFile] = []
+    for f in files:
+        if f.data is None:
+            continue
+        version = version_key(f.data.get("analysis_version"))
+        if version is None:
+            no_version.append(f)
+            continue
+        key = (version, f.run)
+        if best_key is None or key > best_key:
+            best, best_key = f, key
+    return BestResult(
+        best,
+        tuple(f for f in files if f.data is None and not f.later_format),
+        tuple(f for f in files if f.later_format),
+        tuple(no_version),
+    )
+
+
 __all__ = [
     "ANALYSIS_FORMAT_VERSION",
+    "FORCED",
     "FORMAT_ANALYSIS",
+    "LATER_FORMAT",
+    "LEVEL_REFERENCES",
     "MAX_TRIES",
+    "METHODS",
+    "NEW",
+    "NEWER",
+    "NOT_KNOWN",
+    "NOT_NEGATIVE_KEYS",
+    "OLDER",
     "ORIGINS",
+    "ORIGIN_REPLAY",
+    "RADAR_KEYS",
+    "RESULTS",
+    "SHOT_DATA_KEYS",
+    "STATUSES",
+    "UP_TO_DATE",
+    "VERSION_FIELDS",
+    "BestResult",
+    "Decision",
+    "ResultFile",
+    "analysis_key",
+    "best_result",
+    "check_analysis_object",
+    "decide",
+    "result_files",
+    "version_key",
     "analysis_file_name",
     "analysis_files",
     "next_run",

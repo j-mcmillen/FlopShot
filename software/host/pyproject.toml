@@ -20,8 +20,10 @@ flopshot-sim = "flopshot.sim.cli:main"
 flopshot-link-check = "flopshot.link.check:main"
 flopshot-record = "flopshot.runner.cli:main"
 flopshot-opengolfsim-test = "flopshot.output.cli:main"
+flopshot-opengolfsim-send = "flopshot.output.session_send:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
+flopshot-analyse = "flopshot.analysis.cli:main"
 
 [dependency-groups]
 dev = [
