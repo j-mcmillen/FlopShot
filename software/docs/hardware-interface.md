@@ -14,7 +14,7 @@ If this document and the hardware specifications are different, the hardware spe
 
 ## 2. Status
 
-The controller firmware exists at version 0.3.0. The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
+The controller firmware exists at version 0.6.0 (11 December 2026). The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
 No board exists at this time. The first boards of revision N are ordered (6 December 2026).
 No person made a test of the rules in this document.
 
@@ -188,4 +188,4 @@ These rules come from the design review of revision M:
 - Measure the camera trigger delay on the first board.
 - Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6. For the microphone, set the firmware setting `mic_blank_after_us` (firmware 0.6.0). Also measure the time from the command to the start of the first flash of a shot (the firmware uses a margin of 200 microseconds).
 - Find the level of the camera strobe signal that shows an open shutter.
-- The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 1). No computer software uses them at this time.
+- The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 4 with firmware 0.6.0). The capture app in `software/host` uses them. It was tested with the simulated controller only: no person connected it to a board at this time.

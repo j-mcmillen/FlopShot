@@ -13,14 +13,14 @@ Related documents:
 | Document | Contents |
 | --- | --- |
 | [Shot record format](shot-record-format.md) | How the app stores the shots on the disk |
-| [Controller link](controller-link.md) | The records and the commands between the controller and the app. Section 7 is the plan for protocol version 2. Section 8 is protocol version 3 (the tee watcher). |
+| [Controller link](controller-link.md) | The records and the commands between the controller and the app. Section 7 is protocol version 2. Section 8 is protocol version 3 (the tee watcher). Section 9 is protocol version 4 (the microphone blank). |
 | [Hardware interface](hardware-interface.md) | The controller pins and the strobe rules |
 | [Critical path](../../docs/critical-path.md) | Stage 3 gives the targets of the capture |
 
 ## 2. Status
 
-**Status: draft.** No code exists at this time.
-Two developers review this document. They change it until they agree. Then the code starts (milestone 2).
+**Status: the code exists (11 December 2026).** The capture app is in `software/host`: the code of milestones 1 to 4 and 6 is on the main branch, and also the tee watcher (issues #53 and #54), the OpenGolfSim output (section 10.2) and the shot browser. All tests use the simulated controller and the test cameras. No person operated the app with the board or with the real cameras: that is milestone 5.
+This document changes with the code. A change of the design goes through a pull request with a review.
 
 ## 3. Scope
 
@@ -29,9 +29,9 @@ The capture app has two jobs at this time:
 1. Record a data set of shots: the images of the two cameras, the radar data and the times from the controller.
 2. Help the user to adjust the hardware until the capture is reliable (critical path, stage 3).
 
-The capture app does not calculate the shot data at this time.
+The capture app does not calculate the shot data at this time. The analysis exists as a separate command (`flopshot-analyse`, Vision 4): it adds the shot data to the records of a session after the capture. The analysis in the app is Vision 5 (issue #90).
 
-The capture app becomes the main FlopShot program later. Later versions add the shot calculation and the link to OpenGolfSim. Section 16 tells how the design lets these functions connect without a rewrite.
+The capture app becomes the main FlopShot program later. A later version adds the shot calculation in the app. The link to OpenGolfSim exists (section 10.2); it sends no live shot until the analysis runs in the app. Section 16 tells how the design lets these functions connect without a rewrite.
 
 ## 4. Decisions
 
@@ -67,7 +67,7 @@ flowchart LR
     UI -- user commands --> CORE
     CORE -- commands --> LINK
     CORE -. later .-> ANA[Analysis:<br/>shot calculation]
-    ANA -. later .-> OUT[Outputs:<br/>OpenGolfSim]
+    ANA -. later .-> OUT[Outputs:<br/>OpenGolfSim<br/>(exists, section 10.2)]
 ```
 
 | Part | Function |
@@ -750,10 +750,10 @@ The example session in [examples/shot-record/](examples/shot-record/) is the fir
 
 ## 16. Later functions
 
-The core sends each completed record to a list of "record consumers". At this time, the storage writer and the user interface are the consumers. Later:
+The core sends each completed record to a list of "record consumers". At this time, the storage writer, the user interface and the OpenGolfSim output (section 10.2) are the consumers. Later, or in part done:
 
-- **Analysis** gets each record and adds the shot data (ball speed, launch angles, club speed). It writes its result in a new file in the record folder. It does not change the raw files.
-- **Outputs** get the shot data. The first output is the link to OpenGolfSim.
+- **Analysis** gets each record and adds the shot data (ball speed, launch angles, club speed). It writes its result in a new file in the record folder (`analysis.json`). It does not change the raw files. The analysis code exists (`flopshot.analysis`, command `flopshot-analyse`); it is not a record consumer of the app yet (Vision 5, issue #90).
+- **Outputs** get the shot data. The first output is the link to OpenGolfSim. It exists ([OpenGolfSim output](opengolfsim-output.md)). It sends a shot only when the record has an analysis result of the app, and the app does not make one yet (Vision 5). The command `flopshot-opengolfsim-send` sends the shots of a recorded session.
 
 These later parts do not change the capture, the record format or the link.
 
