@@ -19,7 +19,7 @@ Values that show "(first value)" are not measured. Change them when the camera g
 
 - Right-handed players only. Section 13 tells what changes for a left-handed player. It does not design that case.
 - The position of camera B relative to camera A is not designed. This document uses the symbol `b` (baseline). The examples use an assumed value (section 14).
-- The sign of the horizontal launch angle and the sign of the spin axis are **not examined on OpenGolfSim**. Section 10.2 gives the test that examines them.
+- The sign of the spin axis is **not examined on OpenGolfSim**. The sign of the horizontal launch angle was examined with one shot on 11 December 2026 (section 10.2.1). Section 10.2 gives the full test.
 
 ## 3. Summary of the frames
 
@@ -326,7 +326,7 @@ Sources (read on 8 December 2026):
 | --- | --- | --- | --- | --- | --- |
 | `ball_speed_mps` | `ball_speed_mph` | `ballSpeed` (with `"unit": "imperial"`) | mph = m/s / 0.44704 | None | No. The unit is from the output document. |
 | `vla_deg` | `vertical_launch_angle_deg` | `verticalLaunchAngle` | None (degrees) | None. Positive is up. | No. The help pages give the range 0 to 45 degrees, which agrees with positive up. |
-| `hla_deg` | `horizontal_launch_angle_deg` | `horizontalLaunchAngle` | None (degrees) | None (assumption: OpenGolfSim positive is to the right) | **No. Not examined on OpenGolfSim.** The help pages do not give the sign. |
+| `hla_deg` | `horizontal_launch_angle_deg` | `horizontalLaunchAngle` | None (degrees) | None. OpenGolfSim positive is to the right. | Examined with one shot on 11 December 2026 (section 10.2.1): a negative angle went to the left. The full test of section 10.2 is not done. |
 | `spin_rate_rpm` | `spin_speed_rpm` | `spinSpeed` and `totalSpin` (same value) | None (RPM) | None | No. Until Vision 8 measures the spin, the analysis gives a spin rate from a model (task V4-T8), with the status `estimated`. |
 | `spin_axis_deg` | `spin_axis_deg` | `spinAxis` | None (degrees) | None. Positive is a hook (left), from the OpenGolfSim code example. | **No. Not examined on OpenGolfSim.** Until Vision 8, the spin axis has the status `none`. |
 | `club_speed_mps` | None | None | - | - | OpenGolfSim has no field for the club speed (vision plan, section 4.7). The output does not send it. |
@@ -337,7 +337,7 @@ Notes:
 - The help pages tell that the vertical launch angle "should be" 0 to 45 degrees. They tell that the horizontal launch angle and the spin axis "should be" −45 to 45 degrees. FlopShot does not limit its values to these ranges. The output decides what to do with a value out of the range (vision plan, section 7).
 - The analysis gives the value status of each value (shot record format, section 12). The OpenGolfSim output uses the status to decide what it sends. That rule is a rule of the output (issue #59), not of this document.
 - OpenGolfSim does not tell how it makes a spin vector from `spinSpeed` and `spinAxis`. This document uses the plane perpendicular to the direction of the ball (section 8.3). Two other planes are possible: the vertical plane perpendicular to the target line, or a tilt from the horizontal plane. The test of section 10.2 finds the first of these. It cannot find the second: the difference from this document is `atan(tan α × cos(vla))` against α. For a spin axis of 10 degrees, the difference is 0.21 degrees at a vertical launch angle of 12 degrees. It is 2.9 degrees at 45 degrees (a chip). This item is open.
-- The `result` event of OpenGolfSim has a lateral distance. Its sign is not known.
+- The `result` event of OpenGolfSim has a lateral distance. Its sign is not examined. The shot panel of OpenGolfSim shows a lateral distance: it was negative for a ball that went to the left (section 10.2.1).
 
 ### 10.2 Test that examines the signs
 
@@ -367,6 +367,26 @@ Calculate `ratio = (L7 − L6) / (L5 − L4)`. It compares the curve of the ball
 - Between 0.85 and 0.95: not known. Repeat the test with a spin axis of +20 degrees.
 
 These first limits assume that the side force is in proportion to the sine of the spin axis relative to the direction of the ball.
+
+### 10.2.1 Results
+
+**11 December 2026: one shot with a negative horizontal launch angle.** The shot was not a shot of the test of section 10.2. It was record 1 of a synthetic session (seed 7), after `flopshot-analyse`, sent with `flopshot-opengolfsim-send` to OpenGolfSim Desktop on the practice range.
+
+| Value | Sent | Shown by OpenGolfSim |
+| --- | --- | --- |
+| Ball speed | 147.39 mph | 147 mph |
+| Vertical launch angle | 14.84 degrees | 14.8 degrees |
+| Horizontal launch angle | −3.61 degrees | −3.6 degrees |
+| Spin | 2603 RPM | 2603 RPM |
+| Spin axis | 0 degrees | 0 degrees |
+
+Result: the trace of the ball went to the left of the target line. The shot panel showed a lateral distance of −18 yd (carry 232 yd). Thus, for the horizontal launch angle, OpenGolfSim uses the sign of this document: negative is to the left. The output does not change the sign.
+
+Limits of this result:
+
+- It is one shot. A shot with a positive angle was not sent.
+- The lateral distance is from the shot panel on the screen. The `result` event was not read.
+- The spin axis was 0. This shot tells nothing about the sign of the spin axis or about the plane of the spin. Shots 2 and 4 to 7 of section 10.2 are not done.
 
 ### 10.3 Reference launch monitor (issue #138)
 
