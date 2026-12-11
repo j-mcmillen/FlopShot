@@ -11,7 +11,9 @@
   task of the storage writer that writes ``truth.json`` into the ``.partial`` folder of the
   record, before the record (shot record format sections 3 and 13.1). The task is in queue
   order before the record: thus a complete record has its truth. The times of the truth move
-  with the offset of the played record (section 13.5).
+  with the offset of the played record (section 13.5). A played shot with a ``stop`` or a
+  ``disarm`` before its first flash has no truth (no flash fired, issue #167): the writer
+  writes no ``truth.json`` for it.
 """
 
 from __future__ import annotations
@@ -70,6 +72,7 @@ class TruthWriter:
         self.player = player
         self.app: Any = None
         self.queued: list[int] = []  # record numbers (tests)
+        self.no_truth: list[int] = []  # record numbers without truth (no flash fired)
 
     def bind(self, app: Any) -> None:
         self.app = app
@@ -83,6 +86,9 @@ class TruthWriter:
             return
         session = app.session
         truth = shot.truth_for(event.number, session.session_id, self.player.source.session_id)
+        if truth is None:
+            self.no_truth.append(event.number)
+            return
         data = json_text(truth).encode("utf-8")
         partial = record_path(session.folder, event.number, SHOT, partial=True)
 

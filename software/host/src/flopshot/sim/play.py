@@ -50,11 +50,31 @@ the controller can start a shot. A shot that is due waits until the controller c
 
 A ``trig`` command or ``inject_shot`` also plays the next record (the lines of the record keep
 the trigger source of the source record).
+
+A ``stop`` or a ``disarm`` during a played shot (issue #167) acts as in the firmware
+(``flopshot.sim.records``, module text): the controller gives the halt to the player
+(``SessionPlayer.halt``), and ``halt_played_records`` changes the lines of the record:
+
+- Before the first flash: no flash fires. ``flash_us`` is empty, ``flash_error`` is that of
+  the firmware, and the test cameras give a dark frame (zero values, the size of the stored
+  image): the stored image has the ball images of all flashes, and a synthetic scene has no
+  light without the strobe. The record gets no ``truth.json`` (shot record format section
+  13.5).
+- After the start of the first flash: all flashes fire (the firmware cannot cut the
+  sequence). The frame is the stored image. ``truth.json`` has the object ``halt`` in
+  ``played``.
+- A ``stop``: the record ends at the stop (``aborted`` true): the shutter edges, the
+  microphone edge and the radar blocks after it are not in the record, and the radar samples
+  that did not arrive are ``missing`` (zero values).
+
+The player then continues with the next record at the next shot (after a new arm): the ball
+of a stopped shot was hit, so a real session does not hit it again.
 """
 
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import math
 import threading
@@ -64,6 +84,18 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from flopshot.link.protocol import decode_s24le_b64, encode_s24le_b64
+from flopshot.sim.radar import BLOCK, sample_index
+from flopshot.sim.records import (
+    DET_CHUNK,
+    Halt,
+    available_index,
+    cut_shutter,
+    det_record,
+    flash_fate,
+    in_exposure,
+)
 
 #: The record types of the lines of one shot (controller-link.md sections 4 and 7.7).
 SHOT_LINE_TYPES = ("shot", "radar", "shot_det", "shot_end")
@@ -203,6 +235,102 @@ def offset_for(source_trigger_us: int, now_us: int) -> int:
     """The offset of a played record: a multiple of ``OFFSET_STEP_US``; the new trigger is
     ``now_us`` or 0 to 5 ms later."""
     return math.ceil((int(now_us) - int(source_trigger_us)) / OFFSET_STEP_US) * OFFSET_STEP_US
+
+
+def _head_fate(head: Mapping[str, Any], halt: Halt) -> Any:
+    width = int((head.get("flash") or {}).get("width_us") or 0)
+    return flash_fate([int(v) for v in head.get("flash_us") or ()], width, halt)
+
+
+def halt_played_records(
+    records: Sequence[Mapping[str, Any]], halt: Halt, *, aborted: bool
+) -> tuple[dict[str, Any], ...]:
+    """The lines of a played shot after ``halt`` (a ``stop`` or ``disarm`` during the shot),
+    as the firmware sends them (``flopshot.sim.records``, module text). ``aborted``: the flag
+    of the record (true after a ``stop``)."""
+    out = [copy.deepcopy(dict(r)) for r in records]
+    head = out[0]
+    fate = _head_fate(head, halt)
+    width = int(head["flash"]["width_us"])
+    if not fate.fired:
+        head["flash_us"] = []
+        if head.get("frame_flash_us") is not None:
+            head["frame_flash_us"] = [[] for _ in head["frame_flash_us"]]
+        head["flash_error"] = fate.error
+    flags = head.setdefault("flags", {})
+    cut = fate.cut_us
+    if cut is not None:
+        for name, seen in (("shutter_a", "shutter_a_seen"), ("shutter_b", "shutter_b_seen")):
+            if isinstance(head.get(name), dict):
+                head[name] = cut_shutter(head[name], cut)
+                flags[seen] = head[name]["open_us"] is not None
+        mic = head.get("mic_us")
+        if head.get("trigger") == "radar" and mic is not None and mic > cut:
+            head["mic_us"] = None
+            flags["mic_seen"] = False
+        blank = head.get("mic_blank_us")
+        if blank is not None and blank > cut:
+            head["mic_blank_us"] = None
+            head["mic_blanked"] = 0
+        _cut_radar(out, available_index(cut))
+    shutters = [head[n] for n in ("shutter_a", "shutter_b") if isinstance(head.get(n), dict)]
+    flags["flashes_in_exposure"] = in_exposure(head["flash_us"], width, shutters)
+    flags["aborted"] = bool(aborted)
+    return tuple(out)
+
+
+def _cut_radar(out: list[dict[str, Any]], avail: int) -> None:
+    """Radar samples from index ``avail`` did not arrive: 0 and ``missing``. The detector
+    values of the blocks that did not arrive are not in the record (radar_ring.c)."""
+    head = out[0]
+    missing = 0
+    det_first: int | None = None
+    det_values: list[float] = []
+    keep: list[dict[str, Any]] = [head]
+    end: dict[str, Any] | None = None
+    for r in out[1:]:
+        t = r.get("t")
+        if t == "radar":
+            first = sample_index(int(r["first_us"]))
+            got = max(0, min(int(r["n"]), avail - first))
+            if got < int(r["n"]):
+                q, i = decode_s24le_b64(r["q"]), decode_s24le_b64(r["i"])
+                q[got:] = 0
+                i[got:] = 0
+                r["q"], r["i"] = encode_s24le_b64(q), encode_s24le_b64(i)
+                missing += int(r["n"]) - got
+            keep.append(r)
+        elif t == "shot_det":
+            block = sample_index(int(r["first_us"])) // BLOCK
+            if det_first is None:
+                det_first = block
+            n = max(0, avail // BLOCK - block)
+            det_values.extend(list(r["v"])[:n])
+        elif t == "shot_end":
+            end = r
+    dets: list[dict[str, Any]] = []
+    if det_first is not None and det_values:
+        of = math.ceil(len(det_values) / DET_CHUNK)
+        for k in range(of):
+            a = k * DET_CHUNK
+            dets.append(
+                det_record(
+                    "shot_det",
+                    "id",
+                    int(head["id"]),
+                    k,
+                    of,
+                    det_first + a,
+                    det_values[a : a + DET_CHUNK],
+                )
+            )
+    radar = head.get("radar")
+    if isinstance(radar, dict):
+        radar["missing"] = int(radar.get("missing") or 0) + missing
+        radar["det_chunks"] = len(dets)
+    if end is not None:
+        end["det_chunks"] = len(dets)
+    out[:] = keep + dets + ([end] if end is not None else [])
 
 
 # ---------------------------------------------------------------- the source session
@@ -363,6 +491,13 @@ class PlayedShot:
     source: SourceRecord
     offset_us: int
     records: tuple[dict[str, Any], ...]
+    #: A ``stop`` or ``disarm`` during the shot (issue #167), else None.
+    halt: Halt | None = None
+
+    @property
+    def flashes_fired(self) -> bool:
+        """False if a halt came before the first flash: no flash fired."""
+        return self.halt is None or _head_fate(self.records[0], self.halt).fired
 
     @property
     def trigger_us(self) -> int:
@@ -380,12 +515,17 @@ class PlayedShot:
     def mic_us(self) -> int | None:
         return self.records[0].get("mic_us")
 
-    def truth_for(self, record: int, session_id: str, source_session_id: str) -> dict[str, Any]:
+    def truth_for(
+        self, record: int, session_id: str, source_session_id: str
+    ) -> dict[str, Any] | None:
         """``truth.json`` of the new record: the source truth with the times moved by the
         offset, the new record number and session id, and ``played`` (shot record format
-        section 13.5)."""
+        section 13.5). None if a halt came before the first flash: the frame has no ball
+        images, so the record has no truth."""
         if self.source.truth is None:
             raise ValueError("the source record has no truth")
+        if not self.flashes_fired:
+            return None
         truth = shift_truth(self.source.truth, self.offset_us)
         truth["record"] = int(record)
         truth["session_id"] = session_id
@@ -394,6 +534,11 @@ class PlayedShot:
             "record": self.source.number,
             "offset_us": self.offset_us,
         }
+        if self.halt is not None:
+            truth["played"]["halt"] = {
+                "disarm_us": self.halt.disarm_us,
+                "stop_us": self.halt.stop_us,
+            }
         return truth
 
 
@@ -569,10 +714,27 @@ class SessionPlayer:
             self.history.append(shot)
             return shot
 
+    def halt(self, shot_id: int, halt: Halt) -> PlayedShot | None:
+        """A ``stop`` or ``disarm`` during played shot ``shot_id`` (the controller calls it
+        under its lock, before the lines of the shot). Returns the played shot with the
+        halt, or None if the shot is not known."""
+        with self._lock:
+            old = self._played.get(shot_id)
+            if old is None:
+                return None
+            new = dataclasses.replace(old, halt=halt)
+            self._played[shot_id] = new
+            self.history = [new if p is old else p for p in self.history]
+            if self._current is old:
+                self._current = new
+            return new
+
     def lines_sent(self, shot: PlayedShot) -> None:
         with self._lock:
             self.sent += 1
-            last = self._next >= len(self.source.records) and shot is self.history[-1]
+            last = (
+                self._next >= len(self.source.records) and shot.shot_id == self.history[-1].shot_id
+            )
         if last:
             self.done.set()
 
@@ -584,9 +746,17 @@ class SessionPlayer:
     # --- the camera side ------------------------------------------------------------------------
 
     def shot_image(self, camera: str) -> tuple[Any, str, int, int] | None:
+        """The frame of the shot that plays: the stored image, or a dark frame of the same
+        size if a halt came before the first flash (no flash fired)."""
         with self._lock:
             shot = self._current
-        return None if shot is None else shot.source.images[camera]
+        if shot is None:
+            return None
+        payload, encoding, width, height = shot.source.images[camera]
+        if not shot.flashes_fired:
+            dark = np.zeros((int(height), int(width)), dtype=np.uint8)
+            return dark, "png-gray8", int(width), int(height)
+        return payload, encoding, width, height
 
     def watch_image(self, camera: str, t_ns: int, lit: bool) -> np.ndarray | None:
         """The watch frame at app time ``t_ns`` (``time.perf_counter_ns``)."""
@@ -678,6 +848,7 @@ __all__ = [
     "SessionPlayer",
     "SourceRecord",
     "SourceSession",
+    "halt_played_records",
     "load_source",
     "offset_for",
     "shift_shot_record",

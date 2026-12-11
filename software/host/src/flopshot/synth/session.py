@@ -375,9 +375,7 @@ def controller_lines(
     run = ShotRun(
         shot_id, "radar", trigger, trigger, mic_us, send_at, s, BANK_MV, gate=None, proto=proto
     )
-    records = shot_records(
-        run, radar, now_us=send_at, aborted=False, cameras=True, ignored_triggers=0
-    )
+    records = shot_records(run, radar, aborted=False, cameras=True, ignored_triggers=0)
     if pattern.offsets_us is not None:
         _apply_offsets(records[0], pattern)
     if records[0]["flash_us"] != pattern.flash_us():
