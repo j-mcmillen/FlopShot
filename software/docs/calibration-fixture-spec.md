@@ -31,7 +31,7 @@ In this document, "level" has one meaning only: the direction of the fixture +Z 
 | --- | --- | --- |
 | 1 | 8 December 2026 | First version (task V1-T5, issue #67) |
 | 2 | 8 December 2026 | The results of an independent review and the decisions of the owner of 8 December 2026 |
-| 3 | 11 December 2026 | Design revision (issue #168) for the camera arrangement that the owner decided on 10 December 2026: requirement FX-1 (section 5.4), the camera assumptions and the placement (section 6.1), the measured state (section 5.4) and the acceptance conditions ([vision design](vision-design.md), section 9.13). The ball positions, the parts and the fixture solver do not change. |
+| 3 | 11 December 2026 | Design revision (issue #168) for the camera arrangement that the owner decided on 10 December 2026: σlat at 0.7 m rounds to 0.053 mm (section 5.3, camera geometry study item D5), requirement FX-1 (section 5.4), the camera assumptions and the placement (section 6.1), the measured state (section 5.4) and the acceptance conditions ([vision design](vision-design.md), section 9.13). The ball positions, the parts and the fixture solver do not change. |
 
 A short script (not in the repository) calculated the geometry numbers of revision 2. Appendix A gives the method and the results. The numbers of revision 3 come from the camera geometry study (`python -m flopshot.synth.study`, module `flopshot.synth.study.fixture`, the method of Appendix A.2; [camera geometry study](camera-geometry-study.md), section 14).
 
@@ -157,7 +157,7 @@ Example with σc = 0.1 pixel, b = 100 mm (the assumption of revision 2, section 
 | --- | --- | --- | --- | --- |
 | 0.5 m | 0.038 mm | 0.265 mm | 0.023 degrees | 0.165 degrees |
 | 0.6 m | 0.045 mm | 0.382 mm | 0.028 degrees | 0.238 degrees |
-| 0.7 m | 0.052 mm | 0.520 mm | 0.033 degrees | 0.324 degrees |
+| 0.7 m | 0.053 mm | 0.520 mm | 0.033 degrees | 0.324 degrees |
 
 The depth error increases with D². Thus two balls along the target line alone do not give the aim to 0.1 degree. At 0.7 m that needs L = 420 mm. This is larger than the common view at 0.5 m (section 6.2) and larger than a printer bed.
 The far row solves this problem: it gives the turn about Z from image positions (σlat), not from depth (σdepth).
