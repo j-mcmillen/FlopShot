@@ -807,6 +807,11 @@ def associate(
             frames, hyps, epipolar, impact_s, settings, camera_calibration if calibrated else None
         )
         best, amb = _select(joints, radar_ball_speed_mps, settings)
+        lines = [h for h in best.hyps.values() if h.line is not None]
+        if lines and impact_s is None and all(h.rest is None for h in best.hyps.values()):
+            # No ball at rest and no impact time: nothing fixes the first flash number (an
+            # image can also be the ball at rest lit by one flash). Section 8.2 step 5.
+            amb = True
         ambiguous = ambiguous or amb
         images: dict[Camera, dict[int, BallImage]] = {}
         for cam in CAMERAS:
