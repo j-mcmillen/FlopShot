@@ -12,6 +12,7 @@ HLA "none". The spin rate is "estimated" (the spin model) and the spin axis "non
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import shutil
@@ -19,6 +20,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 import tomllib
 from pathlib import Path
 from typing import Any
@@ -46,15 +48,18 @@ SEND_ALL = ("--allow-estimated", "--missing-hla-as-zero")
 
 class FakeOpenGolfSim:
     """A TCP server on a free local port that takes newline JSON lines, as the Developer API of
-    OpenGolfSim does, and answers each shot line."""
+    OpenGolfSim does, and answers each shot line with ``answer``."""
 
-    def __init__(self) -> None:
+    def __init__(self, answer: bytes = b'{"Code":200,"Message":"Shot received"}\n') -> None:
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.bind(("127.0.0.1", 0))
         self._sock.listen(8)
         self._sock.settimeout(0.1)
         self.port = int(self._sock.getsockname()[1])
+        self.answer = answer
         self.messages: list[dict[str, Any]] = []
+        #: The time (time.monotonic) when each shot line arrived.
+        self.arrivals: list[float] = []
         self.connections = 0
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -93,8 +98,9 @@ class FakeOpenGolfSim:
                     buf += chunk
                 line = buf.split(b"\n", 1)[0]
                 with self._lock:
+                    self.arrivals.append(time.monotonic())
                     self.messages.append(json.loads(line.decode("utf-8")))
-                conn.sendall(b'{"Code":200,"Message":"Shot received"}\n')
+                conn.sendall(self.answer)
             except OSError:
                 return
 
@@ -178,7 +184,10 @@ def _measured(record_dir: Path) -> dict[str, tuple[float | None, str]]:
 
 
 def _run(folder: Path, *extra: str, port: int | None = None) -> int:
+    """The command; without a ``--gap`` in ``extra`` it gives ``--gap 0`` (fast tests)."""
     args = [str(folder), *extra]
+    if "--gap" not in extra:
+        args += ["--gap", "0"]
     if port is not None:
         args += ["--port", str(port)]
     return session_send.main(args)
@@ -540,3 +549,346 @@ def test_the_command_is_in_the_project_file_and_installed() -> None:
 
     scripts = {e.name: e.value for e in entry_points(group="console_scripts")}
     assert scripts.get("flopshot-opengolfsim-send") == script
+
+
+# ---------------------------------------------------------------- the review corrections
+
+
+def _set_shot_json(record_dir: Path, **fields: Any) -> None:
+    """Change top-level fields of ``shot.json``."""
+    path = record_dir / names.SHOT_JSON
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.update(fields)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _set_result(record_dir: Path, **fields: Any) -> None:
+    """Change top-level fields of the current result file of the record (a test only)."""
+    run, path = analysis_files(record_dir)[-1]
+    data = read_analysis_file(path)
+    data.update(fields)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_a_value_that_cannot_be_converted_stops_only_its_record(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    values = _measured(one)
+    values["ball_speed_mps"] = (1e308, "measured")  # finite, but not finite in mph
+    _add_result(one, **values)
+    with FakeOpenGolfSim() as server:
+        status = _run(session, *SEND_ALL, port=server.port)
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_NOT_SENT
+    assert "record 0001: not sent: analysis_2.json" in out
+    assert "the values cannot be converted for OpenGolfSim (ball_speed_mph must be finite)" in out
+    assert len(server.messages) == 2
+    assert "record 0002: sent" in out and "record 0003: sent" in out
+    assert f"Session {session.name}: 2 sent, 1 not sent, 0 never sent" in out
+
+
+def test_an_error_in_the_handling_of_one_record_does_not_stop_the_run(
+    session: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_current, real_describe = session_send.current_result, session_send.describe
+
+    def current(record_dir: Path) -> session_send.CurrentResult:
+        if record_dir.name.startswith("0001"):
+            raise KeyError("a test error while reading")
+        return real_current(record_dir)
+
+    def describe(data: dict[str, Any], *args: Any) -> str:
+        if data["record"] == 2:
+            raise RuntimeError("a test error while describing")
+        return real_describe(data, *args)
+
+    monkeypatch.setattr(session_send, "current_result", current)
+    monkeypatch.setattr(session_send, "describe", describe)
+    with FakeOpenGolfSim() as server:
+        status = _run(session, *SEND_ALL, port=server.port)
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_NOT_SENT
+    assert "record 0001: not sent: an error in the handling of the record: KeyError" in out
+    assert "record 0002: not sent: an error in the handling of the record: RuntimeError" in out
+    assert "record 0003: sent" in out and len(server.messages) == 1
+    assert f"Session {session.name}: 1 sent, 2 not sent, 0 never sent" in out
+
+
+def test_the_synthetic_session_has_the_shot_trigger_radar(analysed: Path) -> None:
+    for record_dir in _records(analysed):
+        data = json.loads((record_dir / names.SHOT_JSON).read_text(encoding="utf-8"))
+        assert data["trigger"] == "radar"
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({"trigger": "Manual"}, "manual trigger ('Manual'): never sent"),
+        ({"trigger": " MANUAL"}, "manual trigger (' MANUAL'): never sent"),
+        ({"trigger": "button"}, "unknown trigger 'button' (only radar or mic is a shot trigger)"),
+        ({"trigger": "Radar"}, "unknown trigger 'Radar' (only radar or mic is a shot trigger)"),
+        ({"trigger": 7}, "unknown trigger 7 (only radar or mic is a shot trigger)"),
+        (
+            {"trigger": None, "controller_record": None},
+            "no trigger in the record (only radar or mic is a shot trigger): never sent",
+        ),
+    ],
+)
+def test_a_record_without_a_shot_trigger_is_never_sent(
+    session: Path, capsys: pytest.CaptureFixture[str], fields: dict[str, Any], reason: str
+) -> None:
+    _set_shot_json(_record(session, 2), **fields)
+    with FakeOpenGolfSim() as server:
+        status = _run(session, *SEND_ALL, port=server.port)
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_OK
+    assert f"record 0002: {reason}" in out
+    assert len(server.messages) == 2
+    assert "2 sent, 0 not sent, 1 never sent" in out
+
+
+def test_the_trigger_of_the_controller_record_counts_when_shot_json_has_none(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    record_dir = _record(session, 2)
+    data = json.loads((record_dir / names.SHOT_JSON).read_text(encoding="utf-8"))
+    assert data["controller_record"]["trigger"] == "radar"
+    _set_shot_json(record_dir, trigger=None)
+    with FakeOpenGolfSim() as server:
+        assert _run(session, *SEND_ALL, "--records", "2", port=server.port) == 0
+        assert len(server.messages) == 1
+    controller = dict(data["controller_record"], trigger="mic")
+    _set_shot_json(record_dir, trigger=None, controller_record=controller)
+    with FakeOpenGolfSim() as server:
+        assert _run(session, *SEND_ALL, "--records", "2", port=server.port) == 0
+        assert len(server.messages) == 1
+    controller["trigger"] = "manual"
+    _set_shot_json(record_dir, trigger=None, controller_record=controller)
+    assert _run(session, *SEND_ALL, "--records", "2", "--dry-run") == 0
+    assert "record 0002: manual trigger: never sent" in capsys.readouterr().out
+
+
+def test_the_reason_texts_of_is_eligible_record_are_the_ones_this_command_reads(
+    analysed: Path,
+) -> None:
+    """``session_send`` classes the records by the reason texts of ``is_eligible_record``
+    (flopshot.output.integration). A change of a text there must fail here."""
+    from flopshot.output.integration import is_eligible_record
+    from flopshot.storage.model import Labels, MissedRecord
+    from flopshot.storage.reader import read_shot
+
+    base = read_shot(_record(analysed, 2))
+    assert base.controller_record is not None
+
+    def changed(**fields: Any) -> object:
+        return dataclasses.replace(base, **fields)
+
+    missed = MissedRecord(
+        number=9,
+        session_id=base.session_id,
+        created_utc=base.created_utc,
+        app=base.app,
+        controller=base.controller,
+        clock=None,
+        press_utc=base.created_utc,
+    )
+    passed = {"verdict": "pass"}
+    cases = [
+        (missed, session_send.REASON_MISSED),
+        (object(), session_send.REASON_NOT_SHOT),
+        (changed(controller_record=None), session_send.REASON_INCOMPLETE),
+        (changed(labels=Labels(false_trigger=True)), session_send.REASON_FALSE_TRIGGER),
+        (changed(labels=Labels(bad_capture=True)), session_send.REASON_BAD_CAPTURE),
+        (changed(trigger="manual"), session_send.REASON_MANUAL),
+        (changed(checks={"verdict": "fail"}), session_send.REASON_CHECKS_FAILED),
+        (changed(checks=passed), session_send.REASON_NOT_SEEN),
+    ]
+    for record, reason in cases:
+        assert is_eligible_record(record) == (False, reason)
+    assert session_send.REASON_MISSED == "missed record"
+    assert session_send.REASON_NOT_SHOT == "not a shot record"
+    assert session_send.REASON_INCOMPLETE == "incomplete controller record"
+    assert session_send.REASON_FALSE_TRIGGER == "false trigger"
+    assert session_send.REASON_BAD_CAPTURE == "bad capture"
+    assert session_send.REASON_MANUAL == "manual trigger"
+    assert session_send.REASON_CHECKS_FAILED == "capture checks failed"
+    assert session_send.REASON_NOT_SEEN == "ball not seen in both cameras"
+    assert set(session_send.LIVE_ONLY_REASONS) == {
+        "incomplete controller record",
+        "capture checks failed",
+        "ball not seen in both cameras",
+    }
+
+
+def test_a_refusal_of_opengolfsim_is_told_from_a_connection_that_failed() -> None:
+    class Refused(ConnectionError):
+        pass
+
+    assert session_send.is_refusal(ConnectionError("Unable to parse payload"))
+    assert session_send.is_refusal(Refused("a subclass without errno"))
+    assert not session_send.is_refusal(ConnectionRefusedError(10061, "refused"))
+    assert not session_send.is_refusal(ConnectionResetError())
+    assert not session_send.is_refusal(ConnectionAbortedError(10053, "aborted"))
+    assert not session_send.is_refusal(ConnectionError(10054, "with an errno"))
+    assert not session_send.is_refusal(TimeoutError("timed out"))
+    assert not session_send.is_refusal(OSError("other"))
+
+
+def test_spin_if_none_accepts_0_to_15000_rpm_only(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert session_send.MAX_SPIN_IF_NONE_RPM == 15000
+    for bad in ("1e9", "15000.5", "-1", "nan", "inf", "x"):
+        with pytest.raises(SystemExit) as stop:
+            _run(session, "--spin-if-none", bad, "--dry-run")
+        assert stop.value.code == session_send.EXIT_BAD_ARGUMENT
+    assert "from 0 to 15000 rpm" in capsys.readouterr().err
+    for good in ("0", "15000"):
+        assert _run(session, *SEND_ALL, "--spin-if-none", good, "--dry-run") == 0
+    help_text = " ".join(session_send.build_parser().format_help().split())
+    assert "0 to 15000 rpm" in help_text
+
+
+def test_a_large_record_range_builds_no_numbers_and_names_only_a_few(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    start = time.perf_counter()
+    status = _run(session, "--records", "2-10000000000", "--dry-run", *SEND_ALL)
+    assert time.perf_counter() - start < 10.0
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_NOT_SENT
+    assert "record 0001" not in out
+    assert "record 0002: would send" in out and "record 0003: would send" in out
+    assert "Not in the session: 4, 5, 6, 7, 8 and 9999999992 more (9999999997 in all)." in out
+
+
+def test_an_answer_that_is_not_understood_says_that_the_shot_arrived(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with FakeOpenGolfSim(answer=b"garbage \xff\n") as server:
+        status = _run(session, *SEND_ALL, port=server.port)
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_NOT_SENT
+    # Each shot arrived: the command does not stop at the first answer.
+    assert len(server.messages) == SHOTS
+    for number in range(1, SHOTS + 1):
+        assert (
+            f"record {number:04d}: delivered, but the answer of OpenGolfSim is not understood"
+            in out
+        )
+    assert out.count("Do not send this record again blindly: look in OpenGolfSim first") == 3
+    assert f"Session {session.name}: 0 sent, 0 not sent, 0 never sent" in out
+    assert "3 delivered with an answer of OpenGolfSim that is not understood" in out
+
+
+def test_a_refusal_of_one_shot_does_not_stop_the_next_records(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    answer = b'{"status":400,"error":"Unable to parse payload"}\n'
+    with FakeOpenGolfSim(answer=answer) as server:
+        status = _run(session, *SEND_ALL, port=server.port)
+    out = capsys.readouterr().out
+    assert status == session_send.EXIT_NOT_SENT
+    assert len(server.messages) == SHOTS
+    assert out.count("OpenGolfSim refused the shot: Unable to parse payload") == SHOTS
+    assert "0 sent, 3 not sent" in out
+
+
+def test_the_gap_is_kept_between_two_sent_shots(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gap = 0.3
+    with FakeOpenGolfSim() as server:
+        assert _run(session, *SEND_ALL, "--gap", str(gap), port=server.port) == 0
+    times = server.arrivals
+    assert len(times) == SHOTS
+    for before, after in zip(times, times[1:], strict=False):
+        assert gap * 0.9 <= after - before < gap + 2.0
+    assert "0.3 s between two shots" in capsys.readouterr().out
+
+
+def test_the_gap_waits_only_between_two_sends(session: Path) -> None:
+    waits: list[float] = []
+    rules = session_send.SendRules(allow_estimated=True, missing_hla_as_zero=True)
+    session_send.run_send(session, rules=rules, dry_run=True, sleep=waits.append)
+    assert waits == []  # no wait in a dry run
+    with FakeOpenGolfSim() as server:
+        summary = session_send.run_send(session, port=server.port, rules=rules, sleep=waits.append)
+    assert summary.count(session_send.SENT) == SHOTS
+    # The default gap, before the second and the third shot; no wait after the last.
+    assert len(waits) == SHOTS - 1
+    assert all(session_send.DEFAULT_GAP_S - 1.0 < w <= session_send.DEFAULT_GAP_S for w in waits)
+    assert session_send.DEFAULT_GAP_S == 5.0
+
+
+def test_the_gap_has_limits(session: Path) -> None:
+    for bad in ("-0.1", "61", "nan", "x"):
+        with pytest.raises(SystemExit) as stop:
+            _run(session, "--gap", bad, "--dry-run")
+        assert stop.value.code == session_send.EXIT_BAD_ARGUMENT
+    assert _run(session, *SEND_ALL, "--gap", "60", "--dry-run") == 0
+    with pytest.raises(ValueError, match="gap"):
+        session_send.run_send(session, gap_s=-1.0, dry_run=True)
+
+
+def test_a_result_of_an_unknown_origin_is_not_sent(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _set_result(_record(session, 1), origin="imported")
+    assert _run(session, *SEND_ALL, "--dry-run") == session_send.EXIT_NOT_SENT
+    out = capsys.readouterr().out
+    assert "record 0001: not sent: analysis.json (origin imported" in out
+    assert "the origin 'imported' is not known (known: live, replay, benchmark)" in out
+
+
+def test_a_partial_result_with_measured_values_names_the_real_reason(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    _add_result(one, **_measured(one))
+    _set_result(one, result="partial")
+    assert _run(session, "--records", "1", "--dry-run") == session_send.EXIT_NOT_SENT
+    out = capsys.readouterr().out
+    assert "the result is partial (give --allow-estimated to send it)" in out
+    assert "refused the file" not in out
+    assert _run(session, "--records", "1", "--allow-estimated", "--dry-run") == 0
+
+
+def test_a_spin_axis_with_an_unknown_status_is_not_sent_as_0(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    _add_result(one, spin_axis_deg=(None, "guessed"))
+    assert _run(session, *SEND_ALL, "--records", "1", "--dry-run") == 1
+    assert "the spin axis is guessed (only none is sent as 0)" in capsys.readouterr().out
+
+
+def test_a_value_that_is_not_a_finite_number_names_the_value(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    _add_result(one, spin_axis_deg=("12", "estimated"))
+    assert _run(session, *SEND_ALL, "--records", "1", "--dry-run") == 1
+    assert "the spin axis has no valid value ('12')" in capsys.readouterr().out
+
+
+def test_a_result_without_a_version_number_does_not_count_and_the_line_tells_it(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    newer = _add_result(one)  # run 2
+    (one / analysis_file_name(2)).write_text(
+        json.dumps(dict(newer, analysis_version="1.0.0-dev")), encoding="utf-8"
+    )
+    assert _run(session, *SEND_ALL, "--records", "1", "--dry-run") == 0
+    out = capsys.readouterr().out
+    assert "record 0001: would send analysis.json (origin replay" in out
+    note = "analysis_2.json does not count: its analysis_version '1.0.0-dev' is not a version"
+    assert note in out
+
+
+def test_the_help_says_that_each_run_sends_each_shot_again() -> None:
+    text = " ".join(session_send.build_parser().format_help().split())
+    assert "each run sends each selected shot again" in text
+    assert "the right value is not measured on OpenGolfSim yet" in text
