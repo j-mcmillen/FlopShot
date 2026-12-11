@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -496,6 +497,7 @@ class FirmwareTab(QWidget):
         # ----- the file
         self.select_button = QPushButton("Select file...", self)
         self.select_button.setObjectName("fw_select")
+        self.select_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.select_button.clicked.connect(self.ask_file)
         self.path = QLabel("No file selected.", self)
         self.path.setObjectName("fw_path")
@@ -544,6 +546,9 @@ class FirmwareTab(QWidget):
         update_row = QHBoxLayout()
         update_row.addWidget(self.update_button)
         update_row.addWidget(self.reasons, 1)
+        update_row.addStretch(0)
+        self.update_button.setMinimumWidth(140)
+        self.update_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.busy_label = QLabel(fv.BUSY_TEXT, self)
         self.busy_label.setObjectName("fw_busy")
         self.busy_label.setWordWrap(True)
@@ -576,6 +581,7 @@ class FirmwareTab(QWidget):
         self.details_button = QPushButton("Show details", self)
         self.details_button.setObjectName("fw_details_button")
         self.details_button.setCheckable(True)
+        self.details_button.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.details_button.toggled.connect(self._show_details)
         self.details = QPlainTextEdit(self)
         self.details.setObjectName("fw_details")
