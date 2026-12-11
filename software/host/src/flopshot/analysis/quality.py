@@ -30,14 +30,17 @@ The rules of this version that limit a value to ``estimated`` (no flag yet; each
   ``radius_contradiction``) for BS, VLA, HLA and the launch time;
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
-The club speed (task V6-T1), the spin rate (task V4-T8) and the spin axis (Vision 8) have no
-step yet: their status is ``none``.
+The club speed (task V6-T1) and the spin axis (Vision 8) have no step yet: their status is
+``none``. ``quality`` gives the spin rate the status ``none`` as well; ``with_spin`` then adds
+the spin of step 7 (task V4-T8: the spin model, best status ``estimated``), because the spin
+model needs the status of the ball speed and the VLA first (section 8.7.2).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 
 from flopshot.analysis.types import (
     SHOT_KEYS,
@@ -47,6 +50,7 @@ from flopshot.analysis.types import (
     LaunchAngles,
     Quality,
     ShotValue,
+    SpinResult,
     StatusCause,
     ValueStatus,
 )
@@ -231,4 +235,35 @@ def quality(
     )
 
 
-__all__ = ["LAUNCH_KEY", "LIMITS", "Limit", "causes_of", "quality", "result_word", "shot_value"]
+def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
+    """``q`` with the spin rate and the spin axis of step 7 (section 8.7; task V4-T8).
+
+    A spin from the model (``method`` ``"model"``, section 8.7.2) has the best status
+    ``estimated`` for the spin rate (section 10.3, rule 3) and the status ``none`` for the spin
+    axis. A measured spin (``"pattern"``, Vision 8) has the best status ``measured``; Vision 8
+    adds its own limits (section 8.7.1). ``None`` or ``method`` ``"none"``: no spin values.
+    """
+    if spin is None or spin.method not in ("model", "pattern"):
+        return q
+    rate_best: ValueStatus = "estimated" if spin.method == "model" else "measured"
+    axis_best: ValueStatus = "none" if spin.method == "model" else "measured"
+    values = dict(q.values)
+    values["spin_rate_rpm"] = shot_value(
+        "spin_rate_rpm", spin.spin_rate_rpm, spin.spin_rate_sigma_rpm, spin.method, rate_best
+    )
+    values["spin_axis_deg"] = shot_value(
+        "spin_axis_deg", spin.spin_axis_deg, spin.spin_axis_sigma_deg, spin.method, axis_best
+    )
+    return replace(q, values=values, result=result_word(values))
+
+
+__all__ = [
+    "LAUNCH_KEY",
+    "LIMITS",
+    "Limit",
+    "causes_of",
+    "quality",
+    "result_word",
+    "shot_value",
+    "with_spin",
+]

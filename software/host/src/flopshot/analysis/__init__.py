@@ -20,10 +20,12 @@ Vision 4 builds this package. At this time it contains:
 - ``reference``: step 5, the launch angles (section 8.5). Task V4-T4.
 - ``quality``: step 8, first version: the values and their status (sections 8.8, 10.2 to
   10.4). Task V4-T4; task V4-T5 adds the flags.
+- ``spinmodel``: step 7 until Vision 8, the spin rate from a model (section 8.7.2). Task V4-T8
+  (issue #150).
 - ``pipeline``: ``analyse_record`` (section 12.2) and ``record_input`` (section 12.5). Task
   V4-T4.
 
-The club step (V6-T1), the spin (V4-T8, Vision 8), the result file (``result``, V4-T6) and the
+The club step (V6-T1), the measured spin (Vision 8), the result file (``result``, V4-T6) and the
 command ``flopshot-analyse`` (V4-T6) come later. The package does not import Qt (vision-design.md
 section 4.3).
 """

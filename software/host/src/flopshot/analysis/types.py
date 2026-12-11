@@ -9,7 +9,8 @@ step (section 8.2). Task V4-T3 (issue #85) adds the output types of the position
 Task V4-T4 (issue #86) adds the output of the fit (``BallFit``, ``FitResidual``, ``FitChecks``,
 section 8.4), of the reference step (``LaunchAngles``, section 8.5), the value types of the
 quality step (``ShotValue``, ``QualityFlag``, ``Quality``, section 8.8) and ``AnalysisResult``
-(section 12.2). The later tasks of Vision 4 add the other types of section 8 here (section 12.1).
+(section 12.2). Task V4-T8 (issue #150) adds ``SpinResult`` (section 8.7). The later tasks of
+Vision 4 add the other types of section 8 here (section 12.1).
 
 Conventions (section 6.1): each type is a frozen data class with slots. The image coordinates
 are pixels: ``x`` to the right, ``y`` down, (0, 0) at the centre of the top-left pixel
@@ -665,6 +666,36 @@ class LaunchAngles:
     hla_fit_sigma_deg: float | None = None
 
 
+# --- The output of the spin step (section 8.7) --------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class SpinResult:
+    """The output of step 7 (section 8.7): the spin rate and the spin axis.
+
+    Until Vision 8 measures the spin (section 8.7.1), the spin model (section 8.7.2, task V4-T8,
+    ``flopshot.analysis.spinmodel``) gives the spin rate with ``method`` ``"model"`` and no spin
+    axis.
+    """
+
+    #: The spin rate (RPM, the definition of section 8.7) and its standard uncertainty.
+    spin_rate_rpm: float | None = None
+    spin_rate_sigma_rpm: float | None = None
+    #: The spin axis (degrees) and its standard uncertainty. ``None`` for the model.
+    spin_axis_deg: float | None = None
+    spin_axis_sigma_deg: float | None = None
+    #: The full spin vector in the target frame (rad/s). Not in the file. ``None`` for the model.
+    omega_target_radps: np.ndarray | None = None
+    #: ``"pattern"`` (measured from a marked ball), ``"model"`` (section 8.7.2) or ``"none"``.
+    method: Literal["pattern", "model", "none"] = "none"
+    #: The orientation of the ball for each flash: (flash, quaternion, sigma_deg). Not in the
+    #: file. Empty for the model.
+    orientations: tuple[tuple[int, tuple[float, float, float, float], float], ...] = ()
+    #: The row of the club table that the model used (``spinmodel.CLUB_SPIN``), or ``None``
+    #: (no model value, or a measured spin). In the memory only. An addition of task V4-T8.
+    model_club: str | None = None
+
+
 # --- The output of the quality step (section 8.8) -----------------------------------------------
 
 #: The shot data keys, in the sequence of shot record format section 12.5.
@@ -769,9 +800,11 @@ class AnalysisResult:
     positions: BallPositions | None
     fit: BallFit | None
     angles: LaunchAngles | None
-    #: The club step (task V6-T1) and the spin (task V4-T8, Vision 8) do not exist yet: None.
+    #: The club step (task V6-T1) does not exist yet: None.
     club: object | None = None
-    spin: object | None = None
+    #: Step 7 (section 8.7): the spin model (task V4-T8) until Vision 8 measures the spin.
+    #: ``None`` if no spin step ran (no ball speed or no VLA).
+    spin: SpinResult | None = None
     #: The cameras of the positions of the fit: ``("a", "b")``, one camera, or empty
     #: (``cameras_used`` of ``analysis.json``, section 8.9).
     cameras_used: tuple[Camera, ...] = ()

@@ -982,6 +982,7 @@ Definition (owner decision, 8 December 2026): FlopShot gives the spin as OpenGol
 | `omega_target_radps` | `Vec3` or `None` | rad/s | The full spin vector in the target frame ([coordinate frames](vision-frames.md), section 8.1). Not in the file. |
 | `method` | text | - | `"pattern"` (measured from a marked ball), `"model"` (section 8.7.2) or `"none"` |
 | `orientations` | tuple of (`flash`, quaternion, `sigma_deg`) | - | The orientation of the ball for each flash, in the unit frame. Not in the file. |
+| `model_club` | text or `None` | - | The row of the club table that the spin model used (section 8.7.2). Not in the file. Added by task V4-T8. |
 
 #### 8.7.1 Spin from a marked ball (Vision 8, tasks V8-T2 and V8-T3)
 
@@ -1009,7 +1010,24 @@ Until Vision 8 measures the spin, the analysis gives a spin rate from a model (o
 - Output: `spin_rate_rpm` and its uncertainty, with `method` `"model"`. Its best status is `estimated`. It is never `measured`.
 - `spin_axis_deg` gets the status `none`.
 - The task V4-T8 makes the model, its values and its uncertainty. It also tells what the model gives without a club label.
-- The model does not run if the ball speed or the vertical launch angle has the status `none`.
+- The model does not run if the ball speed or the vertical launch angle has the status `none`. It runs with an `estimated` ball speed or vertical launch angle.
+
+The model, first version (task V4-T8):
+
+1. A table gives for each club a reference shot: the usual spin rate `S_ref` at a reference ball speed `v_ref` and a reference vertical launch angle `vla_ref`. It has a row for each club of [shot record format](shot-record-format.md), section 7, except `PT`. The case of the club label does not matter (`"Dr"` is `DR`). The label `"Driver"` (any case) is an alias of `DR`.
+2. `spin_rate_rpm = S_ref × (v / v_ref)^a × (vla / vla_ref)^b`. Each row of the table has its exponents `a` and `b`. The ratio `v / v_ref` is limited to 0.3 to 1.3, the ratio `vla / vla_ref` to 0.5 to 2.0, and the spin rate to 500 RPM to 12 000 RPM.
+   - The irons, the hybrids and the wedges: `a` = 0.5 and `b` = 0.5. For `a`, 1 is the same spin loft with a faster swing, and 0 is the observation that good and weak players have similar averages for one club. From the ground, a higher launch with the same club usually comes from more dynamic loft, thus more spin.
+   - The driver and the fairway woods (`DR`, `3W`, `5W`, `7W`): `b` = 0. The vertical launch angle does not change the spin. A driver from a tee gets a higher launch from a hit up and a hit high on the face, and these go with less spin, not more. The model does not know the angle of attack or the point of impact, thus it does not use the angle for these clubs. The fairway woods get the same rule (a tee or a sweep).
+   - The driver: `a` = 0.25. A slower driver swing has less spin than the tour average, but less than with 0.5 (a slower player usually has more spin loft and hits less up).
+   - All exponents are first values. No data in the repo supports them. Change them when real data is available (issue #138).
+3. The uncertainty is 30 % of the spin rate (k = 1). With the limits of section 10.2, the confidence `c_u` is 0.72.
+4. No club label, a club label that is not in the table (a name that the user added, for example `"7 iron"`) and the putter (`PT`, not a full swing) give no value: the spin rate has the status `none`. The reason: without the club, the ball speed and the vertical launch angle do not tell the spin well enough. A driver and a long iron or a hybrid launch at about the same angle, but the driver has about half the spin. A straight line of the reference spin over the reference angle of all rows (least squares) gives 1.76 times the spin of the driver row. That error is more than the estimated limit of 50 % (section 10.2). An output must decide what it sends when a record has no spin value.
+5. A measured spin (section 8.7.1) takes precedence: the model is the result only if no measured spin rate is available (`select_spin`; the seam is `pipeline.measured_spin`).
+6. Limit: the model does not know chips, pitches or topped shots. For these it gives the spin of a full swing with the status `estimated`. For example, `SW` at 15 m/s and 35° gives about 6700 RPM, and a topped `7i` at 45 m/s and 8° gives about 4600 RPM.
+
+Source of the table values. The rows `DR`, `3W`, `5W`, `3H` (the "hybrid" row of the source), `3i` to `9i` and `PW` are the TrackMan PGA Tour averages of the ball speed, the launch angle and the spin rate, as they are widely published (for example the driver: 167 mph, 10.9°, 2686 RPM; the 7-iron: 120 mph, 16.3°, 7097 RPM; the pitching wedge: 102 mph, 24.2°, 9304 RPM). These values are from general public knowledge of typical launch monitor averages. They are not verified against a cited document. The other rows (`7W`, `2H`, `4H` to `6H`, `2i`, `GW`, `SW`, `LW`) are interpolated or extrapolated from those rows by task V4-T8. The values are in `spinmodel.CLUB_SPIN`. Replace them when real data is available (issue #138).
+
+Comparison with the synthetic truth (task V4-T8, the 500 full swings of the sets `full-driver`, `full-woods`, `full-hybrids`, `full-irons` and `full-wedges` at the size `full`): the mean ratio model / truth for each club is 0.84 (`3W`) to 1.08 (`6H`, `7i`); the worst ratio of one shot is 0.53 (driver) to 1.47 (`6i`). The relative error has an RMS of 20 %; 83 % of the shots are within the stated uncertainty. For each set (mean ratio, RMS of the relative error, part within the uncertainty): driver 0.85, 28 %, 59 %; woods 0.87, 21 %, 80 %; hybrids 1.00, 17 %, 91 %; irons 0.98, 15 %, 95 %; wedges 0.98, 18 %, 89 %. The driver is the weakest: its RMS is near the stated uncertainty, and the model is low on average. The synthetic truth spin is random in a range for each club and does not depend on the ball speed or the angle. Its ranges come from the same tour averages. Thus this comparison is not an independent check of the model: it only shows that 30 % covers the spread of the synthetic data.
 
 ### 8.8 Step 8: quality
 
@@ -1059,7 +1077,7 @@ First version (task V4-T4, module `quality.py`). It gives the six values, their 
 - `few_ball_images`: an ambiguous association (`Association.ambiguous` or `BallPositions.ambiguous`): BS, VLA, HLA and the launch time `estimated`. This is the best status of `few_ball_images` with `ambiguous` (section 10.1).
 - Added by the review of task V4-T4, the contradictions of section 8.4 ("What the checks can find"): `launch_outside_window` (new) and `mic_disagrees` (new): BS and the launch time `estimated`; `radar_disagrees`: BS and the launch time `estimated`; `radius_contradiction` (new; a position of the fit or the ball at rest with `radius_contradiction`): BS, VLA, HLA and the launch time `estimated`; `calibration_scale_not_known` (new; `BallFit.scale_sigma_ratio` is `None`): BS `estimated`.
 
-A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS, SR and SA have the status `none` until the club step (task V6-T1) and the spin model (task V4-T8) exist.
+A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS and SA have the status `none` until the club step (task V6-T1) and the measured spin (Vision 8) exist. SR comes from the spin model (section 8.7.2, task V4-T8): after the status of BS and VLA, `quality.with_spin` adds it, with the best status `estimated`.
 
 ### 8.9 From the data types to `analysis.json`
 
