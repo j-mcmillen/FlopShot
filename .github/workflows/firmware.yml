@@ -133,8 +133,8 @@ jobs:
           . "$IDF_PATH/export.sh" > /dev/null
           idf.py size
       - name: Application descriptor of the image
-        # ESP-IDF writes esp_app_desc_t from PROJECT_VER, version.txt or git describe, not from
-        # FW_VERSION. This step only shows what the image holds.
+        # CMakeLists.txt sets PROJECT_VER from FW_VERSION, so esp_app_desc_t has the firmware version.
+        # This step shows what the image holds. The next step checks the version.
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
           esptool.py --chip esp32s3 image_info --version 2 build/flopshot.bin || true
@@ -152,6 +152,28 @@ jobs:
           print("app_desc.idf_ver:     ", text(112, 32))
           print("app_desc.date/time:   ", text(96, 16), text(80, 16))
           PY
+      - name: Descriptor version must be FW_VERSION
+        # The capture app recognises a FlopShot firmware file by the project name and the version of
+        # esp_app_desc_t, and compares that version with the hello record after an update (#195).
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          read_field() {
+            python3 -c 'import sys; d = open(sys.argv[1], "rb").read(); o = 32 + int(sys.argv[2]); print(d[o:o + 32].split(b"\0")[0].decode("ascii"))' build/flopshot.bin "$1"
+          }
+          desc=$(read_field 16)
+          project=$(read_field 48)
+          echo "esp_app_desc_t: project_name '$project' version '$desc'; FW_VERSION '$VERSION'"
+          if [ "$desc" != "$VERSION" ]; then
+            echo "::error::esp_app_desc_t.version '$desc' differs from FW_VERSION '$VERSION' in main/main.c"
+            exit 1
+          fi
+          if [ "$project" != "flopshot" ]; then
+            echo "::error::esp_app_desc_t.project_name is '$project', not 'flopshot'"
+            exit 1
+          fi
+          echo "app_desc_version: $desc" >> dist/build-info.txt
+          echo "app_desc_project_name: $project" >> dist/build-info.txt
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.version.outputs.name }}

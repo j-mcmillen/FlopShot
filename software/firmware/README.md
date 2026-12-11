@@ -397,6 +397,10 @@ On the first board with the timing and strobe board, measure the false edges tha
 4. Do the command `idf.py build`.
 5. Do the command `idf.py merge-bin -o flopshot-firmware-0.6.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
+The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
+
+The CI build compiles this and stops if the version of the application description is not `FW_VERSION` (section "Builds from CI").
+
 CI does the same steps on each change (section "Builds from CI"). You do not need ESP-IDF to get the merged file.
 
 ## Builds from CI
@@ -436,7 +440,7 @@ Nobody has done a release yet: this path has no test.
 
 For a pull request, GitHub builds the merge of the branch into `main`. Then `git_commit` in `build-info.txt` is that merge commit, and `branch_commit` is the last commit of the branch.
 
-The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot`. Its version field comes from ESP-IDF (`PROJECT_VER`, `version.txt` or `git describe`), not from `FW_VERSION`. Today it is the short hash of the git commit that CI builds (for example `8042a2a`). For a pull request, this is the short hash of the merge commit that GitHub makes (`git_commit` in `build-info.txt`), not the last commit of the branch. This stays so until the build sets the version from `FW_VERSION` (part 1 of issue #195). The step "Application descriptor of the image" of the job shows the fields.
+The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot` and the version `FW_VERSION` (section "Build"). The step "Descriptor version must be FW_VERSION" of the job "Build" reads the version from the built image and stops the job if it is not `FW_VERSION`. `build-info.txt` has it as `app_desc_version`. The capture app uses these two fields to recognise a FlopShot firmware file (section "Load the firmware from the capture app").
 
 The first CI build of 0.6.0 (ESP-IDF 5.5.6): the application image is 369 888 bytes, 35 % of the 1 MB application partition. The merged file is 435 424 bytes. Internal RAM (DIRAM): 142 051 bytes of 341 760 bytes are in use (41.6 %).
 
@@ -450,6 +454,8 @@ The pure functions have unit tests that do not need ESP-IDF: the arm extension d
 
 ## Load the firmware without ESP-IDF
 
+If the timing and strobe board is attached, fit the SAFE shunt (J10 pins 1-2) first (the NOTICE in section "Load the firmware from the capture app").
+
 1. Connect the USB port of the ESP32-S3 to the computer. On the owner's controller board, this is the left socket when the two sockets point to you. Windows shows it as "USB JTAG/serial debug unit".
 2. Open https://espressif.github.io/esptool-js/ in Chrome or Edge.
 3. Connect to the serial port of the board.
@@ -458,6 +464,29 @@ The pure functions have unit tests that do not need ESP-IDF: the arm extension d
 6. Open the console of the same page, or a serial terminal program. Push the Enter key. Do the command `info`.
 
 If the page cannot connect: hold the BOOT button, push and release the RESET button, then release the BOOT button. Then connect again.
+
+## Load the firmware from the capture app
+
+The capture app has the command `flopshot-firmware-update` (issue #195). It uses esptool. It does not need ESP-IDF or a web page. [The README of the capture app](../host/README.md), section "Firmware update", gives all the details.
+
+1. Close the capture app and all other programs that use the port.
+2. Open a terminal in the folder `software/host`.
+3. Examine the file: `uv run flopshot-firmware-update <file> --inspect`. The command accepts only the merged file for the address 0x0 with the project name `flopshot` and a correct version.
+4. Load it: `uv run flopshot-firmware-update <file> --port COM5`. The command shows the current version and the new version and asks you to confirm.
+5. The command refuses the update while the strobe is armed or a session runs. It sends `stop`, writes the file, verifies it, resets the controller and compares the version of the `hello` record with the version of the file.
+
+The command accepts only a merged file with the project name `flopshot` and a version of the form `0.6.0`. Limits of this check: it does not compare the bootloader with a FlopShot bootloader, and the project name is the only identity of the application. A file built before the version came from `FW_VERSION` (its version is the git hash) is refused: load it with the esptool-js page (section "Load the firmware without ESP-IDF").
+
+If no `hello` record arrives, the command does not know the strobe state. It continues (recovery: an empty board, a damaged firmware, a board in the ROM download mode) only if the port is the USB Serial/JTAG port of the ESP32-S3 (USB VID:PID 303A:1001, "USB JTAG/serial debug unit") and the port sends nothing. It then shows a warning and sends no `stop`. It refuses the update in these cases:
+
+- The port sends text but no `hello` record: an old firmware (0.2.0 has no `hello` record) or an unknown program. Fit the SAFE shunt, do the BOOT and RESET steps above and use the esptool-js page.
+- The port is silent and it is not 303A:1001, for example the UART connector of the board. Select the port of the connector marked USB, not UART.
+
+If esptool cannot connect, do the BOOT and RESET steps above, then do the command again. esptool resets the chip also after a failed write: then the controller does not start a damaged application and sends no `hello` record. Do the command again.
+
+**NOTICE: The strobe rules of the firmware (section "Strobe rules in the firmware") do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board (rev N) hold FLASH_CMD (R31) and ARM (R32) low. This is not measured yet. Until FLASH_CMD and ARM are measured on the real timing and strobe board during the reset into the download mode, the write and the restart, fit the SAFE shunt (J10 pins 1-2) for every firmware update, also with the esptool-js page. Park the shunt again (pins 2-3) after the update.**
+
+The settings are not kept after a restart (section "Settings"): an update loses nothing that a restart does not lose.
 
 ## Files
 

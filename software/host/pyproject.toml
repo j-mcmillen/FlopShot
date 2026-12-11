@@ -6,6 +6,9 @@ readme = "README.md"
 requires-python = ">=3.13"
 # Licence: GNU GPL version 3, see LICENSE in the root of the repository.
 dependencies = [
+    # esptool (Espressif, GPL-2.0-or-later, compatible with GPL-3.0): the firmware update
+    # (flopshot-firmware-update, issue #195). The app runs it as a separate process.
+    "esptool>=5.0,<6",
     "numpy>=2.1",
     "opencv-python>=4.10",
     "pyqtgraph>=0.13.7",
@@ -24,6 +27,7 @@ flopshot-opengolfsim-send = "flopshot.output.session_send:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
 flopshot-analyse = "flopshot.analysis.cli:main"
+flopshot-firmware-update = "flopshot.firmware.cli:main"
 
 [dependency-groups]
 dev = [

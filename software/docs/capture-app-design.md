@@ -713,9 +713,11 @@ The check set has a version number. A change of a check increases it (shot recor
             storage/       writer and reader of the shot record format
             ui/            Qt windows
             sim/           simulated controller
+            firmware/      firmware file check and firmware update (esptool)
         tests/
 
-- The parts in `link`, `core` and `storage` do not import Qt.
+- The parts in `link`, `core`, `storage` and `firmware` do not import Qt.
+- The firmware update (issue #195): `flopshot.firmware` checks a merged firmware file (`inspect_image`) and loads it (`update_firmware`), with the command `flopshot-firmware-update`. It refuses the update while the strobe is armed or a session runs, and also without a `hello` record, except for a silent USB Serial/JTAG port of the ESP32-S3 (USB 303A:1001: the recovery case). It sends `stop` (only after a `hello` record), releases the port, runs esptool in a separate process, and compares the version of the new `hello` record with the version of the file. It sends only `info`, `clock`, `status`, `shot` and `stop`. The host README (section "Firmware update") has the details. The settings tab of the app uses the same module (issue #195, part 2).
 - The test camera layer gives frames from files. The tests and the simulated controller use it.
 - The session player (`sim/play.py`, task V2-T7, issue #131) plays the records of a synthetic session as live shots: `flopshot-record --sim --play <session folder>` and `flopshot --sim --play <session folder>`. It is a part of the simulated controller and of the test cameras. It is not available without `--sim`: the tools refuse `--play` with `--port` or `--tcp`. The rules of the arm and of the ball gate (sections 7.3 and 9) do not change: the simulated controller starts a played shot only while it is armed, in READY, and with the ball gate open when the gate applies.
   - The simulated controller sends the controller lines of each record (`link.txt`) with each controller time moved by `offset_us` (one value for each record, a multiple of 5000 us: one detector block). The new trigger is 0 to 5 ms after the start of the shot. The lines come `radar_post_ms` plus the send delay after the trigger, as for a live shot. The live values `id`, `gate` and `ignored_triggers` come from the simulated controller. Thus the relation of the clocks and the checks (section 13) operate as for a live shot, and the flash times relative to the trigger are equal to the source.
