@@ -11,7 +11,7 @@ import sys
 import numpy as np
 import pytest
 
-from flopshot.analysis import errors, types
+from flopshot.analysis import errors, geometry, types
 from flopshot.analysis.calibration import (
     CameraCalibration,
     CameraModel,
@@ -146,8 +146,38 @@ def test_the_context_refuses_a_wrong_radius_range() -> None:
 def test_the_analysis_does_not_import_qt() -> None:
     code = (
         "import sys, flopshot.analysis, flopshot.analysis.types, flopshot.analysis.calibration, "
-        "flopshot.analysis.detect, flopshot.analysis.errors; "
+        "flopshot.analysis.detect, flopshot.analysis.errors, flopshot.analysis.geometry; "
         "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
         "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_the_lens_model_matches_opencv_and_its_inverse_returns_the_point() -> None:
+    import cv2
+
+    model = CameraModel(
+        fx_px=1373.3,
+        fy_px=1370.0,
+        cx_px=657.5,
+        cy_px=387.5,
+        dist=(-0.08, 0.02, 0.001, -0.0005, 0.003),
+    )
+    rng = np.random.default_rng(3)
+    xn, yn = rng.uniform(-0.45, 0.45, 200), rng.uniform(-0.3, 0.3, 200)
+    pts = geometry.to_pixels(model, xn, yn)
+    k = np.array([[1373.3, 0.0, 657.5], [0.0, 1370.0, 387.5], [0.0, 0.0, 1.0]])
+    ref, _ = cv2.projectPoints(
+        np.stack([xn, yn, np.ones_like(xn)], axis=1),
+        np.zeros(3),
+        np.zeros(3),
+        k,
+        np.array(model.dist),
+    )
+    assert np.max(np.abs(pts - ref.reshape(-1, 2))) < 1e-9
+    dx, dy, dz = geometry.rays_cam(model, pts[:, 0], pts[:, 1])
+    assert np.max(np.abs(dx / dz - xn)) < 1e-12
+    assert np.max(np.abs(dy / dz - yn)) < 1e-12
+    nominal = geometry.nominal_camera_model(640, 400)
+    assert (nominal.fx_px, nominal.cx_px, nominal.cy_px) == (666.65, 319.5, 199.5)
+    assert not geometry.has_distortion(nominal)

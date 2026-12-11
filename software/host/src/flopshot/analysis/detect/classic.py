@@ -9,9 +9,15 @@ Steps (all thresholds are first values):
    through three samples (sub-pixel). The point is kept if the gradient is more than 10 grey
    levels for each pixel. Its weight is its gradient.
 5. The circle fit, ``circlefit.fit_circle``.
-6. Accept the circle if: ``r`` is in the range of the context, 16 or more edge points remain,
-   ``arc_deg`` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less.
-7. ``centre_sigma_px`` from the fit (``circlefit``).
+6. Accept the circle of step 5 if: ``r`` is in the range of the context, 16 or more edge
+   points remain, ``arc_deg`` is 120 degrees or more, and the RMS of the residuals is 1.0 px
+   or less.
+6a. The shading refinement of an accepted circle, ``shading.refine_circle``: the fit of the
+   image of a lit sphere removes the bias of the side light (the circle of step 5 is 0.5 px to
+   2.5 px wrong on ``flopshot.synth`` frames). If the refinement fails, the circle of step 5
+   stays.
+7. ``centre_sigma_px`` and ``r_sigma_px`` from the circle fit (``circlefit``), or the
+   uncertainty of the refinement if that is larger.
 8. ``confidence = (arc_deg / 360) x exp(-RMS / 0.5 px) x min(1, contrast / 80)``. The
    contrast is ``brightness`` minus the background level.
 9. Club head: a region that gives no ball and that has an area of 2 ball images or more
@@ -181,11 +187,17 @@ def ball_in_region(
     if not _accept(fit, context):
         return None
     background = search.background_level
-    # Step 5a: the shading refinement (module ``shading``).
+    # Step 6a: the shading refinement (module ``shading``).
     cx, cy, cr = fit.x, fit.y, fit.r
     centre_sigma, r_sigma = fit.centre_sigma_px, fit.r_sigma_px
     shaded = shading.refine_circle(
-        image, cx, cy, cr, use=_fit_mask(search, region, edges, fit), background=background
+        image,
+        cx,
+        cy,
+        cr,
+        use=_fit_mask(search, region, edges, fit),
+        background=background,
+        camera_model=context.camera_model,
     )
     limit = shading.MAX_SHIFT_FRACTION * cr
     if (

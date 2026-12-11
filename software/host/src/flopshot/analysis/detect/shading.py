@@ -1,4 +1,4 @@
-"""The shading refinement of a ball circle (an addition to vision-design.md section 7.3).
+"""The shading refinement of a ball circle (vision-design.md section 7.3, step 6a).
 
 Why: the strobe lights the ball from one side. A Lambert sphere has no sharp edge: the
 brightness goes to zero at the outline on the side away from the strobe (and at the
@@ -12,11 +12,12 @@ of 0.25 px.
 Method: a least-squares fit of a model image of a lit sphere to the pixels of the ball image,
 from the circle of step 5. The model is the image of a sphere through a pinhole camera:
 
-- The camera: the nominal lens for the size of the image (``FOCAL_NOMINAL_PX`` x width /
-  1280, the principal point at the centre of the image). The shape of the model changes very
-  little with these values (an error of 5 % in the focal length or of 20 px in the principal
-  point moves the centre by less than 0.01 px), thus the detector does not need the camera
-  calibration (section 7.1: the detector uses only the image and the context).
+- The camera: the lens of the camera calibration (``DetectContext.camera_model``), with its
+  distortion. Without it, the nominal lens for the size of the image (``FOCAL_NOMINAL_PX`` x
+  width / 1280, the principal point at the centre of the image, no distortion). The result
+  depends on the lens: on ``flopshot.synth`` frames at 0.5 m, a focal length 5 % wrong moves a
+  centre by up to 0.37 px, and a principal point 20 px wrong by up to 0.48 px (a ball near the
+  edge of the image).
 - The sphere: the direction of its centre (the image point ``xc``, ``yc``) and its angular
   radius (``rc`` = f x tan of it, in pixels). The size of the sphere does not change its image;
   the unit of length is the ball radius.
@@ -53,7 +54,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from flopshot.analysis.types import FOCAL_NOMINAL_PX, IMAGE_WIDTH_PX
+from flopshot.analysis import geometry
+from flopshot.analysis.calibration import CameraModel
 
 #: The grid of the samples in a pixel near the outline.
 SUPERSAMPLE = 4
@@ -81,6 +83,8 @@ _SUB_X, _SUB_Y = (a.ravel() for a in np.meshgrid(_OFFSETS, _OFFSETS))
 DEEP_PX = 8.0
 #: Numerical steps of the derivatives for xc, yc and rc (px).
 _GEOMETRY_STEPS_PX = (0.02, 0.02, 0.02)
+#: The points of the distorted outline for its circle.
+_OUTLINE_POINTS = 64
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,21 +112,31 @@ class ShadedCircle:
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _Lens:
-    f: float
-    cx: float
-    cy: float
+    """The lens of the frame. ``xc``, ``yc`` of the sphere are pinhole (undistorted) pixel
+    coordinates of this lens."""
+
+    model: CameraModel
+
+    @property
+    def f(self) -> float:
+        return self.model.fx_px
 
     @staticmethod
-    def nominal(shape: tuple[int, ...]) -> _Lens:
+    def of(camera_model: CameraModel | None, shape: tuple[int, ...]) -> _Lens:
         h, w = shape[:2]
-        return _Lens(FOCAL_NOMINAL_PX * w / IMAGE_WIDTH_PX, (w - 1) / 2.0, (h - 1) / 2.0)
+        if camera_model is None or (camera_model.width_px, camera_model.height_px) != (w, h):
+            return _Lens(geometry.nominal_camera_model(w, h))
+        return _Lens(camera_model)
 
     def rays(self, x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """The unit rays of the image points (the three components)."""
-        u = (x - self.cx) / self.f
-        v = (y - self.cy) / self.f
-        n = 1.0 / np.sqrt(u * u + v * v + 1.0)
-        return u * n, v * n, n
+        return geometry.rays_cam(self.model, x, y)
+
+    def direction(self, xc: float, yc: float) -> np.ndarray:
+        """The unit ray of a pinhole pixel point."""
+        m = self.model
+        d = np.array([(xc - m.cx_px) / m.fx_px, (yc - m.cy_px) / m.fy_px, 1.0])
+        return d / np.linalg.norm(d)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -135,12 +149,9 @@ class _Samples:
 
 def _sphere(lens: _Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
     """The centre ``C`` (camera frame, ball radius = 1), its distance and the angular radius."""
-    xc, yc, rc = p[0], p[1], p[2]
-    alpha = math.atan(max(rc, 1e-3) / lens.f)
-    direction = np.array([(xc - lens.cx) / lens.f, (yc - lens.cy) / lens.f, 1.0])
-    direction /= np.linalg.norm(direction)
+    alpha = math.atan(max(float(p[2]), 1e-3) / lens.f)
     dist = 1.0 / math.sin(alpha)
-    return direction * dist, dist, alpha
+    return lens.direction(float(p[0]), float(p[1])) * dist, dist, alpha
 
 
 def _samples(lens: _Lens, px: np.ndarray, py: np.ndarray, p: np.ndarray) -> _Samples:
@@ -199,20 +210,43 @@ def _shade(
     return val, np.stack(cols, axis=1)
 
 
+def _kasa(points: np.ndarray) -> tuple[float, float, float]:
+    """The algebraic least-squares circle (Kasa) through points (n, 2)."""
+    mx, my = float(points[:, 0].mean()), float(points[:, 1].mean())
+    u, v = points[:, 0] - mx, points[:, 1] - my
+    a = np.stack([u, v, np.ones_like(u)], axis=1)
+    sol, *_ = np.linalg.lstsq(a, u * u + v * v, rcond=None)
+    cx, cy = sol[0] / 2.0, sol[1] / 2.0
+    return mx + cx, my + cy, math.sqrt(sol[2] + cx * cx + cy * cy)
+
+
 def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float]:
-    """The circle of the outline (the ellipse centre and the square root of the product of
-    its half axes) of the sphere of ``p``."""
+    """The circle of the outline of the sphere of ``p``: without distortion the ellipse centre
+    and the square root of the product of its half axes; with distortion the least-squares
+    circle through 64 points of the distorted outline (the truth of ``flopshot.synth`` uses the
+    same definitions)."""
     c, dist, _ = _sphere(lens, p)
+    m_ = lens.model
     q = np.outer(c, c) - (dist * dist - 1.0) * np.eye(3)
-    k = np.array([[lens.f, 0.0, lens.cx], [0.0, lens.f, lens.cy], [0.0, 0.0, 1.0]])
+    k = np.array([[m_.fx_px, 0.0, m_.cx_px], [0.0, m_.fy_px, m_.cy_px], [0.0, 0.0, 1.0]])
     kinv = np.linalg.inv(k)
     a = kinv.T @ q @ kinv
     m, bvec = a[:2, :2], a[:2, 2]
     centre = -np.linalg.solve(m, bvec)
     f0 = float(a[2, 2] + bvec @ centre)
-    w = np.linalg.eigvalsh(m)
+    w, vec = np.linalg.eigh(m)
     axes = np.sqrt(f0 / -w)
-    return float(centre[0]), float(centre[1]), float(math.sqrt(axes[0] * axes[1]))
+    if not geometry.has_distortion(m_):
+        return float(centre[0]), float(centre[1]), float(math.sqrt(axes[0] * axes[1]))
+    s = np.linspace(0.0, 2.0 * math.pi, _OUTLINE_POINTS, endpoint=False)
+    pts = (
+        centre[None, :]
+        + np.outer(axes[0] * np.cos(s), vec[:, 0])
+        + np.outer(axes[1] * np.sin(s), vec[:, 1])
+    )
+    xn = (pts[:, 0] - m_.cx_px) / m_.fx_px
+    yn = (pts[:, 1] - m_.cy_px) / m_.fy_px
+    return _kasa(geometry.to_pixels(m_, xn, yn))
 
 
 def _start_centre(lens: _Lens, x: float, y: float, r: float) -> tuple[float, float, float]:
@@ -238,19 +272,21 @@ def refine_circle(
     *,
     use: np.ndarray | None = None,
     background: float | None = None,
+    camera_model: CameraModel | None = None,
 ) -> ShadedCircle | None:
     """Fit the model of a lit sphere to the ball image near the circle ``(x, y, r)``.
 
     ``image``: 2-D grey levels (any number type; 255 is saturated). ``use``: a bool image of the
     pixels that the fit may use (None: all). ``background``: the first value of ``B`` (None:
-    the median of the window outside the circle). Gives ``None`` if the window has too few
-    pixels or the normal equations are singular.
+    the median of the window outside the circle). ``camera_model``: the lens of the camera
+    (None, or a lens of a different image size: the nominal lens). Gives ``None`` if the
+    window has too few pixels or the normal equations are singular.
     """
     img = np.asarray(image)
     if img.ndim != 2:
         raise ValueError("refine_circle needs a 2-D image")
     h, w = img.shape
-    lens = _Lens.nominal(img.shape)
+    lens = _Lens.of(camera_model, img.shape)
     reach = r + WINDOW_OUT_PX
     x0, x1 = max(0, math.floor(x - reach)), min(w, math.ceil(x + reach) + 1)
     y0, y1 = max(0, math.floor(y - reach)), min(h, math.ceil(y + reach) + 1)

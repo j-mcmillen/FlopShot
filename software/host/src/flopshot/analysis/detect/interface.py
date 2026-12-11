@@ -23,6 +23,7 @@ from typing import Protocol, runtime_checkable
 
 import numpy as np
 
+from flopshot.analysis.calibration import CameraModel
 from flopshot.analysis.types import Camera, Circle, FrameDetections
 
 
@@ -40,6 +41,10 @@ class DetectContext:
     ball_r_max_px: float
     #: The tee zone of this camera, if known. A hint only.
     tee_zone: Circle | None = None
+    #: The lens of this camera from the camera calibration (section 6.5), if known. The first
+    #: detector uses it for the image of the ball (section 7.3 step 6a). ``None``: the nominal
+    #: lens (section 11.4). An addition of task V4-T1 to the table of section 7.1.
+    camera_model: CameraModel | None = None
 
     def __post_init__(self) -> None:
         lo, hi = self.ball_r_min_px, self.ball_r_max_px
