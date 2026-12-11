@@ -2,17 +2,52 @@
 
 Pure functions: they make the JSON objects and send nothing. NOT THE FIRMWARE: the values
 follow controller-link.md and make_example.py.
+
+A halt during a shot (issue #167): a ``stop``, a ``disarm``, a fault of the strobe monitor or
+the end of the arm time. ``halt_fate`` and ``apply_halt`` copy firmware 0.6.0
+(``software/firmware/main``; the line numbers are those of the source of 0.6.0):
+
+- The flash sequence is one RMT transmission. ``strobe_flash`` holds the strobe mutex from its
+  start to its end (strobe.c 655-692), ``strobe_disarm`` (643-653) and the monitor task
+  (456-458) wait for it. Thus a halt after the start of the first flash does not cut the
+  flashes: all the flashes fire. A ``stop`` or a ``disarm`` acts, and a fault is found, only at
+  the end of the sequence. The console waits there too: its ``ack`` and the next commands
+  come after the sequence (``Fate.seq_end_us``).
+- WAIT_SHUTTER (``camera_sync`` ``strobe``, shot.c 826-834): ``wait_all`` (223-230) ends at
+  a ``stop``: no flash, ``flash_error`` null, no time-out.
+- FLASH (839-856), only if no ``stop`` came: ``wait_until_us`` (233-249) ends at a ``stop``,
+  but its last part is a busy wait that does not see it. The busy wait starts when 3000 us
+  or less remain (``BUSY_WAIT_US``): at once after the shutters open (the flash delay is
+  less), or after the camera trigger with ``camera_sync`` ``delay`` and ``camera_delay_us``
+  3000 or less. In the busy wait, ``strobe_flash`` is called and refuses, with the text of
+  the first halt (strobe.c 362-375): "The strobe is not armed." after ``stop`` or
+  ``disarm``, "A fault is latched, so restart the controller." after a fault, "The arm time
+  ended, so the strobe is now disarmed." at the end of the arm time. A ``disarm``, a fault
+  and the end of the arm time do not end a wait: ``strobe_flash`` refuses at the flash time.
+- COLLECT (860-897): only a ``stop`` ends it, and only there ``aborted`` becomes true (874).
+  The record then has the edges, the microphone edge and the radar blocks before the end;
+  the radar window keeps its length and counts the other samples as ``missing``
+  (radar_ring.c 103-135). The collection ends by itself when the radar window, the
+  microphone wait and the close edges are complete (``collect_end_us``): a ``stop`` after
+  that time gives the complete record with ``aborted`` false.
+- After the shot (task loop 1118-1127): a ``stop`` gives ``state`` idle "The command 'stop'
+  was given during a shot.", a ``disarm`` gives IDLE at once (no lock-out). A fault or the
+  end of the arm time is found in the lock-out, at the first poll (``LOCKOUT_POLL_US``,
+  1129-1158): then ``go_idle`` (707-748) with the fault text and ``fault`` true, or the
+  disarm reason.
 """
 
 from __future__ import annotations
 
+import copy
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
-from flopshot.link.protocol import encode_s24le_b64
+from flopshot.link.protocol import decode_s24le_b64, encode_s24le_b64
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
 
 CHUNK = 450  # radar samples for each record (section 4.4)
@@ -20,6 +55,279 @@ DET_CHUNK = 200  # detector values for each record (section 7.7)
 CAMERA_DELAY_US = 31  # trigger to camera trigger
 SHUTTER_OPEN_US = (1840, 1852)  # camera trigger to the open edge of camera A and B
 SHUTTER_CLOSE_AFTER_US = 900  # last flash to the close edge
+#: Firmware shot.c ``SPIN_US`` (64): the busy wait of ``wait_until_us`` starts when
+#: ``SPIN_US`` + 1000 us or less remain (shot.c 242).
+SPIN_US = 2000
+BUSY_WAIT_US = SPIN_US + 1000
+#: Firmware strobe.c ``TAIL_US``: the low tail after the last pulse of a flash sequence.
+TAIL_US = 1
+#: Firmware shot.c ``CLOSE_EXTRA_US``: the wait for the close edges after the time-out.
+CLOSE_EXTRA_US = 5000
+#: Firmware shot.c ``READY_POLL_MS``: the lock-out finds a disarmed strobe at its first poll.
+LOCKOUT_POLL_US = 50_000
+#: The refusals of ``strobe_flash`` (strobe.c 362-375).
+NOT_ARMED = "The strobe is not armed."
+FAULT_LATCHED = "A fault is latched, so restart the controller."
+ARM_ENDED = "The arm time ended, so the strobe is now disarmed."
+#: Firmware shot.c 832: no shutter signal in ``shutter_timeout_us``.
+SHUTTER_TIMEOUT_TEXT = (
+    "The two shutters were not open within shutter_timeout_us. No flash was given."
+)
+#: The causes of a halt and the text of ``strobe_flash`` after them.
+CAUSES = {"stop": NOT_ARMED, "disarm": NOT_ARMED, "fault": FAULT_LATCHED, "arm_end": ARM_ENDED}
+
+
+@dataclass(frozen=True, slots=True)
+class Halt:
+    """A halt during a shot (controller times, us).
+
+    ``cause``: the first halt (a key of ``CAUSES``); ``at_us``: its time (not before the
+    camera trigger). ``stop_us``: the time of a ``stop`` (it can end the collection), or
+    None."""
+
+    cause: str
+    at_us: int
+    stop_us: int | None = None
+
+    def then(self, cause: str, at_us: int) -> Halt:
+        """This halt and one more halt ``cause`` at ``at_us``."""
+        if cause == "stop" and self.stop_us is None:
+            return Halt(self.cause, self.at_us, at_us)
+        return self
+
+
+def add_halt(halt: Halt | None, cause: str, at_us: int) -> Halt:
+    """``halt`` and a halt ``cause`` at ``at_us``."""
+    if cause not in CAUSES:
+        raise ValueError(f"cause must be one of {sorted(CAUSES)}")
+    if halt is None:
+        return Halt(cause, at_us, at_us if cause == "stop" else None)
+    return halt.then(cause, at_us)
+
+
+@dataclass(frozen=True, slots=True)
+class Fate:
+    """What a halt does to a shot (the module text)."""
+
+    #: True: all the planned flashes fire. False: none fires.
+    fired: bool
+    #: ``flash_error`` and the flag ``shutter_timeout`` of the record.
+    flash_error: str | None
+    shutter_timeout: bool
+    #: The end of the flash sequence if it fires, else None.
+    seq_end_us: int | None
+    #: The end of the collection without a ``stop``.
+    collect_end_us: int
+    #: The end of the collection after a ``stop`` (``aborted``), else None.
+    cut_us: int | None
+
+    @property
+    def aborted(self) -> bool:
+        return self.cut_us is not None
+
+
+def _width(head: Mapping[str, Any]) -> int:
+    return int((head.get("flash") or {}).get("width_us") or 0)
+
+
+def busy_wait_us(head: Mapping[str, Any]) -> int | None:
+    """The start of the busy wait before the first flash (shot.c 233-249), or None if the
+    record has no flash."""
+    planned = head.get("flash_us") or []
+    if not planned:
+        return None
+    first = int(planned[0])
+    if head.get("camera_sync") == "strobe":
+        opens = [(head.get(n) or {}).get("open_us") for n in ("shutter_a", "shutter_b")]
+        entry = max(int(v) for v in opens) if None not in opens else first
+    else:
+        entry = int(head["camera_us"])
+    return max(entry, first - BUSY_WAIT_US)
+
+
+def collect_end_us(head: Mapping[str, Any]) -> int:
+    """The time when COLLECT ends without a ``stop`` (shot.c 860-897): the radar block that
+    ends at or after the window end, the microphone edge or the end of ``mic_wait_ms`` (a
+    radar trigger with the microphone on), and the two close edges or the time-out."""
+    s = head.get("settings") or {}
+    trigger = int(head["trigger_us"])
+    radar_end = trigger + int(s.get("radar_post_ms", 0)) * 1000
+    idx = sample_index(radar_end)
+    radar_done = sample_us(-(-idx // BLOCK) * BLOCK)
+    mic_done = trigger
+    if head.get("trigger") == "radar" and s.get("mic_enable"):
+        mic_end = trigger + int(s.get("mic_wait_ms", 0)) * 1000
+        mic = head.get("mic_us")
+        mic_done = int(mic) if mic is not None and mic <= mic_end else mic_end
+    closes = [(head.get(n) or {}).get("close_us") for n in ("shutter_a", "shutter_b")]
+    if None not in closes:
+        close_done = max(int(v) for v in closes)
+    else:
+        flashes = head.get("flash_us") or []
+        last = int(flashes[-1]) + _width(head) if flashes else trigger
+        limit = int(head["camera_us"]) + int(s.get("shutter_timeout_us", 0))
+        close_done = max(last, limit) + CLOSE_EXTRA_US
+    return max(radar_done, mic_done, close_done)
+
+
+def halt_fate(head: Mapping[str, Any], halt: Halt | None) -> Fate:
+    """The firmware result of ``halt`` for the ``shot`` record ``head`` of the shot without
+    the halt (the module text)."""
+    planned = [int(v) for v in head.get("flash_us") or []]
+    width = _width(head)
+    flags = head.get("flags") or {}
+    error = head.get("flash_error")
+    timeout = bool(flags.get("shutter_timeout"))
+    end = collect_end_us(head)
+    seq_end = planned[-1] + width + TAIL_US if planned else None
+    if halt is None:
+        return Fate(True, error, timeout, seq_end, end, None)
+    stop = halt.stop_us
+    fired = True
+    if planned and halt.at_us < planned[0]:
+        fired, seq_end = False, None
+        busy = busy_wait_us(head)
+        assert busy is not None
+        # strobe_flash() is called only if no stop came before the busy wait.
+        error = CAUSES[halt.cause] if stop is None or stop >= busy else None
+    elif not planned and timeout and stop is not None:
+        limit = int(head["camera_us"]) + int((head.get("settings") or {})["shutter_timeout_us"])
+        if stop < limit:
+            timeout, error = False, None  # wait_all() ended at the stop (shot.c 831)
+    cut: int | None = None
+    if stop is not None and stop < end:
+        cut = stop if seq_end is None else max(stop, seq_end)
+    return Fate(fired, error, timeout, seq_end, end, cut)
+
+
+def cut_shutter(sh: dict[str, Any], cut_us: int) -> dict[str, Any]:
+    """A ``shutter_a`` or ``shutter_b`` object with only the edges up to ``cut_us``."""
+    pairs = [
+        (t, lv)
+        for t, lv in zip(sh.get("edge_us") or [], sh.get("edge_level") or [], strict=False)
+        if t <= cut_us
+    ]
+
+    def keep(v: Any) -> Any:
+        return v if v is not None and v <= cut_us else None
+
+    return {
+        "open_us": keep(sh.get("open_us")),
+        "close_us": keep(sh.get("close_us")),
+        "edges": len(pairs),
+        "edge_us": [t for t, _ in pairs],
+        "edge_level": [lv for _, lv in pairs],
+    }
+
+
+def in_exposure(flash_us: Sequence[int], width_us: int, shutters: Sequence[dict[str, Any]]) -> bool:
+    """The flag ``flashes_in_exposure`` (firmware shot_logic.c 6-25)."""
+    if not flash_us:
+        return False
+    for sh in shutters:
+        o, c = sh.get("open_us"), sh.get("close_us")
+        if o is None or c is None:
+            return False
+        if any(f < o or f + width_us > c for f in flash_us):
+            return False
+    return True
+
+
+def available_index(cut_us: int) -> int:
+    """The first radar sample that did not arrive at ``cut_us``: the ring of the firmware
+    has whole detector blocks only."""
+    return sample_index(cut_us) // BLOCK * BLOCK
+
+
+def apply_halt(records: Sequence[Mapping[str, Any]], halt: Halt) -> list[dict[str, Any]]:
+    """The lines of one shot (``shot``, ``radar``, ``shot_det``, ``shot_end``, without the
+    halt) as the firmware sends them after ``halt`` (the module text)."""
+    out = [copy.deepcopy(dict(r)) for r in records]
+    head = out[0]
+    fate = halt_fate(head, halt)
+    width = _width(head)
+    flags = head.setdefault("flags", {})
+    if not fate.fired:
+        head["flash_us"] = []
+        if head.get("frame_flash_us") is not None:
+            head["frame_flash_us"] = [[] for _ in head["frame_flash_us"]]
+    head["flash_error"] = fate.flash_error
+    flags["shutter_timeout"] = fate.shutter_timeout
+    cut = fate.cut_us
+    if cut is not None:
+        for name in ("shutter_a", "shutter_b"):
+            if isinstance(head.get(name), dict):
+                head[name] = cut_shutter(head[name], cut)
+        mic = head.get("mic_us")
+        if head.get("trigger") == "radar" and mic is not None and mic > cut:
+            head["mic_us"] = None
+        blank = head.get("mic_blank_us")
+        if blank is not None and blank > cut:
+            head["mic_blank_us"] = None
+            head["mic_blanked"] = 0
+        _cut_radar(out, available_index(cut))
+    # link_fmt.c 225-227: the flags come from the record values.
+    for name, seen in (("shutter_a", "shutter_a_seen"), ("shutter_b", "shutter_b_seen")):
+        if isinstance(head.get(name), dict):
+            flags[seen] = head[name].get("open_us") is not None
+    flags["mic_seen"] = head.get("mic_us") is not None
+    shutters = [head[n] for n in ("shutter_a", "shutter_b") if isinstance(head.get(n), dict)]
+    flags["flashes_in_exposure"] = in_exposure(head["flash_us"], width, shutters)
+    flags["aborted"] = fate.aborted
+    return out
+
+
+def _cut_radar(out: list[dict[str, Any]], avail: int) -> None:
+    """Radar samples from index ``avail`` did not arrive: 0 and ``missing``. The detector
+    values of the blocks that did not arrive are not in the record (radar_ring.c 94)."""
+    head = out[0]
+    missing = 0
+    det_first: int | None = None
+    det_values: list[float] = []
+    keep: list[dict[str, Any]] = [head]
+    end: dict[str, Any] | None = None
+    for r in out[1:]:
+        t = r.get("t")
+        if t == "radar":
+            first = sample_index(int(r["first_us"]))
+            got = max(0, min(int(r["n"]), avail - first))
+            if got < int(r["n"]):
+                q, i = decode_s24le_b64(r["q"]), decode_s24le_b64(r["i"])
+                q[got:] = 0
+                i[got:] = 0
+                r["q"], r["i"] = encode_s24le_b64(q), encode_s24le_b64(i)
+                missing += int(r["n"]) - got
+            keep.append(r)
+        elif t == "shot_det":
+            block = sample_index(int(r["first_us"])) // BLOCK
+            if det_first is None:
+                det_first = block
+            det_values.extend(list(r["v"])[: max(0, avail // BLOCK - block)])
+        elif t == "shot_end":
+            end = r
+    dets: list[dict[str, Any]] = []
+    if det_first is not None and det_values:
+        of = math.ceil(len(det_values) / DET_CHUNK)
+        for k in range(of):
+            a = k * DET_CHUNK
+            dets.append(
+                det_record(
+                    "shot_det",
+                    "id",
+                    int(head["id"]),
+                    k,
+                    of,
+                    det_first + a,
+                    det_values[a : a + DET_CHUNK],
+                )
+            )
+    radar = head.get("radar")
+    if isinstance(radar, dict):
+        radar["missing"] = int(radar.get("missing") or 0) + missing
+        radar["det_chunks"] = len(dets)
+    if end is not None:
+        end["det_chunks"] = len(dets)
+    out[:] = keep + dets + ([end] if end is not None else [])
 
 
 @dataclass
@@ -38,6 +346,8 @@ class ShotRun:
     proto: int = 2
     #: The session player (task V2-T7): the played record (``flopshot.sim.play.PlayedShot``).
     played: Any = None
+    #: A halt during the shot (issue #167), else None.
+    halt: Halt | None = None
 
 
 def radar_record(
@@ -72,6 +382,43 @@ def det_record(
     }
 
 
+@dataclass(frozen=True, slots=True)
+class FlashPlan:
+    """The camera trigger, the shutter open edges and the planned flashes of a shot."""
+
+    camera_us: int
+    open_a: int | None
+    open_b: int | None
+    flash_us: tuple[int, ...]
+    error: str | None
+    shutter_timeout: bool
+
+
+def plan_flashes(run: ShotRun, *, cameras: bool) -> FlashPlan:
+    """The flashes of a shot without a halt (the model of this simulator)."""
+    s = run.settings
+    count, period = int(s["flash_count"]), int(s["flash_period_us"])
+    camera_us = run.trigger_us + CAMERA_DELAY_US
+    error: str | None = None
+    timeout = False
+    if cameras:
+        open_a: int | None = camera_us + SHUTTER_OPEN_US[0]
+        open_b: int | None = camera_us + SHUTTER_OPEN_US[1]
+    else:
+        open_a = open_b = None
+    if s["camera_sync"] == "strobe":
+        if open_a is None or open_b is None:
+            timeout = True
+            first_flash = None
+            error = SHUTTER_TIMEOUT_TEXT
+        else:
+            first_flash = max(open_a, open_b) + int(s["flash_delay_us"]) + 37
+    else:
+        first_flash = camera_us + int(s["camera_delay_us"])
+    flashes = () if first_flash is None else tuple(first_flash + k * period for k in range(count))
+    return FlashPlan(camera_us, open_a, open_b, flashes, error, timeout)
+
+
 def shot_records(
     run: ShotRun,
     radar: SyntheticRadar,
@@ -81,56 +428,43 @@ def shot_records(
     cameras: bool,
     ignored_triggers: int,
 ) -> list[dict[str, Any]]:
-    """The records of one shot: ``shot``, ``radar``, ``shot_det``, ``shot_end``."""
+    """The records of one shot: ``shot``, ``radar``, ``shot_det``, ``shot_end``.
+
+    ``run.halt``: a halt during the shot (the module text): ``apply_halt`` changes the
+    records. ``aborted`` true without ``run.halt``: a ``stop`` at ``now_us``."""
+    if aborted and run.halt is None:
+        run.halt = add_halt(None, "stop", int(now_us))
+    out = _full_records(run, radar, cameras=cameras, ignored_triggers=ignored_triggers)
+    return out if run.halt is None else apply_halt(out, run.halt)
+
+
+def shot_head(run: ShotRun, *, cameras: bool, ignored_triggers: int = 0) -> dict[str, Any]:
+    """The ``shot`` record of the shot without a halt (no radar data is made)."""
+    return _head(run, cameras=cameras, ignored_triggers=ignored_triggers)[0]
+
+
+def _head(
+    run: ShotRun, *, cameras: bool, ignored_triggers: int
+) -> tuple[dict[str, Any], int, int, int, int]:
     s = run.settings
-    now = now_us
+    plan = plan_flashes(run, cameras=cameras)
+    count, width = int(s["flash_count"]), int(s["flash_width_us"])
+    period, level = int(s["flash_period_us"]), int(s["shutter_open_level"])
+    camera_us, open_a, open_b = plan.camera_us, plan.open_a, plan.open_b
+    flash_us = list(plan.flash_us)
     trig_idx = sample_index(run.trigger_us)
     first_idx = max(0, trig_idx - int(s["radar_pre_ms"]) * FS // 1000)
     end_idx = trig_idx + int(s["radar_post_ms"]) * FS // 1000
-    if aborted:
-        end_idx = min(end_idx, sample_index(now))
     n = max(0, end_idx - first_idx)
-    data = radar.samples(first_idx, n)
     chunks = math.ceil(n / CHUNK)
     b0 = -(-first_idx // BLOCK)
     n_det = max(0, end_idx // BLOCK - b0)
-    det = radar.detector(b0, n_det)
     det_chunks = math.ceil(n_det / DET_CHUNK)
-
-    count, width = int(s["flash_count"]), int(s["flash_width_us"])
-    period, level = int(s["flash_period_us"]), int(s["shutter_open_level"])
-    camera_us = run.trigger_us + CAMERA_DELAY_US
-    flash_error: str | None = None
-    shutter_timeout = False
-    if cameras:
-        open_a, open_b = camera_us + SHUTTER_OPEN_US[0], camera_us + SHUTTER_OPEN_US[1]
-    else:
-        open_a = open_b = None
-    if s["camera_sync"] == "strobe":
-        if open_a is None or open_b is None:
-            shutter_timeout = True
-            first_flash = None
-            flash_error = "The two shutters did not open within shutter_timeout_us."
-        else:
-            first_flash = max(open_a, open_b) + int(s["flash_delay_us"]) + 37
-    else:
-        first_flash = camera_us + int(s["camera_delay_us"])
-    flash_us = [] if first_flash is None else [first_flash + k * period for k in range(count)]
-    if aborted:
-        flash_us = [f for f in flash_us if f <= now]
-        if not flash_us and flash_error is None:
-            flash_error = "The command 'stop' ended the shot before the flashes."
     end_ref = (flash_us[-1] if flash_us else camera_us + 2000) + SHUTTER_CLOSE_AFTER_US
 
     def shutter(open_us: int | None, delta: int) -> dict[str, Any]:
         if open_us is None:
-            return {
-                "open_us": None,
-                "close_us": None,
-                "edges": 0,
-                "edge_us": [],
-                "edge_level": [],
-            }
+            return {"open_us": None, "close_us": None, "edges": 0, "edge_us": [], "edge_level": []}
         close_us = end_ref + delta
         return {
             "open_us": open_us,
@@ -141,12 +475,6 @@ def shot_records(
         }
 
     sh_a, sh_b = shutter(open_a, 0), shutter(open_b, 12)
-    in_exposure = bool(flash_us) and all(
-        sh["open_us"] is not None and sh["open_us"] <= f and f + width <= sh["close_us"]
-        for sh in (sh_a, sh_b)
-        for f in flash_us
-    )
-    out: list[dict[str, Any]] = []
     record: dict[str, Any] = {
         "t": "shot",
         "id": run.id,
@@ -158,7 +486,7 @@ def shot_records(
         "shutter_a": sh_a,
         "shutter_b": sh_b,
         "flash_us": flash_us,
-        "flash_error": flash_error,
+        "flash_error": plan.error,
         "flash": {
             "count": count,
             "width_us": width,
@@ -172,12 +500,12 @@ def shot_records(
         "bank_mv": run.bank_mv,
         "bank_t_us": run.trigger_us - run.trigger_us % 200_000,
         "flags": {
-            "flashes_in_exposure": in_exposure,
-            "shutter_timeout": shutter_timeout,
+            "flashes_in_exposure": in_exposure(flash_us, width, (sh_a, sh_b)),
+            "shutter_timeout": plan.shutter_timeout,
             "shutter_a_seen": open_a is not None,
             "shutter_b_seen": open_b is not None,
             "mic_seen": run.mic_us is not None,
-            "aborted": aborted,
+            "aborted": False,
             "radar_ok": n > 0,
         },
         "ignored_triggers": ignored_triggers,
@@ -200,7 +528,17 @@ def shot_records(
         # microphone edge is blanked.
         record["mic_blank_us"] = None
         record["mic_blanked"] = 0
-    out.append(record)
+    return record, first_idx, n, b0, n_det
+
+
+def _full_records(
+    run: ShotRun, radar: SyntheticRadar, *, cameras: bool, ignored_triggers: int
+) -> list[dict[str, Any]]:
+    record, first_idx, n, b0, n_det = _head(run, cameras=cameras, ignored_triggers=ignored_triggers)
+    chunks, det_chunks = record["radar"]["chunks"], record["radar"]["det_chunks"]
+    data = radar.samples(first_idx, n)
+    det = radar.detector(b0, n_det)
+    out: list[dict[str, Any]] = [record]
     for k in range(chunks):
         a, b = k * CHUNK, min(n, (k + 1) * CHUNK)
         out.append(radar_record("radar", "id", run.id, k, chunks, first_idx + a, data[a:b]))

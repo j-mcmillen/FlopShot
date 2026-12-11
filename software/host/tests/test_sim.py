@@ -254,8 +254,11 @@ def test_stop_during_shot_gives_aborted(sim: SimServer, make_client: ClientFacto
     assert c.request("stop").ok
     shot, radar, _, end = _collect_shot(c)
     assert shot.flags["aborted"] is True
-    assert shot.radar["n"] < 7200 and end.chunks == len(radar) == math.ceil(shot.radar["n"] / 450)
-    assert _state(c).reason == "The command 'stop' was given."
+    # Firmware (radar_ring.c): the window keeps its length; the samples that did not arrive
+    # are missing (issue #167).
+    assert shot.radar["n"] == 7200 and 0 < shot.radar["missing"] < 7200
+    assert end.chunks == len(radar) == math.ceil(shot.radar["n"] / 450)
+    assert _state(c).reason == "The command 'stop' was given during a shot."
 
 
 def test_settings_get_set(sim: SimServer, make_client: ClientFactory) -> None:

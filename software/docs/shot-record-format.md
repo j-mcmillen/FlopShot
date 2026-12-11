@@ -831,6 +831,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Controller protocol version 4 (firmware 0.6.0, issue #162). Clarifications, no change of the data: `controller_record` can have the fields `mic_blank_us` and `mic_blanked` (section 5.1); `tee` and `link.txt` apply to protocol version 3 or later (sections 5.1 and 8). The check `impact_time` adds a sentence to its text when `mic_blank_us` is not `null`. Its result does not change. No change of `format_version` (section 10). |
 | 1 | 2026-12 | Club head model with a contact phase (issue #166). `truth.json`: `times.impact_us` has a value for a shot with a contact phase, else `null` (section 13.2); the new field `in_contact` of each flash (section 13.2); `at_rest` means "the flash ends before the impact" (before: "before the launch"; the same for a shot without a contact phase, because then the impact is at the launch); new fields of the object `club` and `separation_us` with the moved times of a played record (sections 13.4 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`: a reader of version 1 can read each file, the old meaning of `at_rest` applies without change to all the records without the club head, and only synthetic records with the club head have a contact phase (a reader that knows `in_contact` can tell these flashes apart). |
 | 1 | 2026-12 | Calibration records, designed, not implemented (issues #168 and #133). New optional folder `calibrations` in the session folder with one folder `<number>_calibration` for each session calibration: `calibration.json`, the calibration frames, `fixture.json` and `link.txt` (section 6.5). New event type `calibration` (section 6.2). A reader that does not know the folder reads the session as before. No change of `format_version` (section 10). |
+| 1 | 2026-12 | A halt (`stop`, `disarm`, fault, end of the arm time) during a played shot (issue #167). `truth.json` of a played record: the new optional object `played.halt` (section 13.5). A played shot with a halt before its first flash has no `truth.json` (sections 13.1 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1296,7 +1297,7 @@ Issue #70 is the record of this section.
 - Positions are lists of 3 numbers in metres. A rotation matrix is a list of 3 rows (vision frames, section 3.1).
 - Times of the controller are microseconds (`_us`), as in `shot.json`. The flash times are the times that the generator used for the images. They are equal to `flash_us` of the frame in `shot.json` and of the controller record.
 - The truth of other objects of the scene (the club head, the legs and the shoes, a marked ball, a background) is in `objects` (section 13.4, task V2-T3). These fields did not change `format_version`.
-- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes.
+- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes. Exception: a played shot with a `stop` or a `disarm` before its first flash has no `truth.json` (section 13.5).
 - Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the calibration record is not defined yet (issue #133), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
 - `format_version` increases only for a change that an older reader cannot read (section 10). A reader that cannot read the `format_version` of the file does not use it, and tells the user.
 
@@ -1498,6 +1499,18 @@ The app writes `truth.json` into each record of a played session (section 6.1, t
 
 - Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us`, `contact_us` and `separation_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`, `contact_time_us`) do not move.
 - `record` and `session_id` are those of the new record.
-- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number).
+- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number), and `halt` (object, only after a `stop` or a `disarm` during the shot, table below).
 
 `offset_us` is the difference of the controller clocks: each controller time of the new record (`shot.json` and `link.txt`) is the time of the source record plus `offset_us`. It is a multiple of 5000 us (one detector block of the radar, so that the radar samples stay on the sample grid of the controller). Thus the flash times relative to the trigger are equal to the source, and `times.flash_us` is equal to `flash_us` of the frame in `shot.json` (section 13.1). The other values (the shot data, the positions, the images of the ball) do not change: the images of the new record have the same pixels as the source.
+
+A halt during a played shot (issue #167, [capture app design](capture-app-design.md), section 14): a `stop`, a `disarm`, a fault of the strobe monitor or the end of the arm time. The simulated controller acts as the firmware:
+
+- The halt came before the first flash: no flash fired. The frame has no ball images (the test cameras give a dark frame), and `flash_us` of the frame is empty. The truth of the source does not agree with this record. Thus the app writes **no** `truth.json` for it. The record is still a record of the played session. The benchmark skips it ("no truth.json").
+- The halt came after the start of the first flash: all the flashes fired (the firmware cannot stop a flash sequence). The frame is the stored image, and the truth is correct for it. `truth.json` has the object `halt` in `played`. A `stop` during the data collection gives a controller record with `aborted` `true` that can be short (missing radar samples, no close edges of the shutters, no microphone time).
+
+| Field of `played.halt` | Type | Meaning |
+| --- | --- | --- |
+| `cause` | text | The first halt: `"stop"`, `"disarm"`, `"fault"` (a fault of the strobe monitor) or `"arm_end"` (the end of the arm time) |
+| `at_us` | number | The controller time (new clock) when the first halt came, not before the camera trigger. If it came during the flash sequence, the strobe disarmed (or found the fault) only at the end of the sequence. |
+| `stop_us` | number or `null` | The controller time (new clock) of a `stop`, also if it was not the first halt. `null` if no `stop` came. |
+| `aborted` | true or false | `true` if the `stop` ended the data collection early: the flag `aborted` of the controller record |

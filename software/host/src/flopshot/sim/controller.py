@@ -39,6 +39,16 @@ before the ``watch`` start record; ``ball present`` sends the ``watch`` stop rec
 (``stop_records_delay_s``); a watch ``set`` in that time waits for IDLE (at most 2.5 s); the
 ``dump_gated`` record only with a complete dump; one ``tick`` record each second (no catch-up);
 the radar detector listens again 250 ms after a gated detection while the gate is closed.
+A halt during a shot (a ``stop``, a ``disarm``, a fault of the strobe monitor or the end of
+the arm time) follows the firmware source (issue #167, ``flopshot.sim.records``, module
+text), for normal and played shots (``flopshot.sim.play.halt_played_records``). The console
+waits for the end of a running flash sequence: the ``ack`` of a ``stop`` or ``disarm`` in the
+sequence, and the lines after it, come at the end of the sequence (``_console``). A fault in
+the sequence is found at its end. Not modelled there: the order of the ``ack`` and the shot
+lines after a ``stop`` is a race in the firmware (the shot task has a higher priority than
+the console); the simulator sends the ``ack`` first. The edges of the shutters stay those of
+the model (a real shutter closes at the end of its exposure, also without a flash).
+
 Not modelled: the refusal "The last watch frame did not end in time", a ``stop`` that arrives
 during the wait of ``ball present`` (the simulator handles the lines one after the other), the
 second decision of ``trig``, the ``late`` watch flashes and the jitter of the frames.
@@ -59,19 +69,25 @@ from typing import TYPE_CHECKING, Any
 from flopshot.link.protocol import dumps_record, parse_request
 from flopshot.sim import settings as cfg
 from flopshot.sim.output import SimOutput
+from flopshot.sim.play import halt_played_records
 from flopshot.sim.radar import BLOCK, FS, SyntheticRadar, sample_index, sample_us
-
-if TYPE_CHECKING:
-    from flopshot.sim.play import SessionPlayer
 from flopshot.sim.records import (
     CAMERA_DELAY_US,
     CHUNK,
     DET_CHUNK,
+    LOCKOUT_POLL_US,
+    NOT_ARMED,
     ShotRun,
+    add_halt,
     det_record,
+    halt_fate,
     radar_record,
+    shot_head,
     shot_records,
 )
+
+if TYPE_CHECKING:
+    from flopshot.sim.play import SessionPlayer
 
 FW_VERSION = "0.6.0-sim"
 PROTO = 4
@@ -113,10 +129,12 @@ MIC_DELAY_US = 6420  # radar trigger to the impact sound, as in make_example.py
 NORMAL_BANK_MV = (13_000, 15_800)
 
 REASON_STOP = "The command 'stop' was given."
+#: Firmware shot.c (task loop): the reason after a ``stop`` during a shot.
+REASON_STOP_SHOT = "The command 'stop' was given during a shot."
 #: The session player (not a firmware text): all records of the session were played.
 PLAYER_END = "Refused: the played session has no more records (simulator)."
-NOT_ARMED = "The strobe is not armed."
-REASON_DISARM = "The strobe is disarmed (the arm time ended, or a disarm or a fault occurred)."
+#: Firmware 0.4.0 and later (shot.c ``disarm_reason``, controller link section 3).
+REASON_DISARM = "The strobe is disarmed (the arm time ended, or a disarm occurred)."
 DEFAULT_FAULT = (
     "FAULT: The bank voltage is 16.02 V, above 15.8 V. The strobe is disarmed. "
     "Disconnect the power supply and examine it. (SIMULATED FAULT)"
@@ -239,6 +257,16 @@ class SimController:
         self._arm_end_us = 0
         self._last_user_us = 0
         self._disarm_after_shot = False
+        # A fault or the end of the arm time during a shot: (reason, fault, watch why). The
+        # lock-out finds the disarmed strobe at its first poll (shot.c 1150-1158).
+        self._lockout_idle: tuple[str, bool, str] | None = None
+        self._lockout_idle_at_us = 0
+        # A fault that the monitor finds at the end of a flash sequence (strobe.c 456-458).
+        self._pending_fault: tuple[int, str] | None = None
+        # The console waits for the end of a flash sequence (strobe_disarm, strobe.c 643-653):
+        # the lines and the acks that wait, and the end of the wait.
+        self._console_until_us: int | None = None
+        self._console: deque[Any] = deque()
         self._shot: ShotRun | None = None
         self._lockout_end_us = 0
         self._next_auto_us = 0
@@ -537,6 +565,29 @@ class SimController:
     def handle_line(self, line: str) -> None:
         """One line from the computer (without the line end)."""
         self.lines_received.append(line)
+        with self._lock:
+            if self._console or self._console_busy():
+                self._console.append(line)  # the console waits for the flash sequence
+                return
+        self._handle(line)
+
+    def _console_busy(self) -> bool:
+        until = self._console_until_us
+        return until is not None and self.clock.now_us() < until
+
+    def _run_console(self) -> None:
+        """The lines and the acks that waited for the end of a flash sequence."""
+        while True:
+            with self._lock:
+                if not self._console or self._console_busy():
+                    return
+                item = self._console.popleft()
+            if callable(item):
+                item()
+            else:
+                self._handle(item)
+
+    def _handle(self, line: str) -> None:
         req: int | None = None
         command = line.strip()
         if line.startswith("@"):
@@ -551,6 +602,7 @@ class SimController:
             gen = self._boot_gen
             self._current_req = req
             result = self._do(command)
+            busy = self._console_busy()
         word = command.split()[0]
         delay = self.output.faults.ack_delay_s.get(word, 0.0)
         if result.then is not None:
@@ -564,24 +616,35 @@ class SimController:
                 result = result.then()
         if delay > 0:
             time.sleep(delay)
-        with self._lock:
-            if gen != self._boot_gen:
-                return  # the controller restarted meanwhile: no answer
-            if req is None:
-                self._send_text(result.text)
-            else:
-                text = result.text
-                if len(text) > MAX_ACK_TEXT:
-                    text = text[: MAX_ACK_TEXT - 3] + "..."
-                ack: dict[str, Any] = {"t": "ack", "req": req, "cmd": word, "ok": result.ok}
-                ack["text"] = text
-                if result.extra:
-                    ack.update(result.extra)
-                if word == "clock" and result.ok:
-                    ack["now_us"] = self.clock.now_us()  # when the record is made
-                self._send_record(ack)
-            if result.after_ack is not None:
-                result.after_ack()
+
+        def send_ack() -> None:
+            with self._lock:
+                if gen != self._boot_gen:
+                    return  # the controller restarted meanwhile: no answer
+                self._send_ack(req, word, result)
+
+        if busy:
+            with self._lock:
+                self._console.appendleft(send_ack)  # after the flash sequence
+            return
+        send_ack()
+
+    def _send_ack(self, req: int | None, word: str, result: _Result) -> None:
+        if req is None:
+            self._send_text(result.text)
+        else:
+            text = result.text
+            if len(text) > MAX_ACK_TEXT:
+                text = text[: MAX_ACK_TEXT - 3] + "..."
+            ack: dict[str, Any] = {"t": "ack", "req": req, "cmd": word, "ok": result.ok}
+            ack["text"] = text
+            if result.extra:
+                ack.update(result.extra)
+            if word == "clock" and result.ok:
+                ack["now_us"] = self.clock.now_us()  # when the record is made
+            self._send_record(ack)
+        if result.after_ack is not None:
+            result.after_ack()
 
     def _do(self, command: str) -> _Result:
         words = command.split()
@@ -650,6 +713,10 @@ class SimController:
         self._idle_now()  # the last records of a stop first
         now = self.clock.now_us()
         end = now + seconds * 1_000_000
+        if not self.armed and self.seq != "idle":
+            # Firmware: not IDLE (a shot or the lock-out after a disarm, a fault or the end of
+            # the arm time): an extension of a disarmed strobe (strobe_check_extend).
+            return _Result(False, f"Refused: {NOT_ARMED}")
         if not self.armed:
             if kind == "auto":
                 return _Result(False, "Refused: an automatic extension cannot start an arm.")
@@ -740,25 +807,80 @@ class SimController:
     def _cmd_stop(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:
             return _Result(True, "Stopped. The sequencer was in IDLE.")
-        self._disarm_soon(REASON_STOP, "stop")
+        in_shot = self._halt_shot("stop")
+        self._disarm_soon(REASON_STOP_SHOT if in_shot else REASON_STOP, "stop")
         return _Result(True, "Stopped.")
 
     def _cmd_disarm(self, args: list[str]) -> _Result:
         if self.seq == "idle" and not self.armed:
             return _Result(True, "Disarmed.")
+        if self._idle_due_us is None and self._halt_shot("disarm"):
+            # Firmware shot.c: run_shot() does not look at a disarm. The shot ends as usual
+            # (its record comes at its time, without aborted), then the sequencer goes to
+            # IDLE without a lock-out (1123-1126). A 'ready' in this time is refused.
+            self.mode = None
+            self._disarm_after_shot = True
+            self._close_gate()
+            return _Result(True, "Disarmed.")
         self._disarm_soon(REASON_DISARM, "disarm")
         return _Result(True, "Disarmed.")
 
+    def _shot_head(self) -> dict[str, Any] | None:
+        """The ``shot`` record of the shot in progress without a halt."""
+        run = self._shot
+        if self.seq != "shot" or run is None:
+            return None
+        if run.played is not None:
+            return run.played.records[0]
+        return shot_head(run, cameras=self.cameras)
+
+    def _halt_shot(self, cause: str, at_us: int | None = None) -> bool:
+        """A halt (``cause``, records.CAUSES) during a shot: keep it in the shot (and in the
+        played shot). True if a shot is in progress (issue #167). The halt is not before the
+        camera trigger: the firmware gives the camera trigger first (shot.c 789-791)."""
+        run = self._shot
+        head = self._shot_head()
+        if run is None or head is None:
+            return False
+        now = self.clock.now_us() if at_us is None else at_us
+        at = max(now, int(head["camera_us"]))
+        seq_end = halt_fate(head, None).seq_end_us
+        planned = head.get("flash_us") or []
+        if cause in ("stop", "disarm") and seq_end is not None and planned[0] <= now < seq_end:
+            # strobe_disarm() waits for the end of the sequence (strobe.c 643-653), and the
+            # console with it: its ack and the next lines come after the sequence.
+            self._console_until_us = seq_end
+        run.halt = add_halt(run.halt, cause, at)
+        if run.played is not None and self.player is not None:
+            played = self.player.halt(run.id, run.halt)
+            if played is not None:
+                run.played = played
+        return True
+
+    def _shot_fate(self) -> Any:
+        run = self._shot
+        head = self._shot_head()
+        if run is None or head is None or run.halt is None:
+            return None
+        return halt_fate(head, run.halt)
+
     def _disarm_soon(self, reason: str, why: str) -> None:
         """stop, disarm: disarmed at once; the sequencer sends its last records (the shot
-        record of a shot that ends, the watch stop, state idle) after the ack."""
+        record of a shot that ends, the watch stop, state idle) after the ack. A ``stop``
+        during the flash sequence acts at the end of the sequence (issue #167)."""
         if self._idle_due_us is not None:
             return
         self.mode = None
         self._close_gate()
         self._idle_args = (reason, why)
-        self._idle_due_us = self.clock.now_us() + round(self.stop_records_delay_s * 1e6)
-        if self.stop_records_delay_s <= 0:
+        now = self.clock.now_us()
+        fate = self._shot_fate()
+        cut = None if fate is None else fate.cut_us
+        start = now if cut is None else max(now, cut)
+        if self._console_until_us is not None:
+            start = max(start, self._console_until_us)
+        self._idle_due_us = start + round(self.stop_records_delay_s * 1e6)
+        if self.stop_records_delay_s <= 0 and start <= now:
             self._idle_now()
 
     def _idle_now(self) -> None:
@@ -859,6 +981,7 @@ class SimController:
         self.seq = "idle"
         self.mode = None
         self._disarm_after_shot = False
+        self._lockout_idle = None
         self._send_record({"t": "state", "state": "idle", "reason": reason, "fault": fault})
 
     def _start_shot(self, trigger: str, now: int) -> ShotRun:
@@ -948,27 +1071,54 @@ class SimController:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            with self._lock:
-                self._tick()
+            self._step()
             time.sleep(self._tick_s)
+
+    def _step(self) -> None:
+        """One step of the sequencer, then the console lines that can run now."""
+        with self._lock:
+            self._tick()
+        self._run_console()
 
     def _tick(self) -> None:
         now = self.clock.now_us()
         if self._idle_due_us is not None and now >= self._idle_due_us:
             self._idle_now()
+        if self._pending_fault is not None and now >= self._pending_fault[0]:
+            text = self._pending_fault[1]
+            self._pending_fault = None
+            self._fault_now(text)
         if self.armed and now >= self._arm_end_us:
             if self.seq == "shot":
-                self._disarm_after_shot = True
+                # The end of the arm time during a shot (issue #167): strobe_flash() refuses
+                # after it (strobe.c 369-372); the lock-out finds the disarm (shot.c 1147).
+                self._halt_shot("arm_end", self._arm_end_us)
+                self.mode = None
+                self._lockout_idle = (REASON_DISARM, False, "disarm")
             else:
                 self._go_idle(REASON_DISARM, fault=False, aborted=False)
-        if self.seq == "shot" and self._shot is not None and now >= self._shot.send_at_us:
+        if (
+            self.seq == "shot"
+            and self._shot is not None
+            and self._idle_due_us is None  # after a stop the shot ends at IDLE
+            and now >= self._shot.send_at_us
+        ):
             self._send_shot(self._shot, aborted=False)
             self._shot = None
             if self._disarm_after_shot:
                 self._go_idle(REASON_DISARM, fault=False, aborted=False)
             else:
                 self.seq = "lockout"
-                self._lockout_end_us = self.clock.now_us() + int(self.settings["lockout_ms"]) * 1000
+                lockout_us = int(self.settings["lockout_ms"]) * 1000
+                self._lockout_end_us = self.clock.now_us() + lockout_us
+                self._lockout_idle_at_us = self.clock.now_us() + min(LOCKOUT_POLL_US, lockout_us)
+        if (
+            self.seq == "lockout"
+            and self._lockout_idle is not None
+            and now >= self._lockout_idle_at_us
+        ):
+            reason, fault, why = self._lockout_idle
+            self._go_idle(reason, fault=fault, aborted=False, why=why)
         if self.seq == "lockout" and now >= self._lockout_end_us:
             self.seq = "ready"
             self._pair = None  # after the lock-out, the state record shows the new pair
@@ -1004,8 +1154,12 @@ class SimController:
     def _send_shot(self, run: ShotRun, *, aborted: bool) -> None:
         played = run.played
         if played is not None and self.player is not None:
-            # A played record: its lines as in the source (also after a stop: not modelled).
-            for record in played.records:
+            # A played record: its lines as in the source, or as the firmware cuts them after
+            # a stop or a disarm (issue #167).
+            records = played.records
+            if run.halt is not None:
+                records = halt_played_records(records, run.halt)
+            for record in records:
                 self._send_record(record)
             self.player.lines_sent(played)
             return
@@ -1141,11 +1295,32 @@ class SimController:
     def inject_fault(self, text: str = DEFAULT_FAULT) -> None:
         """A fault of the strobe monitor: ``fault`` record, disarm, stop of the dump."""
         with self._lock:
-            self._send_record({"t": "fault", "text": text})
-            if self.dump_active:
-                self._dump_abort = "A fault of the strobe monitor stopped the dump."
-            if self.armed or self.seq != "idle":
-                self._go_idle(text, fault=True, aborted=True)
+            head = self._shot_head()
+            now = self.clock.now_us()
+            seq_end = None if head is None else halt_fate(head, None).seq_end_us
+            planned = [] if head is None else head.get("flash_us") or []
+            if seq_end is not None and planned[0] <= now < seq_end:
+                # The monitor waits for the strobe lock (strobe.c 456-458): it finds the
+                # fault at the end of the flash sequence.
+                self._pending_fault = (seq_end, text)
+                return
+            self._fault_now(text)
+
+    def _fault_now(self, text: str) -> None:
+        """The strobe monitor found a fault (under the lock)."""
+        self._send_record({"t": "fault", "text": text})
+        if self.dump_active:
+            self._dump_abort = "A fault of the strobe monitor stopped the dump."
+        if self.seq == "shot" and self._idle_due_us is None and self._halt_shot("fault"):
+            # Firmware (issue #167): the shot continues (strobe_flash() refuses before the
+            # first flash, strobe.c 363-365), its record is complete, and the lock-out finds
+            # the fault at its first poll: go_idle() with the fault text (shot.c 722-737).
+            self.mode = None
+            self._close_gate()
+            self._lockout_idle = (text, True, "fault")
+            return
+        if self.armed or self.seq != "idle":
+            self._go_idle(text, fault=True, aborted=True)
 
     def test_ready(self, seconds: int = 10**6) -> None:
         """Put the sequencer in READY (normal arm) without a command. NOT A FIRMWARE FUNCTION.
@@ -1164,6 +1339,7 @@ class SimController:
             self._arm_end_us = now + seconds * 1_000_000
             self._last_user_us = now
             self._disarm_after_shot = False
+            self._lockout_idle = None
             self.seq = "ready"
             self._next_auto_us = now + int((self.shot_every_s or 0) * 1_000_000)
             self._arm_records(seconds)

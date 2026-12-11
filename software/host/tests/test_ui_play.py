@@ -126,3 +126,81 @@ def test_the_app_records_the_played_session(source: Path, tmp_path: Path) -> Non
             a = load_frame_image(src_dir, read_shot(src_dir).cameras[c].frames[0])
             b = load_frame_image(ref.path, new.cameras[c].frames[0])
             assert np.array_equal(a, b)  # type: ignore[arg-type]
+
+
+def test_a_stop_from_the_app_during_a_played_shot(source: Path, tmp_path: Path) -> None:
+    """Esc in the main window during a played shot (issue #167). The lines of each record come
+    3 s after the trigger here, so the stop comes after the flashes and after the data
+    collection of the firmware, before the record. Firmware shot.c 874: ``aborted`` is set only
+    in the collection loop, so the record is complete with ``aborted`` false; the state record
+    says "... during a shot." (1119-1121). The record passes the checks, and its truth has
+    ``played.halt``. After a new arm the player plays record 2."""
+    import dataclasses
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    qapp()
+    options = ui_app.AppOptions(sim=True, play=source, play_every=0.5, data_root=tmp_path)
+    factory, cleanup = ui_app.make_factory(options)
+    sim = factory.sim  # type: ignore[attr-defined]
+    ctl = sim.server.controller
+    ctl.settings["lockout_ms"] = 100
+    player = sim.player
+    src = player.source
+    player.source = dataclasses.replace(
+        src,
+        records=tuple(dataclasses.replace(r, send_after_us=3_000_000) for r in src.records),
+    )
+    proxy = AppProxy(factory, autostart_timer=False)
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(proxy, Preferences(), store=store, data_root=tmp_path)
+    window.confirm = lambda text: True  # type: ignore[method-assign]
+    try:
+        params = SessionParams("ui-stop", tmp_path, players=["Synth"], club="DR")
+        assert window.start_with(params, Preferences())
+        assert proxy.wait_worker(20.0)
+        proxy.drain()
+        _wait(proxy, lambda: proxy.arm_state is not None and proxy.arm_state.state == "idle")
+        ctl.test_ready()  # simulator only: no arm command
+        _wait(proxy, lambda: player.started == 1)
+        first = player.history[0]
+        radar_end = first.trigger_us + 200_000  # after the radar window (100 ms)
+        _wait(proxy, lambda: ctl.clock.now_us() > radar_end)
+        assert ctl.seq == "shot" and player.sent == 0
+        QTest.keyClick(window.centralWidget(), Qt.Key.Key_Escape)
+        _wait(proxy, lambda: window.shown_number == 1, 10.0)
+        _wait(proxy, lambda: ctl.seq == "idle")
+        stops = [ln for ln in ctl.lines_received if ln.split()[-1] == "stop"]
+        assert stops
+        assert window.verdict_bar.verdict_text == "PASS"
+        ctl.test_ready()  # a new arm
+        _wait(proxy, lambda: window.shown_number == 2, 20.0)
+        assert [p.source.number for p in player.history] == [1, 2]
+        assert window.end_session()
+        assert proxy.wait_worker(30.0)
+        proxy.drain()
+    finally:
+        if proxy.state == "running":
+            proxy.end_session()
+            proxy.wait_worker(30.0)
+        QApplication.instance().removeEventFilter(window)  # type: ignore[union-attr]
+        window.close()
+        window.deleteLater()
+        process_events()
+        cleanup()
+    assert not [ln for ln in ctl.lines_received if is_arm_command(ln)]
+    folder = next(p for p in tmp_path.iterdir() if p.is_dir())
+    data = read_session(folder)
+    r1, r2 = data.records
+    head = json.loads((r1.path / "link.txt").read_text(encoding="utf-8").splitlines()[0][1:])
+    assert head["flags"]["aborted"] is False
+    assert len(head["flash_us"]) == head["flash"]["count"] and head["radar"]["missing"] == 0
+    truth1 = read_truth(r1.path)
+    halt = truth1["played"]["halt"]
+    assert halt["cause"] == "stop" and halt["stop_us"] is not None and halt["aborted"] is False
+    assert truth1["times"]["flash_us"] == read_shot(r1.path).cameras["a"].frames[0].flash_us
+    truth2 = read_truth(r2.path)
+    assert truth2["played"]["record"] == 2 and "halt" not in truth2["played"]
+    head2 = json.loads((r2.path / "link.txt").read_text(encoding="utf-8").splitlines()[0][1:])
+    assert head2["flags"]["aborted"] is False
