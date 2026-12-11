@@ -246,7 +246,7 @@ class OpenGolfSimConfig:
 
 @dataclass(frozen=True, slots=True)
 class OpenGolfSimShotOutcome:
-    """The outcome of one shot that the bridge submitted (docs/opengolfsim-output.md, 4.5).
+    """The outcome of one shot that the bridge submitted (docs/opengolfsim-output.md, section 9).
 
     ``shot``: the values of the payload exactly as the bridge gave them to the output (mph,
     degrees, rpm), after the rule of the values (for example HLA 0 or the default spin).

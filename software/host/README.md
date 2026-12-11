@@ -163,12 +163,12 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
-| `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port. Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. |
+| `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--env` | Show the versions and the clock resolution, then stop |
 
 The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
 
-The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches, never "on") for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
+The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
 ### OpenGolfSim in the app
 
@@ -177,7 +177,8 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - Type the host and the port (default `127.0.0.1` and `3111`), then push Connect. A bad value shows an error and sends nothing. A host that is not this computer gives a warning: the shot data goes to another computer. While the output is on, the host and the port are locked. Push Disconnect to stop the output.
 - The output starts off at each start of the app (except with `--opengolfsim`). It belongs to the session: without a session the tab says that the app connects when a session starts. It stays on for the next session of the same run.
 - "Send estimated values" (on by default: most shots are estimated today) and "When a shot has no spin" ("Do not send", "Send a default spin" with its rpm, "Send 0 rpm") apply at once, also while connected. Select a club in the main window: the club gives the spin of a shot. A shot without a measured direction goes with HLA 0 and the note "direction not measured: sent as 0".
-- The status area shows the connection (OFF, CONNECTING, CONNECTED, DISCONNECTED with the reason; the app tries again), the last sent shot with its values and notes, the result of OpenGolfSim, the last shot that was not sent with its reason, and the last error.
+- The status area shows the connection (OFF, CONNECTING, CONNECTED, DISCONNECTED with the reason; the app tries again), the last sent shot with the values and notes that went (`last_sent_shot` of the status; a later change of a switch does not change them), the result of OpenGolfSim, the last shot that was not sent with its reason, and the last error (it goes when the connection is back). A new session clears it. The window opens no socket and reads no record file.
+- "Send test shot" first says "Test shot queued", then "Test shot sent" with the answer of OpenGolfSim, or "Test shot not sent" with the reason.
 - **Live shots are not sent yet**: the app does not analyse a shot after the capture (Vision 5). Today use "Send test shot" (150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0; only while connected), or `flopshot-opengolfsim-send` for a recorded session. **The test shot is a real shot for OpenGolfSim**: it goes into the OpenGolfSim session. Use the practice range.
 
 ## Camera probe (issue #26)
