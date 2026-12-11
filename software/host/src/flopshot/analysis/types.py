@@ -281,8 +281,15 @@ class Association:
     #: the evidence does not fix the flash numbers (``reasons``).
     ambiguous: bool
     #: Why ``ambiguous`` is set: short codes (``rival``, ``no-line``, ``no-launch``,
-    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``). Empty if not ambiguous.
+    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``, ``hint-conflict``). Empty if
+    #: not ambiguous.
     reasons: tuple[str, ...] = ()
+    #: The range ``(lo, hi)`` of the number of flashes before the impact that the evidence
+    #: permits (``lo <= flashes_at_rest <= hi``). ``lo == hi`` if the count is exact; a wider
+    #: range if the brightness ratio is not near an integer, if the ball at rest is saturated
+    #: (no upper limit: ``hi`` is the largest possible count), or if the two cameras do not
+    #: agree. ``None`` if ``flashes_at_rest`` is ``None``.
+    flashes_at_rest_range: tuple[int, int] | None = None
 
 
 # --- The output of the position step (section 8.3) ----------------------------------------------
