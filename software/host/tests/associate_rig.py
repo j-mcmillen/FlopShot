@@ -1,0 +1,292 @@
+"""Perfect ball observations from the synthetic truth, for the tests of the associate step
+(vision-design.md section 8.2, task V4-T2). Not a test module.
+
+The observations come from the exact image of each ball (``flopshot.synth.shot.shot_truth``):
+the circle of the truth, with a normal noise of ``noise_px`` on ``x``, ``y`` and ``r``. A
+moving image that overlaps the ball at rest is one merged region with it (the realistic case:
+the detector gives one region). The brightness of an image is ``BRIGHTNESS`` for each flash of
+its light. The fuzz (``fuzz``) draws shots over the range of the design and counts the results
+of the step: correct, flagged (``ambiguous``), none (no flash number), and silent wrong (a
+wrong flash number without ``ambiguous``). The review of pull request #174 gave this method
+(probe scripts of the reviewer).
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from functools import cache
+
+import numpy as np
+
+from flopshot.analysis.associate import associate
+from flopshot.analysis.calibration import CameraCalibration, SessionCalibration
+from flopshot.analysis.types import BallObservation, Circle, Flash, FrameDetections
+from flopshot.synth import ShotSpec
+from flopshot.synth.calibration import (
+    synthetic_camera_calibration,
+    synthetic_session_calibration,
+)
+from flopshot.synth.sets import profiles
+from flopshot.synth.sets.build import BALL_Z_M
+from flopshot.synth.shot import ShotTruth, shot_truth
+
+LAUNCH_US = 1_000_000.0
+BRIGHTNESS = 60.0
+#: The kinds of missed images of the fuzz: (camera A, camera B) numbers of missed moving
+#: images, and the special cases.
+MODES = (
+    "none",
+    "one-a",
+    "one-b",
+    "one-each",
+    "two-b",
+    "two-each",
+    "first-both",
+)
+#: The hints of the fuzz without the ball at rest.
+HINTS = ("nothing", "impact", "tee-zone", "session")
+
+
+@dataclass(frozen=True)
+class Shot:
+    profile: str
+    distance_m: float
+    speed_mps: float
+    vla_deg: float
+    hla_deg: float
+    #: The image time of the first flash after the launch, from the launch (us).
+    first_after_us: float
+    before: int
+    scale: float = 1.0
+    dist: tuple[float, float, float, float, float] = (0.0, 0.0, 0.0, 0.0, 0.0)
+
+
+@cache
+def rig(profile: str, distance_m: float, scale: float, dist: tuple[float, ...]):
+    prof = profiles.PROFILES[profile]
+    r, g = profiles.unit(prof, distance_m, scale)
+    if any(dist):
+        r = replace(
+            r,
+            camera_a=replace(r.camera_a, dist=dist),
+            camera_b=replace(r.camera_b, dist=dist),
+        )
+    return prof, r, g, synthetic_camera_calibration(r), synthetic_session_calibration(g, r)
+
+
+def truth(shot: Shot) -> tuple[ShotTruth, tuple[Flash, ...], CameraCalibration, SessionCalibration]:
+    prof, r, g, cal, session = rig(shot.profile, shot.distance_m, shot.scale, shot.dist)
+    spec = ShotSpec(
+        ball_speed_mps=shot.speed_mps,
+        vla_deg=shot.vla_deg,
+        hla_deg=shot.hla_deg,
+        launch_us=LAUNCH_US,
+        spin_rate_rpm=3000.0,
+        spin_axis_deg=0.0,
+        club_speed_mps=shot.speed_mps / 1.45,
+        ball_fixture_m=(0.0, 0.0, BALL_Z_M),
+    )
+    after = prof.count - prof.before
+    pat = profiles.pattern(prof, LAUNCH_US, shot.first_after_us, before=shot.before, after=after)
+    t = shot_truth(spec, g, r, pat)
+    flashes = tuple(Flash(f.frame, f.flash, f.start_us, f.t_us, f.width_us) for f in pat.flashes())
+    return t, flashes, cal, session
+
+
+def observation(cam, x, y, r, brightness, *, merged=False, sat=0.0, rng=None, noise=0.0):
+    if rng is not None and noise > 0.0:
+        x, y, r = x + rng.normal(0, noise), y + rng.normal(0, noise), r + rng.normal(0, noise)
+    return BallObservation(
+        camera=cam,
+        frame=0,
+        x=float(x),
+        y=float(y),
+        r=float(r),
+        confidence=0.9,
+        centre_sigma_px=0.25,
+        r_sigma_px=0.25,
+        brightness=float(brightness),
+        saturated_fraction=sat,
+        arc_deg=360.0,
+        merged=merged,
+    )
+
+
+def perfect(
+    t: ShotTruth,
+    cal: CameraCalibration,
+    *,
+    rest: bool = True,
+    drop: Mapping[str, set[int]] | None = None,
+    rng: np.random.Generator | None = None,
+    noise: float = 0.0,
+    extra: Mapping[str, list[BallObservation]] | None = None,
+    decline: float = 0.02,
+) -> tuple[list[FrameDetections], dict[int, object]]:
+    """The observations of the two cameras and the truth of each (``id`` of the observation
+    to ``"rest"``, the flash number, or ``"junk"``). ``drop``: the flash numbers of the moving
+    images that the detector misses, for each camera. ``decline``: the brightness of a moving
+    image falls by this fraction for each flash number (the light of the strobe changes along
+    the path)."""
+    drop = drop or {}
+    dets, want = [], {}
+    n_rest = sum(f.at_rest for f in t.flashes)
+    for cam in ("a", "b"):
+        w, h = cal.cameras[cam].width_px, cal.cameras[cam].height_px
+        balls = []
+        rp = t.at_rest_images[cam]
+        rest_obs = None
+        if n_rest and rest:
+            rest_obs = observation(
+                cam, rp.outline_x_px, rp.outline_y_px, rp.outline_r_px, BRIGHTNESS * n_rest,
+                rng=rng, noise=noise,
+            )  # fmt: skip
+        for f in t.flashes:
+            if f.at_rest or f.flash.flash in drop.get(cam, ()):
+                continue
+            p = f.images[cam]
+            if not (0 <= p.outline_x_px < w and 0 <= p.outline_y_px < h):
+                continue
+            gap = math.hypot(p.outline_x_px - rp.outline_x_px, p.outline_y_px - rp.outline_y_px)
+            if n_rest and gap < p.outline_r_px + rp.outline_r_px + 1.0:
+                if rest_obs is not None:
+                    rest_obs = replace(
+                        rest_obs, merged=True, brightness=rest_obs.brightness + BRIGHTNESS
+                    )
+                continue
+            o = observation(
+                cam, p.outline_x_px, p.outline_y_px, p.outline_r_px,
+                BRIGHTNESS * (1.0 - decline * f.flash.flash), rng=rng, noise=noise,
+            )  # fmt: skip
+            balls.append(o)
+            want[id(o)] = f.flash.flash
+        if rest_obs is not None:
+            balls.append(rest_obs)
+            want[id(rest_obs)] = "rest"
+        for e in (extra or {}).get(cam, ()):
+            balls.append(e)
+            want[id(e)] = "junk"
+        dets.append(FrameDetections(cam, 0, "ok", tuple(balls), (), 8.0, "perfect", "0"))
+    return dets, want
+
+
+def tee_zones(t: ShotTruth, rng: np.random.Generator, radius_radii: float = 1.5) -> dict:
+    """Tee zones around the ball at rest: a radius of ``radius_radii`` ball radii, the centre
+    anywhere within half of it from the ball (the zone is only approximate)."""
+    out = {}
+    for cam in ("a", "b"):
+        rp = t.at_rest_images[cam]
+        zr = radius_radii * rp.outline_r_px
+        a, s = rng.uniform(0, 2 * math.pi), 0.5 * zr * math.sqrt(rng.uniform())
+        out[cam] = Circle(rp.outline_x_px + s * math.cos(a), rp.outline_y_px + s * math.sin(a), zr)
+    return out
+
+
+def classify(result, dets: list[FrameDetections], want: dict[int, object]) -> tuple[str, list]:
+    """``"correct"``, ``"flagged"``, ``"none"`` or ``"silent"`` (a wrong number without the
+    flag), and the wrong labels."""
+    good, wrong = 0, []
+    for d in dets:
+        cam = d.camera
+        labels = {id(i.obs): i.flash for i in result.moving[cam]}
+        rest = result.at_rest[cam]
+        for b in d.balls:
+            got = "rest" if rest is not None and rest.obs is b else labels.get(id(b))
+            if got is None:
+                continue
+            if got == want[id(b)]:
+                good += 1
+            else:
+                wrong.append(f"{cam}:{want[id(b)]}->{got}")
+    if result.ambiguous:
+        return "flagged", wrong
+    if wrong:
+        return "silent", wrong
+    return ("correct" if good else "none"), wrong
+
+
+def draw_shot(rng: np.random.Generator, profile: str, scale: float = 1.0) -> Shot:
+    """A shot over the range of the design: speed 20 to 80 m/s, VLA 0 to 40 degrees, HLA -8 to
+    8 degrees, distance 0.5 to 0.7 m, 1 to 3 flashes at rest, the launch at a random time
+    between two flashes (one shot in five: at the time of a flash, the last flash at rest ends
+    1 us before the launch or the first flash after it starts 1 us after the launch)."""
+    prof = profiles.PROFILES[profile]
+    period = prof.period_us
+    first_after = float(rng.uniform(7.0, period - 7.0))
+    u = rng.uniform()
+    if u < 0.1:
+        first_after = float(period - 7.0)
+    elif u < 0.2:
+        first_after = 7.0
+    return Shot(
+        profile,
+        float(rng.uniform(0.5, 0.7)),
+        float(rng.uniform(20.0, 80.0)),
+        float(rng.uniform(0.0, 40.0)),
+        float(rng.uniform(-8.0, 8.0)),
+        first_after,
+        int(rng.integers(1, 4)),
+        scale,
+    )
+
+
+def _drop(rng: np.random.Generator, mode: str, moving: list[int]) -> dict[str, set[int]]:
+    def pick(k: int) -> set[int]:
+        return {int(v) for v in rng.choice(moving, size=min(k, len(moving)), replace=False)}
+
+    if mode == "one-a":
+        return {"a": pick(1)}
+    if mode == "one-b":
+        return {"b": pick(1)}
+    if mode == "one-each":
+        return {"a": pick(1), "b": pick(1)}
+    if mode == "two-b":
+        return {"b": pick(2)}
+    if mode == "two-each":
+        return {"a": pick(2), "b": pick(2)}
+    if mode == "first-both":
+        return {"a": {moving[0]}, "b": {moving[0]}}
+    return {}
+
+
+def trial(
+    shot: Shot, mode: str, rng: np.random.Generator, *, noise: float = 0.25, hint: str | None = None
+) -> tuple[str, list, object]:
+    """One shot of the fuzz. ``hint`` not None: the ball at rest is not found, and the hint is
+    ``nothing``, ``impact`` (the microphone: launch - 225 us +- 300 us), ``tee-zone`` or
+    ``session`` (the session calibration)."""
+    t, flashes, cal, session = truth(shot)
+    moving = [f.flash.flash for f in t.flashes if not f.at_rest]
+    drop = _drop(rng, mode, moving)
+    dets, want = perfect(t, cal, rest=hint is None, drop=drop, rng=rng, noise=noise)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    kw: dict[str, object] = {}
+    if hint == "impact":
+        kw["impact_us"] = LAUNCH_US - 225.0 + float(rng.uniform(-300.0, 300.0))
+    elif hint == "tee-zone":
+        kw["tee_zones"] = tee_zones(t, rng)
+    elif hint == "session":
+        kw["session_calibration"] = session
+    result = associate(dets, flashes, cal, image_sizes=sizes, **kw)
+    kind, wrong = classify(result, dets, want)
+    return kind, wrong, result
+
+
+def fuzz(
+    trials: int, seed: int, profile: str, mode: str, *, hint: str | None = None, scale: float = 1.0
+) -> tuple[Counter, list]:
+    """``trials`` shots of one profile and one kind of missed images: the counts of the kinds
+    of results, and the silent wrong cases (shot, wrong labels)."""
+    rng = np.random.default_rng([seed, trials, len(profile), len(mode), len(hint or "")])
+    counts: Counter = Counter()
+    silent = []
+    for _ in range(trials):
+        shot = draw_shot(rng, profile, scale)
+        kind, wrong, _ = trial(shot, mode, rng, hint=hint)
+        counts[kind] += 1
+        if kind == "silent":
+            silent.append((shot, wrong))
+    return counts, silent

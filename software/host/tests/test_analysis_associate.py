@@ -10,8 +10,10 @@ import logging
 import math
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
+import associate_rig as rig
 import numpy as np
 import pytest
 
@@ -173,19 +175,50 @@ def expected(cal: CameraCalibration, sc: Scene, camera: str) -> dict[tuple[float
 # ---------------------------------------------------------------- geometry
 
 
-def test_the_sphere_inversion_gives_back_the_centre_and_the_distance():
-    model = CameraModel(dist=(-0.12, 0.05, 0.0005, -0.0003, 0.0))
-    pts = np.array([[-0.20, 0.10, 0.45], [0.0, 0.0, 0.7], [0.25, -0.15, 0.55]])
+def _points(rng: np.random.Generator, n: int, model: CameraModel) -> np.ndarray:
+    """Ball centres over the whole image, 0.45 to 0.75 m from the camera."""
+    z = rng.uniform(0.45, 0.75, n)
+    x = rng.uniform(-0.5, 0.5, n) * z * 1280 / model.fx_px
+    y = rng.uniform(-0.5, 0.5, n) * z * 800 / model.fy_px
+    return np.column_stack([x, y, z])
+
+
+@pytest.mark.parametrize("k1", [0.0, -0.12, -0.3])
+def test_the_sphere_inversion_is_exact_with_a_strong_lens_distortion(k1):
+    # F4 of the review: the inversion was an approximation with distortion (0.36 px at
+    # k1 = -0.12, 1.27 px at k1 = -0.3). Now it is the inverse of sphere_circles.
+    dist = (k1, 0.05, 0.0005, -0.0003, 0.0) if k1 else (0.0, 0.0, 0.0, 0.0, 0.0)
+    model = CameraModel(dist=dist)
+    pts = _points(np.random.default_rng(3), 200, model)
     circles = sphere_circles(model, pts, BALL_RADIUS_M)
     d, alpha = sphere_from_circles(model, circles[:, 0], circles[:, 1], circles[:, 2])
-    dist = BALL_RADIUS_M / np.sin(alpha)
-    back = d * dist[:, None]
-    # The local scale of the distortion is an approximation: below 1 mm at these points.
-    assert np.max(np.linalg.norm(back - pts, axis=1)) < 1e-3
-    # The direction is much better than the depth.
-    true_dir = pts / np.linalg.norm(pts, axis=1)[:, None]
-    angle = np.arccos(np.clip(np.sum(d * true_dir, axis=1), -1, 1))
-    assert np.max(angle) * model.fx_px < 0.2  # px
+    back = d * (BALL_RADIUS_M / np.sin(alpha))[:, None]
+    assert np.max(np.linalg.norm(back - pts, axis=1)) < 1e-6  # m
+    again = sphere_circles(model, back, BALL_RADIUS_M)
+    assert np.max(np.abs(again - circles)) < 1e-3  # px
+
+
+@pytest.mark.parametrize("k1", [0.0, -0.12, -0.3])
+def test_the_circle_of_sphere_circles_is_the_circle_of_the_synthetic_truth(k1):
+    # The definition of the circle is the definition of the synthetic truth (the image label).
+    from flopshot.synth.camera import CameraModel as SynthModel
+    from flopshot.synth.projection import project_sphere
+
+    dist = (k1, 0.05, 0.0005, -0.0003, 0.0) if k1 else (0.0, 0.0, 0.0, 0.0, 0.0)
+    model = CameraModel(dist=dist)
+    synth = SynthModel(
+        fx_px=model.fx_px,
+        fy_px=model.fy_px,
+        cx_px=model.cx_px,
+        cy_px=model.cy_px,
+        dist=dist,
+        width_px=1280,
+        height_px=800,
+    )
+    pts = _points(np.random.default_rng(4), 50, model)
+    truth = [project_sphere(synth, p, BALL_RADIUS_M) for p in pts]
+    want = np.array([[t.outline_x_px, t.outline_y_px, t.outline_r_px] for t in truth])
+    assert np.max(np.abs(sphere_circles(model, pts, BALL_RADIUS_M) - want)) < 1e-6
 
 
 def test_the_sphere_correction_is_needed_for_the_epipolar_check():
@@ -296,9 +329,13 @@ def test_without_a_calibration_the_step_uses_the_nominal_lens_and_makes_no_pairs
     assert result.pairs == ()
 
 
-def test_without_the_ball_at_rest_the_numbers_are_ambiguous_and_the_impact_time_decides():
+@pytest.mark.parametrize("error_us", [-300.0, 0.0, 300.0])
+def test_without_the_ball_at_rest_the_numbers_are_ambiguous_and_the_impact_time_decides(
+    error_us,
+):
     cal = calibration(8.0)
-    sc = scene(7, 2000, 1, 33.0, launch_fraction=0.25, rest=(-0.10, 0.05, 0.5))
+    # The launch in the middle between two flashes (1000 us from each).
+    sc = scene(7, 2000, 1, 33.0, launch_fraction=0.5, rest=(-0.10, 0.05, 0.5))
     a = [o for o in observe(cal, sc, "a") if o.brightness < 1.5 * MOVING_BRIGHTNESS]
     dets = [detections("a", a), detections("b", (), status="no_image")]
     result = associate(dets, sc.flashes, cal)
@@ -307,10 +344,25 @@ def test_without_the_ball_at_rest_the_numbers_are_ambiguous_and_the_impact_time_
     assert result.at_rest["a"] is None
     nums = sorted(i.flash for i in result.moving["a"])
     assert nums == list(range(nums[0], nums[0] + 5))
-    # The impact time from the microphone gives the launch time.
-    hinted = associate(dets, sc.flashes, cal, impact_us=sc.launch_us)
+    # The impact time from the microphone gives the launch time. A realistic microphone time
+    # (F3 of the review): the impact is half the contact time (225 us) before the launch, with
+    # an error of up to 300 us. The window of the launch is +-600 us (2 sigma).
+    impact = sc.launch_us - 225.0 + error_us
+    hinted = associate(dets, sc.flashes, cal, impact_us=impact)
     assert labels(hinted, "a") == expected(cal, sc, "a")
     assert not hinted.ambiguous
+
+
+def test_a_flash_in_the_window_of_the_microphone_gives_ambiguous():
+    # The launch 500 us after a flash: the window of the microphone (+-600 us) contains that
+    # flash, thus the impact time cannot tell if that flash was before the launch.
+    cal = calibration(8.0)
+    sc = scene(7, 2000, 1, 33.0, launch_fraction=0.25, rest=(-0.10, 0.05, 0.5))
+    a = [o for o in observe(cal, sc, "a") if o.brightness < 1.5 * MOVING_BRIGHTNESS]
+    dets = [detections("a", a), detections("b", (), status="no_image")]
+    hinted = associate(dets, sc.flashes, cal, impact_us=sc.launch_us - 225.0)
+    wrong = {k: v for k, v in labels(hinted, "a").items() if v != expected(cal, sc, "a")[k]}
+    assert hinted.ambiguous or not wrong
 
 
 def test_the_count_of_flashes_at_rest_comes_from_the_brightness():
@@ -374,6 +426,117 @@ def test_merged_regions_are_not_moving_images():
     result = associate([detections("a", [*a, blob])], sc.flashes, cal)
     assert all(i.obs is not blob for i in result.moving["a"])
     assert labels(result, "a") == expected(cal, sc, "a")
+
+
+# ---------------------------------------------------------------- the review of PR #174
+
+
+def _rig_run(shot, drop=None, *, decline=0.02, **kw):
+    t, flashes, cal, _ = rig.truth(shot)
+    dets, want = rig.perfect(t, cal, drop=drop, decline=decline)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    result = associate(dets, flashes, cal, image_sizes=sizes, **kw)
+    return rig.classify(result, dets, want), result
+
+
+@pytest.mark.parametrize(
+    ("name", "shot", "drop"),
+    [
+        # F1 of the review: two times the speed (the old step gave 2 x 35 m/s, no flag).
+        ("factor-2", rig.Shot("study", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
+        # F1: the flash numbers shifted by one (the old margin was exactly 1.0, no flag).
+        ("shift", rig.Shot("study", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
+        # The same flash missed in the two cameras: the old step took an image as the ball at
+        # rest and the true ball at rest (behind it on the path) was not used.
+        ("rest-behind", rig.Shot("study", 0.547, 34.6, 33.5, 0.8, 968.0, 2), {"a": {5}, "b": {5}}),
+    ],
+)
+def test_the_cases_of_the_review_get_the_true_flash_numbers(name, shot, drop):
+    for decline in (0.0, 0.02):
+        (kind, wrong), _ = _rig_run(shot, drop, decline=decline)
+        assert (kind, wrong) == ("correct", []), (name, decline)
+
+
+def test_the_fuzz_gives_no_wrong_flash_number_without_the_flag():
+    # F1 of the review: a deterministic fuzz over the range of the design (both profiles,
+    # 0.5 to 0.7 m, 20 to 80 m/s, VLA 0 to 40, HLA -8 to 8 degrees, 1 to 3 flashes at rest,
+    # the launch at any time and at a flash, 0.25 px noise, 0, 1 or 2 missed images in one
+    # or both cameras, without the ball at rest with each hint). A wrong flash number must
+    # have ``ambiguous``. The larger run by hand: see the pull request.
+    silent = []
+    for profile, trials in (("default", 12), ("study", 3)):
+        for mode in rig.MODES:
+            _, s = rig.fuzz(trials, 7, profile, mode)
+            silent += s
+        for hint in rig.HINTS:
+            _, s = rig.fuzz(trials, 7, profile, "none", hint=hint)
+            silent += s
+    assert silent == []
+
+
+def test_the_step_is_correct_with_a_strong_lens_distortion():
+    # F4 of the review: the pairs and the lines use the exact inversion with distortion.
+    for k1, dist_m in ((-0.12, 0.5), (-0.3, 0.7)):
+        shot = rig.Shot("study", dist_m, 45.0, 15.0, 3.0, 700.0, 2, dist=(k1, 0.05, 0.0, 0.0, 0.0))
+        (kind, wrong), result = _rig_run(shot)
+        assert (kind, wrong) == ("correct", []), k1
+        assert result.pairs and max(p.epipolar_px for p in result.pairs) < 0.05
+
+
+def test_without_the_ball_at_rest_and_without_a_hint_the_step_sets_ambiguous():
+    # F6 of the review: the old step took the first flash after the first flash at rest
+    # without a flag. Now the hints give the launch window; without a hint: ambiguous.
+    shot = rig.Shot("study", 0.6, 40.0, 15.0, 2.0, 900.0, 2)
+    t, flashes, cal, session = rig.truth(shot)
+    dets, want = rig.perfect(t, cal, rest=False)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    alone = associate(dets, flashes, cal, image_sizes=sizes)
+    assert rig.classify(alone, dets, want)[0] == "flagged"
+    zones = rig.tee_zones(t, np.random.default_rng(0), radius_radii=1.0)
+    for kw in (
+        {"impact_us": rig.LAUNCH_US - 225.0},
+        {"tee_zones": zones},
+        {"session_calibration": session},
+    ):
+        result = associate(dets, flashes, cal, image_sizes=sizes, **kw)
+        kind, wrong = rig.classify(result, dets, want)
+        assert wrong == [] or kind == "flagged", kw
+
+
+def test_the_radar_speed_never_clears_ambiguous_and_needs_its_uncertainty():
+    # F6 of the review: the side radar measures a part of the speed: a lower limit only, with
+    # its uncertainty; without the uncertainty the step does not use it.
+    cal = calibration(8.0)
+    sc = scene(7, 2000, 1, 33.0, launch_fraction=0.25, rest=(-0.10, 0.05, 0.5))
+    a = [o for o in observe(cal, sc, "a") if o.brightness < 1.5 * MOVING_BRIGHTNESS]
+    dets = [detections("a", a), detections("b", (), status="no_image")]
+    base = associate(dets, sc.flashes, cal)
+    no_sigma = associate(dets, sc.flashes, cal, radar_ball_speed_mps=33.0)
+    assert labels(no_sigma, "a") == labels(base, "a")
+    with_sigma = associate(
+        dets, sc.flashes, cal, radar_ball_speed_mps=30.0, radar_ball_speed_sigma_mps=1.0
+    )
+    assert base.ambiguous and no_sigma.ambiguous and with_sigma.ambiguous
+
+
+@pytest.mark.parametrize("count", [8, 16])
+def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
+    # F5 of the review: 16 equal images on one image line and 8 or 16 flashes took up to
+    # minutes. The search budget limits the time; then the result is ambiguous. (Measured:
+    # 0.25 s or less on the development PC; the limit has a margin for slow test machines.)
+    cal = calibration(8.0)
+    flashes = tuple(Flash(0, k, k * 2000, k * 2000 + 6.0, 12) for k in range(count))
+    dets = [
+        detections(
+            c,
+            [ball(c, 100 + 60.0 * k, 500 - 12.0 * k, 45.0, MOVING_BRIGHTNESS) for k in range(16)],
+        )
+        for c in ("a", "b")
+    ]
+    start = time.perf_counter()
+    result = associate(dets, flashes, cal)
+    assert time.perf_counter() - start < 2.0
+    assert result.ambiguous
 
 
 # ---------------------------------------------------------------- the flashes of a record
@@ -440,6 +603,58 @@ def test_the_impact_time_is_the_microphone_time_minus_the_sound_delay():
     assert impact_from_microphone(rec, 2900.0) == pytest.approx(2100.0)
     assert impact_from_microphone(rec, None) is None
     assert impact_from_microphone(record([0], [0], {}), 2900.0) is None
+    # F8 of the review: a negative or not finite sound delay is not a delay.
+    assert impact_from_microphone(rec, -10.0) is None
+    assert impact_from_microphone(rec, math.nan) is None
+    assert impact_from_microphone(record([0], [0], {"mic_us": "5000"}), 2900.0) is None
+
+
+def test_an_empty_list_of_camera_a_does_not_win_over_the_list_of_camera_b(caplog):
+    # F8 of the review: an empty list of camera A gave a frame without flashes.
+    rec = record([], [100, 2100, 4100], {FLASH_KEY: {"width_us": 12}})
+    with caplog.at_level(logging.WARNING, logger="flopshot.analysis.associate"):
+        flashes = record_flashes(rec)
+    assert [f.start_us for f in flashes] == [100, 2100, 4100]
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("one list is empty" in m and "camera B is used" in m for m in messages)
+
+
+def test_different_lists_without_a_controller_list_give_no_flashes_with_a_warning(caplog):
+    # F8 of the review: the old warning said that the controller list was used, also when the
+    # record had no controller list.
+    rec = record([100, 1600], [100, 1700], {FLASH_KEY: {"width_us": 12}})
+    with caplog.at_level(logging.WARNING, logger="flopshot.analysis.associate"):
+        flashes = record_flashes(rec)
+    assert flashes == ()
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("no controller list" in m for m in messages)
+    assert not any("controller record is used" in m for m in messages)
+
+
+@pytest.mark.parametrize(
+    "controller",
+    [
+        {"frame_flash_us": "abc"},
+        {"frame_flash_us": [["x", 1]]},
+        {"frame_flash_us": [None]},
+        {"frame_flash_us": [[100, math.inf]]},
+        {"flash_us": {"a": 1}},
+        {FLASH_KEY: {"width_us": "wide"}},
+        "not a mapping",
+    ],
+)
+def test_a_malformed_controller_record_gives_no_exception(controller):
+    rec = record([100, 1600], [100, 1700], controller)
+    assert record_flashes(rec) == ()
+
+
+def test_a_malformed_or_decreasing_frame_list_is_not_used(caplog):
+    rec = record(["a", "b"], [100, 1600], {FLASH_KEY: {"width_us": 12}})
+    with caplog.at_level(logging.WARNING, logger="flopshot.analysis.associate"):
+        assert [f.start_us for f in record_flashes(rec)] == [100, 1600]
+    assert any("not a list of numbers" in r.getMessage() for r in caplog.records)
+    rec = record([1600, 100], [1600, 100], {FLASH_KEY: {"width_us": 12}})
+    assert record_flashes(rec) == ()
 
 
 # ---------------------------------------------------------------- the input types
@@ -458,9 +673,17 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
+    assert SETTINGS_VERSION == "0.2.0"
     assert s.centre_sigma_floor_px > 0.0
-    assert s.ambiguity_score > s.missing_rest_penalty
     assert s.ambiguity_score > s.first_missing_penalty
+    # A missed image and one more flash at rest are equally probable: equal penalties, thus
+    # the two assignments are ambiguous (F1 of the review).
+    assert s.rest_count_penalty == s.missing_image_penalty
+    # An unused image on the path is evidence against the line: more than one image of the
+    # line is worth (F1 of the review: the penalty 3 > the image weight 2).
+    assert s.unused_on_path_penalty > s.image_weight
+    assert s.missing_image_penalty > s.image_weight
+    assert 0 < s.search_budget and 0 < s.lines_evaluated_max
 
 
 def test_the_new_modules_do_not_import_qt():

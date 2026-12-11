@@ -14,13 +14,13 @@ not read files and it does not use a clock (section 12.1).
   the images (``geometry.sphere_from_circles``), with the depth from the radius as a weak
   part. Thus the test is correct also for cameras that are turned toward each other, where the
   spaces in the image are not in proportion to the times (perspective).
-- The ball at rest gives the launch time: the time at which the fitted movement passes it. The
-  flashes before the launch are at rest; each flash after the launch must have an image, or a
-  fact must explain the missing image (outside the image or near its edge, an overlap with an
-  other object, the club head). The brightness of the ball at rest gives the number of flashes
-  at rest (step 6).
-- The two cameras are decided together: the launch time is the same for the two cameras, and
-  the images of one flash must pass the epipolar check (step 7).
+- Each hypothesis is scored with all the evidence: the images that it uses, the flashes without
+  an image, and the ball observations that it does not use but that are on its path. The ball at
+  rest, the impact time of the microphone, the tee zone and the session calibration give the
+  launch time; the flashes before the launch are at rest.
+- The two cameras are decided together: the launch time is the same, the images of one flash
+  must pass the epipolar check, and the movements of the two cameras must agree in 3D.
+- If an assignment with other flash numbers is almost as good, the step sets ``ambiguous``.
 
 Right-handed players only (vision-design.md section 13).
 """
@@ -36,11 +36,13 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from flopshot.analysis.calibration import CameraCalibration, CameraModel
+from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.geometry import (
+    camera_pose,
     down_cam,
     epipolar_distance_px,
     nominal_camera_model,
+    rays_cam,
     sphere_circles,
     sphere_from_circles,
 )
@@ -71,8 +73,10 @@ log = logging.getLogger(__name__)
 
 #: The firmware default of the flash width (us), for a record without the width (section 6.3).
 FLASH_WIDTH_DEFAULT_US = 12
-#: The number of the best hypotheses of each camera for the joint search of the two cameras.
-_HYPOTHESES_PER_CAMERA = 40
+#: The number of the best line hypotheses of each camera for the joint search of the two
+#: cameras, and of the best hypotheses with one moving image.
+_HYPOTHESES_PER_CAMERA = 30
+_SINGLE_HYPOTHESES_PER_CAMERA = 6
 #: A missing image is explained by an other object if the two circles are nearer than the sum
 #: of the radii plus this distance (px): the two images are one region for the detector.
 _OVERLAP_GAP_PX = 2.0
@@ -84,14 +88,38 @@ _REST_OVERLAP_RADII = 2.2
 # ---------------------------------------------------------------- the flashes (section 6.3)
 
 
+def _number(value: object) -> float | None:
+    """A finite number of a record, or None (a bool is not a number)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
+def _int_list(value: object) -> list[int] | None:
+    """A list of flash times as int, or None if the value is not a list of finite numbers."""
+    if not isinstance(value, list | tuple):
+        return None
+    out = []
+    for v in value:
+        num = _number(v)
+        if num is None:
+            return None
+        out.append(int(num))
+    return out
+
+
 def _flash_width_us(record: ShotRecord) -> int:
-    rec = record.controller_record or {}
+    rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
     info = rec.get(FLASH_KEY)
-    if isinstance(info, Mapping) and isinstance(info.get("width_us"), int | float):
-        return int(info["width_us"])
-    settings = record.controller_settings or {}
-    if isinstance(settings.get("flash_width_us"), int | float):
-        return int(settings["flash_width_us"])
+    if isinstance(info, Mapping):
+        width = _number(info.get("width_us"))
+        if width is not None and width > 0.0:
+            return int(width)
+    settings = record.controller_settings if isinstance(record.controller_settings, Mapping) else {}
+    width = _number(settings.get("flash_width_us"))
+    if width is not None and width > 0.0:
+        return int(width)
     log.warning(
         "record %s: no flash width in the record; the firmware default %d us is used",
         record.number,
@@ -101,45 +129,91 @@ def _flash_width_us(record: ShotRecord) -> int:
 
 
 def _controller_flash_us(record: ShotRecord, frame: int) -> list[int] | None:
-    rec = record.controller_record or {}
+    """The flash times of a frame in the controller record, or None (not there, or not a list
+    of numbers)."""
+    rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
     lists = rec.get("frame_flash_us")
-    if isinstance(lists, list) and frame < len(lists) and isinstance(lists[frame], list):
-        return [int(v) for v in lists[frame]]
-    if frame == 0 and isinstance(rec.get("flash_us"), list):
-        return [int(v) for v in rec["flash_us"]]
+    if isinstance(lists, list | tuple) and 0 <= frame < len(lists):
+        return _int_list(lists[frame])
+    if frame == 0 and "flash_us" in rec:
+        return _int_list(rec.get("flash_us"))
     return None
+
+
+def _chosen_flash_us(record: ShotRecord, frame: int, lists: Mapping[str, list[int]]) -> list[int]:
+    """The flash times of one frame (section 6.3 rules)."""
+    a, b = lists.get("a"), lists.get("b")
+    if a is None or b is None or a == b:
+        return a if a is not None else (b or [])
+    controller = _controller_flash_us(record, frame)
+    if controller is not None:
+        log.warning(
+            "record %s frame %d: the flash times of camera A and camera B differ; the list of "
+            "the controller record is used",
+            record.number,
+            frame,
+        )
+        return controller
+    if not a or not b:
+        cam = "B" if not a else "A"
+        log.warning(
+            "record %s frame %d: the flash times of camera A and camera B differ, one list is "
+            "empty and the record has no controller list; the list of camera %s is used",
+            record.number,
+            frame,
+            cam,
+        )
+        return a or b
+    log.warning(
+        "record %s frame %d: the flash times of camera A and camera B differ and the record has "
+        "no controller list; the frame gets no flashes (the times are not known)",
+        record.number,
+        frame,
+    )
+    return []
 
 
 def record_flashes(record: ShotRecord) -> tuple[Flash, ...]:
     """The flashes of all the frames of a shot record (vision-design.md section 6.3).
 
-    The list ``flash_us`` of the frame of camera A; if that frame is missing, of camera B. If
-    the two lists are not equal, the list of the controller record (``frame_flash_us``, or
-    ``flash_us`` for frame 0), with a warning in the log. The width comes from
-    ``controller_record.flash.width_us``, else from ``settings.controller.flash_width_us``.
-    The intervals can be different: the times of ``flash_us`` are used as they are.
+    - The list ``flash_us`` of the frame of camera A; if that frame is missing, of camera B.
+    - If the two lists are not equal: the list of the controller record (``frame_flash_us``, or
+      ``flash_us`` for frame 0), with a warning in the log. Without a controller list: the list
+      that is not empty if one is empty, else no flashes for that frame (the times are not
+      known), each with a warning.
+    - A list that is not a list of numbers, or that does not increase, is not used (a warning;
+      no exception: the analysis runs live).
+    - The width comes from ``controller_record.flash.width_us``, else from
+      ``settings.controller.flash_width_us``, else the firmware default.
+    - The intervals can be different: the times of ``flash_us`` are used as they are.
     """
     width = _flash_width_us(record)
     frames: dict[int, dict[str, list[int]]] = {}
     for cam in CAMERAS:
         cam_rec = record.cameras.get(cam)
         for fr in cam_rec.frames if cam_rec is not None else ():
-            if fr.status == "ok":
-                frames.setdefault(fr.frame, {})[cam] = list(fr.flash_us)
+            if fr.status != "ok":
+                continue
+            values = _int_list(fr.flash_us)
+            if values is None:
+                log.warning(
+                    "record %s camera %s frame %s: flash_us is not a list of numbers; not used",
+                    record.number,
+                    cam,
+                    fr.frame,
+                )
+                continue
+            frames.setdefault(fr.frame, {})[cam] = values
     out: list[Flash] = []
     for frame in sorted(frames):
-        lists = frames[frame]
-        chosen = lists.get("a", lists.get("b", []))
-        if "a" in lists and "b" in lists and lists["a"] != lists["b"]:
-            controller = _controller_flash_us(record, frame)
+        chosen = _chosen_flash_us(record, frame, frames[frame])
+        if any(b <= a for a, b in zip(chosen, chosen[1:], strict=False)):
             log.warning(
-                "record %s frame %d: the flash times of camera A and camera B differ; the "
-                "list of the controller record is used",
+                "record %s frame %d: the flash times do not increase; the frame gets no flashes",
                 record.number,
                 frame,
             )
-            if controller is not None:
-                chosen = controller
+            chosen = []
         for k, start in enumerate(chosen):
             out.append(Flash(frame, k, int(start), int(start) + width / 2.0, width))
     return tuple(out)
@@ -148,13 +222,14 @@ def record_flashes(record: ShotRecord) -> tuple[Flash, ...]:
 def impact_from_microphone(record: ShotRecord, sound_delay_us: float | None) -> float | None:
     """The impact time (controller us) from the microphone: ``mic_us`` of the controller record
     minus the sound delay from the ball to the microphone (section 6.4, ``sound_delay_us``).
-    ``None`` if one of them is not known. A hint for the associate step (section 8.2 step 5)."""
-    mic = (record.controller_record or {}).get("mic_us")
-    if sound_delay_us is None or not isinstance(mic, int | float) or isinstance(mic, bool):
+    ``None`` if one of them is not known, or if the sound delay is negative. A hint for the
+    associate step (section 8.2 step 5)."""
+    rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
+    mic = _number(rec.get("mic_us"))
+    delay = _number(sound_delay_us)
+    if mic is None or delay is None or delay < 0.0:
         return None
-    if not math.isfinite(float(sound_delay_us)):
-        return None
-    return float(mic) - float(sound_delay_us)
+    return mic - delay
 
 
 # ---------------------------------------------------------------- the geometry of one image
@@ -172,6 +247,8 @@ class _Image:
     p: np.ndarray
     #: The inverse covariance of ``p`` (1/m^2): precise across the line of sight, weak along it.
     w: np.ndarray
+    #: The covariance of ``p`` (m^2).
+    cov: np.ndarray
     #: True if step 1 makes it a candidate for the ball at rest.
     rest_candidate: bool
     #: True if it is a candidate for the ball at rest because of its brightness: it gets the
@@ -197,9 +274,11 @@ def _images(
         s_c = max(b.centre_sigma_px, settings.centre_sigma_floor_px) / model.fx_px * dist
         s_d = dist * max(b.r_sigma_px, settings.radius_sigma_floor_px) / b.r
         dd = np.outer(d[k], d[k])
-        w = (np.eye(3) - dd) / (s_c * s_c) + dd / (s_d * s_d)
+        across = np.eye(3) - dd
+        w = across / (s_c * s_c) + dd / (s_d * s_d)
+        cov = across * (s_c * s_c) + dd * (s_d * s_d)
         candidate, bright = rest[k]
-        out.append(_Image(b, d[k], d[k] * dist, w, candidate, bright))
+        out.append(_Image(b, d[k], d[k] * dist, w, cov, candidate, bright))
     return out
 
 
@@ -226,18 +305,21 @@ def _rest_candidates(
 @dataclass(frozen=True, slots=True, eq=False)
 class _Line:
     """A line of moving ball images: the images (indices) and their flash numbers (indices
-    into the flashes of the frame), the fitted movement and the score of the line."""
+    into the flashes of the frame), the fitted movement and its covariance, and the score of
+    the line."""
 
     images: tuple[int, ...]
     flashes: tuple[int, ...]
     #: ``(p, v)``: the position (m) at the reference time and the velocity (m/s), camera frame.
     theta: np.ndarray
+    #: The covariance of ``theta`` (6 x 6), from the weights of the images.
+    cov: np.ndarray
     residual: float
     score: float
+    speed_mps: float = 0.0
 
-    @property
-    def speed_mps(self) -> float:
-        return float(np.linalg.norm(self.theta[3:]))
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "speed_mps", float(np.linalg.norm(self.theta[3:])))
 
 
 def _direction_ok(a: BallObservation, b: BallObservation, settings: AnalysisSettings) -> bool:
@@ -249,51 +331,126 @@ def _direction_ok(a: BallObservation, b: BallObservation, settings: AnalysisSett
     return abs(math.degrees(math.atan2(-dy, dx))) <= settings.direction_max_deg
 
 
+def _trajectory(theta: np.ndarray, tau: float | np.ndarray, gdir: np.ndarray) -> np.ndarray:
+    t = np.asarray(tau, dtype=np.float64)
+    return theta[:3] + theta[3:] * t[..., None] + 0.5 * GRAVITY_MPS2 * (t * t)[..., None] * gdir
+
+
+def _line_cov_at(cov: np.ndarray, tau: np.ndarray) -> np.ndarray:
+    """The covariance (..., 3, 3) of the position of a line at the times ``tau``."""
+    t = np.asarray(tau, dtype=np.float64)[..., None, None]
+    return cov[:3, :3] + t * (cov[:3, 3:] + cov[3:, :3]) + t * t * cov[3:, 3:]
+
+
+def _chi2(r: np.ndarray, s: np.ndarray) -> np.ndarray:
+    """``r^T S^-1 r`` for stacks of 3-vectors and 3 x 3 matrices."""
+    return np.einsum("...i,...i->...", r, np.linalg.solve(s, r[..., None])[..., 0])
+
+
 def _search(
     imgs: Sequence[_Image],
     times_s: np.ndarray,
     gdir: np.ndarray,
     settings: AnalysisSettings,
-) -> list[_Line]:
-    """Step 3: all lines of 2 or more images with increasing flash numbers along the movement
-    (``imgs`` are sorted by ``x``), with a fit of a straight 3D movement and the nominal
-    gravity. The normal equations of each image and flash are summed along the search."""
+) -> tuple[list[_Line], bool]:
+    """Step 3: the lines of 2 or more images with increasing flash numbers along the movement
+    (``imgs`` are sorted by ``x``), with a fit of a straight 3D movement and the nominal gravity.
+
+    A depth-first search. The normal equations are summed along the search; the chi-square of
+    a new image is its distance from the prediction of the line, with the uncertainty of the
+    line (the update of a recursive least-squares fit). The search does not continue a line:
+
+    - if its chi-square is larger than ``line_residual_max^2 x (3 k - 6 + 3)`` (``k`` images);
+    - with a gap of more than ``line_flash_gap_max`` flash numbers;
+    - with an image after a skipped image that fits (the line that uses the skipped image is
+      better; the scoring of step 5 also penalises it).
+
+    A line can start after an image that fits an earlier flash: that image can be the ball at
+    rest (the depth from the radius is weak, thus the ball at rest can fit as a moving image).
+
+    A line that an other image continues (it fits the next flash) is not a result. Returns the
+    lines and False if the search stopped at ``search_budget`` nodes.
+    """
     n, nf = len(imgs), len(times_s)
     if n < 2 or nf < 2:
-        return []
-    mats = np.zeros((n, nf, 6, 6))
-    vecs = np.zeros((n, nf, 6))
-    consts = np.zeros((n, nf))
-    for i, im in enumerate(imgs):
-        for j, tau in enumerate(times_s):
-            p = im.p - 0.5 * GRAVITY_MPS2 * tau * tau * gdir
-            wp = im.w @ p
-            mats[i, j, :3, :3] = im.w
-            mats[i, j, :3, 3:] = tau * im.w
-            mats[i, j, 3:, :3] = tau * im.w
-            mats[i, j, 3:, 3:] = tau * tau * im.w
-            vecs[i, j, :3] = wp
-            vecs[i, j, 3:] = tau * wp
-            consts[i, j] = p @ wp
-    longest = min(n, nf)
-    bound = settings.line_residual_max**2 * max(3 * longest - 6, 1)
+        return [], True
+    tau = np.asarray(times_s, dtype=np.float64)
+    grav = 0.5 * GRAVITY_MPS2 * tau * tau
+    q = np.array([im.p for im in imgs])[:, None, :] - grav[None, :, None] * gdir[None, None, :]
+    w_all = np.array([im.w for im in imgs])
+    c_all = np.array([im.cov for im in imgs])
+    gap_max = max(1, settings.line_flash_gap_max)
+    r2 = settings.line_residual_max**2
+    fit = settings.fit_chi2_max
+    step_ok = np.zeros((n, n), dtype=bool)
+    for a in range(n):
+        for b in range(a + 1, n):
+            if imgs[b].bright or imgs[a].bright:
+                continue
+            oa, ob = imgs[a].obs, imgs[b].obs
+            ratio = ob.r / oa.r
+            step_ok[a, b] = (
+                ob.x > oa.x
+                and 1.0 / settings.radius_ratio_max <= ratio <= settings.radius_ratio_max
+            )
     out: list[_Line] = []
+    state = {"nodes": 0, "complete": True}
+    # The normal equations of each image at each flash, (n, nf, ...).
+    t_ = tau[None, :, None, None]
+    w_ = w_all[:, None]
+    m_all = np.empty((n, nf, 6, 6))
+    m_all[..., :3, :3] = w_
+    m_all[..., :3, 3:] = t_ * w_
+    m_all[..., 3:, :3] = t_ * w_
+    m_all[..., 3:, 3:] = t_ * t_ * w_
+    wq_all = np.einsum("nij,nfj->nfi", w_all, q)
+    v_all = np.concatenate([wq_all, tau[None, :, None] * wq_all], axis=2)
+    c_all_q = np.einsum("nfi,nfi->nf", q, wq_all)
+
+    def normal(i: int, j: int) -> tuple[np.ndarray, np.ndarray, float]:
+        return m_all[i, j], v_all[i, j], float(c_all_q[i, j])
 
     def visit(chosen: list[tuple[int, int]], m: np.ndarray, v: np.ndarray, c: float) -> None:
+        state["nodes"] += 1
+        if state["nodes"] > settings.search_budget:
+            state["complete"] = False
+            return
         k = len(chosen)
-        if k >= 2:
-            try:
-                theta = np.linalg.solve(m, v)
-            except np.linalg.LinAlgError:
-                return
-            chi2 = max(c - float(v @ theta), 0.0)
-            if chi2 > bound:
-                return
-            speed = float(np.linalg.norm(theta[3:]))
-            if not settings.speed_min_mps <= speed <= settings.speed_max_mps:
-                return
-            if not _direction_ok(imgs[chosen[0][0]].obs, imgs[chosen[-1][0]].obs, settings):
-                return
+        i0, j0 = chosen[0]
+        last_i, last_j = chosen[-1]
+        try:
+            cov = np.linalg.inv(m)
+        except np.linalg.LinAlgError:
+            return
+        theta = cov @ v
+        chi2 = max(c - float(v @ theta), 0.0)
+        speed = float(np.linalg.norm(theta[3:]))
+        if not settings.speed_min_mps <= speed <= settings.speed_max_mps:
+            return
+        if not _direction_ok(imgs[i0].obs, imgs[last_i].obs, settings):
+            return
+        cand_i = [a for a in range(last_i + 1, n) if step_ok[last_i, a]]
+        cand_j = list(range(last_j + 1, min(nf, last_j + gap_max + 1)))
+        children: list[tuple[int, int]] = []
+        extended = False
+        if cand_i and cand_j:
+            ia = np.array(cand_i)
+            jb = np.array(cand_j)
+            pred = theta[:3] + theta[3:] * tau[jb][:, None]
+            r = q[ia][:, jb] - pred[None, :, :]
+            s = c_all[ia][:, None] + _line_cov_at(cov, tau[jb])[None]
+            inc = _chi2(r, s)
+            fits = inc <= fit
+            extended = bool(np.any(fits))
+            seen = np.cumsum(np.cumsum(fits, axis=0), axis=1) > 0
+            limit = r2 * (max(3 * (k + 1) - 6, 0) + 3)
+            for a in range(len(cand_i)):
+                for b in range(len(cand_j)):
+                    if a > 0 and b > 0 and seen[a - 1, b - 1]:
+                        continue  # a skipped image fits: the longer line is better
+                    if chi2 + float(inc[a, b]) <= limit:
+                        children.append((cand_i[a], cand_j[b]))
+        if not extended:
             residual = math.sqrt(chi2 / (3 * k - 6)) if k >= 3 else 0.0
             if residual <= settings.line_residual_max:
                 out.append(
@@ -301,26 +458,63 @@ def _search(
                         tuple(i for i, _ in chosen),
                         tuple(j for _, j in chosen),
                         theta,
+                        cov,
                         residual,
                         residual - settings.image_weight * k,
                     )
                 )
-        last_i, last_j = chosen[-1] if chosen else (-1, -1)
-        for i in range(last_i + 1, n):
-            if imgs[i].bright:
-                continue
-            if chosen:
-                prev = imgs[last_i].obs
-                ratio = imgs[i].obs.r / prev.r
-                if not 1.0 / settings.radius_ratio_max <= ratio <= settings.radius_ratio_max:
-                    continue
-                if imgs[i].obs.x <= prev.x:
-                    continue
-            for j in range(last_j + 1, nf):
-                visit(chosen + [(i, j)], m + mats[i, j], v + vecs[i, j], c + consts[i, j])
+        for i, j in children:
+            mm, vv, cc = normal(i, j)
+            visit([*chosen, (i, j)], m + mm, v + vv, c + cc)
+            if not state["complete"]:
+                return
 
-    visit([], np.zeros((6, 6)), np.zeros(6), 0.0)
-    return out
+    for i1 in range(n):
+        if imgs[i1].bright:
+            continue
+        for j1 in range(nf - 1):
+            m1, v1, c1 = normal(i1, j1)
+            for i2 in range(i1 + 1, n):
+                if not step_ok[i1, i2]:
+                    continue
+                for j2 in range(j1 + 1, min(nf, j1 + gap_max + 1)):
+                    if _skips_a_fitting_image(
+                        imgs, q, c_all, tau, (i1, j1), (i2, j2), step_ok, fit
+                    ):
+                        continue
+                    m2, v2, c2 = normal(i2, j2)
+                    visit([(i1, j1), (i2, j2)], m1 + m2, v1 + v2, c1 + c2)
+                    if not state["complete"]:
+                        return out, False
+    return out, True
+
+
+def _skips_a_fitting_image(
+    imgs: Sequence[_Image],
+    q: np.ndarray,
+    c_all: np.ndarray,
+    tau: np.ndarray,
+    first: tuple[int, int],
+    second: tuple[int, int],
+    step_ok: np.ndarray,
+    fit: float,
+) -> bool:
+    """True if an image between two images fits a flash between their flashes (the line of two
+    points is the interpolation of the two positions)."""
+    (i1, j1), (i2, j2) = first, second
+    if i2 - i1 < 2 or j2 - j1 < 2:
+        return False
+    mids = [a for a in range(i1 + 1, i2) if step_ok[i1, a] and step_ok[a, i2]]
+    if not mids:
+        return False
+    ia = np.array(mids)
+    for jm in range(j1 + 1, j2):
+        lam = (tau[jm] - tau[j1]) / (tau[j2] - tau[j1])
+        pred = q[i1, j1] + lam * (q[i2, j2] - q[i1, j1])
+        s = c_all[ia] + (1.0 - lam) ** 2 * c_all[i1] + lam * lam * c_all[i2]
+        if np.any(_chi2(q[ia, jm] - pred, s) <= fit):
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- step 5: one camera
@@ -328,8 +522,8 @@ def _search(
 
 @dataclass(frozen=True, slots=True, eq=False)
 class _CameraHypothesis:
-    """One assignment of one camera: a line (or no line), the ball at rest (or none), the
-    launch time from the ball at rest, and the parts of the score."""
+    """One assignment of one camera: a line, one moving image, or nothing; the ball at rest (or
+    none); the launch time from the ball at rest; and the parts of the score."""
 
     camera: Camera
     line: _Line | None
@@ -344,8 +538,13 @@ class _CameraHypothesis:
     #: The flashes before the first image that have no explanation if they are after the launch:
     #: their times (s).
     lead_unexplained_s: tuple[float, ...] = ()
-    #: The first flash index of the line (None without a line).
+    #: The first flash index (None without a moving image).
     first: int | None = None
+    #: The number of unused ball observations on the path of the line (step 5).
+    on_path: int = 0
+    #: A window of the launch time from the hints of this camera (tee zone, session
+    #: calibration), ``(lo, hi)`` in s, or None.
+    window_s: tuple[float, float] | None = None
 
 
 def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -> int:
@@ -363,31 +562,46 @@ def _rest_count_range(
     """The range of the number of flashes at rest that the brightness permits (steps 5 and
     6): the brightness of the ball at rest / the brightness of the first moving image (the
     nearest one: the light of the strobe changes along the path), +-0.5. A saturated ball at
-    rest gives a lower limit only. A merged region also has a part of the first image after
-    the impact: up to one flash less."""
+    rest gives a lower limit only. For a merged region the number includes the moving images in
+    the region (step 5 adds them to the number of flashes before the launch)."""
     if first.brightness <= 0.0:
         return 0.0, math.inf
     ratio = rest.brightness / first.brightness
     lo, hi = ratio - 0.5, ratio + 0.5
-    if rest.merged:
-        lo -= 1.0
     if rest.saturated_fraction > settings.rest_saturated_limit:
         hi = math.inf
     return lo, hi
 
 
-def _trajectory(theta: np.ndarray, tau: float, gdir: np.ndarray) -> np.ndarray:
-    return theta[:3] + theta[3:] * tau + 0.5 * GRAVITY_MPS2 * tau * tau * gdir
+def _launch_times(theta: np.ndarray, d: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """For each line of sight ``d`` (n, 3): the time (s) at which the movement (without
+    gravity) is nearest to it, and that distance (m)."""
+    p, v = theta[:3], theta[3:]
+    # The parts across the line of sight: |p x d| = |p - (p . d) d| for a unit d.
+    a = p[None, :] - (d @ p)[:, None] * d
+    b = v[None, :] - (d @ v)[:, None] * d
+    bb = np.sum(b * b, axis=1)
+    tau = -np.sum(a * b, axis=1) / np.where(bb > 0.0, bb, 1.0)
+    tau = np.where(bb > 0.0, tau, 0.0)
+    return tau, np.linalg.norm(a + b * tau[:, None], axis=1)
 
 
-def _launch_s(theta: np.ndarray, d: np.ndarray) -> tuple[float, float]:
-    """The time (s) at which the movement (without gravity) is nearest to the line of sight
-    ``d``, and that distance (m)."""
-    a = np.cross(theta[:3], d)
-    b = np.cross(theta[3:], d)
-    bb = float(b @ b)
-    tau = -float(a @ b) / bb if bb > 0.0 else 0.0
-    return tau, float(np.linalg.norm(a + b * tau))
+def _nearest_times(theta: np.ndarray, d: np.ndarray, gdir: np.ndarray) -> np.ndarray:
+    """For each line of sight ``d`` (n, 3), the time (s) at which the path with gravity is
+    nearest to it (two steps of a linearisation of the path: the first is exact without
+    gravity, the second corrects the gravity; over 20 ms the gravity moves the ball 2 mm)."""
+    n = d.shape[0]
+    tau = np.zeros(n)
+    for _ in range(2):
+        pos = _trajectory(theta, tau, gdir)
+        vel = theta[3:] + GRAVITY_MPS2 * tau[:, None] * gdir
+        # The point pos + vel s nearest to the line {d u}: minimise |(I - d d^T)(pos + vel s)|.
+        pa = pos - np.sum(pos * d, axis=1)[:, None] * d
+        va = vel - np.sum(vel * d, axis=1)[:, None] * d
+        vv = np.sum(va * va, axis=1)
+        s = -np.sum(pa * va, axis=1) / np.where(vv > 0.0, vv, 1.0)
+        tau = tau + s
+    return tau
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -407,28 +621,14 @@ class _Frame:
     clubs: tuple[ClubObservation, ...]
     times_s: np.ndarray
     gdir: np.ndarray
+    #: The tee zone of this camera (a hint), or None.
+    zone: Circle | None = None
+    #: The up direction (unit vector) and a point of the mat, in this camera frame, from the
+    #: session calibration; or None.
+    mat: tuple[np.ndarray, np.ndarray] | None = None
     lines: list[_Line] = field(default_factory=list)
-
-
-def _explained(
-    frame: _Frame, circle: np.ndarray, used: set[int], settings: AnalysisSettings
-) -> bool:
-    """Step 5: a fact explains a missing image with the predicted circle ``(x, y, r)``."""
-    x, y, r = (float(v) for v in circle)
-    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(r)):
-        return True
-    w, h = frame.size
-    m = settings.edge_margin_radii * r
-    if x < m - 0.5 or y < m - 0.5 or x > w - 0.5 - m or y > h - 0.5 - m:
-        return True
-    near = [frame.imgs[k].obs for k in range(len(frame.imgs)) if k not in used]
-    for o in (*near, *frame.others):
-        if math.hypot(x - o.x, y - o.y) < r + o.r + _OVERLAP_GAP_PX:
-            return True
-    for c in frame.clubs:
-        if c.box_x_min - r <= x <= c.box_x_max + r and c.box_y_min - r <= y <= c.box_y_max + r:
-            return True
-    return False
+    #: False if the search stopped at its budget.
+    complete: bool = True
 
 
 def _choose_rest(
@@ -454,10 +654,11 @@ def _choose_rest(
     r_first = frame.imgs[line.images[0]].obs.r
     best: tuple[bool, float, _Image] | None = None
     used = {id(frame.imgs[k]) for k in line.images}
-    for im in (*frame.imgs, *frame.merged):
-        if id(im) in used:
-            continue
-        tau, miss = _launch_s(line.theta, im.d)
+    cands = [im for im in (*frame.imgs, *frame.merged) if id(im) not in used]
+    if not cands:
+        return None, None
+    taus, misses = _launch_times(line.theta, np.array([im.d for im in cands]))
+    for im, tau, miss in zip(cands, taus.tolist(), misses.tolist(), strict=True):
         if miss > settings.rest_line_radii * BALL_RADIUS_M:
             continue
         if not earliest <= tau < first_tau:
@@ -479,50 +680,278 @@ def _choose_rest(
     return best[2], best[1]
 
 
-def _camera_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_CameraHypothesis]:
-    """Step 5 for one camera: each line with the ball at rest, the missing images and the
-    flashes at rest. The best hypotheses, and the hypothesis without a line."""
-    out = [_CameraHypothesis(frame.camera, None, {}, None, None, 0.0)]
+def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
+    return math.hypot(x - o.x, y - o.y) < r + o.r + _OVERLAP_GAP_PX
+
+
+def _explained(
+    frame: _Frame,
+    circle: np.ndarray,
+    unused: Sequence[int],
+    fits_here: np.ndarray,
+    rest: _Image | None,
+    settings: AnalysisSettings,
+) -> bool:
+    """Step 5: a fact explains a missing image with the predicted circle ``(x, y, r)``.
+
+    The facts: outside the image or near its edge; an overlap with the ball at rest, a merged
+    region, an other ball observation or the box of a club head. An unused observation that
+    fits the predicted position (``fits_here``) is not an explanation: it is the image, thus
+    evidence against the line (penalised as an unused image on the path)."""
+    x, y, r = (float(v) for v in circle)
+    if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(r)):
+        return True
+    w, h = frame.size
+    m = settings.edge_margin_radii * r
+    if x < m - 0.5 or y < m - 0.5 or x > w - 0.5 - m or y > h - 0.5 - m:
+        return True
+    if rest is not None and _overlaps(x, y, r, rest.obs):
+        return True
+    for k, fits in zip(unused, fits_here, strict=True):
+        if not fits and _overlaps(x, y, r, frame.imgs[k].obs):
+            return True
+    for o in frame.others:
+        if _overlaps(x, y, r, o):
+            return True
+    for c in frame.clubs:
+        if c.box_x_min - r <= x <= c.box_x_max + r and c.box_y_min - r <= y <= c.box_y_max + r:
+            return True
+    return False
+
+
+def _hint_window(
+    frame: _Frame, line: _Line, settings: AnalysisSettings
+) -> tuple[float, float] | None:
+    """A window of the launch time from the hints of this camera (step 5, without a ball at
+    rest): the tee zone (the line passes the tee zone; the zone radius gives the width) and
+    the session calibration (the height of the centre of the ball at rest above the mat is
+    ``rest_height_min_m`` to ``rest_height_max_m``). The intersection, or None."""
+    first_tau = float(frame.times_s[line.flashes[0]])
+    lo, hi = -math.inf, math.inf
+    speed = max(line.speed_mps, 1e-9)
+    if frame.zone is not None:
+        dx, dy, dz = rays_cam(frame.model, np.array([frame.zone.x]), np.array([frame.zone.y]))
+        d = np.array([float(dx[0]), float(dy[0]), float(dz[0])])
+        tau = float(_nearest_times(line.theta, d[None, :], frame.gdir)[0])
+        depth = float(np.linalg.norm(_trajectory(line.theta, tau, frame.gdir)))
+        half = (frame.zone.r / frame.model.fx_px * depth + BALL_RADIUS_M) / speed
+        lo, hi = max(lo, tau - half), min(hi, tau + half)
+    if frame.mat is not None:
+        up, point = frame.mat
+        # height(t) = up . (p0 + v t + g t^2 / 2 gdir - point): a quadratic in t.
+        a2 = 0.5 * GRAVITY_MPS2 * float(up @ frame.gdir)
+        a1 = float(up @ line.theta[3:])
+        a0 = float(up @ (line.theta[:3] - point))
+        times = []
+        for h in (settings.rest_height_min_m, settings.rest_height_max_m):
+            roots = np.roots([a2, a1, a0 - h]) if abs(a2) > 0.0 else np.array([(h - a0) / a1])
+            real = [float(t.real) for t in np.atleast_1d(roots) if abs(t.imag) < 1e-12]
+            before = [t for t in real if t <= first_tau and a1 + 2.0 * a2 * t > 0.0]
+            times.append(max(before) if before else None)
+        t_lo, t_hi = times
+        if t_lo is not None:
+            lo = max(lo, t_lo)
+        if t_hi is not None:
+            hi = min(hi, t_hi)
+    if not (math.isfinite(lo) or math.isfinite(hi)):
+        return None
+    if lo > hi:
+        return None
+    return lo, hi
+
+
+def _on_path(
+    ims: Sequence[_Image],
+    theta: np.ndarray,
+    cov: np.ndarray,
+    frame: _Frame,
+    launch_s: float | None,
+    settings: AnalysisSettings,
+) -> np.ndarray:
+    """Step 5: for each image (not bright), True if it is on the path ``theta`` (in the frame
+    of its camera) after the launch: its chi-square against the path at its nearest time,
+    with the uncertainty of the path, is ``fit_chi2_max`` or less. Without a launch time: after
+    the first flash minus half an interval."""
+    if not ims:
+        return np.zeros(0, dtype=bool)
+    p_u = np.array([im.p for im in ims])
+    c_u = np.array([im.cov for im in ims])
+    tau = _nearest_times(theta, np.array([im.d for im in ims]), frame.gdir)
+    r = p_u - _trajectory(theta, tau, frame.gdir)
+    chi2 = _chi2(r, c_u + _line_cov_at(cov, tau))
+    times = frame.times_s
+    tau_lo = launch_s if launch_s is not None else float(times[0]) - 0.5 * _min_interval(times)
+    bright = np.array([im.bright for im in ims])
+    return (chi2 <= settings.fit_chi2_max) & (tau >= tau_lo) & ~bright
+
+
+def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _CameraHypothesis:
+    """Step 5 for one line: the ball at rest, the missing images, the unused images on the
+    path and the flashes at rest."""
+    times = frame.times_s
+    nf = len(times)
+    rest, launch = _choose_rest(frame, line, settings)
+    in_line = set(line.images)
+    unused = [k for k in range(len(frame.imgs)) if k not in in_line and frame.imgs[k] is not rest]
+    pos = _trajectory(line.theta, times, frame.gdir)
+    circles = sphere_circles(frame.model, pos, BALL_RADIUS_M)
+    fits = np.zeros((len(unused), nf), dtype=bool)
+    on_path = 0
+    if unused:
+        ims = [frame.imgs[k] for k in unused]
+        p_u = np.array([im.p for im in ims])
+        c_u = np.array([im.cov for im in ims])
+        # Each unused image against the prediction of each flash.
+        r = p_u[:, None, :] - pos[None, :, :]
+        s = c_u[:, None] + _line_cov_at(line.cov, times)[None]
+        fits = _chi2(r, s) <= settings.fit_chi2_max
+        on_path = int(np.sum(_on_path(ims, line.theta, line.cov, frame, launch, settings)))
+    if rest is not None and launch is not None:
+        # An other image on the path before the launch (also a bright image or a merged
+        # region): the ball was at rest there, thus it can be the true ball at rest.
+        behind = [im for im in (*frame.imgs, *frame.merged) if im is not rest]
+        behind = [im for im in behind if all(im is not frame.imgs[k] for k in in_line)]
+        if behind:
+            p_b = np.array([im.p for im in behind])
+            c_b = np.array([im.cov for im in behind])
+            tau_b = _nearest_times(line.theta, np.array([im.d for im in behind]), frame.gdir)
+            r_b = p_b - _trajectory(line.theta, tau_b, frame.gdir)
+            chi2_b = _chi2(r_b, c_b + _line_cov_at(line.cov, tau_b))
+            early = launch - BALL_RADIUS_M / max(line.speed_mps, 1e-9)
+            on_path += int(np.sum((chi2_b <= settings.fit_chi2_max) & (tau_b < early)))
+    score = line.score + settings.unused_on_path_penalty * on_path
+    lead: list[float] = []
+    assigned = set(line.flashes)
+    first = line.flashes[0]
+    for j in range(nf):
+        if j in assigned:
+            continue
+        explained = _explained(frame, circles[j], unused, fits[:, j], rest, settings)
+        if j < first:
+            if not explained:
+                lead.append(float(times[j]))
+        elif not explained:
+            score += settings.missing_image_penalty
+    window = None
+    if rest is not None and launch is not None:
+        score -= settings.image_weight
+        # The flashes that lit the region of the ball at rest: the flashes before the launch,
+        # and for a merged region also the flashes of the moving images in it (within 2.2
+        # radii). The launch time from the line has an uncertainty: the time of a quarter
+        # radius of movement. A flash in that time can count or not. A moving image less than
+        # one radius from the ball at rest makes one almost round region: the detector can
+        # report it without ``merged``, thus it can count.
+        speed = max(line.speed_mps, 1e-9)
+        tol = 0.25 * BALL_RADIUS_M / speed
+        if rest.obs.merged:
+            end = launch + _REST_OVERLAP_RADII * BALL_RADIUS_M / speed
+            k_lo = int(np.sum(times < end - tol))
+            k_hi = int(np.sum(times < end + tol))
+        else:
+            k_lo = int(np.sum(times < launch - tol))
+            k_hi = int(np.sum(times < launch + BALL_RADIUS_M / speed))
+        lo, hi = _rest_count_range(rest.obs, frame.imgs[line.images[0]].obs, settings)
+        diff = max(lo - k_hi, k_lo - hi, 0.0)
+        score += settings.rest_count_penalty * math.ceil(diff - 1e-9)
+    else:
+        window = _hint_window(frame, line, settings)
+    return _CameraHypothesis(
+        frame.camera,
+        line,
+        dict(zip(line.images, line.flashes, strict=True)),
+        rest,
+        launch,
+        score,
+        tuple(lead),
+        first,
+        on_path,
+        window,
+    )
+
+
+def _rest_height_ok(im: _Image, frame: _Frame, settings: AnalysisSettings) -> bool:
+    """True without the session calibration, or if the height of the image above the mat is
+    ``rest_height_min_m`` to ``rest_height_max_m`` within 3 sigma of its position."""
+    if frame.mat is None:
+        return True
+    up, point = frame.mat
+    h = float(up @ (im.p - point))
+    sigma = math.sqrt(max(float(up @ im.cov @ up), 0.0))
+    return settings.rest_height_min_m - 3 * sigma <= h <= settings.rest_height_max_m + 3 * sigma
+
+
+def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_CameraHypothesis]:
+    """Step 5: one moving image and a ball at rest before it (no line). The flash number comes
+    from the ball at rest: at least 1 flash at rest, plus 1 for a merged region (the region has
+    the ball at rest and the first image after the impact). The brightness of a ball at rest
+    that is not merged and not saturated gives the number of flashes at rest. Each other
+    candidate image after the ball at rest adds ``unused_on_path_penalty`` (it can be a moving
+    image that this hypothesis does not explain). Without a candidate of step 1 and without a
+    tee zone, the first image (smallest ``x``) can be the ball at rest: with one flash at rest
+    it has the brightness of a moving image. With the session calibration its height above the
+    mat must permit a ball at rest."""
     nf = len(frame.times_s)
-    for line in sorted(frame.lines, key=lambda ln: ln.score):
-        rest, launch = _choose_rest(frame, line, settings)
-        used = set(line.images)
-        score = line.score
-        lead: list[float] = []
-        assigned = set(line.flashes)
-        for j in range(nf):
-            if j in assigned:
+    rests = [im for im in frame.imgs if im.rest_candidate] + list(frame.merged)
+    plain = [im for im in frame.imgs if not im.bright]
+    if (
+        not rests
+        and frame.zone is None
+        and len(plain) >= 2
+        and _rest_height_ok(plain[0], frame, settings)
+    ):
+        rests = [plain[0]]
+    out: list[_CameraHypothesis] = []
+    for k, im in enumerate(frame.imgs):
+        if im.bright:
+            continue
+        for rest in rests:
+            if rest is im or not _direction_ok(rest.obs, im.obs, settings):
                 continue
-            tau = float(frame.times_s[j])
-            circle = sphere_circles(
-                frame.model, _trajectory(line.theta, tau, frame.gdir), BALL_RADIUS_M
-            )[0]
-            explained = _explained(frame, circle, used, settings)
-            if j < line.flashes[0]:
-                if not explained:
-                    lead.append(tau)
-            elif not explained:
-                score += settings.missing_image_penalty
-        if rest is not None and launch is not None:
-            score -= settings.image_weight
-            k_geom = int(np.sum(frame.times_s < launch))
-            lo, hi = _rest_count_range(rest.obs, frame.imgs[line.images[0]].obs, settings)
-            diff = max(lo - k_geom, k_geom - hi, 0.0)
-            score += settings.rest_count_penalty * math.ceil(diff - 1e-9)
-        out.append(
-            _CameraHypothesis(
-                frame.camera,
-                line,
-                dict(zip(line.images, line.flashes, strict=True)),
-                rest,
-                launch,
-                score,
-                tuple(lead),
-                line.flashes[0],
+            ratio = rest.obs.r / im.obs.r
+            if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
+                continue
+            others = sum(
+                1
+                for o in frame.imgs
+                if o is not im
+                and o is not rest
+                and not o.bright
+                and _direction_ok(rest.obs, o.obs, settings)
             )
-        )
-        if len(out) > _HYPOTHESES_PER_CAMERA:
-            break
+            base = -2.0 * settings.image_weight + settings.unused_on_path_penalty * others
+            j_min = 2 if rest.obs.merged else 1
+            count = rest.obs.brightness / im.obs.brightness if im.obs.brightness > 0 else 0.0
+            saturated = rest.obs.saturated_fraction > settings.rest_saturated_limit
+            for j in range(j_min, nf):
+                score = base
+                if not rest.obs.merged and count > 0.0:
+                    diff = max(count - 0.5 - j, 0.0) if saturated else max(abs(count - j) - 0.5, 0)
+                    score += settings.rest_count_penalty * diff
+                out.append(_CameraHypothesis(frame.camera, None, {k: j}, rest, None, score, (), j))
+    out.sort(key=lambda h: h.score)
+    return out[:_SINGLE_HYPOTHESES_PER_CAMERA]
+
+
+def _camera_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_CameraHypothesis]:
+    """Step 5 for one camera: the best line hypotheses, the best hypotheses with one moving
+    image, and the hypothesis without a moving image. After an incomplete search the result is
+    ``ambiguous`` in all cases: then the step evaluates fewer lines (a limit of the time)."""
+    n_max = settings.lines_evaluated_max if frame.complete else _HYPOTHESES_PER_CAMERA
+    lines = sorted(frame.lines, key=lambda ln: ln.score)[:n_max]
+    evaluated: list[_CameraHypothesis] = []
+    for ln in lines:
+        # The score of a hypothesis is at least the line score minus the ball at rest (the
+        # other parts are penalties): the later lines cannot enter the best ones.
+        if len(evaluated) >= _HYPOTHESES_PER_CAMERA:
+            evaluated.sort(key=lambda h: h.score)
+            del evaluated[_HYPOTHESES_PER_CAMERA:]
+            if ln.score - settings.image_weight > evaluated[-1].score:
+                break
+        evaluated.append(_evaluate(frame, ln, settings))
+    evaluated.sort(key=lambda h: h.score)
+    out = [_CameraHypothesis(frame.camera, None, {}, None, None, 0.0)]
+    out.extend(evaluated[:_HYPOTHESES_PER_CAMERA])
+    out.extend(_single_hypotheses(frame, settings))
     return out
 
 
@@ -532,12 +961,25 @@ def _camera_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
 @dataclass(frozen=True, slots=True, eq=False)
 class _Joint:
     hyps: Mapping[Camera, _CameraHypothesis]
+    frames: Mapping[Camera, _Frame]
     total: float
     #: The flash pairs (flash index to the image indices of camera A and B, and the distance).
     pairs: tuple[tuple[int, int, int, float], ...]
+    #: The launch window of the decision (s), or None.
+    window_s: tuple[float, float] | None = None
+    #: The unused ball observations on the path of a line (both cameras, step 5 and 7).
+    unexplained: int = 0
 
-    def labels(self) -> dict[tuple[Camera, int], int]:
-        return {(c, k): j for c, h in self.hyps.items() for k, j in h.assignment.items()}
+    def labels(self) -> dict[int, int]:
+        """The flash index of each used observation (``-1`` for the ball at rest)."""
+        out: dict[int, int] = {}
+        for c, h in self.hyps.items():
+            imgs = self.frames[c].imgs
+            for k, j in h.assignment.items():
+                out[id(imgs[k].obs)] = j
+            if h.rest is not None:
+                out[id(h.rest.obs)] = -1
+        return out
 
     def consecutive(self) -> bool:
         for h in self.hyps.values():
@@ -545,6 +987,9 @@ class _Joint:
             if js and js[-1] - js[0] != len(js) - 1:
                 return False
         return True
+
+    def first(self) -> int:
+        return min((h.first for h in self.hyps.values() if h.first is not None), default=0)
 
     def speed_mps(self) -> float | None:
         for cam in CAMERAS:
@@ -554,62 +999,175 @@ class _Joint:
         return None
 
 
+def _to_unit(line: _Line, rot: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    big = np.zeros((6, 6))
+    big[:3, :3] = rot
+    big[3:, 3:] = rot
+    theta = big @ line.theta
+    theta[:3] += t
+    return theta, big @ line.cov @ big.T
+
+
+def _motion_chi2(
+    a: _CameraHypothesis,
+    b: _CameraHypothesis,
+    frames: Mapping[Camera, _Frame],
+    calibration: CameraCalibration,
+    cache: dict[int, tuple[np.ndarray, np.ndarray]],
+) -> float | None:
+    """Step 7: the chi-square of the difference of the movements of the two cameras (unit
+    frame): two lines (position and velocity), or a line and one image (the position of the
+    image against the line at the time of its flash). None if it cannot be tested. ``cache``
+    keeps the lines of camera B in the unit frame."""
+    rot = np.asarray(calibration.R_unit_cam_b, dtype=np.float64)
+    t = np.asarray(calibration.t_unit_cam_b, dtype=np.float64)
+    times = frames["a"].times_s
+    if a.line is not None and b.line is not None:
+        if id(b) not in cache:
+            cache[id(b)] = _to_unit(b.line, rot, t)
+        tb, cb = cache[id(b)]
+        diff = a.line.theta - tb
+        try:
+            return float(diff @ np.linalg.solve(a.line.cov + cb, diff))
+        except np.linalg.LinAlgError:
+            return None
+    if a.line is not None and b.assignment and b.line is None:
+        k, j = next(iter(b.assignment.items()))
+        im = frames["b"].imgs[k]
+        p = rot @ im.p + t
+        cov = rot @ im.cov @ rot.T
+        tau = times[j]
+        r = p - _trajectory(a.line.theta, tau, frames["a"].gdir)
+        return float(_chi2(r, cov + _line_cov_at(a.line.cov, tau)))
+    if b.line is not None and a.assignment and a.line is None:
+        k, j = next(iter(a.assignment.items()))
+        im = frames["a"].imgs[k]
+        p = rot.T @ (im.p - t)
+        cov = rot.T @ im.cov @ rot
+        tau = times[j]
+        r = p - _trajectory(b.line.theta, tau, frames["b"].gdir)
+        return float(_chi2(r, cov + _line_cov_at(b.line.cov, tau)))
+    return None
+
+
+def _cross_on_path(
+    hx: _CameraHypothesis,
+    x: Camera,
+    frame_y: _Frame,
+    calibration: CameraCalibration,
+    settings: AnalysisSettings,
+) -> np.ndarray:
+    """For each image of the other camera ``frame_y``: True if it is on the path of the line of
+    ``hx`` (camera ``x``), turned into the frame of the other camera."""
+    assert hx.line is not None
+    rot = np.asarray(calibration.R_unit_cam_b, dtype=np.float64)
+    t = np.asarray(calibration.t_unit_cam_b, dtype=np.float64)
+    if x == "a":
+        m, off = rot.T, -(rot.T @ t)
+    else:
+        m, off = rot, t
+    big = np.zeros((6, 6))
+    big[:3, :3] = m
+    big[3:, 3:] = m
+    theta = big @ hx.line.theta
+    theta[:3] += off
+    cov = big @ hx.line.cov @ big.T
+    return _on_path(frame_y.imgs, theta, cov, frame_y, hx.launch_s, settings)
+
+
 def _joint(
     frames: Mapping[Camera, _Frame],
     hyps: Mapping[Camera, list[_CameraHypothesis]],
     epipolar: np.ndarray | None,
-    impact_s: float | None,
+    impact_window_s: tuple[float, float] | None,
     settings: AnalysisSettings,
-    rest_calibration: CameraCalibration | None = None,
+    calibration: CameraCalibration | None = None,
 ) -> list[_Joint]:
-    """Steps 5 and 7 for the two cameras together. The launch time is the same in the two
-    cameras: from the ball at rest of the camera, else from the ball at rest of the other
-    camera, else from the impact time of the hint (``impact_s``). Each flash after the launch
-    and before the first image needs an image or an explanation; the first image must be after
-    the launch; the launch times of the two cameras must agree; the images of one flash must
-    pass the epipolar check."""
+    """Steps 5 and 7 for the two cameras together.
+
+    The launch time: from the ball at rest of a camera; else a window from the hints (the tee
+    zone and the session calibration of each camera, the impact time of the microphone). The
+    launch times of the two cameras must agree, and a launch from the ball at rest must be in
+    the window of the microphone. The first image must be after the launch; each flash after
+    the launch and before the first image needs an image or an explanation. The images of one
+    flash must pass the epipolar check, and the movements of the two cameras must agree."""
     cams = [c for c in CAMERAS if c in hyps]
     times = next(iter(frames.values())).times_s
+    half = 0.5 * _min_interval(times)
     out: list[_Joint] = []
-    for combo in product(*(hyps[c] for c in cams)):
+    unit_b: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    rest_pairs: dict[tuple[int, int], float] = {}
+    cross: dict[int, np.ndarray] = {}
+
+    def lower(combo: tuple[_CameraHypothesis, ...]) -> float:
+        # The only negative parts of the joint score are the pairs (and the pair of the balls
+        # at rest): a lower limit of the total.
+        n_pairs = min(len(h.assignment) for h in combo) + 1 if len(combo) == 2 else 0
+        return sum(h.score for h in combo) - settings.pair_bonus * n_pairs
+
+    best_total = math.inf
+    for combo in sorted(product(*(hyps[c] for c in cams)), key=lower):
+        if lower(combo) > best_total + settings.ambiguity_score:
+            break  # no later combination can be the best or almost as good
         chosen = dict(zip(cams, combo, strict=True))
         total = sum(h.score for h in combo)
+        unexplained = sum(h.on_path for h in combo)
         launches = [h.launch_s for h in combo if h.launch_s is not None]
-        half = 0.5 * _min_interval(times)
         if len(launches) == 2 and abs(launches[0] - launches[1]) > half:
             total += settings.pair_fail_penalty
-        if impact_s is not None:
-            total += settings.pair_fail_penalty * sum(abs(t - impact_s) > half for t in launches)
-        shared = launches[0] if launches else impact_s
+        window: tuple[float, float] | None = None
+        if launches:
+            window = (launches[0], launches[0])
+            if impact_window_s is not None and not (
+                impact_window_s[0] <= launches[0] <= impact_window_s[1]
+            ):
+                total += settings.pair_fail_penalty
+        else:
+            lo, hi = -math.inf, math.inf
+            for w in [h.window_s for h in combo if h.window_s is not None] + (
+                [impact_window_s] if impact_window_s is not None else []
+            ):
+                lo, hi = max(lo, w[0]), min(hi, w[1])
+            if lo > hi:
+                total += settings.pair_fail_penalty
+            elif math.isfinite(lo) or math.isfinite(hi):
+                window = (lo, hi)
         first_missing = False
         for h in combo:
-            launch = h.launch_s if h.launch_s is not None else shared
-            if launch is None or h.line is None:
+            if h.first is None:
+                continue
+            w = (h.launch_s, h.launch_s) if h.launch_s is not None else window
+            if w is None:
+                continue
+            lo, hi = w
+            if float(times[h.first]) <= lo:
+                total += settings.pair_fail_penalty
+            if h.line is None:
                 continue
             # An image soon after the launch overlaps the ball at rest (found or not): one
             # region, thus no separate image.
             near = _REST_OVERLAP_RADII * BALL_RADIUS_M / max(h.line.speed_mps, 1e-9)
-            late = sorted(t for t in h.lead_unexplained_s if t > launch + near)
-            if late and not any(launch < float(t) < late[0] for t in times):
+            late = sorted(t for t in h.lead_unexplained_s if t > hi + near)
+            if late and not any(lo < float(t) < late[0] for t in times):
                 # The first flash after the launch: the club head (section 5) or a bright
                 # region near the ball at rest can hide its image. Counted once for the
                 # two cameras (one cause).
                 late = late[1:]
                 first_missing = True
             total += settings.missing_image_penalty * len(late)
-            if float(times[h.line.flashes[0]]) <= launch:
-                total += settings.pair_fail_penalty
         if first_missing:
             total += settings.first_missing_penalty
-        firsts = [h.first for h in combo if h.first is not None]
-        if shared is None and firsts and min(firsts) > 0:
-            total += settings.missing_rest_penalty
         pairs: list[tuple[int, int, int, float]] = []
-        if epipolar is not None and len(cams) == 2:
+        if epipolar is not None and calibration is not None and len(cams) == 2:
             ha, hb = chosen["a"], chosen["b"]
-            if rest_calibration is not None and ha.rest is not None and hb.rest is not None:
+            if ha.rest is not None and hb.rest is not None:
                 # The ball at rest is a pair too: it counts like the pair of a moving image.
-                e = float(epipolar_distance_px(rest_calibration, ha.rest.d, hb.rest.d)[0, 0])
+                key = (id(ha.rest), id(hb.rest))
+                if key not in rest_pairs:
+                    rest_pairs[key] = float(
+                        epipolar_distance_px(calibration, ha.rest.d, hb.rest.d)[0, 0]
+                    )
+                e = rest_pairs[key]
                 if e <= settings.epipolar_max_px:
                     total -= settings.pair_bonus
                 else:
@@ -625,7 +1183,27 @@ def _joint(
                     pairs.append((j, ka, kb, e))
                 else:
                     total += settings.pair_fail_penalty
-        out.append(_Joint(chosen, total, tuple(sorted(pairs))))
+            chi2 = _motion_chi2(ha, hb, frames, calibration, unit_b)
+            if chi2 is not None and not chi2 <= settings.motion_chi2_max:
+                total += settings.motion_fail_penalty
+            # The images of the other camera that the decision does not use but that are on
+            # the path of a line: evidence against the line (as in one camera, step 5).
+            for x, y in (("a", "b"), ("b", "a")):
+                hx, hy = chosen[x], chosen[y]
+                if hx.line is None:
+                    continue
+                if id(hx) not in cross:
+                    cross[id(hx)] = _cross_on_path(hx, x, frames[y], calibration, settings)
+                imgs_y = frames[y].imgs
+                n_cross = sum(
+                    1
+                    for k, on in enumerate(cross[id(hx)])
+                    if on and k not in hy.assignment and imgs_y[k] is not hy.rest
+                )
+                total += settings.unused_on_path_penalty * n_cross
+                unexplained += n_cross
+        out.append(_Joint(chosen, frames, total, tuple(sorted(pairs)), window, unexplained))
+        best_total = min(best_total, total)
     out.sort(key=lambda jt: jt.total)
     return out
 
@@ -642,25 +1220,31 @@ def _conflict(a: _Joint, b: _Joint) -> bool:
 
 
 def _select(
-    joints: list[_Joint], radar_ball_speed_mps: float | None, settings: AnalysisSettings
+    joints: list[_Joint],
+    radar_ball_speed_mps: float | None,
+    radar_ball_speed_sigma_mps: float | None,
+    settings: AnalysisSettings,
 ) -> tuple[_Joint, bool]:
     """Step 5: the best joint assignment. If an assignment with other flash numbers is almost
-    equally good, ``ambiguous``; then the assignment nearest to the radar ball speed, else the
-    assignment with consecutive flash numbers."""
+    equally good (a difference of ``ambiguity_score`` or less), ``ambiguous``. Then the radar
+    ball speed (with its uncertainty) removes the assignments that are too slow: the side radar
+    measures a part of the speed, thus its value is a lower limit only. Of the rest, the best
+    score, then consecutive flash numbers, then the later flash numbers (without a launch time
+    the last image is most probably of the last flash)."""
     best = joints[0]
-    near = [j for j in joints if j.total < best.total + settings.ambiguity_score]
+    near = [j for j in joints if j.total <= best.total + settings.ambiguity_score]
     rivals = [j for j in near[1:] if _conflict(best, j)]
     if not rivals:
         return best, False
     group = [best, *rivals]
-    if radar_ball_speed_mps is not None and radar_ball_speed_mps > 0.0:
-
-        def off(j: _Joint) -> float:
-            s = j.speed_mps()
-            return math.inf if s is None else abs(s - radar_ball_speed_mps)
-
-        return min(group, key=lambda j: (off(j), j.total)), True
-    return min(group, key=lambda j: (not j.consecutive(), j.total)), True
+    radar = _number(radar_ball_speed_mps)
+    sigma = _number(radar_ball_speed_sigma_mps)
+    if radar is not None and sigma is not None and radar > 0.0 and sigma > 0.0:
+        floor = radar - settings.radar_sigma_factor * sigma
+        fast = [j for j in group if (j.speed_mps() or 0.0) >= floor]
+        if fast:
+            group = fast
+    return min(group, key=lambda j: (j.total, not j.consecutive(), -j.first())), True
 
 
 # ---------------------------------------------------------------- step 8: the club
@@ -712,6 +1296,25 @@ def _models(
     return models, calibrated
 
 
+def _mats(
+    session: SessionCalibration | None, calibration: CameraCalibration | None
+) -> dict[Camera, tuple[np.ndarray, np.ndarray]]:
+    """The up direction and the reference point of the fixture (on the mat) in each camera
+    frame, from the session calibration (section 6.6: column 3 of ``R_unit_fixture`` is the
+    level). Only with a session calibration of the status ``ok`` or ``warning`` (never
+    ``fail``), and a camera calibration."""
+    if session is None or calibration is None or session.status == "fail":
+        return {}
+    up = np.asarray(session.R_unit_fixture, dtype=np.float64)[:, 2]
+    point = np.asarray(session.t_unit_fixture, dtype=np.float64)
+    out = {}
+    for cam in CAMERAS:
+        rot = camera_pose(calibration, cam)
+        t = np.zeros(3) if cam == "a" else np.asarray(calibration.t_unit_cam_b, dtype=np.float64)
+        out[cam] = (rot.T @ up, rot.T @ (point - t))
+    return out
+
+
 def associate(
     detections: Sequence[FrameDetections],
     flashes: Sequence[Flash],
@@ -722,6 +1325,8 @@ def associate(
     impact_us: float | None = None,
     image_sizes: Mapping[Camera, tuple[int, int]] | None = None,
     settings: AnalysisSettings | None = None,
+    radar_ball_speed_sigma_mps: float | None = None,
+    session_calibration: SessionCalibration | None = None,
 ) -> Association:
     """Step 2 of the analysis (vision-design.md section 8.2).
 
@@ -729,13 +1334,21 @@ def associate(
     - ``flashes``: the flashes of the record (section 6.3, ``record_flashes``).
     - ``camera_calibration``: for the lines of sight and the pairs (step 7). ``None``, or a
       calibration of an other image size: the nominal lens (section 11.4) and no pairs.
-    - ``tee_zones``: the tee zones of the tee watcher (a hint for the ball at rest).
-    - ``radar_ball_speed_mps``: the radar ball speed (a hint for step 5), or ``None``.
+    - ``tee_zones``: the tee zones of the tee watcher (a hint for the ball at rest and, without
+      a ball at rest, for the launch time).
+    - ``radar_ball_speed_mps`` and ``radar_ball_speed_sigma_mps``: the radar ball speed and its
+      standard uncertainty (a hint for step 5). The step uses the radar speed only with its
+      uncertainty, and only as a lower limit of the ball speed among assignments that are
+      almost equally good; it never clears ``ambiguous``.
     - ``impact_us``: the impact time from the microphone (``mic_us`` of the controller record
-      minus the sound delay; ``impact_from_microphone``), a hint for step 5, or ``None``. The
-      step uses it only if no camera finds the ball at rest.
+      minus the sound delay; ``impact_from_microphone``), or ``None``. The step always uses it:
+      without a ball at rest it gives the window of the launch time; with a ball at rest it
+      checks the launch time. Launch = impact + ``contact_half_us``, window
+      +-2 ``impact_sigma_us``.
     - ``image_sizes``: the size ``(width, height)`` of the frames of each camera (for the
       nominal lens and the edge of the image). Default: 1280 x 800.
+    - ``session_calibration``: without a ball at rest, the height of the path above the mat
+      gives a window of the launch time (with a camera calibration of the frame size only).
 
     Each frame (camera trigger) is associated alone with its own flashes.
     """
@@ -744,7 +1357,9 @@ def associate(
     sizes = {c: (IMAGE_WIDTH_PX, IMAGE_HEIGHT_PX) for c in CAMERAS}
     sizes.update(dict(image_sizes or {}))
     models, calibrated = _models(camera_calibration, sizes)
-    gdirs = {c: down_cam(camera_calibration if calibrated else None, c) for c in CAMERAS}
+    cal = camera_calibration if calibrated else None
+    gdirs = {c: down_cam(cal, c) for c in CAMERAS}
+    mats = _mats(session_calibration, cal)
 
     all_flashes = tuple(sorted(flashes, key=lambda f: (f.frame, f.flash)))
     by_frame: dict[int, list[Flash]] = {}
@@ -780,6 +1395,9 @@ def associate(
             imgs = _images(usable, models[cam], rest[: len(usable)], settings)
             merged_imgs = _images(merged, models[cam], rest[len(usable) :], settings)
             others = tuple(b for b in balls if all(b is not u for u in usable))
+            lines, complete = _search(imgs, times_s, gdirs[cam], settings)
+            # Step 5 evaluates the best lines only: with more lines the search is incomplete.
+            complete = complete and len(lines) <= settings.lines_evaluated_max
             fr = _Frame(
                 cam,
                 models[cam],
@@ -790,32 +1408,59 @@ def associate(
                 clubs,
                 times_s,
                 gdirs[cam],
+                zones.get(cam),
+                mats.get(cam),
+                lines,
+                complete,
             )
-            fr.lines.extend(_search(imgs, times_s, gdirs[cam], settings))
             frames[cam] = fr
             club[cam].extend(_club_images(clubs, frame_flashes))
         hyps = {c: _camera_hypotheses(frames[c], settings) for c in CAMERAS}
         epipolar = None
-        if calibrated and camera_calibration is not None and frames["a"].imgs and frames["b"].imgs:
+        if cal is not None and frames["a"].imgs and frames["b"].imgs:
             epipolar = epipolar_distance_px(
-                camera_calibration,
+                cal,
                 np.array([im.d for im in frames["a"].imgs]),
                 np.array([im.d for im in frames["b"].imgs]),
             )
-        impact_s = None if impact_us is None else (float(impact_us) - t0) * 1e-6
-        joints = _joint(
-            frames, hyps, epipolar, impact_s, settings, camera_calibration if calibrated else None
-        )
-        best, amb = _select(joints, radar_ball_speed_mps, settings)
-        lines = [h for h in best.hyps.values() if h.line is not None]
-        if lines and impact_s is None and all(h.rest is None for h in best.hyps.values()):
-            # No ball at rest and no impact time: nothing fixes the first flash number (an
-            # image can also be the ball at rest lit by one flash). Section 8.2 step 5.
+        impact_window = None
+        impact = _number(impact_us)
+        if impact is not None:
+            launch = (impact + settings.contact_half_us - t0) * 1e-6
+            width = 2.0 * settings.impact_sigma_us * 1e-6
+            impact_window = (launch - width, launch + width)
+        joints = _joint(frames, hyps, epipolar, impact_window, settings, cal)
+        best, amb = _select(joints, radar_ball_speed_mps, radar_ball_speed_sigma_mps, settings)
+        chosen = best.hyps
+        has_line = any(h.line is not None for h in chosen.values())
+        has_label = any(h.assignment for h in chosen.values())
+        if has_label and not has_line:
+            # One moving image in each camera: no speed, thus the missing images cannot be
+            # predicted. The number from the ball at rest is given with the flag.
             amb = True
+        if has_label and best.window_s is None:
+            # No ball at rest and no hint of the launch time: nothing fixes the first flash
+            # number (an image can also be the ball at rest lit by one flash, and the detector
+            # can miss the ball at rest). Section 8.2 step 5.
+            amb = True
+        if has_label and best.window_s is not None and best.window_s[0] == best.window_s[1]:
+            # The launch at the time of a flash: the image of that flash is in the region of
+            # the ball at rest, and the step cannot tell if that flash lit the ball at rest or
+            # a moving image (section 8.2, cases that fail).
+            launch = best.window_s[0]
+            near = 0.1 * _min_interval(times_s)
+            flash_near = [j for j, t in enumerate(times_s) if abs(float(t) - launch) < near]
+            labelled = {j for h in chosen.values() for j in h.assignment.values()}
+            if any(j in labelled for j in flash_near):
+                amb = True
+        if best.unexplained:
+            amb = True  # an unused image on the path: the evidence is not consistent
+        if has_label and not all(frames[c].complete for c in CAMERAS):
+            amb = True  # the search stopped at its budget
         ambiguous = ambiguous or amb
         images: dict[Camera, dict[int, BallImage]] = {}
         for cam in CAMERAS:
-            h = best.hyps[cam]
+            h = chosen[cam]
             fr = frames[cam]
             images[cam] = {}
             for k, j in sorted(h.assignment.items(), key=lambda kv: kv[1]):
@@ -832,9 +1477,15 @@ def associate(
                 if obs.merged and h.launch_s is not None:
                     # The region has a moving image too: the count from the launch time.
                     k_rest = int(np.sum(times_s < h.launch_s))
+                elif obs.merged:
+                    k_rest = min(h.assignment.values(), default=1) - 1
                 else:
                     k_rest = _flashes_at_rest(obs, [fr.imgs[k].obs for k in h.assignment])
                 rest_counts[cam] = int(min(max(k_rest, 0), len(frame_flashes) - n_moving))
+        if not rest_counts and best.window_s is not None:
+            lo, hi = best.window_s
+            if not np.any((times_s >= lo) & (times_s <= hi)):
+                rest_counts["a"] = int(np.sum(times_s < lo))
         for j, ka, kb, e in best.pairs:
             f = frame_flashes[j]
             pairs.append(StereoPair(f.frame, f.flash, f.t_us, images["a"][ka], images["b"][kb], e))
