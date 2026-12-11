@@ -1310,7 +1310,7 @@ If a later decision makes the range larger, a flash pattern that changes with th
 
 ### 9.10 Measured with the fit (task V4-T4)
 
-These are measurements with the code of tasks V4-T1 to V4-T4: the detector, the associate step, the position step, the fit and the reference step, on synthetic shots. The first measurements used detector 1.1.0; the milestone table at the end of this section uses the whole chain at its latest state (detector 1.2.0, settings 0.5.1). The synthetic calibration is perfect. Thus the errors have no part from the aim, the level or the lens.
+These are measurements with the code of tasks V4-T1 to V4-T4: the detector, the associate step, the position step, the fit and the reference step, on synthetic shots. The first measurements used detector 1.1.0; the milestone tables at the end of this section use the whole chain (detector 1.2.0, settings 0.5.1; the last table settings 0.5.2 on the synthetic data after pull request #170, which changed the flash pattern of the study profile with the club head model). The synthetic calibration is perfect. Thus the errors have no part from the aim, the level or the lens.
 
 **Perfect observations with 0.25 px of noise** (the truth circles, `tests/associate_rig.py`, through the position step and the fit, `tests/test_analysis_fit.py`; 160 shots of the range of `draw_shot` for each case, 20 m/s to 80 m/s, VLA 0 to 40 degrees). The 95th percentile of the absolute error, and the standard deviation of the normalised error (error / reported `σ_fit`):
 
@@ -1318,8 +1318,12 @@ These are measurements with the code of tasks V4-T1 to V4-T4: the detector, the 
 | --- | --- | --- | --- | --- | --- | --- |
 | default | 0.5 m | 0.36 % | 0.26° | 1.87° | 7.6 µs | 0.87, 1.01, 0.90, 0.90 |
 | default | 0.7 m | 0.94 % | 0.35° | 3.57° | 20.7 µs | 1.04, 0.92, 0.96, 1.03 |
-| study | 0.5 m | 0.12 % | 0.05° | 0.24° | 6.6 µs | 1.04, 1.00, 1.16, 1.00 |
-| study | 0.7 m | 0.11 % | 0.04° | 0.25° | 10.5 µs | 0.98, 0.93, 1.00, 1.00 |
+| study (7 flashes, 2000 µs) | 0.5 m | 0.12 % | 0.05° | 0.24° | 6.6 µs | 1.04, 1.00, 1.16, 1.00 |
+| study (7 flashes, 2000 µs) | 0.7 m | 0.11 % | 0.04° | 0.25° | 10.5 µs | 0.98, 0.93, 1.00, 1.00 |
+| study (8 flashes, 1750 µs) | 0.5 m | 0.10 % | 0.04° | 0.17° | 5.1 µs | 1.05, 0.98, 0.98, 0.96 |
+| study (8 flashes, 1750 µs) | 0.7 m | 0.09 % | 0.04° | 0.24° | 9.5 µs | 0.93, 0.88, 0.99, 1.06 |
+
+Pull request #170 (11 December 2026) changed the flash pattern of the profile `study` from 7 flashes 2000 µs apart to 8 flashes 1750 µs apart (2 before the impact). The 7-flash pattern is now the profile `study-7`. The rows "8 flashes" are the same test on the new profile (with 3 flashes at rest, `draw_shot` gives 5 flashes after the launch: 8 flashes at most, docs/safety.md section 2.4).
 
 The reported uncertainty tells the real error (a standard deviation of the normalised error of 0.87 to 1.16). The speed uses `ball_speed_fit_sigma_mps` (the synthetic flight has no drag; the drag term of section 8.4 step 7 makes the total larger on the study profile). The test requires the 95th percentile below 1.35 × the prediction 1.96 × RMS(`σ_fit`) of each cell (the largest ratio over three seeds is 1.25), not the milestone number: the default profile at 0.7 m is predicted at 0.76 % for the speed, near the milestone 1 %. The numbers of section 8.3 (the simple fit of the test of task V4-T3, typical shots) are smaller, because this range has more slow and high shots. With the design value 0.25 px, the HLA of the default profile is far above the limit of 0.5 degrees (section 9.4).
 
@@ -1362,6 +1366,22 @@ The review of task V4-T4 ran the same 400 shots again (the records on disk, sett
 - The count of the flashes at rest: the range holds the true count in 98 of 100 shots at each study distance (the other 2: no ball at rest found). At 0.5 m 57 shots have a range wider than one count. The default profile: the count is right in all 200 shots.
 - The launch time: with the status `measured` its error is 45.8 µs or less (default 0.5 m), 1.9 µs (default 0.7 m), 23.1 µs (study 0.5 m) and 2.9 µs (study 0.7 m). The errors above 100 µs (one default shot, 3 study shots at 0.5 m, 0.28 ms to 1.9 ms) are all `estimated` with a flag of the associate step.
 - Time (one process on the development PC, 8 threads, the processor 14 % to 25 % loaded during the run, full-size frames). `analyse_record` median / largest: default 0.5 m 0.67 s / 0.97 s, default 0.7 m 0.46 s / 0.63 s, study 0.5 m 1.61 s / 2.65 s, study 0.7 m 1.01 s / 1.24 s. The detect step is most of it (median 0.43 s to 1.38 s, largest 2.36 s); the associate step median 16 ms (default) and 0.18 s to 0.22 s (study), largest 0.66 s; the position step 11 ms to 12 ms (largest 20 ms); the fit 1 ms (largest 3 ms); the reference and the quality step less than 1 ms. The study profile at 0.5 m goes above the live target of 2 s (section 12.3) in some shots.
+
+**The milestone after the club head model** (11 December 2026). Pull request #170 (issue #166, the club head model with loft and contact time) changed the synthetic data: the profile `study` now has 8 flashes 1750 µs apart (2 before the impact), not 7 flashes 2000 µs apart (that pattern is now the profile `study-7`), and a shot with the club head has a contact phase (the flashes are placed from the impact, `truth.json` has `impact_us` and `in_contact`). The full-swing sets of the milestone have no club head: for them only the flash pattern of the study profile changed; the shots of the plan are the same, and the default profile gives the same records and the same results as before. New records (rendered again with the code of `main` after #170, full size, 100 full swings for each cell, 20 of each set `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges`), detector 1.2.0, settings 0.5.2 (the search limits of section 8.2 step 3 for 8 flashes); in brackets the result with the limits of settings 0.5.1, and the table above (7 flashes):
+
+| Profile | `D` | Two-camera results | Inside: all three (a) | Inside and `measured`: all three (b) | (a) reached | (b) reached |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 100 (100) | 92 (92; 92 before #170) | 0 (0; 0) | no | no |
+| default | 0.7 m | 100 (100) | 81 (81; 81) | 0 (0; 0) | no | no |
+| study | 0.5 m | 97 (97; 99) | 97 (97; 98) | 33 (10; 44) | yes | no |
+| study | 0.7 m | 97 (97; 99) | 97 (97; 99) | 93 (49; 93) | yes | no |
+
+- No value with the status `measured` is outside its limit (0 of 400 shots, also with the limits of settings 0.5.1). The largest errors of a two-camera result of the study profile: speed 0.05 % (0.5 m) and 0.09 % (0.7 m), VLA 0.007 degrees, HLA 0.046 degrees.
+- The search limits of settings 0.5.1 were too small for 8 flashes: the associate step set `search-limit` for 27 shots at 0.5 m and 45 shots at 0.7 m (the values `estimated`). Settings 0.5.2 (900 nodes, 500 lines) remove all of them.
+- 3 wedges for each study distance give no two-camera result (wedges 8, 12, 19; ball speed 17.6 m/s to 19.7 m/s): with 1750 µs between the flashes the ball images of a slow ball overlap in one region, and the detector gives one merged circle for each camera. With 2000 µs only wedges 12 failed. This is a limit of the detector for slow balls with the 8-flash pattern (section 7.3, step 10), not fixed here.
+- The study profile at 0.5 m: reading (b) is 33 (44 with 7 flashes). 64 shots have the flag of the associate step: 61 `rival` only (the count of the flashes at rest is a range, 63 shots with a range wider than one count; the last images are outside the image), 2 `unused-on-path`, 1 `rival`, `no-line`, `no-launch`. The impact time of the microphone removes the shift (section 8.2); `record_input` does not give it yet (task V5-T1). The study profile at 0.7 m: reading (b) misses 7 shots: the 3 wedges without a two-camera result, 2 woods with `radius_contradiction`, 1 driver with `rival`, 1 wedge with an HLA uncertainty above 0.25 degrees.
+- With 8 flashes the last image is more often at the edge of the image. A ball image that the edge cuts gives a biased circle; the position step marks it with `radius_contradiction` and the quality step gives no `measured` value from it. The cause `radius_contradiction` is on 3 shots at 0.5 m and 2 shots at 0.7 m (1 and 1 before #170); in 3 of these 5 shots the marked position is the last image, cut by the right edge of the image (the other 2: the ball at rest, and the first image after the impact).
+- Time (one quiet process, 20 shots of each study cell, full size): the associate step median 0.26 s (0.5 m) and 0.37 s (0.7 m), largest 0.60 s (0.18 s and 0.25 s with the limits of settings 0.5.1); `analyse_record` median 1.89 s (0.5 m) and 1.40 s (0.7 m), largest 2.56 s and 1.90 s.
 
 ## 10. Quality flags and confidence
 
