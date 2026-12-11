@@ -14,15 +14,29 @@ The model, first version
    reference ball speed and a reference VLA.
 2. The spin rate changes with the ball speed and the VLA of the record::
 
-       spin = S_ref × (v / v_ref) ** SPEED_EXPONENT × (vla / vla_ref) ** VLA_EXPONENT
+       spin = S_ref × (v / v_ref) ** speed_exponent × (vla / vla_ref) ** vla_exponent
 
-   The two ratios are limited to ``SPEED_RATIO_RANGE`` and ``VLA_RATIO_RANGE``, and the result
-   to ``SPIN_RANGE_RPM``. Thus a value far outside the table gives no extreme spin.
-   ``SPEED_EXPONENT`` = 0.5 is between 1 (the same spin loft, a faster swing: the spin is in
-   proportion to the speed) and 0 (the averages of good and weak players for one club are
-   similar, because a slower player usually has more spin loft). ``VLA_EXPONENT`` = 0.5: a
-   higher launch with the same club usually comes from more dynamic loft, thus more spin. Both
-   are first values, not fitted to data.
+   Each row has its two exponents. The two ratios are limited to ``SPEED_RATIO_RANGE`` and
+   ``VLA_RATIO_RANGE``, and the result to ``SPIN_RANGE_RPM``. Thus a value far outside the
+   table gives no extreme spin.
+
+   - The irons, the hybrids and the wedges: ``SPEED_EXPONENT`` = 0.5 and ``VLA_EXPONENT`` =
+     0.5. The speed exponent 0.5 is between 1 (the same spin loft, a faster swing: the spin is
+     in proportion to the speed) and 0 (the averages of good and weak players for one club are
+     similar, because a slower player usually has more spin loft). From the ground, a higher
+     launch with the same club usually comes from more dynamic loft, thus more spin.
+   - The driver and the fairway woods (``DR``, ``3W``, ``5W``, ``7W``):
+     ``WOOD_VLA_EXPONENT`` = 0, the VLA does not change the spin. A driver from a tee gets a
+     higher launch from a hit up and a hit high on the face. These go with LESS spin, not
+     more. Thus the rule of the irons is wrong for these clubs. The model does not know the
+     angle of attack or the point of impact, thus it does not use the VLA. The fairway woods
+     are also hit from a tee or with a sweep; they get the same rule.
+   - The driver: ``DRIVER_SPEED_EXPONENT`` = 0.25. A slower driver swing has less spin than
+     the tour average, but less than in proportion to the square root: a slower player usually
+     has more spin loft and hits less up.
+
+   All exponents are first values. No data in the repo supports them; they are not fitted to
+   data. Change them when real data (issue #138) is available.
 3. The uncertainty is ``MODEL_SIGMA_RATIO`` (30 %, the upper end of the first value of the
    issue) of the spin rate.
 4. No club row: no value (``method`` ``"none"``). This applies to no club label, a club label
@@ -30,7 +44,7 @@ The model, first version
    a full swing, owner decision "full swings only"). The reason: without the club, the ball
    speed and the VLA do not tell the spin well enough. A driver and a long iron or a hybrid
    launch at about the same VLA, but the driver has about half the spin. A straight line of
-   the reference spin over the reference VLA of the rows (least squares) gives 1.9 times the
+   the reference spin over the reference VLA of all rows (least squares) gives 1.76 times the
    spin of the driver row. That error is more than the estimated limit of section 10.2 (50 %),
    so rule 2 of section 10.3 gives the status ``none`` in any case.
 5. No value (``method`` ``"none"``) also for a ball speed that is not a finite positive number,
@@ -73,9 +87,14 @@ from flopshot.analysis.types import SpinResult
 #: 1 mph in m/s.
 MPH_MPS = 0.44704
 
-#: The exponents of the speed ratio and the VLA ratio (first values, see the module text).
+#: The exponents of the speed ratio and the VLA ratio of the irons, the hybrids and the
+#: wedges (first values, see the module text).
 SPEED_EXPONENT = 0.5
 VLA_EXPONENT = 0.5
+#: The VLA exponent of the driver and the fairway woods: the VLA does not change the spin.
+WOOD_VLA_EXPONENT = 0.0
+#: The speed exponent of the driver.
+DRIVER_SPEED_EXPONENT = 0.25
 #: The limits of the ratios v / v_ref and vla / vla_ref before the exponent.
 SPEED_RATIO_RANGE = (0.3, 1.3)
 VLA_RATIO_RANGE = (0.5, 2.0)
@@ -98,12 +117,21 @@ class ClubSpin:
     #: against a document on this machine). ``"derived"``: interpolated or extrapolated from
     #: those rows (see the module text).
     source: Literal["tour_average", "derived"]
+    #: The exponents of the speed ratio and the VLA ratio for this club (see the module text).
+    speed_exponent: float = SPEED_EXPONENT
+    vla_exponent: float = VLA_EXPONENT
 
 
 def _row(
-    club: str, mph: float, vla: float, spin: float, source: Literal["tour_average", "derived"]
+    club: str,
+    mph: float,
+    vla: float,
+    spin: float,
+    source: Literal["tour_average", "derived"],
+    speed_exponent: float = SPEED_EXPONENT,
+    vla_exponent: float = VLA_EXPONENT,
 ) -> ClubSpin:
-    return ClubSpin(club, spin, mph * MPH_MPS, vla, source)
+    return ClubSpin(club, spin, mph * MPH_MPS, vla, source, speed_exponent, vla_exponent)
 
 
 _TOUR: Literal["tour_average"] = "tour_average"
@@ -113,10 +141,10 @@ _DERIVED: Literal["derived"] = "derived"
 CLUB_SPIN: Mapping[str, ClubSpin] = {
     r.club: r
     for r in (
-        _row("DR", 167.0, 10.9, 2686.0, _TOUR),
-        _row("3W", 158.0, 9.2, 3655.0, _TOUR),
-        _row("5W", 152.0, 9.4, 4350.0, _TOUR),
-        _row("7W", 148.0, 10.5, 4700.0, _DERIVED),
+        _row("DR", 167.0, 10.9, 2686.0, _TOUR, DRIVER_SPEED_EXPONENT, WOOD_VLA_EXPONENT),
+        _row("3W", 158.0, 9.2, 3655.0, _TOUR, vla_exponent=WOOD_VLA_EXPONENT),
+        _row("5W", 152.0, 9.4, 4350.0, _TOUR, vla_exponent=WOOD_VLA_EXPONENT),
+        _row("7W", 148.0, 10.5, 4700.0, _DERIVED, vla_exponent=WOOD_VLA_EXPONENT),
         _row("2H", 150.0, 9.8, 4100.0, _DERIVED),
         _row("3H", 146.0, 10.2, 4437.0, _TOUR),
         _row("4H", 142.0, 11.0, 4800.0, _DERIVED),
@@ -137,8 +165,9 @@ CLUB_SPIN: Mapping[str, ClubSpin] = {
     )
 }
 
-#: Other names of the same clubs (the default club list of the user interface, for example
-#: ``"Dr"`` and ``"3w"``; the comparison does not see the case).
+#: Other names of the same clubs. Only ``"DRIVER"`` (any case). The labels of the default club
+#: list of the user interface (for example ``"Dr"`` and ``"3w"``) need no alias: the lookup
+#: does not see the case.
 _ALIASES: Mapping[str, str] = {"DRIVER": "DR"}
 
 _LOOKUP: Mapping[str, ClubSpin] = {k.upper(): v for k, v in CLUB_SPIN.items()}
@@ -156,7 +185,10 @@ def club_row(club: object) -> ClubSpin | None:
 def _number(value: object) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float | np.integer | np.floating):
         return None
-    v = float(value)
+    try:
+        v = float(value)
+    except OverflowError:  # an int too large for a float, for example 10**400
+        return None
     return v if math.isfinite(v) else None
 
 
@@ -177,8 +209,8 @@ def model_spin(club: object, ball_speed_mps: object, vla_deg: object) -> SpinRes
     row = club_row(club)
     if speed is None or speed <= 0.0 or vla is None or row is None:
         return SpinResult()
-    f_speed = _clamp(speed / row.ball_speed_mps, SPEED_RATIO_RANGE) ** SPEED_EXPONENT
-    f_vla = _clamp(vla / row.vla_deg, VLA_RATIO_RANGE) ** VLA_EXPONENT
+    f_speed = _clamp(speed / row.ball_speed_mps, SPEED_RATIO_RANGE) ** row.speed_exponent
+    f_vla = _clamp(vla / row.vla_deg, VLA_RATIO_RANGE) ** row.vla_exponent
     spin = _clamp(row.spin_rpm * f_speed * f_vla, SPIN_RANGE_RPM)
     return SpinResult(
         spin_rate_rpm=spin,
@@ -198,12 +230,14 @@ def select_spin(measured: SpinResult | None, model: SpinResult | None) -> SpinRe
 
 __all__ = [
     "CLUB_SPIN",
+    "DRIVER_SPEED_EXPONENT",
     "MODEL_SIGMA_RATIO",
     "SPEED_EXPONENT",
     "SPEED_RATIO_RANGE",
     "SPIN_RANGE_RPM",
     "VLA_EXPONENT",
     "VLA_RATIO_RANGE",
+    "WOOD_VLA_EXPONENT",
     "ClubSpin",
     "club_row",
     "model_spin",

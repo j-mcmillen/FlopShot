@@ -692,8 +692,7 @@ class SpinResult:
     #: file. Empty for the model.
     orientations: tuple[tuple[int, tuple[float, float, float, float], float], ...] = ()
     #: The row of the club table that the model used (``spinmodel.CLUB_SPIN``), or ``None``
-    #: (no row: the estimate from the ball speed and the launch angle only, or no value). In
-    #: the memory only. An addition of task V4-T8.
+    #: (no model value, or a measured spin). In the memory only. An addition of task V4-T8.
     model_club: str | None = None
 
 
