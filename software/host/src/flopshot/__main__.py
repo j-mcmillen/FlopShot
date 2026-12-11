@@ -75,6 +75,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="mode of the real cameras (default stream). trigger: the controller triggers "
         "the cameras (watch frames and watch flashes of the tee watcher; stream mode has none)",
     )
+    p.add_argument(
+        "--opengolfsim",
+        action="store_true",
+        help="turn on the OpenGolfSim output at the start (without it: off until Connect in "
+        "the OpenGolfSim tab of the settings window). The app runs no analysis after a "
+        "capture yet (Vision 5), so live shots are not sent; the tab sends a test shot",
+    )
+    p.add_argument(
+        "--opengolfsim-host",
+        help="--opengolfsim: OpenGolfSim host (default: the value of the OpenGolfSim tab, "
+        "first 127.0.0.1)",
+    )
+    p.add_argument(
+        "--opengolfsim-port",
+        type=int,
+        help="--opengolfsim: OpenGolfSim TCP port (default: the value of the OpenGolfSim tab, "
+        "first 3111)",
+    )
     return p
 
 
@@ -125,6 +143,17 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
         ]
         if unused:
             out.append(f"{', '.join(unused)} is ignored without --sim.")
+    if not getattr(args, "opengolfsim", False):
+        unused = [
+            name
+            for name, given in (
+                ("--opengolfsim-host", getattr(args, "opengolfsim_host", None) is not None),
+                ("--opengolfsim-port", getattr(args, "opengolfsim_port", None) is not None),
+            )
+            if given
+        ]
+        if unused:
+            out.append(f"{', '.join(unused)} is ignored without --opengolfsim.")
     return out
 
 
@@ -154,6 +183,15 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--tcp needs HOST:PORT with a port from 1 to 65535, for example 127.0.0.1:7878"
         )
+    if args.opengolfsim:
+        from flopshot.output.opengolfsim import DEFAULT_HOST, DEFAULT_PORT, validate_endpoint
+
+        host = DEFAULT_HOST if args.opengolfsim_host is None else args.opengolfsim_host
+        port = DEFAULT_PORT if args.opengolfsim_port is None else args.opengolfsim_port
+        try:
+            validate_endpoint(host, port)
+        except ValueError as exc:
+            parser.error(f"--opengolfsim-host/--opengolfsim-port: {exc}")
     for text in ignored_options(args):
         print(f"WARNING {text}", flush=True)
     if not environment_ok:
@@ -176,6 +214,9 @@ def main(argv: list[str] | None = None) -> int:
         play_every=args.every,
         speed=args.speed,
         play_calibration=args.play_calibration,
+        opengolfsim=args.opengolfsim,
+        opengolfsim_host=args.opengolfsim_host,
+        opengolfsim_port=args.opengolfsim_port,
     )
     from flopshot.sim.play import PlayError
 

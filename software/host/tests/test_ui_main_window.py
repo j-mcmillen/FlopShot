@@ -607,9 +607,13 @@ def test_settings_and_preview_open_with_the_proxy(
     from flopshot.ui import preview_window, settings_window
 
     calls: list[tuple[str, object, object]] = []
-    monkeypatch.setattr(
-        settings_window, "open_settings", lambda p, x: calls.append(("settings", p, x))
-    )
+
+    def fake_settings(p: object, x: object, **kwargs: object) -> None:
+        # The main window also gives the control of the OpenGolfSim tab (issue #61).
+        assert kwargs == {"opengolfsim": rig.window.opengolfsim}
+        calls.append(("settings", p, x))
+
+    monkeypatch.setattr(settings_window, "open_settings", fake_settings)
     monkeypatch.setattr(
         preview_window, "open_preview", lambda p, x: calls.append(("preview", p, x)) or p
     )
