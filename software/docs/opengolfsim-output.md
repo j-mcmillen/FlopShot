@@ -43,12 +43,14 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 - **Echo & errors**: OpenGolfSim echoes each accepted shot as `{"type":"shot","shot":{...}}` (omitting `unit`) and returns `{"status":400,"error":"Unable to parse payload"}` for malformed JSON.
 - **Message pacing**: Sending two JSON messages back-to-back in a single TCP read buffer causes `{"status":400,"error":"Unable to parse payload"}`. Send one JSON line per write and pause or wait for the echo before sending the next message.
 - **Connection lifetime**: OpenGolfSim accepts shots over both one-shot and persistent TCP connections, and records them in `RECENT SHOTS`. Closing the socket causes the `LAUNCH MONITOR` card to show `Connecting...`; keeping a persistent connection open after sending `{"type":"device","status":"ready"}` keeps the link active and delivers `player` and `result` events (`apex`, `carry`, `roll`, `total`, `lateral`) while in Practice Range / Course mode.
+- **Second observation (10 December 2026)**: one shot sent with `flopshot-opengolfsim-test --send` (OpenGolfSim 1.21.2 on Windows, the same computer, open on the driving range before the test) over a one-shot connection, without a `device` message. OpenGolfSim played the shot and returned the `type: "shot"` echo with the five values unchanged and without `unit`. Not examined: whether OpenGolfSim needs `device: ready` to leave "Initializing" when it is not on the range before the shot, and the reply to a shot with an angle outside the ranges of the help pages (a VLA of 50 was accepted, section 4.1).
 
 ## 3. Not confirmed (requires directional sign test)
 
 | Item | Current status | Test to confirm |
 | --- | --- | --- |
-| Horizontal launch angle and spin-axis signs | Not calibrated on target line. Live Practice Range test with `HLA 0`, `spin 0` returned `lateral: 20.32` (likely range aim/wind offset), so isolated delta sign test of [vision-frames.md §10.2](vision-frames.md) is still needed. | Run the spaced sign test of `vision-frames.md` §10.2 (`HLA +5`, `HLA 0`, `spinAxis +10`) in Practice Range. |
+| Horizontal launch angle sign | Examined with one shot (11 December 2026, [vision-frames.md §10.2.1](vision-frames.md)): a shot with `HLA -3.61` went to the left of the target line (lateral distance −18 yd on the shot panel). Thus negative is to the left, the same sign as FlopShot, and the output does not change the sign. This is one shot: a shot with a positive angle was not sent. An earlier Practice Range test with `HLA 0`, `spin 0` returned `lateral: 20.32` (likely range aim/wind offset), so one lateral value alone is not a calibration. | Run the shots `HLA +5` and `HLA 0` of the spaced sign test of `vision-frames.md` §10.2 in Practice Range. |
+| Spin-axis sign | Not examined. The shot of 11 December 2026 had `spinAxis 0`. | Run the shot `spinAxis +10` of `vision-frames.md` §10.2 in Practice Range. |
 
 ## 4. FlopShot values and integration (`#59`)
 
