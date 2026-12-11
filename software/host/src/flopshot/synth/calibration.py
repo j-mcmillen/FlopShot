@@ -7,8 +7,10 @@ vision-design.md sections 6.5 and 6.6 (``flopshot.analysis.calibration``); it ne
 makes those values from what the synthetic model knows (the rig and the session geometry). It
 gives the exact values of the model: a synthetic calibration has no error.
 
-Vision 3 later gives real values to the same types. Nothing in ``flopshot.analysis`` imports
-this module. ``SyntheticCalibrationProvider`` (task V4-T4) gives these values for each record of
+Vision 3 later gives real values to the same types. The steps of ``flopshot.analysis`` do not
+import this module. Only the command ``flopshot-analyse`` (``flopshot.analysis.cli``, task
+V4-T6) imports it at run time, and only for a session with the synthetic mark.
+``SyntheticCalibrationProvider`` (task V4-T4) gives these values for each record of
 a synthetic session on the disk, through the interface ``CalibrationProvider`` of
 ``flopshot.analysis.calibration``.
 """

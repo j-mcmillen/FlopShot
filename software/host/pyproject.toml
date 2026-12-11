@@ -22,6 +22,7 @@ flopshot-record = "flopshot.runner.cli:main"
 flopshot-opengolfsim-test = "flopshot.output.cli:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
+flopshot-analyse = "flopshot.analysis.cli:main"
 
 [dependency-groups]
 dev = [

@@ -24,10 +24,11 @@ Vision 4 builds this package. At this time it contains:
   (issue #150).
 - ``pipeline``: ``analyse_record`` (section 12.2) and ``record_input`` (section 12.5). Task
   V4-T4.
+- ``result``: the JSON object of ``analysis.json`` (section 8.9). Task V4-T6 (issue #88).
+- ``cli``: the command ``flopshot-analyse`` (section 12.4). Task V4-T6.
 
-The club step (V6-T1), the measured spin (Vision 8), the result file (``result``, V4-T6) and the
-command ``flopshot-analyse`` (V4-T6) come later. The package does not import Qt (vision-design.md
-section 4.3).
+The club step (V6-T1) and the measured spin (Vision 8) come later. The package does not import
+Qt (vision-design.md section 4.3).
 """
 
 from flopshot.analysis.pipeline import ANALYSIS_VERSION, analyse_record, record_input
