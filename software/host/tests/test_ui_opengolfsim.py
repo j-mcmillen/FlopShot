@@ -174,12 +174,14 @@ def test_a_bad_host_or_port_sends_nothing_and_shows_the_error(
     assert ogs_commands(rig) == []
     assert words in tab.field_error.text()
     assert "Nothing is sent" in tab.field_error.text()
+    assert not tab.field_error.isHidden()
     assert tab.connect_button.text() == "Connect"
     assert not tab.connect_button.isChecked()
     # A good value then goes, and the error goes away.
     connect(tab)
     assert len(ogs_commands(rig)) == 1
     assert tab.field_error.text() == ""
+    assert tab.field_error.isHidden()
 
 
 def test_a_switch_while_connected_sends_the_new_rule_at_once(rig: UiRig) -> None:

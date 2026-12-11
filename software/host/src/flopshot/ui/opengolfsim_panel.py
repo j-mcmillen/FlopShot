@@ -442,6 +442,7 @@ class OpenGolfSimTab(QWidget):
         self.port.setReadOnly(on)
         self.host.setEnabled(not on)
         self.port.setEnabled(not on)
+        self.field_error.setVisible(bool(self.field_error.text()))
         self.connect_button.setChecked(on)
         self.connect_button.setText("Disconnect" if on else "Connect")
         self.connect_button.setToolTip(

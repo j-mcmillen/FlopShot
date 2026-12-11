@@ -100,8 +100,8 @@ REMOTE_HOST_TEXT = (
 )
 NO_SESSION_TEXT = "No session: the app connects when a session starts."
 RETRY_TEXT = (
-    f"The app tries again after {RECONNECT_INTERVAL_S:g} s, then each "
-    f"{RECONNECT_INTERVAL_S:g} s to {RECONNECT_MAX_S:g} s."
+    f"The app tries again: first after {RECONNECT_INTERVAL_S:g} s, then the wait doubles up "
+    f"to {RECONNECT_MAX_S:g} s."
 )
 
 #: The connection states of the status area (``connection_view``).

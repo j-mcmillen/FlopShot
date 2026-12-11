@@ -607,6 +607,7 @@ def test_settings_and_preview_open_with_the_proxy(
     from flopshot.ui import preview_window, settings_window
 
     calls: list[tuple[str, object, object]] = []
+
     def fake_settings(p: object, x: object, **kwargs: object) -> None:
         # The main window also gives the control of the OpenGolfSim tab (issue #61).
         assert kwargs == {"opengolfsim": rig.window.opengolfsim}
