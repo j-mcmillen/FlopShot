@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status: milestone 4 (in progress).** The link to the controller, the simulated controller, the link check tool, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window, the setup preview and the arm functions.
+**Status (11 December 2026): the code of milestones 1 to 4 and 6 of the capture app is on the main branch; the tests with the board (milestone 5) are not done.** Some issues of milestones 2 to 4 stay open until a test with the hardware. The link to the controller, the simulated controller, the link check tool, the camera probe, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window (with the OpenGolfSim tab), the setup preview, the arm functions, the tee watcher and the shot browser. The vision tools exist too: synthetic sessions and shot sets, the benchmark, the analysis of a recorded session (`flopshot-analyse`) and the send of a session to OpenGolfSim (`flopshot-opengolfsim-send`). The app does not analyse a shot after the capture yet (Vision 5). No person operated the app with the board or with the real cameras.
 
 | Document | Contents |
 | --- | --- |
