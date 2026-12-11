@@ -37,6 +37,8 @@ With the controller board, do the command (use your port name):
 
 With `--sim`, the simulated controller gives a shot each 15 s (`--every`) while it is armed. The simulated controller is not the firmware.
 
+With `--sim --play <session folder>`, the simulated controller plays the records of a synthetic session as live shots (section "Play a synthetic session").
+
 ### Main window
 
 | Part | Contents |
@@ -154,12 +156,15 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal. The port must be 1 to 65535. |
 | `--every 15` | With `--sim`: the time in seconds between two shots while the simulated controller is armed |
 | `--seed 1` | With `--sim`: the random seed of the simulated controller |
+| `--play FOLDER` | Only with `--sim`: the simulated controller plays the records of this synthetic session (section "Play a synthetic session") |
+| `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
+| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--env` | Show the versions and the clock resolution, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), and `--every` and `--seed` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, and `--speed` and `--play-calibration` without `--play`. The app refuses `--play` without `--sim`.
 
 The app keeps the club list, the players and the last values of the start-session window for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
@@ -260,6 +265,147 @@ To measure the time of the index for 50 sessions of 500 records, do the command 
 
     uv run python tests/bench_dataset_index.py 50 500 4
 
+## Synthetic sessions and the benchmark
+
+The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthetic shot data proves the calculations only** (vision plan, section 7): the images and the truth come from a model.
+
+### Make a synthetic session (flopshot-synth)
+
+    uv run flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
+
+The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+
+### Make the shot sets (flopshot-synth sets)
+
+    uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
+                               [--profile default|study|all] [--size full|ci]
+                               [--scale S] [--count N]
+    uv run flopshot-synth sets <output folder> --verify
+    uv run flopshot-synth sets --list
+
+The command makes the fixed shot sets of the benchmark (task V2-T4). The vision plan (`../docs/vision-plan.md`, section 4.8.1) gives the sets, their purpose, their counts and the tasks that use them. The sets come from fixed seeds: each run gives the same images. Do not put the images into the repository. Make them when you need them.
+
+| Option | Meaning |
+| --- | --- |
+| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
+| `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
+| `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
+| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern. `study`: the recommendation of the camera geometry study. `all`: both. |
+| `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
+| `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
+| `--verify` | Check the sessions of the output folder. Make no sessions. |
+| `--manifest` | The manifest. Default: the manifest of the package (`flopshot/synth/sets/manifest.json`). |
+| `--write-manifest` | Put the hashes of the sessions of this run into the manifest. Only for the owner of the sets, after a change of the generator. |
+| `--list` | Show the sets with their seeds and counts. |
+
+The file `<output>/sets.json` (the index) lists each session that the command wrote, with its hashes and the time to make it. A session that the index has is not written again. Thus a run that stopped continues when you do the same command again. If the command finds a session folder that is not in the index (a run that stopped during a session), it stops: remove that folder and start again.
+
+**Hashes.** The command keeps three hashes for each session:
+
+- `spec`: the specification of the session (the set, the profile, the distance, the scale, the seed and all the shot data). It is the same on each computer.
+- `pixels`: the pixels of the images (not the PNG bytes).
+- `files`: the bytes of all the files of the session (without the session lock). These bytes include the version of the program.
+
+NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
+
+Time to make the sets (one process, one core of the build computer; the tests run at the same time):
+
+| Size | Profile | Time |
+| --- | --- | --- |
+| `ci` | `default` | 16 s for all the sets at the three distances (42 sessions, 75 shots) |
+| `ci` | `study` | 30 s (75 shots) |
+| `full` | `default` | approximately 96 minutes (96 sessions, 3 510 shots). Measured for each set (three distances): `full-*` approximately 190 s each, `chips` 193 s, `tee-offset` 200 s, `moved-background` 469 s, `moved-plain` 122 s, `difficult-glare` 439 s, `difficult-round` 491 s, `difficult-out` 151 s, `club-cover` 460 s for each distance. `two-images` approximately 450 s for each distance (estimate). |
+| `full` | `study` | approximately 3 hours (3 510 shots), estimate from samples |
+
+A full swing takes approximately 0.7 s (`default`) or 0.85 s (`study`). A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 4 s (`default`) or 10 s to 14 s (`study`, 7 flashes). The club head is the largest part of the time.
+
+### Benchmark (flopshot-benchmark)
+
+    uv run flopshot-benchmark <session folder>... [--out <report folder>] [--records 3-10]
+                              [--analysis auto|empty|<module>:<function>]
+                              [--write-results | --no-write-results] [--copy-to <folder>]
+                              [--utc <time>]
+
+The command does the analysis on each shot record of the sessions. It compares each value with `truth.json` and writes a report. The design is in `../docs/vision-design.md`, section 12.5.
+
+| Option | Meaning |
+| --- | --- |
+| `<session folder>...` | One or more session folders. The command ignores the `.partial` folders and the missed-shot records. A record without `truth.json` is not used: the report tells it. |
+| `--out` | The report folder. Default: `benchmark-report` in the current folder. |
+| `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
+| `--analysis` | `auto` (default): `flopshot.analysis.analyse_record` if it exists, else the empty analysis. `empty`: the empty analysis. `<module>:<function>`: a function with the signature of `analyse_record`. The empty analysis gives no values: each value has the status `none`. Until Vision 4, `auto` gives the empty analysis, and the report tells it. |
+| `--write-results` | Write a result file into each record: `analysis.json`, or `analysis_<n>.json` if the record has a result (shot record format, section 12.2), with the origin `benchmark`. The default is to write with a real analysis and not to write with the empty analysis. |
+| `--no-write-results` | Write no result files. |
+| `--copy-to` | Copy each session into this folder first, and use the copy. The command writes only into synthetic sessions or into copies. A session that is not synthetic needs this option. |
+| `--utc` | The time for the report and for `created_utc` of the result files (ISO 8601, for example `2026-12-21T10:00:00Z`). Without it, the report has no time, and the result files have the time of the computer. |
+
+The command takes the session lock while it writes result files. It does not write into a session that an app has open. Exit status: 0 when the report is written (also if a target is not met), 1 when a session cannot be used or a file cannot be written, 2 for a bad argument.
+
+Rules of the comparison:
+
+- The targets are in one table: `flopshot.benchmark.targets.TARGETS` (from the "Complete when" of Vision 4, 6 and 8 in the vision plan). Ball speed 1 %, vertical and horizontal launch angle 0.5 degrees, club speed 3 %, spin rate 10 %, spin axis 3 degrees, each for 95 of 100 shots.
+- M is the number of shots with a true value for the key. N is the number of shots inside the target. The target is met when N is 95 of 100 or more of M.
+- Only a value with the status `measured` counts. A result from one camera only does not count (shot record format, section 12.8). A shot that does not count stays in M.
+- The error is the value minus the truth. For a target in percent, the error is in percent of the truth. The difference of two angles is wrapped to −180 to +180 degrees.
+- The report groups the shots by set, by distance (`geometry.distance_m` of `truth.json`) and by the club label. The set name is the text `set` of the synthetic mark in `session.json` if it is there (the shot sets of task V2-T4), else the session name.
+- If the analysis gives ball centres, the report compares them with the truth circle of the ball image, and does the check of the reported uncertainty (vision design, section 7.3).
+
+The same inputs give the same report bytes. The files contain no absolute path.
+
+#### Report files
+
+All CSV files are UTF-8, with a header line and the separator `,`. A number has 6 significant digits. An empty cell is a value that is not known. `yes` and `no` are true and false.
+
+`shots.csv`: one row for each shot and each value.
+
+| Column | Meaning |
+| --- | --- |
+| `set`, `session`, `record` | The set, the session folder name, the record number |
+| `club`, `distance` | The club label (`(no club)` if none), the distance of the unit (for example `0.60 m`) |
+| `key`, `unit` | The shot data key (shot record format, section 12.5) and its unit |
+| `truth` | The true value from `truth.json` |
+| `value`, `uncertainty`, `status`, `method`, `confidence` | The value object of the analysis (shot record format, section 12.4) |
+| `cameras_used` | `a+b`, `a`, `b` or empty |
+| `flags` | The names of the quality flags, with a space between them |
+| `counts` | `yes` if the value counts for the target (status `measured`, two cameras) |
+| `error` | Value minus truth, in the unit of the key |
+| `error_pct` | The error in percent of the truth |
+| `target`, `target_unit` | The limit of the target and its unit (`%` or the unit of the key) |
+| `target_error` | The error in the unit of the target |
+| `inside` | `yes` if the shot counts and the absolute `target_error` is less than `target`. Empty if the truth has no value. |
+| `z` | The error divided by the uncertainty |
+| `analysis_error` | The exception text if the analysis stopped, else empty |
+
+`summary.csv`: one row for each group and each value. `group_kind` is `all`, `set`, `distance` or `club`. The columns `shots` (M), `measured`, `estimated`, `none`, `one_camera` (a value from one camera only), `failed` (the analysis stopped), `counted`, `inside` (N), `required` (the N that the target needs) and `result` (`pass`, `fail` or `no shots`). The error statistics of the counted values, in the unit of the target: `error_mean`, `error_sd`, `error_rms`, `error_p95_abs`, `error_max_abs`. The statistics of the error divided by the uncertainty: `z_mean`, `z_sd`. The estimated values apart: `estimated_count`, `estimated_error_rms`.
+
+`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty.
+
+`centre_check.csv`: the check of vision design section 7.3, for all centres (`all`) and for each set. `zx_mean`, `zx_sd`, `zy_mean`, `zy_sd`, `zr_mean`, `zr_sd`, `error_xy_rms`, `error_r_rms`, `floor_px` (the `centre_sigma_floor_px` that the analysis used), `result`, and `suggested_floor_px` (the new value of `centre_sigma_floor_px` if the check fails: the RMS of the errors of x, y and r).
+
+`report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
+
+### Play a synthetic session
+
+The simulated controller can play the records of a synthetic session to the app as live shots (task V2-T7, issue #131). The app then records a new session. Use it to test the app and, later, the analysis with known shots (vision plan, section 4.8).
+
+    uv run flopshot-record --sim --play <session folder> [--every S | --speed F]
+    uv run flopshot --sim --play <session folder> [--every S | --speed F]
+
+**`--play` operates only with `--sim`.** The tools refuse `--play` with `--port` or `--tcp`: a session is never played to a real controller.
+
+What occurs:
+
+1. The tool reads the session. It plays only a synthetic session (with the synthetic mark of `session.json`). It plays the shot records and ignores the missed-shot records.
+2. The shots come only while the simulated controller is armed, as in each `--sim` session. `flopshot-record` arms the simulated controller itself (no arm command). In the app, push R.
+3. For each record, the simulated controller sends the controller lines of the record (`link.txt`). Each controller time moves into the clock of the simulated controller by the same value (`offset_us`, a multiple of 5000 us). Thus the flash times relative to the trigger are equal to the source. At the camera trigger of the shot, the test cameras give the stored images of the record: the new images have the same pixels.
+4. The time between two shots is the time of the source session. `--speed F` divides it by F. `--every S` gives S seconds. A shot that is due waits until the simulated controller can start it (armed, and with the tee watcher, the ball gate open).
+5. Watch frames: the session does not keep them. The tool makes them again from `truth.json`: the ball of the next record on the tee before each shot, and no ball after the shot. Thus the tee watcher of the app sees the ball and opens the ball gate.
+6. After the last record, the player stops. `flopshot-record` tells it and ends the session when the last record is written. The app shows the message "The played session has no more records" in the window: end the session. The player does not start again at the first record.
+
+The new session has the synthetic mark of the source session, with the object `played` (shot record format, section 6.1). Thus it does not mix with real sessions in the statistics. Each new record has `truth.json`: the truth of the source record with the times moved by `offset_us` (shot record format, section 13.5). Thus the benchmark operates on a played session.
+
+`--play-calibration N` makes N frames of the session calibration from `truth.json` (the fixture of the example definition). The test cameras give them at a calibration trigger of the simulator (`SimSetup.trigger_calibration`). The app has no session calibration yet (Vision 3).
+
 ## Make the example session again
 
     uv run python ../docs/examples/shot-record/make_example.py
@@ -322,7 +468,10 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--sim` | The simulated controller and two test cameras |
 | `--port COM5` | The serial port of the controller |
 | `--tcp 127.0.0.1:7878` | A simulated controller (`flopshot-sim`) in a different terminal |
-| `--every 15` | With `--sim`: the time in seconds between two `trig` commands |
+| `--every 15` | With `--sim`: the time in seconds between two `trig` commands. With `--play`: the time in seconds between two shots. |
+| `--play FOLDER` | Only with `--sim`: play the records of this synthetic session as live shots (section "Play a synthetic session") |
+| `--speed 1` | With `--play`: divide the time between two shots of the session by this value |
+| `--play-calibration N` | With `--play`: make N frames of the session calibration for the test cameras (an interface for Vision 3) |
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--name NAME` | The session name (default `record`) |
 | `--club 7i`, `--ball normal`, `--player NAME` | The current club, ball type and player. Each new record gets them. |
@@ -334,7 +483,7 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54), or protocol version 2 (firmware 0.4.0) with `--proto 2`. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.0, the microphone blank of issue #162), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 
@@ -361,7 +510,8 @@ It listens on `127.0.0.1:7878`. Push Ctrl+C to stop it.
 | `--restart-every 60` | Restart the controller each 60 s (new `boot` value, the clock starts again near 0) |
 | `--restart-disconnect` | Close the connection at each restart, as the USB port that disappears |
 | `--fault-after 30` | Send a `fault` record 30 s after the start |
-| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 3. |
+| `--proto 2` | Simulate the old firmware 0.4.0 (protocol version 2): no watch frames, no ball gate. The default is 4. |
+| `--proto 3` | Simulate the firmware 0.5.0 (protocol version 3): no setting `mic_blank_after_us`, no fields `mic_blank_us` and `mic_blanked`. |
 
 Do the command `uv run flopshot-sim --help` for all the options.
 

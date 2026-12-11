@@ -30,6 +30,8 @@ FORMAT_RECORD = "flopshot-record"
 FORMAT_LABELS = "flopshot-labels"
 FORMAT_SESSION = "flopshot-session"
 FORMAT_VERSION = 1
+SYNTHETIC_FIELD = "synthetic"
+"""The optional object of session.json that marks a synthetic session (format section 6.1)."""
 
 ImagePayload = np.ndarray | bytes
 """A uint8 2-D array for "png-gray8", or the JPEG bytes as the camera sent them for "jpeg"."""
@@ -54,6 +56,15 @@ def _keys(text: str) -> tuple[str, ...]:
 
 def _opt_dict(v: Any) -> dict[str, Any] | None:
     return dict(v) if isinstance(v, Mapping) else None
+
+
+def synthetic_mark(session_json: Mapping[str, Any]) -> dict[str, Any] | None:
+    """The object ``synthetic`` of a session.json object, or None for a real session.
+
+    Format section 6.1: a session is synthetic when ``synthetic`` is a JSON object. A session
+    without the field (an older session), or with another value, is a real session.
+    """
+    return _opt_dict(session_json.get(SYNTHETIC_FIELD))
 
 
 # ---------------------------------------------------------------- small parts
@@ -927,6 +938,12 @@ class SessionInfo:
         "format format_version session_id name start_utc end_utc computer app "
         "controller cameras players notes counts"
     )
+
+    @property
+    def synthetic(self) -> dict[str, Any] | None:
+        """The synthetic mark (format section 6.1), or None for a real session. The field is
+        kept in ``extra``, so a rewrite of session.json keeps it."""
+        return synthetic_mark(self.extra)
 
     @classmethod
     def from_json(cls, d: Mapping[str, Any]) -> SessionInfo:

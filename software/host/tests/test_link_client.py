@@ -61,7 +61,7 @@ def test_ack_timeouts_follow_section_7_1() -> None:
 
 def test_handshake_hello_and_clock_relation(sim: SimServer, make_client: ClientFactory) -> None:
     client = make_client(sim)
-    assert client.hello is not None and client.hello.proto == 3  # firmware 0.5.0
+    assert client.hello is not None and client.hello.proto == 4  # firmware 0.6.0
     assert client.boot == sim.controller.boot
     rel = client.relation
     assert rel is not None and rel.good == 8 and rel.tries == 8

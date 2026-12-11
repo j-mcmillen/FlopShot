@@ -1,6 +1,6 @@
-# FlopShot controller link, protocol versions 1, 2 and 3
+# FlopShot controller link, protocol versions 1, 2, 3 and 4
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7) and controller firmware 0.5.0 (protocol version 3, sections 2 to 8).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8) and controller firmware 0.6.0 (protocol version 4, sections 2 to 9).
 
 ## 1. About this document
 
@@ -10,7 +10,7 @@ An STE checker tool did not examine the text.
 
 **Nobody has run this protocol on hardware.** The firmware build has no errors and no warnings.
 
-Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2.
+Sections 2 to 6 give version 1, which firmware 0.3.0 has. Section 7 gives the changes of version 2, which firmware 0.4.0 has. Version 2 keeps all records of version 1. Other documents refer to the sections 7.1 to 7.8, so the text of version 2 stays in section 7. Section 8 gives the changes of version 3, which firmware 0.5.0 has. Version 3 keeps all records, fields and commands of version 2. Section 9 gives the changes of version 4, which firmware 0.6.0 has. Version 4 keeps all records, fields and commands of version 3.
 
 ## 2. Connection
 
@@ -315,7 +315,7 @@ Rule R5 of the firmware README and section 4 of [the hardware interface document
 
 - The radar ring buffer keeps 16 s of data (version 1: 3 s). This is 3200 blocks of 5 ms, approximately 6.2 MB of the 8 MB PSRAM. With the two window buffers (0.6 MB), the PSRAM use is approximately 6.8 MB.
 - The firmware keeps the detector value of each 5 ms block for the same 16 s. The detector value is the block power divided by the noise floor. This is the value that the firmware compares with `radar_threshold`.
-- The firmware keeps the times of the last 64 microphone events. A microphone event is a falling edge on GPIO18. After each event, the firmware ignores the pin for 20 ms (first value). Then it listens again. Thus one impact gives one event, and the interrupt stays off for most of the time. The firmware records the events also when the sequencer is in IDLE. It does not record the edges during the blanking time of the flashes.
+- The firmware keeps the times of the last 64 microphone events. A microphone event is a falling edge on GPIO18. After each event, the firmware ignores the pin for 20 ms (first value). Then it listens again. Thus one impact gives one event, and the interrupt stays off for most of the time. The firmware records the events also when the sequencer is in IDLE. It does not record the edges during the blanking time of the flashes. Firmware 0.6.0 records a mark for some of these edges (section 9.3).
 - The firmware keeps the times of the last 64 triggers that it ignored (during a shot or during the lock-out), with the source (`radar` or `mic`).
 
 ### 7.6 Missed-shot dump
@@ -504,7 +504,7 @@ Dump (section 7.6):
 - The firmware waits a maximum of 300 ms for the radar data up to `to_us`. Then it sends the dump.
 - If the window starts before the start-up of the controller, the radar data starts at the first sample. If the ring has no data, `radar.n` is 0, `radar.first_us` is `null` and `radar.chunks` is 0.
 - `det.first_us` is the start of the first block that is fully in the window. The `dump_det` records have the values of the blocks that are fully in the radar data of the dump.
-- Limits of the lists, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32, `shots` 24. If the window has more ignored triggers or shots, the record has the newest ones.
+- Limits of the lists, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32, `shots` 24. If the window has more ignored triggers or shots, the record has the newest ones. Firmware 0.6.0 sends a maximum of 31 ignored triggers (section 9.3).
 - `shots` has the shots with `trigger_us` in the window.
 - `radar_chunks` and `det_chunks` in `dump_end` are the records that the firmware wrote completely to the port.
 - The reasons in `dump_end` are: "The strobe monitor found a fault.", "New radar data overwrote data that the firmware did not send.", "The link stalled: one line took more than 500 ms, or no computer read the port." and "The link was busy for more than 2 s.".
@@ -576,7 +576,7 @@ The new function of the strobe module is `const char *strobe_watch_flash(uint32_
   - `camera_sync strobe`: `flash_delay_us` after both shutters are open. If the shutters do not open in `shutter_timeout_us`, the frame gets no flash. The count `no_shutter` increases.
   - `camera_sync delay`: `camera_delay_us` after the camera trigger.
 - Rule R11 needs 100 ms from the start of the last watch flash. If the planned time of the flash is too early for this rule, the firmware moves the flash a maximum of 200 us later. If it must move the flash more than 200 us, the frame gets no flash. The count `late` increases. Thus the time of the flashes does not drift. A moved flash is in the exposure of its frame if the exposure continues for more than `flash_delay_us` (or `camera_delay_us`) + 200 us + `watch_flash_width_us` after it starts. Set the exposure of the cameras longer than this.
-- The microphone and the radar ignore the triggers from the start of each watch flash to 1.5 ms after it, as for a shot flash.
+- The microphone and the radar ignore the triggers from the start of each watch flash to 1.5 ms after it, as for a shot flash. In firmware 0.6.0, the time for the microphone is the setting `mic_blank_after_us` (section 9.1).
 - If the firmware would trigger frame i more than a quarter period (`period_us` / 4) after its time on the schedule, it does not trigger it. It does not trigger the missed frames later. The index i continues to count by the schedule. Thus round((frame time - `start_us` - camera delay) / `period_us`) gives the correct index, with a margin of a quarter period for the clock error of the app. The app can find the lit frames by their time.
 
 ### 8.4 New commands
@@ -697,3 +697,99 @@ Dump:
 - The jitter of the watch frame times, and the time from `ball present` to the `ack`, are not measured.
 - The time of frame 0 after the `start` record (5 ms) is a first value.
 - Light for the watch frames: the watch flashes are option 1 of issue #54. [The safety document](../../docs/safety.md), section 2.3, gives the exposure.
+
+## 9. Protocol version 4
+
+**Status: implemented in firmware 0.6.0, not run on hardware.** Issue #162 is the source. Nobody built firmware 0.6.0 with ESP-IDF yet. The host tests of the pure functions pass.
+
+The owner changes to a flash pattern of 7 or 8 flashes, 1500 us to 2000 us apart. The first flash is approximately 4000 us before the impact (a shot from the radar). Version 3 ignores the microphone from the start of the first flash to 1.5 ms after the end of the last flash. With the new pattern, this time is approximately 13.5 ms. The impact sound comes in this time, approximately 5.5 ms to 6.0 ms after the first flash. Thus a shot from the radar has no microphone time, or it has the time of a later edge of the same sound, and the record does not show this. The critical path uses the microphone time to examine the club detection of the radar.
+
+Version 4 keeps everything of version 3. It adds one setting and fields. It changes the time in which the firmware ignores the microphone during the flashes of a shot.
+
+- `hello`: `fw` `"0.6.0"`, `proto` `4`.
+- The default value of the new setting is the time of version 3 (1500 us). With one flash for each shot, and for a watch flash, the hold test and the flash test, firmware 0.6.0 with the default value operates as firmware 0.5.0.
+- The radar detector does not change. It ignores the radar data from the start of the first flash to 1.5 ms after the end of the last flash, as in version 3.
+
+| Change | Why the capture app needs it |
+| --- | --- |
+| 9.1 New setting | The owner sets the time after each flash on the first board, without new firmware. |
+| 9.2 Blanking of the microphone | The microphone gives the impact time when the sound comes between two flashes. |
+| 9.3 Records | The app knows when a flash possibly made the microphone time late. |
+
+Why a new version number: section 2 says that a later version can add fields, and versions 2 and 3 added settings and fields with a new number. With the new number the app can tell the difference between "no edge was blanked" (`null` in version 4) and "the firmware does not tell" (no field, version 3 or earlier).
+
+### 9.1 New setting
+
+`set`, `get` and the `get` ack record (section 7.3) have one more setting:
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `mic_blank_after_us` | 1500 (first value) | 0 to 20000 | us | The time after each flash in which the firmware ignores the microphone |
+
+- The setting changes at any time. It applies from the next shot, the next watch flash and the next command `flash`, `flashtest` or `hold`.
+- The setting does not change the radar detector.
+- The value 1500 is a first value. No person measured the false signals that a flash causes in the microphone trigger. Measure them on the first board ([the hardware interface document](hardware-interface.md), section 5.1). Then set the value.
+
+### 9.2 Blanking of the microphone
+
+The flashes of a shot (the sequencer): the firmware ignores the microphone only near each flash. For flash k (k = 0 for the first flash), the firmware ignores the microphone:
+
+- from the planned start of flash k minus 20 us
+- to the planned start of flash k plus 200 us plus `flash_width_us` plus `mic_blank_after_us`.
+
+The planned start of flash k is T + k x `flash_period_us`. T is the time immediately before the pulse generator (RMT) starts. Between these intervals, the firmware accepts the edges of the microphone as usual.
+
+- The first flash starts at T or some microseconds later. The 200 us is the margin for this delay. The firmware does not use the time of the command to the strobe module. That time also has the wait for the lock of the strobe module (some hundreds of microseconds), which the firmware does not know before the flash.
+- The other flashes come from the clock of the pulse generator. This clock and `esp_timer` use the same crystal. The 20 us before each flash is a margin for the two clocks.
+- After the flashes, the firmware has the estimate of the start of the first flash (the first value of `flash_us`). If this estimate is more than 200 us after T, the end of the last interval comes from the estimate. The firmware also counts this sequence: the command `radar` shows the count ("Microphone blank"). During such a sequence, an edge between two intervals was possibly a false edge from a flash. The estimate is late by the interrupt latency, so the count can include sequences that started in time.
+- If `mic_blank_after_us` is longer than the time between two intervals, the intervals overlap. Then the firmware ignores the microphone during all of the sequence, as in version 3.
+- Examples with `flash_width_us` 12 and a flash that starts at T: 7 flashes 2000 us apart and `mic_blank_after_us` 1500 let the firmware accept an edge from 1713 us to 1979 us after the planned start of each flash, except the last flash. With `mic_blank_after_us` 300, this is from 513 us to 1979 us. With 8 flashes 1500 us apart, the intervals join if `mic_blank_after_us` is 1267 us or more.
+- With the default value and 7 flashes 2000 us apart, an impact sound that comes 5.5 ms to 6.0 ms after the first flash is accepted only from 5713 us to 5979 us. Decrease `mic_blank_after_us` after the measurement on the first board.
+- If the strobe module refuses the flashes, or the pulse generator fails, the firmware ignores the microphone from the command to the end of the command plus `mic_blank_after_us`.
+
+The watch flash, the command `flash`, the flash test and the hold test: the firmware ignores the microphone from the command to the end of the flash plus `mic_blank_after_us`, as in version 3. The command `flash` uses this rule because the console task has a low priority: the delay from T to the start of the flash has no limit.
+
+An edge in a blanked interval (a blanked edge):
+
+- It is never a trigger and never `mic_us`. It is not a microphone event.
+- It does not start the hold-off of 20 ms (section 7.5). Thus the firmware accepts the next edge after the interval.
+- The firmware records the time of the first blanked edge of each interval as a mark (also in IDLE, section 9.3). It does not record the other blanked edges. Thus many blanked edges do not remove the events from the ring of 64.
+
+The values 20 us and 200 us are first values. No person measured them.
+
+### 9.3 Records
+
+`shot` record: two new fields after the field `gate`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `mic_blank_us` | us | The first blanked edge of the microphone while the shot waited for the microphone. `null` if none. |
+| `mic_blanked` | - | The number of blanked edges while the shot waited for the microphone |
+
+- Only a shot from the radar can have values. The shot waits for the microphone from the radar trigger to the first event (`mic_us`) or to the end of `mic_wait_ms`. A shot from the microphone or from `trig` has `null` and 0: its microphone time is before the flashes. With `mic_enable` 0, the values are also `null` and 0.
+- If `mic_blank_us` is not `null` and `mic_us` is later, the impact sound possibly started in a blanked interval. Then `mic_us` is possibly late.
+- If `mic_blank_us` is not `null` and `mic_seen` is `false`, the impact sound possibly came only during the flashes.
+
+Example (the end of a `shot` record):
+
+    ...,"gate":null,"mic_blank_us":41209011,"mic_blanked":7}
+
+`dump` record: one new field after `mic_us`:
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `mic_blank_us` | us | The times of the marks in the window (section 9.2), the oldest first |
+
+- The events and the marks are in the same ring of 64. Thus the two lists have a maximum of 64 entries together.
+- The list `ignored` has a maximum of 31 entries (version 3: 32). Thus the line has less than 4000 characters. The worst line of the `dump` record is 3987 characters (host test).
+
+The `settings` objects (the `get` ack record, the `shot` record and the `dump` record) have the new setting.
+
+The app accepts the versions 2, 3 and 4. A record of version 3 has no field `mic_blank_us`. Then the app does not know if the firmware ignored an edge of the impact sound.
+
+### 9.4 Items that are open
+
+- Nobody ran firmware 0.6.0 on a board. Nobody built it with ESP-IDF yet.
+- The delay from T to the start of the first flash is not measured. Measure it on the first board: a logic analyser on GPIO8, and the count of the command `radar`. If the delay is often more than 200 us, increase the margin in the firmware.
+- `mic_blank_after_us` (1500 us), the margin before each flash (20 us) and the margin for the delay (200 us) are first values.
+- The simulated controller of the app has no strobe. It never ignores an edge: its records have `null`, 0 and empty lists.

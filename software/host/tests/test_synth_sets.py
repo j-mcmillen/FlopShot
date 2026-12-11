@@ -1,0 +1,430 @@
+"""The fixed shot sets of the benchmark (task V2-T4, issue #72).
+
+"Complete when: the sets are made from fixed seeds, so that each run gives the same images."
+The tests make the ``ci`` size of each set (320 x 200 images) with the command, make it again
+and compare the bytes, check the hashes against the manifest, check the content of each set
+from ``truth.json`` (the club cover, two ball images, a ball out of the frame, the tee positions,
+the movement of the unit), and run the benchmark with the empty analysis on the sets.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import math
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from flopshot.benchmark.cli import main as benchmark_main
+from flopshot.synth.cli import main as synth_main
+from flopshot.synth.geometry import place_unit
+from flopshot.synth.sets import DISTANCES_M, PROFILES, SETS, jobs, plan_set
+from flopshot.synth.sets import plan as plans
+from flopshot.synth.sets.build import INDEX_FILE, moved_geometry, session_spec, write_job
+from flopshot.synth.sets.clubs import CLUB_DATA, CLUB_GROUPS
+from flopshot.synth.sets.manifest import (
+    environment,
+    files_digest,
+    load_manifest,
+    manifest_base,
+    platform_key,
+    read_json,
+)
+from flopshot.synth.sets.profiles import unit
+
+#: The sets of the issue bullets (each bullet is one set or more).
+ISSUE_SETS = {
+    "full-driver",
+    "full-woods",
+    "full-hybrids",
+    "full-irons",
+    "full-wedges",
+    "chips",
+    "tee-offset",
+    "moved-background",
+    "moved-plain",
+    "difficult-glare",
+    "difficult-round",
+    "difficult-out",
+    "club-cover",
+    "two-images",
+}
+
+
+@pytest.fixture(scope="module")
+def ci_out(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``ci`` size of all the sets, default profile, three distances, from the command."""
+    out = tmp_path_factory.mktemp("sets") / "out"
+    assert synth_main(["sets", str(out), "--size", "ci"]) == 0
+    return out
+
+
+def _index(out: Path) -> dict[str, Any]:
+    return read_json(out / INDEX_FILE)["sessions"]
+
+
+def _truths(out: Path, entry: dict[str, Any]) -> list[dict[str, Any]]:
+    folder = out / entry["folder"]
+    return [json.loads(p.read_text(encoding="utf-8")) for p in sorted(folder.rglob("truth.json"))]
+
+
+def _entries(out: Path, set_name: str) -> list[dict[str, Any]]:
+    return [e for e in _index(out).values() if e["set"] == set_name]
+
+
+# ---------------------------------------------------------------- definitions
+
+
+def test_sets_do_not_import_qt() -> None:
+    code = (
+        "import sys, flopshot.synth.sets, flopshot.synth.sets.cli, flopshot.synth.sets.manifest; "
+        "qt = ('PySide6', 'pyqtgraph', 'shiboken6'); "
+        "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
+    )
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+def test_each_issue_bullet_has_a_set_with_a_fixed_seed() -> None:
+    assert set(SETS) == ISSUE_SETS
+    seeds = [d.seed for d in SETS.values()]
+    assert len(set(seeds)) == len(seeds)
+    assert DISTANCES_M == (0.5, 0.6, 0.7)
+    for d in SETS.values():
+        assert d.counts["full"] >= 10 and 1 <= d.counts["ci"] <= 3
+    # Vision 4: "95 of 100 shots" for each club group and distance.
+    for group in CLUB_GROUPS:
+        assert SETS[f"full-{group}"].counts["full"] == 100
+
+
+def test_the_clubs_are_the_clubs_of_the_record_format() -> None:
+    """Shot record format section 7, without the putter."""
+    names = (
+        ["DR", "3W", "5W", "7W"]
+        + [f"{n}H" for n in range(2, 7)]
+        + [f"{n}i" for n in range(2, 10)]
+        + ["PW", "GW", "SW", "LW"]
+    )
+    assert sorted(CLUB_DATA) == sorted(names)
+    assert sorted(c for g in CLUB_GROUPS.values() for c in g) == sorted(names)
+    for c in CLUB_DATA.values():
+        for lo, hi in (c.ball_speed_mps, c.vla_deg, c.spin_rate_rpm, c.smash):
+            assert lo < hi
+        assert c.smash[0] > 1.0
+
+
+def test_full_swings_are_in_the_ranges_of_their_club() -> None:
+    for group, clubs in CLUB_GROUPS.items():
+        (session,) = plan_set(f"full-{group}", "full")
+        assert len(session.shots) == 100
+        assert {s.club for s in session.shots} == set(clubs)
+        for s in session.shots:
+            c = CLUB_DATA[s.club]
+            assert c.ball_speed_mps[0] <= s.ball_speed_mps <= c.ball_speed_mps[1]
+            assert c.vla_deg[0] <= s.vla_deg <= c.vla_deg[1]
+            assert c.spin_rate_rpm[0] <= s.spin_rate_rpm <= c.spin_rate_rpm[1]
+            smash = s.ball_speed_mps / s.club_speed_mps
+            assert c.smash[0] - 1e-12 <= smash <= c.smash[1] + 1e-12
+    # Study item O11: shots with a VLA above 24 degrees.
+    (wedges,) = plan_set("full-wedges", "full")
+    assert sum(s.vla_deg > 24.0 for s in wedges.shots) > 30
+
+
+def test_the_plan_is_fixed_and_the_ci_shots_are_the_first_full_shots() -> None:
+    for name in SETS:
+        a = [s.json() for s in plan_set(name, "full")]
+        b = [s.json() for s in plan_set(name, "full")]
+        assert a == b
+        ci = plan_set(name, "ci")
+        # Not the chips (the speeds are stratified over the count) and not the moved sets.
+        if SETS[name].shots_per_session is None and name != "chips":
+            assert ci[0].shots == plan_set(name, "full")[0].shots[: len(ci[0].shots)]
+
+
+def test_chips_cover_5_to_33_mps_with_overlapping_images() -> None:
+    (session,) = plan_set("chips", "full")
+    speeds = sorted(s.ball_speed_mps for s in session.shots)
+    assert 5.0 <= speeds[0] < 5.3 and 32.7 < speeds[-1] <= 33.0
+    # Stratified: one shot in each 0.28 m/s part of the range.
+    parts = [math.floor((v - 5.0) / 0.28) for v in speeds]
+    assert parts == list(range(100))
+    # With 1500 us between flashes, the ball images overlap below 2 r / 1500 us = 28.4 m/s.
+    overlap = [v for v in speeds if v * 1500e-6 < 2 * 0.021335]
+    assert len(overlap) > 75
+    assert {s.club for s in session.shots} == {"PW", "GW", "SW", "LW"}
+
+
+def test_the_spec_hashes_are_the_hashes_of_the_manifest() -> None:
+    """The spec hash is the same on each platform: the manifest has one for each session."""
+    manifest = load_manifest()
+    base = manifest_base()
+    assert manifest["sets"] == base["sets"]
+    assert manifest["profiles"] == base["profiles"]
+    assert {k: v["spec"] for k, v in manifest["sessions"].items()} == {
+        k: v["spec"] for k, v in base["sessions"].items()
+    }
+
+
+# ---------------------------------------------------------------- the same bytes
+
+
+def test_each_ci_set_twice_gives_the_same_bytes(ci_out: Path, tmp_path: Path) -> None:
+    index = _index(ci_out)
+    assert {e["set"] for e in index.values()} == ISSUE_SETS
+    assert {e["distance_m"] for e in index.values()} == set(DISTANCES_M)
+    again = tmp_path / "again"
+    for job in jobs(size="ci", distances=[0.5]):
+        session = write_job(job, again)
+        first = ci_out / index[job.key]["folder"]
+        assert files_digest(session.folder) == index[job.key]["files"]
+        for p in sorted(first.rglob("*")):
+            if p.is_file() and p.name != "session.lock":
+                assert (session.folder / p.relative_to(first)).read_bytes() == p.read_bytes()
+
+
+def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> None:
+    manifest = load_manifest()
+    key = platform_key()
+    found = 0
+    for k, e in _index(ci_out).items():
+        m = manifest["sessions"][k]
+        assert e["spec"] == m["spec"]
+        if key in (m.get("pixels") or {}):
+            found += 1
+            assert e["pixels"] == m["pixels"][key], k
+            env = manifest["platforms"][key]
+            if env["generator_version"] == environment()["generator_version"]:
+                assert e["files"] == m["files"][key], k
+    if not found:
+        pytest.skip(f"the manifest has no pixel hashes for {key}")
+
+
+def test_verify_passes_and_finds_a_changed_file(ci_out: Path, tmp_path: Path, capsys) -> None:
+    out = tmp_path / "copy"
+    shutil.copytree(ci_out / "default" / "chips", out / "default" / "chips")
+    index = read_json(ci_out / INDEX_FILE)
+    index["sessions"] = {k: v for k, v in index["sessions"].items() if v["set"] == "chips"}
+    (out / INDEX_FILE).write_text(json.dumps(index), encoding="utf-8")
+    assert synth_main(["sets", str(out), "--verify"]) == 0
+    assert "3 of 3 sessions pass." in capsys.readouterr().out
+    truth = next((out / "default" / "chips" / "0.60m").rglob("truth.json"))
+    truth.write_bytes(truth.read_bytes().replace(b'"record": 1', b'"record": 1 '))
+    assert synth_main(["sets", str(out), "--verify"]) == 1
+    text = capsys.readouterr().out
+    assert "FAIL ci/default/chips/0.60m/chips-0.60m" in text
+    assert "the files changed after the run" in text
+
+
+def test_a_second_run_does_not_write_the_sessions_again(ci_out: Path, capsys) -> None:
+    before = sorted(p.name for p in (ci_out / "default" / "chips" / "0.50m").iterdir())
+    assert synth_main(["sets", str(ci_out), "--size", "ci", "--set", "chips"]) == 0
+    assert "in the index, not written again" in capsys.readouterr().out
+    assert sorted(p.name for p in (ci_out / "default" / "chips" / "0.50m").iterdir()) == before
+
+
+def test_bad_arguments(tmp_path: Path) -> None:
+    assert synth_main(["sets", str(tmp_path), "--set", "nothing"]) == 2
+    with pytest.raises(SystemExit):
+        synth_main(["sets", str(tmp_path), "--distance", "0.8"])
+
+
+# ---------------------------------------------------------------- content of the sets
+
+
+def test_the_set_name_is_in_the_synthetic_mark(ci_out: Path) -> None:
+    for e in _index(ci_out).values():
+        (session_json,) = (ci_out / e["folder"]).glob("session.json")
+        mark = json.loads(session_json.read_text(encoding="utf-8"))["synthetic"]
+        assert mark["set"] == e["set"]
+        assert mark["generator"] == "flopshot-synth"
+
+
+def test_the_study_profile_has_its_own_set_name_and_pattern() -> None:
+    job = jobs(sets=["two-images"], profiles=["study"], size="ci", distances=[0.6])[0]
+    spec = job.spec()
+    assert spec.set_name == "two-images-study"
+    (item,) = spec.items
+    assert item.pattern.count == 7 and item.pattern.period_us == 2000
+    rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.launch_us]
+    assert len(rest) == 5  # two-images: only 2 flashes after the impact
+    rig, _ = unit(PROFILES["study"], 0.6)
+    assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.25)
+    toe = math.degrees(math.acos(rig.R_unit_cam_b[2, 2]))
+    assert toe == pytest.approx(2 * math.degrees(math.atan(0.125 / 0.60)), abs=1e-6)
+    job = jobs(sets=["full-driver"], profiles=["study"], size="ci", distances=[0.6])[0]
+    item = job.spec().items[0]
+    rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.launch_us]
+    assert item.pattern.count == 7 and len(rest) == 2
+
+
+def test_the_default_profile_is_the_firmware_default_pattern(ci_out: Path) -> None:
+    for e in _entries(ci_out, "full-driver"):
+        for t in _truths(ci_out, e):
+            starts = t["times"]["flash_us"]
+            assert len(starts) == 3 and np.diff(starts).tolist() == [1500, 1500]
+            assert [f["width_us"] for f in t["flashes"]] == [12, 12, 12]
+            assert [f["at_rest"] for f in t["flashes"]] == [True, False, False]
+            assert t["rig"]["baseline_m"] == pytest.approx(0.10)
+
+
+def test_club_cover_reaches_the_ball_image(ci_out: Path) -> None:
+    """The club head covers a part of the first ball image after the impact, with the unit
+    behind the ball (camera A 0.20 m behind the reference point, the placement limit)."""
+    covers: dict[float, list[float]] = {}
+    for e in _entries(ci_out, "club-cover"):
+        for t in _truths(ci_out, e):
+            r = np.array(t["geometry"]["R_unit_fixture"])
+            tt = np.array(t["geometry"]["t_unit_fixture"])
+            assert -(tt @ r)[0] == pytest.approx(-0.20)
+            after = [f for f in t["objects"]["club"]["flashes"] if not f["before_impact"]]
+            first = max(after[0]["cameras"][c]["ball_covered"] for c in "ab")
+            covers.setdefault(e["distance_m"], []).append(first)
+    assert set(covers) == set(DISTANCES_M)
+    for values in covers.values():
+        assert all(v > 0.0 for v in values)
+    assert min(covers[0.5]) > 0.04
+    assert max(covers[0.7]) < max(covers[0.5])
+
+
+def test_club_cover_of_the_full_size_plan() -> None:
+    """The covered fraction for the 100 shots of the full set at each distance, from the object
+    truth of the plan (no render). The numbers are in the pull request."""
+    from flopshot.synth.objects import ClubOptions, SceneOptions, record_objects
+
+    (session,) = plan_set("club-cover", "full")
+    for d, lo in ((0.5, 0.02), (0.6, 0.01), (0.7, 0.0)):
+        spec = session_spec(
+            "club-cover", session, profile="default", distance_m=d, scale=0.25, seed=1
+        )
+        values = []
+        for item in spec.items[::10]:
+            objs = record_objects(
+                SceneOptions(club=ClubOptions()),
+                item.shot,
+                item.geometry,
+                spec.rig,
+                item.pattern,
+                club_label=item.club,
+            )
+            after = [f for f in objs.objects_truth["club"]["flashes"] if not f["before_impact"]]
+            values.append(max(after[0]["cameras"][c]["ball_covered"] for c in "ab"))
+        assert min(values) > lo
+
+
+def test_two_images_have_two_flashes_after_the_impact(ci_out: Path) -> None:
+    for e in _entries(ci_out, "two-images"):
+        for t in _truths(ci_out, e):
+            assert sum(not f["at_rest"] for f in t["flashes"]) == 2
+            assert "club" in t["objects"]
+
+
+def _inside(img: dict[str, Any], w: int, h: int) -> bool:
+    """The full outline of the ball image is in the image (``x``, ``y``, ``r``: the circle)."""
+    x, y, r = img["x"], img["y"], img["r"]
+    return (
+        bool(img["visible"])
+        and x - r >= -0.5
+        and x + r <= w - 0.5
+        and y - r >= -0.5
+        and (y + r <= h - 0.5)
+    )
+
+
+def test_a_ball_goes_out_of_the_frame(ci_out: Path) -> None:
+    for e in _entries(ci_out, "difficult-out"):
+        for t in _truths(ci_out, e):
+            w, h = t["rig"]["cameras"]["a"]["width_px"], t["rig"]["cameras"]["a"]["height_px"]
+            moving = [f for f in t["flashes"] if not f["at_rest"]]
+            assert len(moving) > 2
+            assert not all(_inside(moving[-1]["cameras"][c], w, h) for c in "ab")
+            assert all(_inside(f["cameras"][c], w, h) for f in moving[:-1] for c in "ab")
+
+
+def test_tee_positions_are_away_from_the_centre_and_in_view(ci_out: Path) -> None:
+    for e in _entries(ci_out, "tee-offset"):
+        for t in _truths(ci_out, e):
+            x, y, _ = t["ball_at_rest"]["position_fixture_m"]
+            assert (x, y) != (0.0, 0.0)
+            assert plans.TEE_X_RANGE_M[0] <= x <= plans.TEE_X_RANGE_M[1]
+            assert plans.TEE_Y_RANGE_M[0] <= y <= plans.TEE_Y_RANGE_M[1]
+            w = t["rig"]["cameras"]["a"]["width_px"]
+            for c in "ab":
+                img = t["ball_at_rest"]["cameras"][c]
+                assert img["r"] <= img["x"] <= w - img["r"]
+
+
+def test_the_unit_moves_between_two_shots(ci_out: Path) -> None:
+    for name, background in (("moved-background", True), ("moved-plain", False)):
+        for e in _entries(ci_out, name):
+            t0, t1 = _truths(ci_out, e)
+            assert ("background" in t0["objects"]) is background
+            r0 = np.array(t0["geometry"]["R_unit_fixture"])
+            r1 = np.array(t1["geometry"]["R_unit_fixture"])
+            angle = math.degrees(math.acos(min(1.0, (np.trace(r0.T @ r1) - 1.0) / 2.0)))
+            assert angle == pytest.approx(0.5, abs=1e-6)  # ci: the first movement, 0.5 deg
+            assert t0["geometry"]["distance_m"] == pytest.approx(t1["geometry"]["distance_m"])
+
+
+def test_moved_geometry_turns_and_tilts_about_camera_a() -> None:
+    g = place_unit(0.6)
+    turned = moved_geometry(g, "turn", 0.5)
+    np.testing.assert_allclose(turned.unit_origin_fixture(), g.unit_origin_fixture(), atol=1e-12)
+    # The optical axis (row 3 of R_unit_fixture: camera Z in the fixture frame) turns 0.5
+    # degrees counterclockwise about fixture Z.
+    z0, z1 = g.R_unit_fixture[2], turned.R_unit_fixture[2]
+    turn = math.degrees(math.atan2(z1[1], z1[0]) - math.atan2(z0[1], z0[0]))
+    assert turn == pytest.approx(0.5)
+    tilted = moved_geometry(g, "tilt", 0.5)
+    z2 = tilted.R_unit_fixture[2]
+    assert math.degrees(math.asin(z0[2]) - math.asin(z2[2])) == pytest.approx(0.5, abs=1e-3)
+    assert moved_geometry(g, "none", 0.0) is g
+    full = plan_set("moved-background", "full")
+    assert len(full) == 10 and all(len(s.shots) == 6 for s in full)
+    assert {s.move for s in full} == set(plans.MOVES)
+
+
+def test_difficult_images_have_their_objects(ci_out: Path) -> None:
+    (e,) = [e for e in _entries(ci_out, "difficult-glare") if e["distance_m"] == 0.5]
+    (t,) = _truths(ci_out, e)
+    assert len(t["objects"]["background"]["glare_patches"]) == 2
+    for e in _entries(ci_out, "difficult-round"):
+        (t,) = _truths(ci_out, e)
+        rounds = t["objects"]["background"]["round_objects"]
+        assert len(rounds) == 5
+        assert all(o["cameras"][c]["visible"] for o in rounds[2:] for c in "ab")
+
+
+# ---------------------------------------------------------------- the benchmark
+
+
+def test_the_ci_sets_run_through_the_benchmark(ci_out: Path, tmp_path: Path) -> None:
+    sessions = sorted(str(ci_out / e["folder"]) for e in _index(ci_out).values())
+    report = tmp_path / "report"
+    code = benchmark_main(
+        [*sessions, "--out", str(report), "--analysis", "empty", "--no-write-results"]
+    )
+    assert code == 0
+    with (report / "summary.csv").open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    groups = {(r["group_kind"], r["group"]) for r in rows}
+    assert {g for k, g in groups if k == "set"} == ISSUE_SETS
+    assert {g for k, g in groups if k == "distance"} == {"0.50 m", "0.60 m", "0.70 m"}
+    shots = sum(len(_truths(ci_out, e)) for e in _index(ci_out).values())
+    total = [r for r in rows if r["group_kind"] == "all" and r["key"] == "ball_speed_mps"]
+    assert int(total[0]["shots"]) == shots
+
+
+def test_an_empty_set_name_is_refused(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    from flopshot.synth.session import write_session
+
+    spec = jobs(sets=["chips"], size="ci", distances=[0.5])[0].spec()
+    with pytest.raises(ValueError, match="set name"):
+        write_session(replace(spec, set_name=" "), tmp_path)
+    assert not any(tmp_path.iterdir())

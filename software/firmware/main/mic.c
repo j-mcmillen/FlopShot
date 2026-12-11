@@ -21,13 +21,30 @@ static int64_t s_edge_us = INT64_MIN;
 static TaskHandle_t s_task;
 static uint32_t s_bit;
 static mic_stats_t s_st;
-static evring_t s_events;               /* 0.4.0: the last 64 events */
+static evring_t s_events;               /* 0.4.0: the last 64 events; 0.6.0: also blanked marks (MIC_EV_BLANKED) */
+static uint32_t s_bl_gen = UINT32_MAX;  /* 0.6.0: the blank window of s_bl_mask */
+static uint32_t s_bl_mask;              /* 0.6.0: one bit for each interval of that window with a mark in s_events */
+_Static_assert(BLANK_MIC_TAIL < 32u, "one bit of s_bl_mask for each interval key");
+static int64_t s_lb_first_us = INT64_MIN;   /* 0.6.0: first blanked edge while listening, since mic_blank_clear() */
+static uint32_t s_lb_n;                     /* 0.6.0: blanked edges while listening, since mic_blank_clear() */
 static esp_timer_handle_t s_rearm;      /* end of the start blank and of each hold-off */
 
 /*
  * Minimum work: read the time, check the flash blanking, record the event, turn the interrupt off for the
  * hold-off, keep the first event as the trigger when listening, notify the sequencer, then start the hold-off
  * timer (review F4: the notification first).
+ *
+ * 0.6.0 (issue #162), a blanked edge:
+ * - It is never a trigger, never the impact time and never an event: the sequencer gets no notification.
+ * - It does not start the hold-off. A hold-off of 20 ms would hide the real impact edge in the next gap between
+ *   two flashes (the per-flash blank of blank_logic.h). The interrupt thus stays on during a blank interval, as in
+ *   0.5.0, and the handler runs for each blanked edge. This work is O(1) and short (no timer, no notification).
+ *   The intervals are short (the flash width plus mic_blank_after_us, at most 20 ms), so the number of these
+ *   interrupts is limited by the edge rate of the comparator during the intervals, as in 0.5.0.
+ * - Only the first blanked edge of each interval goes into the ring, with the value MIC_EV_BLANKED. Thus a burst
+ *   of edges cannot push the real events out of the ring: one sequence adds at most STROBE_COUNT_MAX + 2 marks.
+ * - While the module listens for a trigger, the handler keeps the time of the first blanked edge and counts the
+ *   blanked edges (mic_blank_get()). The shot record shows them (mic_blank_us, mic_blanked).
  */
 static void IRAM_ATTR mic_isr(void *arg)
 {
@@ -35,12 +52,29 @@ static void IRAM_ATTR mic_isr(void *arg)
     BaseType_t woken = pdFALSE;
     bool notify = false;
     bool holdoff = false;
+    uint32_t gen = 0;
+    uint32_t key = BLANK_MIC_NO;
     portENTER_CRITICAL_ISR(&s_mux);
     s_st.edges++;
     if (!s_irq_on) {
         gpio_ll_intr_disable(&GPIO, PIN_MIC_TRIG_N);   /* an edge that came while the interrupt went off */
-    } else if (blank_overlaps(now, now)) {
+    } else if ((key = blank_mic_key(now, &gen)) != BLANK_MIC_NO) {
         s_st.blanked++;
+        if (gen != s_bl_gen) {
+            s_bl_gen = gen;
+            s_bl_mask = 0;
+        }
+        if ((s_bl_mask & (1u << key)) == 0) {   /* key <= BLANK_MIC_TAIL here */
+            s_bl_mask |= 1u << key;
+            evring_push(&s_events, now, MIC_EV_BLANKED);
+            s_st.blank_marks++;
+        }
+        if (s_enabled) {
+            if (s_lb_n == 0) {
+                s_lb_first_us = now;
+            }
+            s_lb_n++;
+        }
     } else {
         evring_push(&s_events, now, 0);
         s_st.events++;
@@ -150,11 +184,31 @@ void mic_get_stats(mic_stats_t *st)
     portEXIT_CRITICAL(&s_mux);
 }
 
-uint32_t mic_events(int64_t from_us, int64_t to_us, int64_t *t_out, uint32_t max)
+void mic_blank_clear(void)
 {
-    static evring_t copy;   /* one caller at a time: the dump task */
+    portENTER_CRITICAL(&s_mux);
+    s_lb_first_us = INT64_MIN;
+    s_lb_n = 0;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+void mic_blank_get(int64_t *first_us, uint32_t *n)
+{
+    portENTER_CRITICAL(&s_mux);
+    *first_us = s_lb_first_us;
+    *n = s_lb_n;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+uint32_t mic_events(int64_t from_us, int64_t to_us, int64_t *t_out, uint32_t max, int64_t *blank_out,
+                    uint32_t blank_max, uint32_t *n_blank)
+{
+    static evring_t copy;                /* one caller at a time: the dump task */
+    static int64_t t_all[EVRING_N];
+    static uint32_t tag_all[EVRING_N];
     portENTER_CRITICAL(&s_mux);
     copy = s_events;
     portEXIT_CRITICAL(&s_mux);
-    return evring_window(&copy, from_us, to_us, t_out, NULL, max);
+    uint32_t n_all = evring_window(&copy, from_us, to_us, t_all, tag_all, EVRING_N);
+    return evring_split(t_all, tag_all, n_all, t_out, max, blank_out, blank_max, n_blank);
 }

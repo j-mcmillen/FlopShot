@@ -33,6 +33,12 @@ LABELS_JSON = "labels.json"
 LINK_TXT = "link.txt"
 RADAR_NPY = "radar.npy"
 DETECTOR_NPY = "detector.npy"
+TRUTH_JSON = "truth.json"
+"""The truth of a synthetic record (shot record format, section 13). Only the generator
+(``flopshot.synth``) writes it; the analysis never reads it."""
+ANALYSIS_JSON = "analysis.json"
+"""The first analysis result of a shot record (shot record format, section 12.1). A newer
+result is ``analysis_<n>.json`` (section 12.2, ``flopshot.storage.results``)."""
 
 PNG_GRAY8 = "png-gray8"
 JPEG = "jpeg"

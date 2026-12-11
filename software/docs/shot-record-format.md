@@ -13,6 +13,7 @@ Issue #21 is the record of this specification.
 
 **Status: draft.** The storage package of the capture app (`flopshot.storage` in `software/host`) writes and reads this format. No data set uses it at this time.
 The folder [examples/shot-record/](examples/shot-record/) has one example session with one shot. The images and the radar data of the example are synthetic. They are not from a camera or a radar.
+The generator of synthetic sessions (package `flopshot.synth`, command `flopshot-synth`, task V2-T2) also writes this format, through the storage package. Its sessions have the synthetic mark (section 6.1), and each record has the file `truth.json` (section 13).
 
 ## 3. Rules
 
@@ -68,6 +69,7 @@ The data root is a folder on the local disk of the capture computer. The default
 | `radar.npy` | The radar data of the shot (section 5.5) | No |
 | `link.txt` | The controller lines of this shot (section 3): the `shot` record, the `radar` records, the `shot_det` records and the `shot_end` record | No |
 | `analysis.json`, `analysis_2.json`, ... | The analysis results: the shot data of the record (section 12). The analysis adds these files after the record is complete. | No; the analysis adds files |
+| `truth.json` | The known values of a synthetic record (section 13). Only in a record of a synthetic session. | No |
 
 If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is `"missing"` if camera B gave no frame. If the app could not write an image, the frame has `status` `"error"` and the camera has `status` `"error"` (section 3).
 
@@ -86,12 +88,12 @@ If a file is missing, `shot.json` tells why. For example, `cameras.b.status` is 
 | `trigger` | text | `"radar"`, `"mic"` or `"manual"`, from the controller record |
 | `clock` | object | The relation of the clocks (section 5.3) |
 | `pc_times` | object | `record_received_utc`: when the app received the `shot_end` record. `camera_trigger_utc`: the first camera trigger of the shot, changed to computer time. |
-| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). |
+| `controller_record` | object | The `shot` record of the controller, without change. It contains all the times, the settings and the flags. `null` if the `shot` line was lost (the design document, section 7.2). With controller protocol version 4, a value of `mic_blank_us` that is not `null` shows that the flash blanking ignored an earlier edge of the microphone: `mic_us` is then possibly late ([controller link](controller-link.md), section 9.3). |
 | `settings` | object | `controller`: all controller settings for this shot, from the `settings` field of the `shot` record. `cameras`: the settings of the two cameras (section 5.4). |
 | `cameras` | object | `a` and `b` (section 5.4) |
 | `radar` | object | Section 5.5 |
 | `checks` | object | Section 5.6 |
-| `tee` | object | Optional. The tee watcher for this shot (section 5.8). Only in a session with the tee watcher on and controller protocol version 3, and only when the ball gate opened for the shot. The app writes it as it knows it when it writes the record: `gone` is `null` here. Section 5.8 tells where the result of the check goes. |
+| `tee` | object | Optional. The tee watcher for this shot (section 5.8). Only in a session with the tee watcher on and controller protocol version 3 or later, and only when the ball gate opened for the shot. The app writes it as it knows it when it writes the record: `gone` is `null` here. Section 5.8 tells where the result of the check goes. |
 
 ### 5.2 labels.json
 
@@ -588,7 +590,32 @@ The app can open a session again, for example after a restart of the app. It the
 | `players` | list | The player names of the session |
 | `notes` | object | `location`, `light`, `setup`, `text`: text from the user. Optional: `ball`, the ball type at the start of the session (`"normal"` or `"radar"`). |
 | `counts` | object | `shots`, `missed`, `pass`, `fail`, `false_trigger`, `bad_capture`, `restarts`. The app updates them at the end of the session. They are a copy for a quick view. The records are the correct data: a label change after the session does not change the counts. |
+| `synthetic` | object | Optional. The synthetic mark: a program calculated the images and the data of this session from known shot data (section 13). Only a synthetic session has this field. `generator` (text, the program, for example `"flopshot-synth"`), `version` (text, the version of the program), `seed` (number, the seed of the random values). Optional: `set` (text, the name of the shot set of the session, task V2-T4; for a set of a profile that is not `default`, the name has `-<profile>` at the end, for example `chips-study`: [vision plan](vision-plan.md), section 4.8.1). The benchmark (task V2-T5) groups the records by `set`. Without `set`, it uses `name`. A session without this field, or with a value that is not an object, is a session of real shots. |
 | `settings` | object | Optional. The settings of the app for the session. `arm_time_s`: the arm time of the strobe in seconds, 10 to 600 (capture app design, section 9). The app writes it at the start of the session and when the user changes it. If the app opens the session again, it uses the value in the file and does not write it again. If the field is not there, the arm time was 300 s. `tee_watch`: the settings of the tee watcher (the table below). The app writes it when the user changes these settings. If the field is not there, the tee watcher is off. `tee_watch_camera_delay_ms` and `tee_watch_camera_delay_source`: the camera delay of the watch frames and its source (below). |
+
+The synthetic mark (task V2-T2, issue #70):
+
+    "synthetic": {"generator": "flopshot-synth", "version": "0.1.0", "seed": 7}
+
+A played session (task V2-T7, issue #131): the app recorded the shots that the simulated controller played from a synthetic session (`--sim --play`, [capture app design](capture-app-design.md), section 14). The images and the data come from the synthetic session, thus the new session is synthetic too. Its mark is the mark of the source session (`generator`, `version`, `seed`, `set`) with one more object `played`:
+
+    "synthetic": {"generator": "flopshot-synth", "version": "0.1.0", "seed": 7, "set": "chips",
+                  "played": {"player": "flopshot-sim", "version": "0.1.0",
+                             "session_id": "5c9e7239-...", "name": "chips-0.60m"}}
+
+| Field of `played` | Type | Meaning |
+| --- | --- | --- |
+| `player` | text | The program that played the session: `"flopshot-sim"` (the simulated controller) |
+| `version` | text | The version of the app that recorded the session |
+| `session_id` | text | The `session_id` of the source session |
+| `name` | text | The name of the source session |
+
+The rules of the synthetic mark apply to a played session. The benchmark groups a played session with its source when they have the same `set`.
+
+- The tools that count records of more than one session (the statistics, the report, the shot browser) do not count the records of a synthetic session together with real records. The shot browser shows the mark `[synthetic]` next to the name of the session. It does not select a synthetic session first. The data set export gives the mark of each record ([data set export](dataset-export.md)).
+- The app does not use the data of a synthetic session for a real session, for example the camera delay of the tee watcher (below).
+- A reader that does not know the field ignores it (section 3). It then reads a synthetic session as a session of real shots. The files are correct for that reader.
+- When the app writes `session.json` again, it keeps the field (section 3).
 
 The object `settings.tee_watch` (issues #53 and #54):
 
@@ -620,7 +647,7 @@ The object `settings.tee_watch_camera_delay_source` (optional): the source of th
     "tee_watch_camera_delay_source": {"a": {"mode": "trigger", "camera": "SN0001"},
                                       "b": {"mode": "trigger", "camera": "SN0002"}}
 
-The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
+The app writes the delay only in a trigger-mode session with the tee watcher on, and not with the simulated controller. A session uses a delay of the same session or of the newest earlier session in the same data root, but only for the same camera in trigger mode (`mode` and `camera` agree). The app does not examine synthetic sessions for a delay. A delay without a source is not used in another session. When a camera connects again during the session, the app does not use the delay of the file for that camera.
 
 ### 6.2 events.jsonl
 
@@ -685,7 +712,7 @@ The user reports a missed shot when the controller did not see a shot. The app g
 | `labels.json` | As in section 5.2 | Yes |
 | `radar.npy` | The radar data of the dump. The same format as section 5.5. Approximately 3.8 MB for 10 s. | No |
 | `detector.npy` | The detector values: 32-bit floating point (`<f4`), one value for each 5 ms block | No |
-| `link.txt` | The controller lines of the dump, without change. With controller protocol version 3, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
+| `link.txt` | The controller lines of the dump, without change. With controller protocol version 3 or later, this includes the `dump_gated` record: the triggers that the ball gate blocked in the window. | No |
 
 A missed-shot record has no images. The cameras did not get a trigger.
 
@@ -736,13 +763,16 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Tee watcher, after the app review. New optional fields: `ball_r_ref_px` and `image_sizes` in `settings.tee_watch`, and `settings.tee_watch_camera_delay_ms` (section 6.1). Clarifications: `gone` of `shot.json` can have a value (section 5.8); no automatic report if the user reported first (section 5.8); the sections 5.5 to 5.8 are in their order. No change of `format_version` (section 10). |
 | 1 | 2026-12 | Tee watcher, second app review. New optional field: `settings.tee_watch_camera_delay_source` (section 6.1). The range of `settings.tee_watch.still_s` (0.5 s to 3 s). No change of `format_version` (section 10). |
 | 1 | 2026-12 | New optional files in the record folder: the image label file `annotations.json` (section 5.9, issue #66) and the analysis results `analysis.json` and `analysis_<n>.json` (section 12, issue #65). Changed rules: a program can add a file to a complete record, and `annotations.json` can change (section 3). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Synthetic sessions (issue #70). New optional field: `synthetic` in `session.json` (section 6.1). New optional file in the record folder: `truth.json` (section 13), with its own `format_version`. The tee watcher does not take a camera delay from a synthetic session (section 6.1). No change of `format_version` (section 10). |
+| 1 | 2026-12 | Played sessions (issue #131). New optional object `played` in the synthetic mark of `session.json` (section 6.1). `truth.json` of a played record: moved times and the object `played` (section 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
+| 1 | 2026-12 | Controller protocol version 4 (firmware 0.6.0, issue #162). Clarifications, no change of the data: `controller_record` can have the fields `mic_blank_us` and `mic_blanked` (section 5.1); `tee` and `link.txt` apply to protocol version 3 or later (sections 5.1 and 8). The check `impact_time` adds a sentence to its text when `mic_blank_us` is not `null`. Its result does not change. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
 The analysis (package `flopshot.analysis`) calculates the shot data of one shot record. This section gives the files that it adds to the record folder.
 Issue #65 is the record of this section.
 
-**Status: draft.** No program writes these files at this time. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
+**Status: draft.** The analysis (Vision 4) does not exist at this time. Only the benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. Until Vision 4, its result has no values (the empty analysis). The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
 
 This section gives the encoding and the file mechanics: the file names, the fields, the names of the methods and of the flags, and who writes the file. [The vision design](vision-design.md) gives the rules: the steps of the analysis, the rule of the value status, the rule of each quality flag and the calculation of the confidence. [The vision frames](vision-frames.md) give the frames, the axes and the signs.
 
@@ -778,6 +808,8 @@ How a program writes a file:
 2. It gives the final name to the content with an operation that fails if a file with the final name exists. Examples: `os.link` from the temporary file to the final name, then the removal of the temporary file; or an open of the final name with the mode `"x"`, then a copy of the content. A rename that can replace a file is not permitted: `os.rename` replaces a file on Linux.
 3. If the operation fails because the file exists, the program writes the temporary file again with `run` = `<n>` + 1, and tries the next name.
 4. When the app opens a session again, it removes the temporary files of the analysis, as it does for `labels.json` (section 3).
+
+The module `flopshot.storage.results` does steps 1 to 3 (`write_analysis_file`). The live analysis, the replay tool and the benchmark use it.
 
 Who can write:
 
@@ -1182,3 +1214,197 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
 ```
 
 The result is `"ok"`: the ball speed (uncertainty 0.48 percent) and the vertical launch angle (0.22 degrees) are measured. The horizontal launch angle and the club speed are estimated. The flag `ball_not_found` does not apply, because camera A has 2 or more moving ball images.
+
+## 13. Truth of a synthetic record (`truth.json`)
+
+The generator of synthetic sessions (package `flopshot.synth`, task V2-T2) calculates the two frames of each shot from known values. It writes these known values ("the truth") into the file `truth.json` in each record. The benchmark (task V2-T5) compares the analysis result (section 12) with the truth.
+Issue #70 is the record of this section.
+
+### 13.1 Rules
+
+- Only a record of a synthetic session (section 6.1) has `truth.json`. A record of real shots never has it.
+- **The analysis does not read `truth.json`** ([vision design](vision-design.md), section 4.3). Only the benchmark and the tests read it.
+- The generator writes `truth.json` into the `.partial` folder of the record, before the other files of the record. The storage writer then writes the other files and renames the folder (section 3). Thus a complete synthetic record always has its truth.
+- The file does not change after the record is complete.
+- The definitions, the signs, the units and the key names are those of `analysis.json`. `shot` has the shot data keys of section 12.5. `times` and `ball_at_rest` have keys of section 12.6. Thus the benchmark compares the two files key by key. [The vision frames](vision-frames.md) give the frames, the formulas and the signs (sections 3 to 8).
+- The values are plain numbers, not value objects (section 12.4). A value that is not known or not defined is `null`. A number that is not finite is `null` (section 3).
+- Positions are lists of 3 numbers in metres. A rotation matrix is a list of 3 rows (vision frames, section 3.1).
+- Times of the controller are microseconds (`_us`), as in `shot.json`. The flash times are the times that the generator used for the images. They are equal to `flash_us` of the frame in `shot.json` and of the controller record.
+- The truth of other objects of the scene (the club head, the legs and the shoes, a marked ball, a background) is in `objects` (section 13.4, task V2-T3). These fields did not change `format_version`.
+- A record of a played session (section 6.1) has a copy of `truth.json` of its source record. Section 13.5 gives the changes.
+- Only shot records have `truth.json`. The generator also makes calibration frames, frames of the flat target of the camera calibration and watch frames of the tee watcher (task V2-T3). This format does not keep these frames: the calibration record is not defined yet (issue #133), and the app does not write watch frames (section 5.8). The generator gives them through its Python interface only.
+- `format_version` increases only for a change that an older reader cannot read (section 10). A reader that cannot read the `format_version` of the file does not use it, and tells the user.
+
+### 13.2 Fields
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `format` | text | `"flopshot-truth"` |
+| `format_version` | number | `1` |
+| `record` | number | The record number in the session |
+| `session_id` | text | The `session_id` of the session (section 6.1) |
+| `generator` | object | `name` (text, `"flopshot-synth"`), `version` (text, the version of the program) |
+| `shot` | object | The shot data: the six keys of section 12.5 (`ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg`). Each value is a number. `club_speed_mps` is `null` if the shot has no club speed. `spin_axis_deg` is `null` if the vision frames (section 8.3) do not define it. |
+| `launch` | object | The vectors of the launch: `v_target_mps` (the velocity of the ball immediately after the impact, in the target frame), `omega_target_radps` (the spin vector, in the target frame, radians per second), `v_unit_mps` (the velocity in the unit frame) |
+| `times` | object | `flash_us`: the start of each flash of the frame, in controller time (as `flash_us` of section 5.4). `launch_us`: the time when the ball leaves the position at rest, in controller time (the definition of section 12.6). `impact_us`: `null` (the generator has no model of the impact). |
+| `ball_at_rest` | object | The ball before the impact: `position_unit_m` (`p0_unit`), `position_fixture_m` (the same point in the fixture frame), `cameras` (`a` and `b`: the image of the ball, table below) |
+| `geometry` | object | The position of the unit for this shot: `R_unit_fixture`, `t_unit_fixture` and `distance_m`, as in the session calibration ([vision design](vision-design.md), section 6.6). A different value in two records of one session is a unit that moved. |
+| `rig` | object | The two cameras: `cameras` (`a` and `b`: the fields of `CameraModel`, [vision design](vision-design.md), section 6.5: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist`, `width_px`, `height_px`), `R_unit_cam_b`, `t_unit_cam_b`, `baseline_m` (the length of `t_unit_cam_b`), `sensors` (`a` and `b`: the model of the sensor: size, pixel pitch, full well, gain, read noise, black level, bits) |
+| `model` | object | The model of the flight: `ball_radius_m`, `gravity_fixture_mps2` (the acceleration of gravity in the fixture frame, or `null` without gravity), `drag_k_per_m` (the factor of the air drag, 0 without drag) |
+| `scene` | object | The scene and the render: `noise_seed` (the seed of the noise of the two frames, `null` without noise), `tee`, `mat` (`true` if the scene has them), `ball` (the name of the object of the ball of the shot: `"ball"` for a plain ball, `"marked_ball"` for a ball with a pattern, section 13.4), `extra` (the names of the other objects), `strobe` (`position_unit_m`, `e_per_us_at_ref`, `ref_distance_m`), `render` (`supersample`, `blur_samples`, `shading`) |
+| `flashes` | list | One object for each flash of the frame, in the sequence of `flash_us` (table below) |
+| `objects` | object | The truth of other objects of the scene: the name of the object and an object with its values. Empty if the scene has no other object. Section 13.4 gives the fields of each object. |
+
+Fields of each object in `flashes`:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `frame` | number | The frame (camera trigger) of the flash, from 0 |
+| `flash` | number | The index of the flash in `flash_us` of the frame, from 0. `annotations.json` uses the same number (section 5.9). |
+| `start_us` | number | The start of the flash, in controller time |
+| `t_us` | number | The time of the images of this flash: `start_us` + `width_us` / 2 ([vision design](vision-design.md), section 6.3) |
+| `width_us` | number | The flash width |
+| `at_rest` | true or false | `true`: the flash ends before the launch. The image of this flash is the ball at rest. |
+| `p_unit_m` | list | The centre of the ball at `t_us`, in the unit frame |
+| `p_target_m` | list | The same point in the target frame ([vision frames](vision-frames.md), section 7) |
+| `v_unit_mps` | list | The velocity of the ball at `t_us`, in the unit frame |
+| `cameras` | object | `a` and `b`: the image of the ball (table below) |
+
+Fields of the image of the ball in one camera (`ball_at_rest.cameras.<x>` and `flashes[].cameras.<x>`). The values are in image coordinates, in pixels, with the lens distortion ([vision frames](vision-frames.md), section 4.1):
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `x`, `y`, `r` | number | The circle of the ball image: the circle that fits the exact outline of the ball. These are the names of the circle of `ball_at_rest.cameras` (section 12.6) and of the ball circle of `annotations.json` (section 5.9). |
+| `centre_x_px`, `centre_y_px` | number | The image of the centre of the ball. A ball away from the optical axis has an image that is an ellipse, and the centre of the ellipse is not the image of the centre of the ball ([vision design](vision-design.md), section 9.6). The benchmark measures the error of a ball centre against these values. |
+| `ellipse` | object | The exact outline of the ball without the lens distortion: `x_px`, `y_px` (the centre of the ellipse), `semi_major_px`, `semi_minor_px`, `angle_deg` (the angle of the major axis, from +x toward +y) |
+| `depth_m` | number | The distance of the centre of the ball along the optical axis of the camera |
+| `range_m` | number | The distance from the optical centre of the camera to the centre of the ball |
+| `visible` | true or false | `true` if a part of the outline is in the image |
+
+A ball that is behind the camera has `null` values and `visible` `false`.
+
+### 13.3 Example
+
+The first record of the session of `flopshot-synth session <data root> --seed 7`. This text shows the data with fewer digits and fewer lines. `{...}` shows the place of the data of camera B.
+
+```json
+{
+ "format": "flopshot-truth",
+ "format_version": 1,
+ "record": 1,
+ "session_id": "6293fa8a-ef64-4e66-8e53-a1c6f01c0ef6",
+ "generator": {"name": "flopshot-synth", "version": "0.1.0.dev0"},
+ "shot": {"ball_speed_mps": 65.8864, "vla_deg": 14.8736, "hla_deg": -3.5045, "club_speed_mps": 46.0751,
+          "spin_rate_rpm": 2285.5415, "spin_axis_deg": -4.4597},
+ "launch": {"v_target_mps": [63.5597, 3.8925, 16.9122], "omega_target_radps": [19.3542, -237.8785, -17.987],
+            "v_unit_mps": [62.022, -18.4706, 12.3743]},
+ "times": {"flash_us": [29998794, 30000294, 30001794], "launch_us": 30000000.0, "impact_us": null},
+ "ball_at_rest": {
+  "position_unit_m": [-0.0986, 0.0019, 0.5875], "position_fixture_m": [0.0, 0.0, 0.03],
+  "cameras": {
+   "a": {"x": 415.4398, "y": 403.8888, "r": 48.7875, "centre_x_px": 415.7353, "centre_y_px": 403.883,
+         "ellipse": {"x_px": 415.4398, "y_px": 403.8888, "semi_major_px": 49.1281, "semi_minor_px": 48.4494,
+                     "angle_deg": -1.1221},
+         "depth_m": 0.5875, "range_m": 0.5957, "visible": true},
+   "b": {...}}},
+ "geometry": {"R_unit_fixture": [[0.986, -0.1667, 0.0], [-0.0193, -0.1143, -0.9933], [0.1655, 0.9794, -0.1159]],
+              "t_unit_fixture": [-0.0986, 0.0317, 0.591], "distance_m": 0.6},
+ "rig": {
+  "cameras": {"a": {"fx_px": 1333.3, "fy_px": 1333.3, "cx_px": 639.5, "cy_px": 399.5, "dist": [0.0, 0.0, 0.0, 0.0, 0.0],
+                    "width_px": 1280, "height_px": 800},
+              "b": {...}},
+  "R_unit_cam_b": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], "t_unit_cam_b": [0.1, 0.0, 0.0], "baseline_m": 0.1,
+  "sensors": {"a": {"width_px": 1280, "height_px": 800, "pixel_pitch_um": 3.0, "full_well_e": 9000.0,
+                    "gain_dn_per_e": 0.0283, "read_noise_e": 4.0, "black_level_dn": 0.0, "bit_depth": 8},
+              "b": {...}}},
+ "model": {"ball_radius_m": 0.021335, "gravity_fixture_mps2": [0.0, 0.0, -9.81], "drag_k_per_m": 0.0},
+ "scene": {"noise_seed": 604133646, "tee": true, "mat": true, "ball": "ball", "extra": [],
+           "strobe": {"position_unit_m": [-0.1, -0.08, 0.0], "e_per_us_at_ref": 700.0, "ref_distance_m": 0.5},
+           "render": {"supersample": 8, "blur_samples": 8, "shading": "lambert"}},
+ "flashes": [
+  {"frame": 0, "flash": 0, "start_us": 29998794, "t_us": 29998800.0, "width_us": 12, "at_rest": true,
+   "p_unit_m": [-0.0986, 0.0019, 0.5875], "p_target_m": [0.0, 0.0, 0.0], "v_unit_mps": [0.0, 0.0, 0.0],
+   "cameras": {"a": {"x": 415.4398, "y": 403.8888, "r": 48.7875, "centre_x_px": 415.7353, "centre_y_px": 403.883,
+                     "ellipse": {...}, "depth_m": 0.5875, "range_m": 0.5957, "visible": true},
+               "b": {...}}},
+  {"frame": 0, "flash": 1, "start_us": 30000294, "t_us": 30000300.0, "width_us": 12, "at_rest": false,
+   "p_unit_m": [-0.08, -0.0036, 0.5912], "p_target_m": [0.0191, 0.0012, 0.0051], "v_unit_mps": [62.022, -18.4677, 12.3747],
+   "cameras": {"a": {"x": 458.8655, "y": 391.3497, "r": 48.3643, "centre_x_px": 459.1008, "centre_y_px": 391.3603,
+                     "ellipse": {...}, "depth_m": 0.5912, "range_m": 0.5966, "visible": true},
+               "b": {...}}},
+  {"frame": 0, "flash": 2, ...}
+ ],
+ "objects": {}
+}
+```
+
+The ball at rest is at the reference point of the fixture, 30 mm above the mat. The horizontal launch angle is negative: the ball goes to the left of the target line (section 12.5). The image of the ball at rest in camera A is an ellipse: the circle `x` is 0.30 pixels from the image of the centre of the ball.
+
+### 13.4 Objects of the scene
+
+Task V2-T3 (issue #71) adds these objects. Each object is optional: `objects` has a key only for an object that is in the scene. The package `flopshot.synth.objects` gives the model of each object. A reader must accept other keys.
+
+Words in this section:
+
+- "The image of a point" has the fields `x_px`, `y_px` (the image of the point with the lens distortion, `null` if the point is behind the camera), `depth_m` (along the optical axis) and `in_image` (`true` if the point is in the image area).
+- "The image of a ball" has the fields of the table of the image of the ball in section 13.2.
+- A rotation `R_a_b` changes a vector of frame `b` to frame `a`: `p_a = R_a_b p_b` ([vision frames](vision-frames.md), section 3).
+
+**`club`**: the club head and the shaft. The reference point of the club is the centre of the face. At the impact it touches the ball at rest. The club turns on a circle (the arc) in the swing plane. The model has no contact time: the impact is at `times.launch_us`. A right-handed player swings from the left of the image to the right ([vision frames](vision-frames.md), section 12).
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `kind` | text | The shape of the head: `"driver"` (also the woods and the hybrids), `"iron"` or `"wedge"` |
+| `hand` | text | `"right"` or `"left"`: the hand of the player, from the position of the unit |
+| `club_speed_mps` | number | The speed of the reference point before the impact. It is equal to `shot.club_speed_mps`. |
+| `speed_after_mps` | number | The speed of the reference point after the impact (less than the ball speed) |
+| `contact_us` | number | The time of the impact in the model (controller time) |
+| `arc` | object | `centre_fixture_m` (the centre of the arc), `axis_fixture` (the axis of the turn, a unit vector), `radius_m`, `plane_deg` (the angle of the swing plane above the horizontal) |
+| `head` | object | `depth_m`, `length_m` (heel to toe), `height_m`, `shaft` (`true` if the image has the shaft), `shaft_length_m` |
+| `flashes` | list | One object for each flash, in the sequence of `flash_us`: `flash`, `t_us`, `before_impact` (`true` if `t_us` is before the impact), `p_fixture_m` and `p_unit_m` (the reference point), `v_unit_mps` (its velocity), `cameras` (`a` and `b`: the image of the reference point, and `ball_covered`) |
+
+`ball_covered` is the part of the silhouette of the ball of that flash (0 to 1) that the club covers in that camera, at `t_us`. The club covers a point of the ball when it is nearer to the camera on the same line of sight. `null` if the ball is behind the camera. The benchmark can compare it with the quality flag `club_overlap` ([vision design](vision-design.md), sections 5 and 10.1).
+
+**`player`**: the legs and the shoes of the player, on the side of the player, behind the ball in the image.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `hand` | text | `"right"` or `"left"` |
+| `feet_fixture_m` | list | The centres of the two shoes on the mat, without the movement |
+| `leg_radius_m`, `leg_height_m` | number | The size of each leg (a vertical cylinder) |
+| `shoe_size_m` | list | Length, width and height of each shoe |
+| `sway_m`, `sway_hz` | number | The slow movement along the target line: `sway_m × sin(2π × sway_hz × t)`, with `t` the controller time in seconds. `sway_m` is 0 without a movement. |
+| `moves` | true or false | `true` if the legs move |
+| `flashes` | list | For each flash: `t_us` and `offset_fixture_m` (the movement at that time) |
+
+The movement is too slow to show in one frame (less than 0.1 mm in the flashes of one frame). The image shows the legs at the position of the middle of the frame.
+
+**`marked_ball`**: the ball of the shot with a pattern (a marked ball for the measured spin, Vision 8). It replaces the plain ball (`scene.ball` is `"marked_ball"`). The positions and the images of the ball are those of `flashes`. The orientation is `R_unit_ball(t) = Rot(ω, |ω| × (t − launch_us)) × R0_unit_ball` after the launch and `R0_unit_ball` before it. `ω` is `omega_unit_radps`, `Rot(a, φ)` is the turn by `φ` about `a`, and the time is in seconds.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `pattern` | object | `kind` (`"dots"`, `"line"` or `"logo"`), `size_m` (the radius of a dot, the half width of the line, the half height of the logo), `mark_albedo`. For `"dots"`: `dot_directions_ball` (the direction of the centre of each dot in the frame of the ball). |
+| `omega_unit_radps` | list | The spin vector in the unit frame: `R_unit_fixture × launch.omega_target_radps` |
+| `R0_unit_ball` | list | The orientation of the ball at rest |
+| `flashes` | list | For each flash: `flash`, `t_us` and `R_unit_ball` (the orientation at `t_us`) |
+
+The turn from one flash to the next is `R_unit_ball(t₂) × R_unit_ball(t₁)ᵀ`: the angle is `|ω| × (t₂ − t₁)` about `ω` ([vision design](vision-design.md), section 8.7.1).
+
+**`background`**: objects that do not move, on the far side of the mat (the side of the player). They get the light of the strobe with the inverse-square falloff. Thus far objects are dim.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `wall` | object or `null` | A wall or a net: `y_fixture_m` (its plane), `width_m`, `height_m`, `albedo` |
+| `edges` | object or `null` | `mat_edge_y_fixture_m` (a light strip on the floor along the target line: the far edge of the mat) and `posts_fixture_m` (the bottom of two vertical posts in front of the wall) |
+| `round_objects` | list | Bright spheres, for example spare balls: `centre_fixture_m`, `radius_m`, `albedo`, `cameras` (`a` and `b`: the image of a ball) |
+| `glare_patches` | list | Discs on the wall that reflect the strobe strongly: `centre_fixture_m`, `radius_m`, `albedo` (more than 1) |
+
+### 13.5 Truth of a played record
+
+The app writes `truth.json` into each record of a played session (section 6.1, task V2-T7). It writes it into the `.partial` folder of the record before the other files, through the storage writer (section 13.1). The file is the `truth.json` of the source record with these changes:
+
+- Each controller time moves by `offset_us`: the values of the keys `flash_us`, `launch_us`, `impact_us`, `start_us`, `t_us` and `contact_us`, at each depth of the object (also in `objects`). A value `null` stays `null`. Durations (`width_us`, `period_us`) do not move.
+- `record` and `session_id` are those of the new record.
+- One more object `played`: `session_id` (the source session), `record` (the source record number), `offset_us` (number).
+
+`offset_us` is the difference of the controller clocks: each controller time of the new record (`shot.json` and `link.txt`) is the time of the source record plus `offset_us`. It is a multiple of 5000 us (one detector block of the radar, so that the radar samples stay on the sample grid of the controller). Thus the flash times relative to the trigger are equal to the source, and `times.flash_us` is equal to `flash_us` of the frame in `shot.json` (section 13.1). The other values (the shot data, the positions, the images of the ball) do not change: the images of the new record have the same pixels as the source.

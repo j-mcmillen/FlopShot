@@ -1,5 +1,6 @@
 /*
- * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0).
+ * FlopShot: the JSON objects of the link records (controller-link.md, protocol version 3 since 0.5.0, protocol
+ * version 4 since 0.6.0).
  * Pure code: no hardware access, no lock, no allocation. link.c sends the lines.
  * test/run_host_tests.sh builds each record with its worst values and checks that the line fits.
  *
@@ -13,7 +14,7 @@
 #include "shot_record.h"
 #include "settings.h"
 
-#define LINK_PROTO          3
+#define LINK_PROTO          4   /* 0.6.0: section 9 */
 #define LINK_LINE_MAX       4000
 /* Characters around the object: "\r\n@" before it, "\r\n" after it. */
 #define LINK_LINE_FRAME     5
@@ -76,7 +77,7 @@ typedef struct {
 
 /* Caps of the lists of the 'dump' record. The host test and a static assert in link_fmt.c check the line. */
 #define DUMP_MIC_MAX        64     /* all events of the microphone ring */
-#define DUMP_IGNORED_MAX    32     /* the newest ignored triggers of the window (the ring has 64) */
+#define DUMP_IGNORED_MAX    31     /* the newest ignored triggers of the window (the ring has 64); 0.6.0: was 32 */
 #define DUMP_SHOTS_MAX      24     /* the newest shots of the window */
 /* 0.5.0 (section 8.5): the gated triggers of the window in the record 'dump_gated': at most 64 (the ring). */
 #define DUMP_GATED_MAX      64
@@ -98,6 +99,8 @@ typedef struct {
     uint32_t det_chunks;
     int64_t mic_us[DUMP_MIC_MAX];
     uint32_t n_mic;
+    int64_t mic_blank_us[DUMP_MIC_MAX];  /* 0.6.0: the blanked marks, oldest first */
+    uint32_t n_mic_blank;
     int64_t ignored_us[DUMP_IGNORED_MAX];
     uint32_t ignored_src[DUMP_IGNORED_MAX];
     uint32_t n_ignored;
@@ -116,7 +119,7 @@ void linkf_state_idle(jsonw_t *w, const char *reason, bool fault);
 void linkf_fault(jsonw_t *w, const char *text);
 /* The ack record without the extra fields; the caller can add fields before it closes the object. */
 void linkf_ack(jsonw_t *w, uint32_t req, const char *cmd, bool ok, const char *text);
-/* 0.5.0: the shot record has the field 'gate' (section 8.5). */
+/* 0.5.0: the shot record has the field 'gate' (section 8.5). 0.6.0: mic_blank_us and mic_blanked (section 9). */
 void linkf_shot(jsonw_t *w, const shot_record_t *r, uint32_t chunks, uint32_t det_chunks);
 /* A 'radar' record (id_key "id") or a 'dump_radar' record (id_key "dump"). */
 void linkf_radar(jsonw_t *w, const char *type, const char *id_key, uint32_t id, uint32_t seq, uint32_t of,

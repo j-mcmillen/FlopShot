@@ -1,0 +1,317 @@
+document,section,item,kind,printed,calculated,agrees
+vision-design.md,9.2,"sigma_l mm, D=0.5, sigma_c=0.1",check,0.038,0.0375009,yes
+vision-design.md,9.2,"sigma_l mm, D=0.5, sigma_c=0.25",check,0.094,0.0937523,yes
+vision-design.md,9.2,"sigma_l mm, D=0.5, sigma_c=0.5",check,0.19,0.187505,yes
+vision-design.md,9.2,"sigma_l mm, D=0.6, sigma_c=0.1",check,0.045,0.0450011,yes
+vision-design.md,9.2,"sigma_l mm, D=0.6, sigma_c=0.25",check,0.11,0.112503,yes
+vision-design.md,9.2,"sigma_l mm, D=0.6, sigma_c=0.5",check,0.23,0.225006,yes
+vision-design.md,9.2,"sigma_l mm, D=0.7, sigma_c=0.1",check,0.052,0.0525013,no
+vision-design.md,9.2,"sigma_l mm, D=0.7, sigma_c=0.25",check,0.13,0.131253,yes
+vision-design.md,9.2,"sigma_l mm, D=0.7, sigma_c=0.5",check,0.26,0.262507,yes
+vision-design.md,9.3,"sigma_v m/s, D=0.5, N=3",check,0.044,0.0441953,yes
+vision-design.md,9.3,"speed % at 60, D=0.5, N=3",check,0.07,0.0736588,yes
+vision-design.md,9.3,"speed % at 35, D=0.5, N=3",check,0.13,0.126272,yes
+vision-design.md,9.3,"sigma_vla deg at 60, D=0.5, N=3",check,0.04,0.0422034,yes
+vision-design.md,9.3,"sigma_vla deg at 35, D=0.5, N=3",check,0.07,0.0723487,yes
+vision-design.md,9.3,"sigma_v m/s, D=0.5, N=2",check,0.088,0.0883906,yes
+vision-design.md,9.3,"speed % at 60, D=0.5, N=2",check,0.15,0.147318,yes
+vision-design.md,9.3,"speed % at 35, D=0.5, N=2",check,0.25,0.252544,yes
+vision-design.md,9.3,"sigma_vla deg at 60, D=0.5, N=2",check,0.08,0.0844068,yes
+vision-design.md,9.3,"sigma_vla deg at 35, D=0.5, N=2",check,0.14,0.144697,yes
+vision-design.md,9.3,"sigma_v m/s, D=0.7, N=3",check,0.062,0.0618734,yes
+vision-design.md,9.3,"speed % at 60, D=0.7, N=3",check,0.1,0.103122,yes
+vision-design.md,9.3,"speed % at 35, D=0.7, N=3",check,0.18,0.176781,yes
+vision-design.md,9.3,"sigma_vla deg at 60, D=0.7, N=3",check,0.06,0.0590847,yes
+vision-design.md,9.3,"sigma_vla deg at 35, D=0.7, N=3",check,0.1,0.101288,yes
+vision-design.md,9.3,"sigma_v m/s, D=0.7, N=2",check,0.124,0.123747,yes
+vision-design.md,9.3,"speed % at 60, D=0.7, N=2",check,0.21,0.206245,yes
+vision-design.md,9.3,"speed % at 35, D=0.7, N=2",check,0.35,0.353562,yes
+vision-design.md,9.3,"sigma_vla deg at 60, D=0.7, N=2",check,0.12,0.118169,yes
+vision-design.md,9.3,"sigma_vla deg at 35, D=0.7, N=2",check,0.2,0.202576,yes
+vision-design.md,9.3,"speed %, 0.5 px, N=2, 0.7 m, 35 m/s",check,0.71,0.707124,yes
+vision-design.md,9.3,"VLA deg, 0.5 px, N=2, 0.7 m, 35 m/s",check,0.41,0.405152,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 60 m/s, centred, unweighted fit",check,0.11,0.10724,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 60 m/s, centred, weighted fit",comparison,0.11,0.0925812,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 60 m/s, 0.1 m to the side, unweighted fit",check,0.15,0.14792,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.15,0.116457,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 35 m/s, centred, unweighted fit",check,0.13,0.129456,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 35 m/s, centred, weighted fit",comparison,0.13,0.117601,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 35 m/s, 0.1 m to the side, unweighted fit",check,0.22,0.217399,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.1, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.22,0.190101,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 60 m/s, centred, unweighted fit",check,0.07,0.0700695,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 60 m/s, centred, weighted fit",comparison,0.07,0.064633,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 60 m/s, 0.1 m to the side, unweighted fit",check,0.09,0.0866295,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.09,0.078872,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 35 m/s, centred, unweighted fit",check,0.1,0.100841,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 35 m/s, centred, weighted fit",comparison,0.1,0.0971429,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 35 m/s, 0.1 m to the side, unweighted fit",check,0.13,0.133397,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.2, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.13,0.128145,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 60 m/s, centred, unweighted fit",check,0.06,0.060739,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 60 m/s, centred, weighted fit",comparison,0.06,0.0579979,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 60 m/s, 0.1 m to the side, unweighted fit",check,0.07,0.0695883,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.07,0.0662836,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 35 m/s, centred, unweighted fit",check,0.1,0.0945971,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 35 m/s, centred, weighted fit",comparison,0.1,0.0928611,no
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 35 m/s, 0.1 m to the side, unweighted fit",check,0.11,0.111076,yes
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.11,0.108993,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 60 m/s, centred, unweighted fit",check,0.15,0.150137,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 60 m/s, centred, weighted fit",comparison,0.15,0.129614,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 60 m/s, 0.1 m to the side, unweighted fit",check,0.21,0.207088,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.21,0.16304,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 35 m/s, centred, unweighted fit",check,0.18,0.181238,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 35 m/s, centred, weighted fit",comparison,0.18,0.164641,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 35 m/s, 0.1 m to the side, unweighted fit",check,0.3,0.304359,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.1, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.3,0.266142,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 60 m/s, centred, unweighted fit",check,0.1,0.0980973,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 60 m/s, centred, weighted fit",comparison,0.1,0.0904862,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 60 m/s, 0.1 m to the side, unweighted fit",check,0.12,0.121281,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.12,0.110421,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 35 m/s, centred, unweighted fit",check,0.14,0.141178,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 35 m/s, centred, weighted fit",comparison,0.14,0.136,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 35 m/s, 0.1 m to the side, unweighted fit",check,0.19,0.186756,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.2, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.19,0.179403,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 60 m/s, centred, unweighted fit",check,0.09,0.0850345,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 60 m/s, centred, weighted fit",comparison,0.09,0.081197,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 60 m/s, 0.1 m to the side, unweighted fit",check,0.1,0.0974236,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 60 m/s, 0.1 m to the side, weighted fit",comparison,0.1,0.092797,no
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 35 m/s, centred, unweighted fit",check,0.13,0.132436,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 35 m/s, centred, weighted fit",comparison,0.13,0.130006,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 35 m/s, 0.1 m to the side, unweighted fit",check,0.16,0.155507,yes
+vision-design.md,9.3,"exact model speed %, D=0.7, b=0.3, 35 m/s, 0.1 m to the side, weighted fit",comparison,0.16,0.152591,no
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.1, 60 m/s, unweighted fit",check,1,1,yes
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.1, 60 m/s, weighted fit",comparison,1,0.693375,no
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.2, 60 m/s, unweighted fit",check,1,1,yes
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.2, 60 m/s, weighted fit",comparison,1,0.887356,no
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.3, 60 m/s, unweighted fit",check,1,1,yes
+vision-design.md,9.1,"exact/first-order HLA (1.00 within 2 %), D=0.6, b=0.3, 60 m/s, weighted fit",comparison,1,0.944911,no
+vision-design.md,9.1,exact/first-order VLA (approximately 0.7),check,0.7,0.707107,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.1, 60 m/s, parallel approximation",comparison,0.12,0.119369,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.1, 60 m/s, exact gamma",check,0.12,0.119965,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.1, 35 m/s, parallel approximation",comparison,0.21,0.204633,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.1, 35 m/s, exact gamma",check,0.21,0.205654,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.2, 60 m/s, parallel approximation",comparison,0.06,0.0596846,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.2, 60 m/s, exact gamma",check,0.06,0.0608666,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.2, 35 m/s, parallel approximation",comparison,0.1,0.102316,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.2, 35 m/s, exact gamma",check,0.1,0.104343,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.3, 60 m/s, parallel approximation",comparison,0.04,0.0397897,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.3, 60 m/s, exact gamma",check,0.04,0.0415417,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.3, 35 m/s, parallel approximation",comparison,0.07,0.068211,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.5, b=0.3, 35 m/s, exact gamma",check,0.07,0.0712143,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.1, 60 m/s, parallel approximation",comparison,0.23,0.233964,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.1, 60 m/s, exact gamma",check,0.23,0.23456,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.1, 35 m/s, parallel approximation",comparison,0.4,0.40108,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.1, 35 m/s, exact gamma",check,0.4,0.402102,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.2, 60 m/s, parallel approximation",comparison,0.12,0.116982,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.2, 60 m/s, exact gamma",check,0.12,0.118169,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.2, 35 m/s, parallel approximation",comparison,0.2,0.20054,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.2, 35 m/s, exact gamma",check,0.2,0.202576,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.3, 60 m/s, parallel approximation",comparison,0.08,0.0779879,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.3, 60 m/s, exact gamma",check,0.08,0.0797583,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.3, 35 m/s, parallel approximation",comparison,0.14,0.133693,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.1, D=0.7, b=0.3, 35 m/s, exact gamma",check,0.14,0.136729,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.1, 60 m/s, parallel approximation",comparison,0.3,0.298423,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.1, 60 m/s, exact gamma",check,0.3,0.299911,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.1, 35 m/s, parallel approximation",comparison,0.51,0.511582,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.1, 35 m/s, exact gamma",check,0.51,0.514134,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.2, 60 m/s, parallel approximation",comparison,0.15,0.149211,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.2, 60 m/s, exact gamma",check,0.15,0.152166,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.2, 35 m/s, parallel approximation",comparison,0.26,0.255791,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.2, 35 m/s, exact gamma",check,0.26,0.260857,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.3, 60 m/s, parallel approximation",comparison,0.1,0.0994743,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.3, 60 m/s, exact gamma",check,0.1,0.103854,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.3, 35 m/s, parallel approximation",comparison,0.18,0.170527,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.5, b=0.3, 35 m/s, exact gamma",check,0.18,0.178036,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.1, 60 m/s, parallel approximation",comparison,0.59,0.584909,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.1, 60 m/s, exact gamma",check,0.59,0.586399,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.1, 35 m/s, parallel approximation",comparison,1.01,1.0027,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.1, 35 m/s, exact gamma",check,1.01,1.00526,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.2, 60 m/s, parallel approximation",comparison,0.3,0.292455,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.2, 60 m/s, exact gamma",check,0.3,0.295424,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.2, 35 m/s, parallel approximation",comparison,0.51,0.501351,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.2, 35 m/s, exact gamma",check,0.51,0.506441,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.3, 60 m/s, parallel approximation",comparison,0.2,0.19497,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.3, 60 m/s, exact gamma",check,0.2,0.199396,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.3, 35 m/s, parallel approximation",comparison,0.34,0.334234,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.25, D=0.7, b=0.3, 35 m/s, exact gamma",check,0.34,0.341821,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.1, 60 m/s, parallel approximation",comparison,0.6,0.596846,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.1, 60 m/s, exact gamma",check,0.6,0.599823,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.1, 35 m/s, parallel approximation",comparison,1.03,1.02316,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.1, 35 m/s, exact gamma",check,1.03,1.02827,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.2, 60 m/s, parallel approximation",comparison,0.3,0.298423,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.2, 60 m/s, exact gamma",check,0.3,0.304333,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.2, 35 m/s, parallel approximation",comparison,0.52,0.511582,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.2, 35 m/s, exact gamma",check,0.52,0.521714,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.3, 60 m/s, parallel approximation",comparison,0.21,0.198949,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.3, 60 m/s, exact gamma",check,0.21,0.207708,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.3, 35 m/s, parallel approximation",comparison,0.36,0.341055,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.5, b=0.3, 35 m/s, exact gamma",check,0.36,0.356072,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.1, 60 m/s, parallel approximation",comparison,1.17,1.16982,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.1, 60 m/s, exact gamma",check,1.17,1.1728,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.1, 35 m/s, parallel approximation",comparison,2.01,2.0054,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.1, 35 m/s, exact gamma",check,2.01,2.01051,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.2, 60 m/s, parallel approximation",comparison,0.59,0.584909,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.2, 60 m/s, exact gamma",check,0.59,0.590847,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.2, 35 m/s, parallel approximation",comparison,1.01,1.0027,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.2, 35 m/s, exact gamma",check,1.01,1.01288,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.3, 60 m/s, parallel approximation",comparison,0.4,0.389939,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.3, 60 m/s, exact gamma",check,0.4,0.398792,yes
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.3, 35 m/s, parallel approximation",comparison,0.68,0.668467,no
+vision-design.md,9.4,"sigma_hla deg, sigma_c=0.5, D=0.7, b=0.3, 35 m/s, exact gamma",check,0.68,0.683643,yes
+vision-design.md,9.4,fit budget deg,check,0.23,0.229129,yes
+vision-design.md,9.4,fit budget rad,check,0.004,0.00399905,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.1, 60 m/s",check,0.69,0.69273,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.1, 35 m/s",check,0.53,0.529081,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.2, 60 m/s",check,0.98,0.979668,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.2, 35 m/s",check,0.75,0.748233,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.3, 60 m/s",check,1.2,1.19984,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.1, b=0.3, 35 m/s",check,0.92,0.916395,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.1, 60 m/s",check,0.44,0.438121,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.1, 35 m/s",check,0.33,0.33462,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.2, 60 m/s",check,0.62,0.619596,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.2, 35 m/s",check,0.47,0.473224,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.3, 60 m/s",check,0.76,0.758847,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.25, b=0.3, 35 m/s",check,0.58,0.579579,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.1, 60 m/s",check,0.31,0.309798,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.1, 35 m/s",check,0.24,0.236612,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.2, 60 m/s",check,0.44,0.438121,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.2, 35 m/s",check,0.33,0.33462,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.3, 60 m/s",check,0.54,0.536586,yes
+vision-design.md,9.4,"D_max m, sigma_c=0.5, b=0.3, 35 m/s",check,0.41,0.409824,yes
+vision-design.md,9.4,"centre error / b at 0.7 m, 60 m/s",check,0.98,0.979335,yes
+vision-design.md,9.4,"centre error / b at 0.7 m, 35 m/s",check,0.57,0.571279,yes
+vision-design.md,9.4,"centre error / b at 0.5 m, 60 m/s",check,1.92,1.9195,yes
+vision-design.md,9.4,"centre error / b at 0.5 m, 35 m/s",check,1.12,1.11971,yes
+vision-design.md,9.4,N=6 against N=3,check,2.96,2.95804,yes
+vision-design.md,9.4,"6 images at 60 m/s, 1500 us, m",check,0.45,0.45,yes
+vision-design.md,9.5,r px at 0.5,check,57,56.8919,yes
+vision-design.md,9.5,sigma_Z mm at 0.5,check,2.2,2.19715,yes
+vision-design.md,9.5,speed scale % at 0.5,check,0.25,0.253705,yes
+vision-design.md,9.5,"sigma_hla deg at 0.5, 60 m/s",check,0.99,0.989065,yes
+vision-design.md,9.5,"sigma_hla deg at 0.5, 35 m/s",check,1.7,1.69554,yes
+vision-design.md,9.5,r px at 0.6,check,47,47.4099,yes
+vision-design.md,9.5,sigma_Z mm at 0.6,check,3.2,3.16389,yes
+vision-design.md,9.5,speed scale % at 0.6,check,0.3,0.304446,yes
+vision-design.md,9.5,"sigma_hla deg at 0.6, 60 m/s",check,1.42,1.42425,yes
+vision-design.md,9.5,"sigma_hla deg at 0.6, 35 m/s",check,2.44,2.44158,yes
+vision-design.md,9.5,r px at 0.7,check,41,40.6371,yes
+vision-design.md,9.5,sigma_Z mm at 0.7,check,4.3,4.30641,yes
+vision-design.md,9.5,speed scale % at 0.7,check,0.36,0.355187,yes
+vision-design.md,9.5,"sigma_hla deg at 0.7, 60 m/s",check,1.94,1.93857,yes
+vision-design.md,9.5,"sigma_hla deg at 0.7, 35 m/s",check,3.32,3.32326,yes
+vision-design.md,9.6,"sphere image offset px, 320 px from the centre, 0.5 m",check,0.58,0.583696,yes
+vision-design.md,9.6,"sphere image offset px, 640 px from the centre, 0.5 m",check,1.17,1.16739,yes
+vision-design.md,9.6,"sphere image offset px, 320 px from the centre, 0.7 m",check,0.3,0.297538,yes
+vision-design.md,9.6,"sphere image offset px, 640 px from the centre, 0.7 m",check,0.6,0.595077,yes
+vision-design.md,"5, 9.6",movement in one flash px at 0.5 m,check,1.9,1.91995,yes
+vision-design.md,"5, 9.6",movement in one flash px at 0.7 m,check,1.4,1.37139,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 60 m/s, first-order formulas (as the text tells)",check,0.1,0.108541,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 60 m/s, exact model of two cameras",comparison,0.1,0.104358,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.1, 60 m/s, first-order formulas",check,0.32,0.321763,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 35 m/s, first-order formulas (as the text tells)",check,0.11,0.123427,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 35 m/s, exact model of two cameras",comparison,0.11,0.112326,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.1, 35 m/s, first-order formulas",check,0.53,0.53291,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 60 m/s, first-order formulas (as the text tells)",check,0.1,0.108541,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 60 m/s, exact model of two cameras",comparison,0.1,0.104358,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.2, 60 m/s, first-order formulas",check,0.18,0.183635,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 35 m/s, first-order formulas (as the text tells)",check,0.11,0.123427,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 35 m/s, exact model of two cameras",comparison,0.11,0.112326,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.2, 35 m/s, first-order formulas",check,0.28,0.280779,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 60 m/s, first-order formulas (as the text tells)",check,0.1,0.108541,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 60 m/s, exact model of two cameras",comparison,0.1,0.104358,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.3, 60 m/s, first-order formulas",check,0.14,0.144201,yes
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 35 m/s, first-order formulas (as the text tells)",check,0.11,0.123427,no
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 35 m/s, exact model of two cameras",comparison,0.11,0.112326,yes
+vision-design.md,9.7,"HLA deg, D=0.5, b=0.3, 35 m/s, first-order formulas",check,0.2,0.202102,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 60 m/s, first-order formulas (as the text tells)",check,0.11,0.116151,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 60 m/s, exact model of two cameras",comparison,0.11,0.108377,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.1, 60 m/s, first-order formulas",check,0.61,0.606653,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 35 m/s, first-order formulas (as the text tells)",check,0.12,0.142335,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 35 m/s, exact model of two cameras",comparison,0.12,0.123003,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.1, 35 m/s, first-order formulas",check,1.03,1.03019,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 60 m/s, first-order formulas (as the text tells)",check,0.11,0.116151,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 60 m/s, exact model of two cameras",comparison,0.11,0.108377,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.2, 60 m/s, first-order formulas",check,0.32,0.315984,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 35 m/s, first-order formulas (as the text tells)",check,0.12,0.142335,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 35 m/s, exact model of two cameras",comparison,0.12,0.123003,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.2, 35 m/s, first-order formulas",check,0.52,0.522647,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 60 m/s, first-order formulas (as the text tells)",check,0.11,0.116151,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 60 m/s, exact model of two cameras",comparison,0.11,0.108377,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.3, 60 m/s, first-order formulas",check,0.22,0.224014,yes
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 35 m/s, first-order formulas (as the text tells)",check,0.12,0.142335,no
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 35 m/s, exact model of two cameras",comparison,0.12,0.123003,yes
+vision-design.md,9.7,"HLA deg, D=0.7, b=0.3, 35 m/s, first-order formulas",check,0.36,0.356667,yes
+vision-design.md,9.8,sigma_l mm,check,0.1125,0.112503,yes
+vision-design.md,9.8,sigma_v m/s,check,0.053,0.0530343,yes
+vision-design.md,9.8,gamma deg,check,18.9,18.9246,yes
+vision-design.md,9.8,sigma_Z mm,check,0.484,0.483893,yes
+vision-design.md,9.8,sigma_vZ m/s,check,0.228,0.228109,yes
+vision-design.md,9.8,span of 3 images m,check,0.176,0.176067,yes
+vision-design.md,9.8,sin theta_e,check,0.145,0.145114,yes
+vision-design.md,9.8,sigma_speed m/s,check,0.063,0.062517,yes
+vision-design.md,9.8,sigma_speed %,check,0.1,0.104195,yes
+vision-design.md,9.8,"exact model speed m/s, unweighted fit",check,0.05,0.05045,yes
+vision-design.md,9.8,"exact model speed m/s, weighted fit (comparison)",comparison,0.05,0.0465358,no
+vision-design.md,9.8,VLA fit deg,check,0.051,0.0506441,yes
+vision-design.md,9.8,VLA with level deg,check,0.11,0.112093,yes
+vision-design.md,9.8,HLA fit deg,check,0.22,0.222695,yes
+vision-design.md,9.8,HLA with aim and tilt deg,check,0.245,0.24504,yes
+vision-design.md,9.8,HLA with b=0.1 m deg,check,0.45,0.452551,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.1, 60 m/s (exact gamma)",check,1.2,1.19518,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.1, 35 m/s (exact gamma)",check,2.05,2.04889,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.2, 60 m/s (exact gamma)",check,0.6,0.599823,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.2, 35 m/s (exact gamma)",check,1.03,1.02827,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.3, 60 m/s (exact gamma)",check,0.4,0.402349,yes
+vision-design.md,9.9,"sigma_hla at 1.0 m, b=0.3, 35 m/s (exact gamma)",check,0.69,0.689741,yes
+vision-design.md,9.9,"centre error / b at 1.0 m, 60 m/s",check,0.48,0.479874,yes
+vision-design.md,9.9,"centre error / b at 1.0 m, 35 m/s",check,0.28,0.279927,yes
+vision-design.md,9.9,one camera sigma_Z mm at 1.0 m,check,8.8,8.7886,yes
+vision-design.md,9.9,"one camera sigma_hla at 1.0 m, 60 m/s",check,4,3.95626,yes
+vision-design.md,9.9,"one camera sigma_hla at 1.0 m, 35 m/s",check,6.8,6.78216,yes
+vision-design.md,9.9,"6 flashes at 2000 us, b=0.2, 0.5 px, 60 m/s, 1.0 m",check,0.3,0.302656,yes
+vision-design.md,14.1,"largest distance m, b=0.2, 60 m/s, 0.25 px",check,0.62,0.619596,yes
+vision-design.md,14.1,"largest distance m, b=0.2, 35 m/s, 0.25 px",check,0.47,0.473224,yes
+vision-design.md,14.1,"largest distance m, b=0.3, 60 m/s, 0.25 px",check,0.76,0.758847,yes
+vision-design.md,14.1,"largest distance m, b=0.3, 35 m/s, 0.25 px",check,0.58,0.579579,yes
+vision-design.md,8.7.1,"spin rate sigma, 2 images, 2 deg, 1500 us (RPM)",check,314,314.27,yes
+vision-design.md,8.7.1,"spin rate sigma, 3 images (RPM)",check,157,157.135,yes
+vision-design.md,8.7.1,spin limit RPM at 1500 us,check,20000,20000,yes
+vision-design.md,8.7.1,spin limit RPM at 2000 us,check,15000,15000,yes
+vision-design.md,8.7.1,spin limit RPM at 2500 us,check,12000,12000,yes
+vision-design.md,11.2,ball_r_min_px at 0.6 m,check,36,35.5574,yes
+vision-design.md,11.2,ball_r_max_px at 0.6 m,check,62,61.6329,yes
+calibration-fixture-spec.md,5.3,sigma_lat mm at 0.5,check,0.038,0.0375009,yes
+calibration-fixture-spec.md,5.3,sigma_depth mm at 0.5,check,0.265,0.265172,yes
+calibration-fixture-spec.md,5.3,tilt B1-B2 deg at 0.5,check,0.023,0.0233742,yes
+calibration-fixture-spec.md,5.3,turn B1-B2 deg at 0.5,check,0.165,0.16528,yes
+calibration-fixture-spec.md,5.3,sigma_lat mm at 0.6,check,0.045,0.0450011,yes
+calibration-fixture-spec.md,5.3,sigma_depth mm at 0.6,check,0.382,0.381847,yes
+calibration-fixture-spec.md,5.3,tilt B1-B2 deg at 0.6,check,0.028,0.028049,yes
+calibration-fixture-spec.md,5.3,turn B1-B2 deg at 0.6,check,0.238,0.238004,yes
+calibration-fixture-spec.md,5.3,sigma_lat mm at 0.7,check,0.052,0.0525013,no
+calibration-fixture-spec.md,5.3,sigma_depth mm at 0.7,check,0.52,0.519736,yes
+calibration-fixture-spec.md,5.3,tilt B1-B2 deg at 0.7,check,0.033,0.0327239,yes
+calibration-fixture-spec.md,5.3,turn B1-B2 deg at 0.7,check,0.324,0.32395,yes
+calibration-fixture-spec.md,5.4,"turn Z deg at 0.5 m, 0.1 px, b=100 mm",check,0.029,0.0292129,yes
+calibration-fixture-spec.md,5.4,"tilt Y deg at 0.5 m, 0.1 px, b=100 mm",check,0.017,0.0171156,yes
+calibration-fixture-spec.md,5.4,"tilt X deg at 0.5 m, 0.1 px, b=100 mm",check,0.024,0.0242891,yes
+calibration-fixture-spec.md,5.4,"aim deg at 0.5 m, 0.1 px, b=100 mm",check,0.034,0.0338576,yes
+calibration-fixture-spec.md,5.4,"level deg at 0.5 m, 0.1 px, b=100 mm",check,0.03,0.0297137,yes
+calibration-fixture-spec.md,5.4,"distance mm at 0.5 m, 0.1 px, b=100 mm",check,0.15,0.147945,yes
+calibration-fixture-spec.md,5.4,"scale % at 0.5 m, 0.1 px, b=100 mm",check,0.037,0.0371832,yes
+calibration-fixture-spec.md,5.4,"turn Z deg at 0.6 m, 0.1 px, b=100 mm",check,0.034,0.0337568,yes
+calibration-fixture-spec.md,5.4,"tilt Y deg at 0.6 m, 0.1 px, b=100 mm",check,0.02,0.0199931,yes
+calibration-fixture-spec.md,5.4,"tilt X deg at 0.6 m, 0.1 px, b=100 mm",check,0.029,0.0290176,yes
+calibration-fixture-spec.md,5.4,"aim deg at 0.6 m, 0.1 px, b=100 mm",check,0.039,0.0392332,yes
+calibration-fixture-spec.md,5.4,"level deg at 0.6 m, 0.1 px, b=100 mm",check,0.035,0.0352385,yes
+calibration-fixture-spec.md,5.4,"distance mm at 0.6 m, 0.1 px, b=100 mm",check,0.21,0.207725,yes
+calibration-fixture-spec.md,5.4,"scale % at 0.6 m, 0.1 px, b=100 mm",check,0.045,0.0446276,yes
+calibration-fixture-spec.md,5.4,"turn Z deg at 0.7 m, 0.1 px, b=100 mm",check,0.038,0.0383088,yes
+calibration-fixture-spec.md,5.4,"tilt Y deg at 0.7 m, 0.1 px, b=100 mm",check,0.023,0.0228944,yes
+calibration-fixture-spec.md,5.4,"tilt X deg at 0.7 m, 0.1 px, b=100 mm",check,0.034,0.0337158,yes
+calibration-fixture-spec.md,5.4,"aim deg at 0.7 m, 0.1 px, b=100 mm",check,0.045,0.0446286,yes
+calibration-fixture-spec.md,5.4,"level deg at 0.7 m, 0.1 px, b=100 mm",check,0.041,0.0407542,yes
+calibration-fixture-spec.md,5.4,"distance mm at 0.7 m, 0.1 px, b=100 mm",check,0.28,0.27806,yes
+calibration-fixture-spec.md,5.4,"scale % at 0.7 m, 0.1 px, b=100 mm",check,0.052,0.0520644,yes
+calibration-fixture-spec.md,5.4,"FX-1 px at 0.7 m, b=60 mm",check,0.136,0.135891,yes
+calibration-fixture-spec.md,5.4,"FX-1 px at 0.7 m, b=100 mm",check,0.192,0.19207,yes
+calibration-fixture-spec.md,5.4,"FX-1 px at 0.7 m, b=150 mm",check,0.227,0.226928,yes

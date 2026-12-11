@@ -1,0 +1,19 @@
+item,value
+recommended arrangement,b250-toed
+baseline m,0.25
+orientation,toed
+toe of each camera deg,11.77
+axes cross at m (from the centre of the baseline),0.60
+recommended plan,2+5@2000
+flashes,7
+passes with margin at the design centre error,True
+common view at 0.5 m along the target line m,-0.080 to 0.370
+common view at 0.7 m along the target line m,-0.080 to 0.470
+measured spread of a moving ball centre px,0.248
+rms bias x of a moving ball centre px,1.078
+mean radius error px,-0.971
+best focus m,0.583
+"std of the normalised HLA error in the sweep (sigma_c 0.25 px, 90 % valid trials)",0.928 to 1.083
+"strobe energy for 220 DN at 0.5 m (e_per_us_at_ref, centre)",670.0
+selected pattern for 0.25 m toed (step_pattern),2+6@1750
+alternative pattern for 0.25 m toed (step_pattern),2+5@2000

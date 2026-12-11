@@ -117,6 +117,7 @@ No person measured these values on a board.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - The firmware sends the time of the first edge without a correction. The computer software subtracts the sound delay, because it has the distance between the ball and the microphone.
 - With a start from the radar, the sound of the impact can come during a flash or in the 1.5 milliseconds after it. The firmware ignores the pin during this time. The time of the microphone in the record is then late, or the record has no time. Measure on the first board if a flash causes false edges. If it does not, decrease this time.
+- Firmware 0.6.0 ignores the pin only near each flash of a shot: from 20 microseconds before the planned start of each flash to 200 microseconds plus the flash width plus the setting `mic_blank_after_us` after it. Between the flashes, the firmware accepts the edges. The default of `mic_blank_after_us` is 1500 microseconds. The shot record shows the first ignored edge (`mic_blank_us`). Thus the computer knows when the time of the microphone is possibly late. The [controller link document](controller-link.md), section 9, gives the rules. These values are first values. No person measured them.
 
 ### 5.2 Cameras (GPIO17, GPIO11, GPIO15, GPIO16)
 
@@ -185,6 +186,6 @@ These rules come from the design review of revision M:
   - Version with a CP2102 bridge: the two sockets are in the opposite positions.
 - The pin sequence in section 3 agrees with the pin sheet of the seller. Before you install a controller board on the timing and strobe board, read its pin labels again.
 - Measure the camera trigger delay on the first board.
-- Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6.
+- Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6. For the microphone, set the firmware setting `mic_blank_after_us` (firmware 0.6.0). Also measure the time from the command to the start of the first flash of a shot (the firmware uses a margin of 200 microseconds).
 - Find the level of the camera strobe signal that shows an open shutter.
 - The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 1). No computer software uses them at this time.

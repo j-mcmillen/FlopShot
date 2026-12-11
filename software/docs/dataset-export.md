@@ -16,6 +16,7 @@ Issue #40 is the record of this specification. [The shot record format](shot-rec
 
 - **The export does not change the data.** The app only reads the session folders. It does not write into a session folder. The export folder must not be in a session folder. A session folder is a folder with `session.json`, or a folder with the name of a session folder and a `records` folder. The app examines the real path of the export folder: a link or a junction to a session folder does not get through.
 - **The export takes the records of the browser.** The export contains the records that the filter of the shot browser shows, in the sequence of the list. The export does not divide the records into training, validation and test sets.
+- **Synthetic records are marked.** A record of a synthetic session ([shot record format](shot-record-format.md), section 6.1) has `session.synthetic` `true` in the manifest, and `export.json` gives the number of these records. The shot browser shows a synthetic session only when the user selects it. A program that uses the export must not use a synthetic record as a real shot.
 - **Two modes.** The user selects one mode in the export window:
   - **Manifest only.** The app writes the manifest. The manifest gives the absolute paths of the original files in the data root.
   - **Manifest and copy.** The app copies each record folder into the export folder, then writes the manifest. The manifest gives the paths relative to the export folder.
@@ -56,6 +57,7 @@ Manifest only:
 | `app` | object | `version`: the version of the app |
 | `filter` | text | The filter of the shot browser in words, for example `verdict pass; club 7i`. `all records` if there is no filter. |
 | `count` | number | The lines in `manifest.jsonl` |
+| `synthetic` | number | The lines in `manifest.jsonl` of records of synthetic sessions |
 | `copy_files` | true or false | `true`: manifest and copy. `false`: manifest only. |
 | `skipped` | list | The records that the app could not read: `session` (folder name), `record`, `kind`, `reason` |
 | `manifest` | text | `"manifest.jsonl"` |
@@ -75,7 +77,7 @@ A value that is not in the record is `null`.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `session` | object | `folder` (the name of the session folder), `name`, `session_id`, `start_utc` |
+| `session` | object | `folder` (the name of the session folder), `name`, `session_id`, `start_utc`, `synthetic` (`true` for a synthetic session, [shot record format](shot-record-format.md) section 6.1, else `false`) |
 | `record` | number | The record number in the session |
 | `kind` | text | `"shot"` or `"missed"` |
 | `created_utc` | time | `created_utc` of the record |
@@ -92,6 +94,7 @@ The session folder name, the record number and the kind together identify a reco
 | `link_txt` | path | `link.txt`, or `null` |
 | `radar_npy` | path | `radar.npy`, or `null` |
 | `detector_npy` | path | `detector.npy` of a missed-shot record, or `null` |
+| `truth_json` | path | `truth.json` of a record of a synthetic session ([shot record format](shot-record-format.md), section 13), or `null` |
 | `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`. Empty for a missed-shot record. A frame without a file is not in the list. |
 
 ### 6.3 labels
@@ -143,3 +146,4 @@ The row of a controller time `t` in `radar.npy` is `(t - first_us) x fs / 100000
 | Version | Date | Change |
 | --- | --- | --- |
 | 1 | 2026-12 | First version (draft) |
+| 1 | 2026-12 | Synthetic sessions (issue #70). New fields: `synthetic` in `export.json` (section 5), `session.synthetic` and `files.truth_json` in the manifest (sections 6.1 and 6.2). No change of `format_version` (section 7). |

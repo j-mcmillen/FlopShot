@@ -64,6 +64,9 @@ class SessionParams:
     club: str | None = None
     ball: str | None = None
     player: str | None = None
+    #: More fields of session.json at the start of the session (``Session.create``), for
+    #: example the synthetic mark of a played session (shot record format section 6.1).
+    extra: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -147,6 +150,7 @@ class CaptureApp:
             players=players,
             notes=notes,
             now=lambda: self.clock.utc_text(self.clock.now_ns()),
+            extra=dict(p.extra) or None,
         )
         self.link_log = session.open_link_log(self.clock)
         # The arm guard is always on in the app: only the ArmLink of the arm manager can

@@ -1,0 +1,16 @@
+document,section,item,printed,calculated
+vision-design.md,9.2,"sigma_l mm, D=0.7, sigma_c=0.1",0.052,0.0525013
+vision-design.md,9.3,"exact model speed %, D=0.5, b=0.3, 35 m/s, centred, unweighted fit",0.1,0.0945971
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 60 m/s, first-order formulas (as the text tells)",0.1,0.108541
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.1, 35 m/s, first-order formulas (as the text tells)",0.11,0.123427
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 60 m/s, first-order formulas (as the text tells)",0.1,0.108541
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.2, 35 m/s, first-order formulas (as the text tells)",0.11,0.123427
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 60 m/s, first-order formulas (as the text tells)",0.1,0.108541
+vision-design.md,9.7,"VLA deg, D=0.5, b=0.3, 35 m/s, first-order formulas (as the text tells)",0.11,0.123427
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 60 m/s, first-order formulas (as the text tells)",0.11,0.116151
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.1, 35 m/s, first-order formulas (as the text tells)",0.12,0.142335
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 60 m/s, first-order formulas (as the text tells)",0.11,0.116151
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.2, 35 m/s, first-order formulas (as the text tells)",0.12,0.142335
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 60 m/s, first-order formulas (as the text tells)",0.11,0.116151
+vision-design.md,9.7,"VLA deg, D=0.7, b=0.3, 35 m/s, first-order formulas (as the text tells)",0.12,0.142335
+calibration-fixture-spec.md,5.3,sigma_lat mm at 0.7,0.052,0.0525013

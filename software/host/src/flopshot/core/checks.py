@@ -19,6 +19,7 @@ from typing import Any, Literal, TypedDict, TypeGuard
 import numpy as np
 
 from flopshot.core.ballfind import BALL_MAX_POSITIONS, decode_image, find_balls
+from flopshot.storage.fields import FLASH_KEY
 
 CHECKS_VERSION = 1
 SPEED_OF_SOUND_M_S = 343.0
@@ -169,7 +170,7 @@ def check_flash_count(record: Mapping[str, Any] | None) -> CheckResult:
     name = "flash_count"
     if record is None:
         return _result(name, False, None, RECORD_LOST)
-    count = _mapping(record.get("flash")).get("count")
+    count = _mapping(record.get(FLASH_KEY)).get("count")
     flash_us = record.get("flash_us")
     if not _is_int(count) or not isinstance(flash_us, list):
         return _result(name, False, None, "The controller record has no flash data.")
@@ -309,12 +310,24 @@ def check_impact_time(record: Mapping[str, Any] | None) -> CheckResult:
     if record is None:
         return _result(name, False, None, f"{RECORD_LOST} The impact time is not known.")
     seen = _mapping(record.get("flags")).get("mic_seen")
+    # Controller link 9 (protocol 4): a flash blanked a microphone edge before the time.
+    blanked = ""
+    if _is_int(record.get("mic_blank_us")):
+        n = _int_or_none(record.get("mic_blanked"))
+        count = f" ({n} edges)" if n is not None else ""
+        blanked = f" The flash blanking ignored an earlier edge{count}: the time is possibly late."
     if seen is True:
         return _result(
-            name, True, _int_or_none(record.get("mic_us")), "The microphone heard the impact."
+            name,
+            True,
+            _int_or_none(record.get("mic_us")),
+            "The microphone heard the impact." + blanked,
         )
     if seen is False:
-        return _result(name, False, None, "No microphone time.")
+        if blanked:
+            blanked = " The flash blanking ignored the edges of the microphone: the impact sound "
+            blanked += "possibly came during a flash."
+        return _result(name, False, None, "No microphone time." + blanked)
     return _result(name, False, None, "The controller record has no mic_seen flag.")
 
 

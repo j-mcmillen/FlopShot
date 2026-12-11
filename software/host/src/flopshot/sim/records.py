@@ -36,6 +36,8 @@ class ShotRun:
     bank_mv: int
     gate: str | None = None  # protocol 3: "open" if the ball gate opened this shot
     proto: int = 2
+    #: The session player (task V2-T7): the played record (``flopshot.sim.play.PlayedShot``).
+    played: Any = None
 
 
 def radar_record(
@@ -193,6 +195,11 @@ def shot_records(
     }
     if run.proto >= 3:
         record["gate"] = run.gate
+    if run.proto >= 4:
+        # Controller link 9: the simulator has no strobe and no flash disturbance, so no
+        # microphone edge is blanked.
+        record["mic_blank_us"] = None
+        record["mic_blanked"] = 0
     out.append(record)
     for k in range(chunks):
         a, b = k * CHUNK, min(n, (k + 1) * CHUNK)

@@ -1,11 +1,12 @@
 /*
- * FlopShot controller firmware 0.5.0: the capture pipeline with controller link protocol version 3.
+ * FlopShot controller firmware 0.6.0: the capture pipeline with controller link protocol version 4.
  *
  * This build puts the board pins in their safe condition, reports the controller board, gives a console
  * (cmdline.c: requests with a number and ack records), operates the strobe (strobe.c), and runs the shot
  * sequence (shot.c): radar and microphone triggers, the camera triggers and shutter signals, the flashes, and
  * the records to the computer (link.c). It keeps 16 s of radar history and sends it on request (dump.c).
  * 0.5.0 adds the watch frames, the watch flashes (R11) and the ball gate (R12, R13): shot.c, watch_logic.c.
+ * 0.6.0 blanks the microphone only near each flash of a shot (issue #162): blank.c, blank_logic.c, mic.c.
  * It never starts Wi-Fi or Bluetooth (the radar module is approximately 10 mm from the antenna).
  * Nobody has run this version on hardware.
  */
@@ -40,7 +41,7 @@
 #include "cmdreq.h"
 
 #define FW_NAME    "FlopShot firmware"
-#define FW_VERSION "0.5.0"
+#define FW_VERSION "0.6.0"
 
 static const char *reset_reason_text(esp_reset_reason_t reason)
 {
@@ -224,7 +225,11 @@ static int cmd_flash(int argc, char **argv)
     }
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     static strobe_record_t rec;
-    blank_begin();   /* the triggers ignore each flash (blank.h) */
+    settings_t s;
+    settings_get(&s);
+    /* The triggers ignore each flash (blank.h). Whole form: the console task has a low priority, so the time from
+     * the anchor to the start of the RMT is not limited (blank_logic.h). */
+    blank_begin(s.mic_blank_after_us, false);
     const char *why = strobe_flash(count, width, period, &rec);
     blank_end_after_strobe();
     if (why != NULL) return refused(why);
@@ -237,7 +242,9 @@ static int cmd_hold(int argc, char **argv)
 {
     if (argc != 1) return refused("The command 'hold' has no arguments.");
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
-    blank_begin();
+    settings_t s;
+    settings_get(&s);
+    blank_begin(s.mic_blank_after_us, false);
     const char *why = strobe_hold_test();
     blank_end_after_strobe();
     if (why != NULL) return refused(why);
@@ -255,7 +262,9 @@ static int cmd_flashtest(int argc, char **argv)
     }
     if (!shot_is_idle()) return refused("The sequencer is not IDLE. Type 'stop' first.");
     strobe_flash_test_t res;
-    blank_begin();
+    settings_t s;
+    settings_get(&s);
+    blank_begin(s.mic_blank_after_us, false);
     const char *why = strobe_flash_test(width, &res);
     blank_end_after_strobe();
     if (why != NULL) return refused(why);

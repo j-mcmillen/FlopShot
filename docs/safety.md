@@ -100,8 +100,61 @@ The calculation uses the method of section 2.2. It uses the worst-case values. E
 - The limits in the table are the limits for a long exposure (more than 1000 seconds for the cornea, more than 10 seconds for the retina). Thus the time of the watch flashes does not change the result.
 - Keep the rules of section 2: 100 mm or more between the emitters and the eyes of persons and animals, and 77 mm for the failure condition (section 2.1).
 - The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change.
-- The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition.
+- The watch flashes add to the flashes of the shots. A shot gives a maximum of 16 flashes, and the firmware does not give watch flashes during a shot. Thus the sum stays much less than the failure condition. Section 2.4 gives the sum for a shot pattern of 7 flashes.
 - No person measured the radiation.
+
+### 2.4 Shot pattern of 7 or 8 flashes
+
+[The camera geometry study](../software/docs/camera-geometry-study.md), section 7, recommends 7 flashes for each shot, 2000 microseconds apart. This section gives the exposure calculation for that pattern. The calculation was done on 10 December 2026.
+
+The calculation uses the method and the worst-case values of section 2.2: a current of 2.9 A (the worst corner) and the brightest part (30 % more radiation than the typical value). The file `hardware/timing-strobe-board/generator/eye_safety_shot_pattern.py` gives the calculation. It examines one flash, the 7 flashes of one shot together, and shots that repeat with the watch flashes of section 2.3 between them. For shots that repeat, it examines each time interval from 10 microseconds to 1000 seconds.
+
+One shot of 7 flashes:
+
+| Flash time | Distance | Retina, one flash | Retina, the 7 flashes together (12 milliseconds) | Cornea, the 7 flashes together |
+| --- | --- | --- | --- | --- |
+| 12 microseconds (the firmware default) | 100 mm | 1.5 % of the limit | 0.06 % of the limit | 0.005 % of the limit |
+| 24 microseconds | 100 mm | 1.8 % | 0.12 % | 0.009 % |
+| 40 microseconds (the firmware limit) | 100 mm | 2.1 % | 0.20 % | 0.016 % |
+| 52 microseconds (the hardware limit) | 100 mm | 2.2 % | 0.26 % | 0.020 % |
+| 52 microseconds (the hardware limit) | 77 mm | 2.9 % | 0.34 % | 0.034 % |
+
+Shots that repeat, each flash at the hardware limit of 52 microseconds, with 10 watch flashes per second between the shots:
+
+| Shots | Cornea at 100 mm, long exposure | Part of the exposure of the failure condition | Distance for 100 W/m2 | Retina, largest result of all time intervals at 100 mm |
+| --- | --- | --- | --- | --- |
+| No shots, watch flashes only (section 2.3) | 1.7 W/m2 of 100 W/m2 | Approximately 3 % | 13 mm | 2.2 % (one flash) |
+| One shot each 10 seconds | 1.8 W/m2 | Approximately 3 % | 14 mm | 2.2 % (one flash) |
+| One shot each second | 2.9 W/m2 | Approximately 5 % | 17 mm | 2.2 % (one flash) |
+| 2 shots each second (the default lock-out of 500 milliseconds) | 4.1 W/m2 | Approximately 7 % | 20 mm | 2.2 % (one flash) |
+| 10 shots each second (a bound: lock-out 0 and triggers without a stop) | 13.8 W/m2 | Approximately 23 % | 37 mm | 2.2 % (one flash) |
+
+- The pattern of 7 flashes stays much less than the limits at 100 mm and at 77 mm.
+- One flash stays the largest result for the retina. The 7 flashes together give less than one flash, because the limit increases with the time.
+- IEC 62471:2006 has no correction for a sequence of pulses. The laser standard has one: the limit of one pulse multiplied by the number of pulses to the power -0.25 (not less than 0.2). This is a check only. With this correction, one flash of 52 microseconds in one shot of 7 flashes gives 3.6 % of the limit at 100 mm and 4.6 % at 77 mm. With all the flashes of 10 seconds (one shot each 10 seconds and 10 watch flashes per second, 107 flashes) it gives 7.1 % at 100 mm and 9.2 % at 77 mm. With the bound of 10 shots each second (801 flashes) it gives 11 % at 100 mm and 14 % at 77 mm.
+- An independent reviewer did the calculation again from the inputs on 10 December 2026 and got the same results for the radiation. The reviewer did not examine the inputs: the radiation of the brightest part, the dimension of the source and the assumption that the radiation increases in proportion to the current.
+- The failure condition (section 2.1) stays the worst case. The distance of 77 mm does not change. The rule of 100 mm (section 2) does not change.
+- With flashes of 12 microseconds and one shot each 10 seconds, the shots add approximately 0.02 W/m2 to the watch flashes at 100 mm.
+- The emitter has a rating of 3 A for pulses of 100 microseconds at a duty cycle of 10 %. The pattern has a duty cycle of 0.6 % with flashes of 12 microseconds and 2.6 % with flashes of 52 microseconds.
+- The owner permits a maximum of 8 flashes (10 December 2026). The same file gives the results for 8 flashes that are 1500, 1750 or 2000 microseconds apart, with flashes of 52 microseconds. At 100 mm: one flash stays the largest result for the retina (2.2 %), the 8 flashes together give 0.26 % to 0.33 %, and one shot each 10 seconds with the watch flashes gives 1.9 W/m2 at the cornea. With flashes of 12 microseconds, flash 8 has 94 % of the current of flash 1 (worst case 93 %). The conclusions of this section are the same for these patterns.
+- A pattern with more than 8 flashes, or with less than 1500 microseconds between the flashes, needs the calculation again. The command `python3 eye_safety_shot_pattern.py <count> <period_us>` does it.
+- The calibration flashes of the session calibration are not in this calculation. Task V3-T9 gives their calculation. Do not use calibration flashes before that calculation is done.
+- No person measured the radiation.
+
+The capacitor bank can supply the pattern. The same file gives the calculation.
+
+| Flash time | Current of flash 7 (flash 1 = 100 %) | Bank voltage after the shot | Time until the bank is 0.1 V from full |
+| --- | --- | --- | --- |
+| 12 microseconds | 95 % (worst case 94 %) | 14.0 V (worst case 13.7 V) | Approximately 0.11 s |
+| 24 microseconds | 90 % (worst case 88 %) | 13.5 V (worst case 13.0 V) | Approximately 0.16 s |
+| 40 microseconds (the firmware limit) | 84 % (worst case 81 %) | 12.8 V (worst case 12.1 V) | Approximately 0.19 s |
+| 52 microseconds (the hardware limit) | 79 % (worst case 76 %) | 12.4 V (worst case 11.6 V) | Approximately 0.21 s |
+
+- The worst case is a bank of 1600 microfarad (20 % less than the nominal value) and a string current of 2.9 A.
+- With flashes of 12 microseconds, the bank voltage stays above 12.0 V, also when the bank starts at the lowest voltage that permits an arm (13.0 V). With flashes of 24 microseconds or more, the bank voltage can be less than 12.0 V for a maximum of approximately 40 milliseconds after a shot. The low-voltage fault of the firmware needs less than 12.0 V for more than 1 second. Thus one shot does not cause this fault.
+- The independent reviewer used a different model for the worst case and got a lower current for flash 7: 93 % with flashes of 12 microseconds and 78 % with flashes of 40 microseconds. The two models agree in 4 %.
+- The last image of a shot gets less light than the first image: 5 % less with flashes of 12 microseconds. The analysis must permit this difference.
+- The numbers use a model of the current against the bank voltage. The model gives the two values of [the specifications](../hardware/docs/specifications.md), section 3.3, to 1 %. No person measured the current.
 
 ## 3. Electrical energy
 

@@ -8,6 +8,12 @@ the end of the session (the session row counts only the records of one run of th
 
 ``detection_rate``: the attempts that the radar or the microphone started (shot attempts),
 divided by all attempts (shot attempts and missed-shot records). None without attempts.
+
+Synthetic sessions (shot record format, section 6.1) are kept apart: the statistics of a set
+of records that has real records do not count the records of synthetic sessions
+(``synthetic_excluded`` gives their number), unless ``include_synthetic`` is true. The
+statistics of synthetic records only have ``synthetic`` true. ``stats_by_session`` gives one
+``SessionStats`` for each session, so it never mixes them.
 """
 
 from __future__ import annotations
@@ -74,6 +80,8 @@ class SessionStats:
     first_utc: str | None = None
     last_utc: str | None = None
     in_a_row_series: tuple[int, ...] = ()
+    synthetic: bool = False
+    synthetic_excluded: int = 0
 
 
 def _stand_in(r: RecordSummary, number: int) -> ShotRecord | MissedRecord:
@@ -112,9 +120,30 @@ def _stand_in(r: RecordSummary, number: int) -> ShotRecord | MissedRecord:
     )
 
 
-def session_stats(records: Sequence[RecordSummary]) -> SessionStats:
-    """The statistics of these records (normally all records of one session)."""
-    ordered = sorted(records, key=lambda r: (r.created_utc, r.number))
+def split_synthetic(
+    records: Iterable[RecordSummary], include_synthetic: bool = False
+) -> tuple[list[RecordSummary], int]:
+    """The records that the statistics count, and the number of synthetic records left out.
+
+    If the records include a record of a real session, the records of synthetic sessions are
+    left out (``include_synthetic`` false). Records of synthetic sessions only are counted.
+    """
+    records = list(records)
+    real = [r for r in records if not getattr(r, "synthetic", False)]
+    if include_synthetic or not real:
+        return records, 0
+    return real, len(records) - len(real)
+
+
+def session_stats(
+    records: Sequence[RecordSummary], *, include_synthetic: bool = False
+) -> SessionStats:
+    """The statistics of these records (normally all records of one session).
+
+    The records of synthetic sessions are not counted with real records (module text).
+    """
+    counted, excluded = split_synthetic(records, include_synthetic)
+    ordered = sorted(counted, key=lambda r: (r.created_utc, r.number))
     counter = SessionCounter()
     for position, r in enumerate(ordered, 1):
         counter.add(_stand_in(r, position))
@@ -162,6 +191,8 @@ def session_stats(records: Sequence[RecordSummary]) -> SessionStats:
         first_utc=ordered[0].created_utc if ordered else None,
         last_utc=ordered[-1].created_utc if ordered else None,
         in_a_row_series=tuple(series),
+        synthetic=bool(ordered) and all(getattr(r, "synthetic", False) for r in ordered),
+        synthetic_excluded=excluded,
     )
 
 
@@ -191,6 +222,7 @@ def csv_columns(stats: Sequence[SessionStats]) -> list[str]:
     return [
         "session",
         "folder",
+        "synthetic",
         "start_utc",
         "first_utc",
         "last_utc",
@@ -220,6 +252,7 @@ def csv_rows(stats: Sequence[SessionStats]) -> list[dict[str, Any]]:
         row: dict[str, Any] = {
             "session": s.session_name,
             "folder": "" if s.session_folder is None else s.session_folder.name,
+            "synthetic": "yes" if s.synthetic else "no",
             "start_utc": s.session_start_utc,
             "first_utc": s.first_utc or "",
             "last_utc": s.last_utc or "",

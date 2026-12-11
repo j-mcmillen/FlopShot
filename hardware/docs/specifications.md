@@ -89,6 +89,7 @@ In that condition D3 stays off.
 | Maximum time of one flash | Approximately 47 microseconds (hardware limit, calculated) |
 | Minimum time between two flashes | Approximately 300 microseconds (hardware limit, calculated) |
 | Current of flash 10 in a sequence at the minimum time between flashes | Approximately 91 % of flash 1 for flashes of 12 microseconds. Approximately 70 % for flashes of 47 microseconds (calculated). |
+| Current of flash 7 in a sequence of 7 flashes that are 2000 microseconds apart | Approximately 95 % of flash 1 for flashes of 12 microseconds. Approximately 90 % for 24 microseconds and 84 % for 40 microseconds (calculated, [safety document](../../docs/safety.md), section 2.4). |
 | Capacitor bank | 2 x 1000 microfarad |
 | Resistance between the supply and the bank | 34 ohm (2 x 68 ohm in parallel) |
 | Current if the switch stays on because of a failure | Approximately 0.3 A in total (calculated) |

@@ -86,9 +86,31 @@ def failed_text(record: Any) -> str:
     return ", ".join(failed_check_text(name) for name in record.failed_checks)
 
 
+#: The mark of a synthetic session (shot record format, section 6.1) in the browser.
+SYNTHETIC_MARK = "[synthetic]"
+
+
+def is_synthetic(item: Any) -> bool:
+    """A session or a record of a synthetic session. Old data and fakes without the field:
+    real."""
+    return getattr(item, "synthetic", False) is True
+
+
+def session_title(session: Any) -> str:
+    """The name of a session, with the mark of a synthetic session (statistics columns)."""
+    name = str(session.name)
+    return f"{name} {SYNTHETIC_MARK}" if is_synthetic(session) else name
+
+
+def session_name_text(record: Any) -> str:
+    """The session name of a record, with the mark of a synthetic session."""
+    name = str(record.session_name)
+    return f"{name} {SYNTHETIC_MARK}" if is_synthetic(record) else name
+
+
 def cell_text(record: Any, column: int) -> str:
     if column == COL_SESSION:
-        return str(record.session_name)
+        return session_name_text(record)
     if column == COL_NUMBER:
         return f"{record.number:04d}"
     if column == COL_TIME:
@@ -241,4 +263,6 @@ def session_text(session: Any, own_folder: Path | None) -> str:
         marker = "   [recording]"
     elif session.is_running:
         marker = "   [in use]"
+    if is_synthetic(session):
+        marker += f"   {SYNTHETIC_MARK}"
     return f"{session.name}   {start}   {session.records} records{marker}"
