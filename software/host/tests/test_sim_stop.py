@@ -389,3 +389,84 @@ def test_the_truth_of_a_played_shot_after_a_disarm(source: Path) -> None:
     assert truth is not None
     assert truth["played"]["halt"] == {"disarm_us": flashes[-1] + 100, "stop_us": None}
     assert truth["played"]["offset_us"] == shot.offset_us
+
+
+# ---------------------------------------------------------------- the app records what it gets
+
+
+def test_the_app_records_a_played_shot_without_flashes_and_plays_the_next_record(
+    source: Path, tmp_path: Path
+) -> None:
+    """A ``stop`` at the camera trigger of the first played shot (case a): the app records
+    the shot with the verdict that the checks give (capture app design section 13: no flash,
+    no complete radar window), the record has a dark frame and no ``truth.json``. After a new
+    arm the player plays record 2, with its truth."""
+    import time
+
+    from integration_rig import Events, session_folder
+
+    from flopshot.core import outputs as out
+    from flopshot.core.app import CaptureApp, SessionParams
+    from flopshot.link.transport import TcpTransport
+    from flopshot.runner import simulate
+    from flopshot.runner.play import TruthWriter, played_params
+    from flopshot.storage.reader import load_frame_image, read_session, read_shot
+    from flopshot.synth.truth import read_truth
+
+    player = SessionPlayer(load_source(source), every_s=0.5, watch=False)
+    s = simulate.make_sim_setup(seed=3, player=player)
+    ctl = s.server.controller
+    hook = ctl.on_camera_trigger
+    assert hook is not None
+    stops: list[int] = []
+
+    def trigger_then_stop(camera_us: int) -> None:
+        hook(camera_us)
+        if not stops:  # the first shot only: a stop at its camera trigger
+            stops.append(camera_us)
+            ctl.handle_line("stop")
+
+    ctl.on_camera_trigger = trigger_then_stop
+    events = Events()
+    writer = TruthWriter(player)
+    params = SessionParams("stop", tmp_path, players=["Synth"], club="DR")
+    app = CaptureApp(
+        played_params(params, player),
+        TcpTransport("127.0.0.1", s.server.port),
+        s.cameras,  # type: ignore[arg-type]
+        listeners=[events, writer],
+        link_options={"reconnect_s": 0.2},
+    )
+    writer.bind(app)
+    try:
+        app.start()
+        events.wait(out.LinkStatus, pred=lambda e: e.ready)
+        events.wait(out.ArmState, pred=lambda e: e.state != "stopped" and not e.unconfirmed)
+        events.wait(out.CameraStatus, 2, pred=lambda e: e.connected)
+        ctl.test_ready()
+        (rec1,) = events.wait(out.RecordCompleted, 1, timeout=15.0)
+        assert rec1.kind == "shot" and rec1.verdict == "fail"
+        assert {"flash_count", "flashes_in_exposure", "radar_data"} <= set(rec1.failed)
+        assert "frame_a" not in rec1.failed and "frame_b" not in rec1.failed
+        deadline = time.monotonic() + 10
+        while ctl.seq != "idle" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert ctl.seq == "idle" and player.sent == 1
+        ctl.test_ready()  # a new arm (simulator only: no arm command of the app)
+        recs = events.wait(out.RecordCompleted, 2, timeout=15.0)
+        assert recs[1].verdict == "pass", recs[1].failed
+    finally:
+        app.end()
+        s.close()
+    assert writer.no_truth == [1] and writer.queued == [2]
+    data = read_session(session_folder(tmp_path))
+    r1, r2 = data.records
+    assert not (r1.path / "truth.json").exists()
+    head = json.loads((r1.path / "link.txt").read_text(encoding="utf-8").splitlines()[0][1:])
+    assert head["flags"]["aborted"] is True and head["flash_us"] == []
+    shot1 = read_shot(r1.path)
+    for c in ("a", "b"):
+        img = load_frame_image(r1.path, shot1.cameras[c].frames[0])
+        assert isinstance(img, np.ndarray) and not img.any()  # no flash: dark
+    truth2 = read_truth(r2.path)
+    assert truth2["played"]["record"] == 2 and "halt" not in truth2["played"]
