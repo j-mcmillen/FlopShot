@@ -368,6 +368,51 @@ def test_persistent_mode_sends_device_ready_spaces_writes_and_reads_events() -> 
         server.close()
 
 
+def test_the_bridge_gives_one_message_for_each_change_of_the_connection_state() -> None:
+    """Review of #171: a server that accepts and closes gave about 15000 messages in 5 s."""
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(50)
+    listener.settimeout(0.05)
+    port = int(listener.getsockname()[1])
+    stop = threading.Event()
+    accepts = [0]
+
+    def accept_and_close() -> None:
+        while not stop.is_set():
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            accepts[0] += 1
+            conn.close()
+
+    thread = threading.Thread(target=accept_and_close, daemon=True)
+    thread.start()
+    snaps: list[OpenGolfSimSnapshot] = []
+    msgs: list[tuple[str, str]] = []
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=port, timeout_s=0.5),
+        on_status=snaps.append,
+        on_message=lambda lvl, txt: msgs.append((lvl, txt)),
+    )
+    try:
+        time.sleep(2.5)
+    finally:
+        bridge.close()
+        stop.set()
+        thread.join(2.0)
+        listener.close()
+    # The default back-off: connects at about 0, 2 and maybe 6 s.
+    assert 1 <= accepts[0] <= 3
+    assert len(msgs) <= 2 * accepts[0]
+    assert len(snaps) <= 2 * accepts[0] + 4
+    warnings = [txt for lvl, txt in msgs if lvl == "warning"]
+    assert all(txt.startswith("OpenGolfSim disconnected") for txt in warnings)
+
+
 # ------------------------------------------------------------------ Core & CaptureApp integration
 
 

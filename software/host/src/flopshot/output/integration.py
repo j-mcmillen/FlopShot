@@ -577,17 +577,21 @@ class OpenGolfSimBridge:
             if self._closed and text != "closed":
                 return
             if text == "connected":
+                # One message for each change of the connection state (the output reports
+                # only changes; the bridge does not repeat a state either).
+                changed = not self._connected
                 self._connected = True
                 self._state = "connected"
                 self._text = f"OpenGolfSim connected ({self._config.host}:{self._config.port})."
-                level = "info"
+                level = "info" if changed else None
                 emit_msg = self._text
             elif text.startswith("disconnected"):
+                changed = self._connected or self._state != "disconnected"
                 self._connected = False
                 self._state = "disconnected"
                 self._text = f"OpenGolfSim {text}."
                 self._last_error = self._text
-                level = "warning"
+                level = "warning" if changed else None
                 emit_msg = self._text
             elif text.startswith("sent"):
                 self._connected = True if self._config.persistent else self._connected

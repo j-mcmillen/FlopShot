@@ -2,15 +2,34 @@
 
 OpenGolfSim port 3111 accepts newline-terminated JSON. This adapter sends
 shots without allowing network work to stop the capture core.
+
+The persistent worker (docs/opengolfsim-output.md, section 5) obeys these rules:
+
+- After each loss of the connection (closed by OpenGolfSim, a read or write error, refused,
+  timed out) the next connect waits. The first wait is ``reconnect_s``. Each further failure
+  doubles the wait, up to ``reconnect_max_s`` (``RECONNECT_MAX_S``). A connection that lasted
+  ``STABLE_CONNECTION_S`` or more resets the wait to ``reconnect_s``.
+- The worker reports a change of the connection state only: one ``"connected"``, one
+  ``"disconnected: <reason>"``. A failed attempt while the state is already "disconnected"
+  gives no status.
+- A shot never waits for the back-off. If there is no connection when the shot is next, the
+  worker makes one connect attempt at once. If that attempt fails, or the connection is lost
+  before the shot line is written, the shot is not sent (``"send failed (not sent): ..."``).
+  Thus each shot causes at most one extra attempt, and the loop cannot spin.
+- The socket is non-blocking. Each wait of the worker is at most ``IO_SLICE_S``, and the worker
+  examines ``close()`` after each slice: it ends within about ``IO_SLICE_S`` after ``close()``
+  (a name look-up of a host name can take longer).
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import logging
 import math
 import numbers
+import os
 import select
 import socket
 import threading
@@ -28,6 +47,20 @@ MAX_RESPONSE_BYTES = 65_536
 DEFAULT_MAX_QUEUE = 16
 MIN_MESSAGE_GAP_S = 0.05
 RECONNECT_INTERVAL_S = 2.0
+"""The first wait before a new connect after a loss of the connection (persistent mode)."""
+RECONNECT_MAX_S = 15.0
+"""The longest wait between two connect attempts: the back-off doubles up to this value."""
+STABLE_CONNECTION_S = 5.0
+"""A connection that lasted this time or more resets the back-off to ``reconnect_s``."""
+IO_SLICE_S = 0.1
+"""The longest single wait of the persistent worker. ``close()`` takes effect within it."""
+IDLE_POLL_S = 0.05
+"""The wait of a connected, idle worker for data from OpenGolfSim or for a new shot."""
+
+#: The ``connect_ex`` results of a non-blocking connect that is in progress.
+_CONNECT_IN_PROGRESS = frozenset(
+    {errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EALREADY, 10035}  # 10035: WSAEWOULDBLOCK
+)
 
 DeviceState = Literal["ready", "busy"]
 DEVICE_READY: DeviceState = "ready"
@@ -132,6 +165,14 @@ def _parse_server_line(raw: bytes) -> dict[str, object] | None:
     return result
 
 
+class _Lost(Exception):
+    """The persistent connection is lost (the text is the reason)."""
+
+
+class _Stop(Exception):
+    """``close()`` was called: the persistent worker ends."""
+
+
 def _is_shot_response(result: dict[str, object]) -> bool:
     return result.get("type") == "shot" or "Code" in result or "status" in result
 
@@ -168,6 +209,7 @@ class OpenGolfSimOutput:
         persistent: bool = False,
         max_queue: int | None = DEFAULT_MAX_QUEUE,
         reconnect_s: float = RECONNECT_INTERVAL_S,
+        reconnect_max_s: float = RECONNECT_MAX_S,
         initial_device_status: DeviceState | None = None,
         on_status: Callable[[str], None] | None = None,
         on_event: Callable[[dict[str, object]], None] | None = None,
@@ -185,6 +227,10 @@ class OpenGolfSimOutput:
             raise ValueError("reconnect_s must be a number")
         if not math.isfinite(float(reconnect_s)) or reconnect_s <= 0:
             raise ValueError("reconnect_s must be finite and positive")
+        if not isinstance(reconnect_max_s, numbers.Real) or isinstance(reconnect_max_s, bool):
+            raise ValueError("reconnect_max_s must be a number")
+        if not math.isfinite(float(reconnect_max_s)) or reconnect_max_s < reconnect_s:
+            raise ValueError("reconnect_max_s must be finite and not less than reconnect_s")
         if initial_device_status is not None and initial_device_status not in (
             DEVICE_READY,
             DEVICE_BUSY,
@@ -197,6 +243,7 @@ class OpenGolfSimOutput:
         self.persistent = persistent
         self.max_queue = max_queue
         self.reconnect_s = float(reconnect_s)
+        self.reconnect_max_s = float(reconnect_max_s)
         self.on_status = on_status
         self.on_event = on_event
 
@@ -281,7 +328,10 @@ class OpenGolfSimOutput:
     def close(self, timeout_s: float | None = None) -> bool:
         """Drop unstarted queued shots, stop the worker, and wait for exit.
 
-        Returns True if the worker thread is stopped (or was never started).
+        ``timeout_s`` is the longest wait for the worker (``0``: no wait; the worker is a
+        daemon thread and ends by itself: in persistent mode within about ``IO_SLICE_S``, in
+        per-shot mode after the send that runs, at most about two times ``timeout_s`` of the
+        output). Returns True if the worker thread is stopped (or was never started).
         """
         raw_wait = max(2.0, self.timeout_s * 2.0 + 0.5) if timeout_s is None else timeout_s
         wait_s = _validate_wait(raw_wait)
@@ -381,107 +431,214 @@ class OpenGolfSimOutput:
         recv_buf = bytearray()
         last_write_t = 0.0
         next_connect_t = 0.0
+        failures = 0  # connect failures and losses since the last stable connection
+        connected_t = 0.0
+        reported_down = False  # "disconnected" was reported since the last "connected"
+        head_attempt = False  # the next shot used its one connect attempt
         try:
             while True:
                 with self._lock:
                     if self._closed:
-                        self._shots.clear()
-                        self._processed_seq = self._submitted_seq
-                        self._wake.notify_all()
                         break
                     has_shot = bool(self._shots)
                     has_device = self._device_dirty and self._device_status is not None
 
                 if sock is None:
                     now = time.monotonic()
-                    if not has_shot and now < next_connect_t:
-                        with self._lock:
-                            if not self._closed and not self._shots:
-                                self._wake.wait(min(0.2, next_connect_t - now))
-                        continue
-                    try:
-                        sock = socket.create_connection(
-                            (self.host, self.port), timeout=self.timeout_s
-                        )
-                        sock.settimeout(self.timeout_s)
-                        recv_buf.clear()
-                        last_write_t = 0.0
-                        with self._lock:
-                            if self._device_status is not None:
-                                self._device_dirty = True
-                        self._status("connected")
-                    except OSError as exc:
-                        next_connect_t = time.monotonic() + self.reconnect_s
-                        if has_shot:
+                    if now < next_connect_t:
+                        if not has_shot:
                             with self._lock:
-                                if self._shots:
-                                    self._shots.popleft()
-                                    self._processed_seq += 1
-                                    self._wake.notify_all()
-                            self._status(f"send failed (not sent): {exc}")
-                        else:
-                            self._status(f"disconnected: {exc}")
+                                if not self._closed and not self._shots:
+                                    self._wake.wait(next_connect_t - now)
+                            continue
+                        if head_attempt:
+                            # The shot had its attempt and the connection did not hold.
+                            head_attempt = False
+                            self._drop_head_shot("no connection to OpenGolfSim")
+                            continue
+                    head_attempt = has_shot
+                    try:
+                        sock = self._connect()
+                    except OSError as exc:
+                        failures += 1
+                        next_connect_t = time.monotonic() + self._backoff(failures)
+                        reason = _reason(exc)
+                        if has_shot:
+                            head_attempt = False
+                            self._drop_head_shot(reason)
+                        if not reported_down:
+                            reported_down = True
+                            self._status(f"disconnected: {reason}")
                         continue
-
-                # Drain any already-arrived server events before writing.
-                sock, closed_by_peer = self._drain_readable(sock, recv_buf)
-                if closed_by_peer:
-                    continue
-
-                if has_device:
+                    connected_t = time.monotonic()
+                    recv_buf.clear()
+                    last_write_t = 0.0
+                    reported_down = False
                     with self._lock:
-                        status_val = self._device_status
-                        self._device_dirty = False
-                    if status_val is not None:
-                        sock, last_write_t = self._send_device(sock, status_val, last_write_t)
+                        if self._device_status is not None:
+                            self._device_dirty = True
+                    self._status("connected")
                     continue
 
-                with self._lock:
-                    if self._closed:
-                        continue
-                    job = self._shots.popleft() if self._shots else None
-
-                if job is not None:
-                    sock, last_write_t = self._send_persistent_shot(
-                        sock, recv_buf, job, last_write_t
-                    )
-                    with self._lock:
-                        self._processed_seq += 1
-                        self._wake.notify_all()
-                    continue
-
-                # Idle: wait up to 50 ms on socket readability or wake immediately on queue change.
                 try:
-                    readable, _, _ = select.select([sock], [], [], 0.05)
-                except (OSError, ValueError):
+                    # Take the server events that arrived before a write.
+                    self._drain_readable(sock, recv_buf)
+                    if has_device:
+                        with self._lock:
+                            status_val = self._device_status
+                            self._device_dirty = False
+                        if status_val is not None:
+                            last_write_t = self._send_device(sock, status_val, last_write_t)
+                        continue
+
+                    with self._lock:
+                        if self._closed:
+                            continue
+                        job = self._shots.popleft() if self._shots else None
+                    if job is not None:
+                        head_attempt = False
+                        try:
+                            last_write_t = self._send_persistent_shot(
+                                sock, recv_buf, job, last_write_t
+                            )
+                        finally:
+                            with self._lock:
+                                self._processed_seq += 1
+                                self._wake.notify_all()
+                        continue
+
+                    # Idle: wait a short time for data from OpenGolfSim; a new shot is taken
+                    # within IDLE_POLL_S.
+                    try:
+                        readable, _, _ = select.select([sock], [], [], IDLE_POLL_S)
+                    except (OSError, ValueError) as exc:
+                        raise _Lost(_reason(exc)) from exc
+                    if readable:
+                        self._drain_readable(sock, recv_buf)
+                except _Lost as lost:
                     self._close_socket(sock)
                     sock = None
-                    self._status("disconnected")
-                    continue
-                if readable:
-                    sock, _ = self._drain_readable(sock, recv_buf, force_recv=True)
+                    if time.monotonic() - connected_t >= STABLE_CONNECTION_S:
+                        failures = 0
+                    failures += 1
+                    next_connect_t = time.monotonic() + self._backoff(failures)
+                    if not reported_down:
+                        reported_down = True
+                        self._status(f"disconnected: {lost}")
+        except _Stop:
+            pass
         finally:
             self._close_socket(sock)
+            with self._lock:
+                self._shots.clear()
+                self._processed_seq = self._submitted_seq
+                self._wake.notify_all()
             self._status("closed")
+
+    def _backoff(self, failures: int) -> float:
+        """The wait before the next connect after ``failures`` failures in a row."""
+        return min(self.reconnect_s * 2.0 ** max(0, min(failures - 1, 30)), self.reconnect_max_s)
+
+    def _drop_head_shot(self, reason: str) -> None:
+        """The next shot is not sent: there is no connection."""
+        with self._lock:
+            if not self._shots:
+                return
+            self._shots.popleft()
+            self._processed_seq += 1
+            self._wake.notify_all()
+        self._status(f"send failed (not sent): {reason}")
+
+    def _check_stop(self) -> None:
+        with self._lock:
+            if self._closed:
+                raise _Stop
+
+    def _connect(self) -> socket.socket:
+        """A non-blocking connect with waits of at most ``IO_SLICE_S``. ``OSError`` if it
+        fails, ``_Stop`` after ``close()``."""
+        infos = socket.getaddrinfo(self.host, self.port, type=socket.SOCK_STREAM)
+        last: OSError = OSError("no address")
+        for family, kind, proto, _name, address in infos:
+            self._check_stop()
+            sock = socket.socket(family, kind, proto)
+            try:
+                sock.setblocking(False)
+                code = sock.connect_ex(address)
+                deadline = time.monotonic() + self.timeout_s
+                while code in _CONNECT_IN_PROGRESS:
+                    self._check_stop()
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError("timed out")
+                    _, writable, failed = select.select(
+                        [], [sock], [sock], min(IO_SLICE_S, remaining)
+                    )
+                    if writable or failed:
+                        code = sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+                if code != 0:
+                    raise OSError(code, _error_text(code))
+                return sock
+            except (OSError, _Stop) as exc:
+                self._close_socket(sock)
+                if isinstance(exc, _Stop):
+                    raise
+                last = exc
+        raise last
+
+    def _wait_io(self, sock: socket.socket, *, write: bool, deadline: float) -> bool:
+        """Wait until ``sock`` is readable (or writable) or ``deadline``: False at the
+        deadline. ``_Stop`` after ``close()``; ``_Lost`` for a socket error."""
+        while True:
+            self._check_stop()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            try:
+                if write:
+                    _, ready, _ = select.select([], [sock], [], min(IO_SLICE_S, remaining))
+                else:
+                    ready, _, _ = select.select([sock], [], [], min(IO_SLICE_S, remaining))
+            except (OSError, ValueError) as exc:
+                raise _Lost(_reason(exc)) from exc
+            if ready:
+                return True
+
+    def _write_line(self, sock: socket.socket, data: bytes) -> None:
+        """Write all of ``data`` within ``timeout_s``. ``_Lost`` if it fails."""
+        view = memoryview(data)
+        deadline = time.monotonic() + self.timeout_s
+        while view:
+            try:
+                sent = sock.send(view)
+            except BlockingIOError:
+                sent = 0
+            except OSError as exc:
+                raise _Lost(_reason(exc)) from exc
+            view = view[sent:]
+            if view and not self._wait_io(sock, write=True, deadline=deadline):
+                raise _Lost("write timed out")
+
+    def _recv(self, sock: socket.socket) -> bytes | None:
+        """One non-blocking read: the data (``b""``: closed by OpenGolfSim), or None if no
+        data waits. ``_Lost`` for a socket error."""
+        try:
+            return sock.recv(4096)
+        except BlockingIOError:
+            return None
+        except OSError as exc:
+            raise _Lost(_reason(exc)) from exc
 
     def _space_write(self, last_write_t: float) -> None:
         gap = MIN_MESSAGE_GAP_S - (time.monotonic() - last_write_t)
         if gap > 0:
             time.sleep(gap)
 
-    def _send_device(
-        self, sock: socket.socket, status: DeviceState, last_write_t: float
-    ) -> tuple[socket.socket | None, float]:
+    def _send_device(self, sock: socket.socket, status: DeviceState, last_write_t: float) -> float:
         self._space_write(last_write_t)
         line = json.dumps({"type": "device", "status": status}, separators=(",", ":")) + "\n"
-        try:
-            sock.settimeout(self.timeout_s)
-            sock.sendall(line.encode("utf-8"))
-            return sock, time.monotonic()
-        except OSError as exc:
-            self._close_socket(sock)
-            self._status(f"disconnected: {exc}")
-            return None, last_write_t
+        self._write_line(sock, line.encode("utf-8"))
+        return time.monotonic()
 
     def _send_persistent_shot(
         self,
@@ -489,37 +646,35 @@ class OpenGolfSimOutput:
         recv_buf: bytearray,
         shot: OpenGolfSimShot,
         last_write_t: float,
-    ) -> tuple[socket.socket | None, float]:
+    ) -> float:
+        """Send one shot and read its answer. Gives exactly one status of the shot ("sent..."
+        or "send failed..."). ``_Lost`` if the connection is lost (after the status)."""
         self._space_write(last_write_t)
         line = json.dumps(shot.to_payload(), separators=(",", ":")) + "\n"
         try:
-            sock.settimeout(self.timeout_s)
-            sock.sendall(line.encode("utf-8"))
-            written_t = time.monotonic()
-        except OSError as exc:
-            self._close_socket(sock)
-            self._status(f"send failed (not sent): {exc}")
-            return None, last_write_t
-
-        deadline = written_t + self.timeout_s
+            self._write_line(sock, line.encode("utf-8"))
+        except _Lost as lost:
+            self._status(f"send failed (not sent): {lost}")
+            raise
+        written_t = time.monotonic()
         try:
-            response, closed_by_peer = self._read_shot_response(sock, recv_buf, deadline)
-        except (ValueError, ConnectionError) as exc:
-            if isinstance(exc, ValueError):
-                self._close_socket(sock)
-                sock = None
+            response, closed_by_peer = self._read_shot_response(
+                sock, recv_buf, written_t + self.timeout_s
+            )
+        except ValueError as exc:
             self._status(f"send failed: {exc}")
-            return sock, written_t
-        except OSError:
-            self._close_socket(sock)
+            raise _Lost(f"answer not understood ({exc})") from exc
+        except ConnectionError as exc:
+            # A refusal of the shot (status 400 or more): the connection stays.
+            self._status(f"send failed: {exc}")
+            return written_t
+        except _Lost:
             self._status("sent (no acknowledgement)")
-            return None, written_t
-
+            raise
         self._status(_format_sent_status(response))
         if closed_by_peer:
-            self._close_socket(sock)
-            return None, written_t
-        return sock, written_t
+            raise _Lost("closed by OpenGolfSim")
+        return written_t
 
     def _read_shot_response(
         self,
@@ -530,6 +685,7 @@ class OpenGolfSimOutput:
         while True:
             line, overflow = _pop_line(recv_buf)
             if overflow:
+                recv_buf.clear()
                 raise ValueError("OpenGolfSim acknowledgement is too long")
             if line is not None:
                 parsed = _parse_server_line(line)
@@ -539,14 +695,11 @@ class OpenGolfSimOutput:
                     return parsed, False
                 self._emit_event(parsed)
                 continue
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if not self._wait_io(sock, write=False, deadline=deadline):
                 return None, False
-            sock.settimeout(remaining)
-            try:
-                chunk = sock.recv(4096)
-            except TimeoutError:
-                return None, False
+            chunk = self._recv(sock)
+            if chunk is None:
+                continue
             if not chunk:
                 if recv_buf:
                     parsed = _parse_server_line(bytes(recv_buf))
@@ -561,49 +714,24 @@ class OpenGolfSimOutput:
                 recv_buf.clear()
                 raise ValueError("OpenGolfSim acknowledgement is too long")
 
-    def _drain_readable(
-        self,
-        sock: socket.socket,
-        recv_buf: bytearray,
-        *,
-        force_recv: bool = False,
-    ) -> tuple[socket.socket | None, bool]:
+    def _drain_readable(self, sock: socket.socket, recv_buf: bytearray) -> None:
+        """Read the data that waits now (no wait) and give its events. ``_Lost`` if the
+        connection is closed or a line is too long."""
         while True:
-            if not force_recv:
-                try:
-                    readable, _, _ = select.select([sock], [], [], 0.0)
-                except (OSError, ValueError):
-                    self._close_socket(sock)
-                    self._status("disconnected")
-                    return None, True
-                if not readable:
-                    return sock, False
-            force_recv = False
-            try:
-                sock.settimeout(0.05)
-                chunk = sock.recv(4096)
-            except TimeoutError:
-                return sock, False
-            except OSError as exc:
-                self._close_socket(sock)
-                self._status(f"disconnected: {exc}")
-                return None, True
+            chunk = self._recv(sock)
+            if chunk is None:
+                return
             if not chunk:
-                self._close_socket(sock)
-                self._status("disconnected")
-                return None, True
+                raise _Lost("closed by OpenGolfSim")
             recv_buf.extend(chunk)
             if len(recv_buf) > MAX_RESPONSE_BYTES and b"\n" not in recv_buf:
                 recv_buf.clear()
-                self._close_socket(sock)
-                self._status("disconnected: response line too long")
-                return None, True
+                raise _Lost("response line too long")
             while True:
                 line, overflow = _pop_line(recv_buf)
                 if overflow:
-                    self._close_socket(sock)
-                    self._status("disconnected: response line too long")
-                    return None, True
+                    recv_buf.clear()
+                    raise _Lost("response line too long")
                 if line is None:
                     break
                 try:
@@ -619,6 +747,32 @@ class OpenGolfSimOutput:
         if sock is not None:
             with contextlib.suppress(OSError):
                 sock.close()
+
+
+#: Texts of Winsock error numbers that ``os.strerror`` does not know.
+_WINSOCK_TEXT = {
+    10051: "network unreachable",
+    10060: "timed out",
+    10061: "connection refused",
+    10065: "no route to host",
+}
+
+
+def _error_text(code: int) -> str:
+    if code == errno.ECONNREFUSED:
+        return "connection refused"
+    return _WINSOCK_TEXT.get(code) or os.strerror(code)
+
+
+def _reason(exc: BaseException) -> str:
+    """A short text of a socket error for a status."""
+    if isinstance(exc, TimeoutError):
+        return "timed out"
+    if isinstance(exc, ConnectionRefusedError):
+        return "connection refused"
+    if isinstance(exc, OSError) and exc.strerror:
+        return str(exc.strerror)
+    return str(exc) or type(exc).__name__
 
 
 def _pop_line(buf: bytearray) -> tuple[bytes | None, bool]:

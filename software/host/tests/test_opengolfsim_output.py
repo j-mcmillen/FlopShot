@@ -5,6 +5,8 @@ import socket
 import subprocess
 import sys
 import threading
+import time
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -502,6 +504,285 @@ def test_cli_receiver_empty_disconnect_returns_error() -> None:
             opengolfsim_cli.receive_once("127.0.0.1", port, timeout_s=2.0)
     finally:
         thread.join(2)
+
+
+# ---------------------------------------------------------------- reconnect (review of #171)
+
+
+class _AcceptAndClose:
+    """A fake OpenGolfSim that accepts each connection and closes it at once."""
+
+    def __init__(self, port: int = 0) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", port))
+        self.sock.listen(50)
+        self.sock.settimeout(0.05)
+        self.port = int(self.sock.getsockname()[1])
+        assert self.port != DEFAULT_PORT
+        self.accepts = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.accepts += 1
+            conn.close()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(2.0)
+        self.sock.close()
+
+
+class _Holding:
+    """A fake OpenGolfSim that accepts connections, keeps them open and reads the lines."""
+
+    def __init__(self, port: int = 0, *, answer: bool = True) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(("127.0.0.1", port))
+        self.sock.listen(5)
+        self.sock.settimeout(0.05)
+        self.port = int(self.sock.getsockname()[1])
+        assert self.port != DEFAULT_PORT
+        self.answer = answer
+        self.accepts = 0
+        self.lines: list[tuple[float, dict[str, object]]] = []
+        self._conns: list[socket.socket] = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            self.accepts += 1
+            self._conns.append(conn)
+            threading.Thread(target=self._read, args=(conn,), daemon=True).start()
+
+    def _read(self, conn: socket.socket) -> None:
+        conn.settimeout(0.05)
+        buf = b""
+        while not self._stop.is_set():
+            try:
+                chunk = conn.recv(4096)
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            if not chunk:
+                return
+            buf += chunk
+            while b"\n" in buf:
+                raw, buf = buf.split(b"\n", 1)
+                obj = json.loads(raw)
+                self.lines.append((time.monotonic(), obj))
+                if self.answer and obj.get("type") == "shot":
+                    conn.sendall(json.dumps({"type": "shot", "shot": obj["shot"]}).encode() + b"\n")
+
+    def shots(self) -> list[dict[str, object]]:
+        return [obj for _, obj in self.lines if obj.get("type") == "shot"]
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(2.0)
+        for conn in self._conns:
+            conn.close()
+        self.sock.close()
+
+
+def _wait_for(predicate: Callable[[], bool], timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return predicate()
+
+
+def test_the_back_off_doubles_up_to_its_maximum() -> None:
+    output = OpenGolfSimOutput("127.0.0.1", free_port(), reconnect_s=2.0, reconnect_max_s=15.0)
+    assert [output._backoff(n) for n in range(1, 7)] == [2.0, 4.0, 8.0, 15.0, 15.0, 15.0]
+    with pytest.raises(ValueError, match="reconnect_max_s"):
+        OpenGolfSimOutput("127.0.0.1", free_port(), reconnect_s=2.0, reconnect_max_s=1.0)
+    output.close()
+
+
+def test_a_server_that_accepts_and_closes_gets_few_connects_and_few_statuses() -> None:
+    server = _AcceptAndClose()
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        server.port,
+        timeout_s=0.5,
+        persistent=True,
+        reconnect_s=0.2,
+        reconnect_max_s=1.0,
+        on_status=statuses.append,
+    )
+    try:
+        output.start()
+        time.sleep(2.0)
+    finally:
+        assert output.close(2.0) is True
+        server.close()
+    # The waits are 0.2, 0.4, 0.8, 1.0 s: connects at about 0, 0.2, 0.6, 1.4 s. Before the
+    # correction: about 3500 connects and 7000 statuses in 2 s.
+    assert 2 <= server.accepts <= 6, server.accepts
+    assert len(statuses) <= 2 * server.accepts + 2
+    connected = statuses.count("connected")
+    disconnected = sum(1 for s in statuses if s.startswith("disconnected"))
+    assert connected == server.accepts and abs(connected - disconnected) <= 1
+    assert statuses[0] == "not connected" and statuses[-1] == "closed"
+
+
+def test_a_refused_port_gives_few_attempts_and_one_disconnected_status() -> None:
+    attempts: list[float] = []
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        free_port(),
+        timeout_s=0.3,
+        persistent=True,
+        reconnect_s=0.2,
+        reconnect_max_s=1.0,
+        on_status=statuses.append,
+    )
+    real_connect = output._connect
+
+    def counted() -> socket.socket:
+        attempts.append(time.monotonic())
+        return real_connect()
+
+    output._connect = counted  # type: ignore[method-assign]
+    try:
+        output.start()
+        time.sleep(2.0)
+    finally:
+        assert output.close(2.0) is True
+    assert 2 <= len(attempts) <= 6, len(attempts)
+    gaps = [b - a for a, b in zip(attempts, attempts[1:], strict=False)]
+    assert all(gap >= 0.2 for gap in gaps), gaps
+    assert statuses[0] == "not connected" and statuses[-1] == "closed"
+    middle = statuses[1:-1]
+    assert len(middle) == 1 and middle[0].startswith("disconnected: "), statuses
+
+
+def test_the_connection_returns_within_the_back_off_maximum_after_the_server_comes_back() -> None:
+    port = free_port()
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        port,
+        timeout_s=0.3,
+        persistent=True,
+        reconnect_s=0.2,
+        reconnect_max_s=0.8,
+        on_status=statuses.append,
+    )
+    server: _Holding | None = None
+    try:
+        output.start()
+        time.sleep(2.0)  # the back-off is at its maximum now
+        assert "connected" not in statuses
+        server = _Holding(port)
+        started = time.monotonic()
+        assert _wait_for(lambda: "connected" in statuses, 3.0)
+        # The longest wait is the maximum of 0.8 s plus one connect time-out of 0.3 s.
+        assert time.monotonic() - started <= 0.8 + 0.3 + 0.5
+        assert _wait_for(lambda: server is not None and server.accepts == 1, 1.0)
+    finally:
+        assert output.close(2.0) is True
+        if server is not None:
+            server.close()
+
+
+def test_a_waiting_shot_goes_at_once_when_the_server_is_there_and_does_not_spin() -> None:
+    port = free_port()
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        port,
+        timeout_s=0.5,
+        persistent=True,
+        reconnect_s=10.0,  # a long back-off: the shot must not wait for it
+        reconnect_max_s=10.0,
+        on_status=statuses.append,
+    )
+    server: _Holding | None = None
+    try:
+        output.start()
+        assert _wait_for(lambda: any(s.startswith("disconnected") for s in statuses), 3.0)
+        server = _Holding(port)
+        sent_t = time.monotonic()
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert _wait_for(lambda: server is not None and len(server.shots()) == 1, 2.0)
+        assert time.monotonic() - sent_t < 1.0
+        assert output.flush(2.0) is True
+        assert "sent: shot echoed" in statuses
+    finally:
+        assert output.close(2.0) is True
+        if server is not None:
+            server.close()
+
+
+def test_a_shot_against_a_server_that_closes_gives_one_status_and_few_connects() -> None:
+    server = _AcceptAndClose()
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        server.port,
+        timeout_s=0.5,
+        persistent=True,
+        reconnect_s=0.5,
+        reconnect_max_s=1.0,
+        on_status=statuses.append,
+    )
+    try:
+        output.start()
+        time.sleep(0.2)
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert output.flush(3.0) is True
+        time.sleep(0.5)
+    finally:
+        assert output.close(2.0) is True
+        server.close()
+    shot_statuses = [s for s in statuses if s.startswith(("sent", "send failed"))]
+    assert len(shot_statuses) == 1, statuses
+    assert server.accepts <= 5
+
+
+def test_close_ends_the_persistent_worker_at_once_while_it_waits_for_an_answer() -> None:
+    server = _Holding(answer=False)
+    output = OpenGolfSimOutput("127.0.0.1", server.port, timeout_s=5.0, persistent=True)
+    try:
+        output.start()
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert _wait_for(lambda: len(server.shots()) == 1, 2.0)
+        time.sleep(0.1)  # the worker waits up to 5 s for the answer
+        started = time.monotonic()
+        output.close(0.0)  # no wait in close
+        assert time.monotonic() - started < 0.05
+        thread = output._thread
+        assert thread is not None
+        thread.join(1.0)
+        assert not thread.is_alive()
+    finally:
+        output.close(1.0)
+        server.close()
 
 
 def test_output_does_not_import_qt() -> None:
