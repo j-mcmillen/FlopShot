@@ -60,14 +60,18 @@ from flopshot.firmware import (
     FirmwareImage,
     ImageError,
     Outcome,
+    PortIdentity,
     Progress,
     Stage,
     UpdateResult,
     UpdateTiming,
     inspect_image,
+    lookup_port_identity,
     update_firmware,
 )
+from flopshot.firmware.esptool_flasher import EsptoolFlasher
 from flopshot.firmware.flasher import Flasher
+from flopshot.firmware.update import PortLookup
 from flopshot.ui import firmware_view as fv
 from flopshot.ui import style
 
@@ -104,7 +108,9 @@ class FirmwareUpdateControl(QObject):
     """The firmware update of the app run: the file, the state and the result (see the module).
 
     ``flasher``, ``transport_factory`` and ``timing`` go to ``update_firmware`` (the tests
-    give fakes; the app gives None: esptool and the serial port)."""
+    give fakes; the app gives None: esptool and the serial port). ``port_lookup`` gives the
+    USB identity of a port without an open (default ``lookup_port_identity``); the control
+    calls it once each time the state becomes PORT OPEN, not for each status event."""
 
     #: After each change of the state that the tab shows.
     changed = Signal()
@@ -123,6 +129,7 @@ class FirmwareUpdateControl(QObject):
         transport_factory: Callable[[], Any] | None = None,
         timing: UpdateTiming | None = None,
         release_timeout_s: float = fv.RELEASE_TIMEOUT_S,
+        port_lookup: PortLookup | None = None,
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
@@ -130,6 +137,12 @@ class FirmwareUpdateControl(QObject):
         self.flasher = flasher
         self.transport_factory = transport_factory
         self.timing = timing
+        self.port_lookup: PortLookup = port_lookup or lookup_port_identity
+        #: The USB identity of the port of the state PORT OPEN: (port, identity) or None.
+        self._identity: tuple[str, PortIdentity | None] | None = None
+        #: The result of ``Flasher.unavailable`` for one flasher: (flasher, reason).
+        self._tool_check: tuple[Flasher | None, str | None] | None = None
+        self._default_flasher: Flasher | None = None
         self._release_timeout_s = release_timeout_s
         self.state = IDLE
         self.file_path: str | None = None
@@ -154,7 +167,7 @@ class FirmwareUpdateControl(QObject):
         self._timer.setInterval(POLL_MS)
         self._timer.timeout.connect(self.poll)
         events = proxy.events
-        events.link_status.connect(self._on_change)
+        events.link_status.connect(self._on_link_status)
         events.arm_state.connect(self._on_change)
         events.app_started.connect(self._on_change)
         events.app_ended.connect(self.on_app_ended)
@@ -172,9 +185,33 @@ class FirmwareUpdateControl(QObject):
         return str(getattr(self.proxy, "state", "none"))
 
     def controller(self) -> fv.ControllerNow:
-        return fv.controller_now(
-            self.session_state == "running", getattr(self.proxy, "link_status", None)
-        )
+        status = getattr(self.proxy, "link_status", None)
+        port = getattr(status, "port", None)
+        known = self._identity
+        identity = known[1] if known is not None and known[0] == port else None
+        return fv.controller_now(self.session_state == "running", status, identity)
+
+    def tool_missing(self) -> str | None:
+        """``Flasher.unavailable()`` of the flasher of the update (default esptool): a packed
+        app or no esptool. Kept for each flasher object: the check does not run for each
+        refresh of the tab."""
+        flasher = self.flasher
+        check = self._tool_check
+        if check is not None and check[0] is flasher:
+            return check[1]
+        if flasher is None:
+            if self._default_flasher is None:
+                self._default_flasher = EsptoolFlasher()
+            used: Flasher = self._default_flasher
+        else:
+            used = flasher
+        try:
+            reason = used.unavailable()
+        except Exception:  # the update itself shows this error (FAILED)
+            log.exception("firmware: the check of the flasher")
+            reason = None
+        self._tool_check = (flasher, reason)
+        return reason
 
     def block_reasons(self) -> list[str]:
         return fv.block_reasons(
@@ -183,6 +220,7 @@ class FirmwareUpdateControl(QObject):
             controller=self.controller(),
             arm_state=getattr(self.proxy, "arm_state", None),
             busy=self.busy,
+            tool_missing=self.tool_missing(),
         )
 
     def can_start(self) -> bool:
@@ -343,11 +381,15 @@ class FirmwareUpdateControl(QObject):
             )
         except Exception as exc:  # a bug of the update or of the flasher
             log.exception("firmware update")
+            # The state of the chip is not known (None). The tab shows a recovery text only
+            # for an error in the write stage (fv.recovery_text): before the write the
+            # flasher did not touch the chip, after it the write was complete.
             result = UpdateResult(
                 Outcome.FAILED,
                 last[0],
                 f"The update stopped with an error: {type(exc).__name__}: {exc}",
                 image.version,
+                download_mode_likely=None,
                 write_started=last[0] in fv.WRITE_STAGES,
             )
         self._queue.put(_Done(result))
@@ -426,6 +468,26 @@ class FirmwareUpdateControl(QObject):
     # ------------------------------------------------------------------ core events
 
     def _on_change(self, *_args: object) -> None:
+        self.changed.emit()
+
+    def _on_link_status(self, status: Any) -> None:
+        """A ``LinkStatus``: look up the USB identity of the port once when the state becomes
+        PORT OPEN (``port_lookup`` opens no port)."""
+        port = getattr(status, "port", None)
+        running = self.session_state == "running"
+        if not fv.port_open(running, status):
+            self._identity = None  # the next PORT OPEN looks again
+        elif (
+            port is not None
+            and not port.startswith("tcp:")
+            and (self._identity is None or self._identity[0] != port)
+        ):
+            try:
+                identity = self.port_lookup(port)
+            except Exception:  # a help only: not known
+                log.exception("firmware: the identity of the port %s", port)
+                identity = None
+            self._identity = (port, identity)
         self.changed.emit()
 
     def on_app_ended(self, _event: Any) -> None:
@@ -574,10 +636,14 @@ class FirmwareTab(QWidget):
         self.outcome_text = QLabel("", self)
         self.outcome_text.setObjectName("fw_outcome_text")
         self.outcome_text.setWordWrap(True)
-        self.recovery = QLabel(fv.RECOVERY_TEXT, self)
+        self.recovery = QLabel("", self)
         self.recovery.setObjectName("fw_recovery")
         self.recovery.setWordWrap(True)
         self.recovery.setStyleSheet(f"color: {style.WARNING}; font-weight: bold;")
+        self.app_note = QLabel("", self)
+        self.app_note.setObjectName("fw_app_note")
+        self.app_note.setWordWrap(True)
+        self.app_note.setStyleSheet("font-weight: bold;")
         self.details_button = QPushButton("Show details", self)
         self.details_button.setObjectName("fw_details_button")
         self.details_button.setCheckable(True)
@@ -597,6 +663,7 @@ class FirmwareTab(QWidget):
         uf.addWidget(self.notice)
         uf.addWidget(self.outcome)
         uf.addWidget(self.outcome_text)
+        uf.addWidget(self.app_note)
         uf.addWidget(self.recovery)
         uf.addWidget(self.details_button)
         uf.addWidget(self.details)
@@ -696,7 +763,12 @@ class FirmwareTab(QWidget):
             self.outcome.setStyleSheet(f"color: {OUTCOME_COLOURS[level]};")
             self.outcome_text.setText(text)
             self.details.setPlainText(fv.details_text(result))
-        self.recovery.setVisible(shown and result is not None and fv.needs_recovery_text(result))
+        recovery = fv.recovery_text(result) if result is not None and shown else ""
+        self.recovery.setText(recovery)
+        self.recovery.setVisible(bool(recovery))
+        note = fv.app_text(result) if result is not None and shown else ""
+        self.app_note.setText(note)
+        self.app_note.setVisible(bool(note))
         self.details.setVisible(shown and self.details_button.isChecked())
 
     def _show_details(self, on: bool) -> None:

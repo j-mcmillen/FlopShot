@@ -11,6 +11,7 @@ while the update has it).
 from __future__ import annotations
 
 import hashlib
+import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -18,9 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from firmware_fakes import SimFlasher
+from firmware_fakes import ESPRESSIF_PORT, UART_BRIDGE_PORT, SimFlasher
 from firmware_images import ImageSpec, merged_image
-from PySide6.QtWidgets import QMessageBox
+from PySide6.QtWidgets import QLabel, QMessageBox
 from test_core_safety import is_arm_command
 from ui_rig import (
     UiRig,
@@ -30,7 +31,15 @@ from ui_rig import (
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import ArmState, ControllerReleased, LinkStatus
-from flopshot.firmware import FlashError, FlashFailure, Outcome, Stage, UpdateResult, UpdateTiming
+from flopshot.firmware import (
+    FlashError,
+    FlashFailure,
+    Outcome,
+    PortIdentity,
+    Stage,
+    UpdateResult,
+    UpdateTiming,
+)
 from flopshot.firmware.image import inspect_bytes
 from flopshot.link.transport import TcpTransport
 from flopshot.sim import SimServer
@@ -63,6 +72,7 @@ def server() -> Iterator[SimServer]:
 @pytest.fixture
 def rig(tmp_path: Path) -> Iterator[UiRig]:
     r = UiRig(tmp_path)
+    r.window.firmware.port_lookup = lambda _port: None  # no lookup in the system list
     yield r
     control = r.window.firmware
     if control.busy:  # a test that failed in the middle: end the update first
@@ -176,11 +186,68 @@ def test_the_tab_shows_the_controller_from_the_hello_record_without_a_command(
     assert tab.state.text() == "NOT CONNECTED" and tab.port.text() == PORT
 
 
-def test_a_port_without_a_hello_is_the_recovery_case(rig: UiRig) -> None:
+def _port_open(rig: UiRig, identity: PortIdentity | None) -> tuple[FirmwareTab, list[str]]:
+    """The state PORT OPEN with a port of this USB identity. Returns the tab and the ports
+    that the lookup got."""
+    looked: list[str] = []
+
+    def lookup(port: str) -> PortIdentity | None:
+        looked.append(port)
+        return identity
+
+    rig.window.firmware.port_lookup = lookup
     tab = open_tab(rig)
     rig.start()
-    rig.emit(LinkStatus(1, True, False, f"Port {PORT} is open.", None, PORT))
-    assert tab.state.text() == "PORT OPEN" and "recovery" in tab.detail.text()
+    for t in (1, 2, 3):  # more status events of the same port: one lookup
+        rig.emit(LinkStatus(t, True, False, f"Port {PORT} is open.", None, PORT))
+    return tab, looked
+
+
+def test_a_port_without_a_hello_tells_the_true_rule_and_its_usb_identity(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    tab, looked = _port_open(rig, ESPRESSIF_PORT)
+    assert tab.state.text() == "PORT OPEN" and looked == [PORT]
+    detail = tab.detail.text()
+    assert "only if the port is the USB connector of the controller" in detail
+    assert "USB 303A:1001" in detail and "USB JTAG/serial debug unit" in detail
+    select(rig, write_file(tmp_path))
+    assert tab.reasons.text() == "" and tab.update_button.isEnabled()
+    # The port goes away and comes back: the lookup runs again (another device is possible).
+    rig.emit(LinkStatus(4, False, False, "lost", None, PORT))
+    rig.emit(LinkStatus(5, True, False, f"Port {PORT} is open.", None, PORT))
+    assert looked == [PORT, PORT]
+
+
+def test_a_port_without_a_hello_that_is_not_the_usb_connector_blocks_the_update(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    tab, looked = _port_open(rig, UART_BRIDGE_PORT)
+    assert looked == [PORT] and "USB 10C4:EA60" in tab.detail.text()
+    select(rig, write_file(tmp_path))
+    assert not tab.update_button.isEnabled()
+    assert "The port is not the USB connector of the controller" in tab.reasons.text()
+    assert rig.window.firmware.start() is False and releases(rig) == []
+
+
+def test_a_port_without_a_hello_and_without_a_known_identity_does_not_block(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    """The system does not list the port: the tab tells it; the update decides (it refuses
+    without a known USB Serial/JTAG port)."""
+    tab, _looked = _port_open(rig, None)
+    assert "does not give the USB numbers" in tab.detail.text()
+    select(rig, write_file(tmp_path))
+    assert tab.reasons.text() == ""
+
+
+def test_the_identity_is_not_looked_up_for_a_connected_controller(rig: UiRig) -> None:
+    looked: list[str] = []
+    rig.window.firmware.port_lookup = lambda port: looked.append(port)  # type: ignore[func-returns-value]
+    open_tab(rig)
+    connect(rig)
+    rig.emit(LinkStatus(9, True, True, "ready", {"t": "hello", "fw": "0.6.0", "proto": 4}, PORT))
+    assert looked == []
 
 
 def test_a_good_file_shows_its_report_and_the_folder_is_kept(rig: UiRig, tmp_path: Path) -> None:
@@ -274,14 +341,78 @@ def test_no_update_starts_while_armed_also_through_the_methods_of_the_tab(
     assert tab.update_button.isEnabled()
     asked: list[object] = []
     monkeypatch.setattr(firmware_panel, "run_confirm_box", lambda *a: asked.append(a) or True)
-    for state, armed in (("armed", True), ("bench", True), ("stopped", True)):
+    for state, armed, words in (
+        ("armed", True, "The strobe is armed"),
+        ("bench", True, "The strobe is armed"),
+        ("stopped", True, "wait for the controller to confirm the stop"),
+    ):
         rig.emit(ArmState(5, armed, "Armed.", state, arm_end_ns=10**12, can_arm=True))
         assert not tab.update_button.isEnabled()
-        assert "The strobe is armed" in tab.reasons.text()
+        assert words in tab.reasons.text()
         assert tab.ask_update() is False  # the method of the button, not the button
         assert rig.window.firmware.start() is False
         assert "Not started: " in rig.window.firmware.notice
     assert asked == [] and releases(rig) == [] and arm_commands(rig) == []
+    # The session start: "stopped" without a known arm does not block (the update reads the
+    # strobe state of the firmware again).
+    rig.emit(ArmState(6, False, "Not armed.", "stopped", can_arm=True))
+    assert tab.update_button.isEnabled()
+
+
+def test_the_update_does_not_start_when_the_flasher_cannot_operate(
+    rig: UiRig, tmp_path: Path
+) -> None:
+    """A packed app or no esptool: the reason is next to the button, and the app does not
+    drop its link for an update that cannot start."""
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    assert tab.update_button.isEnabled()
+    missing = "The program esptool is not installed."
+    control.flasher = SimFlasher(None, missing=missing)
+    tab.refresh()
+    assert not tab.update_button.isEnabled()
+    assert f"The update cannot start: {missing}" in tab.reasons.text()
+    assert control.start() is False and releases(rig) == []
+
+
+def test_the_check_of_the_flasher_is_kept(rig: UiRig, tmp_path: Path) -> None:
+    calls: list[int] = []
+
+    class Counting(SimFlasher):
+        def unavailable(self) -> str | None:
+            calls.append(1)
+            return None
+
+    tab = open_tab(rig)
+    control = rig.window.firmware
+    control.flasher = Counting(None)
+    for _ in range(5):
+        connect(rig)
+        tab.refresh()
+    assert len(calls) == 1
+    control.flasher = Counting(None)  # another flasher: checked again
+    tab.refresh()
+    assert len(calls) == 2
+
+
+def test_a_packed_app_blocks_the_update_with_the_default_flasher(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default flasher (esptool) of a packed app: no process starts for the check."""
+    from flopshot.firmware.esptool_flasher import FROZEN_TEXT
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    control = FirmwareUpdateControl(rig.proxy)
+    assert control.tool_missing() == FROZEN_TEXT
+    assert any(FROZEN_TEXT in r for r in control.block_reasons())
+    monkeypatch.delattr(sys, "frozen")
+    assert control.tool_missing() == FROZEN_TEXT  # kept: no new check for each refresh
+    other = FirmwareUpdateControl(rig.proxy)
+    assert other.tool_missing() is None  # esptool is installed in the test environment
+    control.deleteLater()
+    other.deleteLater()
 
 
 def test_each_reason_is_shown_next_to_the_button(rig: UiRig, tmp_path: Path) -> None:
@@ -355,6 +486,9 @@ def test_the_update_releases_the_port_runs_and_takes_the_port_back(
     assert result is not None and result.outcome is Outcome.UPDATED, result
     assert tab.outcome.text() == "UPDATED" and "0.7.0" in tab.outcome_text.text()
     assert not tab.recovery.isVisibleTo(tab)
+    # The session folder must not mix firmware versions.
+    assert tab.app_note.isVisibleTo(tab) and tab.app_note.text() == fv.NEW_SESSION_TEXT
+    assert fv.SHUNT_CONFIRM_TEXT in confirm[0]
     assert flasher.writes == [(PORT, write_file(tmp_path).read_bytes())]
     assert arm_commands(rig) == []
     entries = rig.window.messages.entries()
@@ -483,6 +617,8 @@ def test_a_crash_of_the_worker_leaves_the_tab_usable_and_takes_the_port_back(
     assert "RuntimeError: the flasher broke" in result.text
     assert releases(rig) == [True, False]
     assert tab.outcome.text() == "FAILED" and tab.select_button.isEnabled()
+    # Before the write: the chip was not touched, so no recovery text.
+    assert result.stage is Stage.PREPARE and not tab.recovery.isVisibleTo(tab)
     # The tab operates again: a second update can start.
     use_fakes(control, server)
     assert tab.update_button.isEnabled() and tab.ask_update()
@@ -491,33 +627,74 @@ def test_a_crash_of_the_worker_leaves_the_tab_usable_and_takes_the_port_back(
     assert control.result is not None and control.result.outcome is Outcome.UPDATED
 
 
-def test_a_failed_write_shows_the_recovery_text_and_the_details(
-    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
-) -> None:
+def _failed_update(
+    rig: UiRig, tmp_path: Path, server: SimServer, flasher: Any
+) -> tuple[FirmwareTab, UpdateResult]:
     tab = open_tab(rig)
     connect(rig)
     select(rig, write_file(tmp_path))
     control = rig.window.firmware
+    use_fakes(control, server, flasher)
+    assert tab.ask_update()
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    result = control.result
+    assert result is not None and result.outcome is Outcome.FAILED
+    assert tab.outcome.text() == "FAILED"
+    assert releases(rig) == [True, False]
+    return tab, result
+
+
+def test_a_failed_verification_shows_no_recovery_text_and_the_details(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    """esptool resets the chip after a failed verification (download_mode_likely False): the
+    outcome text of the module tells what to do; the tab adds no recovery text."""
     fail = FlashError(
         FlashFailure.VERIFY_FAILED,
         connected=True,
         write_started=True,
         log=("Writing at 0x00010000... (50 %)", "A fatal error occurred: verify failed"),
     )
-    flasher = use_fakes(control, server, SimFlasher(server, fail=fail))
-    assert tab.ask_update()
-    answer_release(rig)
-    wait_until(control, lambda: not control.busy)
-    result = control.result
-    assert result is not None and result.outcome is Outcome.FAILED
-    assert result.download_mode_likely is True and flasher.writes
-    assert tab.outcome.text() == "FAILED" and tab.recovery.isVisibleTo(tab)
-    assert "BOOT" in tab.recovery.text() and "RESET" in tab.recovery.text()
+    flasher = SimFlasher(server, fail=fail)
+    tab, result = _failed_update(rig, tmp_path, server, flasher)
+    assert result.download_mode_likely is False and flasher.writes
+    assert not tab.recovery.isVisibleTo(tab)
+    assert "Do the update again" in tab.outcome_text.text()
+    assert fv.BOOT_STEPS in tab.outcome_text.text()  # the module text has the steps
     assert not tab.details.isVisibleTo(tab)
     tab.details_button.click()
     assert tab.details.isVisibleTo(tab)
     assert "A fatal error occurred: verify failed" in tab.details.toPlainText()
-    assert releases(rig) == [True, False]
+
+
+def test_a_port_lost_while_connected_shows_the_download_mode_recovery_text(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    fail = FlashError(FlashFailure.PORT_LOST, connected=True, write_started=True)
+    tab, result = _failed_update(rig, tmp_path, server, SimFlasher(server, fail=fail))
+    assert result.download_mode_likely is True
+    assert tab.recovery.isVisibleTo(tab)
+    text = tab.recovery.text()
+    assert text.startswith(fv.RECOVERY_TEXT) and "probably still in the ROM download mode" in text
+    # The module text has no BOOT steps here: the tab gives them once.
+    assert fv.BOOT_STEPS not in tab.outcome_text.text()
+    assert text.count(fv.BOOT_STEPS) == 1
+
+
+def test_a_chip_that_does_not_answer_shows_the_unknown_state_text(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    """download_mode_likely None: the state is not known. The outcome text has the BOOT steps
+    already: the tab refers to them and does not repeat them."""
+    fail = FlashError(FlashFailure.NO_CHIP_ANSWER)
+    tab, result = _failed_update(rig, tmp_path, server, SimFlasher(server, fail=fail))
+    assert result.download_mode_likely is None and result.stage is Stage.WRITE
+    text = tab.recovery.text()
+    assert tab.recovery.isVisibleTo(tab) and text.startswith("The state of the chip is not known")
+    assert "probably still in the ROM download mode" not in text
+    assert "SAFE shunt" in text and "BOOT and RESET steps above" in text
+    assert fv.BOOT_STEPS not in text and fv.BOOT_STEPS in tab.outcome_text.text()
 
 
 def test_the_refusal_of_the_core_ends_the_update_without_a_write(
@@ -633,8 +810,72 @@ def test_the_recovery_text_goes_only_with_a_failure_in_the_download_mode() -> No
         kw.setdefault("stage", Stage.WRITE)
         return UpdateResult(kw.pop("outcome"), kw.pop("stage"), "t", "0.7.0", **kw)
 
-    assert fv.needs_recovery_text(result(download_mode_likely=True))
-    assert not fv.needs_recovery_text(result(download_mode_likely=False))
-    assert fv.needs_recovery_text(result())  # an error of the flasher in the write
-    assert not fv.needs_recovery_text(result(stage=Stage.PREPARE))
-    assert not fv.needs_recovery_text(result(outcome=Outcome.NOT_CONFIRMED))
+    likely = fv.recovery_text(result(download_mode_likely=True))
+    assert likely.startswith(fv.RECOVERY_TEXT) and fv.BOOT_STEPS in likely
+    assert fv.recovery_text(result(download_mode_likely=False)) == ""
+    # An error of the flasher in the write: not known. The text "t" has no BOOT steps: the
+    # tab gives them.
+    unknown = fv.recovery_text(result())
+    assert unknown.startswith("The state of the chip is not known")
+    assert "hold the BOOT button" in unknown and "then push Update again" in unknown
+    assert "ROM download mode" not in unknown
+    assert fv.recovery_text(result(stage=Stage.PREPARE)) == ""
+    assert fv.recovery_text(result(stage=Stage.RECONNECT)) == ""
+    assert fv.recovery_text(result(outcome=Outcome.NOT_CONFIRMED)) == ""
+
+
+def test_the_notice_tells_to_fit_the_safe_shunt_and_states_no_unmeasured_fact(
+    rig: UiRig,
+) -> None:
+    from flopshot.firmware.update import SAFE_SHUNT_TEXT
+
+    assert SAFE_SHUNT_TEXT in fv.NOTICE_TEXT
+    assert "every firmware update" in fv.NOTICE_TEXT and "Park it again" in fv.NOTICE_TEXT
+    assert "hold the flash command" not in fv.NOTICE_TEXT  # no statement of a fact
+    tab = open_tab(rig)
+    notice = tab.findChild(QLabel, "fw_notice")
+    assert notice is not None and notice.text() == fv.NOTICE_TEXT
+
+
+def test_the_app_text_after_a_result_fits_the_app() -> None:
+    from flopshot.firmware import ControllerInfo
+    from flopshot.firmware.flasher import FAILURE_TEXT
+
+    def result(outcome: Outcome, text: str = "t", **kw: Any) -> UpdateResult:
+        return UpdateResult(outcome, Stage.CONTROLLER, text, "0.7.0", **kw)
+
+    assert fv.app_text(result(Outcome.UPDATED)) == fv.NEW_SESSION_TEXT
+    busy = result(Outcome.FAILED, FAILURE_TEXT[FlashFailure.PORT_BUSY] + " (COM5)")
+    assert fv.app_text(busy) == fv.APP_PORT_BUSY_TEXT
+    no_open = ControllerInfo(PORT, False, open_error="Access is denied")
+    assert fv.app_text(result(Outcome.REFUSED, before=no_open)) == fv.APP_PORT_BUSY_TEXT
+    armed = ControllerInfo(PORT, True, "0.6.0", 4, strobe="armed", sequencer="ready")
+    assert fv.app_text(result(Outcome.REFUSED, before=armed)) == fv.APP_STROBE_TEXT
+    free = ControllerInfo(PORT, True, "0.6.0", 4, strobe="disarmed", sequencer="idle")
+    assert fv.app_text(result(Outcome.REFUSED, before=free)) == ""
+    assert fv.app_text(result(Outcome.FAILED)) == ""
+
+
+def test_the_status_row_shows_a_released_port_as_released() -> None:
+    from flopshot.ui import status, style
+
+    released = LinkStatus(1, False, False, "released", None, PORT, released=True)
+    assert status.link_text(released) == ("Controller RELEASED (firmware update)", style.WARNING)
+    lost = LinkStatus(2, False, False, "lost", None, PORT)
+    assert status.link_text(lost)[0] == "Controller DISCONNECTED"
+
+
+def test_the_take_back_status_shows_not_connected(rig: UiRig) -> None:
+    """The core emits a LinkStatus at the take-back (not released, not connected): the tab
+    and the status row leave RELEASED also if the controller does not come back."""
+    from flopshot.core.core import RELEASED_TEXT, TAKE_BACK_TEXT
+
+    tab = open_tab(rig)
+    connect(rig)
+    rig.emit(LinkStatus(5, False, False, RELEASED_TEXT, None, PORT, released=True))
+    badge = rig.window.status_row.controller_label
+    assert tab.state.text() == "RELEASED"
+    assert "Controller RELEASED (firmware update)" in badge.text()
+    rig.emit(LinkStatus(6, False, False, TAKE_BACK_TEXT, None, PORT))
+    assert tab.state.text() == "NOT CONNECTED" and tab.detail.text() == TAKE_BACK_TEXT
+    assert "DISCONNECTED" in badge.text()

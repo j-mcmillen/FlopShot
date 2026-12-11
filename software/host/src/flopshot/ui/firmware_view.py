@@ -6,7 +6,8 @@
 - ``block_reasons``: each reason that the Update button does not operate now. The control
   checks them again when the update starts (not only the button state).
 - ``version_change`` and ``confirm_text``: the text of the confirmation window.
-- ``outcome_view``, ``needs_recovery_text`` and ``details_text``: the result of an update.
+- ``outcome_view``, ``recovery_text``, ``app_text`` and ``details_text``: the result of an
+  update.
 """
 
 from __future__ import annotations
@@ -16,7 +17,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from flopshot.firmware import FirmwareImage, Outcome, Progress, Stage, UpdateResult
-from flopshot.firmware.flasher import BOOT_BUTTON_STEPS
+from flopshot.firmware.flasher import BOOT_BUTTON_STEPS, FAILURE_TEXT, FlashFailure
+from flopshot.firmware.update import (
+    ESPRESSIF_USB_JTAG_ID,
+    SAFE_SHUNT_TEXT,
+    STROBE_FREE,
+    PortIdentity,
+)
 
 #: The largest file that the tab reads: the flash of the controller module (16 MB). The merged
 #: file of the firmware is less than 1 MB. A larger file is refused before it is read.
@@ -24,11 +31,18 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 #: The time that the tab waits for the core to release the port.
 RELEASE_TIMEOUT_S = 5.0
 
-#: Owner decision 2 of 11 December 2026: shown in the tab as plain text (no confirmation).
+#: Owner decision 2 of 11 December 2026: shown in the tab as plain text (no confirmation). The
+#: hold of FLASH_CMD and ARM by the pull-down resistors during the reset is not measured on
+#: the board: the text tells the user to fit the SAFE shunt (module ``SAFE_SHUNT_TEXT``).
 NOTICE_TEXT = (
     "NOTICE: The strobe rules of the firmware do not operate while the chip is in reset and "
-    "in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and "
-    "strobe board hold the flash command (GPIO8) and ARM (GPIO9) low."
+    f"in the ROM download mode. {SAFE_SHUNT_TEXT} Fit it for every firmware update until "
+    "FLASH_CMD and ARM are measured on the board. Park it again (J10 pins 2-3) after the "
+    "update."
+)
+#: The line of the NOTICE in the confirmation window.
+SHUNT_CONFIRM_TEXT = (
+    "Fit the SAFE shunt (J10 pins 1-2) now. Park it again (J10 pins 2-3) after the update."
 )
 SOURCE_TEXT = (
     "Select the merged firmware file of 'idf.py merge-bin' (the file of the CI build). The "
@@ -48,10 +62,38 @@ RESTART_TEXT = (
     "The controller restarts during the update. The app disconnects from the controller during "
     "the update and connects again after it."
 )
+#: The BOOT and RESET steps without "Then try again." (the tab says what to do then).
+BOOT_STEPS = BOOT_BUTTON_STEPS.removesuffix(" Then try again.")
+#: ``download_mode_likely`` True: the chip is probably still in the ROM download mode.
 RECOVERY_TEXT = (
-    "Recovery: the chip is probably still in the ROM download mode. Do the update again: the "
-    "ROM download mode does not need the firmware. If the update cannot connect to the chip: "
-    f"{BOOT_BUTTON_STEPS}"
+    "Recovery: the chip is probably still in the ROM download mode. Keep the SAFE shunt "
+    "fitted (J10 pins 1-2) and push Update again: the ROM download mode does not need the "
+    "firmware."
+)
+#: ... and the BOOT steps if the outcome text does not have them.
+RECOVERY_BOOT_TEXT = f"If the update cannot connect to the chip: {BOOT_STEPS} Then push Update."
+#: ``download_mode_likely`` None after a failure in the write: the state is not known.
+UNKNOWN_STATE_TEXT = (
+    "The state of the chip is not known. If the controller then sends no hello record (the "
+    "tab shows PORT OPEN or NOT CONNECTED): fit the SAFE shunt (J10 pins 1-2), {steps}, then "
+    "push Update again."
+)
+#: The texts after an update in the app (the module texts are for the command).
+NEW_SESSION_TEXT = (
+    "The controller has new firmware. End this session and start a new session before you "
+    "record shots."
+)
+APP_PORT_BUSY_TEXT = (
+    "In the app: the app released the port for the update, so another program holds the "
+    "port. Close serial terminals and the esptool-js page, then push Update again."
+)
+APP_STROBE_TEXT = (
+    "In the app: push Stop and wait for the controller to confirm the stop, then push Update "
+    "again. The session of the app does not need to end."
+)
+NOT_USB_TEXT = (
+    "The port is not the USB connector of the controller (USB {usb}, not "
+    f"{ESPRESSIF_USB_JTAG_ID}): without a hello record the update refuses it."
 )
 
 #: The title and the message level of each outcome (the message area of the main window).
@@ -87,7 +129,8 @@ class ControllerNow:
 
     ``state``: NO SESSION, NOT CONNECTED, PORT OPEN (no ``hello`` yet), CONNECTED, RELEASED.
     ``port``: the port of the link, or None. ``serial``: the port is a serial port (not the
-    TCP link of the simulated controller)."""
+    TCP link of the simulated controller). ``identity``: the USB identity of the port of a
+    PORT OPEN state (``lookup_port_identity``), or None if it is not known."""
 
     state: str
     firmware: str
@@ -96,6 +139,7 @@ class ControllerNow:
     fw: str | None = None
     proto: int | None = None
     simulated: bool = False
+    identity: PortIdentity | None = None
 
     @property
     def serial(self) -> bool:
@@ -108,8 +152,35 @@ class ControllerNow:
         return f"{self.fw} (protocol {self.proto})" if self.proto is not None else self.fw
 
 
-def controller_now(running: bool, status: Any) -> ControllerNow:
-    """The controller from the last ``LinkStatus`` of the session (None: none yet)."""
+def port_open(running: bool, status: Any) -> bool:
+    """The state PORT OPEN: the port is open and no ``hello`` record arrived."""
+    return controller_now(running, status).state == "PORT OPEN"
+
+
+def identity_text(identity: PortIdentity | None) -> str:
+    """The USB identity of a port in words."""
+    if identity is None:
+        return "The system does not give the USB numbers of this port."
+    if identity.usb_id is None:
+        name = f" ({identity.description})" if identity.description else ""
+        return f"The port{name} has no USB numbers."
+    name = f", {identity.description}" if identity.description else ""
+    return f"The port is USB {identity.usb_id}{name}."
+
+
+PORT_OPEN_TEXT = (
+    "The port is open, but the controller sent no hello record (an empty board, a damaged "
+    "firmware, an old firmware or the ROM download mode). Without a hello record the update "
+    "loads a file only if the port is the USB connector of the controller (USB Serial/JTAG, "
+    f"USB {ESPRESSIF_USB_JTAG_ID}) and the port sends nothing. Else it refuses the update."
+)
+
+
+def controller_now(
+    running: bool, status: Any, identity: PortIdentity | None = None
+) -> ControllerNow:
+    """The controller from the last ``LinkStatus`` of the session (None: none yet).
+    ``identity``: the USB identity of the port, for the state PORT OPEN (None: not known)."""
     if not running:
         return ControllerNow(
             "NO SESSION",
@@ -137,8 +208,8 @@ def controller_now(running: bool, status: Any) -> ControllerNow:
             "PORT OPEN",
             "not known",
             port,
-            "The port is open, but the firmware did not answer (an empty board, a damaged "
-            "firmware or the ROM download mode). The update can load a file (recovery).",
+            f"{PORT_OPEN_TEXT} {identity_text(identity)}",
+            identity=identity,
         )
     return ControllerNow("NOT CONNECTED", "not known", port, getattr(status, "text", "") or "")
 
@@ -154,6 +225,8 @@ def arm_reason(arm_state: Any) -> str:
     if arm_state is None:
         return ""
     state = getattr(arm_state, "state", "")
+    if state == "stopped" and getattr(arm_state, "armed", False):
+        return "The strobe is possibly still armed: wait for the controller to confirm the stop."
     if state in ("armed", "bench") or getattr(arm_state, "armed", False):
         return "The strobe is armed (a session of the controller runs): push Stop first."
     return ""
@@ -166,11 +239,15 @@ def block_reasons(
     controller: ControllerNow,
     arm_state: Any,
     busy: bool,
+    tool_missing: str | None = None,
 ) -> list[str]:
-    """Each reason that the Update button does not operate now, in words. Empty: it operates."""
+    """Each reason that the Update button does not operate now, in words. Empty: it operates.
+    ``tool_missing``: the reason that the flasher cannot operate (``Flasher.unavailable``)."""
     reasons: list[str] = []
     if busy:
         reasons.append("A firmware update runs.")
+    if tool_missing:
+        reasons.append(f"The update cannot start: {tool_missing}")
     if image is None:
         reasons.append("Select a valid firmware file.")
     if session_state != "running":
@@ -185,6 +262,10 @@ def block_reasons(
         reasons.append("The port of the controller is not known: connect the controller.")
     elif not controller.serial:
         reasons.append(f"The link {controller.port} is not a serial port.")
+    elif controller.state == "PORT OPEN" and controller.identity is not None:
+        usb = controller.identity.usb_id
+        if usb != ESPRESSIF_USB_JTAG_ID:  # the update would refuse it (no hello record)
+            reasons.append(NOT_USB_TEXT.format(usb=usb or "numbers not known"))
     armed = arm_reason(arm_state)
     if armed:
         reasons.append(armed)
@@ -226,6 +307,7 @@ def confirm_text(controller: ControllerNow, image: FirmwareImage, port: str) -> 
             change,
             f"Port: {port}",
             RESTART_TEXT,
+            SHUNT_CONFIRM_TEXT,
             "Do not disconnect the controller during the update.",
         ]
     )
@@ -277,15 +359,58 @@ def outcome_view(result: UpdateResult) -> tuple[str, str, str]:
     return title, level, result.text
 
 
-def needs_recovery_text(result: UpdateResult) -> bool:
-    """The recovery text (BOOT and RESET) goes with a failure after which the chip is probably
-    in the ROM download mode, and with a failure in the write whose state is not known (an
-    error of the flasher)."""
+def recovery_text(result: UpdateResult) -> str:
+    """The recovery text of a failure, or "". ``download_mode_likely`` (the module):
+
+    - True: the chip is probably still in the ROM download mode: ``RECOVERY_TEXT``.
+    - False: esptool reset the chip (after a failure of the write or of the verification the
+      board has a part of the file and sends no hello record). The outcome text tells what
+      to do: no recovery text.
+    - None after a failure in the write: the state of the chip is not known:
+      ``UNKNOWN_STATE_TEXT``. A failure before the write did not touch the chip: no text.
+
+    The text does not repeat the BOOT and RESET steps if the outcome text has them."""
     if result.outcome is not Outcome.FAILED:
-        return False
+        return ""
+    steps_in_text = BOOT_STEPS in result.text
     if result.download_mode_likely is True:
-        return True
-    return result.download_mode_likely is None and result.stage is Stage.WRITE
+        return RECOVERY_TEXT if steps_in_text else f"{RECOVERY_TEXT} {RECOVERY_BOOT_TEXT}"
+    if result.download_mode_likely is None and result.stage is Stage.WRITE:
+        steps = (
+            "do the BOOT and RESET steps above"
+            if steps_in_text
+            else BOOT_STEPS[:1].lower() + BOOT_STEPS[1:].removesuffix(".")
+        )
+        return UNKNOWN_STATE_TEXT.format(steps=steps)
+    return ""
+
+
+def needs_recovery_text(result: UpdateResult) -> bool:
+    return bool(recovery_text(result))
+
+
+def app_text(result: UpdateResult) -> str:
+    """The lines that the tab adds after a result: what the result means in the app. The
+    texts of the module are also for the command (they say, for example, "Close the FlopShot
+    app"). The tab finds these cases from the values of the result and from the texts of the
+    module (the constants), not from other words."""
+    lines: list[str] = []
+    before = result.before
+    if result.outcome is Outcome.UPDATED:
+        lines.append(NEW_SESSION_TEXT)
+    port_busy = FAILURE_TEXT[FlashFailure.PORT_BUSY] in result.text
+    if (before is not None and before.open_error is not None) or port_busy:
+        lines.append(APP_PORT_BUSY_TEXT)
+    elif (
+        result.outcome is Outcome.REFUSED
+        and before is not None
+        and before.answered
+        and before.strobe is not None
+        and before.sequencer is not None
+        and (before.strobe not in STROBE_FREE or before.sequencer != "idle")
+    ):
+        lines.append(APP_STROBE_TEXT)
+    return "\n".join(lines)
 
 
 def details_text(result: UpdateResult) -> str:
