@@ -278,7 +278,7 @@ The command writes one new session folder of full swings with random shot data, 
 ### Make the shot sets (flopshot-synth sets)
 
     uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
-                               [--profile default|study|all] [--size full|ci]
+                               [--profile default|study|study-7|all] [--size full|ci]
                                [--scale S] [--count N]
     uv run flopshot-synth sets <output folder> --verify
     uv run flopshot-synth sets --list
@@ -290,7 +290,7 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 | `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
 | `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
 | `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
-| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern. `study`: the recommendation of the camera geometry study. `all`: both. |
+| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern (3 flashes, 1500 µs apart). `study`: the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
 | `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
 | `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
 | `--verify` | Check the sessions of the output folder. Make no sessions. |
@@ -308,16 +308,56 @@ The file `<output>/sets.json` (the index) lists each session that the command wr
 
 NumPy can calculate `sin`, `exp` and `sqrt` with different machine code on Windows and on Linux. One bit of difference can change one grey level. This is not proved to be the same. Thus the manifest keeps `pixels` and `files` for each platform (for example `linux-x86_64`), with the versions of the program, NumPy and OpenCV. `--verify` compares `spec` always, `pixels` if the manifest has the platform, and `files` if the manifest has the platform and the same program version. The manifest has `pixels` and `files` for the `ci` size only. For the `full` size it has only `spec`. A run on a platform that the manifest does not have shows "the manifest has no hash for ...": this is not a failure.
 
-Time to make the sets (one process, one core of the build computer; the tests run at the same time):
+Time to make the sets (one process on the build computer of issue #166, 2 cores):
 
 | Size | Profile | Time |
 | --- | --- | --- |
-| `ci` | `default` | 16 s for all the sets at the three distances (42 sessions, 75 shots) |
-| `ci` | `study` | 30 s (75 shots) |
-| `full` | `default` | approximately 96 minutes (96 sessions, 3 510 shots). Measured for each set (three distances): `full-*` approximately 190 s each, `chips` 193 s, `tee-offset` 200 s, `moved-background` 469 s, `moved-plain` 122 s, `difficult-glare` 439 s, `difficult-round` 491 s, `difficult-out` 151 s, `club-cover` 460 s for each distance. `two-images` approximately 450 s for each distance (estimate). |
-| `full` | `study` | approximately 3 hours (3 510 shots), estimate from samples |
+| `ci` | `default` | 19 s for all the sets at the three distances (42 sessions, 75 shots) |
+| `ci` | `study`, `study-7` | 44 s, 39 s (75 shots each) |
+| `full` | `default` | approximately 1 hour 50 minutes (96 sessions, 3 510 shots). The sets without the club head as before (approximately 96 minutes on the build computer of task V2-T4), `club-cover` approximately 10 minutes and `two-images` approximately 9 minutes for each distance. |
+| `full` | `study` | approximately 3.5 hours (3 510 shots), estimate from samples. `club-cover` approximately 28 minutes and `two-images` approximately 16 minutes for each distance. |
+| `full` | `study-7` | approximately 3 hours (3 510 shots), estimate from samples |
 
-A full swing takes approximately 0.7 s (`default`) or 0.85 s (`study`). A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 4 s (`default`) or 10 s to 14 s (`study`, 7 flashes). The club head is the largest part of the time.
+A full swing takes approximately 0.7 s to 1.2 s. A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 6 s (`default`), 15 s (`study-7`, 7 flashes) or 17 s (`study`, 8 flashes) in `club-cover`, and 5 s to 10 s in `two-images`. The club head is the largest part of the time: its image is large, and each pixel near it is cast at 8 times in each flash (the motion blur).
+
+#### The `full` hashes on Windows (issue #169)
+
+The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only. The owner makes the hashes of the `full` size on the Windows computer. Do these steps in PowerShell, from the folder `software\host` of the repository, on a branch for the change:
+
+1. Get the code of the main branch and the packages:
+
+       git switch main
+       git pull
+       git switch -c sets-full-hashes-windows
+       uv sync --locked
+
+2. Make the `full` sets of the three profiles and write their hashes into the manifest. The output folder must be outside the repository and must have 10 GB or more of free space (approximately 0.6 MB for each shot, 10 530 shots):
+
+       uv run flopshot-synth sets C:\flopshot-sets --size full --profile all --write-manifest
+
+   The run takes approximately 8 to 9 hours on a computer with 2 cores (`default` approximately 2 hours, `study` approximately 3.5 hours, `study-7` approximately 3 hours). A faster computer takes less time. Make sure that the computer does not go to sleep. To make one profile at a time, use `--profile default`, then `--profile study`, then `--profile study-7`, each time with `--write-manifest`.
+
+   The command uses one process: one core for most of the time. More cores do not make one run faster. On a computer with 3 cores or more, you can make the three profiles at the same time: open three PowerShell windows and do one command in each, each with its own profile and output folder and without `--write-manifest` (for example `uv run flopshot-synth sets C:\flopshot-sets-study --size full --profile study`). Then the time is that of the longest profile (approximately 3.5 hours). When the three runs are complete, do each command again with `--write-manifest`, one after the other: the sessions are in the index, thus the command only writes their hashes into the manifest. Do not write the manifest from two commands at the same time. Do step 4 for each folder.
+
+3. If the run stops (Ctrl+C, a restart or an error), do the same command again. The sessions that the index `C:\flopshot-sets\sets.json` has are not made again. If the command says that a folder has a session that is not in the index, remove that session folder, for example:
+
+       Remove-Item -Recurse -Force C:\flopshot-sets\study\club-cover\0.60m\<session folder>
+
+   Then do the command again. The manifest gets the hashes of all the sessions of the index at the end of the run that completes.
+
+4. Check the sets against the manifest. The last line must be "<n> of <n> sessions pass.":
+
+       uv run flopshot-synth sets C:\flopshot-sets --verify
+
+   `--verify` needs no other option: it checks each session of the index of the folder (`C:\flopshot-sets\sets.json`) against the files, the code and the manifest. It makes no sessions.
+
+5. Commit only the manifest (not the images), push the branch and open a pull request:
+
+       git add src\flopshot\synth\sets\manifest.json
+       git commit -m "Add the full hashes of the shot sets on Windows"
+       git push -u origin sets-full-hashes-windows
+
+The manifest then has the platform `win32-amd64` with the versions of the program, NumPy and OpenCV. The `ci` hashes of Linux do not change. The same command with `--size ci` on Linux takes approximately 2 minutes; this is how the `ci` hashes of the manifest were made.
 
 ### Benchmark (flopshot-benchmark)
 
@@ -378,7 +418,7 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `summary.csv`: one row for each group and each value. `group_kind` is `all`, `set`, `distance` or `club`. The columns `shots` (M), `measured`, `estimated`, `none`, `one_camera` (a value from one camera only), `failed` (the analysis stopped), `counted`, `inside` (N), `required` (the N that the target needs) and `result` (`pass`, `fail` or `no shots`). The error statistics of the counted values, in the unit of the target: `error_mean`, `error_sd`, `error_rms`, `error_p95_abs`, `error_max_abs`. The statistics of the error divided by the uncertainty: `z_mean`, `z_sd`. The estimated values apart: `estimated_count`, `estimated_error_rms`.
 
-`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty.
+`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty. `in_contact`: the ball image is in the contact phase of the club (the ball on the club face, not on the line of the free flight; shot record format, section 13.2). The report gives the number of these images in the truth and in the centres.
 
 `centre_check.csv`: the check of vision design section 7.3, for all centres (`all`) and for each set. `zx_mean`, `zx_sd`, `zy_mean`, `zy_sd`, `zr_mean`, `zr_sd`, `error_xy_rms`, `error_r_rms`, `floor_px` (the `centre_sigma_floor_px` that the analysis used), `result`, and `suggested_floor_px` (the new value of `centre_sigma_floor_px` if the check fails: the RMS of the errors of x, y and r).
 

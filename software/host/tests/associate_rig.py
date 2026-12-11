@@ -97,7 +97,9 @@ def truth(shot: Shot) -> tuple[ShotTruth, tuple[Flash, ...], CameraCalibration, 
         club_speed_mps=shot.speed_mps / 1.45,
         ball_fixture_m=(0.0, 0.0, BALL_Z_M),
     )
-    after = prof.count - prof.before
+    # The flashes after the launch of the profile, fewer if more flashes are at rest: the pattern
+    # stays in the range of docs/safety.md section 2.4 (``profiles.SAFETY_FLASHES_MAX``).
+    after = min(prof.count - prof.before, profiles.SAFETY_FLASHES_MAX - shot.before)
     pat = profiles.pattern(prof, LAUNCH_US, shot.first_after_us, before=shot.before, after=after)
     t = shot_truth(spec, g, r, pat)
     flashes = tuple(Flash(f.frame, f.flash, f.start_us, f.t_us, f.width_us) for f in pat.flashes())

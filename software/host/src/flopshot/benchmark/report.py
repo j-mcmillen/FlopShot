@@ -5,7 +5,8 @@ Files in the report folder:
 - ``shots.csv``: one row for each shot and each value.
 - ``summary.csv``: one row for each group (all, set, distance, club) and each value: the
   result against the target and the error statistics.
-- ``centres.csv``: one row for each ball centre of the analysis, with the truth.
+- ``centres.csv``: one row for each ball centre of the analysis, with the truth (``in_contact``:
+  the image is in the contact phase of the club, shot record format section 13.2).
 - ``centre_check.csv``: the check of the reported centre uncertainty (vision-design.md
   section 7.3), for all centres and for each set.
 - ``report.html``: the same results as tables. It opens without a network: no external
@@ -239,6 +240,7 @@ CENTRES_HEADER = (
     "zx",
     "zy",
     "zr",
+    "in_contact",
 )
 
 
@@ -270,6 +272,7 @@ def centres_csv(run: BenchmarkRun) -> str:
             fmt(c.zx),
             fmt(c.zy),
             fmt(c.zr),
+            _yes(c.in_contact),
         ]
 
     return _csv(CENTRES_HEADER, (row(c) for c in run.centres))
@@ -488,6 +491,16 @@ def _centre_section(run: BenchmarkRun, checks: Sequence[CentreCheck]) -> str:
         f"uncertainty. The standard deviation must be {lo_sd:g} to {hi_sd:g}. The mean must be "
         f"{lo_m:+g} to {hi_m:+g}. The reference is the truth circle of the ball image.</p>"
     )
+    if run.contact_images:
+        in_contact = sum(1 for c in run.centres if c.in_contact)
+        parts.append(
+            f"<p>The truth has {run.contact_images} ball images in the contact phase of the "
+            "club (the ball on the club face, not on the line of the free flight: "
+            "<code>in_contact</code> of <code>truth.json</code>). "
+            f"{in_contact} of the ball centres are of these images "
+            "(column <code>in_contact</code> of <code>centres.csv</code>). They are in the check "
+            "below.</p>"
+        )
     if not run.centres:
         parts.append(
             '<p class="note">The analysis gives no ball centres. The benchmark did not do this '

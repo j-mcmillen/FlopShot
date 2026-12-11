@@ -104,9 +104,9 @@ SHUTTER_KEYS = frozenset({"open_us", "close_us", "edges", "edge_us", "edge_level
 #: The offset of the times is a multiple of this (one detector block, 240 samples at 48 kHz).
 OFFSET_STEP_US = 5000
 #: Times in ``truth.json`` (shot record format sections 13.2 and 13.4) that move with the
-#: offset, at any depth. ``width_us`` and ``period_us`` are durations.
+#: offset, at any depth. ``width_us``, ``period_us`` and ``contact_time_us`` are durations.
 TRUTH_TIME_KEYS = frozenset(
-    {"flash_us", "launch_us", "impact_us", "start_us", "t_us", "contact_us"}
+    {"flash_us", "launch_us", "impact_us", "start_us", "t_us", "contact_us", "separation_us"}
 )
 #: The first shot is due this time after the first moment that the controller can start it.
 FIRST_SHOT_S = 2.0

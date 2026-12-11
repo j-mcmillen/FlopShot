@@ -32,6 +32,9 @@ class FlashTruth:
     p_target_m: np.ndarray
     v_unit_mps: np.ndarray
     images: dict[Cam, BallProjection]
+    #: The image time is in the contact phase (the ball on the club face, not on the line of
+    #: the free flight): from ``impact_us`` to ``separation_us``. False without a contact phase.
+    in_contact: bool = False
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -58,9 +61,20 @@ class ShotTruth:
     def flash_us(self) -> list[int]:
         return self.pattern.flash_us()
 
+    @property
+    def impact_us(self) -> float:
+        """The start of the contact (``launch_us`` without a contact phase)."""
+        return float(self.shot.impact_us)
+
     def moving(self) -> tuple[FlashTruth, ...]:
-        """The flashes with a moving ball image (the flash ends after the launch)."""
+        """The flashes with a moving ball image (the flash ends after the impact)."""
         return tuple(f for f in self.flashes if not f.at_rest)
+
+
+def in_contact_phase(shot: ShotSpec, t_us: float) -> bool:
+    """True if ``t_us`` is in the contact phase of the shot (``impact_us`` to
+    ``separation_us``; never for a shot without a contact phase)."""
+    return shot.contact_time_us > 0.0 and shot.impact_us <= t_us < shot.separation_us
 
 
 def shot_truth(
@@ -76,7 +90,8 @@ def shot_truth(
         truths.append(
             FlashTruth(
                 flash=f,
-                at_rest=f.end_us <= shot.launch_us,
+                at_rest=f.end_us <= shot.impact_us,
+                in_contact=in_contact_phase(shot, f.t_us),
                 p_unit_m=p,
                 p_target_m=geometry.unit_to_target(p, p0),
                 v_unit_mps=v,
