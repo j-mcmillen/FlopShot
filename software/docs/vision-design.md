@@ -259,6 +259,7 @@ Tasks V3-T5 and V3-T10 give the record of the session calibration. Task V3-T4 (t
 | `pointing_sigma_deg` | float | deg | The estimated error of the user who points the fixture (first value 0.4 degrees). It is an offset that is the same for all the shots of the session. |
 | `level_reference` | text or `None` | - | `"mat"` (the default: the level is the plane of the mat), `"spirit_level_adjusted"` (the user made the mat level with the spirit level of the fixture), or `None` if not known |
 | `scale_error_ratio` | float | - | (Distances from the two cameras) / (measured distances) − 1. For example 0.004 is 0.4 %. |
+| `scale_error_ratio_sigma` | float or `None` | - | The standard uncertainty of `scale_error_ratio` ([calibration fixture specification](calibration-fixture-spec.md), section 14.5). The fit adds it to the uncertainty of the ball speed of stereo positions (section 8.4). `None`: not known. The analysis does not use 0 for it: the ball speed then gets the best status `estimated`. Added by the review of task V4-T4. The synthetic calibration provider gives 0 (its scale is exact). |
 
 Rules:
 
@@ -768,17 +769,37 @@ Task V4-T4 added these fields. The quality step (task V4-T5) and the debug view 
 | `p_unit_cov` | `Mat3` or `None` | m² | The covariance of `p_unit_m` |
 | `residuals` | tuple | m | For each position that the fit used: the flash, the time, the residual vector and its chi-square |
 | `checks` | `FitChecks` | - | The evidence that does not come from the residual (see below) |
+| `ball_speed_fit_sigma_mps` | float or `None` | m/s | The part of `ball_speed_sigma_mps` from the fit only, without the scale of the calibration and the air drag (review of task V4-T4) |
+| `scale_sigma_ratio` | float or `None` | - | The relative scale uncertainty of the calibration that `ball_speed_sigma_mps` includes: `scale_error_ratio_sigma` of the session calibration for stereo positions. `None`: not known (no session calibration, or the method `radius`) (review of task V4-T4) |
+| `drag_sigma_ratio` | float | - | The relative bias of the speed from the air drag (step 7) that `ball_speed_sigma_mps` includes (review of task V4-T4) |
 
 `FitChecks` (all values `None` if not known):
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
-| `rest_miss_m`, `rest_miss_chi2` | m, - | The distance from the centre of the ball at rest to the fitted path, and its chi-square (2 degrees of freedom, across the path). A large value tells that the path does not start at the ball at rest: for example a wrong flash number. |
+| `rest_miss_m`, `rest_miss_chi2` | m, - | The distance from the centre of the ball at rest to the fitted path, and its chi-square (2 degrees of freedom, across the path). A large value tells that the path in space does not go through the ball at rest: a wrong position, or a wrong ball at rest. It does not find a wrong flash number: see "What the checks can find" below. |
 | `flashes_before_launch` | - | The number of flashes of the frame before `launch_us`. Compare it with `flashes_at_rest` of the associate step. |
 | `flashes_skipped` | - | The number of flashes between `launch_us` and the first position. Not 0: the first moving image is missing (for example it merged with the ball at rest). |
-| `launch_lead_us` | µs | The time from `launch_us` to the first position |
+| `launch_lead_us`, `launch_lead_z` | µs, - | The time from `launch_us` to the first position, and the same time divided by `launch_sigma_us` |
+| `flash_period_us` | µs | The interval from the flash before the first position to the first position |
+| `launch_window_lo_us`, `launch_window_hi_us` | µs | The window of the launch time from the flash timing (review of task V4-T4). The ball at rest was seen at `flashes_at_rest` flashes: the launch is after the last of them (`lo`), and before the next flash and before the first position (`hi`). With a saturated ball at rest (`flashes_at_rest` is a lower limit, section 8.2 step 6), `hi` is the first position only. |
+| `launch_window_z`, `launch_outside_window` | -, bool | The distance of `launch_us` outside the window, divided by `launch_sigma_us` (0 inside), and `true` if it is more than `launch_window_z_max` (3) |
 | `mic_launch_difference_us` | µs | `launch_us` − (the impact time of the microphone + half the contact time) |
+| `mic_launch_z`, `mic_contradiction` | -, bool | The same difference divided by the combined standard uncertainty (`launch_sigma_us` and `impact_sigma_us`, 300 µs), and `true` if its size is more than `mic_launch_z_max` (3) |
 | `radar_ball_difference`, `radar_ball_z` | -, - | (fit speed − radar ball speed) / radar ball speed, and the same difference divided by the combined standard uncertainty. The radar ball speed is a lower limit for a ball that the radar sees late. |
+| `radar_contradiction` | bool | The rule of the flag `radar_disagrees` (section 10.1): the difference is more than 5 % and more than 3 combined standard uncertainties |
+| `radius_contradictions`, `rest_radius_contradiction` | int, bool | The number of positions of the fit with `radius_contradiction` (section 8.3), and the marker of the ball at rest. The fit keeps these positions. |
+
+**What the checks can find** (review of task V4-T4; measured with the probe of the review: the truth circles with 0.25 px of noise through the position step and the fit, `tests/test_analysis_fit.py`). A wrong flash number changes the time of a position, not its place. The path in space stays the same; only its time scale or its time offset changes.
+
+- **The geometry is independent of the time.** `rest_miss_m`, the residual of the fit, the radius checks of section 8.3 (`radius_contradiction`: the apparent size of the ball against the stereo depth) and the depth along the path do not change when the times change. Thus they cannot find a wrong flash number. Example: images of the flashes 3, 4 and 5 numbered 3, 5 and 7 (a spacing error) give a speed 50 % low with `rest_miss_m` 1.6 mm, as the correct numbers.
+- **A shift of all flash numbers by one** (the speed is correct, `launch_us` is wrong by one period): the launch window finds it (`launch_window_z` 190 to 350 on the study profile, 240 on the default profile), and the microphone finds it (`mic_launch_z` 5.0 to 6.7 in size). The status: the speed and the launch time `estimated` (cause `launch_outside_window` or `mic_disagrees`).
+- **A spacing error** (the speed is wrong by a factor): the launch stays inside its window (the lead becomes 1.4 ms, less than the period of 2 ms), and the microphone gives only 2.3 sigma (0.7 ms against 0.3 ms). Only the radar finds it (`radar_ball_z` −28 to −56). Without the radar this error is not detectable.
+- **A moving image taken as the ball at rest**: its brightness is that of one flash, thus `flashes_at_rest` is 1 and the launch is one period after the window: found. If the count is still the true count (for example a second error in the brightness), the launch is at the end of the window: not found.
+- **A first moving image that merged with the ball at rest** (its centre halfway): with 3 positions or more the residual rejects the fit (`chi2`). With 2 positions (the default profile) the speed is 23 % high with no residual, and the launch is inside its window: only the radar finds it.
+- **A saturated ball at rest** gives a lower limit of the flashes at rest. The window then has no upper limit from the next flash: a shift of +1 is not found by the window (only by the microphone).
+
+Thus the microphone impact time and the radar ball speed are the only independent evidence of the time and the speed. `record_input` gives neither today (`sound_delay_us` and `radar` are `None` until tasks V5-T1 and V6-T3); the input fields are the seam, and the tests inject values. Without them, a spacing error where both cameras miss the images of the same flashes is not detectable: the values then have the status of a correct shot. The associate step must make such an assignment improbable (section 8.2: the penalty of an unused image on the path, `ambiguous` for near-equal assignments).
 
 Method (first version, task V4-T4):
 
@@ -793,7 +814,8 @@ Method (first version, task V4-T4):
 4. Outliers: with 4 positions or more, if `chi2_per_dof` is more than 9, remove the position with the largest normalised residual and fit again. Do this one time only.
 5. Launch time: find `t` where `(p(t) − p_rest) · v = 0`, with `p_rest` the position of the ball at rest. Then move the reference time to `launch_us` and give `p_unit_m` and `v_unit_mps` at that time. The ball leaves the club during the contact time (approximately 0.45 ms, assumption A9). Thus `launch_us` is approximately the time of the impact plus half the contact time.
 6. Without a ball at rest, `p0_unit` is the position of the fit at the first flash after the impact, moved back along `v` to the tee zone if one is known. The launch angles do not use `p0_unit` (coordinate frames, section 7).
-7. Air drag is not in the model. At 60 m/s it reduces the speed by approximately 0.07 m/s (0.1 %) in 3 ms (assumption A10). The first version does not correct it.
+7. Air drag is not in the model. At 60 m/s it reduces the speed by approximately 0.07 m/s (0.1 %) in 3 ms (assumption A10). The first version does not correct it. The review of task V4-T4 adds its bias to the uncertainty of the speed: `k × speed × (t_c − t0)` (relative), with `t_c` the mean time of the positions, `t0` the launch time (else the first position) and `k = ρ Cd A / (2 m)` = 0.005623 /m (`drag_k_per_m`: ρ = 1.204 kg/m³, Cd = 0.30, the drag model of the synthetic flight). At 80 m/s this is 0.065 % (default pattern) and 0.211 % (study pattern, 5 positions over 8 ms): the bias of a flight integrated with this drag is the same (−0.065 % and −0.211 %). A correction of the value (and its coefficient, which depends on the ball and the spin) is a decision for the owner.
+8. The uncertainty of the speed. Two terms along the velocity add to the covariance of the fit: `(s² + d²) · v vᵀ`, with `s` the scale uncertainty of the calibration (`scale_error_ratio_sigma` of the session calibration for stereo positions) and `d` the drag term of step 7. They change the speed, not the angles. The fit does not know the scale uncertainty without a session calibration, and for the method `radius` (its scale is the focal length; no field of the calibration gives its uncertainty): `scale_sigma_ratio` is then `None`, and the ball speed gets the best status `estimated` (cause `calibration_scale_not_known`). The limit: the uncertainty can only include what the calibration says about itself. The synthetic calibration says 0. Thus with a focal length 1 % too large in both cameras, the speed is 1.06 % low and still `measured` (`tests/test_analysis_pipeline.py`). The fit does not use `rms_px` of the camera calibration (section 8.3).
 
 Implementation (task V4-T4, module `fit.py`):
 
@@ -801,18 +823,19 @@ Implementation (task V4-T4, module `fit.py`):
 - A position with a value that is not a finite number, or with a covariance that is not positive definite, is not used. Its flash goes into `removed`.
 - The launch time (step 5) uses Newton iterations of `f(τ) = (p(τ) − p_rest) · v(τ) = 0`, from the straight-line value (`launch_iterations` = 8, `launch_tolerance_s` = 1 ns). The uncertainty of `launch_us`, `p_unit_m` and `v_unit_mps` is a linear propagation of the covariance of the fit and of the covariance of the ball at rest. Thus a ball at rest from one camera (a depth uncertainty of approximately 13 mm) gives a larger `launch_sigma_us` (30 µs to 80 µs on the full-size study frames) than a stereo ball at rest (3 µs to 6 µs).
 - Without a ball at rest (step 6), `t0_us` is the time of the first position and `launch_us` is `None`. The first version does not move `p0_unit` back to the tee zone.
-- The direction check: the horizontal angle from the target line (with the session calibration, else with the nominal orientation) more than `fit_side_max_deg` (60 degrees) to either side. This includes a ball that moves back (an angle of more than 90 degrees).
-- The thresholds are in `AnalysisSettings` (version 0.4.0): `fit_outlier_min_positions`, `fit_chi2_per_dof_max`, `fit_speed_min_mps`, `fit_speed_max_mps`, `fit_side_max_deg`, `launch_iterations`, `launch_tolerance_s`.
+- The direction check: the horizontal angle from the target line (with the session calibration, else with the nominal orientation of section 8.5) more than `fit_side_max_deg` (60 degrees) to either side. This includes a ball that moves back (an angle of more than 90 degrees).
+- The thresholds are in `AnalysisSettings` (version 0.5.0): `fit_outlier_min_positions`, `fit_chi2_per_dof_max`, `fit_speed_min_mps`, `fit_speed_max_mps`, `fit_side_max_deg`, `launch_iterations`, `launch_tolerance_s`, and from the review: `launch_window_z_max`, `mic_launch_z_max`, `radar_difference_min`, `drag_k_per_m`.
+- The positions with `radius_contradiction` (section 8.3) stay in the fit: the stereo position does not use the radius, and a saturated image can have a wrong radius but a correct centre. The values of such a fit get the best status `estimated` (section 8.8). The position step keeps at most one position for each flash and never a position without a flash; with a single radius position (`too_few_positions`) the fit gives `few_positions`.
 
 Measured (task V4-T4, `tests/test_analysis_fit.py`):
 
 - The exact positions of the synthetic truth give the exact values for 32 shots of the range (5 m/s to 80 m/s, VLA 0 to 45 degrees, HLA −15 to 15 degrees, both profiles, 0.5 m and 0.7 m): speed error less than 10⁻⁷ %, angle errors less than 10⁻⁶ degrees, `launch_us` error less than 0.001 µs.
 - Gravity: a chip at 5 m/s and 45 degrees with the study pattern (9 ms) gives a VLA error of 0.38 degrees without gravity in the model, and 10⁻¹⁴ degrees with it.
-- Air drag of assumption A10 at 80 m/s: the speed is −0.07 % (default pattern) and −0.21 % (study pattern, a longer time) low. The angles do not change (less than 0.001 degrees).
+- Air drag of assumption A10 at 80 m/s: the speed is −0.07 % (default pattern) and −0.21 % (study pattern, a longer time) low. The angles do not change (less than 0.001 degrees). The drag term of step 7 predicts the bias within 1 %, and the reported uncertainty contains it (0.135 % and 0.212 %). The synthetic sets have no drag; thus the milestone measurement does not show this bias.
 
 Cases that fail:
 
-- A wrong assignment of the flash numbers with 2 positions: a wrong speed and no residual to find it. The associate step sets `ambiguous` (section 8.2).
+- A wrong assignment of the flash numbers: see "What the checks can find" above. With 2 positions there is also no residual. The associate step sets `ambiguous` when it sees two near-equal assignments (section 8.2).
 - A speed of less than 3 m/s or more than 90 m/s (first values). A full swing or a chip cannot give it. The quality flag is `fit_rejected`.
 - A velocity that goes more than 60 degrees toward the side of the unit (first value). The quality flag is `fit_rejected`.
 - `chi2_per_dof` stays more than 9 after the removal of an outlier: the quality flag is `fit_rejected`.
@@ -830,17 +853,17 @@ Cases that fail:
 | --- | --- | --- | --- |
 | `v_target_mps` | `Vec3` | m/s | The velocity in the target frame |
 | `v_target_cov` | `Mat3` | m²/s² | Its covariance |
-| `vla_deg`, `vla_sigma_deg` | float | deg | The vertical launch angle and its standard uncertainty |
-| `hla_deg`, `hla_sigma_deg` | float | deg | The horizontal launch angle and its standard uncertainty |
+| `vla_deg`, `vla_sigma_deg` | float, float or `None` | deg | The vertical launch angle and its standard uncertainty. The uncertainty is `None` if the level is not known (step 4). |
+| `hla_deg`, `hla_sigma_deg` | float, float or `None` | deg | The horizontal launch angle and its standard uncertainty. The uncertainty is `None` if the aim is not known (step 4): the HLA then has the status `none`. |
 | `orientation_source` | text | - | `"session_calibration"` or `"nominal"` |
 | `session_calibration_id` | text or `None` | - | The session calibration that the step used |
-| `vla_fit_sigma_deg`, `hla_fit_sigma_deg` | float | deg | `σ_fit` of step 4 below, without the aim and the level (addition of task V4-T4). The benchmark compares the error of a synthetic shot with these values, because the synthetic geometry has no aim error. |
+| `vla_fit_sigma_deg`, `hla_fit_sigma_deg` | float | deg | `σ_fit` of step 4 below, without the aim and the level (addition of task V4-T4). The benchmark does not use them: it compares the error with `ShotValue.uncertainty` (with the aim and the level of the session calibration, 0.1 degree for the synthetic provider). The tests and the measurements of section 9.10 compare the error of a synthetic shot with these values, because the synthetic geometry has no aim error. |
 
 The HLA and its uncertainty are `None` for a velocity without a horizontal part. The step gives no `LaunchAngles` (`None`) if the fit has no velocity. A session calibration with the status `"fail"` does not apply (section 11.1): the step uses the nominal orientation.
 
 Method (first version, task V4-T4):
 
-1. `R = R_unit_fixture` of the session calibration (section 11.1). Without a session calibration, `R` is the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12 (the unit level, camera A perpendicular to the target line). `orientation_source` is then `"nominal"`.
+1. `R = R_unit_fixture` of the session calibration (section 11.1). Without a session calibration, `R` is the nominal orientation: the designed mounting of the unit (assumption A3 of section 15; camera geometry study, assumption S2: the baseline is horizontal and along the target line, the unit is perpendicular to the target line and level). The step makes it from the pose of camera B of the camera calibration (`fit.nominal_r_unit_fixture`): fixture +X along `t_unit_cam_b`, fixture +Y the mean of the two optical axes without its part along the baseline, +Z = X × Y. For parallel cameras this is the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12; for toed cameras camera A is turned toward the target by half the angle between the axes (review of task V4-T4). Without a valid pose of camera B: the orientation of vision-frames.md section 12. `orientation_source` is then `"nominal"`.
 2. `v_target = Rᵀ · v_unit`, `v_target_cov = Rᵀ · v_unit_cov · R` ([coordinate frames](vision-frames.md), section 7).
 3. The angles: the formulas of [the coordinate frames document](vision-frames.md), section 8.2. This document does not repeat them.
 4. The uncertainty: propagate `v_target_cov` through the Jacobian of the formulas (`σ_fit`). Then add the uncertainty of the reference:
@@ -848,7 +871,9 @@ Method (first version, task V4-T4):
         vla_sigma² = σ_fit,vla² + level_sigma²
         hla_sigma² = σ_fit,hla² + aim_sigma² + (level_sigma × tan(vla))²
 
-   The last term is a tilt of the level about the target line. It turns a part of the vertical velocity into a horizontal velocity. With the nominal orientation, `aim_sigma_deg` and `level_sigma_deg` are 3 degrees (first value).
+   The last term is a tilt of the level about the target line. It turns a part of the vertical velocity into a horizontal velocity. With the nominal orientation, `aim_sigma_deg` and `level_sigma_deg` are the settings `nominal_aim_sigma_deg` and `nominal_level_sigma_deg`. A value `None` is not known: the angle that needs it gets no uncertainty and the status `none`. A value of the session calibration that is not a finite number of 0 or more is also not known.
+
+   The settings (review of task V4-T4, a decision for the owner): the aim `None`, the level 3 degrees. The design does not give the spread of the turn of a unit that the user places by eye: the only limit is the aim check of 45 degrees ([coordinate frames](vision-frames.md), section 6.5). The synthetic rigs show the size: the study rig is placed as designed (error 0), but the default rig of the synthetic model looks at a point 0.10 m past the ball, 8 to 11 degrees turned and 6 to 8 degrees down. With the designed mounting its HLA error is up to 10.8 degrees and its VLA error up to 2.6 degrees (both profiles, 0.5 m to 0.7 m). The first version reported this HLA as `estimated` with σ 3.2 degrees. Now the HLA has the status `none` without a session calibration, and the VLA is `estimated` with σ ≥ 3 degrees (its error is at most 1.2 σ, `tests/test_analysis_fit.py`). When the enclosure fixes the mounting with a known spread, the owner can set `nominal_aim_sigma_deg`.
 
    The uncertainty does not include two errors that are the same for all the shots of a session:
    - The pointing error of the user (`pointing_sigma_deg`, first value 0.4 degrees). The aim is relative to the sight line of the fixture. The analysis result keeps a copy of `pointing_sigma_deg`.
@@ -858,7 +883,7 @@ Only this step and the spin axis use the aim and the level (vision plan, section
 
 Cases that fail:
 
-- No session calibration: the angles come from the nominal orientation. The quality flag is `no_session_calibration`.
+- No session calibration: the VLA comes from the nominal orientation, the HLA has the status `none` (step 4). The quality flag is `no_session_calibration`.
 - The unit moved after the session calibration: an offset of the angles. The quality flag is `unit_moved`, if the movement check found it.
 - The user pointed the fixture incorrectly: the error goes into each horizontal launch angle of the session, at a ratio of 1 to 1. Nothing in the analysis finds it (vision plan, section 7). `pointing_sigma_deg` gives its size.
 - The mat is not level: an offset of the vertical launch angle (vision plan, section 7). The quality flag is `level_not_confirmed` if the user did not confirm the level.
@@ -992,15 +1017,18 @@ Until Vision 8 measures the spin, the analysis gives a spin rate from a model (o
 | `examined` | tuple of text | The names of all the flags that this version of the analysis examined |
 | `values` | dict of key to `ShotValue` | The six values of the shot data |
 | `result` | text | `"ok"`: `ball_speed_mps` and `vla_deg` are `measured`. `"partial"`: one value or more is not `none`, but not the two values of `"ok"`. `"failed"`: no value. |
+| `causes` | tuple of `StatusCause` | The rules of the first quality step that limited a best status: `name`, `keys` (shot data keys, and `launch_us` for the launch time), `best` (`estimated` or `none`), `text`. Task V4-T5 turns each into a flag. In the memory only. Added by the review of task V4-T4. |
+| `launch_status` | text | The status of `BallFit.launch_us`: `none` without a launch time, `estimated` if a cause limits it, else `measured`. In the memory only. Added by the review of task V4-T4. |
 
 Section 10 gives the rules.
 
-First version (task V4-T4, module `quality.py`). It gives the six values, their status (section 10.3), their uncertainty, `c_u` of section 10.4 and `result`. It sets no flag: `flags` and `examined` are empty (shot record format, section 12.6: no flag was examined). Task V4-T5 adds the flags and their factors. The rules of this version that give the best status `estimated` follow from the steps, not from a flag:
+First version (task V4-T4, module `quality.py`). It gives the six values, their status (section 10.3), their uncertainty, `c_u` of section 10.4 and `result`. It sets no flag: `flags` and `examined` are empty (shot record format, section 12.6: no flag was examined). Task V4-T5 adds the flags and their factors. The rules of this version that limit the best status follow from the steps, not from a flag. Each is a `StatusCause` with the name of the flag of section 10.1 that it becomes, or a new name for the owner to accept (marked "new"):
 
-- The method `radius` (one camera): the HLA.
-- The nominal lens (`BallPositions.nominal_lens`): BS, VLA, HLA.
-- The nominal orientation (`LaunchAngles.orientation_source` `"nominal"`): VLA, HLA.
-- An ambiguous association (`Association.ambiguous`): BS, VLA, HLA. This is the best status of `few_ball_images` with `ambiguous` (section 10.1).
+- `one_camera`: the method `radius`: the HLA `estimated`.
+- `no_camera_calibration`: the nominal lens (`BallPositions.nominal_lens`): BS, VLA, HLA `estimated`.
+- `no_session_calibration`: the nominal orientation (`LaunchAngles.orientation_source` `"nominal"`): VLA `estimated`; HLA `estimated`, or `none` if the aim is not known (section 8.5).
+- `few_ball_images`: an ambiguous association (`Association.ambiguous` or `BallPositions.ambiguous`): BS, VLA, HLA and the launch time `estimated`. This is the best status of `few_ball_images` with `ambiguous` (section 10.1).
+- Added by the review of task V4-T4, the contradictions of section 8.4 ("What the checks can find"): `launch_outside_window` (new) and `mic_disagrees` (new): BS and the launch time `estimated`; `radar_disagrees`: BS and the launch time `estimated`; `radius_contradiction` (new; a position of the fit or the ball at rest with `radius_contradiction`): BS, VLA, HLA and the launch time `estimated`; `calibration_scale_not_known` (new; `BallFit.scale_sigma_ratio` is `None`): BS `estimated`.
 
 A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS, SR and SA have the status `none` until the club step (task V6-T1) and the spin model (task V4-T8) exist.
 
@@ -1246,9 +1274,9 @@ These are measurements with the code of tasks V4-T1 to V4-T4: the detector 1.1.0
 | study | 0.5 m | 0.12 % | 0.05° | 0.24° | 6.6 µs | 1.04, 1.00, 1.16, 1.00 |
 | study | 0.7 m | 0.11 % | 0.04° | 0.25° | 10.5 µs | 0.98, 0.93, 1.00, 1.00 |
 
-The reported uncertainty tells the real error (a standard deviation of the normalised error of 0.87 to 1.16). The numbers of section 8.3 (the simple fit of the test of task V4-T3, typical shots) are smaller, because this range has more slow and high shots. With the design value 0.25 px, the HLA of the default profile is far above the limit of 0.5 degrees (section 9.4).
+The reported uncertainty tells the real error (a standard deviation of the normalised error of 0.87 to 1.16). The speed uses `ball_speed_fit_sigma_mps` (the synthetic flight has no drag; the drag term of section 8.4 step 7 makes the total larger on the study profile). The test requires the 95th percentile below 1.35 × the prediction 1.96 × RMS(`σ_fit`) of each cell (the largest ratio over three seeds is 1.25), not the milestone number: the default profile at 0.7 m is predicted at 0.76 % for the speed, near the milestone 1 %. The numbers of section 8.3 (the simple fit of the test of task V4-T3, typical shots) are smaller, because this range has more slow and high shots. With the design value 0.25 px, the HLA of the default profile is far above the limit of 0.5 degrees (section 9.4).
 
-The same observations through the associate step as well (100 shots for each case): the study profile gives a two-camera result for 100 of 100 shots, and 100 (0.5 m) and 99 (0.7 m) of them have all three values inside the limits. The default profile gives a two-camera result for only 34 (0.5 m) and 28 (0.7 m) of 100 shots: in 57 of 100 shots each camera has only one moving image that is apart from the ball at rest (1 flash before and 2 after the impact; the first moving image often merges with the ball at rest). In 12 of the 34 shots at 0.5 m the associate step gave the merged image a flash number without `ambiguous`. Its centre is between the two balls: the speed is then 0.2 % to 0.3 % low (normalised error mean −2). This is inside the limit of 1 %, but the quality step (task V4-T5) or the associate step must find it.
+The same observations through the associate step as well (100 shots for each case): the study profile gives a two-camera result for 100 of 100 shots, and 100 (0.5 m) and 99 (0.7 m) of them have all three values inside the limits. The default profile gives a two-camera result for only 34 (0.5 m) and 28 (0.7 m) of 100 shots: in 57 of 100 shots each camera has only one moving image that is apart from the ball at rest (1 flash before and 2 after the impact; the first moving image often merges with the ball at rest). In 12 of the 34 shots at 0.5 m the associate step gave the merged image a flash number without `ambiguous`. Its centre is between the two balls: the speed is then 0.2 % to 0.3 % low (normalised error mean −2). This is inside the limit of 1 %, but the quality step (task V4-T5) or the associate step must find it. The review of task V4-T4 found that no check of the fit finds a merged first image with 2 positions without the radar (section 8.4, "What the checks can find").
 
 **Rendered frames, the milestone of Vision 4 by hand** (100 full swings for each case, 20 of each set `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges`, full size, through `analyse_record`; 400 shots, 563 s on 4 processes). "Inside": speed error 1 % or less, VLA and HLA errors 0.5 degrees or less, for the two-camera results.
 
@@ -1288,7 +1316,7 @@ The nine flags of the start list of the interface note, and four flags that this
 | `club_overlap` | For a flash after `launch_us`, the projected circle of the fitted ball position overlaps the box of a club observation (box made larger by 2 px) in one camera or more. | No limit | BS, VLA, HLA, SR, SA, CS: 0.9 | The number of flashes with an overlap |
 | `saturated` | A moving ball image that the fit uses has a `saturated_fraction` of more than 0.1. The ball at rest does not count. | SR, SA: `estimated` | BS, VLA, HLA: 0.9 | The largest `saturated_fraction` |
 | `fit_rejected` | The fit gives a speed or a direction that is not possible, or `chi2_per_dof` stays more than 9 (section 8.4). | BS, VLA, HLA, SR, SA: `none` | - | `chi2_per_dof`, or `null` |
-| `no_session_calibration` | No session calibration applies to the record (section 11.1). The reference step uses the nominal orientation. | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
+| `no_session_calibration` | No session calibration applies to the record (section 11.1). The reference step uses the nominal orientation. | VLA, SA: `estimated`. HLA: `estimated`, or `none` while the aim of the nominal orientation is not known (section 8.5) | VLA, HLA, SA: 0.5 | `null` |
 | `unit_moved` | The movement status of the record is `"moved"` (section 6.7). | VLA, HLA, SA: `estimated` | VLA, HLA, SA: 0.5 | `null` |
 | `movement_not_known` | A session calibration applies, and the movement status of the record is `"not_known"` or `"not_run"`. The owner accepts this risk (vision plan, section 7). | No limit | VLA, HLA, SA: 0.95 | The movement status |
 | `calibration_scale_warning` | The `reasons` of the session calibration that applies contain `scale_corrected`, `scale_check_weak` or `fixture_not_measured` (section 6.6). | BS, CS: `estimated` | BS, CS: 0.7 | The first of these reasons |
@@ -1310,7 +1338,7 @@ Each value has two limits of the standard uncertainty (first values). The target
 | `spin_rate_rpm` | 5 % | 50 % (a spin from the model has a large uncertainty) |
 | `spin_axis_deg` | 1.5° | 10° |
 
-The estimated limits of the angles (5 degrees) let a shot without a session calibration give `estimated` angles from the nominal orientation (3 degrees, section 8.5).
+The estimated limits of the angles (5 degrees) let a shot without a session calibration give an `estimated` VLA from the nominal orientation (3 degrees, section 8.5). Its HLA has the status `none`: the aim of the nominal orientation is not known (section 8.5, review of task V4-T4).
 
 ### 10.3 Status of each value
 
@@ -1367,11 +1395,11 @@ The ball speed, the club speed and the spin rate do not use the aim and the leve
 
 A session can have no session calibration, for example an early test session. The aim cannot be calculated later (vision plan, section 7). The analysis then:
 
-- Uses the nominal `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12, with an uncertainty of 3 degrees for the aim and the level.
+- Uses the nominal orientation of section 8.5 (the designed mounting of the unit from the pose of camera B; without a camera calibration the `R_unit_fixture` of [the coordinate frames document](vision-frames.md), section 12), with an uncertainty of 3 degrees for the level. The aim is not known (review of task V4-T4): the HLA has the status `none`.
 - Fits without gravity (section 8.4).
 - Uses the radius range of the full permitted distance (0.5 m to 0.7 m): `ball_r_min_px` = 0.75 × 41 px = 30 px, `ball_r_max_px` = 1.3 × 57 px = 74 px.
-- Sets the flag `no_session_calibration`. VLA, HLA and SA get the best status `estimated`.
-- Calculates the ball speed, the club speed and the spin rate as usual.
+- Sets the flag `no_session_calibration`. VLA and SA get the best status `estimated`, the HLA `none`.
+- Calculates the ball speed, the club speed and the spin rate as usual. Without the scale uncertainty of the session calibration the ball speed gets the best status `estimated` (section 8.4, step 8).
 
 ### 11.4 Session without a camera calibration
 
@@ -1442,10 +1470,11 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | `cameras_used` | tuple of text | `("a", "b")` for the method `stereo`, the one camera for the method `radius`, empty without positions (addition of task V4-T4; section 8.9) |
 | `camera_text` | dict of camera to text | `cameras.<x>.text` of `analysis.json`: why a camera gave no position, and why the fit failed. Empty text if the camera gave positions. |
 | `ambiguous`, `ambiguous_reasons` | bool, tuple of text | Copies of `Association.ambiguous` and `Association.reasons` (section 8.2). The quality step (task V4-T5) gives the flag. |
+| `input_problems` | tuple of text | Problems of the input that the analysis found and worked around (review of task V4-T4): `no_record` (the record is not a `ShotRecord`), `no_cameras` (`cameras` is not a mapping), `no_frames_<x>` (`frames` of camera x is not a list), `camera_calibration_not_valid` (a lens value or a pose value that is not a finite number, or a focal length or an image size that is not positive: the analysis uses no camera calibration, section 11.4). |
 
 `analyse_record` does not write files. The caller gives the result to the writer. If a frame has no image in the memory, `analyse_record` reads it from `record_dir` (read only). A frame that is missing, that cannot be read, that is not a 2-D 8-bit image or that is smaller than 16 × 16 pixels gives `FrameDetections` with the status `"no_image"` and the camera note "No usable frame.".
 
-`analyse_record` does not catch exceptions (section 12.1). Thus it must not raise one for any content of a record. The tests (task V4-T4) give it damaged and hostile records (no cameras, no frames, images that are not decoded, images of a wrong type or size, black, white and noise images, flash lists that are empty, not numbers, not in sequence or very long, frames that repeat, a bad controller record, bad input fields). Each gives a defined result.
+`analyse_record` does not catch exceptions (section 12.1). Thus it must not raise one for any content of a record. The tests (task V4-T4) give it damaged and hostile records (no cameras, no frames, images that are not decoded, images of a wrong type or size, black, white and noise images, flash lists that are empty, not numbers, not in sequence or very long, frames that repeat, a bad controller record, bad input fields, and from the review: no record, `cameras` or `frames` of the wrong type, a camera calibration with a lens value that is NaN, infinite or negative). Each gives a defined result.
 
 The time of the steps for one full-size shot (task V4-T4, one CPU thread of the development PC): section 9.10.
 
