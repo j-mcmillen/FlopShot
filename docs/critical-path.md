@@ -287,7 +287,7 @@ The Developer API is on TCP port 3111. Each message is one JSON object on one li
 A `shot` message has the speed of the ball, the two launch angles, the spin rate and the spin axis.
 It has no field for the speed of the club.
 [The vision plan](../software/docs/vision-plan.md), section 4.7, gives the data from the OpenGolfSim help pages.
-These facts come from the help pages (read on 8 December 2026) and from tests with OpenGolfSim 1.21.2 (9 to 11 December 2026).
+These facts come from the help pages (read on 8 December 2026) and from tests with OpenGolfSim Desktop (9 to 11 December 2026).
 The sign of the horizontal launch angle was examined with one shot (11 December 2026: negative is to the left, the sign of FlopShot). The sign of the spin axis is not examined on OpenGolfSim. [The vision frames document](../software/docs/vision-frames.md#102-test-that-examines-the-signs), section 10.2, gives the test that examines them.
 
 The milestone "OpenGolfSim plugin: shot output" on GitHub contains the work of this stage (issues #57 to #61).
@@ -295,7 +295,7 @@ A different contributor does this work. Pull request #62 added the protocol docu
 The output sends the shot data of the analysis result.
 The first output sends a spin rate of 0 RPM. Step 3 of the work needs an estimated spin. Task V4-T8 (issue #150) gives this value.
 The capture app does not use the output at this time, because the analysis does not exist.
-[The OpenGolfSim output document](../software/docs/opengolfsim-output.md) gives what the tests with OpenGolfSim 1.21.2 confirmed (section 2: the frame of a message, the echo of a valid shot, the reply to a malformed message, the connection and the `player` and `result` events) and what is not confirmed (section 3: the sign of the spin axis, and a second shot for the sign of the horizontal launch angle).
+[The OpenGolfSim output document](../software/docs/opengolfsim-output.md) gives what the tests with OpenGolfSim Desktop confirmed (section 2: the frame of a message, the echo of a valid shot, the reply to a malformed message, the connection and the `player` and `result` events) and what is not confirmed (section 3: the sign of the spin axis, and a second shot for the sign of the horizontal launch angle).
 
 ### Work
 
