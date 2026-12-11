@@ -23,24 +23,43 @@ from the circle of step 5. The model is the image of a sphere through a pinhole 
   the unit of length is the ball radius.
 - The light: a point source at ``L`` (camera frame, in units of the distance of the ball),
   Lambert, with the inverse square of the distance. ``A``: the brightness of a surface that
-  faces the light at the distance of the ball. ``B``: the background.
+  faces the light at the distance of the ball.
+- The background: a plane (a level and two slopes). The mat below the ball is lit by the
+  strobe, thus the background is brighter below the ball; with a constant background the
+  centre was 0.02 px to 0.06 px too low (+y) on ``flopshot.synth`` frames (review of PR #173).
 - A pixel near the outline is the mean of ``SUPERSAMPLE`` x ``SUPERSAMPLE`` samples (the area
   of the pixel); the other pixels are sampled at their centre. The outline of each sample has a
   smooth step of one sample width, so that the model changes smoothly with the circle.
-- Saturation: the model is limited to 255.
+- Saturation: the model is limited to 255 (there its derivatives are 0).
+
+The model has no motion blur (12 us flash: up to 2 px of movement at 0.5 m). A model with the
+blur (two more parameters) removed half of the remaining bias (0.07 px to 0.04 px, study
+profile, 0.5 m) but made the fit 2.5 to 3 times slower; the uncertainty of the detector covers
+it instead (classic.py, step 7).
 
 The fit is Levenberg-Marquardt with a robust weight (Huber, ``HUBER_DN``) on the grey levels.
+It stops at a minimum: no step decreases the cost, the step of the centre is less than
+``CONVERGED_PX``, or the cost decreases by less than ``COST_RTOL`` of its value (then
+``converged`` is true). ``ITERATIONS`` limits the time only: the result after the last
+iteration is also a result (``converged`` false). With a saturated ball the cost has a flat
+valley (the light and the brightness of the clipped part); the first version stopped only on
+the step of the centre and lost 9 of 10 good results of saturated balls (review finding F1).
+
 The result is the circle of the outline: the centre and the mean radius (square root of the
 product of the half axes) of the ellipse of the fitted sphere, as in the truth of
 ``flopshot.synth`` and the ball circle of ``annotations.json``.
+
+The quality of the fit: ``robust_dn`` (1.4826 x the median absolute grey level residual)
+divided by ``noise_dn``, the pixel noise of the image inside the ball (``_noise_dn``, from the
+image alone), is ``fit_ratio``. On ``flopshot.synth`` frames it is 0.6 to 1.0 (up to 1.36 for
+a marked ball). A light law that the model does not have gives more: 6 to 9 for a Minnaert
+law with k = 0.7, 1.4 to 3.5 for k = 1.3.
 
 The pixels of other bright regions and the pixels in the sectors of the edge points that the
 circle fit removed (a tee, the seat of a fixture ball, a club) do not go into the fit
 (``use``).
 
-A refined circle is used only if the fit converges, its radius is in the range of the context,
-and its centre and its radius are within ``MAX_SHIFT_FRACTION`` x the radius of the circle of
-step 5. Else the detector keeps the circle of step 5.
+The detector (classic.py, step 6a) decides if it uses the refined circle.
 
 The model is a first value. It fits the synthetic renderer (Lambert light from one point
 source, a smooth white ball). A real ball (dimples, not exactly Lambert, lens blur) can need a
@@ -65,9 +84,12 @@ EDGE_BAND_PX = 1.5
 WINDOW_OUT_PX = 4.0
 #: The robust weight of the grey levels (Huber).
 HUBER_DN = 10.0
-#: The most iterations, and the step of the centre (px) under which the fit stops.
+#: The most iterations (a limit of the time only), the step of the centre (px) under which the
+#: fit stops, and the relative decrease of the cost under which the fit stops (the fit is at
+#: its minimum).
 ITERATIONS = 25
 CONVERGED_PX = 2e-3
+COST_RTOL = 1e-4
 #: The largest distance from the start centre to the refined centre, and the largest change of
 #: the radius, relative to the start radius. The circle of step 5 of a ball with a dark side
 #: can be wrong by 8 % of the radius (an edge of 190 degrees only).
@@ -85,6 +107,16 @@ DEEP_PX = 8.0
 _GEOMETRY_STEPS_PX = (0.02, 0.02, 0.02)
 #: The points of the distorted outline for its circle.
 _OUTLINE_POINTS = 64
+#: The parameters of the fit: xc, yc, rc, the light (3), A, and the background plane (3).
+_N_PARAMS = 10
+#: The noise estimate uses the pixels inside this part of the radius (no outline), and needs
+#: this many pixels.
+SMOOTH_FRACTION = 0.8
+NOISE_MIN_PIXELS = 30
+#: The median of the absolute value of a standard normal variable.
+_MEDIAN_ABS_NORMAL = 0.6745
+#: The smallest pixel noise (grey levels): the rounding to whole grey levels, 1 / sqrt(12).
+QUANTISATION_DN = 1.0 / math.sqrt(12.0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +139,25 @@ class ShadedCircle:
     r_sigma_px: float
     pixels: int
     iterations: int
+    #: True if the fit stopped at a minimum of its cost (not at the limit of the iterations).
     converged: bool
+    #: The robust standard deviation of the grey level residuals (1.4826 x their median
+    #: absolute value): it ignores the marks of a marked ball.
+    robust_dn: float = math.nan
+    #: The pixel noise of the ball image from the image alone (``_noise_dn``). The model fits
+    #: if ``robust_dn`` is near this value (``fit_ratio``).
+    noise_dn: float = math.nan
+    #: The slopes of the background plane (grey levels for each pixel, x and y).
+    background_slope: tuple[float, float] = (0.0, 0.0)
+
+    @property
+    def fit_ratio(self) -> float:
+        """``robust_dn / noise_dn``: near 1 if the model explains the image to its noise.
+        ``nan`` if the noise is not known (too few pixels inside the ball that are not
+        saturated)."""
+        if not (self.noise_dn > 0.0 and math.isfinite(self.robust_dn)):
+            return math.nan
+        return self.robust_dn / self.noise_dn
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -220,11 +270,12 @@ def _kasa(points: np.ndarray) -> tuple[float, float, float]:
     return mx + cx, my + cy, math.sqrt(sol[2] + cx * cx + cy * cy)
 
 
-def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float]:
+def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float] | None:
     """The circle of the outline of the sphere of ``p``: without distortion the ellipse centre
     and the square root of the product of its half axes; with distortion the least-squares
     circle through 64 points of the distorted outline (the truth of ``flopshot.synth`` uses the
-    same definitions)."""
+    same definitions). ``None`` if the outline is not an ellipse (degenerate parameters: the
+    sphere far from the axis of a wide lens)."""
     c, dist, _ = _sphere(lens, p)
     m_ = lens.model
     q = np.outer(c, c) - (dist * dist - 1.0) * np.eye(3)
@@ -232,9 +283,15 @@ def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float]:
     kinv = np.linalg.inv(k)
     a = kinv.T @ q @ kinv
     m, bvec = a[:2, :2], a[:2, 2]
-    centre = -np.linalg.solve(m, bvec)
+    try:
+        centre = -np.linalg.solve(m, bvec)
+    except np.linalg.LinAlgError:
+        return None
     f0 = float(a[2, 2] + bvec @ centre)
     w, vec = np.linalg.eigh(m)
+    # An ellipse: both eigenvalues negative and f0 positive (else the square root is not real).
+    if not (np.all(w < 0.0) and f0 > 0.0 and np.all(np.isfinite(centre))):
+        return None
     axes = np.sqrt(f0 / -w)
     if not geometry.has_distortion(m_):
         return float(centre[0]), float(centre[1]), float(math.sqrt(axes[0] * axes[1]))
@@ -251,10 +308,14 @@ def _outline(lens: _Lens, p: np.ndarray) -> tuple[float, float, float]:
 
 def _start_centre(lens: _Lens, x: float, y: float, r: float) -> tuple[float, float, float]:
     """The sphere parameters whose outline is the circle ``(x, y, r)`` (three steps of a
-    fixed-point iteration from the circle itself)."""
+    fixed-point iteration from the circle itself; the circle itself if an outline is not an
+    ellipse)."""
     xc, yc, rc = x, y, r
     for _ in range(3):
-        ox, oy, orr = _outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
+        outline = _outline(lens, np.array([xc, yc, rc, 0.0, 0.0, 0.0]))
+        if outline is None:
+            return x, y, r
+        ox, oy, orr = outline
         xc, yc, rc = xc + (x - ox), yc + (y - oy), rc + (r - orr)
     return xc, yc, rc
 
@@ -311,22 +372,44 @@ def refine_circle(
         background = float(np.median(obs[outside])) if outside.any() else 0.0
     inner = dist_px < 0.8 * r
     amp0 = float(np.percentile(obs[inner], 95)) - background if inner.any() else 100.0
-    p = np.array([*_start_centre(lens, x, y, r), 0.0, 0.0, 0.0, max(amp0, 10.0), background])
+    # The plane of the background: coordinates relative to the start circle, in units of the
+    # window radius (the two slopes have the size of the background level).
+    bu, bv = (px - x) / reach, (py - y) / reach
+    p = np.array(
+        [
+            *_start_centre(lens, x, y, r),
+            0.0,
+            0.0,
+            0.0,
+            max(amp0, 10.0),
+            background,
+            0.0,
+            0.0,
+        ]
+    )
+
+    def model(q: np.ndarray, shade: np.ndarray) -> np.ndarray:
+        return q[7] + q[8] * bu + q[9] * bv + q[6] * shade
 
     def residuals(val: np.ndarray) -> np.ndarray:
         res = obs - np.minimum(val, 255.0)
         res[(val >= 255.0) & sat] = 0.0
         return res
 
+    def cost_of(q: np.ndarray) -> float:
+        rq = residuals(model(q, _shade(lens, _samples(lens, px, py, q), q)[0]))
+        return float(np.sum(_robust(rq) * rq * rq))
+
     lam = 1e-3
     converged = False
     it = 0
-    jtj = np.eye(8)
+    jtj = np.eye(_N_PARAMS)
+    cost = math.inf
     for it in range(1, ITERATIONS + 1):  # noqa: B007
         s = _samples(lens, px, py, p)
         shade, jlight = _shade(lens, s, p, light_jac=True)
         assert jlight is not None
-        val = p[7] + p[6] * shade
+        val = model(p, shade)
         res = residuals(val)
         cols = []
         for k, step in enumerate(_GEOMETRY_STEPS_PX):
@@ -334,26 +417,28 @@ def refine_circle(
             q[k] += step
             cols.append(p[6] * (_shade(lens, s, q)[0] - shade) / step)
         cols += [p[6] * jlight[:, 0], p[6] * jlight[:, 1], p[6] * jlight[:, 2]]
-        cols += [shade, np.ones_like(shade)]
+        cols += [shade, np.ones_like(shade), bu, bv]
         jac = np.stack(cols, axis=1)
-        jac[(val >= 255.0) & sat] = 0.0
+        # The model is limited to 255: there its derivatives are 0.
+        jac[val >= 255.0] = 0.0
         wts = _robust(res)
         jtw = jac.T * wts
         jtj = jtw @ jac
         g = jtw @ res
         cost = float(np.sum(wts * res * res))
         accepted = None
+        new_cost = cost
         for _ in range(10):
             try:
                 step = np.linalg.solve(jtj + lam * np.diag(np.diag(jtj) + 1e-12), g)
             except np.linalg.LinAlgError:
                 return None
             q = p + step
-            if q[2] <= 1.0:
+            if not np.all(np.isfinite(q)) or q[2] <= 1.0:
                 lam *= 10.0
                 continue
-            rq = residuals(q[7] + q[6] * _shade(lens, _samples(lens, px, py, q), q)[0])
-            if float(np.sum(_robust(rq) * rq * rq)) <= cost:
+            new_cost = cost_of(q)
+            if new_cost <= cost:
                 accepted = step
                 p = q
                 lam = max(lam / 10.0, 1e-9)
@@ -362,21 +447,39 @@ def refine_circle(
         if accepted is None:
             converged = True  # no smaller cost near this point: a minimum
             break
-        if float(np.max(np.abs(accepted[:3]))) < CONVERGED_PX:
+        # Stop at the minimum: the centre does not move any more, or the cost does not
+        # decrease any more. (With a saturated ball, the light parameters can drift along a
+        # flat valley of the cost; the circle does not change, thus the cost rule stops it.)
+        if (
+            float(np.max(np.abs(accepted[:3]))) < CONVERGED_PX
+            or cost - new_cost <= COST_RTOL * cost
+        ):
             converged = True
+            cost = new_cost
             break
-    val = p[7] + p[6] * _shade(lens, _samples(lens, px, py, p), p)[0]
+        cost = new_cost
+    val = model(p, _shade(lens, _samples(lens, px, py, p), p)[0])
     res = residuals(val)
     used = ~((val >= 255.0) & sat)
     n_used = int(used.sum())
     rms = float(np.sqrt(np.mean(res[used] ** 2))) if n_used else math.inf
+    robust_dn = float(1.4826 * np.median(np.abs(res[used]))) if n_used else math.inf
     try:
         cov = np.linalg.inv(jtj) * rms * rms
         c_sig = math.sqrt(max(0.0, 0.5 * (cov[0, 0] + cov[1, 1])))
         r_sig = math.sqrt(max(0.0, cov[2, 2]))
     except np.linalg.LinAlgError:
         c_sig = r_sig = math.inf
-    ox, oy, orr = _outline(lens, p)
+    if not (math.isfinite(c_sig) and math.isfinite(r_sig)):
+        c_sig = r_sig = math.inf
+    noise = _noise_dn(
+        img[y0:y1, x0:x1].astype(np.float64),
+        (np.hypot(xx - x, yy - y) < SMOOTH_FRACTION * r) & (img[y0:y1, x0:x1] < 255),
+    )
+    outline = _outline(lens, p)
+    if outline is None:
+        return None
+    ox, oy, orr = outline
     return ShadedCircle(
         x=ox,
         y=oy,
@@ -390,4 +493,47 @@ def refine_circle(
         pixels=n_used,
         iterations=it,
         converged=converged,
+        robust_dn=robust_dn,
+        noise_dn=noise,
+        background_slope=(float(p[8]) / reach, float(p[9]) / reach),
     )
+
+
+def _noise_dn(window: np.ndarray, smooth: np.ndarray) -> float:
+    """The standard deviation of the pixel noise (grey levels) in the pixels ``smooth`` of
+    ``window``, from the image alone (after Immerkaer 1996): the response of the 3 x 3 kernel
+    ``[[1, -2, 1], [-2, 4, -2], [1, -2, 1]]`` removes a plane and most of a smooth shading; for
+    a noise of ``sigma`` it has the standard deviation ``6 sigma``. The median of its absolute
+    value (robust against the marks of a marked ball) gives ``sigma``. ``nan`` if there are
+    too few pixels."""
+    if window.shape[0] < 3 or window.shape[1] < 3:
+        return math.nan
+    resp = (
+        window[:-2, :-2]
+        - 2.0 * window[:-2, 1:-1]
+        + window[:-2, 2:]
+        - 2.0 * window[1:-1, :-2]
+        + 4.0 * window[1:-1, 1:-1]
+        - 2.0 * window[1:-1, 2:]
+        + window[2:, :-2]
+        - 2.0 * window[2:, 1:-1]
+        + window[2:, 2:]
+    )
+    sel = smooth[1:-1, 1:-1]
+    # The kernel of a pixel must not touch a saturated or a non-smooth pixel.
+    ok = (
+        smooth[:-2, :-2]
+        & smooth[:-2, 2:]
+        & smooth[2:, :-2]
+        & smooth[2:, 2:]
+        & smooth[:-2, 1:-1]
+        & smooth[2:, 1:-1]
+        & smooth[1:-1, :-2]
+        & smooth[1:-1, 2:]
+        & sel
+    )
+    if int(ok.sum()) < NOISE_MIN_PIXELS:
+        return math.nan
+    noise = float(np.median(np.abs(resp[ok])) / (6.0 * _MEDIAN_ABS_NORMAL))
+    # An image without noise still has the rounding to whole grey levels.
+    return max(noise, QUANTISATION_DN)

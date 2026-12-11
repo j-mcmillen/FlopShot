@@ -17,10 +17,16 @@ Method:
    residuals. Thus an edge point on a tee, on the seat of a fixture ball or on a club does not
    move the circle. (This step is an addition to section 7.3: the Huber weight alone keeps a
    constant pull of each far point.)
-4. ``rms_px``: the RMS of the residuals of the kept points.
-   ``centre_sigma_px = rms_px x sqrt(2 / n)``, ``r_sigma_px = rms_px x sqrt(1 / n)``, minimum
-   0.05 px (section 7.3 step 7; the radius has half the variance of the centre for a full
-   circle). This is the fit part of the error only.
+4. ``rms_px``: the RMS of the residuals of the kept points. The uncertainty comes from the
+   covariance of the weighted fit: ``C = (J^T W J)^-1 x sum(W r^2) / (n - 3)`` (``J``: the
+   derivatives of the residuals for ``x``, ``y``, ``r``; ``W``: the weight of the caller times
+   the robust weight; the weights are relative inverse variances). ``centre_sigma_px``: the
+   square root of the larger eigenvalue of the centre part of ``C``; ``r_sigma_px``: the square
+   root of ``C[r, r]``. Minimum 0.05 px (section 7.3 step 7). For equal weights on a full
+   circle this is ``rms_px x sqrt(2 / n)`` and ``rms_px x sqrt(1 / n)`` (with ``n - 3``); for a
+   partial arc it is larger (approximately 1.4 times at 240 degrees, 2.3 times at 180 degrees
+   and 4 to 5 times at 130 degrees, the Monte Carlo of the tests). This is the fit part of the
+   error only (task V4-T1, review finding F5).
 5. ``arc_deg``: the angle of the edge that the kept points cover, seen from the centre: the sum
    of the angle steps between neighbouring points, each step limited to the median step. 360
    for points all around the circle.
@@ -165,6 +171,7 @@ def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleF
     cx, cy, r = circle
     used = int(keep.sum())
     rms = float(np.sqrt(np.mean(res[keep] ** 2)))
+    c_sig, r_sig = _uncertainty(p[keep], w[keep], circle)
     return CircleFit(
         x=cx,
         y=cy,
@@ -174,6 +181,39 @@ def fit_circle(points: np.ndarray, weights: np.ndarray | None = None) -> CircleF
         rms_px=rms,
         n_points=used,
         arc_deg=arc_coverage_deg(p[keep], cx, cy),
-        centre_sigma_px=max(SIGMA_MIN_PX, rms * math.sqrt(2.0 / used)),
-        r_sigma_px=max(SIGMA_MIN_PX, rms * math.sqrt(1.0 / used)),
+        centre_sigma_px=max(SIGMA_MIN_PX, c_sig),
+        r_sigma_px=max(SIGMA_MIN_PX, r_sig),
     )
+
+
+def _uncertainty(
+    points: np.ndarray, weights: np.ndarray, circle: tuple[float, float, float]
+) -> tuple[float, float]:
+    """Step 4 of the module text: the standard uncertainty of the centre and of the radius from
+    the covariance of the weighted fit, ``(J^T W J)^-1 x s^2`` with ``s^2 = sum(W r^2) / (n -
+    3)``. ``J``: the derivatives of the residuals for ``(x, y, r)``; ``W``: the weight of the
+    caller times the robust weight of the last fit; ``r``: the residuals. The weights are read
+    as relative inverse variances (a point of weight 4 has half the noise of a point of weight
+    1); with equal weights it is the ordinary least-squares covariance. The centre value is the
+    square root of the larger eigenvalue of the 2 x 2 covariance of ``x`` and ``y`` (the axis
+    toward the gap of a partial arc). ``inf`` if the covariance cannot be computed."""
+    cx, cy, r = circle
+    dx = points[:, 0] - cx
+    dy = points[:, 1] - cy
+    d = np.maximum(np.hypot(dx, dy), 1e-9)
+    res = d - r
+    a = np.abs(res)
+    wts = weights * np.where(a <= HUBER_PX, 1.0, HUBER_PX / np.maximum(a, 1e-12))
+    n = points.shape[0]
+    if n <= 3 or float(wts.sum()) <= 0.0:
+        return math.inf, math.inf
+    j = np.stack([-dx / d, -dy / d, -np.ones_like(d)], axis=1)
+    s2 = float(np.sum(wts * res * res)) / (n - 3)
+    try:
+        cov = np.linalg.inv((j.T * wts) @ j) * s2
+    except np.linalg.LinAlgError:
+        return math.inf, math.inf
+    if not np.all(np.isfinite(cov)):
+        return math.inf, math.inf
+    centre = float(np.linalg.eigvalsh(cov[:2, :2])[-1])
+    return math.sqrt(max(0.0, centre)), math.sqrt(max(0.0, float(cov[2, 2])))
