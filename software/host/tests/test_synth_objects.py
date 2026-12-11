@@ -4,6 +4,8 @@ the options of a session."""
 
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import logging
 import math
@@ -34,6 +36,7 @@ from flopshot.synth import (
     stereo_rig,
 )
 from flopshot.synth import cli as synth_cli
+from flopshot.synth.camera import StereoRig
 from flopshot.synth.objects import (
     DEFAULT_FIXTURE_DEFINITION,
     BackgroundOptions,
@@ -50,9 +53,11 @@ from flopshot.synth.objects import (
     WatchSettings,
     calibration_pattern,
     club_kind,
+    club_shot,
     covered_fraction,
     flashes_in_exposure,
     hand_of,
+    impact,
     make_club,
     make_fixture,
     make_marked_ball,
@@ -65,10 +70,15 @@ from flopshot.synth.objects import (
     target_pose,
     watch_frames,
 )
+from flopshot.synth.objects.club import CLUB_SHAPES, ClubHead
 from flopshot.synth.objects.marked import DOT_DIRECTIONS
 from flopshot.synth.objects.shapes import rotation
+from flopshot.synth.render import union_rects
 from flopshot.synth.session import SessionSpec, strobe_latency_us, write_session
-from flopshot.synth.truth import read_truth
+from flopshot.synth.sets.manifest import platform_key
+from flopshot.synth.sets.profiles import PROFILES, unit
+from flopshot.synth.shot import build_scene, shot_truth
+from flopshot.synth.truth import read_truth, truth_json
 
 FLAT = RenderSettings(shading="flat")
 E_REF = Strobe().e_per_us_at_ref
@@ -189,25 +199,105 @@ def test_club_kind_from_the_club_names() -> None:
     ]
 
 
-def test_club_reference_point_against_a_hand_calculation() -> None:
+#: Club label: club speed (m/s), smash factor, VLA (degrees). TrackMan PGA Tour averages of a
+#: driver, a 7-iron and a pitching wedge (the module text of ``objects.club``).
+CLUB_CASES = {"DR": (45.0, 1.48, 10.9), "7i": (40.2, 1.33, 16.3), "PW": (37.1, 1.23, 24.2)}
+#: The values of the module text: launch ratio and head mass of each kind.
+KIND_VALUES = {"driver": (0.86, 0.198), "iron": (0.75, 0.265), "wedge": (0.73, 0.300)}
+
+
+def club_case(label: str, *, hla_deg: float = 0.0, gravity: bool = True) -> ShotSpec:
+    """The shot of ``CLUB_CASES`` with the contact phase of the club model."""
+    v, smash, vla = CLUB_CASES[label]
+    shot = shot_spec(
+        ball_speed_mps=v * smash, vla_deg=vla, hla_deg=hla_deg, club_speed_mps=v, gravity=gravity
+    )
+    return club_shot(shot, ClubOptions(), label)
+
+
+def travel_by_hand(s: float, e: float) -> tuple[float, float]:
+    """``X(s)`` and ``F(s)`` of the Beta(2, 2/e) force shape (flight module text), by hand."""
+    b = 2.0 / e
+    q = 1.0 - s
+    f = 1.0 - q**b * (1.0 + b * s)
+    x = s - (1.0 - q ** (b + 1.0)) + b * (1.0 - q ** (b + 2.0)) / (b + 2.0)
+    return x, f
+
+
+@pytest.mark.parametrize("label", list(CLUB_CASES))
+def test_the_impact_against_a_hand_calculation(label: str) -> None:
+    """Loft, momentum, contact time and restitution of the module text of ``objects.club``."""
+    v, smash, vla = CLUB_CASES[label]
+    shot = shot_spec(ball_speed_mps=v * smash, vla_deg=vla, hla_deg=2.0, club_speed_mps=v)
+    kind = club_kind(label)
+    k, mass = KIND_VALUES[kind]
+    imp = impact(shot, CLUB_SHAPES[kind], ClubOptions())
+    assert imp.loft_deg == pytest.approx(vla / k)
+    assert imp.face_angle_deg == pytest.approx(2.0 / k)
+    lo, fa = math.radians(vla / k), math.radians(2.0 / k)
+    n = np.array([math.cos(lo) * math.cos(fa), -math.cos(lo) * math.sin(fa), math.sin(lo)])
+    assert imp.normal == pytest.approx(n)
+    vb = v * smash
+    vx = vb * math.cos(math.radians(vla)) * math.cos(math.radians(2.0))
+    after = v - 0.04593 / mass * vx
+    assert imp.speed_after_mps == pytest.approx(after)
+    assert imp.contact_time_us == pytest.approx(446.0 * (44.7 / (v * n[0])) ** 0.2)
+    v_ball = shot.v_target_mps()
+    e = (float(v_ball @ n) - after * n[0]) / (v * n[0])
+    assert imp.restitution_n == pytest.approx(e)
+    assert imp.reference_m == pytest.approx(np.array([0.0, 0.0, 0.030]) - BALL_RADIUS_M * n)
+    if kind == "driver":
+        # The momentum gives the coefficient of restitution of the USGA limit (0.822).
+        assert (vb - after) / v == pytest.approx(0.822, abs=0.01)
+        assert after / v == pytest.approx(0.66, abs=0.01)
+    assert 0.6 < after / v < 0.9
+    # The shot of the club model: the impact is T e / (1 + e) before launch_us.
+    cs = club_shot(shot, ClubOptions(), label)
+    assert cs.contact_time_us == imp.contact_time_us and cs.contact_restitution == e
+    assert cs.impact_us == pytest.approx(shot.launch_us - imp.contact_time_us * e / (1 + e))
+    assert cs.separation_us == pytest.approx(cs.impact_us + imp.contact_time_us)
+    assert 380.0 < imp.contact_time_us < 520.0
+
+
+@pytest.mark.parametrize("label", list(CLUB_CASES))
+def test_club_reference_point_against_a_hand_calculation(label: str) -> None:
     rig = stereo_rig(0.10, camera=HALF)
     g = place_unit(0.6)
-    shot = shot_spec(club_speed_mps=40.0)
-    pat = pattern_around_launch(shot.launch_us, before=2, after=2)
-    club = make_club(shot, g, ClubOptions(), "7i")
-    truth = record_objects(SceneOptions(club=ClubOptions()), shot, g, rig, pat, club_label="7i")
+    shot = club_case(label)
+    big_t = shot.contact_time_us
+    e = shot.contact_restitution
+    # Flashes before the impact, in the contact phase and after it.
+    first = round(shot.impact_us - 1500.0)
+    offsets = (0, 1500 + round(0.4 * big_t), 3000 + round(big_t), 4500 + round(big_t))
+    pat = FlashPattern(first_us=first, offsets_us=offsets, width_us=12)
+    club = make_club(shot, g, ClubOptions(), label)
+    truth = record_objects(SceneOptions(club=ClubOptions()), shot, g, rig, pat, club_label=label)
     t = truth.objects_truth["club"]
-    assert t["kind"] == "iron" and t["club_speed_mps"] == 40.0
-    assert t["speed_after_mps"] == pytest.approx(32.0)
+    v, v_after = t["club_speed_mps"], t["speed_after_mps"]
+    assert t["kind"] == club_kind(label) and v == CLUB_CASES[label][0]
+    assert t["contact_us"] == pytest.approx(shot.impact_us)
+    assert t["separation_us"] == pytest.approx(shot.separation_us)
+    assert t["contact_time_us"] == pytest.approx(big_t)
     path = club.path
-    face0 = np.array([-BALL_RADIUS_M, 0.0, 0.030])
-    assert path.face_impact_fixture_m == pytest.approx(face0)
+    face0 = np.asarray(t["reference_fixture_m"])
     c = path.centre_fixture_m
     m = path.axis_fixture
+    phases = []
     for f, ft in zip(pat.flashes(), t["flashes"], strict=True):
-        tau = (f.t_us - shot.launch_us) * 1e-6
-        v = 40.0 if tau < 0 else 32.0
-        th = v * tau / path.radius_m
+        tau = (f.t_us - shot.impact_us) * 1e-6
+        tt = big_t * 1e-6
+        if tau < 0:
+            dist, speed = v * tau, v
+            phases.append("before")
+        elif tau < tt:
+            x, ff = travel_by_hand(tau / tt, e)
+            dist, speed = v * tau - (v - v_after) * tt * x, v - (v - v_after) * ff
+            phases.append("contact")
+        else:
+            dist = (v - (v - v_after) / (1 + e)) * tt + v_after * (tau - tt)
+            speed = v_after
+            phases.append("after")
+        th = dist / path.radius_m
         a = face0 - c
         # Rodrigues by hand.
         p_f = (
@@ -219,29 +309,196 @@ def test_club_reference_point_against_a_hand_calculation() -> None:
         assert ft["p_fixture_m"] == pytest.approx(p_f, abs=1e-12)
         p_u = g.R_unit_fixture @ p_f + g.t_unit_fixture
         assert ft["p_unit_m"] == pytest.approx(p_u, abs=1e-12)
-        assert np.linalg.norm(ft["v_unit_mps"]) == pytest.approx(v, rel=1e-12)
+        assert np.linalg.norm(ft["v_unit_mps"]) == pytest.approx(speed, rel=1e-9)
         for cam, t_b in (("a", np.zeros(3)), ("b", np.array([0.10, 0.0, 0.0]))):
-            x, y = project(HALF, p_u - t_b)
-            assert ft["cameras"][cam]["x_px"] == pytest.approx(x, abs=1e-9)
-            assert ft["cameras"][cam]["y_px"] == pytest.approx(y, abs=1e-9)
-        assert ft["before_impact"] == (f.t_us < shot.launch_us)
+            x_px, y_px = project(HALF, p_u - t_b)
+            assert ft["cameras"][cam]["x_px"] == pytest.approx(x_px, abs=1e-9)
+            assert ft["cameras"][cam]["y_px"] == pytest.approx(y_px, abs=1e-9)
+        assert ft["before_impact"] == (tau < 0)
+        assert ft["in_contact"] == (0 <= tau < tt)
+    assert phases == ["before", "contact", "after", "after"]
     # The club comes from the left of the image (right-handed player, vision-frames 12).
     xs = [ft["cameras"]["a"]["x_px"] for ft in t["flashes"]]
     assert xs == sorted(xs)
 
 
+@pytest.mark.parametrize("label", list(CLUB_CASES))
+def test_the_ball_stays_on_the_face_during_the_contact(label: str) -> None:
+    """The contact phase: the ball touches the face (compressed by ``c`` 0 to a few mm) from the
+    impact to the separation; the position and the velocity are continuous at the separation;
+    the free flight passes the ball at rest at ``launch_us`` (vision-design.md section 8.4 step
+    5); the head speed follows Newton (the force on the head is the force on the ball)."""
+    g = place_unit(0.6)
+    shot = club_case(label, gravity=False)
+    club = make_club(shot, g, ClubOptions(), label)
+    path, imp = club.path, club.path.hit
+    flight = shot.flight(g)
+    ti, ts = shot.impact_us, shot.separation_us
+    times = np.linspace(ti, ts, 41)
+    ball = g.unit_to_fixture(flight.position_unit(times))
+    gap = np.einsum("ij,ij->i", ball - path.face_fixture_m(times), path.normal_fixture(times))
+    gap -= BALL_RADIUS_M
+    comp = imp.compression_m((times - ti) / shot.contact_time_us)
+    # The arc turns the face by approximately 0.5 degrees during the contact: 0.03 mm at most.
+    assert gap == pytest.approx(-comp, abs=3e-5)
+    assert gap[0] == pytest.approx(0.0, abs=1e-6) and gap[-1] == pytest.approx(0.0, abs=3e-5)
+    assert 0.002 < imp.compression_max_m() < 0.008
+    # After the separation the ball leaves the face along the normal.
+    rate = imp.ball_n_mps - imp.speed_after_mps * imp.path_n
+    later = g.unit_to_fixture(flight.position_unit(ts + 100.0))[0]
+    gap_later = (later - path.face_fixture_m(ts + 100.0)[0]) @ path.normal_fixture(ts + 100.0)[0]
+    assert gap_later - BALL_RADIUS_M == pytest.approx(rate * 100e-6, rel=0.02)
+    # Continuity at the separation and the definition of launch_us.
+    p1, v1 = flight.state_unit(np.array([ts - 1e-6, ts, ts + 1e-6]))
+    assert np.max(np.abs(np.diff(p1, axis=0))) < 1e-9
+    assert np.max(np.abs(np.diff(v1, axis=0))) < 1e-3
+    v_unit = flight.v_unit_mps
+    p_free = flight.position_unit(ts + 300.0)[0] - v_unit * (ts + 300.0 - shot.launch_us) * 1e-6
+    assert p_free == pytest.approx(flight.p0_unit_m, abs=1e-12)
+    assert flight.position_unit(ti)[0] == pytest.approx(flight.p0_unit_m, abs=1e-12)
+    # Newton: m_head (V - V_head) = m_ball (v_ball . x).
+    _, vel = flight.state_unit(times)
+    v_ball_x = g.dir_to_fixture(vel)[:, 0]
+    head = path.speed_at_mps(times)
+    assert imp.head_mass_kg * (imp.speed_mps - head) == pytest.approx(0.04593 * v_ball_x, abs=1e-9)
+    assert np.all(np.diff(head) <= 1e-12)
+
+
+def test_a_shot_without_the_contact_phase() -> None:
+    """``ClubOptions(contact_time_us=0)``: the impact is at ``launch_us`` (the model of issue
+    #71) and ``times.impact_us`` of the truth is null."""
+    rig = stereo_rig(0.10, camera=QUARTER)
+    g = place_unit(0.6)
+    options = ClubOptions(contact_time_us=0.0)
+    shot = club_shot(shot_spec(), options, "7i")
+    assert shot.contact_time_us == 0.0 and shot.impact_us == shot.launch_us
+    plain = shot_spec()
+    assert np.array_equal(
+        shot.flight(g).state_unit(np.array([shot.launch_us + 300.0]))[0],
+        plain.flight(g).state_unit(np.array([plain.launch_us + 300.0]))[0],
+    )
+    pat = pattern_around_launch(shot.launch_us, before=1, after=2)
+    club = make_club(shot, g, options, "7i")
+    speed = club.path.speed_at_mps(np.array([shot.launch_us - 1.0, shot.launch_us + 1.0]))
+    assert speed.tolist() == [38.0, club.path.speed_after_mps]
+    st = shot_truth(shot, g, rig, pat)
+    assert (
+        truth_json(st, record=1, session_id="x", generator_version="0", seed=None)["times"][
+            "impact_us"
+        ]
+        is None
+    )
+    with_contact = club_shot(shot_spec(), ClubOptions(), "7i")
+    st = shot_truth(with_contact, g, rig, pat)
+    times = truth_json(st, record=1, session_id="x", generator_version="0", seed=None)["times"]
+    assert times["impact_us"] == pytest.approx(with_contact.impact_us)
+    plain_json = truth_json(
+        shot_truth(plain, g, rig, pat), record=1, session_id="x", generator_version="0", seed=None
+    )
+    assert [f["in_contact"] for f in plain_json["flashes"]] == [False, False, False]
+    assert times["launch_us"] == with_contact.launch_us
+    with pytest.raises(ValueError, match="use club_shot"):
+        make_club(shot_spec(), g, ClubOptions(), "7i")
+
+
+def _face_cover_by_hand(
+    rig: StereoRig, cam: str, club: ClubHead, centre_unit: np.ndarray, t_us: float, n: int = 120
+) -> float:
+    """The part of the ball silhouette behind the face box, by hand: rays from the camera
+    through a grid on the plane across the line of sight at the ball; a ray is covered if it
+    passes the face plane in the face rectangle before it reaches the ball, or if it reaches the
+    ball behind the face plane in the box (the compressed ball in the contact phase). The face
+    is the front side of the face box (the head is behind it)."""
+    g = club.geometry
+    origin = g.unit_to_fixture(rig.pose(cam)[1])
+    centre = g.unit_to_fixture(centre_unit)
+    axis = centre - origin
+    axis /= np.linalg.norm(axis)
+    e1 = np.cross(axis, [0.0, 0.0, 1.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(e1, axis)
+    us = np.linspace(-BALL_RADIUS_M, BALL_RADIUS_M, n)
+    gu, gv = np.meshgrid(us, us)
+    pts = centre + gu.ravel()[:, None] * e1 + gv.ravel()[:, None] * e2
+    d = pts - origin
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    oc = origin - centre
+    b = d @ oc
+    disc = b * b - (oc @ oc - BALL_RADIUS_M**2)
+    on_ball = disc >= 0
+    t_ball = -b[on_ball] - np.sqrt(disc[on_ball])
+    d = d[on_ball]
+    rot = club.path.rotations(np.array([t_us]))[0]
+    ref = club.path.face_fixture_m(np.array([t_us]))[0]
+    nrm = rot @ club.path.hit.normal
+    toe = rot @ club.parts.toe
+    up = rot @ club.parts.up
+    t_plane = ((ref - origin) @ nrm) / (d @ nrm)
+    hit = origin + d * t_plane[:, None]
+    s = (hit - ref) @ toe
+    u = (hit - ref) @ up
+    shape = club.shape
+    u0 = club.parts.face_bottom_u_m
+    half_w, h_face = shape.face_width_m / 2, shape.face_height_m
+    inside = (np.abs(s) <= half_w) & (u >= u0) & (u <= u0 + h_face)
+    covered = (t_plane > 0) & (t_plane < t_ball) & inside
+    # In the contact phase the ball is compressed: the face cuts the sphere. A ball point
+    # behind the face plane, in the face box, is covered too.
+    q = origin + d * t_ball[:, None] - ref
+    depth, qs, qu = q @ nrm, q @ toe, q @ up
+    in_box = (depth < 0) & (depth > -shape.face_depth_m) & (np.abs(qs) <= half_w)
+    covered |= in_box & (qu >= u0) & (qu <= u0 + h_face)
+    return float(np.count_nonzero(covered)) / d.shape[0]
+
+
+@pytest.mark.parametrize("label", list(CLUB_CASES))
+def test_the_cover_against_a_hand_calculation(label: str) -> None:
+    """The decided arrangement (study profile) with camera A 0.20 m behind the ball, at 0.5 m:
+    the model covers the part of the ball image that the face rectangle covers by hand (the
+    other parts of the head add a little). Camera B is in front of the face: only the
+    compression of the ball (the face cuts the sphere) covers a few percent."""
+    rig, g = unit(PROFILES["study"], 0.5, 0.25, -0.20)
+    shot = club_case(label)
+    club = make_club(shot, g, ClubOptions(shaft=False), label)
+    # The same club with the face box only (the first part).
+    face_only = make_club(shot, g, ClubOptions(shaft=False), label)
+    object.__setattr__(
+        face_only, "parts", dataclasses.replace(face_only.parts, head=face_only.parts.head[:1])
+    )
+    flight = shot.flight(g)
+    big_t = shot.contact_time_us
+    for t in (shot.impact_us + 0.3 * big_t, shot.separation_us + 100.0, shot.separation_us + 300.0):
+        p = flight.position_unit(t)[0]
+        by_hand = _face_cover_by_hand(rig, "a", club, p, t)
+        face = covered_fraction(rig, "a", p, BALL_RADIUS_M, face_only, t)
+        model = covered_fraction(rig, "a", p, BALL_RADIUS_M, club, t)
+        assert face is not None and model is not None
+        assert face == pytest.approx(by_hand, abs=0.02), (label, t)
+        assert model >= face - 1e-9
+        assert by_hand > 0.05
+        face_b = covered_fraction(rig, "b", p, BALL_RADIUS_M, face_only, t)
+        assert face_b == pytest.approx(_face_cover_by_hand(rig, "b", club, p, t), abs=0.02)
+        model_b = covered_fraction(rig, "b", p, BALL_RADIUS_M, club, t)
+        assert model_b is not None and model_b < 0.08
+    # Never the full ball image (issue #166): less than 75 % at the closest distance.
+    t_mid = shot.impact_us + 0.5 * big_t
+    assert (
+        covered_fraction(rig, "a", flight.position_unit(t_mid)[0], BALL_RADIUS_M, club, t_mid)
+        < 0.75
+    )
+
+
 def test_the_club_covers_a_ball_image_and_the_fraction_agrees_with_a_pixel_count() -> None:
-    """Camera A behind the ball (along the target line): in the first flash after the impact
-    the toe of the club head is on the line of sight to the ball (vision-design.md section 5,
+    """Camera A behind the ball (along the target line): in a flash in the contact phase the
+    toe of the club head is on the line of sight to the ball (vision-design.md section 5,
     fact 2). Flashes of 1 us (no motion blur), flat light, a black club."""
     rig = stereo_rig(0.10, camera=HALF)
     g = place_unit(0.6, along_m=-0.30)
-    shot = shot_spec(club_speed_mps=40.0)
-    pat = FlashPattern(
-        first_us=int(shot.launch_us) + 60, offsets_us=(0, 1500), width_us=1
-    )  # 60 us and 1560 us after the impact
+    shot = club_case("DR")
+    first = round(shot.impact_us + 0.5 * shot.contact_time_us)
+    pat = FlashPattern(first_us=first, offsets_us=(0, 1500), width_us=1)
     flashes = pat.flashes()
-    club = make_club(shot, g, ClubOptions(shaft=False, head_albedo=0.0), "7i")
+    club = make_club(shot, g, ClubOptions(shaft=False, head_albedo=0.0), "DR")
     ball = Ball(shot.flight(g))
     r = Renderer(rig, FLAT)
     alone = render_frames(Scene((ball,)), rig, flashes, seed=None, renderer=r)
@@ -256,7 +513,6 @@ def test_the_club_covers_a_ball_image_and_the_fraction_agrees_with_a_pixel_count
         # Pixel count: the area of each ball image without and with the club. The images
         # of the two flashes are apart: count in a window around each.
         for f, truth in zip(flashes, found[-2:], strict=True):
-            p = flight.position_unit(np.array([f.t_us]))[0]
             rect = ball.bounds(rig, cam, f.start_us, f.end_us)
             assert rect is not None
             x0, y0, x1, y1 = rect
@@ -264,8 +520,8 @@ def test_the_club_covers_a_ball_image_and_the_fraction_agrees_with_a_pixel_count
             a1 = float(both.electrons[cam][y0:y1, x0:x1].sum())
             counted = 1.0 - a1 / a0
             assert counted == pytest.approx(truth, abs=0.01), (cam, f.flash)
-    cover_a1, cover_a2, cover_b1, cover_b2 = found
-    assert cover_a1 > 0.10  # the first image after the impact is covered in part
+    cover_a1, cover_a2, _cover_b1, cover_b2 = found
+    assert cover_a1 > 0.3  # in the contact phase: a large part of the ball image
     assert cover_a2 == 0.0  # the later image is free: the ball is faster than the club
     assert cover_b2 == 0.0
 
@@ -273,14 +529,116 @@ def test_the_club_covers_a_ball_image_and_the_fraction_agrees_with_a_pixel_count
 def test_the_club_truth_has_the_covered_fraction_for_each_ball_image() -> None:
     rig = stereo_rig(0.10, camera=QUARTER)
     g = place_unit(0.6, along_m=-0.30)
-    shot = shot_spec(club_speed_mps=40.0)
+    shot = club_case("7i")
     pat = pattern_around_launch(
-        shot.launch_us, before=1, after=2, first_after_us=60, period_us=1500
+        shot.impact_us, before=1, after=2, first_after_us=60, period_us=1500
     )
     t = record_objects(SceneOptions(club=ClubOptions()), shot, g, rig, pat, club_label="7i")
-    flashes = t.objects_truth["club"]["flashes"]
+    club = t.objects_truth["club"]
+    flashes = club["flashes"]
     covered = [f["cameras"]["a"]["ball_covered"] for f in flashes]
     assert covered[0] == 0.0 and covered[1] > 0.1 and covered[2] == 0.0
+    assert [f["in_contact"] for f in flashes] == [False, True, False]
+    assert flashes[1]["ball_gap_m"] < 0.0 < flashes[2]["ball_gap_m"]
+    assert club["loft_deg"] == pytest.approx(16.3 / 0.75)
+    for key in ("head_mass_kg", "restitution_normal", "compression_max_m", "normal_fixture"):
+        assert key in club
+
+
+def test_the_controller_hears_the_impact(tmp_path: Path) -> None:
+    """The simulated controller records use the impact (the start of the contact phase) for
+    the microphone time."""
+    rig = stereo_rig(0.10, camera=QUARTER)
+    g = place_unit(0.6)
+    shot = shot_spec(launch_us=20_000_000.0)
+    pat = pattern_around_launch(shot.launch_us, before=1, after=2)
+    rec = record_spec(
+        shot, pat, SceneOptions(club=ClubOptions()), rig=rig, geometry=g, club="DR", noise=False
+    )
+    assert rec.shot.contact_time_us > 0.0
+    spec = SessionSpec(rig, g, [rec], seed=3)
+    written = write_session(spec, tmp_path)
+    data = json.loads((written.records[0].path / "shot.json").read_text(encoding="utf-8"))
+    delay = round(spec.mic_distance_m / 343.0 * 1_000_000)
+    assert data["controller_record"]["mic_us"] == round(rec.shot.impact_us) + delay
+    truth = read_truth(written.records[0].path)
+    assert truth["times"]["impact_us"] == pytest.approx(rec.shot.impact_us)
+
+
+#: SHA-256 of the two 8-bit frames of scenes without a club, taken on the base commit of issue
+#: #166 (before the club model of issue #166), Linux x86_64: the first flash after the launch
+#: 100 us and 300 us after it.
+NO_CLUB_HASHES = {
+    ("plain", 100.0): "93f75907ce36669af1df4195fe47fa3128d7e22b49b6e0dc62cb6ac410809c93",
+    ("plain", 300.0): "c82c573097dc6b4131468f2ec0ad55a451dcbf32be6ae8b899a9983fa2f035b7",
+    ("objects", 100.0): "8e16d7d0f45e231f03da0c6b247f2efd729491584b13893ab2047fc1e5f68d66",
+    ("objects", 300.0): "c9e2081da7e05b8851e58f331953becbeb17d0ef039f0b12490a6609b8c18e39",
+}
+
+
+def test_scenes_without_a_club_give_the_same_bytes_as_before() -> None:
+    """The contact phase, the impact time and the pieces of the renderer change nothing in a
+    scene without a club (issue #166). The pixels can differ on another platform (manifest
+    module text): the hashes are for Linux x86_64."""
+    if platform_key() != "linux-x86_64":
+        pytest.skip("the hashes were taken on linux-x86_64")
+    rig = stereo_rig(0.10, camera=QUARTER)
+    g = place_unit(0.6)
+    shot = shot_spec()
+    others = SceneOptions(
+        player=PlayerOptions(sway_m=0.01),
+        marked_ball=BallPattern("dots", size_m=0.005),
+        background=BackgroundOptions(glare=True),
+    )
+    for first_after in (100.0, 300.0):
+        pat = pattern_around_launch(shot.launch_us, before=2, after=3, first_after_us=first_after)
+        frames = render_shot(shot, g, rig, pat, seed=5)
+        data = b"".join(frames.images[c].tobytes() for c in "ab")
+        assert hashlib.sha256(data).hexdigest() == NO_CLUB_HASHES[("plain", first_after)]
+        objs = record_objects(others, shot, g, rig, pat)
+        frames = render_shot(shot, g, rig, pat, seed=5, extra=objs.extra, ball=objs.ball)
+        data = b"".join(frames.images[c].tobytes() for c in "ab")
+        assert hashlib.sha256(data).hexdigest() == NO_CLUB_HASHES[("objects", first_after)]
+
+
+def test_union_rects_cover_the_union_exactly() -> None:
+    rng = np.random.default_rng(4)
+    for _ in range(30):
+        rects = []
+        for _ in range(int(rng.integers(1, 7))):
+            x0, y0 = (int(v) for v in rng.integers(0, 40, 2))
+            w, h = (int(v) for v in rng.integers(1, 20, 2))
+            rects.append((x0, y0, x0 + w, y0 + h))
+        want = np.zeros((60, 60), dtype=int)
+        for x0, y0, x1, y1 in rects:
+            want[y0:y1, x0:x1] = 1
+        got = np.zeros((60, 60), dtype=int)
+        for x0, y0, x1, y1 in union_rects(rects):
+            got[y0:y1, x0:x1] += 1
+        assert np.array_equal(got, want)  # disjoint (no 2) and the same union
+
+
+def test_the_pieces_of_the_club_give_the_image_of_one_region(monkeypatch) -> None:
+    """The renderer casts the union of the pieces of the club (``bounds_pieces``) with a margin:
+    the image is the image of one large region (the edge pixels can differ only at the border
+    of the large region)."""
+    rig, g = unit(PROFILES["study"], 0.5, 0.5, -0.20)
+    shot = club_case("DR")
+    pat = pattern_around_launch(shot.impact_us, before=1, after=2, first_after_us=200.0)
+    club = make_club(shot, g, ClubOptions(), "DR")
+    scene = build_scene(shot, g, extra=(club,))
+    flashes = pat.flashes()
+    r = Renderer(rig)
+    for f in flashes:
+        pieces = club.bounds_pieces(rig, "a", f.start_us, f.end_us)
+        assert pieces and len(pieces) >= 2  # the head, and the shaft pieces in the image
+    with_pieces = render_frames(scene, rig, flashes, seed=None, renderer=r)
+    monkeypatch.setattr(ClubHead, "bounds_pieces", lambda *_a: None)
+    one_region = render_frames(scene, rig, flashes, seed=None, renderer=r)
+    for cam in ("a", "b"):
+        a, b = with_pieces.electrons[cam], one_region.electrons[cam]
+        assert np.allclose(a, b, rtol=1e-5, atol=0.1)
+        assert np.count_nonzero(a != b) < 0.001 * a.size
 
 
 def test_the_club_needs_a_club_speed() -> None:

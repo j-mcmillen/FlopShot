@@ -10,6 +10,26 @@ Model of the flight (vision-design.md sections 8.4 and 9.6):
 - Before ``launch_us`` the ball is at rest at ``p0_unit``. At ``launch_us`` it leaves ``p0_unit``
   with the launch velocity. ``launch_us`` is the time of vision-design.md section 8.4, step 5
   (the fitted path passes the centre of the ball at rest).
+- Contact phase (optional, ``ShotSpec.contact_time_us`` = ``T`` more than 0; the club model of
+  ``flopshot.synth.objects.club`` sets it, issue #166). The ball touches the club face from the
+  impact ``impact_us`` to the separation ``separation_us = impact_us + T``. The force on the
+  ball has the shape of a Beta(2, b) distribution over the contact time, ``b = 2 / e`` with
+  ``e = ShotSpec.contact_restitution`` (the restitution along the face normal). With
+  ``s = (t - impact_us) / T`` the speed is ``v F(s)``, ``F(s) = 1 - (1 - s)^b (1 + b s)``, and
+  the distance along the launch direction is ``v T X(s)``, ``X`` the integral of ``F``
+  (``contact_travel``). The time centre of the force is ``T e / (1 + e)`` after the impact: the
+  free flight, extended back in time, passes the centre of the ball at rest at that time. That
+  is ``launch_us`` of vision-design.md section 8.4 step 5. Thus ``impact_us = launch_us -
+  T e / (1 + e)``. For ``e`` = 1 the force is symmetric and ``impact_us = launch_us - T/2``, as
+  vision-design.md section 8.6 step 5 and assumption A9 (225 us for 450 us). For ``e`` less
+  than 1 the force comes earlier: the ball and the face must separate with the compression 0
+  (``flopshot.synth.objects.club``). The contact phase is fixed to the free flight at the
+  separation (the same position and velocity, also with gravity and drag): before the
+  separation the position is the flight position at the separation less
+  ``v_sep T (X(1) - X(s))``. Thus the position and the velocity are continuous at the
+  separation. At the impact the ball is less than ``g T^2`` (2 um for 450 us) from
+  ``p0_unit``: not visible. ``T`` = 0 is the model without contact (the impact at
+  ``launch_us``), as before.
 - Gravity: ``g = -GRAVITY_MPS2 x`` (fixture +Z) by default, as the fit of section 8.4 assumes
   for a level mat. ``gravity_fixture_mps2`` can give another direction (a mat that is not level).
 - Optional air drag (assumption A10): ``a = -k |v| v`` with ``k = rho Cd A / (2 m)``. The
@@ -29,6 +49,8 @@ from flopshot.synth.constants import BALL_RADIUS_M, GRAVITY_MPS2
 from flopshot.synth.geometry import SessionGeometry
 
 _RPM_PER_RADPS = 60.0 / (2.0 * math.pi)
+#: The largest restitution of the contact phase (the force shape needs ``b = 2 / e`` of 1 or more).
+CONTACT_RESTITUTION_MAX = 2.0
 _SPIN_AXIS_MIN_RADPS = 1e-9
 
 
@@ -124,6 +146,9 @@ class ShotSpec:
     the reference point, 30 mm above the mat, as in vision-frames.md section 11.1).
     ``launch_us``: controller time of the launch (see the module text).
     ``club_speed_mps``: truth only; the club head object is task V2-T3.
+    ``contact_time_us``: the contact time of the club and the ball (0: no contact phase).
+    ``contact_restitution``: ``e`` of the force shape. The club model sets the two (issue #166).
+    See the module text.
     """
 
     ball_speed_mps: float
@@ -138,6 +163,26 @@ class ShotSpec:
     gravity_fixture_mps2: tuple[float, float, float] = (0.0, 0.0, -GRAVITY_MPS2)
     drag: DragModel | None = None
     ball_radius_m: float = BALL_RADIUS_M
+    contact_time_us: float = 0.0
+    contact_restitution: float = 1.0
+
+    def __post_init__(self) -> None:
+        if not (math.isfinite(self.contact_time_us) and self.contact_time_us >= 0.0):
+            raise ValueError("contact_time_us must be 0 or more")
+        if not 0.0 < self.contact_restitution <= CONTACT_RESTITUTION_MAX:
+            raise ValueError(
+                f"contact_restitution must be more than 0, {CONTACT_RESTITUTION_MAX} max"
+            )
+
+    @property
+    def impact_us(self) -> float:
+        """The start of the contact (``launch_us`` without a contact phase)."""
+        return impact_time_us(self.launch_us, self.contact_time_us, self.contact_restitution)
+
+    @property
+    def separation_us(self) -> float:
+        """The end of the contact: the ball leaves the face (``launch_us`` without contact)."""
+        return self.impact_us + float(self.contact_time_us)
 
     def v_target_mps(self) -> np.ndarray:
         return launch_velocity_target(self.ball_speed_mps, self.vla_deg, self.hla_deg)
@@ -156,7 +201,30 @@ class ShotSpec:
             g_unit_mps2=geometry.dir_to_unit(g),
             launch_us=float(self.launch_us),
             drag_k_per_m=self.drag.k_per_m if self.drag is not None else 0.0,
+            contact_time_us=float(self.contact_time_us),
+            contact_restitution=float(self.contact_restitution),
         )
+
+
+def impact_time_us(launch_us: float, contact_time_us: float, restitution: float) -> float:
+    """``launch_us - T e / (1 + e)``: the start of the contact (module text)."""
+    if contact_time_us == 0.0:
+        return float(launch_us)
+    return float(launch_us) - float(contact_time_us) * restitution / (1.0 + restitution)
+
+
+def contact_travel(s: np.ndarray | float, restitution: float) -> tuple[np.ndarray, np.ndarray]:
+    """The contact phase for the part ``s`` (0 to 1) of the contact time ``T`` (module text):
+    the distance ``X(s)`` in units of ``v T`` (``X(1) = 1 / (1 + e)``) and the speed ``F(s)`` in
+    units of ``v`` (0 to 1). The force has the shape of a Beta(2, b) distribution,
+    ``b = 2 / e``."""
+    ss = np.clip(np.asarray(s, dtype=np.float64), 0.0, 1.0)
+    b = 2.0 / restitution
+    q = 1.0 - ss
+    qb = q**b
+    speed = 1.0 - qb * (1.0 + b * ss)
+    dist = ss - (1.0 - qb * q) + b * (1.0 - qb * q * q) / (b + 2.0)
+    return dist, speed
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -169,6 +237,16 @@ class BallFlight:
     launch_us: float
     drag_k_per_m: float = 0.0
     max_step_s: float = 20e-6
+    contact_time_us: float = 0.0
+    contact_restitution: float = 1.0
+
+    @property
+    def impact_us(self) -> float:
+        return impact_time_us(self.launch_us, self.contact_time_us, self.contact_restitution)
+
+    @property
+    def separation_us(self) -> float:
+        return self.impact_us + self.contact_time_us
 
     def _state(self, tau_s: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Positions and velocities at ``tau_s`` >= 0 seconds after the launch."""
@@ -210,12 +288,38 @@ class BallFlight:
         t = np.atleast_1d(np.asarray(t_us, dtype=np.float64))
         pos = np.repeat(self.p0_unit_m[None, :], t.size, axis=0)
         vel = np.zeros((t.size, 3))
+        if self.contact_time_us > 0.0:
+            return self._with_contact(t, pos, vel)
         moving = t > self.launch_us
         if np.any(moving):
             tau = (t[moving] - self.launch_us) * 1e-6
             uniq, inv = np.unique(tau, return_inverse=True)
             p, v = self._state(uniq)
             pos[moving], vel[moving] = p[inv], v[inv]
+        return pos, vel
+
+    def _with_contact(
+        self, t: np.ndarray, pos: np.ndarray, vel: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """``state_unit`` with the contact phase (see the module text)."""
+        big_t = self.contact_time_us * 1e-6
+        e = self.contact_restitution
+        free = t >= self.separation_us
+        contact = (t > self.impact_us) & ~free
+        taus = [(self.separation_us - self.launch_us) * 1e-6]
+        if np.any(free):
+            taus += list((t[free] - self.launch_us) * 1e-6)
+        uniq, inv = np.unique(np.asarray(taus), return_inverse=True)
+        inv = inv.reshape(-1)
+        p, v = self._state(uniq)
+        p_sep, v_sep = p[inv[0]], v[inv[0]]
+        if np.any(free):
+            pos[free], vel[free] = p[inv[1:]], v[inv[1:]]
+        if np.any(contact):
+            x, dx = contact_travel((t[contact] - self.impact_us) / self.contact_time_us, e)
+            x_end = 1.0 / (1.0 + e)
+            pos[contact] = p_sep - v_sep * (big_t * (x_end - x))[:, None]
+            vel[contact] = v_sep * dx[:, None]
         return pos, vel
 
     def position_unit(self, t_us: np.ndarray | float) -> np.ndarray:

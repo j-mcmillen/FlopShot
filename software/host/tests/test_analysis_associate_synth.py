@@ -4,9 +4,11 @@ balls, the step associates them, and the render truth checks each ball image.
 
 The shots are the shots of the ``ci`` size of the sets ``full-driver`` (56 and 60 m/s) and
 ``full-wedges`` (39.5 and 28 m/s), at the scale 0.25 of the ``ci`` size, for the default profile
-(3 flashes, 1 before the impact, parallel cameras 0.10 m apart) and the study profile (7
-flashes, 2 before the impact, cameras 0.25 m apart and turned toward each other), at 0.5 m and
-0.7 m. A few cases also at the full size (2 to 3 s each for the render and the detector). The
+(3 flashes, 1 before the impact, parallel cameras 0.10 m apart) and the study profile (8
+flashes 1750 us apart since pull request #170, 7 flashes 2000 us apart before it; 2 before the
+impact, cameras 0.25 m apart and turned toward each other), at 0.5 m and 0.7 m. The counts
+``at_least`` were measured with 7 flashes; with 8 flashes each case gives the same number or
+more. A few cases also at the full size (2 to 3 s each for the render and the detector). The
 test uses the truth only to check the result.
 
 A ball image is correct if the step gives it the flash number of the truth (a moving image) or

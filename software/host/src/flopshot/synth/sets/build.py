@@ -27,7 +27,6 @@ import numpy as np
 
 from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.cli import FIRST_SHOT_AFTER_S
-from flopshot.synth.constants import FLASH_COUNT_MAX
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
@@ -35,6 +34,7 @@ from flopshot.synth.objects import (
     BackgroundOptions,
     ClubOptions,
     SceneOptions,
+    club_shot,
     record_spec,
 )
 from flopshot.synth.projection import BallProjection
@@ -45,7 +45,14 @@ from flopshot.synth.session import (
     write_session,
 )
 from flopshot.synth.sets import plan as plans
-from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PROFILES, Profile, pattern, unit
+from flopshot.synth.sets.profiles import (
+    DEFAULT_PROFILE,
+    PROFILES,
+    SAFETY_FLASHES_MAX,
+    Profile,
+    pattern,
+    unit,
+)
 from flopshot.synth.shot import shot_truth
 from flopshot.synth.study.arrangement import common_view_x
 
@@ -185,20 +192,31 @@ def shot_pattern(
     geometry: SessionGeometry,
 ) -> FlashPattern:
     """The flashes of one shot: the profile pattern, the impact at the phase of the shot in the
-    window of the set, and the changes of ``two_after`` and ``until_out`` (more flashes after
-    the impact until a ball image leaves the image of a camera)."""
+    window of the set (the window is from the impact: ``ShotSpec.impact_us``, the start of the
+    contact phase of the club model, or ``launch_us`` without it), and the changes of
+    ``two_after`` and ``until_out`` (more flashes after the impact until a ball image leaves the
+    image of a camera, 8 flashes at most; then a longer time between the flashes: the range of
+    docs/safety.md section 2.4 is 8 flashes or fewer, 1500 us or more apart)."""
     lo, hi = session.window_us
     top = float(profile.period_us - 100) if hi is None else float(hi)
     first_after = lo + sp.phase * (top - lo)
+    impact = shot.impact_us
     if sp.two_after:
-        return pattern(profile, shot.launch_us, first_after, before=profile.count - 2, after=2)
-    pat = pattern(profile, shot.launch_us, first_after)
+        return pattern(profile, impact, first_after, before=profile.count - 2, after=2)
+    pat = pattern(profile, impact, first_after)
     if not sp.until_out:
         return pat
     after = profile.after
-    while not leaves_image(shot, geometry, rig, pat) and profile.before + after < FLASH_COUNT_MAX:
+    while (
+        not leaves_image(shot, geometry, rig, pat) and profile.before + after < SAFETY_FLASHES_MAX
+    ):
         after += 1
-        pat = pattern(profile, shot.launch_us, first_after, after=after)
+        pat = pattern(profile, impact, first_after, after=after)
+    # 8 flashes: a longer time between the flashes (also in the range of section 2.4).
+    period = profile.period_us
+    while not leaves_image(shot, geometry, rig, pat) and period < plans.OUT_PERIOD_MAX_US:
+        period += plans.OUT_PERIOD_STEP_US
+        pat = pattern(profile, impact, first_after, after=after, period_us=period)
     return pat
 
 
@@ -242,6 +260,9 @@ def session_spec(
         if session.tee_in_view:
             x = tee_x_in_view(sp, full_rig, geometry)
             shot = replace(shot, ball_fixture_m=(x, sp.tee_y_m, BALL_Z_M))
+        if options.club is not None:
+            # The contact phase of the club model: the flashes are placed from the impact.
+            shot = club_shot(shot, options.club, sp.club)
         pat = shot_pattern(sp, shot, session, prof, rig, geometry)
         items.append(
             record_spec(
