@@ -665,7 +665,10 @@ def balls_in_region(
     x, y = region.x, region.y
     for _ in range(MERGED_PASSES):
         cand, rays = edge_candidates(image, x, y, reach, threshold)
-        found += _circle_search(cand, rays, context, [f for f, _ in found])
+        new = _circle_search(cand, rays, context, [f for f, _ in found])
+        if not new:
+            break
+        found += new
         # The next pass starts from the centre of the region pixels outside the circles (a
         # ball image far from the centre of a chain of images has few candidates).
         rest = _outside_pixels(search, region, [(f.x, f.y, f.r) for f, _ in found])
