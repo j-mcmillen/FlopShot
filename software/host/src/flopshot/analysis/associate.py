@@ -439,14 +439,16 @@ def _choose_rest(
     with a radius near the radius of the first image. The candidates of step 1 first; then the
     one nearest to the start of the line. A merged observation can be the ball at rest (the
     ball at rest and the first image after the impact in one region). An observation that is
-    not merged is not the ball at rest if the line passes it at the time of a flash, or a
-    flash follows the launch before the ball moved one diameter (the two images would be one
-    region). Returns the image and the launch time (s)."""
+    not merged is not the ball at rest if the line passes it at the time of a flash (it is a
+    moving image; also if a flash comes at the launch time), or if a flash follows the launch
+    after the ball moved a quarter of its diameter and before it moved one diameter (the two
+    images would be one region). Returns the image and the launch time (s)."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
     gap = _min_interval(times)
-    # The ball at rest is lit by one flash or more: the launch is after the first flash.
-    earliest = float(times[0])
+    # The ball at rest is lit by one flash or more: the launch is after the first flash (with a
+    # margin for the error of the fit).
+    earliest = float(times[0]) - (0.1 * gap if math.isfinite(gap) else 0.0)
     touch = 2.0 * BALL_RADIUS_M / max(line.speed_mps, 1e-9)
     near_flash = 0.1 * gap if math.isfinite(gap) else 0.0
     r_first = frame.imgs[line.images[0]].obs.r
@@ -463,10 +465,12 @@ def _choose_rest(
         ratio = im.obs.r / r_first
         if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
             continue
-        if not (im.obs.merged or im.rest_candidate) and np.any(
-            (times - tau > -near_flash) & (times - tau < touch)
-        ):
-            continue
+        if not (im.obs.merged or im.rest_candidate):
+            dt = times - tau
+            if np.any((dt > 0.25 * touch) & (dt < touch)):
+                continue
+            if np.any(np.abs(dt) < near_flash):
+                continue  # it fits as a moving image of that flash: not the ball at rest
         key = (im.rest_candidate, tau, im)
         if best is None or key[:2] > best[:2]:
             best = key
@@ -556,6 +560,7 @@ def _joint(
     epipolar: np.ndarray | None,
     impact_s: float | None,
     settings: AnalysisSettings,
+    rest_calibration: CameraCalibration | None = None,
 ) -> list[_Joint]:
     """Steps 5 and 7 for the two cameras together. The launch time is the same in the two
     cameras: from the ball at rest of the camera, else from the ball at rest of the other
@@ -602,6 +607,13 @@ def _joint(
         pairs: list[tuple[int, int, int, float]] = []
         if epipolar is not None and len(cams) == 2:
             ha, hb = chosen["a"], chosen["b"]
+            if rest_calibration is not None and ha.rest is not None and hb.rest is not None:
+                # The ball at rest is a pair too: it counts like the pair of a moving image.
+                e = float(epipolar_distance_px(rest_calibration, ha.rest.d, hb.rest.d)[0, 0])
+                if e <= settings.epipolar_max_px:
+                    total -= settings.pair_bonus
+                else:
+                    total += settings.pair_fail_penalty
             by_flash_b = {j: k for k, j in hb.assignment.items()}
             for ka, j in ha.assignment.items():
                 kb = by_flash_b.get(j)
@@ -791,7 +803,9 @@ def associate(
                 np.array([im.d for im in frames["b"].imgs]),
             )
         impact_s = None if impact_us is None else (float(impact_us) - t0) * 1e-6
-        joints = _joint(frames, hyps, epipolar, impact_s, settings)
+        joints = _joint(
+            frames, hyps, epipolar, impact_s, settings, camera_calibration if calibrated else None
+        )
         best, amb = _select(joints, radar_ball_speed_mps, settings)
         ambiguous = ambiguous or amb
         images: dict[Camera, dict[int, BallImage]] = {}
@@ -810,7 +824,11 @@ def associate(
                 at_rest[cam] = BallImage(obs, True, None, None)
                 used.add(id(obs))
                 n_moving = len(h.assignment)
-                k_rest = _flashes_at_rest(obs, [fr.imgs[k].obs for k in h.assignment])
+                if obs.merged and h.launch_s is not None:
+                    # The region has a moving image too: the count from the launch time.
+                    k_rest = int(np.sum(times_s < h.launch_s))
+                else:
+                    k_rest = _flashes_at_rest(obs, [fr.imgs[k].obs for k in h.assignment])
                 rest_counts[cam] = int(min(max(k_rest, 0), len(frame_flashes) - n_moving))
         for j, ka, kb, e in best.pairs:
             f = frame_flashes[j]

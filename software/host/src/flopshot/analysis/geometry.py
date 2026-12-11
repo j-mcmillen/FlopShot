@@ -183,7 +183,8 @@ def sphere_from_circles(
 def sphere_circles(model: CameraModel, p_cam_m: np.ndarray, radius_m: float) -> np.ndarray:
     """The circles (n, 3: ``x``, ``y``, ``r`` in pixels) of the images of spheres with the
     centres ``p_cam_m`` (n, 3, camera frame): the inverse of ``sphere_from_circles``. The
-    radius uses the local scale ``fx_px`` (the distortion of the radius is not modelled)."""
+    radius has the local scale of the distortion (four points of the circle, as in
+    ``sphere_from_circles``)."""
     p = np.atleast_2d(np.asarray(p_cam_m, dtype=np.float64))
     dist = np.linalg.norm(p, axis=1)
     alpha = np.arcsin(np.clip(radius_m / dist, 0.0, 1.0))
@@ -193,8 +194,16 @@ def sphere_circles(model: CameraModel, p_cam_m: np.ndarray, radius_m: float) -> 
     ux = np.where(lateral > 0.0, p[:, 0] / safe, 1.0)
     uy = np.where(lateral > 0.0, p[:, 1] / safe, 0.0)
     centre, radius = _outline(theta, alpha)
-    xy = to_pixels(model, centre * ux, centre * uy)
-    return np.column_stack([xy, radius * model.fx_px])
+    cx, cy = centre * ux, centre * uy
+    xy = to_pixels(model, cx, cy)
+    if not has_distortion(model):
+        return np.column_stack([xy, radius * model.fx_px])
+    half = []
+    for ex, ey in ((ux, uy), (-uy, ux)):
+        p1 = to_pixels(model, cx + radius * ex, cy + radius * ey)
+        p0 = to_pixels(model, cx - radius * ex, cy - radius * ey)
+        half.append(0.5 * np.linalg.norm(p1 - p0, axis=1))
+    return np.column_stack([xy, np.sqrt(half[0] * half[1])])
 
 
 def camera_pose(calibration: CameraCalibration | None, camera: Camera) -> np.ndarray:
