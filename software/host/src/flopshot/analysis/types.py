@@ -4,8 +4,9 @@ Task V4-T1 (issue #83) makes this module with the types that the detect step nee
 constants of section 6.2, ``Circle`` (section 6.4) and the output types of the detector
 (section 7.2). Task V4-T2 (issue #84) adds ``Flash`` (section 6.3), ``AnalysisInput`` (section
 6.4), ``RadarValues`` (section 8.6, a field of the input) and the output types of the associate
-step (section 8.2). The later tasks of Vision 4 add the other types of sections 8 here
-(vision-design.md section 12.1).
+step (section 8.2). Task V4-T3 (issue #85) adds the output types of the position step
+(section 8.3): ``BallPosition``, ``BallAtRest``, ``BallPositions`` and ``PositionFailure``. The
+later tasks of Vision 4 add the other types of sections 8 here (vision-design.md section 12.1).
 
 Conventions (section 6.1): each type is a frozen data class with slots. The image coordinates
 are pixels: ``x`` to the right, ``y`` down, (0, 0) at the centre of the top-left pixel
@@ -15,10 +16,13 @@ camera trigger in the shot, from 0.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+
+import numpy as np
 
 if TYPE_CHECKING:
     from flopshot.analysis.calibration import (
@@ -286,3 +290,183 @@ class Association:
     #: (no upper limit: ``hi`` is the largest possible count), or if the two cameras do not
     #: agree. ``None`` if ``flashes_at_rest`` is ``None``.
     flashes_at_rest_range: tuple[int, int] | None = None
+
+
+# --- The output of the position step (section 8.3) ----------------------------------------------
+
+#: The method of a ball position (section 8.3): two cameras, or one camera with the depth from
+#: the radius of the ball image. These are also the values of ``method`` in ``analysis.json``.
+PositionMethod = Literal["stereo", "radius"]
+
+#: Why the position step gives no position for a ball image or a pair (section 8.3, cases that
+#: fail). ``non_finite``: a value of the observation is not a finite number, the radius is not
+#: positive, or an uncertainty is negative. ``parallel``: the two lines of sight are almost
+#: parallel (the depth is not defined). ``behind_camera``: the lines of sight meet behind a
+#: camera, or the position is not in front of a camera. ``reprojection``: the reprojection
+#: chi-square of a stereo position is more than ``AnalysisSettings.reprojection_chi2_max``, or
+#: its RMS reprojection error is more than ``AnalysisSettings.reprojection_max_px``.
+#: ``no_pose``: an image of camera B without a usable position of camera B in the unit frame
+#: (no camera calibration for the two cameras, or a pose that is not valid). Added by the
+#: review of task V4-T3: ``no_lens``: the camera has no usable lens (an image size that is not
+#: positive, and no calibration of the camera). ``outside_image``: the circle cannot be a ball
+#: image of the camera (its centre is outside the image by more than its radius, or its radius
+#: is more than half the image height). ``large_sigma``: the reported uncertainty is more than
+#: the radius of the circle (the image tells nothing about the position). ``out_of_range``:
+#: the position is not between ``position_distance_min_m`` and ``position_distance_max_m``
+#: from camera A. ``no_flash``: a moving image without a flash number or a time. ``duplicate``:
+#: a second image or pair of a flash that already has a position (section 8.3 step 5).
+PositionFailureReason = Literal[
+    "non_finite",
+    "parallel",
+    "behind_camera",
+    "reprojection",
+    "no_pose",
+    "no_lens",
+    "outside_image",
+    "large_sigma",
+    "out_of_range",
+    "no_flash",
+    "duplicate",
+]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BallPosition:
+    """The centre of the ball at one flash (section 8.3).
+
+    The fields after ``reprojection_px`` are additions of task V4-T3: the residuals that the
+    quality step reads, and the images that the position uses.
+    """
+
+    #: The flash number (section 6.3).
+    flash: int | None
+    #: The time of the position (controller us).
+    t_us: float | None
+    #: The centre of the ball in the unit frame (m).
+    p_unit_m: np.ndarray
+    #: The covariance of ``p_unit_m`` (m^2).
+    p_unit_cov: np.ndarray
+    #: ``"stereo"`` or ``"radius"``.
+    method: PositionMethod
+    #: The RMS reprojection error of a stereo position (px): the root of the mean of the
+    #: squared distances between the observed centre and the centre of the circle that the
+    #: position gives, over the two cameras. ``None`` for the method ``"radius"`` (the position
+    #: agrees with its one circle by construction).
+    reprojection_px: float | None
+    #: The frame (camera trigger) of the images.
+    frame: int = 0
+    #: The ball images of the position, for each camera that it uses.
+    images: Mapping[Camera, BallImage] = field(default_factory=dict)
+    #: The sum of the squared normalised centre residuals (x and y of each camera, divided by
+    #: the uncertainty of section 8.3 step 4). A chi-square with 1 degree of freedom for a
+    #: stereo position. ``None`` for the method ``"radius"``.
+    reprojection_chi2: float | None = None
+    #: The radius of each image less the radius that the position gives (px). The stereo
+    #: position does not use the radius, thus this is a free check of the consistency of the
+    #: radius with the distance. Empty for the method ``"radius"`` (zero by construction).
+    radius_residual_px: Mapping[Camera, float] = field(default_factory=dict)
+    #: The sum over the cameras of (``radius_residual_px`` / uncertainty of the radius)^2.
+    #: ``None`` for the method ``"radius"``.
+    radius_chi2: float | None = None
+    #: True if ``radius_chi2`` is more than ``AnalysisSettings.radius_chi2_max``: the radii of
+    #: the two images contradict the distance of the stereo position (for example a wrong pair
+    #: with a small reprojection error, or a saturated ball image). A marker for the quality
+    #: step; the step keeps the position. Always false for the method ``"radius"``. Added by the
+    #: review of task V4-T3.
+    radius_contradiction: bool = False
+
+    @property
+    def uncertainty_m(self) -> float:
+        """The square root of the largest eigenvalue of ``p_unit_cov`` (m)."""
+        return _largest_sigma(self.p_unit_cov)
+
+
+@dataclass(frozen=True, slots=True)
+class PositionFailure:
+    """A ball image or a pair without a position (section 8.3, cases that fail)."""
+
+    frame: int
+    #: The flash number. ``None`` for the ball at rest.
+    flash: int | None
+    #: The cameras of the images: ``("a", "b")`` for a pair.
+    cameras: tuple[Camera, ...]
+    reason: PositionFailureReason
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BallAtRest:
+    """The ball before the impact (section 8.3). ``analysis.json`` keeps it in the object
+    ``ball_at_rest`` (section 8.9).
+
+    With the status ``"none"`` (no camera found the ball at rest, or no position was possible),
+    the position, its covariance and the method are ``None``.
+    """
+
+    #: The centre of the ball in the unit frame (m): ``p0_unit`` of vision-frames.md section 7.
+    p_unit_m: np.ndarray | None
+    #: Its covariance (m^2).
+    p_unit_cov: np.ndarray | None
+    #: The same point in the fixture frame: ``R_unit_fixture^T (p_unit_m - t_unit_fixture)``.
+    #: ``None`` without a session calibration.
+    p_fixture_m: np.ndarray | None
+    #: ``"measured"`` (stereo), ``"estimated"`` (radius) or ``"none"``.
+    status: Literal["measured", "estimated", "none"]
+    #: ``"stereo"`` or ``"radius"``; ``None`` if the status is ``"none"``.
+    method: PositionMethod | None
+    #: The ball circle in each camera (px), ``None`` if the camera does not show it.
+    circles: Mapping[Camera, Circle | None]
+    #: From the associate step. Not in the file.
+    flashes_at_rest: int | None
+    #: The residuals of the position (as ``BallPosition``; additions of task V4-T3).
+    reprojection_px: float | None = None
+    radius_residual_px: Mapping[Camera, float] = field(default_factory=dict)
+    #: As ``BallPosition.radius_contradiction`` (added by the review of task V4-T3).
+    radius_contradiction: bool = False
+
+    @property
+    def uncertainty_m(self) -> float | None:
+        """``uncertainty_m`` of ``analysis.json``: the square root of the largest eigenvalue of
+        ``p_unit_cov`` (m). ``None`` without a position."""
+        return None if self.p_unit_cov is None else _largest_sigma(self.p_unit_cov)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BallPositions:
+    """The output of the position step (section 8.3)."""
+
+    #: One position for each flash of the moving ball, in the sequence of the times. One
+    #: method only (step 5).
+    moving: tuple[BallPosition, ...]
+    #: The ball before the impact.
+    at_rest: BallAtRest | None
+    #: ``"stereo"``, ``"radius"`` or ``"none"``: the method of the positions in ``moving``.
+    method: Literal["stereo", "radius", "none"]
+    #: The camera of the radius method, else ``None``.
+    radius_camera: Camera | None
+    #: The positions that ``moving`` does not contain (addition of task V4-T3): the radius
+    #: positions of the ball images without a stereo position, and with the method
+    #: ``"radius"`` the radius positions of the other camera and a single stereo position. The
+    #: fit does not use them; the quality step and the debug view can.
+    unused: tuple[BallPosition, ...] = ()
+    #: The ball images and pairs without a position, with the reason (addition of task V4-T3).
+    failures: tuple[PositionFailure, ...] = ()
+    #: True if the camera calibration does not apply to the two cameras (no camera
+    #: calibration, or a calibration of another image size for one camera, section 11.4).
+    #: Then only camera A gives positions: with its calibrated lens if the calibration has the
+    #: image size of camera A (as the associate step), else with the nominal lens.
+    nominal_lens: bool = False
+    #: True if ``moving`` has fewer than 2 positions: the fit cannot give a velocity from it.
+    #: The step keeps a single radius position in ``moving`` (method ``"radius"``); it is
+    #: also true for the method ``"none"`` (added by the review of task V4-T3).
+    too_few_positions: bool = False
+    #: ``Association.ambiguous`` and ``Association.reasons`` of the associate step, carried
+    #: here so that the later steps cannot lose them (added by the review of task V4-T3).
+    ambiguous: bool = False
+    ambiguous_reasons: tuple[str, ...] = ()
+
+
+def _largest_sigma(cov: np.ndarray) -> float:
+    c = np.asarray(cov, dtype=np.float64)
+    if not np.all(np.isfinite(c)):
+        return math.inf
+    return math.sqrt(max(float(np.linalg.eigvalsh(0.5 * (c + c.T))[-1]), 0.0))

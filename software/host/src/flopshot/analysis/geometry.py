@@ -14,13 +14,23 @@ Task V4-T2 (issue #84) adds what the associate step needs (section 8.2):
   a ball centre in camera A (section 8.2 step 7).
 - ``down_cam``: the nominal direction of gravity in a camera frame.
 
-Task V4-T3 adds the triangulation (section 12.1).
+Task V4-T3 (issue #85) adds what the position step needs (section 8.3):
+
+- ``ball_circles``: the circles of the images of balls at known positions in the unit frame,
+  NaN for a ball that is not in front of the camera.
+- ``triangulate_circles``: the stereo position of a ball from its circles in the two cameras,
+  with its covariance and its residuals (section 8.3 steps 2 and 4).
+- ``radius_points``: the position of a ball from its circle in one camera and the known ball
+  radius, with its covariance (section 8.3 steps 3 and 4).
 
 Image coordinates: (0, 0) is the centre of the top-left pixel, x to the right, y down
 (vision-frames.md section 4.1). Normalised coordinates: ``(X / Z, Y / Z)`` in the camera frame.
 """
 
 from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -327,3 +337,294 @@ def epipolar_distance_px(
     model = calibration.cameras.get("b")
     focal = model.fx_px if model is not None else FOCAL_NOMINAL_PX
     return num / np.where(den > 0.0, den, np.inf) * focal
+
+
+# --- The position of a ball (section 8.3, task V4-T3) -------------------------------------------
+
+#: The pose of a camera in the unit frame: ``(R_unit_cam, t_unit_cam)``, with
+#: ``p_unit = R_unit_cam @ p_cam + t_unit_cam``.
+Pose = tuple[np.ndarray, np.ndarray]
+
+#: The largest number of Gauss-Newton iterations of a stereo position. The mid-point of the
+#: two lines of sight is already exact for perfect circles (the sphere correction is exact),
+#: thus 2 iterations converge for real circles; the loop stops when the step is less than
+#: ``_GN_STEP_M``.
+_GN_ITERATIONS_MAX = 5
+_GN_STEP_M = 1e-10
+#: The steps of the numerical derivatives: of a position (m) and of a circle (px). The
+#: forward model (``sphere_circles``) is smooth; the inverse (``sphere_from_circles``) is exact
+#: to approximately 1e-8 px with distortion, thus 0.01 px gives the derivative to 1e-6.
+_DIFF_STEP_M = 1e-6
+_DIFF_STEP_PX = 0.01
+#: The largest condition number of the normal matrix of a stereo position.
+_COND_MAX = 1e12
+
+
+def pose_of(calibration: CameraCalibration, camera: Camera, t_unit_cam_b: np.ndarray) -> Pose:
+    """The pose of a camera: the identity for camera A (the unit frame is camera frame A),
+    ``R_unit_cam_b`` and ``t_unit_cam_b`` for camera B (vision-frames.md section 5.2)."""
+    if camera == "a":
+        return np.eye(3), np.zeros(3)
+    return (
+        np.asarray(calibration.R_unit_cam_b, dtype=np.float64),
+        np.asarray(t_unit_cam_b, dtype=np.float64).reshape(3),
+    )
+
+
+def ball_circles(
+    model: CameraModel, pose: Pose, p_unit_m: np.ndarray, radius_m: float = BALL_RADIUS_M
+) -> np.ndarray:
+    """The circles (n, 3: ``x``, ``y``, ``r`` in px) of the images of balls with the centres
+    ``p_unit_m`` (n, 3), with the definition of ``sphere_circles``. NaN for a ball whose
+    centre is not more than one ball radius in front of the camera (no image)."""
+    r_uc, t_uc = pose
+    p = np.atleast_2d(np.asarray(p_unit_m, dtype=np.float64))
+    pc = (p - t_uc) @ r_uc
+    with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+        out = sphere_circles(model, pc, radius_m)
+        front = pc[:, 2] > radius_m
+    out[~front] = np.nan
+    return out
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class StereoSolution:
+    """The result of ``triangulate_circles`` for n pairs of circles."""
+
+    #: The centres of the balls in the unit frame (n, 3) (m). NaN where ``reason`` is set.
+    p_unit_m: np.ndarray
+    #: Their covariances (n, 3, 3) (m^2).
+    p_unit_cov: np.ndarray
+    #: The observed centre less the centre of the circle of the position (n, 2, 2) (px): the
+    #: cameras A and B, then ``x`` and ``y``.
+    residual_px: np.ndarray
+    #: The sum of the squared residuals, each divided by its uncertainty (n,).
+    chi2: np.ndarray
+    #: The observed radius less the radius of the circle of the position (n, 2) (px).
+    radius_residual_px: np.ndarray
+    #: ``""`` for a position, else the reason of the failure (n,): ``non_finite``,
+    #: ``parallel`` or ``behind_camera``.
+    reason: np.ndarray
+
+    @property
+    def reprojection_px(self) -> np.ndarray:
+        """The RMS reprojection error (n,) (px): the root of the mean over the two cameras of
+        the squared distance between the observed and the predicted centre."""
+        return np.sqrt(np.sum(self.residual_px**2, axis=(1, 2)) / 2.0)
+
+
+def _valid_circles(c: np.ndarray, sigma: np.ndarray) -> np.ndarray:
+    with np.errstate(invalid="ignore"):
+        return (
+            np.all(np.isfinite(c), axis=1)
+            & (c[:, 2] > 0.0)
+            & np.all(np.isfinite(sigma), axis=1)
+            & np.all(sigma > 0.0, axis=1)
+        )
+
+
+def _safe_circles(model: CameraModel, c: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """The circles with a harmless circle at the principal point where ``ok`` is false (the
+    vectorised calculation must not see NaN or a zero radius)."""
+    dummy = np.array([model.cx_px, model.cy_px, 10.0])
+    return np.where(ok[:, None], c, dummy)
+
+
+def triangulate_circles(
+    models: Sequence[CameraModel],
+    poses: Sequence[Pose],
+    circles: Sequence[np.ndarray],
+    sigma_px: Sequence[np.ndarray],
+    *,
+    angle_min_rad: float,
+) -> StereoSolution:
+    """The stereo positions of balls from their circles in two cameras (vision-design.md
+    section 8.3 steps 1, 2 and 4).
+
+    ``models``, ``poses``, ``circles`` and ``sigma_px`` have one item for each of the two
+    cameras. ``circles[k]`` is (n, 3) (``x``, ``y``, ``r`` in px), ``sigma_px[k]`` (n,) the
+    standard uncertainty of ``x`` and of ``y``.
+
+    1. The line of sight of each circle: ``sphere_from_circles`` (the sphere correction).
+    2. The first value: the mid-point of the shortest segment between the two lines.
+    3. Gauss-Newton iterations that make the sum of the squared normalised differences between
+       the observed centres and the centres of the circles of the position a minimum (the
+       forward model ``ball_circles``, with the distortion). The radius is not used: it is a
+       separate check (``radius_residual_px``).
+    4. The covariance ``(J^T J)^-1`` of the normalised residuals: this is
+       ``J_p · diag(sigma^2) · J_p^T`` of section 8.3 step 4 for this estimate.
+
+    No exception for bad input: a pair with a value that is not finite gives ``non_finite``;
+    lines of sight with an angle less than ``angle_min_rad`` give ``parallel``; lines that
+    meet behind a camera, or a position that is not in front of the two cameras, give
+    ``behind_camera``.
+    """
+    m_a, m_b = models
+    c_a = np.atleast_2d(np.asarray(circles[0], dtype=np.float64)).reshape(-1, 3)
+    c_b = np.atleast_2d(np.asarray(circles[1], dtype=np.float64)).reshape(-1, 3)
+    n = c_a.shape[0]
+    s_a = np.broadcast_to(np.asarray(sigma_px[0], dtype=np.float64), (n,))
+    s_b = np.broadcast_to(np.asarray(sigma_px[1], dtype=np.float64), (n,))
+    reason = np.full(n, "", dtype=object)
+    ok = _valid_circles(c_a, s_a[:, None]) & _valid_circles(c_b, s_b[:, None])
+    reason[~ok] = "non_finite"
+    p = np.full((n, 3), np.nan)
+    cov = np.full((n, 3, 3), np.nan)
+    res_px = np.full((n, 2, 2), np.nan)
+    chi2 = np.full(n, np.nan)
+    rad = np.full((n, 2), np.nan)
+    if n == 0:
+        return StereoSolution(p, cov, res_px, chi2, rad, reason)
+
+    # Steps 1 and 2: the lines of sight in the unit frame and their mid-point.
+    lines = []
+    for model, (r_uc, t_uc), c in ((m_a, poses[0], c_a), (m_b, poses[1], c_b)):
+        safe = _safe_circles(model, c, ok)
+        d, _ = sphere_from_circles(model, safe[:, 0], safe[:, 1], safe[:, 2])
+        lines.append((np.asarray(t_uc, dtype=np.float64), d @ np.asarray(r_uc).T))
+    (o_a, d_a), (o_b, d_b) = lines
+    # A line of sight that is not finite (for example a lens model whose undistortion does not
+    # converge) is not a parallel line.
+    no_line = ok & ~(np.all(np.isfinite(d_a), axis=1) & np.all(np.isfinite(d_b), axis=1))
+    reason[no_line] = "non_finite"
+    ok &= ~no_line
+    with np.errstate(invalid="ignore", divide="ignore"):
+        cos_ab = np.einsum("ij,ij->i", d_a, d_b)
+        den = 1.0 - cos_ab * cos_ab
+        parallel = ok & ~(den > np.sin(angle_min_rad) ** 2)
+        reason[parallel] = "parallel"
+        w0 = o_a - o_b
+        da_w, db_w = d_a @ w0, d_b @ w0
+        s = (cos_ab * db_w - da_w) / den
+        u = (db_w - cos_ab * da_w) / den
+        behind = (reason == "") & ~((s > 0.0) & (u > 0.0))
+    reason[behind] = "behind_camera"
+    live = reason == ""
+    p[live] = 0.5 * ((o_a + s[live, None] * d_a[live]) + (o_b + u[live, None] * d_b[live]))
+
+    obs = np.concatenate([c_a[:, :2], c_b[:, :2]], axis=1)
+    sig = np.stack([s_a, s_a, s_b, s_b], axis=1)
+
+    def predict(pp: np.ndarray, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        pa = ball_circles(m_a, poses[0], pp)
+        pb = ball_circles(m_b, poses[1], pp)
+        k = np.tile(rows, pp.shape[0] // rows.size)
+        res = (np.concatenate([pa[:, :2], pb[:, :2]], axis=1) - obs[k]) / sig[k]
+        return res, np.stack([pa[:, 2], pb[:, 2]], axis=1)
+
+    def jacobian(pp: np.ndarray, rows: np.ndarray) -> np.ndarray:
+        steps = np.concatenate([np.eye(3), -np.eye(3)]) * _DIFF_STEP_M
+        shifted = (pp[None, :, :] + steps[:, None, :]).reshape(-1, 3)
+        res, _ = predict(shifted, rows)
+        res = res.reshape(6, pp.shape[0], 4)
+        return np.transpose((res[:3] - res[3:]) / (2.0 * _DIFF_STEP_M), (1, 2, 0))
+
+    # Step 3: Gauss-Newton.
+    for _ in range(_GN_ITERATIONS_MAX):
+        rows = np.flatnonzero(reason == "")
+        if rows.size == 0:
+            break
+        res, _ = predict(p[rows], rows)
+        jac = jacobian(p[rows], rows)
+        jtj = np.einsum("nki,nkj->nij", jac, jac)
+        good = np.all(np.isfinite(res), axis=1) & np.all(np.isfinite(jtj), axis=(1, 2))
+        reason[rows[~good]] = "behind_camera"
+        rows, res, jac, jtj = rows[good], res[good], jac[good], jtj[good]
+        if rows.size == 0:
+            break
+        cond = np.linalg.cond(jtj)
+        solvable = np.isfinite(cond) & (cond < _COND_MAX)
+        reason[rows[~solvable]] = "parallel"
+        rows, res, jac, jtj = rows[solvable], res[solvable], jac[solvable], jtj[solvable]
+        if rows.size == 0:
+            break
+        jtr = np.einsum("nki,nk->ni", jac, res)
+        step = np.linalg.solve(jtj, jtr[:, :, None])[:, :, 0]
+        p[rows] -= step
+        if float(np.max(np.abs(step))) < _GN_STEP_M:
+            break
+
+    # Step 4: the covariance and the residuals at the final position.
+    rows = np.flatnonzero(reason == "")
+    if rows.size:
+        res, r_pred = predict(p[rows], rows)
+        jac = jacobian(p[rows], rows)
+        jtj = np.einsum("nki,nkj->nij", jac, jac)
+        good = np.all(np.isfinite(res), axis=1) & np.all(np.isfinite(jtj), axis=(1, 2))
+        cond = np.where(good, np.linalg.cond(np.where(good[:, None, None], jtj, np.eye(3))), 0)
+        good &= np.isfinite(cond) & (cond < _COND_MAX)
+        bad_rows = rows[~good]
+        reason[bad_rows] = np.where(
+            np.all(np.isfinite(res[~good]), axis=1), "parallel", "behind_camera"
+        )
+        rows, res, jtj, r_pred = rows[good], res[good], jtj[good], r_pred[good]
+        cov[rows] = np.linalg.inv(jtj)
+        res_px[rows] = (-res * sig[rows]).reshape(-1, 2, 2)
+        chi2[rows] = np.sum(res * res, axis=1)
+        rad[rows] = np.stack([c_a[rows, 2], c_b[rows, 2]], axis=1) - r_pred
+    failed = reason != ""
+    p[failed] = np.nan
+    cov[failed] = np.nan
+    return StereoSolution(p, cov, res_px, chi2, rad, reason)
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RadiusSolution:
+    """The result of ``radius_points`` for n circles of one camera."""
+
+    #: The centres of the balls in the unit frame (n, 3) (m). NaN where ``reason`` is set.
+    p_unit_m: np.ndarray
+    #: Their covariances (n, 3, 3) (m^2).
+    p_unit_cov: np.ndarray
+    #: ``""`` for a position, else ``non_finite`` or ``behind_camera`` (n,).
+    reason: np.ndarray
+
+
+def radius_points(
+    model: CameraModel, pose: Pose, circles: np.ndarray, sigma_px: np.ndarray
+) -> RadiusSolution:
+    """The positions of balls from their circles in one camera and the known ball radius
+    (vision-design.md section 8.3 steps 1, 3 and 4).
+
+    ``circles`` (n, 3): ``x``, ``y``, ``r`` (px). ``sigma_px`` (n, 3): the standard uncertainty
+    of ``x``, ``y`` and ``r``. The distance from the optical centre to the centre of the ball is
+    ``BALL_RADIUS_M / sin(alpha)`` along the line of sight (``sphere_from_circles``). The
+    covariance is ``J · diag(sigma^2) · J^T`` with the derivatives ``J`` of the position for
+    ``x``, ``y`` and ``r`` (numerical, central differences of 0.01 px).
+    """
+    c = np.atleast_2d(np.asarray(circles, dtype=np.float64)).reshape(-1, 3)
+    n = c.shape[0]
+    sig = np.broadcast_to(np.asarray(sigma_px, dtype=np.float64), (n, 3))
+    reason = np.full(n, "", dtype=object)
+    ok = _valid_circles(c, sig)
+    reason[~ok] = "non_finite"
+    p = np.full((n, 3), np.nan)
+    cov = np.full((n, 3, 3), np.nan)
+    if n == 0 or not np.any(ok):
+        return RadiusSolution(p, cov, reason)
+    r_uc, t_uc = (np.asarray(v, dtype=np.float64) for v in pose)
+    safe = _safe_circles(model, c, ok)
+
+    def points(cc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            d, alpha = sphere_from_circles(model, cc[:, 0], cc[:, 1], cc[:, 2])
+            dist = BALL_RADIUS_M / np.sin(alpha)
+        p_cam = d * dist[:, None]
+        return p_cam @ r_uc.T + t_uc, p_cam[:, 2]
+
+    p_all, z = points(safe)
+    steps = np.concatenate([np.eye(3), -np.eye(3)]) * _DIFF_STEP_PX
+    shifted = (safe[None, :, :] + steps[:, None, :]).reshape(-1, 3)
+    q, _ = points(shifted)
+    q = q.reshape(6, n, 3)
+    jac = np.transpose((q[:3] - q[3:]) / (2.0 * _DIFF_STEP_PX), (1, 2, 0))  # (n, 3 pos, 3 in)
+    cov_all = np.einsum("nij,nj,nkj->nik", jac, sig * sig, jac)
+    with np.errstate(invalid="ignore"):
+        front = z > BALL_RADIUS_M
+    finite = np.all(np.isfinite(p_all), axis=1) & np.all(np.isfinite(cov_all), axis=(1, 2))
+    reason[ok & ~finite] = "non_finite"
+    reason[ok & finite & ~front] = "behind_camera"
+    good = reason == ""
+    p[good] = p_all[good]
+    cov[good] = cov_all[good]
+    return RadiusSolution(p, cov, reason)

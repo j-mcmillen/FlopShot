@@ -15,7 +15,9 @@ Vision 4 builds this package. At this time it contains:
 - ``detect``: the detector interface and the first detector (section 7). Task V4-T1.
 - ``associate``: step 2, the flash numbers, the ball at rest and the stereo pairs (section
   8.2). Task V4-T2.
+- ``position``: step 3, the position of the ball at each flash and of the ball at rest, with
+  a covariance (section 8.3). Task V4-T3 (issue #85).
 
-The other steps (sections 8.3 to 10) and ``analyse_record`` (section 12.2) come with the later
+The other steps (sections 8.4 to 10) and ``analyse_record`` (section 12.2) come with the later
 tasks of Vision 4. The package does not import Qt (vision-design.md section 4.3).
 """

@@ -4,8 +4,8 @@ All values are first values. The analysis result records the version (``settings
 section 12.2): change ``SETTINGS_VERSION`` when a value changes.
 
 Task V4-T2 (issue #84) makes this module with the values of the associate step (section 8.2)
-and ``centre_sigma_floor_px`` (section 8.3; the associate step also uses it). The later tasks
-add their own values.
+and ``centre_sigma_floor_px`` (section 8.3; the associate step also uses it). Task V4-T3 (issue
+#85) adds the values of the position step (section 8.3). The later tasks add their own values.
 """
 
 from __future__ import annotations
@@ -16,8 +16,12 @@ from dataclasses import dataclass
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
 #: search limits, the launch time from the hints. 0.2.1: detector 1.2.0 (merged observations are
 #: candidates for moving images): ``lines_evaluated_max`` 150 to 300, the new values
-#: ``rest_zone_margin_radii`` and ``rest_count_tolerance``.
-SETTINGS_VERSION = "0.2.1"
+#: ``rest_zone_margin_radii`` and ``rest_count_tolerance``. 0.3.0: the values of the position
+#: step (section 8.3, task V4-T3). 0.3.1: the review of the position step (pull request #175):
+#: the reprojection gate is a chi-square gate with a pixel ceiling of 5 px (was 2 px), the
+#: marker of a radius that contradicts a stereo position, the distance range of a position.
+#: 0.3.2: the merge of the values 0.2.1 of the associate step into the position step.
+SETTINGS_VERSION = "0.3.2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,3 +144,33 @@ class AnalysisSettings:
     #: agree: a chi-square of the difference above this value adds ``motion_fail_penalty``.
     motion_chi2_max: float = 100.0
     motion_fail_penalty: float = 6.0
+
+    # --- Step 3: position (section 8.3) ---
+    #: A stereo position with a larger reprojection chi-square (the normalised centre
+    #: residuals, 1 degree of freedom) is removed (section 8.3, cases that fail). 10.83: the
+    #: chi-square of 1 degree of freedom with the probability 0.001 above it, thus 1 correct
+    #: pair in 1000 is removed if the reported uncertainties are honest.
+    reprojection_chi2_max: float = 10.83
+    #: A ceiling of the RMS reprojection error (px) for a stereo position, also when the
+    #: reported uncertainties are large (then the chi-square gate is weak). A pair that passes
+    #: the chi-square gate has an RMS error of at most sqrt(10.83 / 2) x the larger
+    #: uncertainty: 4.65 px for 2 px. Thus 5 px removes no such pair for uncertainties up to
+    #: 2.15 px.
+    reprojection_max_px: float = 5.0
+    #: ``radius_chi2`` of a stereo position (2 degrees of freedom) above this value sets
+    #: ``radius_contradiction``. 13.82: the probability 0.001 above it.
+    radius_chi2_max: float = 13.82
+    #: A position nearer to camera A or farther from it is a failure (``out_of_range``). A
+    #: limit of sanity, not of accuracy: the session distance is 0.5 m to 0.7 m (section 9.9),
+    #: and the ball moves less than 0.3 m toward or away from the unit in the view.
+    position_distance_min_m: float = 0.2
+    position_distance_max_m: float = 1.5
+    #: The smallest angle between the two lines of sight of a stereo position (degrees). With a
+    #: smaller angle the depth is not defined (``parallel``). The smallest real angle is
+    #: approximately 8 degrees (baseline 0.10 m at 0.7 m).
+    stereo_angle_min_deg: float = 1.0
+    #: A ball at rest with a saturated part above ``rest_saturated_limit`` can have a radius
+    #: that is too large (blooming, section 7.3). Its radius uncertainty for the method
+    #: ``"radius"`` is then at least this part of the radius (the bias of an edge fit, section
+    #: 7.3 step 7).
+    rest_saturated_r_sigma_ratio: float = 0.02
