@@ -1042,6 +1042,7 @@ The OpenGolfSim output (issue #59) sends the shot data of an analysis result to 
 - In the app, the output gets a result only after its `analysis.json` is on the disk (section 12.1). Thus each result that the output can send is in the record folder.
 - No program changes or deletes that file (section 12.2). Thus the result that went to OpenGolfSim stays.
 - The file gives the value status of each value. The output decides what it sends for each status.
+- The rule of the first item is the rule of the live output. The command `flopshot-opengolfsim-send` ([OpenGolfSim shot output](opengolfsim-output.md), section 8) sends the results of a recorded session, also with `origin` `"replay"`, only when the user starts it. It is not the live output. It reads the current result of section 12.2 and changes no file.
 
 The record of a send (which file, the values that the output sent, the answer of OpenGolfSim) is the work of issue #59. [The vision frames](vision-frames.md), section 10.1, give the relation of each shot data key to its OpenGolfSim field: the unit conversion (a speed in m/s divided by 0.44704 gives mph) and the signs.
 

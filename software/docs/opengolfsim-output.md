@@ -100,3 +100,42 @@ The first plugin does not:
 - replace shot calculation;
 - make a hardware false trigger into a shot;
 - send missed shots or incomplete records.
+
+## 8. Send a recorded session (`flopshot-opengolfsim-send`)
+
+The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the reader and the transport of this document: `shot_result_from_analysis(..., require_live=False)` and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
+
+    flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
+                              [--timeout 2] [--analyse] [--dry-run] [--allow-estimated]
+                              [--missing-hla-as-zero] [--spin-if-none RPM]
+
+For each shot record, the command reads the current result: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md)). It sends one shot line for each record, on one connection for each shot.
+
+Rule of the values. The conversion of section 4 changes a value with the status `"none"` into `0.0`. For the spin axis that is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
+
+| Value | Sent by default | Option |
+| --- | --- | --- |
+| Ball speed, VLA | `"measured"` only | `--allow-estimated`: also `"estimated"` |
+| HLA | `"measured"` only | `--allow-estimated`: also `"estimated"`. `--missing-hla-as-zero`: a record with HLA `"none"` goes with HLA 0. |
+| Spin rate | `"measured"` or `"estimated"` (until Vision 8 the spin rate comes from the spin model and is always `"estimated"`) | `--spin-if-none RPM`: a record with spin rate `"none"` goes with this spin rate |
+| Spin axis | Each status; `"none"` goes as 0 | - |
+
+A record that the rule refuses is not sent. Its line tells the reason and the option.
+
+The command never sends: a missed-shot record, a record with the label false trigger or bad capture, a record of a manual trigger (`is_eligible_record`), or a result with `result` `"failed"`. The capture checks of `is_eligible_record` (`checks.verdict`, the ball in the two cameras, the controller record) are a gate of the live output only. For a recorded result the analysis examined the images, and the value status is the gate. The line of the record shows the capture check as a note.
+
+Other rules:
+
+- `--analyse` first does the analysis with the code of `flopshot-analyse` for each selected shot record that has no result. That analysis takes the session lock while it writes. If an app has the session open, the command stops with the exit status 3 and sends nothing.
+- Without `--analyse` the command only reads. It does not take the session lock and it changes no file of the session.
+- `--dry-run` prints each shot line that the command would send, and opens no connection.
+- If the connection fails (refused, timed out), the command does not try the next records. An answer of OpenGolfSim that refuses one shot does not stop the next records.
+- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary.
+
+Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, manual trigger) do not change the exit status.
+
+From a synthetic session to OpenGolfSim in three commands (the host README gives the details):
+
+    uv run flopshot-synth session data --seed 7 --shots 3 --scale 0.25
+    uv run flopshot-analyse data\<session folder>
+    uv run flopshot-opengolfsim-send data\<session folder> --allow-estimated --missing-hla-as-zero
