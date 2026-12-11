@@ -10,6 +10,9 @@
   (as ``flopshot-record``), or no cameras with ``--no-cameras``. ``--camera-mode trigger``
   opens them in trigger mode (the cameras need the hardware trigger, camera probe #26): only
   trigger mode gives the watch frames and the watch flashes of the tee watcher.
+- ``--opengolfsim`` (issue #61): the OpenGolfSim output is on from the start
+  (``--opengolfsim-host``, ``--opengolfsim-port``). Without it the output is off until the
+  user pushes Connect in the OpenGolfSim tab of the settings window.
 
 The entry point (``flopshot/__main__.py``) calls ``flopshot.cameras.prepare_environment()``
 before this module is imported.
@@ -61,6 +64,11 @@ class AppOptions:
     play_every: float | None = None
     speed: float = 1.0
     play_calibration: int = 0
+    #: ``--opengolfsim``: the OpenGolfSim output is on from the start (issue #61). Host and
+    #: port: the options, else the values of the OpenGolfSim tab (default 127.0.0.1:3111).
+    opengolfsim: bool = False
+    opengolfsim_host: str | None = None
+    opengolfsim_port: int | None = None
 
 
 #: The modes of the real cameras (``--camera-mode``).
@@ -199,6 +207,7 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
             "Simulated controller (not the firmware) and test cameras. After R, the simulated "
             f"controller gives a shot each {options.every:g} s.",
         )
+    start_opengolfsim(window, options)
     if options.start_dialog:
         QTimer.singleShot(0, window.start_session_dialog)
     old_handler = install_console_interrupt(window)
@@ -213,6 +222,23 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
         shutdown(proxy)
         cleanup()
     return int(code)
+
+
+def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
+    """``--opengolfsim``: the OpenGolfSim output is on from the start of the app (it connects
+    when the session starts). Without the option the output is off until the user pushes
+    Connect in the OpenGolfSim tab."""
+    if not options.opengolfsim:
+        return
+    control = window.opengolfsim
+    control.start_from_option(options.opengolfsim_host, options.opengolfsim_port)
+    where = f"{control.settings.host}:{control.settings.port}"
+    window.messages.add(
+        "info",
+        "opengolfsim",
+        f"OpenGolfSim output on (--opengolfsim): {where}. It connects when the session starts. "
+        "Menu Connection, OpenGolfSim shows the state.",
+    )
 
 
 def install_console_interrupt(window: MainWindow) -> Any:

@@ -50,6 +50,7 @@ from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.labels_bar import LabelsBar
 from flopshot.ui.last_shot import ChecksList, ImagePair, VerdictBar
 from flopshot.ui.messages import MessagePanel
+from flopshot.ui.opengolfsim_panel import OpenGolfSimControl
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.radar_plot import RadarPlot
 from flopshot.ui.session_dialog import SessionDialog
@@ -127,6 +128,9 @@ class MainWindow(QMainWindow):
             # The tee settings of an earlier session: the windows start an edit from them. The
             # app does not send them (the tee watcher starts off in each session).
             proxy.remembered_tee_watch = load_remembered(store)
+        # The OpenGolfSim output of this run of the app (issue #61): off until the user pushes
+        # Connect in the OpenGolfSim tab of the settings window, or the option --opengolfsim.
+        self.opengolfsim = OpenGolfSimControl(proxy, store, self)
         self._build()
         self._build_menus()
         self._connect_events()
@@ -252,6 +256,10 @@ class MainWindow(QMainWindow):
             action = QAction(text, self)
             action.triggered.connect(lambda _=False, t=target: self.reconnect(t))
             connection.addAction(action)
+        connection.addSeparator()
+        self.opengolfsim_action = QAction("OpenGolfSim...", self)
+        self.opengolfsim_action.triggered.connect(self.open_opengolfsim)
+        connection.addAction(self.opengolfsim_action)
 
     def _connect_events(self) -> None:
         ev = self.proxy.events
@@ -550,7 +558,13 @@ class MainWindow(QMainWindow):
     # ================================================================== other windows
 
     def open_settings(self) -> None:
-        settings_window.open_settings(self, self.proxy)
+        settings_window.open_settings(self, self.proxy, opengolfsim=self.opengolfsim)
+
+    def open_opengolfsim(self) -> None:
+        """Menu Connection: the settings window with the OpenGolfSim tab in front."""
+        settings_window.open_settings(
+            self, self.proxy, opengolfsim=self.opengolfsim, tab="OpenGolfSim"
+        )
 
     def open_browser(self) -> None:
         root = self.data_root if self.data_root is not None else default_data_root()

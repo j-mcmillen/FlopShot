@@ -1,6 +1,6 @@
 """Settings window (design 10.2, issue #35).
 
-A non-modal dialog with four tabs:
+A non-modal dialog with five tabs:
 
 - Controller: the controller settings from ``get`` with their ranges (controller-link 7.3).
   Apply sends ``ChangeSetting`` for each value that the user changed. Each
@@ -14,6 +14,9 @@ A non-modal dialog with four tabs:
   "Yes" answer of the confirmation dialog sends ``BenchArm(seconds, confirmed=True)``. No key
   starts the bench arm: the answers have no mnemonic ("Yes", not "&Yes"), the default answer
   is "No", and the window checks the state again after the answer.
+- OpenGolfSim (issue #61, only with the control of the main window): connect and disconnect
+  the OpenGolfSim output, its host, port and switches, its status and the test shot
+  (ui/opengolfsim_panel.py).
 
 The window only sends commands to the core through the app proxy. It never sends link
 commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window) and does not
@@ -60,6 +63,7 @@ from PySide6.QtWidgets import (
 from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
 from flopshot.core import commands as cmd
 from flopshot.ui import tee_settings as tee
+from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
 from flopshot.ui.status import can_be_armed
 
 if TYPE_CHECKING:
@@ -1095,6 +1099,7 @@ class SettingsWindow(QDialog):
         proxy: SettingsProxy,
         *,
         clock: Callable[[], int] | None = None,
+        opengolfsim: OpenGolfSimControl | None = None,
     ) -> None:
         super().__init__(parent)
         if clock is None:
@@ -1116,6 +1121,11 @@ class SettingsWindow(QDialog):
         self.tabs.addTab(self.cameras_tab, "Cameras")
         self.tabs.addTab(self.session_tab, "Session")
         self.tabs.addTab(self.strobe_tab, "Strobe")
+        #: The OpenGolfSim output (issue #61): with the control of the main window only.
+        self.opengolfsim_tab: OpenGolfSimTab | None = None
+        if opengolfsim is not None:
+            self.opengolfsim_tab = OpenGolfSimTab(opengolfsim, self)
+            self.tabs.addTab(self.opengolfsim_tab, "OpenGolfSim")
 
         self.message_label = QLabel("", self)
         self.message_label.setObjectName("message_label")
@@ -1241,6 +1251,8 @@ class SettingsWindow(QDialog):
             return
         self._closed = True
         self.strobe_tab.countdown.stop()
+        if self.opengolfsim_tab is not None:
+            self.opengolfsim_tab.detach()
         for signal, slot in self._connections:
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)
@@ -1273,13 +1285,26 @@ def find_settings(parent: QWidget | None) -> SettingsWindow | None:
     return None
 
 
-def open_settings(parent: QWidget | None, app_proxy: SettingsProxy) -> None:
-    """Open the settings window, or bring the open one to the front (one window only)."""
+def open_settings(
+    parent: QWidget | None,
+    app_proxy: SettingsProxy,
+    *,
+    opengolfsim: OpenGolfSimControl | None = None,
+    tab: str | None = None,
+) -> SettingsWindow:
+    """Open the settings window, or bring the open one to the front (one window only).
+    ``opengolfsim``: the control of the OpenGolfSim tab (the main window gives it). ``tab``: the
+    title of the tab to show (for example "OpenGolfSim")."""
     window = find_settings(parent)
     if window is None:
-        window = SettingsWindow(parent, app_proxy)
+        window = SettingsWindow(parent, app_proxy, opengolfsim=opengolfsim)
         if parent is None:
             _open_windows.add(window)
+    if tab is not None:
+        for index in range(window.tabs.count()):
+            if window.tabs.tabText(index) == tab:
+                window.tabs.setCurrentIndex(index)
     window.show()
     window.raise_()
     window.activateWindow()
+    return window
