@@ -873,6 +873,19 @@ def test_a_value_that_is_not_a_finite_number_names_the_value(
     assert "the spin axis has no valid value ('12')" in capsys.readouterr().out
 
 
+def test_a_value_out_of_the_plausible_range_is_not_sent_and_the_line_names_it(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    one = _record(session, 1)
+    values = _measured(one)
+    values["vla_deg"] = (70.0, "measured")
+    _add_result(one, **values)
+    assert _run(session, *SEND_ALL, "--records", "1", "--dry-run") == 1
+    out = capsys.readouterr().out
+    assert "record 0001: not sent: analysis_2.json" in out
+    assert "the VLA 70 deg is out of the plausible range (-10 to 60 deg)" in out
+
+
 def test_a_result_without_a_version_number_does_not_count_and_the_line_tells_it(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

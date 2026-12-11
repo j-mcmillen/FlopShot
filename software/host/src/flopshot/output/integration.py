@@ -2,6 +2,11 @@
 
 Bridges completed ``ShotRecord`` / ``analysis.json`` shot results to
 ``OpenGolfSimOutput`` without modifying capture assembly or raw recording.
+
+The rule of the values (what is sent for each value status, the plausible ranges) is in
+``flopshot.output.shotvalues``; ``OpenGolfSimConfig`` gives its options for the live output.
+A shot record that is not sent for its values gives one status text and one message with the
+reason (docs/opengolfsim-output.md, section 4).
 """
 
 from __future__ import annotations
@@ -27,13 +32,53 @@ from flopshot.output.opengolfsim import (
     OpenGolfSimShot,
     validate_endpoint,
 )
+from flopshot.output.shotvalues import (
+    DEFAULT_SPIN_IF_NONE,
+    DEFAULT_SPIN_RPM,
+    FORMAT_ANALYSIS,
+    HLA_IF_NONE_REFUSE,
+    HLA_IF_NONE_ZERO,
+    MAX_SPIN_RPM,
+    MPS_PER_MPH,
+    ORIGIN_LIVE,
+    REASON_NO_SPIN_LIVE,
+    REFUSE_HLA_NONE,
+    REFUSE_PARTIAL,
+    REFUSE_SPIN_NONE,
+    REFUSE_STATUS,
+    SPIN_IF_NONE_POLICIES,
+    STATUS_ESTIMATED,
+    ShotDecision,
+    ShotResult,
+    ValueRules,
+    check_result,
+    decide_shot,
+)
 from flopshot.storage.model import MissedRecord, ShotRecord
+
+__all__ = [
+    "ANALYSIS_FILENAME",
+    "CLOSE_WAIT_S",
+    "FORMAT_ANALYSIS",
+    "MAX_TIMEOUT_S",
+    "MPS_PER_MPH",
+    "OpenGolfSimBridge",
+    "OpenGolfSimConfig",
+    "OpenGolfSimSnapshot",
+    "ShotDecision",
+    "ShotResult",
+    "ValueRules",
+    "decide_shot",
+    "is_eligible_record",
+    "live_reason",
+    "load_live_analysis",
+    "load_live_analysis_result",
+    "shot_result_from_analysis",
+]
 
 log = logging.getLogger(__name__)
 
-MPS_PER_MPH = 0.44704
 ANALYSIS_FILENAME = "analysis.json"
-FORMAT_ANALYSIS = "flopshot-analysis"
 
 MAX_TIMEOUT_S = 10.0
 """The longest ``OpenGolfSimConfig.timeout_s`` (connect, write, wait for the answer). A worker
@@ -42,78 +87,19 @@ CLOSE_WAIT_S = 0.5
 """The longest wait of ``OpenGolfSimBridge.close()`` (the app end) for the worker thread. The
 persistent worker ends within about ``IO_SLICE_S`` (0.1 s)."""
 
+#: The reasons of ``is_eligible_record`` that stay quiet (debug log only): the user made the
+#: record so (a label, a manual trigger) or it is not a shot. Each other reason is shown.
+QUIET_REASONS = (
+    "missed record",
+    "not a shot record",
+    "false trigger",
+    "bad capture",
+    "manual trigger",
+)
+
 MessageLevel = Literal["info", "warning", "error"]
 ShotAnalyzer = Callable[[ShotRecord], "ShotResult | Mapping[str, Any] | None"]
 OutputFactory = Callable[..., OpenGolfSimOutput]
-
-
-def _check_real(value: object, name: str, *, non_negative: bool = False) -> float:
-    if not isinstance(value, numbers.Real) or isinstance(value, bool):
-        raise ValueError(f"{name} must be a number")
-    num = float(value)
-    if not math.isfinite(num):
-        raise ValueError(f"{name} must be finite")
-    if non_negative and num < 0:
-        raise ValueError(f"{name} must not be negative")
-    return num
-
-
-@dataclass(frozen=True, slots=True)
-class ShotResult:
-    """FlopShot shot metrics in SI/RPM units before simulator conversion."""
-
-    ball_speed_mps: float
-    vla_deg: float
-    hla_deg: float = 0.0
-    spin_rate_rpm: float = 0.0
-    spin_axis_deg: float = 0.0
-    club_speed_mps: float | None = None
-    record_number: int | None = None
-    source: str = "live"
-    analysis_file: str | None = None
-
-    def __post_init__(self) -> None:
-        _check_real(self.ball_speed_mps, "ball_speed_mps", non_negative=True)
-        _check_real(self.vla_deg, "vla_deg")
-        _check_real(self.hla_deg, "hla_deg")
-        _check_real(self.spin_rate_rpm, "spin_rate_rpm", non_negative=True)
-        _check_real(self.spin_axis_deg, "spin_axis_deg")
-        if self.club_speed_mps is not None:
-            _check_real(self.club_speed_mps, "club_speed_mps", non_negative=True)
-
-    def to_opengolfsim(self) -> OpenGolfSimShot:
-        """Convert SI shot data to OpenGolfSim imperial payload."""
-        return OpenGolfSimShot(
-            ball_speed_mph=float(self.ball_speed_mps) / MPS_PER_MPH,
-            vertical_launch_angle_deg=float(self.vla_deg),
-            horizontal_launch_angle_deg=float(self.hla_deg),
-            spin_speed_rpm=float(self.spin_rate_rpm),
-            spin_axis_deg=float(self.spin_axis_deg),
-        )
-
-
-def _extract_value(
-    shot_obj: Mapping[str, Any],
-    key: str,
-    *,
-    allowed_statuses: tuple[str, ...],
-    non_negative: bool = False,
-) -> tuple[float | None, str]:
-    entry = shot_obj.get(key)
-    if not isinstance(entry, Mapping):
-        return None, "missing"
-    status = entry.get("status")
-    if status == "none":
-        return None, "none"
-    if status not in allowed_statuses:
-        return None, str(status)
-    raw_val = entry.get("value")
-    if not isinstance(raw_val, numbers.Real) or isinstance(raw_val, bool):
-        return None, "invalid"
-    val = float(raw_val)
-    if not math.isfinite(val) or (non_negative and val < 0):
-        return None, "invalid"
-    return val, str(status)
 
 
 def shot_result_from_analysis(
@@ -123,65 +109,45 @@ def shot_result_from_analysis(
     analysis_file: str | None = ANALYSIS_FILENAME,
     require_live: bool = True,
     allow_estimated: bool = False,
+    rules: ValueRules | None = None,
 ) -> ShotResult | None:
-    """Build a ``ShotResult`` from an ``analysis.json`` object (format §12.9)."""
-    if not isinstance(data, Mapping):
-        return None
-    if data.get("format") != FORMAT_ANALYSIS:
-        return None
-    fmt_ver = data.get("format_version")
-    if isinstance(fmt_ver, bool) or fmt_ver != 1:
-        return None
-    origin = data.get("origin")
-    if require_live and origin != "live":
-        return None
-    result_state = data.get("result")
-    allowed_results = ("ok", "partial") if allow_estimated else ("ok",)
-    if result_state not in allowed_results:
-        return None
-    shot_obj = data.get("shot")
-    if not isinstance(shot_obj, Mapping):
-        return None
+    """Build a ``ShotResult`` from an ``analysis.json`` object (format §12.9), or None.
 
-    launch_statuses = ("measured", "estimated") if allow_estimated else ("measured",)
-    optional_statuses = ("measured", "estimated")
+    The rule of the values of ``flopshot.output.shotvalues`` (``decide_shot``). Without
+    ``rules``: the origin ``"live"`` only (each origin if not ``require_live``), estimated
+    values only with ``allow_estimated``, an HLA ``"none"`` as 0 with a note, a spin rate
+    ``"none"`` with the policy ``DEFAULT_SPIN_IF_NONE``. Use ``decide_shot`` for the reason of
+    a refusal."""
+    if rules is None:
+        rules = ValueRules(
+            allow_estimated=allow_estimated,
+            origins=(ORIGIN_LIVE,) if require_live else None,
+        )
+    return decide_shot(data, rules, record_number=record_number, analysis_file=analysis_file).result
 
-    ball_speed, _ = _extract_value(
-        shot_obj, "ball_speed_mps", allowed_statuses=launch_statuses, non_negative=True
-    )
-    vla, _ = _extract_value(shot_obj, "vla_deg", allowed_statuses=launch_statuses)
-    if ball_speed is None or vla is None:
-        return None
 
-    hla, hla_status = _extract_value(shot_obj, "hla_deg", allowed_statuses=optional_statuses)
-    spin_rate, spin_status = _extract_value(
-        shot_obj, "spin_rate_rpm", allowed_statuses=optional_statuses, non_negative=True
-    )
-    spin_axis, axis_status = _extract_value(
-        shot_obj, "spin_axis_deg", allowed_statuses=optional_statuses
-    )
-    club_speed, _ = _extract_value(
-        shot_obj, "club_speed_mps", allowed_statuses=optional_statuses, non_negative=True
-    )
-    if "invalid" in (hla_status, spin_status, axis_status):
-        return None
-
-    rec_num = record_number
-    if rec_num is None:
-        raw_rec = data.get("record")
-        if isinstance(raw_rec, int) and not isinstance(raw_rec, bool):
-            rec_num = raw_rec
-
-    return ShotResult(
-        ball_speed_mps=ball_speed,
-        vla_deg=vla,
-        hla_deg=0.0 if hla is None else hla,
-        spin_rate_rpm=0.0 if spin_rate is None else spin_rate,
-        spin_axis_deg=0.0 if spin_axis is None else spin_axis,
-        club_speed_mps=club_speed,
-        record_number=rec_num,
-        source=str(origin or "live"),
-        analysis_file=analysis_file,
+def load_live_analysis(
+    record_folder: Path,
+    rules: ValueRules | None = None,
+    *,
+    record_number: int | None = None,
+) -> ShotDecision:
+    """The rule of the values for ``analysis.json`` of a finished record folder."""
+    path = Path(record_folder) / ANALYSIS_FILENAME
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ShotDecision(
+            None, reason="no live analysis result (analysis.json)", refusal="no file"
+        )
+    except (OSError, UnicodeDecodeError) as exc:
+        return ShotDecision(None, reason=f"analysis.json cannot be read ({exc})", refusal="file")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return ShotDecision(None, reason=f"analysis.json is not JSON ({exc})", refusal="file")
+    return decide_shot(
+        data, rules or ValueRules(), record_number=record_number, analysis_file=ANALYSIS_FILENAME
     )
 
 
@@ -192,26 +158,39 @@ def load_live_analysis_result(
     allow_estimated: bool = False,
 ) -> ShotResult | None:
     """Read ``analysis.json`` from a finished record folder if live and eligible."""
-    path = Path(record_folder) / ANALYSIS_FILENAME
-    try:
-        raw = path.read_text(encoding="utf-8")
-        data = json.loads(raw)
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return None
-    if not isinstance(data, Mapping):
-        return None
-    return shot_result_from_analysis(
-        data,
-        record_number=record_number,
-        analysis_file=ANALYSIS_FILENAME,
-        require_live=True,
-        allow_estimated=allow_estimated,
-    )
+    rules = ValueRules(allow_estimated=allow_estimated)
+    return load_live_analysis(record_folder, rules, record_number=record_number).result
+
+
+def live_reason(decision: ShotDecision) -> str:
+    """The reason of a refusal for the user of the live output (with the setting to change)."""
+    reason = decision.reason or "not sent"
+    if decision.refusal == REFUSE_SPIN_NONE:
+        return f"{reason}: {REASON_NO_SPIN_LIVE}"
+    if (decision.refusal == REFUSE_STATUS and decision.status == STATUS_ESTIMATED) or (
+        decision.refusal == REFUSE_PARTIAL
+    ):
+        return f"{reason} (allow estimated values to send it)"
+    if decision.refusal == REFUSE_HLA_NONE:
+        return f"{reason} (direction not measured)"
+    return reason
 
 
 @dataclass(frozen=True, slots=True)
 class OpenGolfSimConfig:
-    """Configuration for the OpenGolfSim output integration."""
+    """Configuration for the OpenGolfSim output integration.
+
+    The rule of the values (``flopshot.output.shotvalues``):
+
+    - ``allow_estimated`` (default True: most shots are estimated today): also send an
+      estimated ball speed, VLA, HLA and spin rate, and a ``"partial"`` result. Off: ball speed
+      and VLA must be measured, HLA and spin rate measured or absent. The spin of the spin model
+      (method ``"model"``) goes in both positions: it is the only spin until Vision 8.
+    - ``hla_if_none``: ``"zero"`` (default: send 0 with the note "direction not measured: sent
+      as 0") or ``"refuse"``.
+    - ``spin_if_none``: ``"refuse"`` (default ``DEFAULT_SPIN_IF_NONE``: do not send, the reason
+      is "no spin: select a club"), ``"default"`` (send ``spin_default_rpm``) or ``"zero"``.
+    """
 
     enabled: bool = False
     host: str = DEFAULT_HOST
@@ -219,8 +198,11 @@ class OpenGolfSimConfig:
     timeout_s: float = 2.0
     persistent: bool = True
     send_manual: bool = False
-    allow_estimated: bool = False
+    allow_estimated: bool = True
     max_queue: int = DEFAULT_MAX_QUEUE
+    hla_if_none: str = HLA_IF_NONE_ZERO
+    spin_if_none: str = DEFAULT_SPIN_IF_NONE
+    spin_default_rpm: float = DEFAULT_SPIN_RPM
 
     def __post_init__(self) -> None:
         clean_host, clean_port = validate_endpoint(self.host, self.port)
@@ -238,11 +220,34 @@ class OpenGolfSimConfig:
             or self.max_queue < 1
         ):
             raise ValueError("max_queue must be a positive integer")
+        if self.hla_if_none not in (HLA_IF_NONE_ZERO, HLA_IF_NONE_REFUSE):
+            raise ValueError("hla_if_none must be 'zero' or 'refuse'")
+        if self.spin_if_none not in SPIN_IF_NONE_POLICIES:
+            raise ValueError(f"spin_if_none must be one of {', '.join(SPIN_IF_NONE_POLICIES)}")
+        if (
+            not isinstance(self.spin_default_rpm, numbers.Real)
+            or isinstance(self.spin_default_rpm, bool)
+            or not 0 <= float(self.spin_default_rpm) <= MAX_SPIN_RPM
+        ):
+            raise ValueError(f"spin_default_rpm must be from 0 to {MAX_SPIN_RPM:.0f} rpm")
+
+    def value_rules(self) -> ValueRules:
+        """The options of the rule of the values for the live output."""
+        return ValueRules(
+            allow_estimated=self.allow_estimated,
+            origins=(ORIGIN_LIVE,),
+            hla_if_none=self.hla_if_none,
+            spin_if_none=self.spin_if_none,
+            spin_default_rpm=float(self.spin_default_rpm),
+        )
 
 
 @dataclass(frozen=True, slots=True)
 class OpenGolfSimSnapshot:
-    """Latest OpenGolfSim output status for core events and UI."""
+    """Latest OpenGolfSim output status for core events and UI.
+
+    ``notes``: the notes of the last sent shot (what the rule of the values replaced).
+    ``last_refusal``: the text of the last shot record that was not sent, with its reason."""
 
     enabled: bool
     connected: bool
@@ -253,6 +258,8 @@ class OpenGolfSimSnapshot:
     last_error: str | None = None
     last_sent_record: int | None = None
     last_result: dict[str, Any] | None = None
+    notes: tuple[str, ...] = ()
+    last_refusal: str | None = None
 
 
 def is_eligible_record(record: object, *, allow_manual: bool = False) -> tuple[bool, str]:
@@ -318,7 +325,12 @@ class OpenGolfSimBridge:
         self._last_error: str | None = None
         self._last_sent_record: int | None = None
         self._last_result: dict[str, Any] | None = None
-        self._pending_records: list[int | None] = []
+        #: The record (None: a test shot) and the notes of each shot in the output queue.
+        self._pending_records: list[tuple[int | None, tuple[str, ...]]] = []
+        #: The records whose outcome was reported as "not sent" (one report for each record).
+        self._refused_records: set[int] = set()
+        self._notes: tuple[str, ...] = ()
+        self._last_refusal: str | None = None
         #: The number of the current output; a status of an older output is ignored.
         self._generation = 0
 
@@ -346,6 +358,8 @@ class OpenGolfSimBridge:
             last_error=self._last_error,
             last_sent_record=self._last_sent_record,
             last_result=dict(self._last_result) if self._last_result is not None else None,
+            notes=self._notes,
+            last_refusal=self._last_refusal,
         )
 
     def _emit_status(self, snap: OpenGolfSimSnapshot) -> None:
@@ -438,18 +452,16 @@ class OpenGolfSimBridge:
                 return
             cfg = self._config
             analyzer = self._analyzer
-            already_sent = isinstance(record, ShotRecord) and record.number in self._sent_records
-        if already_sent:
+            done = isinstance(record, ShotRecord) and self._decided(record.number)
+        if done:
             return
 
-        ok, reason = is_eligible_record(record, allow_manual=cfg.send_manual)
-        if not ok:
-            log.debug("opengolfsim: skip record %s (%s)", getattr(record, "number", "?"), reason)
+        if not self._eligible(record, cfg):
             return
 
         assert isinstance(record, ShotRecord)
         if analyzer is None:
-            return
+            return  # the result comes from analysis.json (on_analysis_written)
         try:
             raw = analyzer(record)
         except Exception as exc:
@@ -459,30 +471,59 @@ class OpenGolfSimBridge:
             return
         if raw is None:
             return
-        result = self._coerce_result(raw, record.number, cfg)
-        if result is None:
-            return
-        self._submit_result(result, record.number)
+        decision = self._coerce_result(raw, record.number, cfg)
+        self._deliver(decision, record.number)
 
     def on_analysis_written(self, record: ShotRecord, record_folder: Path) -> bool:
         """Send shot data from ``analysis.json`` after it is written to disk."""
         with self._lock:
             if self._closed or not self._config.enabled:
                 return False
-            if record.number in self._sent_records:
+            if self._decided(record.number):
                 return False
             cfg = self._config
-        ok, _reason = is_eligible_record(record, allow_manual=cfg.send_manual)
-        if not ok:
+        if not self._eligible(record, cfg):
             return False
-        result = load_live_analysis_result(
-            record_folder,
-            record_number=record.number,
-            allow_estimated=cfg.allow_estimated,
-        )
-        if result is None:
+        decision = load_live_analysis(record_folder, cfg.value_rules(), record_number=record.number)
+        return self._deliver(decision, record.number)
+
+    def _decided(self, number: int) -> bool:
+        """The record was sent or reported as not sent (the caller holds the lock)."""
+        return number in self._sent_records or number in self._refused_records
+
+    def _eligible(self, record: ShotRecord | MissedRecord, cfg: OpenGolfSimConfig) -> bool:
+        """``is_eligible_record``; a reason that is not in ``QUIET_REASONS`` is reported."""
+        ok, reason = is_eligible_record(record, allow_manual=cfg.send_manual)
+        if ok:
+            return True
+        number = getattr(record, "number", None)
+        log.debug("opengolfsim: skip record %s (%s)", number, reason)
+        if reason not in QUIET_REASONS and isinstance(number, int):
+            self._report_not_sent(number, reason, "warning")
+        return False
+
+    def _deliver(self, decision: ShotDecision, record_number: int) -> bool:
+        if decision.debug_notes:
+            log.debug("opengolfsim: record %s: %s", record_number, "; ".join(decision.debug_notes))
+        if decision.result is None:
+            level: MessageLevel = "info" if decision.refusal == "no file" else "warning"
+            self._report_not_sent(record_number, live_reason(decision), level)
             return False
-        return self._submit_result(result, record.number)
+        return self._submit_result(decision.result, record_number)
+
+    def _report_not_sent(self, record_number: int, reason: str, level: MessageLevel) -> None:
+        """One status text and one message for a shot record that is not sent."""
+        text = f"OpenGolfSim record {record_number} not sent: {reason}."
+        with self._lock:
+            if self._decided(record_number):
+                return
+            self._refused_records.add(record_number)
+            self._state = "skipped"
+            self._text = text
+            self._last_refusal = text
+            snap = self._snapshot_locked()
+        self._emit_status(snap)
+        self._emit_message(level, text)
 
     def send_test_shot(self, shot: OpenGolfSimShot | ShotResult) -> bool:
         """Send a standalone test shot without creating or modifying records."""
@@ -503,7 +544,7 @@ class OpenGolfSimBridge:
                 out = None
             else:
                 out = self._output
-                self._pending_records.append(None)
+                self._pending_records.append((None, ()))
                 snap = None
         if snap is not None:
             self._emit_status(snap)
@@ -558,27 +599,29 @@ class OpenGolfSimBridge:
         raw: ShotResult | Mapping[str, Any],
         record_number: int,
         cfg: OpenGolfSimConfig,
-    ) -> ShotResult | None:
+    ) -> ShotDecision:
         if isinstance(raw, ShotResult):
-            return raw
+            problem = check_result(raw)
+            return problem if problem is not None else ShotDecision(raw, notes=raw.notes)
         if isinstance(raw, Mapping):
-            return shot_result_from_analysis(
-                raw,
-                record_number=record_number,
-                analysis_file=None,
-                require_live=False,
-                allow_estimated=cfg.allow_estimated,
+            # An analyzer result object: each origin (it is the analysis of this app).
+            rules = cfg.value_rules()
+            rules = ValueRules(
+                allow_estimated=rules.allow_estimated,
+                origins=None,
+                hla_if_none=rules.hla_if_none,
+                spin_if_none=rules.spin_if_none,
+                spin_default_rpm=rules.spin_default_rpm,
             )
-        return None
+            return decide_shot(raw, rules, record_number=record_number, analysis_file=None)
+        return ShotDecision(None, reason="the analysis gave no shot result", refusal="type")
 
     def _submit_result(self, result: ShotResult, record_number: int) -> bool:
-        try:
-            payload = result.to_opengolfsim()
-        except ValueError as exc:
-            msg = f"OpenGolfSim skipped record {record_number}: {exc}"
-            self._record_error(msg)
-            self._emit_message("warning", msg)
+        problem = check_result(result)
+        if problem is not None:
+            self._report_not_sent(record_number, live_reason(problem), "warning")
             return False
+        payload = result.to_opengolfsim()
 
         with self._lock:
             if self._closed or not self._config.enabled or self._output is None:
@@ -586,7 +629,8 @@ class OpenGolfSimBridge:
             if record_number in self._sent_records:
                 return False
             self._sent_records.add(record_number)
-            self._pending_records.append(record_number)
+            entry = (record_number, tuple(result.notes))
+            self._pending_records.append(entry)
             out = self._output
 
         try:
@@ -594,8 +638,8 @@ class OpenGolfSimBridge:
         except Exception as exc:
             with self._lock:
                 self._sent_records.discard(record_number)
-                if record_number in self._pending_records:
-                    self._pending_records.remove(record_number)
+                if entry in self._pending_records:
+                    self._pending_records.remove(entry)
             msg = f"OpenGolfSim send failed for record {record_number}: {exc}"
             self._record_error(msg)
             self._emit_message("warning", msg)
@@ -636,19 +680,22 @@ class OpenGolfSimBridge:
             elif text.startswith("sent"):
                 self._connected = True if self._config.persistent else self._connected
                 self._state = "sent"
-                rec = self._pending_records.pop(0) if self._pending_records else None
+                rec, notes = self._pending_records.pop(0) if self._pending_records else (None, ())
+                # The notes of the rule of the values go into the text and the message.
+                tail = "".join(f"; {note}" for note in notes)
+                self._notes = notes
                 if rec is not None:
                     self._last_sent_record = rec
-                    self._text = f"OpenGolfSim record {rec}: {text}."
+                    self._text = f"OpenGolfSim record {rec}: {text}{tail}."
                 else:
-                    self._text = f"OpenGolfSim: {text}."
+                    self._text = f"OpenGolfSim: {text}{tail}."
                 level = "info"
                 emit_msg = self._text
             elif text.startswith("send failed"):
                 if "(not sent)" in text and self._config.persistent:
                     self._connected = False
                 self._state = "error"
-                rec = self._pending_records.pop(0) if self._pending_records else None
+                rec, _ = self._pending_records.pop(0) if self._pending_records else (None, ())
                 prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
                 self._text = f"{prefix}: {text}."
                 self._last_error = self._text

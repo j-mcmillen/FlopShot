@@ -52,15 +52,33 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 
 ## 4. FlopShot values and integration (`#59`)
 
+- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". To send recorded or synthetic shots, use the command of section 8. The command `TestOpenGolfSim` (the test shot) puts a real shot into the session of the simulator.
 - **Shot-result conversion** ([shot-record-format.md §12.9](shot-record-format.md), [vision-frames.md §10.1](vision-frames.md)):
   - `ball_speed_mph = ball_speed_mps / 0.44704`
   - `vertical_launch_angle_deg = vla_deg`
-  - `horizontal_launch_angle_deg = hla_deg` (`0.0` if status is `"none"`)
-  - `spin_speed_rpm = spin_rate_rpm` (`0.0` if status is `"none"`)
-  - `spin_axis_deg = spin_axis_deg` (`0.0` if status is `"none"`)
+  - `horizontal_launch_angle_deg = hla_deg`
+  - `spin_speed_rpm = spin_rate_rpm`
+  - `spin_axis_deg = spin_axis_deg`
   - `club_speed_mps` is kept on FlopShot's `ShotResult` model and omitted from the OpenGolfSim FUSE payload.
 - **Eligibility**: Only completed `ShotRecord`s that pass required checks and ball-seen checks (`checks.is_real_shot`), are not `manual` triggers (unless configured), and are not marked `false_trigger` or `bad_capture` are sent. Never send `MissedRecord`s or incomplete records.
-- **Live `analysis.json` rule**: When reading from disk, send only `analysis.json` with `origin == "live"`, after `ball_speed_mps` and `vla_deg` have status `"measured"` (unless estimated values are explicitly enabled for testing).
+- **Live `analysis.json` rule**: When reading from disk, send only `analysis.json` with `origin == "live"`, with the rule of the values below.
+
+### 4.1 Rule of the values (live output)
+
+The code is `flopshot.output.shotvalues` (`decide_shot`, `ValueRules`). The command of section 8 uses the same code with its own options (section 8.2). `OpenGolfSimConfig` gives the options of the live output:
+
+| Value status | Sent by the live output |
+| --- | --- |
+| `result` | `"ok"`. `"partial"` only with `allow_estimated`. `"failed"`: never. |
+| Ball speed, VLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"`: not sent. |
+| HLA | `"measured"`. `"estimated"` only with `allow_estimated`. `"none"` (each real session until Vision 3): sent as 0, with the note "direction not measured: sent as 0" (`hla_if_none` `"zero"`, the default; `"refuse"` does not send). |
+| Spin rate | `"measured"`. `"estimated"` only with `allow_estimated`, except the spin of the spin model (method `"model"`): it goes in both positions of the switch, because it is the only spin until Vision 8. The note names it "model". `"none"` (no club selected, an unknown club name, the putter): the spin policy `spin_if_none`, see below. |
+| Spin axis | `"measured"` or `"estimated"`. `"none"`: sent as 0 (pure back spin, the rule of the spin model). The debug log tells it. Another status: not sent. |
+
+- **`allow_estimated`** (one switch). The default is ON: most shots are estimated today. Off: a shot goes only when the ball speed and the VLA are `"measured"`, and the HLA and the spin rate are `"measured"` or absent under the rules of the table.
+- **`spin_if_none`** (the decision of the owner is open). Three choices: `"refuse"`: do not send, the reason is "no spin: select a club"; `"default"`: send `spin_default_rpm` (default `DEFAULT_SPIN_RPM`, 3000 rpm, a guess near the spin of a driver); `"zero"`: send 0. The default is `"refuse"`: the one constant `DEFAULT_SPIN_IF_NONE` sets it.
+- **Plausible ranges.** A shot with a value out of its range is not sent, and the reason names the value: ball speed more than 0 and at most 100 m/s (`MAX_BALL_SPEED_MPS`: more than any golf shot); VLA -10 to 60 degrees (the help pages give 0 to 45; a live test accepted 50); HLA -45 to 45 degrees and spin axis -45 to 45 degrees (the help pages, [vision-frames.md §10.1](vision-frames.md)); spin rate 0 to 15000 rpm (`MAX_SPIN_RPM`). The ranges apply also to a result of an analyzer of the app.
+- **A shot that does not go is visible.** Each shot record that is not sent gives one status text (`OpenGolfSimSnapshot.last_refusal`, the event `OpenGolfSimStatus.last_refusal`) and one message with the reason, for example "OpenGolfSim record 3 not sent: the spin rate is none: no spin: select a club." A missed-shot record, a false trigger, a bad capture and a manual trigger stay quiet (debug log only). A sent shot shows the notes of the rule in its status text, in its message and in `notes`.
 
 ## 5. Transport rules
 
@@ -95,7 +113,7 @@ The adapter rejects:
 - a port outside `1` through `65535`, or a Boolean/float port;
 - a non-finite, Boolean, or invalid `timeout_s`.
 
-The adapter does not reject launch or spin-axis angles outside the documented `0`–`45` / `-45`–`45` ranges as long as they are finite numbers.
+The adapter (`OpenGolfSimShot`) does not reject launch or spin-axis angles outside the documented `0`–`45` / `-45`–`45` ranges as long as they are finite numbers. The rule of the values (section 4.1) refuses a value out of its plausible range before it comes to the adapter.
 
 ## 7. Not on the first plugin
 
@@ -109,7 +127,7 @@ The first plugin does not:
 
 ## 8. Send a recorded session (`flopshot-opengolfsim-send`)
 
-The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the reader and the transport of this document: `shot_result_from_analysis(..., require_live=False)` and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
+The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the rule of the values and the transport of this document: `decide_shot` (section 4.1, with the options of section 8.2) and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
 
     flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
                               [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--allow-estimated]
@@ -132,12 +150,12 @@ Sections 4 and 7 give the gates of the live output. For a recorded session the c
 | Pass the required checks (`checks.verdict`) and the ball-seen check (`checks.is_real_shot`) (4) | Does not apply. The analysis examined the images, and the value status of the result is the gate. The line of the record shows the failed check as a note. |
 | Never an incomplete record (4, 7) | Does not apply to a record without a controller record: the analysis result decides. A missed-shot record and a `.partial` folder are never sent. |
 | Only `analysis.json` with `origin` `"live"` (4) | Does not apply. The command sends the best result of section 12.2 with the origin `"live"`, `"replay"` or `"benchmark"`. A result of another origin is not sent. |
-| `ball_speed_mps` and `vla_deg` `"measured"`, unless estimated values are enabled (4) | Applies, with the table of section 8.2 for each value. |
+| The rule of the values (4.1; the live output sends estimated values by default) | Applies with the options of this command, strict by default: the table of section 8.2. |
 | Do not make a hardware false trigger into a shot (7) | Applies through the label false trigger and the trigger rule above. |
 
 ### 8.2 Rule of the values
 
-The conversion of section 4 changes a value with the status `"none"` into `0.0`. For the spin axis that is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
+The command uses the rule of the values of section 4.1 (`decide_shot`) with its own options (`session_send.value_rules`): strict by default, because it is an explicit tool. For the spin axis a 0 for the status `"none"` is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
 
 | Value | Sent by default | Option |
 | --- | --- | --- |
@@ -147,7 +165,7 @@ The conversion of section 4 changes a value with the status `"none"` into `0.0`.
 | Spin axis | `"measured"` or `"estimated"`; `"none"` goes as 0. Another status: not sent. | - |
 | `result` | `"ok"`. `"failed"` is never sent. | `--allow-estimated`: also `"partial"` (the reader of section 4 sends `"partial"` only with estimated values enabled) |
 
-A value with the status `"measured"` or `"estimated"` must be a finite number (not negative for the ball speed and the spin rate). A record that the rule refuses is not sent. Its line tells the reason and the option. A value that the conversion cannot send (for example a ball speed so large that it is not finite in mph) gives a "not sent" line for its record, and the next records follow.
+A value with the status `"measured"` or `"estimated"` must be a finite number (not negative for the ball speed and the spin rate), and in the plausible range of section 4.1. A record that the rule refuses is not sent. Its line tells the reason and the option. A value that the conversion cannot send (for example a ball speed so large that it is not finite in mph) gives a "not sent" line for its record, and the next records follow.
 
 ### 8.3 Other rules
 

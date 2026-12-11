@@ -32,8 +32,12 @@ from flopshot.output import (
     ShotResult,
     is_eligible_record,
     load_live_analysis_result,
+    session_send,
     shot_result_from_analysis,
+    shotvalues,
 )
+from flopshot.output.integration import live_reason
+from flopshot.output.shotvalues import ValueRules, decide_shot
 from flopshot.runner import cli as runner_cli
 from flopshot.sim import settings as sim_settings
 from flopshot.sim.records import ShotRun, shot_records
@@ -236,7 +240,10 @@ def test_example_analysis_json_parsing_and_filters() -> None:
     example_path = EXAMPLE / "records" / "0001_shot" / "analysis.json"
     data = json.loads(example_path.read_text(encoding="utf-8"))
 
-    result = shot_result_from_analysis(data)
+    # The HLA of the example is "estimated": it goes only with estimated values allowed (review
+    # of #171; before, an estimated HLA went also when they were not allowed).
+    assert shot_result_from_analysis(data) is None
+    result = shot_result_from_analysis(data, allow_estimated=True)
     assert result is not None
     assert result.ball_speed_mps == pytest.approx(52.3)
     assert result.vla_deg == pytest.approx(17.8)
@@ -261,6 +268,251 @@ def test_example_analysis_json_parsing_and_filters() -> None:
     # Failed result rejected.
     failed = {**data, "result": "failed"}
     assert shot_result_from_analysis(failed) is None
+
+
+# ------------------------------------------------------------------ the rule of the values
+
+
+def _analysis(
+    origin: str = "live", result: str = "ok", **values: tuple[Any, str] | tuple[Any, str, str]
+) -> dict[str, Any]:
+    """The example analysis.json with other values: each keyword is a shot data key with
+    ``(value, status)`` or ``(value, status, method)``. The base has the values of the typical
+    shot of Vision 4: ball speed, VLA and HLA measured, the spin of the model, no spin axis."""
+    data = json.loads((EXAMPLE / "records" / "0001_shot" / "analysis.json").read_text("utf-8"))
+    data["origin"] = origin
+    data["result"] = result
+    shot = data["shot"]
+    base: dict[str, tuple[Any, ...]] = {
+        "ball_speed_mps": (60.0, "measured", "stereo"),
+        "vla_deg": (14.0, "measured", "stereo"),
+        "hla_deg": (2.0, "measured", "stereo"),
+        "spin_rate_rpm": (6500.0, "estimated", "model"),
+        "spin_axis_deg": (None, "none", None),
+    }
+    base.update(values)
+    for key, item in base.items():
+        value, status = item[0], item[1]
+        method = item[2] if len(item) > 2 else ("none" if status == "none" else "stereo")
+        shot[key] = {
+            "value": value,
+            "uncertainty": None,
+            "status": status,
+            "confidence": None,
+            "method": method,
+        }
+    return data
+
+
+LIVE = OpenGolfSimConfig().value_rules()
+STRICT = OpenGolfSimConfig(allow_estimated=False).value_rules()
+
+
+def test_the_defaults_of_the_live_output_are_the_decisions_of_the_owner() -> None:
+    config = OpenGolfSimConfig()
+    assert config.allow_estimated is True  # most shots are estimated today
+    assert config.hla_if_none == shotvalues.HLA_IF_NONE_ZERO
+    assert config.spin_if_none == shotvalues.DEFAULT_SPIN_IF_NONE == "refuse"
+    with pytest.raises(ValueError, match="spin_if_none"):
+        OpenGolfSimConfig(spin_if_none="guess")
+    with pytest.raises(ValueError, match="spin_default_rpm"):
+        OpenGolfSimConfig(spin_default_rpm=20_000.0)
+
+
+def test_the_typical_shot_goes_with_the_model_spin_named_and_the_axis_0() -> None:
+    for rules in (LIVE, STRICT):
+        decision = decide_shot(_analysis(), rules)
+        assert decision.result is not None
+        assert decision.result.spin_rate_rpm == 6500.0
+        assert decision.result.spin_axis_deg == 0.0
+        assert decision.notes == (shotvalues.NOTE_SPIN_MODEL,)
+        assert "model" in shotvalues.NOTE_SPIN_MODEL
+        assert decision.debug_notes == (shotvalues.NOTE_AXIS_ZERO,)
+
+
+def test_an_hla_without_value_is_sent_as_0_with_a_note() -> None:
+    decision = decide_shot(_analysis(hla_deg=(None, "none")), LIVE)
+    assert decision.result is not None and decision.result.hla_deg == 0.0
+    assert "direction not measured: sent as 0" in decision.notes
+    assert "direction not measured: sent as 0" in decision.result.notes
+    refused = decide_shot(
+        _analysis(hla_deg=(None, "none")), ValueRules(hla_if_none=shotvalues.HLA_IF_NONE_REFUSE)
+    )
+    assert refused.result is None and refused.refusal == shotvalues.REFUSE_HLA_NONE
+
+
+def test_a_spin_without_value_follows_the_spin_policy() -> None:
+    data = _analysis(spin_rate_rpm=(None, "none"))
+    refused = decide_shot(data, LIVE)
+    assert refused.result is None and refused.refusal == shotvalues.REFUSE_SPIN_NONE
+    assert live_reason(refused) == "the spin rate is none: no spin: select a club"
+    default = decide_shot(data, OpenGolfSimConfig(spin_if_none="default").value_rules())
+    assert default.result is not None
+    assert default.result.spin_rate_rpm == shotvalues.DEFAULT_SPIN_RPM
+    assert default.notes == ("no spin rate: sent the default 3000 rpm",)
+    zero = decide_shot(data, OpenGolfSimConfig(spin_if_none="zero").value_rules())
+    assert zero.result is not None and zero.result.spin_rate_rpm == 0.0
+    assert zero.notes == (shotvalues.NOTE_SPIN_ZERO,)
+
+
+@pytest.mark.parametrize(
+    ("values", "name"),
+    [
+        ({"ball_speed_mps": (60.0, "estimated", "radius")}, "ball speed"),
+        ({"vla_deg": (14.0, "estimated", "radius")}, "VLA"),
+        ({"hla_deg": (8.0, "estimated", "radius")}, "HLA"),
+        ({"spin_rate_rpm": (6500.0, "estimated", "pattern")}, "spin rate"),
+    ],
+)
+def test_an_estimated_value_goes_only_with_the_switch_on(
+    values: dict[str, tuple[Any, ...]], name: str
+) -> None:
+    data = _analysis(**values)  # type: ignore[arg-type]
+    refused = decide_shot(data, STRICT)
+    assert refused.result is None
+    assert refused.reason == f"the {name} is estimated"
+    assert live_reason(refused).endswith("(allow estimated values to send it)")
+    assert decide_shot(data, LIVE).result is not None
+
+
+@pytest.mark.parametrize(
+    ("values", "text"),
+    [
+        ({"ball_speed_mps": (5000.0, "measured")}, "the ball speed 5000 m/s"),
+        ({"ball_speed_mps": (100.5, "measured")}, "the ball speed 100.5 m/s"),
+        ({"ball_speed_mps": (0.0, "measured")}, "the ball speed 0 m/s"),
+        ({"vla_deg": (-80.0, "measured")}, "the VLA -80 deg"),
+        ({"vla_deg": (61.0, "measured")}, "the VLA 61 deg"),
+        ({"hla_deg": (170.0, "measured")}, "the HLA 170 deg"),
+        ({"spin_rate_rpm": (1e7, "estimated", "model")}, "the spin rate 1e+07 rpm"),
+        ({"spin_axis_deg": (50.0, "estimated")}, "the spin axis 50 deg"),
+    ],
+)
+def test_a_value_out_of_its_plausible_range_is_not_sent_and_the_reason_names_it(
+    values: dict[str, tuple[Any, ...]], text: str
+) -> None:
+    decision = decide_shot(_analysis(**values), LIVE)  # type: ignore[arg-type]
+    assert decision.result is None and decision.refusal == shotvalues.REFUSE_RANGE
+    assert decision.reason is not None and decision.reason.startswith(text)
+    assert "out of the plausible range" in decision.reason
+
+
+def test_the_limits_of_the_ranges_are_sent() -> None:
+    edge = _analysis(
+        ball_speed_mps=(100.0, "measured"),
+        vla_deg=(60.0, "measured"),
+        hla_deg=(-45.0, "measured"),
+        spin_rate_rpm=(15_000.0, "estimated", "model"),
+        spin_axis_deg=(45.0, "estimated"),
+    )
+    assert decide_shot(edge, LIVE).result is not None
+    assert shotvalues.MAX_SPIN_RPM == session_send.MAX_SPIN_IF_NONE_RPM
+
+
+def _bridge_with_messages(
+    server_port: int, **config: Any
+) -> tuple[OpenGolfSimBridge, list[OpenGolfSimSnapshot], list[tuple[str, str]]]:
+    snaps: list[OpenGolfSimSnapshot] = []
+    msgs: list[tuple[str, str]] = []
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(
+            enabled=True, host="127.0.0.1", port=server_port, timeout_s=1.0, **config
+        ),
+        on_status=snaps.append,
+        on_message=lambda lvl, txt: msgs.append((lvl, txt)),
+    )
+    return bridge, snaps, msgs
+
+
+def test_a_shot_refused_for_its_values_gives_one_visible_reason(tmp_path: Path) -> None:
+    server = _StubServer().start()
+    bridge, snaps, msgs = _bridge_with_messages(server.port)
+    try:
+        folder = tmp_path / "0001_shot"
+        folder.mkdir()
+        (folder / "analysis.json").write_text(
+            json.dumps(_analysis(spin_rate_rpm=(None, "none"))), encoding="utf-8"
+        )
+        assert bridge.on_analysis_written(_shot_record(1), folder) is False
+        assert bridge.on_analysis_written(_shot_record(1), folder) is False  # reported once
+        text = "OpenGolfSim record 1 not sent: the spin rate is none: no spin: select a club."
+        assert msgs.count(("warning", text)) == 1
+        assert bridge.snapshot().last_refusal == text
+        assert bridge.snapshot().state == "skipped"
+        assert snaps[-1].text == text
+        assert server.shots() == []
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_a_shot_with_an_hla_sent_as_0_carries_the_note_in_the_status_and_the_message(
+    tmp_path: Path,
+) -> None:
+    server = _StubServer().start()
+    bridge, _snaps, msgs = _bridge_with_messages(server.port)
+    try:
+        folder = tmp_path / "0002_shot"
+        folder.mkdir()
+        (folder / "analysis.json").write_text(
+            json.dumps(_analysis(hla_deg=(None, "none"))), encoding="utf-8"
+        )
+        assert bridge.on_analysis_written(_shot_record(2), folder) is True
+        shots = server.wait_shots(1)
+        assert shots[0]["shot"]["horizontalLaunchAngle"] == 0.0
+        assert bridge.flush(2.0) is True
+        assert _wait(lambda: bridge.snapshot().last_sent_record == 2, 2.0)
+        snap = bridge.snapshot()
+        assert "direction not measured: sent as 0" in snap.text
+        assert "direction not measured: sent as 0" in snap.notes
+        assert any(
+            lvl == "info" and "record 2" in txt and "direction not measured: sent as 0" in txt
+            for lvl, txt in msgs
+        )
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_quiet(
+    tmp_path: Path,
+) -> None:
+    bridge, _snaps, msgs = _bridge_with_messages(free_port())
+    try:
+        assert bridge.on_analysis_written(_shot_record(3), tmp_path) is False
+        assert (
+            "info",
+            "OpenGolfSim record 3 not sent: no live analysis result (analysis.json).",
+        ) in msgs
+        bridge(_shot_record(4, verdict="fail"))
+        assert (
+            "warning",
+            "OpenGolfSim record 4 not sent: capture checks failed.",
+        ) in msgs
+        before = len(msgs)
+        bridge(_shot_record(5, false_trigger=True))
+        bridge(_shot_record(6, trigger="manual"))
+        assert bridge.on_analysis_written(_shot_record(5, false_trigger=True), tmp_path) is False
+        assert [m for m in msgs[before:] if "not sent" in m[1]] == []
+    finally:
+        bridge.close()
+
+
+def test_an_analyzer_result_out_of_range_is_not_sent_and_told() -> None:
+    msgs: list[tuple[str, str]] = []
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=free_port(), timeout_s=0.5),
+        analyzer=lambda rec: ShotResult(ball_speed_mps=5000.0, vla_deg=12.0),
+        on_message=lambda lvl, txt: msgs.append((lvl, txt)),
+    )
+    try:
+        bridge(_shot_record(7))
+        assert any(
+            "record 7 not sent: the ball speed 5000 m/s is out of the plausible range" in txt
+            for _, txt in msgs
+        )
+    finally:
+        bridge.close()
 
 
 def test_load_live_analysis_result_handles_missing_and_corrupt(tmp_path: Path) -> None:

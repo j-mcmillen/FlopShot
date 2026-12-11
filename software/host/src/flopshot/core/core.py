@@ -443,6 +443,8 @@ class Core:
                 snap.last_error,
                 snap.last_sent_record,
                 snap.last_result,
+                snap.notes,
+                snap.last_refusal,
             )
         )
 

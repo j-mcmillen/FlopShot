@@ -21,11 +21,11 @@ For each shot record of the session (or of ``--records``):
   12.2): the result with the highest ``analysis_version`` (compared as version numbers), then
   the highest ``run``. A file that it cannot read, a file of a later format and a file whose
   ``analysis_version`` is not a version number do not count; the line of the record tells it.
-- It converts the result with the reader of the OpenGolfSim output
-  (``flopshot.output.integration.shot_result_from_analysis`` with ``require_live=False``) and
-  sends it with ``OpenGolfSimOutput.send_now`` (one connection for each shot). Between two
-  sends it waits ``--gap`` seconds (``DEFAULT_GAP_S``): OpenGolfSim very probably cannot play
-  shots that arrive together. The right gap is not measured on OpenGolfSim yet.
+- It converts the result with the rule of the values of the OpenGolfSim output
+  (``flopshot.output.shotvalues.decide_shot``, with the options of this command:
+  ``value_rules``) and sends it with ``OpenGolfSimOutput.send_now`` (one connection for each
+  shot). Between two sends it waits ``--gap`` seconds (``DEFAULT_GAP_S``): OpenGolfSim very
+  probably cannot play shots that arrive together. The right gap is not measured on OpenGolfSim yet.
 - If the connection fails (refused, timed out), the command does not try the next records:
   their lines tell "no connection". An answer of OpenGolfSim that refuses one shot does not
   stop the next records. An answer that is not understood (not JSON) tells that the shot
@@ -51,7 +51,10 @@ and a result ``"partial"``. ``--missing-hla-as-zero`` sends a record without HLA
 ``"none"``) with HLA 0. ``--spin-if-none RPM`` sends that spin rate (0 to
 ``MAX_SPIN_IF_NONE_RPM``) for a record without spin rate. A spin axis with the status
 ``"none"`` is sent as 0 (pure back spin): that is the rule of the spin model (section 12.5).
-A spin axis with another status that is not known is not sent.
+A spin axis with another status that is not known is not sent. A value out of the plausible
+range of the OpenGolfSim output (``flopshot.output.shotvalues``: ball speed more than 0 and at
+most 100 m/s, VLA -10 to 60 degrees, HLA and spin axis -45 to 45 degrees, spin rate 0 to
+15000 rpm) is not sent; the line names the value.
 
 The checks of the capture (``checks.verdict``, the ball in the two cameras, the controller
 record) are a gate of the live output only. For a recorded session the analysis examined the
@@ -77,7 +80,6 @@ shot trigger) do not change the exit status.
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import math
 import sys
@@ -87,18 +89,32 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from flopshot.output.integration import (
-    MPS_PER_MPH,
-    ShotResult,
-    is_eligible_record,
-    shot_result_from_analysis,
-)
+from flopshot.output.integration import is_eligible_record
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_PORT,
     OpenGolfSimOutput,
     OpenGolfSimShot,
     validate_endpoint,
+)
+from flopshot.output.shotvalues import (
+    DEFAULT_SPIN_RPM,
+    HLA_IF_NONE_REFUSE,
+    HLA_IF_NONE_ZERO,
+    MAX_SPIN_RPM,
+    MPS_PER_MPH,
+    REFUSE_HLA_NONE,
+    REFUSE_PARTIAL,
+    REFUSE_SPIN_NONE,
+    REFUSE_STATUS,
+    SPIN_IF_NONE_DEFAULT,
+    SPIN_IF_NONE_REFUSE,
+    STATUS_ESTIMATED,
+    STATUS_NONE,
+    ShotDecision,
+    ShotResult,
+    ValueRules,
+    decide_shot,
 )
 from flopshot.storage import names
 from flopshot.storage.model import ShotRecord
@@ -119,9 +135,10 @@ DEFAULT_GAP_S = 5.0
 """The default wait between two sent shots. Not measured on OpenGolfSim: a safe guess."""
 MAX_GAP_S = 60.0
 """The longest wait between two sent shots that ``--gap`` accepts."""
-MAX_SPIN_IF_NONE_RPM = 15_000.0
+MAX_SPIN_IF_NONE_RPM = MAX_SPIN_RPM
 """The largest spin rate that ``--spin-if-none`` accepts: more than the spin of a full swing
-with a wedge (about 10000 rpm)."""
+with a wedge (about 10000 rpm). The same constant as the upper limit of the plausible spin
+rate of the OpenGolfSim output (``flopshot.output.shotvalues.MAX_SPIN_RPM``)."""
 
 #: The outcome of one record.
 SENT = "sent"
@@ -156,10 +173,6 @@ SHOT_TRIGGERS = ("radar", "mic")
 """The values of ``trigger`` that are a shot (shot record format, section 4: ``"radar"``,
 ``"mic"`` or ``"manual"``). Only a record with one of these values is sent."""
 MANUAL_TRIGGER = "manual"
-
-STATUS_MEASURED = "measured"
-STATUS_ESTIMATED = "estimated"
-STATUS_NONE = "none"
 
 
 class SessionError(RuntimeError):
@@ -315,92 +328,52 @@ def _value(shot: Mapping[str, Any], key: str) -> tuple[Any, str]:
     return entry.get("value"), str(entry.get("status"))
 
 
-def _good_number(raw: Any, *, non_negative: bool) -> bool:
-    if not isinstance(raw, int | float) or isinstance(raw, bool):
-        return False
-    return math.isfinite(float(raw)) and not (non_negative and raw < 0)
+def value_rules(rules: SendRules) -> ValueRules:
+    """The options of the rule of the values of the OpenGolfSim output
+    (``flopshot.output.shotvalues``) for this command: strict by default. The known origins;
+    an estimated spin rate of each method (the spin rate needs a value, its status is no gate
+    here); the HLA ``"none"`` only with ``--missing-hla-as-zero``; the spin rate ``"none"``
+    only with ``--spin-if-none``; the plausible ranges of the live output."""
+    return ValueRules(
+        allow_estimated=rules.allow_estimated,
+        origins=ORIGINS,
+        hla_if_none=HLA_IF_NONE_ZERO if rules.missing_hla_as_zero else HLA_IF_NONE_REFUSE,
+        spin_if_none=(
+            SPIN_IF_NONE_REFUSE if rules.spin_if_none_rpm is None else SPIN_IF_NONE_DEFAULT
+        ),
+        spin_default_rpm=(
+            DEFAULT_SPIN_RPM if rules.spin_if_none_rpm is None else float(rules.spin_if_none_rpm)
+        ),
+        any_estimated_spin=True,
+        check_ranges=True,
+    )
 
 
-#: The shot data keys that the command sends: the name for the user, and if the value must
-#: not be negative.
-_SENT_KEYS = (
-    ("ball_speed_mps", "ball speed", True),
-    ("vla_deg", "VLA", False),
-    ("hla_deg", "HLA", False),
-    ("spin_rate_rpm", "spin rate", True),
-    ("spin_axis_deg", "spin axis", False),
-)
-
-
-def _refusal(data: Mapping[str, Any], rules: SendRules) -> str | None:
-    """Why the rule of the values refuses the result, or None."""
-    origin = data.get("origin")
-    if origin not in ORIGINS:
-        return f"the origin {origin!r} is not known (known: {', '.join(ORIGINS)})"
-    state = data.get("result")
-    if state == "failed":
-        return f"the result is failed ({data.get('error') or 'no reason given'})"
-    if state not in ("ok", "partial"):
-        return f"the result is {state!r}, not ok or partial"
-    shot = data.get("shot")
-    if not isinstance(shot, Mapping):
-        return "the result has no shot data"
-    image_ok = (STATUS_MEASURED, STATUS_ESTIMATED) if rules.allow_estimated else (STATUS_MEASURED,)
-    for key, name in (("ball_speed_mps", "ball speed"), ("vla_deg", "VLA")):
-        _, status = _value(shot, key)
-        if status not in image_ok:
-            hint = " (give --allow-estimated to send it)" if status == STATUS_ESTIMATED else ""
-            return f"the {name} is {status}{hint}"
-    _, hla = _value(shot, "hla_deg")
-    if hla == STATUS_NONE:
-        if not rules.missing_hla_as_zero:
-            return "the HLA is none (give --missing-hla-as-zero to send HLA 0)"
-    elif hla not in image_ok:
-        hint = " (give --allow-estimated to send it)" if hla == STATUS_ESTIMATED else ""
-        return f"the HLA is {hla}{hint}"
-    _, spin = _value(shot, "spin_rate_rpm")
-    if spin == STATUS_NONE:
-        if rules.spin_if_none_rpm is None:
-            return "the spin rate is none (give --spin-if-none RPM to send a spin rate)"
-    elif spin not in (STATUS_MEASURED, STATUS_ESTIMATED):
-        return f"the spin rate is {spin}"
-    _, axis = _value(shot, "spin_axis_deg")
-    if axis not in (STATUS_MEASURED, STATUS_ESTIMATED, STATUS_NONE):
-        return f"the spin axis is {axis} (only none is sent as 0)"
-    for key, name, non_negative in _SENT_KEYS:
-        raw, status = _value(shot, key)
-        if status != STATUS_NONE and not _good_number(raw, non_negative=non_negative):
-            return f"the {name} has no valid value ({raw!r})"
-    if state == "partial" and not rules.allow_estimated:
-        # The reader of the OpenGolfSim output sends a "partial" result only with
-        # allow_estimated.
-        return "the result is partial (give --allow-estimated to send it)"
-    return None
+def _hint(decision: ShotDecision) -> str:
+    """The option of this command that sends a refused result, as a text."""
+    if decision.refusal == REFUSE_HLA_NONE:
+        return " (give --missing-hla-as-zero to send HLA 0)"
+    if decision.refusal == REFUSE_SPIN_NONE:
+        return " (give --spin-if-none RPM to send a spin rate)"
+    if decision.refusal == REFUSE_PARTIAL or (
+        decision.refusal == REFUSE_STATUS and decision.status == STATUS_ESTIMATED
+    ):
+        return " (give --allow-estimated to send it)"
+    return ""
 
 
 def convert(
     data: Mapping[str, Any], *, record_number: int, file_name: str, rules: SendRules
 ) -> tuple[ShotResult | None, str]:
-    """The ``ShotResult`` to send for a result object, or ``(None, reason)``. The rule of the
-    values (see the module text) comes first; then the reader of the OpenGolfSim output
-    converts the object."""
-    refusal = _refusal(data, rules)
-    if refusal is not None:
-        return None, refusal
-    result = shot_result_from_analysis(
-        data,
-        record_number=record_number,
-        analysis_file=file_name,
-        require_live=False,
-        allow_estimated=rules.allow_estimated,
+    """The ``ShotResult`` to send for a result object, or ``(None, reason)``: the rule of the
+    values of the OpenGolfSim output (``decide_shot``) with the options of this command
+    (``value_rules``). The reason names the option that sends the result."""
+    decision = decide_shot(
+        data, value_rules(rules), record_number=record_number, analysis_file=file_name
     )
-    if result is None:
-        # The rule of the values examined each condition of the reader that it knows.
-        return None, "the reader of the OpenGolfSim output refused the file (reason not known)"
-    _, spin = _value(data["shot"], "spin_rate_rpm")
-    if spin == STATUS_NONE and rules.spin_if_none_rpm is not None:
-        result = dataclasses.replace(result, spin_rate_rpm=float(rules.spin_if_none_rpm))
-    return result, ""
+    if decision.result is None:
+        return None, f"{decision.reason}{_hint(decision)}"
+    return decision.result, ""
 
 
 def describe(data: Mapping[str, Any], shot: OpenGolfSimShot, rules: SendRules) -> str:
@@ -618,12 +591,9 @@ def _send_line(plan: _Plan, rules: SendRules) -> RecordLine:
     result, reason = convert(data, record_number=number, file_name=f.path.name, rules=rules)
     if result is None:
         return RecordLine(number, NOT_SENT, with_notes(f"not sent: {head}: {reason}"))
-    try:
-        shot = result.to_opengolfsim()
-    except ValueError as exc:
-        # For example a ball speed so large that it is not finite in mph.
-        text = f"not sent: {head}: the values cannot be converted for OpenGolfSim ({exc})"
-        return RecordLine(number, NOT_SENT, with_notes(text))
+    # The rule of the values examined the conversion (a ball speed so large that it is not
+    # finite in mph is refused there).
+    shot = result.to_opengolfsim()
     return RecordLine(
         number, SENT, with_notes(f"{head}: {describe(data, shot, rules)}"), shot, f.path.name
     )
