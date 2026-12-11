@@ -460,7 +460,7 @@ Each step is a function without state. It gets its input as arguments and gives 
 
 | Item | Value |
 | --- | --- |
-| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed (a hint, or `None`), the impact time from the microphone (a hint, or `None`: `mic_us` of the controller record minus `sound_delay_us`), the image size of each camera, `AnalysisSettings` |
+| Input | All the `FrameDetections` of the record, the flashes (section 6.3), the camera calibration (or `None`), the tee zones (a hint), the radar ball speed and its uncertainty (a hint, or `None`), the impact time from the microphone (a hint, or `None`: `mic_us` of the controller record minus `sound_delay_us`), the session calibration (a hint, or `None`), the image size of each camera, `AnalysisSettings` |
 | Output | `Association` |
 | Code | `flopshot.analysis.associate`: `associate(...)`; `record_flashes(record)` makes the flashes of section 6.3; `impact_from_microphone(record, sound_delay_us)` makes the impact time |
 
@@ -501,41 +501,100 @@ Each step is a function without state. It gets its input as arguments and gives 
 | `pairs` | tuple of `StereoPair` | - | The flashes with an image in the two cameras that pass the epipolar check |
 | `club` | dict of camera to tuple of `ClubImage` | - | The club head images |
 | `rejected` | tuple of `BallObservation` | - | The ball observations that the step did not use. The review queue (task V9-T4) can show them. |
-| `ambiguous` | bool | - | `true` if two assignments of the flash numbers were almost equally good (method, step 5) |
+| `ambiguous` | bool | - | `true` if the flash numbers can be wrong: two assignments were almost equally good, or the evidence does not fix the numbers (method, step 5) |
+| `reasons` | tuple of str | - | Why `ambiguous` is `true` (empty if not): `rival`, `no-line`, `no-launch`, `launch-at-flash`, `unused-on-path`, `search-limit` (method, step 5) |
 
-Method (first version, task V4-T2). All thresholds are first values in `AnalysisSettings` (`flopshot.analysis.settings`). Each frame (camera trigger) is associated alone, with its own flashes.
+Method (task V4-T2, with the fixes of the review of pull request #174). All thresholds are in `AnalysisSettings` (`flopshot.analysis.settings`, version 0.2.0). Each frame (camera trigger) is associated alone, with its own flashes.
 
 1. **Ball at rest.** In each camera, a ball observation is a candidate for the ball at rest if one or more of these conditions are true:
    - Its `brightness` is 1.5 times or more the median `brightness` of the other ball observations of the frame.
    - Its `saturated_fraction` is more than 0.3.
    - Its centre is in the tee zone.
 
-   An observation with the brightness condition gets the light of more than one flash: it is never a moving image. A `merged` observation is never a moving image, but it can be the ball at rest (the ball at rest and the first image after the impact in one region). For each line of step 3, the ball at rest is an observation that is not in the line, near the start of the line (the line of sight passes within 3 ball radii of the fitted movement), at a time after the first flash and before the first image, with a radius of 0.75 to 1.5 times the radius of the first image. The candidates of the list above come first; then the one nearest to the start of the line. An observation that is not a candidate is not the ball at rest if the fitted movement passes it at the time of a flash (within 0.1 of the shortest interval: it is a moving image), or if a flash follows the launch after the ball moved 0.25 to 1 diameter (the images would be one region). The time at which the fitted movement passes the ball at rest is the launch time. The other ball observations go to `rejected`, for example a second ball on the mat.
-2. **Line of the moving ball.** The images of the moving ball are on a line, and the direction of the movement in the image comes from [the coordinate frames document](vision-frames.md), section 12 (for a right-handed player, the ball image goes to the right). The spaces between the images in the image are **not** in proportion to the time differences if the cameras are turned toward each other (study profile): the perspective changes the scale along the path by tens of pixels. Thus the step tests a line in 3D: each image gives a line of sight (the exact inversion of the image of a sphere, `geometry.sphere_from_circles`, with the lens distortion) and a distance from its radius (`BALL_RADIUS_M / sin(alpha)`). The step fits a straight movement with the nominal gravity (camera frame; for camera B the gravity direction comes from `R_unit_cam_b`) to these 3D points. The weight is precise across the line of sight (`centre_sigma_px`, with the floor `centre_sigma_floor_px`) and weak along it (`r_sigma_px`, floor 0.25 px). The intervals can be different (section 6.3): the fit uses the flash times.
-3. **Search.** The candidates are the ball observations that are not merged, maximum 10 (the highest `confidence`), sorted by `x`. For each set of 2 or more candidates with increasing `x` and each assignment of increasing flash numbers, the step fits step 2 (the normal equations of each image and flash are summed along a depth-first search; a branch stops when the chi-square is too large). Conditions: the radii of two consecutive images agree within a factor of 1.3 (not 15 percent: the radius changes with the distance along the path of a turned camera); the speed of the fit is 3 m/s to 90 m/s; the direction in the image from the first to the last image is within 45 degrees of the expected direction; the residual sqrt(chi-square / (3N − 6)) is 3 or less (0 for N = 2). The score of a line is (residual) − 2 × (number of images). Thus it prefers more images.
-4. **Two images.** Two images give no residual. The conditions of step 3 (speed, direction, radii) apply. A found ball at rest counts as one more image (score − 2).
-5. **Missing images and the decision.** For each camera the step keeps the 40 best lines, each with its ball at rest. A flash after the first image of the line without an image adds 3, unless a fact explains it: the predicted circle is outside the image or within 2 radii of its edge, it overlaps another ball observation or a merged region, or it is in the box of a club head (enlarged by the radius). The brightness of the ball at rest gives the number of flashes at rest: (brightness of the ball at rest) / (brightness of the first moving image) ± 0.5 (one flash less for a merged region; a lower limit only if saturated). Each flash of difference from the number of flashes before the launch time adds 2. The step then decides the two cameras together (all combinations of the hypotheses of camera A and camera B, and "no line"):
-   - The launch time is the same in the two cameras: a difference of more than half the shortest interval adds 3. With an impact time from the microphone, each launch time that differs from it by more than half the shortest interval adds 3.
-   - The launch time is the one of the ball at rest; without a ball at rest in the camera, the one of the other camera; else the impact time. A flash after the launch and before the first image without an image and without an explanation adds 3; the first such flash adds only 0.5 (once for the two cameras: the club head (section 5) or the region of the ball at rest and the mat can hide it). An image less than 2.2 ball radii of movement after the launch is in the region of the ball at rest: no penalty. A first image at or before the launch adds 3.
-   - Without a launch time and with a first flash number above 0, the score gets 0.5.
-   - Each pair of step 7 that passes gives −1; each pair that fails gives +3. The balls at rest of the two cameras are a pair too.
+   An observation with the brightness condition gets the light of more than one flash: it is never a moving image. A `merged` observation is never a moving image, but it can be the ball at rest (the ball at rest and the first image after the impact in one region). For each line of step 3, the ball at rest is an observation that is not in the line, near the start of the line (the line of sight passes within 3 ball radii of the fitted movement), at a time before the first image, with a radius of 0.75 to 1.5 times the radius of the first image. The candidates come first, then the one nearest to the start of the line. An observation that is not a candidate is not the ball at rest if the fitted movement passes it at the time of a flash (it is a moving image). The time at which the fitted movement passes the ball at rest is the launch time. The other ball observations go to `rejected`.
+2. **Line of the moving ball.** The images of the moving ball are on a line. For a right-handed player the ball image goes to the right ([the coordinate frames document](vision-frames.md), section 12). If the cameras are turned toward each other (study profile), the spaces between the images are not in proportion to the time differences. Thus the step tests a line in 3D. Each image gives a line of sight and a distance from its radius. The inversion of the circle is exact, also with lens distortion (`geometry.sphere_from_circles` is the inverse of `geometry.sphere_circles` to below 0.001 px). The step fits a straight movement with the nominal gravity. The weight is precise across the line of sight (`centre_sigma_px`, floor 0.25 px) and weak along it (`r_sigma_px`, floor 0.25 px). The fit uses the flash times (the intervals can be different).
+3. **Search.** The candidates are the ball observations that are not merged, maximum 16 (the highest `confidence`), sorted by `x`. A depth-first search adds one image at a time, with increasing `x` and increasing flash numbers. The fit is updated at each step (recursive least squares). A branch stops if the chi-square of the new image against the line (with the uncertainty of the line) is more than 25, if the flash numbers jump by more than 3, or if it skips an image that fits a skipped flash. Other conditions: the radii of consecutive images agree within a factor of 1.3; the speed is 3 m/s to 90 m/s; the direction is within 45 degrees of the expected direction; the residual sqrt(chi-square / (3N âˆ’ 6)) is 3 or less. A line that another image extends is not a result. The score of a line is (residual) âˆ’ 2 Ã— (number of images). The search stops at 400 nodes, and step 5 evaluates 150 lines at most. If a limit stops the work, the result is `ambiguous` (`search-limit`). Perfect detections need fewer than 250 nodes and 140 lines. The worst case (16 equal images on one image line, 8 or 16 flashes) takes 0.3 s or less (development PC).
+4. **Two images.** Two images give no residual. The conditions of step 3 apply. A ball at rest counts as one more image (score âˆ’ 2).
+5. **Evaluation and decision.** For each camera the step evaluates the best lines, each with its ball at rest, and keeps the 30 best. It also keeps up to 6 hypotheses with one moving image and a ball at rest, and "no line". The parts of the score of one camera:
+   - A flash after the first image without an image adds 3, unless a fact explains it: the predicted circle is outside the image or within 2 radii of its edge, it overlaps another ball observation or a merged region, or it is in the box of a club head. An unused image that fits the predicted position is not an explanation (it is an image that the line does not use).
+   - Each unused image on the path adds 3 (more than the weight 2 of one image of the line): an image whose position fits the path (chi-square 25 or less) after the launch, in this camera or in the other camera, or before the launch (the ball was at rest there: it can be the true ball at rest).
+   - The brightness of the ball at rest gives the number of flashes at rest: (brightness of the ball at rest) / (brightness of the first moving image) Â± 0.5 (a lower limit only if saturated). The number from the launch time is a range. The launch time has an uncertainty (a quarter radius of movement), and a moving image less than one radius from the ball at rest (merged or not), or in a merged region (2.2 radii), adds its flash. If the two ranges do not overlap, each flash of difference adds 3. This is equal to the penalty of a missed image: the two causes are equally probable.
 
-   The step selects the combination with the lowest score. If another combination that gives other flash numbers to the same images is less than 1 worse, the step selects the one nearest to the radar ball speed, else the one with consecutive flash numbers, and sets `ambiguous`. The step also sets `ambiguous` if no camera has a ball at rest and no impact time is known: then nothing fixes the first flash number (the images give the speed and the direction, but not which flash is the first one after the impact). The impact time from the microphone is an addition of task V4-T2 (decision for the owner).
-6. **Flashes at rest.** `flashes_at_rest` = round(brightness of the ball at rest / median brightness of the moving images), limited to 0 to (number of flashes − number of moving images), from camera A, else from camera B. If the ball at rest is saturated, this value is a lower limit only. If the ball at rest is a merged region, the value is the number of flashes before the launch time.
-7. **Pairs.** For each flash with an image in the two cameras, calculate `epipolar_px` with the camera calibration. The lines of sight have the sphere correction of step 2 (`geometry.epipolar_distance_px`): the centre of the ellipse is not the image of the centre of the ball, and at the edge of the image the difference is 1 px or more. Accept the pair if `epipolar_px` is 2 px or less. The joint decision of step 5 replaces the shift of camera B by −1 and +1: each combination of the flash numbers of the two cameras is tested. Without a camera calibration, or with a calibration of another image size, the step uses the nominal lens (section 11.4) and makes no pairs.
-8. **Club images.** Sort the club observations of each camera along the direction of the movement. The club head gets the light of each flash. Thus the last club image gets the last flash number, the one before it the flash number before, and so on. If two club images overlap, the step gives `flash` `None` for them.
+   The step then decides the two cameras together (all combinations of the hypotheses of the two cameras):
+   - The launch window: the launch time of a ball at rest. Without a ball at rest, a window from the hints: the tee zone (the path passes the zone), the session calibration (the height of the path above the mat is 18 mm to 70 mm), the impact time of the microphone (launch = impact + 225 Âµs, Â± 600 Âµs). With a ball at rest, a launch outside the window of the microphone adds 3.
+   - The launch times of the two cameras differ by more than half the shortest interval: + 3. A first image at or before the launch: + 3. A flash after the launch and before the first image without an image and without an explanation adds 3; the first such flash adds 0.5 (once for the two cameras: the club head or the region of the ball at rest can hide it).
+   - Each pair of step 7 that passes gives âˆ’1, each pair that fails gives +3 (the balls at rest are a pair too). The movements of the two cameras must agree (chi-square 100 or less of the difference of the two lines, or of a line and one image in the unit frame), else + 6.
 
-Results of the first version on rendered frames (scale 0.25, the shots of the `ci` size of `full-driver` and `full-wedges`, `tests/test_analysis_associate_synth.py`): study profile at 0.7 m, 4 of 4 shots with all images correct (also with a missed image in camera B and with the round objects of `difficult-round`); study profile at 0.5 m, 1 of 4 (the detector does not find the ball at rest in the 3 others; the flash numbers are shifted and the step sets `ambiguous`; with the impact time 2 of these 3 are correct); default profile at 0.5 m and 0.7 m, 2 of 4 each with all images correct, the 2 others with fewer than 2 separate moving images in each camera (no association, no wrong number). Default profile at 0.5 m with the round objects: the detector finds fewer images, the step gives wrong numbers and sets `ambiguous`.
+   The step selects the combination with the lowest score. **Ambiguous.** The step sets `ambiguous` and gives the reasons (`Association.reasons`) in these cases:
+   - `rival`: another combination that gives other flash numbers to the same images is 1 or less worse. If a flash is at the limit of the ball at rest (at the launch, or at the edge of its region), the margin is 1 + 3: one more missed image is then almost as probable. Then the radar speed (with its uncertainty: â‰¥ radar âˆ’ 3 sigma; the side radar measures a part of the speed) removes slower combinations; of the rest the lowest score, then consecutive flash numbers, then the later flash numbers. The radar never clears `ambiguous`.
+   - `no-line`: one moving image in each camera (no speed).
+   - `no-launch`: no ball at rest and no hint for the launch window. Then nothing fixes the first flash number.
+   - `launch-at-flash`: the launch is within 0.1 interval of a flash that has a moving image.
+   - `unused-on-path`: the selected combination leaves an image on the path.
+   - `search-limit`: step 3 or step 5 stopped at its limit.
+6. **Flashes at rest.** `flashes_at_rest` = round(brightness of the ball at rest / median brightness of the moving images), limited to 0 to (number of flashes âˆ’ number of moving images), from camera A, else from camera B. A lower limit only if the ball at rest is saturated. For a merged region: the number of flashes before the launch time. Without a ball at rest: the number of flashes before the launch window, if no flash is in the window; else `None`.
+7. **Pairs.** For each flash with an image in the two cameras, the step calculates `epipolar_px` from the lines of sight of step 2 (`geometry.epipolar_distance_px`). The pair passes if `epipolar_px` is 2 px or less. Without a camera calibration, or with a calibration of another image size, the step uses the nominal lens (section 11.4) and makes no pairs.
+8. **Club images.** The club observations of each camera are sorted along the movement. The last club image gets the last flash number, the one before it the flash number before, and so on. Club images that overlap get `flash` `None`.
 
-Cases that fail:
+The microphone, the tee zone and the session calibration as hints of the launch time are additions of task V4-T2 (decisions for the owner).
 
-- Ball images that overlap (a slow ball): too few separate images. The quality flag is `few_ball_images` or `ball_not_found`.
-- The club head covers ball images: missing images and a possible wrong assignment (step 5). The quality flag is `club_overlap`.
-- A bright object that is on the line of the ball by chance: a wrong image in the line. The fit residual (section 8.4) finds it if there are 4 or more positions.
-- No ball at rest: all the flashes were after the ball left its position, or the detector does not separate the ball at rest from the tee and the mat. The analysis then has no `p0_unit` from the image. Section 8.4 tells what it uses. Without the impact time from the microphone the first flash number is not known (`ambiguous`, step 5).
-- Default profile (3 flashes, 1 before the impact) with a slow ball or an impact just after the first flash: the first image after the impact is in the region of the ball at rest, and only one separate moving image is left. The step needs 2 images for a line: no association.
-- The ball at rest lit by one flash at the time of the launch, with equal spaces to the two next images: the ball at rest fits as the moving image of the first flash.
-- A camera without a frame: no pairs. The quality flag is `one_camera`.
+**Results with perfect detections** (`tests/associate_rig.py`: the circles of the synthetic truth, 0.25 px noise, a moving image that overlaps the ball at rest is merged with it). The shots cover the range of the design: speed 20 m/s to 80 m/s, VLA 0 to 40 degrees, HLA âˆ’8 to 8 degrees, 0.5 m to 0.7 m, 1 to 3 flashes at rest, the launch at any time (one shot in five at the time of a flash). 1000 shots for each condition (seed 101). Correct: all labels right, no flag. Flagged: `ambiguous` (the labels can be right). None: no label. Silent: a wrong label without the flag.
+
+| Missed images (or hint without the ball at rest) | Study: correct / flagged / none / silent | Default: correct / flagged / none / silent |
+| --- | --- | --- |
+| none | 888 / 112 / 0 / 0 | 324 / 635 / 41 / 0 |
+| one in camera A | 820 / 180 / 0 / 0 | 288 / 668 / 44 / 0 |
+| one in camera B | 840 / 160 / 0 / 0 | 302 / 659 / 39 / 0 |
+| one in each camera | 764 / 234 / 0 / 2 | 0 / 802 / 198 / 0 |
+| two in camera B | 756 / 244 / 0 / 0 | 171 / 788 / 41 / 0 |
+| two in each camera | 410 / 572 / 5 / 13 | 0 / 0 / 1000 / 0 |
+| the first image after the impact in both cameras | 588 / 412 / 0 / 0 | 0 / 961 / 39 / 0 |
+| no ball at rest, no hint | 0 / 1000 / 0 / 0 | 0 / 372 / 628 / 0 |
+| no ball at rest, impact time (launch − 225 µs ± 300 µs) | 395 / 605 / 0 / 0 | 130 / 254 / 616 / 0 |
+| no ball at rest, tee zone | 357 / 643 / 0 / 0 | 338 / 56 / 606 / 0 |
+| no ball at rest, session calibration | 334 / 666 / 0 / 0 | 12 / 360 / 628 / 0 |
+
+Silent wrong results remain only when images are missed in both cameras: 2 in 1000 with one missed image in each camera and 13 in 1000 with two missed images in each camera (study profile). Before the fixes the reviewer found silent wrong results also with perfect detections.
+
+The silent cases with two missed images in each camera are aliases. For example images of the flashes 3 and 5 are left in each camera: flashes 2 and 3 at two times the speed explain them with fewer missed images. The data cannot tell the two cases apart; a larger margin for lines of two images flags most shots of the default profile.
+
+**Results on rendered frames** (detector 1.1.0, the shots of the `ci` size of `full-driver` and `full-wedges`, `tests/test_analysis_associate_synth.py`). No case gives a wrong label without the flag, at the scale 0.25 and at the full size:
+
+| Profile | Distance | Shot | Scale 0.25: correct / ball images, flag | Full size: correct / ball images, flag |
+| --- | --- | --- | --- | --- |
+| default | 0.5 m | driver-56 | 6/6 | 6/6 |
+| default | 0.5 m | driver-60 | 4/4, flagged (`no-line`) | 0/2, no label |
+| default | 0.5 m | wedge-40 | 6/6 | 6/6 |
+| default | 0.5 m | wedge-28 | no separate image | 0/1, no label |
+| default | 0.7 m | driver-56 | 6/6 | 6/6 |
+| default | 0.7 m | driver-60 | 2/3, flagged (`no-line`) | 2/3, flagged (`no-line`) |
+| default | 0.7 m | wedge-40 | 6/6 | 6/6 |
+| default | 0.7 m | wedge-28 | no separate image | 0/2, no label |
+| study | 0.5 m | driver-56 | 0/6, flagged (`no-launch`) | 0/6, flagged (`no-launch`) |
+| study | 0.5 m | driver-60 | 0/6, flagged (`no-launch`) | 0/6, flagged (`no-launch`) |
+| study | 0.5 m | wedge-40 | 10/10, flagged (`no-launch`) | 10/10, flagged (`no-launch`) |
+| study | 0.5 m | wedge-28 | 9/9, flagged (`no-launch`) | 10/10, flagged (`no-launch`) |
+| study | 0.7 m | driver-56 | 11/11 | 11/11 |
+| study | 0.7 m | driver-60 | 10/10 | 9/9, flagged (`rival`) |
+| study | 0.7 m | wedge-40 | 12/12 | 12/12 |
+| study | 0.7 m | wedge-28 | 10/10 | 12/12 |
+
+The render and the detector take 0.2 s to 0.6 s for each shot at the scale 0.25 and 1.1 s to 2.9 s at the full size.
+
+The study profile at 0.5 m: the detector does not find the ball at rest (at the scale 0.25 and at the full size). It is in one region with the tee and the bright mat (a detector defect, reported with the review fixes). Without a hint the result is `ambiguous` (`no-launch`), and the driver labels are shifted. With the impact time of the microphone, 3 of 4 shots get the right labels. Driver-60 stays shifted with the flag: its launch window of Â± 600 Âµs contains a flash.
+
+The default profile with a slow ball or a launch just after the first flash (driver-60, wedge-28): the first image after the impact is in the region of the ball at rest. One separate image is left in a camera: at the scale 0.25 the step gives the number with the flag (`no-line`); at the full size the detector does not find the merged ball at rest either, and the step gives no label.
+
+On the sets `club-cover` and `two-images` (12 shots of the `ci` size, both profiles, 0.5 m and 0.7 m, scale 0.25 and full size) the detector 1.1.0 reports no club head as a ball. The step gives no wrong label without the flag.
+
+Cases that fail (and how the step reports them):
+
+- Ball images that overlap (a slow ball): too few separate images. No label, or `no-line`. Quality flag `few_ball_images` or `ball_not_found`.
+- The club head covers ball images: missing images; an alias with other flash numbers can then be better. Flag `rival` if it is almost as good; else a silent wrong result is possible (see the table: two missed images in each camera). Quality flag `club_overlap`.
+- A bright object on the path of the ball by chance: an unused image on the path sets `unused-on-path`; an object used in the line gives a larger fit residual (section 8.4) if there are 4 or more positions.
+- No ball at rest (all the flashes after the launch, or the detector does not find it): the hints give the launch window; without a hint `no-launch`. The analysis has no `p0_unit` from the image (section 8.4).
+- The launch at the time of a flash: the brightness cannot tell if that flash lit the ball at rest. The margin of step 5 grows (`rival`), or `launch-at-flash`.
+- A camera without a frame: no pairs. Quality flag `one_camera`.
 
 ### 8.3 Step 3: position
 
