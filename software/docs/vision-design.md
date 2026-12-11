@@ -30,6 +30,8 @@ Each assumption has a number (A1, A2, ...). Section 15 lists them.
 Revision 2 includes the results of an independent review and the decisions of the owner of 8 December 2026. The most important decision: the unit is 0.5 m to 0.7 m from the ball (was 0.5 m to 1.0 m). Section 9.9 gives the reason.
 Two reviewers examine this document. The code of Vision 2 and Vision 4 starts after their approval.
 
+Task V4-T4 (issue #86) added the fit (section 8.4), the reference (section 8.5), the first version of the quality step (section 8.8), `analyse_record` and `record_input` (sections 12.2 and 12.5), and the measured errors of section 9.10.
+
 The position of camera B relative to camera A is not designed. This document uses the symbol `b` (the baseline) and the angle `γ` (the angle between the two lines of sight at the ball). The numbers for `b` in section 9 are assumptions. The camera geometry study (task V2-T6, issue #74) gives the real requirement.
 
 ## 3. Scope
@@ -728,6 +730,28 @@ Rendered frames (the detector 1.1.0 and the associate step; the cases with corre
 | `chi2_per_dof` | float or `None` | - | The sum of the squares of the normalised residuals, divided by the degrees of freedom. `None` for 2 positions. |
 | `gravity` | bool | - | `true` if the fit included gravity |
 
+Task V4-T4 added these fields. The quality step (task V4-T5) and the debug view use them. The result file does not keep them (section 8.9).
+
+| Field | Type | Unit | Meaning |
+| --- | --- | --- | --- |
+| `status` | text | - | `"ok"`: a velocity that passed the checks. `"rejected"`: a velocity that a check of "Cases that fail" rejected. The values stay in the type, but the quality step gives no value. `"none"`: no velocity. |
+| `reason` | text or `None` | - | Why the status is not `"ok"`: `few_positions` (fewer than 2 usable positions), `singular` (the fit is not defined, for example all the positions at one time), `speed`, `direction`, `chi2` |
+| `method`, `radius_camera` | text | - | `BallPositions.method` and `BallPositions.radius_camera` of the positions that the fit used |
+| `p_unit_cov` | `Mat3` or `None` | m² | The covariance of `p_unit_m` |
+| `residuals` | tuple | m | For each position that the fit used: the flash, the time, the residual vector and its chi-square |
+| `checks` | `FitChecks` | - | The evidence that does not come from the residual (see below) |
+
+`FitChecks` (all values `None` if not known):
+
+| Field | Unit | Meaning |
+| --- | --- | --- |
+| `rest_miss_m`, `rest_miss_chi2` | m, - | The distance from the centre of the ball at rest to the fitted path, and its chi-square (2 degrees of freedom, across the path). A large value tells that the path does not start at the ball at rest: for example a wrong flash number. |
+| `flashes_before_launch` | - | The number of flashes of the frame before `launch_us`. Compare it with `flashes_at_rest` of the associate step. |
+| `flashes_skipped` | - | The number of flashes between `launch_us` and the first position. Not 0: the first moving image is missing (for example it merged with the ball at rest). |
+| `launch_lead_us` | µs | The time from `launch_us` to the first position |
+| `mic_launch_difference_us` | µs | `launch_us` − (the impact time of the microphone + half the contact time) |
+| `radar_ball_difference`, `radar_ball_z` | -, - | (fit speed − radar ball speed) / radar ball speed, and the same difference divided by the combined standard uncertainty. The radar ball speed is a lower limit for a ball that the radar sees late. |
+
 Method (first version, task V4-T4):
 
 1. Model, with `t` in seconds from `t0`:
@@ -742,6 +766,21 @@ Method (first version, task V4-T4):
 5. Launch time: find `t` where `(p(t) − p_rest) · v = 0`, with `p_rest` the position of the ball at rest. Then move the reference time to `launch_us` and give `p_unit_m` and `v_unit_mps` at that time. The ball leaves the club during the contact time (approximately 0.45 ms, assumption A9). Thus `launch_us` is approximately the time of the impact plus half the contact time.
 6. Without a ball at rest, `p0_unit` is the position of the fit at the first flash after the impact, moved back along `v` to the tee zone if one is known. The launch angles do not use `p0_unit` (coordinate frames, section 7).
 7. Air drag is not in the model. At 60 m/s it reduces the speed by approximately 0.07 m/s (0.1 %) in 3 ms (assumption A10). The first version does not correct it.
+
+Implementation (task V4-T4, module `fit.py`):
+
+- The unknowns are the position and the velocity at the mean time `t_c` of the positions. The velocity is scaled by the time span. Thus the normal matrix is well conditioned. If its condition number (after a diagonal scaling) is more than 10¹², the fit is `singular`. The step then moves the result to `t0_us`.
+- A position with a value that is not a finite number, or with a covariance that is not positive definite, is not used. Its flash goes into `removed`.
+- The launch time (step 5) uses Newton iterations of `f(τ) = (p(τ) − p_rest) · v(τ) = 0`, from the straight-line value (`launch_iterations` = 8, `launch_tolerance_s` = 1 ns). The uncertainty of `launch_us`, `p_unit_m` and `v_unit_mps` is a linear propagation of the covariance of the fit and of the covariance of the ball at rest. Thus a ball at rest from one camera (a depth uncertainty of approximately 13 mm) gives a larger `launch_sigma_us` (30 µs to 80 µs on the full-size study frames) than a stereo ball at rest (3 µs to 6 µs).
+- Without a ball at rest (step 6), `t0_us` is the time of the first position and `launch_us` is `None`. The first version does not move `p0_unit` back to the tee zone.
+- The direction check: the horizontal angle from the target line (with the session calibration, else with the nominal orientation) more than `fit_side_max_deg` (60 degrees) to either side. This includes a ball that moves back (an angle of more than 90 degrees).
+- The thresholds are in `AnalysisSettings` (version 0.4.0): `fit_outlier_min_positions`, `fit_chi2_per_dof_max`, `fit_speed_min_mps`, `fit_speed_max_mps`, `fit_side_max_deg`, `launch_iterations`, `launch_tolerance_s`.
+
+Measured (task V4-T4, `tests/test_analysis_fit.py`):
+
+- The exact positions of the synthetic truth give the exact values for 32 shots of the range (5 m/s to 80 m/s, VLA 0 to 45 degrees, HLA −15 to 15 degrees, both profiles, 0.5 m and 0.7 m): speed error less than 10⁻⁷ %, angle errors less than 10⁻⁶ degrees, `launch_us` error less than 0.001 µs.
+- Gravity: a chip at 5 m/s and 45 degrees with the study pattern (9 ms) gives a VLA error of 0.38 degrees without gravity in the model, and 10⁻¹⁴ degrees with it.
+- Air drag of assumption A10 at 80 m/s: the speed is −0.07 % (default pattern) and −0.21 % (study pattern, a longer time) low. The angles do not change (less than 0.001 degrees).
 
 Cases that fail:
 
@@ -767,6 +806,9 @@ Cases that fail:
 | `hla_deg`, `hla_sigma_deg` | float | deg | The horizontal launch angle and its standard uncertainty |
 | `orientation_source` | text | - | `"session_calibration"` or `"nominal"` |
 | `session_calibration_id` | text or `None` | - | The session calibration that the step used |
+| `vla_fit_sigma_deg`, `hla_fit_sigma_deg` | float | deg | `σ_fit` of step 4 below, without the aim and the level (addition of task V4-T4). The benchmark compares the error of a synthetic shot with these values, because the synthetic geometry has no aim error. |
+
+The HLA and its uncertainty are `None` for a velocity without a horizontal part. The step gives no `LaunchAngles` (`None`) if the fit has no velocity. A session calibration with the status `"fail"` does not apply (section 11.1): the step uses the nominal orientation.
 
 Method (first version, task V4-T4):
 
@@ -924,6 +966,15 @@ Until Vision 8 measures the spin, the analysis gives a spin rate from a model (o
 | `result` | text | `"ok"`: `ball_speed_mps` and `vla_deg` are `measured`. `"partial"`: one value or more is not `none`, but not the two values of `"ok"`. `"failed"`: no value. |
 
 Section 10 gives the rules.
+
+First version (task V4-T4, module `quality.py`). It gives the six values, their status (section 10.3), their uncertainty, `c_u` of section 10.4 and `result`. It sets no flag: `flags` and `examined` are empty (shot record format, section 12.6: no flag was examined). Task V4-T5 adds the flags and their factors. The rules of this version that give the best status `estimated` follow from the steps, not from a flag:
+
+- The method `radius` (one camera): the HLA.
+- The nominal lens (`BallPositions.nominal_lens`): BS, VLA, HLA.
+- The nominal orientation (`LaunchAngles.orientation_source` `"nominal"`): VLA, HLA.
+- An ambiguous association (`Association.ambiguous`): BS, VLA, HLA. This is the best status of `few_ball_images` with `ambiguous` (section 10.1).
+
+A fit that is not `"ok"` gives the status `none` for BS, VLA and HLA. CS, SR and SA have the status `none` until the club step (task V6-T1) and the spin model (task V4-T8) exist.
 
 ### 8.9 From the data types to `analysis.json`
 
@@ -1270,7 +1321,8 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         __init__.py        analyse_record, AnalysisInput, AnalysisResult, ANALYSIS_VERSION
         types.py           the data types of sections 6 to 8
         settings.py        AnalysisSettings: the thresholds (first values) and their version
-        calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1
+        calibration.py     CameraCalibration, SessionCalibration, MovementStatus; the selection of section 11.1;
+                           CalibrationProvider and RecordCalibration (section 12.5)
         detect/
             interface.py   Detector, DetectContext
             regions.py     find_regions: the region stage (section 7.3, steps 1 to 3), public
@@ -1288,7 +1340,7 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
         spinmodel.py       the spin from a model (section 8.7.2, task V4-T8)
         quality.py         step 8 and section 10
         errors.py          the formulas of section 9, for the tests and the camera geometry study
-        pipeline.py        the sequence of the steps
+        pipeline.py        the sequence of the steps: analyse_record, record_input
         result.py          AnalysisResult to the JSON object of analysis.json (section 8.9)
         consumer.py        the record consumer of the app (section 12.3)
         cli.py             the command flopshot-analyse (section 12.4)
@@ -1323,8 +1375,15 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 | `quality` | `Quality` | The flags, the six values and `result` (section 8.8) |
 | `ball_at_rest` | `BallAtRest` or `None` | Section 8.3 |
 | `detections`, `association`, `positions`, `fit`, `angles`, `club`, `spin` | The output of each step | In the memory only, for the debug view and the benchmark. The result file does not keep them (section 8.9). |
+| `cameras_used` | tuple of text | `("a", "b")` for the method `stereo`, the one camera for the method `radius`, empty without positions (addition of task V4-T4; section 8.9) |
+| `camera_text` | dict of camera to text | `cameras.<x>.text` of `analysis.json`: why a camera gave no position, and why the fit failed. Empty text if the camera gave positions. |
+| `ambiguous`, `ambiguous_reasons` | bool, tuple of text | Copies of `Association.ambiguous` and `Association.reasons` (section 8.2). The quality step (task V4-T5) gives the flag. |
 
-`analyse_record` does not write files. The caller gives the result to the writer.
+`analyse_record` does not write files. The caller gives the result to the writer. If a frame has no image in the memory, `analyse_record` reads it from `record_dir` (read only). A frame that is missing, that cannot be read, that is not a 2-D 8-bit image or that is smaller than 16 × 16 pixels gives `FrameDetections` with the status `"no_image"` and the camera note "No usable frame.".
+
+`analyse_record` does not catch exceptions (section 12.1). Thus it must not raise one for any content of a record. The tests (task V4-T4) give it damaged and hostile records (no cameras, no frames, images that are not decoded, images of a wrong type or size, black, white and noise images, flash lists that are empty, not numbers, not in sequence or very long, frames that repeat, a bad controller record, bad input fields). Each gives a defined result.
+
+The time of the steps for one full-size shot (task V4-T4, one CPU thread of the development PC): section 9.10.
 
 ### 12.3 Live analysis in the app (task V5-T1)
 
@@ -1348,8 +1407,9 @@ The benchmark calls `analyse_record` with the same input as the command. It read
 
 Implementation (task V2-T5): the package `flopshot.benchmark` and the command `flopshot-benchmark` (`software/host/README.md` gives the options and the report columns).
 
-- **The analysis is found at run time.** The benchmark imports `flopshot.analysis` and uses `analyse_record` if it exists. Else it uses the empty analysis: each value has the status `none`, and the report tells it. To give the same input as the command of section 12.4, Vision 4 adds `record_input(session, record_dir, record) -> AnalysisInput` to `flopshot.analysis` (`session` is the `SessionData` of `flopshot.storage.reader`, `record` the `ShotRecord` with the images). The command `flopshot-analyse` uses the same function. Until it exists, the benchmark makes an input with the field names of section 6.4 and without calibrations.
-- **The benchmark reads the result by the names of this document.** `quality.values` (`ShotValue`), `quality.flags`, `positions.method` and `positions.radius_camera` (for `cameras_used`), and `association.at_rest` and `association.moving` (`BallImage` with `obs`, for the ball centres). The version fields of section 12.2. Thus `AnalysisResult` needs no change for the benchmark.
+- **The analysis is found at run time.** The benchmark imports `flopshot.analysis` and uses `analyse_record` if it exists. Else it uses the empty analysis: each value has the status `none`, and the report tells it. To give the same input as the command of section 12.4, Vision 4 adds `record_input(session, record_dir, record, calibration=None) -> AnalysisInput` to `flopshot.analysis` (`session` is the `SessionData` of `flopshot.storage.reader`, `record` the `ShotRecord` with the images). The command `flopshot-analyse` uses the same function. Until it exists, the benchmark makes an input with the field names of section 6.4 and without calibrations.
+- **The calibration input (task V4-T4).** `calibration` is a `CalibrationProvider` (module `calibration.py`): `calibration(session, record_dir, record) -> RecordCalibration` gives the camera calibration, the session calibration and the movement status of the record. The analysis then applies the two rules of section 11.1 that apply to one given session calibration (status `"fail"`, a different `calibration_id`). For synthetic sessions, `flopshot.synth.calibration.SyntheticCalibrationProvider` gives the values of a perfect calibration from the objects `rig` and `geometry` of `truth.json` only. It never gives the shot data, the times or the positions of the truth. The session calibration comes from the geometry of the first shot record of the session (a calibration before the first shot). Thus a unit that moved later in a session is not hidden. The movement status is `"not_run"`. Vision 3 adds the provider for real sessions (the selection of section 11.1). The benchmark uses `record_input` with the synthetic provider. `record_input` reads the tee zones from `settings.tee_watch.zones` of the session (shot record format, section 6.1). The synthetic sessions have none. The radar values and the sound delay are `None` until tasks V6-T3 and V5-T1.
+- **The benchmark reads the result by the names of this document.** `quality.values` (`ShotValue`), `quality.flags`, `cameras_used` (or `positions.method` and `positions.radius_camera`), and `association.at_rest` and `association.moving` (`BallImage` with `obs`, for the ball centres). The version fields of section 12.2. Thus `AnalysisResult` needs no change for the benchmark.
 - **The targets** are in one table, `flopshot.benchmark.targets.TARGETS`, from the "Complete when" of Vision 4, 6 and 8 in the vision plan. Only a `measured` value from the two cameras counts (shot record format, sections 12.4 and 12.8). A shot that does not count stays in the number of shots.
 - **The check of section 7.3** uses the truth circle (`x`, `y`, `r`) of the ball image as the reference, because the detector gives that circle (section 7.2). The reported uncertainty is `max(centre_sigma_px, centre_sigma_floor_px)` for `x` and `y`, and `max(r_sigma_px, centre_sigma_floor_px)` for `r` (section 8.3). If the check fails, the report gives the RMS of the errors of `x`, `y` and `r` as the new value of `centre_sigma_floor_px`.
 - **Result files.** The benchmark writes them with the shared writer `flopshot.storage.results` (shot record format, section 12.2). By default it writes them for a real analysis, not for the empty analysis.
