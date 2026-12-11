@@ -454,6 +454,8 @@ The pure functions have unit tests that do not need ESP-IDF: the arm extension d
 
 ## Load the firmware without ESP-IDF
 
+If the timing and strobe board is attached, fit the SAFE shunt (J10 pins 1-2) first (the NOTICE in section "Load the firmware from the capture app").
+
 1. Connect the USB port of the ESP32-S3 to the computer. On the owner's controller board, this is the left socket when the two sockets point to you. Windows shows it as "USB JTAG/serial debug unit".
 2. Open https://espressif.github.io/esptool-js/ in Chrome or Edge.
 3. Connect to the serial port of the board.
@@ -473,9 +475,16 @@ The capture app has the command `flopshot-firmware-update` (issue #195). It uses
 4. Load it: `uv run flopshot-firmware-update <file> --port COM5`. The command shows the current version and the new version and asks you to confirm.
 5. The command refuses the update while the strobe is armed or a session runs. It sends `stop`, writes the file, verifies it, resets the controller and compares the version of the `hello` record with the version of the file.
 
-If the firmware does not answer (an empty board or a damaged firmware), the command continues: the ROM download mode does not need the firmware. If esptool cannot connect, do the BOOT and RESET steps above, then do the command again.
+The command accepts only a merged file with the project name `flopshot` and a version of the form `0.6.0`. Limits of this check: it does not compare the bootloader with a FlopShot bootloader, and the project name is the only identity of the application. A file built before the version came from `FW_VERSION` (its version is the git hash) is refused: load it with the esptool-js page (section "Load the firmware without ESP-IDF").
 
-**NOTICE: The strobe rules of the firmware (section "Strobe rules in the firmware") do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board hold the flash command and ARM low.**
+If no `hello` record arrives, the command does not know the strobe state. It continues (recovery: an empty board, a damaged firmware, a board in the ROM download mode) only if the port is the USB Serial/JTAG port of the ESP32-S3 (USB VID:PID 303A:1001, "USB JTAG/serial debug unit") and the port sends nothing. It then shows a warning and sends no `stop`. It refuses the update in these cases:
+
+- The port sends text but no `hello` record: an old firmware (0.2.0 has no `hello` record) or an unknown program. Fit the SAFE shunt, do the BOOT and RESET steps above and use the esptool-js page.
+- The port is silent and it is not 303A:1001, for example the UART connector of the board. Select the port of the connector marked USB, not UART.
+
+If esptool cannot connect, do the BOOT and RESET steps above, then do the command again. esptool resets the chip also after a failed write: then the controller does not start a damaged application and sends no `hello` record. Do the command again.
+
+**NOTICE: The strobe rules of the firmware (section "Strobe rules in the firmware") do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board (rev N) hold FLASH_CMD (R31) and ARM (R32) low. This is not measured yet. Until FLASH_CMD and ARM are measured on the real timing and strobe board during the reset into the download mode, the write and the restart, fit the SAFE shunt (J10 pins 1-2) for every firmware update, also with the esptool-js page. Park the shunt again (pins 2-3) after the update.**
 
 The settings are not kept after a restart (section "Settings"): an update loses nothing that a restart does not lose.
 
