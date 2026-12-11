@@ -662,15 +662,24 @@ def test_a_flash_number_shift_of_one_is_caught_by_the_launch_window(case, k):
 
 
 def test_the_microphone_catches_a_shift_of_one_flash():
+    # A shift of one flash moves the launch time by one flash period. The microphone sees it
+    # with z = period / hypot(launch sigma, impact sigma): 5.8 for the 1750 us of the study
+    # profile (6.7 for 2000 us), more than the limit ``mic_launch_z_max`` (3).
     f, q, _ = _honesty("study-0.7", _shift(1), mic=True)
-    assert f.checks.mic_contradiction is True and f.checks.mic_launch_z > 6.0
+    s = AnalysisSettings()
+    period = profiles.PROFILES["study"].period_us
+    expected = period / math.hypot(f.launch_sigma_us, s.impact_sigma_us)
+    assert f.checks.mic_contradiction is True
+    assert f.checks.mic_launch_z == pytest.approx(expected, rel=0.02)
+    assert f.checks.mic_launch_z > 1.5 * s.mic_launch_z_max
     assert "mic_disagrees" in _causes(q) and q.launch_status == "estimated"
 
 
 @pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
 def test_known_gap_a_spacing_error_without_the_radar_is_measured(case):
     """Images of the flashes 3, 4, 5 numbered 3, 5, 7: the speed is 50 % low, the launch is
-    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of 2 ms)
+    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of
+    1.75 ms of the study profile)
     and the path in space is correct (``rest_miss_m`` is normal). Without the radar and with
     a launch error (0.7 ms) of less than 3 sigma of the microphone (0.3 ms) nothing finds it:
     the gap of section 8.4."""
@@ -704,10 +713,26 @@ def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
     assert q.values["ball_speed_mps"].status == "estimated"
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
-def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case):
-    f, q, _ = _honesty(case, _merged_first)
-    assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"
+@pytest.mark.parametrize(("case", "outcome"), [("study-0.7", "rejected"), ("study-0.5", "removed")])
+def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case, outcome):
+    """With 4 or more positions the residual finds the merged first position: the fit is
+    rejected (chi2), or, with enough positions after it (the 8 flashes of the study profile
+    give 6 positions at 0.5 m in this case), the outlier step removes the merged position and
+    the speed of the other positions is correct. Measured over 150 shots of the fuzz at each
+    distance (study profile, 0.5 m / 0.7 m): rejected 90 / 70, merged position removed 40 / 61
+    (no speed error above 1 %), kept 17 / 18 (the largest speed error 0.42 % / 0.52 %). The
+    review of pull request #187, 300 shots at each distance: kept 34 / 43, of them 33 / 42 with
+    a ``measured`` speed, the largest speed error 0.26 % / 0.70 %. Thus a merged first image
+    that the fit keeps gives a ``measured`` speed with an error up to about 0.7 %: inside the
+    limit of 1 %, but not by design (vision-design.md section 9.10). The first image is then
+    near the ball at rest: the merge moves it little."""
+    f, q, speed = _honesty(case, _merged_first)
+    if outcome == "rejected":
+        assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"
+    else:
+        first = profiles.PROFILES["study"].before  # the first flash after the launch
+        assert f.ok and f.removed == (first,) and f.n_positions >= 4
+        assert abs(_speed_error_pct(f, speed)) < 0.1
 
 
 @pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
