@@ -600,8 +600,9 @@ Cases that fail (and how the step reports them):
 
 | Item | Value |
 | --- | --- |
-| Input | The `Association`, the camera calibration (or `None`) |
+| Input | The `Association`, the camera calibration (or `None`), the session calibration (or `None`: for `t_unit_cam_b` and `p_fixture_m`), the image size of each camera, `AnalysisSettings` |
 | Output | `BallPositions` |
+| Code | `flopshot.analysis.position`: `position(association, calibration, session_calibration, image_sizes=..., settings=...)`. The geometry is in `flopshot.analysis.geometry`: `triangulate_circles`, `radius_points`, `ball_circles`. |
 
 `BallPosition`:
 
@@ -612,28 +613,39 @@ Cases that fail (and how the step reports them):
 | `p_unit_m` | `Vec3` | m | The centre of the ball in the unit frame |
 | `p_unit_cov` | `Mat3` | m² | The covariance of `p_unit_m` |
 | `method` | text | - | `"stereo"` (two cameras) or `"radius"` (one camera, the depth from the radius of the ball image). These names are also the values of `method` in `analysis.json`. |
-| `reprojection_px` | float or `None` | px | The RMS reprojection error of a stereo position |
+| `reprojection_px` | float or `None` | px | The RMS reprojection error of a stereo position: the root of the mean over the two cameras of the squared distance between the observed centre and the centre of the circle that the position gives. `None` for the method `"radius"`. |
+| `frame` | int | - | The frame of the images (added by task V4-T3) |
+| `images` | dict of camera to `BallImage` | - | The ball images that the position uses (added by task V4-T3). The quality step uses them (for example `saturated`). |
+| `reprojection_chi2` | float or `None` | - | The sum of the squared normalised centre residuals (`x` and `y` of the two cameras, each divided by its `σ` of step 4). A chi-square with 1 degree of freedom. `None` for the method `"radius"`. Added by task V4-T3. |
+| `radius_residual_px` | dict of camera to float | px | The observed radius less the radius that the stereo position gives. The stereo position does not use the radius, thus this is a free check of the radius against the distance. Empty for the method `"radius"`. Added by task V4-T3. |
+| `radius_chi2` | float or `None` | - | The sum over the two cameras of (`radius_residual_px` / `σ` of `r`)². `None` for the method `"radius"`. Added by task V4-T3. |
 
 `BallPositions`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `moving` | tuple of `BallPosition` | One position for each flash of the moving ball, in the sequence of the flashes |
-| `at_rest` | `BallAtRest` or `None` | The ball before the impact (below) |
+| `at_rest` | `BallAtRest` or `None` | The ball before the impact (below). The first version always gives a `BallAtRest`; its status is `none` if no camera found the ball at rest. |
 | `method` | text | `"stereo"`, `"radius"` or `"none"`: the method of the positions in `moving` |
 | `radius_camera` | text or `None` | The camera of the radius method |
+| `unused` | tuple of `BallPosition` | The positions that `moving` does not contain: the radius positions of the ball images without a stereo position, and with the method `"radius"` the positions of the other camera and a single stereo position. The fit does not use them. Added by task V4-T3. |
+| `failures` | tuple of `PositionFailure` | The ball images and pairs that gave no position (cases that fail, below). Added by task V4-T3. |
+| `nominal_lens` | bool | `true` if the step used the nominal lens (section 11.4). Added by task V4-T3. |
+
+`PositionFailure` (added by task V4-T3): `frame`, `flash` (`None` for the ball at rest), `cameras` (`("a", "b")` for a pair) and `reason`: `non_finite`, `parallel`, `behind_camera`, `reprojection` or `no_pose` (cases that fail, below).
 
 `BallAtRest`: the ball before the impact. `analysis.json` keeps it in the object `ball_at_rest` (section 8.9).
 
 | Field | Type | Unit | Meaning |
 | --- | --- | --- | --- |
-| `p_unit_m` | `Vec3` | m | The centre of the ball in the unit frame. It is `p0_unit` of [the coordinate frames document](vision-frames.md), section 7. |
-| `p_unit_cov` | `Mat3` | m² | Its covariance. The file keeps one value: `uncertainty_m` = the square root of the largest eigenvalue of `p_unit_cov`. |
+| `p_unit_m` | `Vec3` or `None` | m | The centre of the ball in the unit frame. It is `p0_unit` of [the coordinate frames document](vision-frames.md), section 7. `None` if the status is `none`. |
+| `p_unit_cov` | `Mat3` or `None` | m² | Its covariance. The file keeps one value: `uncertainty_m` = the square root of the largest eigenvalue of `p_unit_cov` (the property `uncertainty_m` of the type). `None` if the status is `none`. |
 | `p_fixture_m` | `Vec3` or `None` | m | The same point in the fixture frame: `R_unit_fixtureᵀ · (p_unit_m − t_unit_fixture)`. `None` without a session calibration. |
-| `status` | text | - | `measured` for the method `"stereo"`, `estimated` for the method `"radius"`, `none` if no camera found the ball at rest |
-| `method` | text | - | `"stereo"` or `"radius"` |
+| `status` | text | - | `measured` for the method `"stereo"`, `estimated` for the method `"radius"`, `none` if no camera found the ball at rest or no position was possible |
+| `method` | text or `None` | - | `"stereo"` or `"radius"`. `None` if the status is `none`. |
 | `circles` | dict of camera to `Circle` or `None` | px | The ball circle (`x`, `y`, `r`) in each camera |
 | `flashes_at_rest` | int or `None` | - | From the associate step. Not in the file. |
+| `reprojection_px`, `radius_residual_px` | as `BallPosition` | px | The residuals of the position (added by task V4-T3). Not in the file. |
 
 Method (first version, task V4-T3):
 
@@ -644,17 +656,53 @@ Method (first version, task V4-T3):
         α  = (θ₂ − θ₁) / 2          half-angle of the cone that touches the sphere
 
    The line of sight to the centre of the sphere is in the radial direction of the circle centre, at the angle `θ` from the optical axis. For a circle at the principal point, `θ` is 0.
-2. **Stereo.** If the flash has a `StereoPair`, intersect the two lines of sight. Use the mid-point of the shortest segment between the lines as the first value, then 2 Gauss-Newton iterations that make the reprojection error in the two images a minimum. Use `t_unit_cam_b` of the session calibration if it has one, else the value of the camera calibration.
+
+   These formulas are a first approximation. The code uses `geometry.sphere_from_circles`: the exact inverse of the definition of the circle of a ball image (section 8.2 step 2), also with lens distortion.
+2. **Stereo.** If the flash has a `StereoPair`, intersect the two lines of sight. Use the mid-point of the shortest segment between the lines as the first value, then Gauss-Newton iterations that make the reprojection error in the two images a minimum. Use `t_unit_cam_b` of the session calibration if it has one, else the value of the camera calibration. Details of the first version (task V4-T3):
+   - The reprojection error is the difference between the observed circle centre and the centre of the circle of a ball at the position (`geometry.ball_circles`, the same circle definition as the truth, with the distortion), divided by `σ` of step 4. The derivatives are numerical (central differences of 1 µm).
+   - The iterations stop when the step is less than 10⁻¹⁰ m, after 5 iterations at the most. For perfect circles the mid-point is already exact (the line of sight is exact); 2 iterations converge for real circles.
+   - The radius does not go into the stereo position. Its depth is 3 to 9 times less accurate than the stereo depth (section 9.5 and the results below), and a saturated ball or blooming makes it too large (section 7.3). The step gives the difference between the observed radius and the radius of the position (`radius_residual_px`, `radius_chi2`) as a check for the quality step.
 3. **Radius.** Without a pair, the distance from the optical centre to the centre of the ball is `BALL_RADIUS_M / sin(α)`. The position is this distance along the line of sight.
-4. **Covariance.** Propagate the uncertainty of the image values through the Jacobian of the calculation: `p_unit_cov = J · diag(σ²) · Jᵀ`. For `x` and `y`, `σ` = max(`centre_sigma_px`, `centre_sigma_floor_px`). For `r`, `σ` = max(`r_sigma_px`, `centre_sigma_floor_px`). `centre_sigma_floor_px` is a setting (first value 0.25 px, the design value of section 7.3). The detector gives only the fit part of the error. The minimum includes the other parts (noise, blur, the lens model). The benchmark measures it (section 7.3). Thus the live status and the error model of section 9 use the same value.
-5. **Selection.** If 2 or more flashes have a stereo position, `moving` contains only the stereo positions. Else it contains the radius positions of the camera with more moving images (camera A if they are equal). The step does not mix the two methods in one fit.
-6. **Ball at rest.** Stereo if the two cameras have it, else radius. A saturated ball at rest can have a radius that is too large (section 7.3). Thus its radius depth is less accurate.
+4. **Covariance.** Propagate the uncertainty of the image values through the Jacobian of the calculation: `p_unit_cov = J · diag(σ²) · Jᵀ`. For `x` and `y`, `σ` = max(`centre_sigma_px`, `centre_sigma_floor_px`). For `r`, `σ` = max(`r_sigma_px`, `centre_sigma_floor_px`). `centre_sigma_floor_px` is a setting (first value 0.25 px, the design value of section 7.3). The detector gives only the fit part of the error. The minimum includes the other parts (noise, blur, the lens model). The benchmark measures it (section 7.3). Thus the live status and the error model of section 9 use the same value. For a stereo position the covariance is `(Jᵀ J)⁻¹` of the normalised residuals of step 2: this is `J · diag(σ²) · Jᵀ` for that estimate. For a radius position, `J` is the numerical derivative of the position for `x`, `y` and `r` (central differences of 0.01 px). A value that is not a finite number is not hidden by the minimum: it gives the failure `non_finite`.
+5. **Selection.** If 2 or more flashes have a stereo position, `moving` contains only the stereo positions. Else it contains the radius positions of the camera with more moving images (camera A if they are equal). The step does not mix the two methods in one fit. The first version counts the images that give a radius position. The other positions go to `unused`: for example the radius position of a flash with a ball image in one camera only (the edge of the frame, the club head, a missed image). The fit does not use them. Thus a result from one camera is always marked: `BallPositions.method` `"radius"`, `radius_camera`, and `method` `"radius"` in each position. The quality step then sets `one_camera` (section 10.1), and the targets of Vision 4 count only results from the two cameras (section 12.5).
+6. **Ball at rest.** Stereo if the two cameras have it, else radius. A saturated ball at rest can have a radius that is too large (section 7.3). Thus its radius depth is less accurate. The first version: if the stereo position fails (cases that fail, below), the step uses the radius of one camera. Of two radius positions it uses the one with the smaller `uncertainty_m`. A ball at rest with `saturated_fraction` more than `rest_saturated_limit` (0.05) gets the radius uncertainty max(`σ` of `r`, `rest_saturated_r_sigma_ratio` × `r`) (first value 0.02, the bias of an edge fit of section 7.3 step 7): approximately 10 mm of depth at 0.5 m.
 
-Cases that fail:
+Cases that fail (each gives a `PositionFailure` with its reason, never an exception; the other flashes are not changed):
 
-- No camera calibration: the step uses the nominal lens (section 6.5), no distortion and the radius method. The quality flags are `no_camera_calibration` and `one_camera`.
-- A pair with a reprojection error of more than 2 px: the step removes the pair.
+- No camera calibration, or a camera calibration of another image size (section 11.4): the step uses the nominal lens (section 6.5) of the image size, no distortion and the radius method. Only camera A gives positions: the unit frame is camera frame A, and the position of camera B in the unit frame is not known (`no_pose` for each image of camera B). `nominal_lens` is `true`. The quality flags are `no_camera_calibration` and `one_camera`.
+- A pair with a reprojection error of more than 2 px (`reprojection_max_px`): the step removes the pair (`reprojection`). Its two images then give radius positions in `unused`.
+- A value of an observation that is not a finite number, a radius of 0 or less, or an uncertainty that is not a positive finite number: `non_finite`.
+- Lines of sight with an angle of less than `stereo_angle_min_deg` (first value 1 degree; the smallest real angle is approximately 8 degrees, baseline 0.10 m at 0.7 m), or a normal matrix with a condition number of more than 10¹²: `parallel`.
+- Lines of sight that meet behind a camera, or a position that is not more than one ball radius in front of each camera: `behind_camera`.
+- A session calibration with the status `"fail"` (section 6.6): the step does not use it (no `t_unit_cam_b`, no `p_fixture_m`).
 - A ball near the edge of the image: the distortion model is less accurate there.
+
+The settings of the step are `reprojection_max_px`, `stereo_angle_min_deg` and `rest_saturated_r_sigma_ratio` (settings version 0.3.0).
+
+**Results** (task V4-T3, `tests/test_analysis_position.py`). Perfect circles of the synthetic truth give the positions of the truth to 10⁻⁹ m: the default profile (parallel cameras) and the study profile (toed cameras), 0.5 m and 0.7 m, without and with a strong lens distortion (k1 = −0.25), stereo and radius, and the worked example of [the coordinate frames document](vision-frames.md), section 11.1. The time of the step is approximately 10 ms for each shot without distortion and 0.1 s to 0.15 s with distortion (most of it in the undistortion of `sphere_from_circles`).
+
+Monte Carlo with perfect circles and 0.25 px of normal noise on `x`, `y` and `r` (the design value; typical shots: 35 m/s to 70 m/s, VLA 8 to 30 degrees, HLA −5 to 5 degrees, seed 85). RMS error of each axis of the unit frame (X across, Y down, Z the depth of camera A), the reported uncertainty, and the normalised error (error / reported σ):
+
+| Profile | Distance | Positions | RMS error X / Y / Z | Reported σ X / Y / Z | Normalised error: mean, sd (X / Y / Z) | Mean chi-square / 3 |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 600 | 0.134 / 0.078 / 0.654 mm | 0.131 / 0.077 / 0.650 mm | 0.05 / 0.00 / −0.04, 1.02 / 1.02 / 1.01 | 1.03 |
+| default | 0.7 m | 600 | 0.190 / 0.115 / 1.288 mm | 0.187 / 0.108 / 1.288 mm | −0.02 / 0.01 / 0.01, 1.04 / 1.06 / 1.00 | 1.06 |
+| study | 0.5 m | 462 | 0.084 / 0.071 / 0.263 mm | 0.090 / 0.071 / 0.272 mm | 0.04 / −0.05 / 0.00, 0.94 / 1.00 / 0.97 | 0.95 |
+| study | 0.7 m | 547 | 0.159 / 0.104 / 0.502 mm | 0.153 / 0.101 / 0.515 mm | −0.01 / 0.02 / 0.00, 1.03 / 1.02 / 0.98 | 1.00 |
+| study, k1 = −0.25 | 0.5 m | 80 | | | | 1.12 |
+
+The effect on the shot values (a simple generalised least-squares fit with gravity in the test, the noisy positions against the exact positions; task V4-T4 writes the real fit). 95th percentile of the absolute error, and the standard deviation against the uncertainty that the fit propagates:
+
+| Profile | Distance | Shots | Ball speed | VLA | HLA | sd / propagated σ (speed %, VLA, HLA) |
+| --- | --- | --- | --- | --- | --- | --- |
+| default (2 moving images) | 0.5 m | 300 | 0.40 % | 0.22° | 1.46° | 0.18 / 0.18, 0.11 / 0.10, 0.74 / 0.75 |
+| default | 0.7 m | 300 | 0.54 % | 0.28° | 2.77° | 0.27 / 0.27, 0.15 / 0.14, 1.51 / 1.50 |
+| study (up to 5 moving images) | 0.5 m | 120 | 0.07 % | 0.04° | 0.14° | 0.04 / 0.04, 0.02 / 0.02, 0.07 / 0.07 |
+| study | 0.7 m | 120 | 0.09 % | 0.04° | 0.19° | 0.05 / 0.05, 0.02 / 0.02, 0.10 / 0.10 |
+
+Thus with the design value 0.25 px the milestone limits (1 % and 0.5 degrees for 95 of 100 shots) are reachable for the ball speed and the VLA with both profiles. The HLA is reachable with the study profile only. The default profile (baseline 0.10 m, 2 moving images) gives 1.5 to 2.8 degrees, as section 9.4 predicts. These numbers do not include the error of the aim and the level.
+
+Rendered frames (the detector 1.1.0 and the associate step; the cases with correct labels today): study 0.7 m driver-56 and wedge-40, default 0.5 m and 0.7 m driver-56 and wedge-40 at the scale 0.25, and study 0.7 m driver-56 and default 0.5 m wedge-40 at the full size. All pairs give a position; the reprojection error is 0.023 px or less. The largest error of a moving position is 0.054 mm (X), 0.039 mm (Y) and 0.32 mm (Z), the largest error of the ball at rest 0.06 mm. The normalised error is 0.28 or less (RMS 0.01 to 0.18): the reported covariance is conservative by a factor of 5 to 30 on these frames, because the minimum 0.25 px is much more than the error of the detector on synthetic frames (section 7.3: 0.01 px to 0.1 px). The minimum stays until the benchmark measures the error on real frames (section 7.3.1 and open item 6 of section 14). The study profile at 0.5 m is not in this list: the detector does not find the ball at rest there (section 8.2).
 
 ### 8.4 Step 4: fit
 
