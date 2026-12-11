@@ -33,6 +33,7 @@ from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtWidgets import QApplication
 
 from flopshot.core import commands as cmd
+from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
@@ -239,6 +240,11 @@ def start_opengolfsim(window: MainWindow, options: AppOptions) -> None:
         f"OpenGolfSim output on (--opengolfsim): {where}. It connects when the session starts. "
         "Menu Connection, OpenGolfSim shows the state.",
     )
+    if not ogs.is_local_host(control.settings.host):
+        # The host of the option or of the store: the shot data goes on the network.
+        window.messages.add(
+            "warning", "opengolfsim", f"OpenGolfSim {where}: {ogs.REMOTE_HOST_TEXT}"
+        )
 
 
 def install_console_interrupt(window: MainWindow) -> Any:

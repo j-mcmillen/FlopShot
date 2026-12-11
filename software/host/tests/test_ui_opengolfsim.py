@@ -8,8 +8,9 @@ anything to port 3111.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import json
-import shutil
 import socket
 import threading
 import time
@@ -19,7 +20,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtTest import QTest
+from test_opengolfsim_integration import _shot_record
 from ui_rig import (
     UiRig,
     process_events,
@@ -31,6 +34,8 @@ from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp, SessionParams
 from flopshot.core.outputs import OpenGolfSimStatus
 from flopshot.link.transport import TcpTransport
+from flopshot.output.integration import OpenGolfSimBridge, OpenGolfSimShotOutcome
+from flopshot.output.opengolfsim import OpenGolfSimShot
 from flopshot.output.shotvalues import NOTE_HLA_ZERO, NOTE_SPIN_MODEL
 from flopshot.runner.simulate import SimSetup
 from flopshot.ui import opengolfsim_settings as ogs
@@ -184,6 +189,41 @@ def test_a_bad_host_or_port_sends_nothing_and_shows_the_error(
     assert tab.field_error.isHidden()
 
 
+@pytest.mark.parametrize("port", ["abc", "0", "70000", "²", "٣١١١", "3111.0", "-1", "1e3"])
+def test_a_bad_port_gives_a_plain_text_and_not_a_python_message(rig: UiRig, port: str) -> None:
+    rig.start()
+    tab = open_tab(rig.window)
+    connect(tab, "127.0.0.1", port)
+    assert ogs_commands(rig) == []
+    assert tab.field_error.text() == "The port is a number from 1 to 65535. Nothing is sent."
+    with pytest.raises(ValueError, match=r"^The port is a number from 1 to 65535$"):
+        ogs.parse_endpoint("127.0.0.1", port)
+    assert ogs.parse_endpoint("127.0.0.1", " 65535 ") == ("127.0.0.1", 65535)
+
+
+def test_typing_in_the_rpm_field_sends_one_command_with_the_whole_number(rig: UiRig) -> None:
+    rig.start()
+    tab = open_tab(rig.window)
+    tab.spin.setCurrentIndex(tab.spin.findData("default"))
+    connect(tab)
+    rig.clear_sent()
+    tab.spin_rpm.setFocus()
+    tab.spin_rpm.lineEdit().selectAll()
+    QTest.keyClicks(tab.spin_rpm, "4200")
+    process_events()
+    assert ogs_commands(rig) == []  # no part of the number (4, 42, 420) goes
+    QTest.keyClick(tab.spin_rpm, Qt.Key.Key_Return)
+    process_events()
+    (sent,) = ogs_commands(rig)
+    assert sent.config.spin_default_rpm == 4200.0
+    # The arrows apply at once.
+    rig.clear_sent()
+    QTest.keyClick(tab.spin_rpm, Qt.Key.Key_Up)
+    process_events()
+    (up,) = ogs_commands(rig)
+    assert up.config.spin_default_rpm == 4300.0
+
+
 def test_a_switch_while_connected_sends_the_new_rule_at_once(rig: UiRig) -> None:
     rig.start()
     tab = open_tab(rig.window)
@@ -280,43 +320,151 @@ def test_the_test_shot_goes_only_while_connected_and_its_values_are_shown(rig: U
     (test,) = ogs_commands(rig)
     assert isinstance(test, cmd.TestOpenGolfSim)
     assert test.shot == ogs.TEST_SHOT
+    # The click only queues the shot: the outcome comes with the status.
+    assert tab.notice.text().startswith("Test shot queued.")
     assert "real shot" in tab.notice.text()
     shown = "150.0 mph (67.1 m/s), VLA 12.5°, HLA 0.0°, spin 2500 rpm, spin axis 0.0°"
     assert shown in tab.findChild(type(tab.badge), "ogs_test_text").text()
 
-    rig.emit(status("sent", connected=True, text="OpenGolfSim: sent: shot echoed."))
+    sent = outcome(ogs.TEST_SHOT, None, test_number=1)
+    rig.emit(status("sent", connected=True, last_sent_shot=sent, last_test_shot=sent))
     assert tab.last_shot.text() == f"Test shot: {shown}. OpenGolfSim: shot echoed."
+    assert tab.notice.text() == "Test shot sent. OpenGolfSim: shot echoed."
     result = {"carry": 212.2, "total": 230.6, "lateral": 0.0}
     rig.emit(
-        status("sent", connected=True, text="OpenGolfSim: sent: shot echoed.", last_result=result)
+        status("sent", connected=True, last_sent_shot=sent, last_test_shot=sent, last_result=result)
     )
     assert tab.result.text() == "carry 212.2, total 230.6, lateral 0"
 
 
-def test_a_sent_record_shows_its_values_and_the_notes(rig: UiRig, tmp_path: Path) -> None:
+def outcome(
+    shot: OpenGolfSimShot,
+    record: int | None,
+    notes: tuple[str, ...] = (),
+    *,
+    sent: bool = True,
+    text: str = "sent: shot echoed",
+    test_number: int = 0,
+) -> OpenGolfSimShotOutcome:
+    """An ``OpenGolfSimShotOutcome`` as the bridge gives it."""
+    return OpenGolfSimShotOutcome(shot, record, notes, sent, text, test_number)
+
+
+def test_a_sent_record_shows_the_values_and_the_notes_of_that_shot(rig: UiRig) -> None:
     rig.start()
-    session = tmp_path / "session"
-    folder = session / "records" / "0003_shot"
-    folder.mkdir(parents=True)
-    shutil.copy(EXAMPLE_ANALYSIS, folder / "analysis.json")
-    rig.fake_app.session = SimpleNamespace(folder=session)
     tab = open_tab(rig.window)
     connect(tab)
     notes = (NOTE_HLA_ZERO, NOTE_SPIN_MODEL)
+    # The example shot with its direction not measured: HLA 0 and the note go together.
+    shot = OpenGolfSimShot(117.0, 17.8, 0.0, 7100.0, 0.0)
     rig.emit(
-        status(
-            "sent",
-            connected=True,
-            text=f"OpenGolfSim record 3: sent: shot echoed; {'; '.join(notes)}.",
-            last_sent_record=3,
-            notes=notes,
-        )
+        status("sent", connected=True, last_sent_record=3, last_sent_shot=outcome(shot, 3, notes))
     )
     text = tab.last_shot.text()
-    assert text.startswith("Record 3: 117.0 mph (52.3 m/s), VLA 17.8°, HLA -1.6°, spin 7100 rpm")
+    assert text.startswith("Record 3: 117.0 mph (52.3 m/s), VLA 17.8°, HLA 0.0°, spin 7100 rpm")
     assert "direction not measured: sent as 0" in text
     assert "spin model" in text
     assert "OpenGolfSim: shot echoed" in text
+
+
+class HeldOutput:
+    """An output for a real ``OpenGolfSimBridge`` that sends nothing: the test gives the outcome
+    of each shot (``deliver``), as the worker does later."""
+
+    def __init__(self, host: str, port: int, **kwargs: Any) -> None:
+        self.on_shot_status = kwargs["on_shot_status"]
+        self.shots: list[tuple[object, Any]] = []
+
+    def start(self) -> None:
+        pass
+
+    def submit(self, shot: Any, *, token: object = None) -> object:
+        self.shots.append((token, shot))
+        return token
+
+    def set_device_status(self, _status: str) -> None:
+        pass
+
+    def flush(self, timeout_s: float = 2.0) -> bool:
+        return True
+
+    def close(self, timeout_s: float | None = None) -> bool:
+        return True
+
+    def deliver(self, text: str = "sent: shot echoed") -> None:
+        token, _shot = self.shots.pop(0)
+        self.on_shot_status(token, text)
+
+
+def bridge_for_tab(rig: UiRig) -> tuple[OpenGolfSimBridge, list[HeldOutput]]:
+    """A real bridge with the configuration that the tab sent; its statuses go to the window
+    as the core sends them."""
+    config = [c for c in ogs_commands(rig) if isinstance(c, cmd.SetOpenGolfSim)][-1].config
+    outputs: list[HeldOutput] = []
+
+    def factory(*args: Any, **kwargs: Any) -> HeldOutput:
+        outputs.append(HeldOutput(*args, **kwargs))
+        return outputs[-1]
+
+    def on_status(snap: Any) -> None:
+        values = {f.name: getattr(snap, f.name) for f in dataclasses.fields(snap)}
+        rig.emit(OpenGolfSimStatus(1, **values))
+
+    return OpenGolfSimBridge(config, on_status=on_status, output_factory=factory), outputs
+
+
+def write_analysis(folder: Path, data: dict[str, Any]) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "analysis.json").write_text(json.dumps(data), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("change", ["default spin", "switch off", "file replaced"])
+def test_last_shot_sent_shows_what_went_after_a_change_of_the_settings_or_the_file(
+    rig: UiRig, tmp_path: Path, change: str
+) -> None:
+    """The review cases of #184: a change after the send does not change the shown values."""
+    rig.start()
+    session = tmp_path / "session"
+    rig.fake_app.session = SimpleNamespace(folder=session)
+    tab = open_tab(rig.window)
+    tab.spin.setCurrentIndex(tab.spin.findData("default"))
+    tab.spin_rpm.setValue(3000)
+    connect(tab)
+    bridge, outputs = bridge_for_tab(rig)
+    try:
+        rig.emit(status("connected", connected=True))
+        data = json.loads(EXAMPLE_ANALYSIS.read_text(encoding="utf-8"))
+        data["shot"]["spin_rate_rpm"] = {
+            "value": None,
+            "uncertainty": None,
+            "status": "none",
+            "confidence": None,
+            "method": None,
+        }
+        folder = write_analysis(session / "records" / "0003_shot", data)
+        assert bridge.on_analysis_written(_shot_record(3), folder) is True
+        (output,) = outputs
+        # The change comes between the send and its outcome (the answer of OpenGolfSim).
+        if change == "default spin":
+            tab.spin_rpm.setValue(5000)
+        elif change == "switch off":
+            tab.estimated.setChecked(False)
+        else:
+            data["shot"]["ball_speed_mps"]["value"] = 70.0
+            write_analysis(folder, data)
+        process_events()
+        output.deliver()
+        text = tab.last_shot.text()
+        sent = "Record 3: 117.0 mph (52.3 m/s), VLA 17.8°, HLA -1.6°, spin 3000 rpm"
+        assert text.startswith(sent), text
+        assert "no spin rate: sent the default 3000 rpm" in text
+        assert "values not known" not in text
+        # A later status (the result of OpenGolfSim) keeps the shot that went.
+        rig.emit(status("sent", connected=True, last_sent_shot=bridge.snapshot().last_sent_shot))
+        assert tab.last_shot.text() == text
+    finally:
+        bridge.close()
 
 
 def test_a_refused_shot_shows_its_reason(rig: UiRig) -> None:
@@ -384,6 +532,123 @@ def test_the_output_stays_on_for_the_next_session_of_the_run(rig: UiRig) -> None
     rig.start("second")
     (sent,) = ogs_commands(rig)
     assert sent.config.enabled
+
+
+def test_the_last_error_goes_when_the_connection_is_back(rig: UiRig) -> None:
+    rig.start()
+    tab = open_tab(rig.window)
+    connect(tab)
+    lost = "OpenGolfSim disconnected: connection refused."
+    rig.emit(status("disconnected", text=lost, last_error=lost))
+    assert tab.error.text() == lost
+    # The snapshot keeps its last error; the connection is back: the old error is over.
+    rig.emit(status("connected", connected=True, last_error=lost))
+    assert tab.error.text() == "none"
+    rig.emit(status("sent", connected=True, last_error=lost))
+    assert tab.error.text() == "none"
+    again = "OpenGolfSim disconnected: closed by OpenGolfSim."
+    rig.emit(status("disconnected", text=again, last_error=again))
+    assert tab.error.text() == again
+
+
+def test_the_texts_of_the_status_area_are_cleared_at_a_new_session(rig: UiRig) -> None:
+    rig.start()
+    tab = open_tab(rig.window)
+    connect(tab)
+    shot = outcome(ogs.TEST_SHOT, None, test_number=1)
+    refusal = "OpenGolfSim record 4 not sent: the spin rate is none: no spin: select a club."
+    error = "OpenGolfSim: send failed: timed out."
+    rig.emit(
+        status(
+            "error",
+            connected=True,
+            last_sent_shot=shot,
+            last_test_shot=shot,
+            last_refusal=refusal,
+            last_error=error,
+            last_result={"carry": 212.2},
+        )
+    )
+    assert tab.last_shot.text().startswith("Test shot")
+    assert (tab.refusal.text(), tab.error.text()) == (refusal, error)
+    assert tab.notice.text().startswith("Test shot sent")
+    rig.proxy.end_session()
+    rig.proxy.wait_worker(5.0)
+    rig.drain()
+    rig.start("second")
+    assert tab.last_shot.text() == "No shot sent yet."
+    assert tab.refusal.text() == "none"
+    assert tab.error.text() == "none"
+    assert tab.result.text() == "none yet"
+    assert tab.notice.text() == ""
+    # The new output counts its test shots from 1 again: its first outcome is shown.
+    failed = outcome(
+        ogs.TEST_SHOT, None, sent=False, text="send failed (not sent): timed out", test_number=1
+    )
+    rig.emit(status("error", last_test_shot=failed))
+    assert tab.notice.text() == "Test shot not sent: send failed (not sent): timed out."
+    assert tab.last_shot.text() == "No shot sent yet."  # a shot that did not go is not "sent"
+
+
+def test_the_option_values_are_used_but_never_stored(tmp_path: Path) -> None:
+    with UiRig(tmp_path) as rig:
+        tab = open_tab(rig.window)
+        tab.spin.setCurrentIndex(tab.spin.findData("zero"))
+        connect(tab, "localhost", "4100")  # the user stores localhost:4100
+        tab.connect_button.click()  # Disconnect
+        process_events()
+        settings_window.find_settings(rig.window).close()
+    with UiRig(tmp_path) as rig:
+        options = AppOptions(
+            sim=True, opengolfsim=True, opengolfsim_host="10.9.9.9", opengolfsim_port=4002
+        )
+        start_opengolfsim(rig.window, options)
+        tab = open_tab(rig.window)
+        assert (tab.host.text(), tab.port.text()) == ("10.9.9.9", "4002")  # in use
+        tab.estimated.setChecked(False)  # a switch is stored, with the stored host and port
+        process_events()
+        rig.start()
+        sent = [c for c in ogs_commands(rig) if c.config.enabled][-1]
+        assert (sent.config.host, sent.config.port) == ("10.9.9.9", 4002)
+        assert sent.config.allow_estimated is False
+        settings_window.find_settings(rig.window).close()
+    stored = ogs.settings_from_text(
+        QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat).value(ogs.STORE_KEY)
+    )
+    assert (stored.host, stored.port) == ("localhost", 4100)
+    assert stored.allow_estimated is False and stored.spin_if_none == "zero"
+    with UiRig(tmp_path) as rig:  # the next start without the option
+        start_opengolfsim(rig.window, AppOptions(sim=True))
+        tab = open_tab(rig.window)
+        assert (tab.host.text(), tab.port.text()) == ("localhost", "4100")
+        assert not rig.window.opengolfsim.wanted
+        settings_window.find_settings(rig.window).close()
+
+
+@pytest.mark.parametrize("source", ["option", "store"])
+def test_the_option_with_a_remote_host_gives_a_warning_in_the_main_window(
+    tmp_path: Path, source: str
+) -> None:
+    if source == "store":
+        store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+        store.setValue(ogs.STORE_KEY, ogs.settings_to_text(ogs.OgsSettings(host="192.168.1.20")))
+        store.sync()
+        del store
+    with UiRig(tmp_path) as rig:
+        host = "192.168.1.20" if source == "store" else None
+        option_host = None if source == "store" else "golf-pc"
+        start_opengolfsim(
+            rig.window, AppOptions(sim=True, opengolfsim=True, opengolfsim_host=option_host)
+        )
+        warnings = [e for e in rig.window.messages.entries() if "WARNING" in e]
+        where = f"{host or 'golf-pc'}:3111"
+        assert len(warnings) == 1
+        assert where in warnings[0] and "another computer" in warnings[0]
+
+
+def test_the_option_with_this_computer_gives_no_remote_warning(rig: UiRig) -> None:
+    start_opengolfsim(rig.window, AppOptions(sim=True, opengolfsim=True, opengolfsim_host="::1"))
+    assert not [e for e in rig.window.messages.entries() if "another computer" in e]
 
 
 def test_the_settings_are_stored_but_never_the_on_state(tmp_path: Path) -> None:
@@ -534,6 +799,75 @@ def wait_for(
     pytest.fail(f"not true after {timeout} s: {what}")
 
 
+@contextlib.contextmanager
+def real_window(tmp_path: Path, sim_setup: SimSetup) -> Iterator[tuple[MainWindow, AppProxy]]:
+    """The main window over the real ``CaptureApp`` (simulated controller), session running."""
+    qapp()
+
+    def factory(params: Any, listeners: Any) -> CaptureApp:
+        transport = TcpTransport("127.0.0.1", sim_setup.server.port)
+        return CaptureApp(
+            params,
+            transport,
+            sim_setup.cameras,
+            listeners=listeners,
+            link_options={"reconnect_s": 0.2},
+        )
+
+    proxy = AppProxy(factory, autostart_timer=False)
+    store = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    window = MainWindow(proxy, Preferences(), store=store, data_root=tmp_path)
+    window.confirm = lambda text: True  # type: ignore[method-assign]
+    window.show()
+    try:
+        params = SessionParams("ogs", tmp_path, players=("Justin",), club="7i", player="Justin")
+        assert window.start_with(params, Preferences(players=["Justin"]))
+        wait_for(proxy, lambda: proxy.running, "session running", 60.0)
+        yield window, proxy
+    finally:
+        found = settings_window.find_settings(window)
+        if found is not None:
+            found.close()
+        if proxy.state == "running":
+            window.send_stop()
+            proxy.end_session()
+        proxy.wait_worker(60.0)
+        proxy.drain()
+        window.close_after_end = False
+        window.close()
+        qapp().removeEventFilter(window)
+        window.deleteLater()
+        process_events()
+
+
+def test_a_test_shot_to_a_server_that_is_gone_shows_why_it_was_not_sent(
+    tmp_path: Path, sim_setup: SimSetup
+) -> None:
+    server = FakeOpenGolfSim()
+    try:
+        with real_window(tmp_path, sim_setup) as (window, proxy):
+            tab = open_tab(window)
+            connect(tab, "127.0.0.1", str(server.port))
+            wait_for(proxy, lambda: tab.badge.text() == "CONNECTED", "CONNECTED in the tab")
+            server.close()  # OpenGolfSim is gone; the tab has not seen it yet (no drain)
+            time.sleep(0.3)
+            assert tab.test_button.isEnabled()
+            tab.test_button.click()
+            assert tab.notice.text().startswith("Test shot queued.")
+            wait_for(
+                proxy,
+                lambda: tab.notice.text().startswith("Test shot not sent: send failed"),
+                "the reason of the test shot that did not go",
+            )
+            assert tab.last_shot.text() == "No shot sent yet."
+            assert server.shots() == []
+            tab.connect_button.click()  # Disconnect: the notice goes
+            process_events()
+            assert tab.notice.text() == ""
+    finally:
+        server.close()
+
+
 def test_connect_test_shot_and_disconnect_with_the_real_core_and_a_fake_server(
     tmp_path: Path, sim_setup: SimSetup
 ) -> None:
@@ -573,6 +907,7 @@ def test_connect_test_shot_and_disconnect_with_the_real_core_and_a_fake_server(
         assert shot["ballSpeed"] == 150.0 and shot["verticalLaunchAngle"] == 12.5
         assert shot["spinSpeed"] == 2500.0
         wait_for(proxy, lambda: tab.last_shot.text().startswith("Test shot: 150.0 mph"), "shown")
+        assert tab.notice.text() == "Test shot sent. OpenGolfSim: shot echoed."
 
         tab.connect_button.click()  # Disconnect
         wait_for(proxy, lambda: server.closed == 1, "the connection closed at the server")

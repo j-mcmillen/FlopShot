@@ -28,7 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Protocol
 
-from flopshot.output.integration import OpenGolfSimConfig
+from flopshot.output.integration import OpenGolfSimConfig, OpenGolfSimShotOutcome
 from flopshot.output.opengolfsim import (
     DEFAULT_HOST,
     DEFAULT_PORT,
@@ -98,6 +98,7 @@ TEST_SHOT_TIP = (
 REMOTE_HOST_TEXT = (
     "This host is not this computer. The shot data goes to another computer on the network."
 )
+PORT_ERROR_TEXT = "The port is a number from 1 to 65535"
 NO_SESSION_TEXT = "No session: the app connects when a session starts."
 RETRY_TEXT = (
     f"The app tries again: first after {RECONNECT_INTERVAL_S:g} s, then the wait doubles up "
@@ -200,10 +201,13 @@ def save_settings(store: Store | None, settings: OgsSettings) -> None:
 
 
 def parse_endpoint(host_text: str, port_text: str) -> tuple[str, int]:
-    """The host and the port of the typed texts. ``ValueError`` with a text for the user."""
+    """The host and the port of the typed texts. ``ValueError`` with a text for the user.
+
+    The port is ASCII digits only (``str.isdigit`` also accepts "²" and other digits, which
+    ``int`` refuses with a Python message)."""
     text = port_text.strip()
-    if not text.isdigit():
-        raise ValueError("port must be a whole number from 1 to 65535")
+    if not (text.isascii() and text.isdigit()) or not 1 <= int(text) <= 65535:
+        raise ValueError(PORT_ERROR_TEXT)
     return validate_endpoint(host_text, int(text))
 
 
@@ -298,39 +302,43 @@ def shot_values_text(shot: OpenGolfSimShot) -> str:
 TEST_SHOT_TEXT = f"Test shot: {shot_values_text(TEST_SHOT)}."
 
 
-@dataclass(frozen=True, slots=True)
-class SentShot:
-    """The last shot that went to OpenGolfSim: a record (``record`` its number) or the test
-    shot (``record`` None). ``shot`` None: the values are not known (no ``analysis.json``)."""
-
-    record: int | None
-    shot: OpenGolfSimShot | None
-    notes: tuple[str, ...] = ()
-    answer: str = ""
-
-
-def shot_text(sent: SentShot | None) -> str:
-    """The text of "Last shot sent"."""
+def shot_text(sent: OpenGolfSimShotOutcome | None) -> str:
+    """The text of "Last shot sent": the values and the notes of the shot that went
+    (``OpenGolfSimStatus.last_sent_shot``), never values of the settings of now."""
     if sent is None:
         return "No shot sent yet."
-    name = "Test shot" if sent.record is None else f"Record {sent.record}"
-    values = "values not known" if sent.shot is None else shot_values_text(sent.shot)
-    text = f"{name}: {values}."
+    name = "Test shot" if sent.is_test_shot else f"Record {sent.record}"
+    text = f"{name}: {shot_values_text(sent.shot)}."
     if sent.notes:
         text += " Notes: " + "; ".join(sent.notes) + "."
-    if sent.answer:
-        text += f" OpenGolfSim: {sent.answer}."
+    answer = answer_of(sent.outcome)
+    if answer:
+        text += f" OpenGolfSim: {answer}."
     return text
 
 
-def answer_of(status: Any) -> str:
-    """The answer of OpenGolfSim in a "sent" status text, for example "shot echoed"."""
-    text = getattr(status, "text", "") or ""
-    if "sent: " in text:
-        return text.split("sent: ", 1)[1].split(";", 1)[0].rstrip(".")
-    if "sent (no acknowledgement)" in text:
+def answer_of(outcome: str) -> str:
+    """The answer of OpenGolfSim in the outcome text of a sent shot, for example "shot
+    echoed" for "sent: shot echoed"."""
+    if outcome.startswith("sent: "):
+        return outcome.removeprefix("sent: ").rstrip(".")
+    if outcome.startswith("sent (no acknowledgement)"):
         return "no acknowledgement"
     return ""
+
+
+TEST_SHOT_QUEUED_TEXT = (
+    "Test shot queued. OpenGolfSim plays it as a real shot in its session "
+    f"({shot_values_text(TEST_SHOT)})."
+)
+
+
+def result_of_test_shot(outcome: OpenGolfSimShotOutcome) -> str:
+    """The result of the button "Send test shot" (``OpenGolfSimStatus.last_test_shot``)."""
+    if outcome.sent:
+        answer = answer_of(outcome.outcome)
+        return "Test shot sent." + (f" OpenGolfSim: {answer}." if answer else "")
+    return f"Test shot not sent: {outcome.outcome.rstrip('.')}."
 
 
 def result_text(result: Mapping[str, Any] | None) -> str:
@@ -342,10 +350,3 @@ def result_text(result: Mapping[str, Any] | None) -> str:
         if isinstance(value, int | float) and not isinstance(value, bool):
             parts.append(f"{key} {value:g}")
     return ", ".join(parts)
-
-
-def is_test_shot_sent(status: Any) -> bool:
-    """True for the status of a sent test shot (the bridge gives no record number: its text
-    starts "OpenGolfSim: sent")."""
-    text = getattr(status, "text", "") or ""
-    return getattr(status, "state", "") == "sent" and text.startswith("OpenGolfSim: sent")

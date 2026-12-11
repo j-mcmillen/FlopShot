@@ -3,9 +3,10 @@
 - ``OpenGolfSimControl`` lives for the run of the app (the main window makes it). It keeps the
   settings of the tab, the wish of the user ("connected" or not), and the last status of the
   core (``UiEvents.opengolfsim_status``). It sends ``SetOpenGolfSim`` and ``TestOpenGolfSim``
-  through the app proxy, as each other window does. It never opens a socket: the core thread
-  and the worker of ``flopshot.output`` do the network work (docs/opengolfsim-output.md,
-  section 5). Thus no control of the tab waits.
+  through the app proxy, as each other window does. It never opens a socket and never reads a
+  record file: the core thread and the worker of ``flopshot.output`` do the network work
+  (docs/opengolfsim-output.md, section 5), and the status gives the values of the last sent
+  shot (``last_sent_shot``). The only file work of the UI thread is the small preference store.
 - The output belongs to a session (the core of a session holds it). The wish stays from one
   session to the next session in the same run of the app: when a session starts and the user
   turned the output on, the control sends ``SetOpenGolfSim`` again. At each start of the app
@@ -15,7 +16,8 @@
   port are locked while the output is on; the switches apply at once.
 
 The preference store keeps host, port and the switches when the user pushes Connect or changes
-a switch (ui/opengolfsim_settings.py). It never keeps "on".
+a switch (ui/opengolfsim_settings.py). It never keeps "on", and never the host and port of the
+option ``--opengolfsim-host`` / ``--opengolfsim-port``.
 """
 
 from __future__ import annotations
@@ -41,9 +43,8 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.core import commands as cmd
-from flopshot.output.integration import load_live_analysis
+from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.output.shotvalues import MAX_SPIN_RPM, SPIN_IF_NONE_DEFAULT
-from flopshot.storage.names import record_path
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui import style
 
@@ -64,20 +65,27 @@ class OpenGolfSimControl(QObject):
         super().__init__(parent)
         self.proxy = proxy
         self.store = store
-        self.settings = ogs.load_settings(store)
+        #: The settings of the preference store. Only an action of the user in the tab changes
+        #: them (Connect, a switch); the values of the option ``--opengolfsim-host`` and
+        #: ``--opengolfsim-port`` never go into them.
+        self.stored = ogs.load_settings(store)
+        #: The settings in use: the stored settings, or host and port of the option.
+        self.settings = self.stored
         #: The user (or ``--opengolfsim``) turned the output on in this run of the app.
         self.wanted = False
         #: The last ``OpenGolfSimStatus`` of the session, or None.
         self.status: Any = None
         self._conn = ogs.OFF
         self.reason = ""
-        self.last_shot: ogs.SentShot | None = None
+        #: The last sent shot of the session (``OpenGolfSimStatus.last_sent_shot``).
+        self.last_shot: OpenGolfSimShotOutcome | None = None
         self.last_refusal: str | None = None
         self.last_error: str | None = None
         self.last_result = ""
         #: The result of the last action of the user, for example "Not sent: no session".
         self.notice = ""
-        self._last_record: int | None = None
+        self._seen_error: str | None = None
+        self._seen_test = 0
         events = proxy.events
         events.opengolfsim_status.connect(self.on_status)
         events.app_started.connect(self.on_app_started)
@@ -117,7 +125,7 @@ class OpenGolfSimControl(QObject):
             self.notice = f"Not sent: {exc}."
             self.changed.emit()
             return False
-        self.settings = settings
+        self.settings = self.stored = settings
         self._save()
         self.wanted = True
         self.notice = ""
@@ -134,8 +142,12 @@ class OpenGolfSimControl(QObject):
 
     def set_options(self, settings: ogs.OgsSettings) -> None:
         """A switch changed. Host and port stay those of the control (the tab locks them while
-        the output is on). While on, the new rule applies at once (no new connection)."""
+        the output is on). While on, the new rule applies at once (no new connection).
+
+        The store gets the switches with the stored host and port, never the host and port of
+        the option ``--opengolfsim``."""
         self.settings = replace(settings, host=self.settings.host, port=self.settings.port)
+        self.stored = replace(settings, host=self.stored.host, port=self.stored.port)
         self._save()
         if self.wanted:
             self._send_config()
@@ -143,7 +155,7 @@ class OpenGolfSimControl(QObject):
 
     def start_from_option(self, host: str | None, port: int | None) -> None:
         """The option ``--opengolfsim``: the output is on from the start of the app. The values
-        of the option are used and not stored."""
+        of the option are used and not stored (``stored`` keeps the values of the store)."""
         settings = replace(
             self.settings,
             host=self.settings.host if host is None else host,
@@ -156,7 +168,8 @@ class OpenGolfSimControl(QObject):
         self.changed.emit()
 
     def send_test_shot(self) -> bool:
-        """``TestOpenGolfSim(TEST_SHOT)``, only while connected."""
+        """``TestOpenGolfSim(TEST_SHOT)``, only while connected. The notice says "queued"; the
+        outcome (sent with the answer, or the reason) comes with ``last_test_shot``."""
         if not self.connected:
             self.notice = "Test shot not sent: OpenGolfSim is not connected."
             self.changed.emit()
@@ -164,10 +177,7 @@ class OpenGolfSimControl(QObject):
         if not self._command(cmd.TestOpenGolfSim(ogs.TEST_SHOT)):
             self.changed.emit()
             return False
-        self.notice = (
-            "Test shot sent. OpenGolfSim plays it as a real shot in its session "
-            f"({ogs.shot_values_text(ogs.TEST_SHOT)})."
-        )
+        self.notice = ogs.TEST_SHOT_QUEUED_TEXT
         self.changed.emit()
         return True
 
@@ -190,63 +200,61 @@ class OpenGolfSimControl(QObject):
 
     def _save(self) -> None:
         try:
-            ogs.save_settings(self.store, self.settings)
+            ogs.save_settings(self.store, self.stored)
         except Exception:  # the output works without the stored settings
             log.exception("OpenGolfSim settings not stored")
 
     # ------------------------------------------------------------------ core events
 
     def on_status(self, event: Any) -> None:
+        """A status of the core. The values of "Last shot sent" come only from
+        ``last_sent_shot`` (the shot that went); the control reads no file."""
         self.status = event
+        previous = self._conn
         self._conn = ogs.connection_state(event, self._conn)
         if self._conn == ogs.DISCONNECTED:
             self.reason = ogs.disconnect_reason(event)
+        if self._conn == ogs.CONNECTED and previous != ogs.CONNECTED:
+            self.last_error = None  # the connection is back: the old error is over
         if event.last_refusal:
             self.last_refusal = event.last_refusal
-        if event.last_error:
+        # The snapshot keeps its last error: only a new one is shown.
+        if event.last_error and event.last_error != self._seen_error:
+            self._seen_error = event.last_error
             self.last_error = event.last_error
         self.last_result = ogs.result_text(event.last_result)
-        number = event.last_sent_record
-        if number is not None and number != self._last_record:
-            self._last_record = number
-            self.last_shot = ogs.SentShot(
-                number, self._record_shot(number), tuple(event.notes), ogs.answer_of(event)
-            )
-        elif ogs.is_test_shot_sent(event):
-            self.last_shot = ogs.SentShot(
-                None, ogs.TEST_SHOT, tuple(event.notes), ogs.answer_of(event)
-            )
+        if event.last_sent_shot is not None:
+            self.last_shot = event.last_sent_shot
+        test = event.last_test_shot
+        if test is not None and test.test_number != self._seen_test:
+            self._seen_test = test.test_number
+            self.notice = ogs.result_of_test_shot(test)
         self.changed.emit()
 
-    def _record_shot(self, number: int) -> Any:
-        """The values that the output sent for a record: the rule of the values on its
-        ``analysis.json`` (the same function as the output). None if not known."""
-        folder = getattr(getattr(self.proxy, "session", None), "folder", None)
-        if folder is None:
-            return None
-        try:
-            decision = load_live_analysis(
-                record_path(folder, number, "shot"),
-                self.config(True).value_rules(),
-                record_number=number,
-            )
-        except Exception:  # only the display of the values is lost
-            log.exception("OpenGolfSim: values of record %s", number)
-            return None
-        return None if decision.result is None else decision.result.to_opengolfsim()
-
-    def on_app_started(self, event: Any) -> None:
+    def _new_session(self) -> None:
+        """The texts of the status area belong to one session (the core of a session has its
+        own output): a new session or the end of a session clears them."""
         self.status = None
         self._conn = ogs.OFF
-        self._last_record = None
+        self.reason = ""
+        self.last_shot = None
+        self.last_refusal = None
+        self.last_error = None
+        self.last_result = ""
+        self.notice = ""
+        self._seen_error = None
+        self._seen_test = 0
+
+    def on_app_started(self, event: Any) -> None:
+        self._new_session()
         if getattr(event, "ok", False) and self.wanted:
-            self.notice = ""
             self._send_config()
         self.changed.emit()
 
     def on_app_ended(self, _event: Any) -> None:
         self.status = None
         self._conn = ogs.OFF
+        self.notice = ""
         self.changed.emit()
 
 
@@ -317,6 +325,9 @@ class OpenGolfSimTab(QWidget):
         self.spin_rpm.setRange(0, int(MAX_SPIN_RPM))
         self.spin_rpm.setSingleStep(100)
         self.spin_rpm.setSuffix(" rpm")
+        # The typed number applies on Enter, on the loss of the focus or with the arrows, not
+        # each part of it (4, 42, 420, 4200) to the live output.
+        self.spin_rpm.setKeyboardTracking(False)
         spin_row = QHBoxLayout()
         spin_row.addWidget(self.spin)
         spin_row.addWidget(self.spin_rpm)
