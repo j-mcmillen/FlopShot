@@ -1285,7 +1285,9 @@ The same observations through the associate step as well (100 shots for each cas
 | default | 0.5 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
 | default | 0.7 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
 | study | 0.5 m | 97 | 97 / 97 / 97 / 97 | 9 / 9 / 9 |
-| study | 0.7 m | 97 | 97 / 97 / 97 / 97 | 90 / 90 / 85 |
+| study | 0.7 m | 97 | 97 / 97 / 97 / 97 | 85 / 90 / 85 (90 / 90 / 85 before the review of task V4-T4) |
+
+The review of task V4-T4 ran the same 400 shots again (the records on disk, settings 0.5.0, 163 s on 4 processes). The values and the errors are the same; only the status changed. The new causes on the two-camera results: `launch_outside_window` for 2 shots of the study profile at 0.5 m (both correct: `launch_us` 3.0 ms and 3.1 ms early, with a moving image taken as the ball at rest; these were already `estimated`) and for 5 shots at 0.7 m (all false: `launch_us` correct within 46 µs, and within 1.5 σ). In these 5 shots `flashes_at_rest` of the associate step is 3, but the ball was at rest at 2 flashes: the third flash comes 0.25 ms to 1.8 ms after the launch (in the 3 driver and wood shots the image of the ball at rest in camera A is brighter, 164 against 155 for a count of 2; the 2 iron shots have a saturated ball at rest. The cause is not confirmed, probably the club at the place of the ball). Thus the speed of 5 correct shots is now `estimated`. This is a defect of the count of the associate step (section 8.2 step 6), not of the window; the window uses the count as it is. No other cause was set (`radius_contradiction`, `calibration_scale_not_known`: 0). No two-camera `measured` speed is outside 1 %.
 
 - The largest errors of the two-camera results: speed 0.07 %, VLA 0.07 degrees, HLA 0.15 degrees. No two-camera result is outside the limits.
 - The default profile: 60 of 100 shots give no fit (fewer than 2 positions; most irons and wedges). The same limit shows with perfect observations (above): it is the flash pattern of the profile, not the detector. The HLA has the status `estimated` for all its results (its uncertainty is more than 0.25 degrees).
@@ -1295,7 +1297,7 @@ The same observations through the associate step as well (100 shots for each cas
 - Without a ball at rest the fit gives the velocity at the first position (section 8.4, step 6). Gravity has then changed the VLA: the VLA is 0.03 degrees low on average (at most 0.065 degrees) in these sets. The uncertainty does not include this bias.
 - With a stereo ball at rest, `launch_us` is correct within 0.7 µs (default) and 14 µs (study 0.7 m).
 
-**Time** (one CPU thread of the development PC, full-size frames, median of 12 shots): `analyse_record` 1.18 s. Of this, the detect step 1.01 s, the associate step 0.05 s (0.07 s to 0.24 s for the study profile), the position step 0.012 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The largest time was 1.84 s (and 4.2 s with 4 analyses in parallel). The live target is 2 s (section 12.3). The detector is the risk (open item 6 of section 14).
+**Time** (one CPU thread of the development PC, full-size frames, median of 12 shots): `analyse_record` 1.18 s. Of this, the detect step 1.01 s, the associate step 0.05 s (0.07 s to 0.24 s for the study profile), the position step 0.012 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The largest time was 1.84 s (and 4.2 s with 4 analyses in parallel). After the review of task V4-T4 (12 shots again): `analyse_record` median 1.0 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The live target is 2 s (section 12.3). The detector is the risk (open item 6 of section 14).
 
 ## 10. Quality flags and confidence
 
