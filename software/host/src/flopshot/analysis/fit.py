@@ -35,8 +35,9 @@ checks can find"). A wrong flash number changes the time scale of the path, not 
 space. Thus the distance of the ball at rest from the path (``rest_miss_m``) and the radius
 checks of the positions do not find it. The evidence of the time and the speed is: the window
 of the launch time from the flash timing (the ball at rest was seen at ``flashes_at_rest``
-flashes), the launch time of the microphone and the radar ball speed. The first quality step
-gives a value that one of them contradicts the best status ``estimated``.
+flashes, or at a count in ``Association.flashes_at_rest_range``), the launch time of the
+microphone and the radar ball speed. The first quality step gives a value that one of them
+contradicts the best status ``estimated``.
 
 A pure function: arguments in, ``BallFit`` out. No exception for any position values.
 """
@@ -309,24 +310,49 @@ def _frame_window(
     first: BallPosition,
     rest_count: int | None,
     count_is_lower_limit: bool,
+    count_range: tuple[int, int] | None = None,
 ) -> tuple[float | None, float | None, float | None]:
     """(lo, hi, period) of ``FitChecks``: the window of the launch time from the flash timing
     of the frame of the first position, and the interval from the flash before the first
-    position to the first position. ``hi`` is at most the time of the first position."""
+    position to the first position. ``hi`` is at most the time of the first position.
+
+    With ``count_range`` ``(k_lo, k_hi)`` (``Association.flashes_at_rest_range``) the window is
+    the union of the windows of the counts ``k_lo`` to ``k_hi``: from the flash ``k_lo`` to the
+    flash ``k_hi + 1``. The range already holds the case of a saturated ball at rest (its
+    ``k_hi`` is then the largest possible count), thus ``count_is_lower_limit`` applies only
+    without a range (one count, as before)."""
     t_first = float(first.t_us)  # type: ignore[arg-type]
     times = sorted(
         float(f.t_us) for f in flashes if f.frame == first.frame and _finite(f.t_us) is not None
     )
     before = [t for t in times if t < t_first]
     period = t_first - before[-1] if before else None
+    k_lo = k_hi = None
+    if _count(rest_count) is not None:
+        k_lo = k_hi = rest_count
+    no_upper = count_is_lower_limit
+    if count_range is not None:
+        try:
+            r_lo, r_hi = (_count(v) for v in count_range)
+        except (TypeError, ValueError):
+            r_lo = r_hi = None
+        if r_lo is not None and r_hi is not None and r_lo <= r_hi:
+            k_lo, k_hi, no_upper = r_lo, r_hi, False
     lo = hi = None
-    if isinstance(rest_count, int) and not isinstance(rest_count, bool) and times:
-        if 1 <= rest_count <= len(times):
-            lo = times[rest_count - 1]
-        if not count_is_lower_limit and 0 <= rest_count < len(times):
-            hi = times[rest_count]
+    if k_lo is not None and k_hi is not None and times:
+        if 1 <= k_lo <= len(times):
+            lo = times[k_lo - 1]
+        if not no_upper and 0 <= k_hi < len(times):
+            hi = times[k_hi]
     hi = t_first if hi is None else min(hi, t_first)
     return lo, hi, period
+
+
+def _count(value: object) -> int | None:
+    """``value`` if it is a count (an ``int`` of 0 or more, not a ``bool``), else ``None``."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
 
 
 def fit(
@@ -340,6 +366,7 @@ def fit(
     settings: AnalysisSettings | None = None,
     scale_sigma_ratio: float | None = None,
     rest_count_is_lower_limit: bool = False,
+    rest_count_range: tuple[int, int] | None = None,
 ) -> BallFit:
     """Step 4 (vision-design.md section 8.4): the velocity of the ball and the launch time.
 
@@ -359,6 +386,10 @@ def fit(
     - ``rest_count_is_lower_limit``: ``BallAtRest.flashes_at_rest`` is a lower limit only (a
       saturated ball at rest, section 8.2 step 6): the launch window then has no upper limit
       from the next flash.
+    - ``rest_count_range``: ``Association.flashes_at_rest_range``, or ``None``. If given, the
+      launch window is the union of the windows of the counts in the range, and
+      ``rest_count_is_lower_limit`` does not apply (the range includes it). ``None``: the window
+      of the one count ``BallAtRest.flashes_at_rest``.
     """
     settings = settings or AnalysisSettings()
     g = np.zeros(3)
@@ -493,6 +524,7 @@ def fit(
                 first,
                 getattr(rest, "flashes_at_rest", None),
                 rest_count_is_lower_limit,
+                rest_count_range,
             )
             checks["launch_window_lo_us"] = lo
             checks["launch_window_hi_us"] = hi

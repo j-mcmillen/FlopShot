@@ -284,8 +284,15 @@ class Association:
     #: the evidence does not fix the flash numbers (``reasons``).
     ambiguous: bool
     #: Why ``ambiguous`` is set: short codes (``rival``, ``no-line``, ``no-launch``,
-    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``). Empty if not ambiguous.
+    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``, ``hint-conflict``). Empty if
+    #: not ambiguous.
     reasons: tuple[str, ...] = ()
+    #: The range ``(lo, hi)`` of the number of flashes before the impact that the evidence
+    #: permits (``lo <= flashes_at_rest <= hi``). ``lo == hi`` if the count is exact; a wider
+    #: range if the brightness ratio is not near an integer, if the ball at rest is saturated
+    #: (no upper limit: ``hi`` is the largest possible count), or if the two cameras do not
+    #: agree. ``None`` if ``flashes_at_rest`` is ``None``.
+    flashes_at_rest_range: tuple[int, int] | None = None
 
 
 # --- The output of the position step (section 8.3) ----------------------------------------------
@@ -531,8 +538,10 @@ class FitChecks:
     #: The window of the launch time from the flash timing (controller us; added by the review
     #: of task V4-T4). The ball at rest was seen at ``flashes_at_rest`` flashes: the launch is
     #: after the last of them (``lo``) and before the next flash and before the first position
-    #: (``hi``). With a saturated ball at rest (``flashes_at_rest`` is a lower limit), ``hi`` is
-    #: the first position only. ``None``: no limit on that side.
+    #: (``hi``). With ``Association.flashes_at_rest_range`` ``(k_lo, k_hi)`` the window is the
+    #: union over the counts of the range: from the flash ``k_lo`` to the flash ``k_hi + 1``.
+    #: Without a range and with a saturated ball at rest (``flashes_at_rest`` is a lower limit),
+    #: ``hi`` is the first position only. ``None``: no limit on that side.
     launch_window_lo_us: float | None = None
     launch_window_hi_us: float | None = None
     #: The distance of ``launch_us`` outside the window divided by ``launch_sigma_us`` (0 inside

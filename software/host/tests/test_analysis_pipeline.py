@@ -195,6 +195,42 @@ def test_an_ambiguous_association_is_carried_to_the_result(results, monkeypatch)
     assert res.quality.result == "partial"
 
 
+def test_the_new_reason_hint_conflict_is_carried_to_the_result(results, monkeypatch):
+    _, inp, _, _ = results[0]
+    real = pipeline.associate
+
+    def conflict(*args, **kwargs):
+        return replace(real(*args, **kwargs), ambiguous=True, reasons=("hint-conflict",))
+
+    monkeypatch.setattr(pipeline, "associate", conflict)
+    res = analyse_record(inp)
+    assert res.ambiguous_reasons == ("hint-conflict",)
+    assert res.positions.ambiguous_reasons == ("hint-conflict",)
+    assert res.quality.result == "partial"
+
+
+def test_the_fit_uses_the_range_of_the_count_of_the_association(results, monkeypatch):
+    """The launch window of the fit is the union over ``Association.flashes_at_rest_range``."""
+    _, inp, _, _ = results[0]
+    real = pipeline.associate
+    seen = {}
+
+    def widened(*args, **kwargs):
+        a = real(*args, **kwargs)
+        seen["count"] = a.flashes_at_rest
+        return replace(a, flashes_at_rest_range=(0, a.flashes_at_rest))
+
+    monkeypatch.setattr(pipeline, "associate", widened)
+    res = analyse_record(inp)
+    times = sorted(f.t_us for f in res.association.flashes if f.frame == res.fit.residuals[0].frame)
+    assert seen["count"] >= 1
+    # The count 0 is in the range: the window has no lower limit.
+    assert res.fit.checks.launch_window_lo_us is None
+    assert res.fit.checks.launch_window_hi_us == min(
+        times[seen["count"]], res.fit.residuals[0].t_us
+    )
+
+
 def test_a_missing_ball_at_rest_gives_values_without_a_launch_time(results, monkeypatch):
     _, inp, first, truth = results[0]
     assert first.fit.launch_us is not None

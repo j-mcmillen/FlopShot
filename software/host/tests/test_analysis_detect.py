@@ -64,11 +64,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.1.0")
+    assert (det.name, det.version) == ("classic", "1.2.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.1.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.2.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -150,6 +150,59 @@ def test_regions_that_are_too_small_or_too_large_are_not_kept() -> None:
 def test_a_white_frame_has_no_regions() -> None:
     found = find_regions(np.full((H, W), 250, np.uint8), context())
     assert found.threshold >= 255 and found.regions == () and found.labels is None
+
+
+def ball_on_tee_before_a_mat(ball: tuple[float, float, float] = (300.3, 170.6, 45.0)) -> np.ndarray:
+    """A ball on a tee in front of a bright mat: the mat (grey level 60 to 130, above the
+    threshold of step 2) fills the lower part of the image, and the tee (255) joins the ball to
+    it. As the study profile at 0.5 m (review of #173, fix 2)."""
+    img = disc_image([ball])
+    x, y, r = ball
+    rows = np.arange(240, H)
+    img[240:, :] = np.rint(60.0 + 70.0 * (rows - 240) / (H - 240))[:, None].astype(np.uint8)
+    img[int(y + r) - 2 : 241, int(x) - 6 : int(x) + 7] = 255
+    return img
+
+
+def test_a_ball_on_a_tee_before_a_bright_mat_is_cut_out_of_the_large_region() -> None:
+    # Step 3a: the ball, the tee and the mat are one region, more than 4 ball images. Without
+    # step 3a (detector 1.1.0) no region is kept; with it, the ball and the tee are one piece.
+    img = ball_on_tee_before_a_mat()
+    ctx = context(30.0, 50.0)
+    old = find_regions(img, ctx, split_large=False)
+    assert old.regions == () and old.bright_regions == 1
+    found = find_regions(img, ctx)
+    assert len(found.regions) == 1
+    piece = found.regions[0]
+    assert piece.piece and not piece.merged
+    # The piece is the ball and the tee: its centre is near the ball centre.
+    assert math.hypot(piece.x - 300.3, piece.y - 170.6) < 3.0
+    assert 0.98 * math.pi * 45.0**2 < piece.area_px < 1.1 * math.pi * 45.0**2
+    # The smooth part of the large region (the mat) is background now.
+    assert found.labels is not None and found.labels[300, 100] == 0
+    out = ClassicDetector().detect(img, ctx)
+    assert len(out.balls) == 1 and out.clubs == ()
+    ball = out.balls[0]
+    assert (ball.x, ball.y) == pytest.approx((300.3, 170.6), abs=0.1)
+    assert ball.r == pytest.approx(45.0, abs=0.5) and not ball.merged
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        disc_image([(312.37, 188.81, 47.3), (100.0, 300.0, 44.0)]),
+        disc_image([(250.0, 200.0, 45.0), (310.0, 200.0, 45.0)]),
+        disc_image([(300.0, 200.0, 45.0)], level=255.0),
+    ],
+    ids=["two discs", "merged", "saturated"],
+)
+def test_step_3a_changes_nothing_in_a_frame_without_a_large_region(image: np.ndarray) -> None:
+    ctx = context(30.0, 50.0)
+    old = find_regions(image, ctx, split_large=False)
+    new = find_regions(image, ctx)
+    assert new.regions == old.regions and new.bright_regions == old.bright_regions
+    assert old.labels is not None and new.labels is not None
+    np.testing.assert_array_equal(new.labels, old.labels)
 
 
 # ---------------------------------------------------------------- circle fit (steps 5 and 7)

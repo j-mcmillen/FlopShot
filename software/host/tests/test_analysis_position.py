@@ -11,8 +11,9 @@
 - The effect of the position error on the ball speed, the VLA and the HLA: a simple
   generalised least-squares fit with gravity in the test (task V4-T4 writes the real fit) of the
   noisy positions against the same fit of the exact positions, over a typical set of shots.
-- Rendered frames: the detector of task V4-T1 and the associate step of task V4-T2 on the cases
-  that work today (study 0.7 m, default 0.5 m and 0.7 m, driver-56 and wedge-40).
+- Rendered frames: the detector of task V4-T1 (1.2.0) and the associate step of task V4-T2 on
+  both profiles at 0.5 m and 0.7 m (driver-56 and wedge-40, and wedge-28 of the study profile at
+  0.5 m).
 - Degenerate input: parallel lines of sight, a ball behind a camera, values that are not
   finite, a large reprojection error, no camera calibration: a marked failure, no exception.
 
@@ -43,7 +44,7 @@ from flopshot.analysis.geometry import (
     sphere_circles,
     triangulate_circles,
 )
-from flopshot.analysis.position import position, radius_sigma_px
+from flopshot.analysis.position import centre_sigma_px, position, radius_sigma_px
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     BALL_RADIUS_M,
@@ -528,29 +529,41 @@ def test_the_position_error_gives_these_shot_value_errors(profile, distance_m):
 
 # ---------------------------------------------------------------- rendered frames
 
+#: The cases and the reasons of the flag ``ambiguous`` that the associate step gives (detector
+#: 1.2.0, settings 0.3.2). The study profile at 0.5 m works since detector 1.2.0 (detector 1.1.0
+#: found no ball at rest there). Its driver shots have the flag ``rival`` (the ball at rest is
+#: saturated: the count of the flashes at rest is a range, test_analysis_associate_synth.py);
+#: the flag goes on to the positions, and the positions of the pairs still agree with the truth.
 RENDER_CASES = [
-    ("study", 0.7, "driver-56", 0.25),
-    ("study", 0.7, "wedge-40", 0.25),
-    ("default", 0.5, "driver-56", 0.25),
-    ("default", 0.5, "wedge-40", 0.25),
-    ("default", 0.7, "driver-56", 0.25),
-    ("default", 0.7, "wedge-40", 0.25),
-    ("study", 0.7, "driver-56", 1.0),
-    ("default", 0.5, "wedge-40", 1.0),
+    ("study", 0.5, "driver-56", 0.25, ("rival",)),
+    ("study", 0.5, "wedge-40", 0.25, ()),
+    ("study", 0.5, "wedge-28", 0.25, ()),
+    ("study", 0.7, "driver-56", 0.25, ()),
+    ("study", 0.7, "wedge-40", 0.25, ()),
+    ("default", 0.5, "driver-56", 0.25, ()),
+    ("default", 0.5, "wedge-40", 0.25, ()),
+    ("default", 0.7, "driver-56", 0.25, ()),
+    ("default", 0.7, "wedge-40", 0.25, ()),
+    ("study", 0.5, "wedge-40", 1.0, ()),
+    ("study", 0.7, "driver-56", 1.0, ()),
+    ("default", 0.5, "wedge-40", 1.0, ()),
 ]
 
 
 @pytest.mark.parametrize(
-    ("profile", "distance_m", "shot", "scale"),
+    ("profile", "distance_m", "shot", "scale", "reasons"),
     RENDER_CASES,
-    ids=[f"{p}-{d}m-{s}-x{k}" for p, d, s, k in RENDER_CASES],
+    ids=[f"{p}-{d}m-{s}-x{k}" for p, d, s, k, _ in RENDER_CASES],
 )
-def test_the_positions_of_rendered_frames_agree_with_the_truth(profile, distance_m, shot, scale):
+def test_the_positions_of_rendered_frames_agree_with_the_truth(
+    profile, distance_m, shot, scale, reasons
+):
     dets, flashes, cal, sizes, truth = _render(profile, distance_m, shot, "none", scale)
     session = synthetic_session_calibration(truth.geometry, truth.rig)
     assoc = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
-    assert not assoc.ambiguous
+    assert assoc.reasons == reasons and assoc.ambiguous == bool(reasons)
     result = position(assoc, cal, session, image_sizes=sizes)
+    assert result.ambiguous == bool(reasons) and result.ambiguous_reasons == reasons
     assert result.method == "stereo" and result.failures == ()
     assert len(result.moving) == len(assoc.pairs) >= 2
     t_b = np.asarray(cal.t_unit_cam_b)
@@ -678,6 +691,33 @@ def test_the_reported_sigmas_are_the_weights_with_the_floor():
         position(tiny, cal, session).moving[0].p_unit_cov,
         position(a, cal, session).moving[0].p_unit_cov,
     )
+
+
+def test_a_merged_image_keeps_the_larger_uncertainty_of_the_detector():
+    """Detector 1.2.0 gives a ball image of a merged region the uncertainty
+    ``hypot(sigma, 0.02 r)``, and the associate step passes it on as a moving image. The
+    position step uses that value as it is: the floor does not remove it and the flag
+    ``merged`` does not add to it a second time."""
+    t, _, cal, session = rig.truth(_shot("study", 0.6))
+    a = _association(t, cal)
+    s = AnalysisSettings()
+    sigma = math.hypot(0.25, 0.02 * a.pairs[0].a.obs.r)
+    assert sigma > s.centre_sigma_floor_px
+
+    def with_a(obs_change):
+        pair = a.pairs[0]
+        new = replace(pair, a=replace(pair.a, obs=obs_change(pair.a.obs)))
+        return replace(a, pairs=(new, *a.pairs[1:]))
+
+    merged = with_a(lambda o: replace(o, merged=True, centre_sigma_px=sigma, r_sigma_px=sigma))
+    plain = with_a(lambda o: replace(o, centre_sigma_px=sigma, r_sigma_px=sigma))
+    p_merged = position(merged, cal, session).moving[0]
+    np.testing.assert_allclose(
+        p_merged.p_unit_cov, position(plain, cal, session).moving[0].p_unit_cov
+    )
+    assert centre_sigma_px(p_merged.images["a"].obs, s) == sigma
+    # The larger uncertainty of camera A gives a larger covariance than the floor.
+    assert np.trace(p_merged.p_unit_cov) > np.trace(position(a, cal, session).moving[0].p_unit_cov)
 
 
 # ---------------------------------------------------------------- degenerate input

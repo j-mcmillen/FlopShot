@@ -593,8 +593,9 @@ def _moving_as_rest(count):
     return mutate
 
 
-def _honesty(case, mutate, *, mic=False, radar=False, lower_limit=False):
-    """(fit, quality, true speed) of one case of the probe."""
+def _honesty(case, mutate, *, mic=False, radar=False, lower_limit=False, count_range=None):
+    """(fit, quality, true speed) of one case of the probe. ``count_range``: the
+    ``Association.flashes_at_rest_range`` that the fit gets (``None``: no range)."""
     profile, distance_m, speed, vla, hla = HONESTY_SHOTS[case]
     prof = profiles.PROFILES[profile]
     t, flashes, cal, session = rig.truth(
@@ -616,6 +617,7 @@ def _honesty(case, mutate, *, mic=False, radar=False, lower_limit=False):
         flashes=flashes,
         scale_sigma_ratio=0.0,
         rest_count_is_lower_limit=lower_limit,
+        rest_count_range=count_range,
         **kw,
     )
     return f, quality(None, pos, f, reference(f, session)), speed
@@ -737,6 +739,43 @@ def test_known_gap_with_a_saturated_ball_at_rest_a_late_shift_is_not_caught():
     assert q.launch_status == "measured"
     # A shift of -1 is still caught (the lower limit of the window stays).
     f, _, _ = _honesty("study-0.7", _shift(-1), lower_limit=True)
+    assert f.checks.launch_outside_window is True
+
+
+def test_the_launch_window_is_the_union_over_the_range_of_the_count():
+    """``Association.flashes_at_rest_range`` (k_lo, k_hi): the window is from the flash k_lo
+    to the flash k_hi + 1. A range of one count gives the window of that count; the range
+    replaces the lower-limit rule (the associate step puts a saturated ball at rest into the
+    range)."""
+    _, flashes, _, _ = rig.truth(rig.Shot("study", 0.7, 60.0, 12.0, 3.0, 700.0, 2))
+    times = sorted(f.t_us for f in flashes)
+    one, _, _ = _honesty("study-0.7", lambda pos, tmap: pos)
+    same, _, _ = _honesty("study-0.7", lambda pos, tmap: pos, count_range=(2, 2))
+    assert one.checks.launch_window_lo_us == same.checks.launch_window_lo_us == times[1]
+    assert one.checks.launch_window_hi_us == same.checks.launch_window_hi_us
+    wide, _, _ = _honesty("study-0.7", lambda pos, tmap: pos, count_range=(1, 3))
+    assert wide.checks.launch_window_lo_us == times[0]
+    # The flash 4 is after the first position: the first position limits the window.
+    assert wide.checks.launch_window_hi_us == min(times[3], wide.residuals[0].t_us)
+    assert wide.checks.launch_outside_window is False
+    # The range replaces the lower-limit rule: an exact range keeps the upper limit.
+    exact, _, _ = _honesty("study-0.7", _shift(1), lower_limit=True, count_range=(2, 2))
+    assert exact.checks.launch_outside_window is True
+    # A range of 0 to 0 (the launch before the first flash) has no lower limit.
+    zero, _, _ = _honesty("study-0.7", lambda pos, tmap: pos, count_range=(0, 0))
+    assert zero.checks.launch_window_lo_us is None and zero.checks.launch_window_hi_us == times[0]
+    # A range that is not valid is not used: the window of the one count.
+    for bad in ((3, 2), (-1, 2), (True, 2), ("a", 2)):
+        f, _, _ = _honesty("study-0.7", lambda pos, tmap: pos, count_range=bad)
+        assert f.checks.launch_window_lo_us == times[1]
+
+
+def test_known_gap_a_shift_inside_the_range_of_the_count_is_not_caught():
+    """With the range 2 to 3 (a count that is not certain) a shift of +1 puts the launch into
+    the window of the count 3: the window does not find it. A shift of -1 is still caught."""
+    f, q, _ = _honesty("study-0.7", _shift(1), count_range=(2, 3))
+    assert f.checks.launch_outside_window is False and q.launch_status == "measured"
+    f, _, _ = _honesty("study-0.7", _shift(-1), count_range=(2, 3))
     assert f.checks.launch_outside_window is True
 
 

@@ -487,6 +487,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
         rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
+        rest_count_range=association.flashes_at_rest_range,
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     q = quality(association, positions, ball_fit, angles)
