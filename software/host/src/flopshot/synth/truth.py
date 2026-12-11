@@ -214,6 +214,7 @@ def _flash_json(f: FlashTruth) -> dict[str, Any]:
         "t_us": float(fl.t_us),
         "width_us": int(fl.width_us),
         "at_rest": bool(f.at_rest),
+        "in_contact": bool(f.in_contact),
         "p_unit_m": _vec(f.p_unit_m),
         "p_target_m": _vec(f.p_target_m),
         "v_unit_mps": _vec(f.v_unit_mps),

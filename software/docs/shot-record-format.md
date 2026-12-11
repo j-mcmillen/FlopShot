@@ -766,6 +766,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Synthetic sessions (issue #70). New optional field: `synthetic` in `session.json` (section 6.1). New optional file in the record folder: `truth.json` (section 13), with its own `format_version`. The tee watcher does not take a camera delay from a synthetic session (section 6.1). No change of `format_version` (section 10). |
 | 1 | 2026-12 | Played sessions (issue #131). New optional object `played` in the synthetic mark of `session.json` (section 6.1). `truth.json` of a played record: moved times and the object `played` (section 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 | 1 | 2026-12 | Controller protocol version 4 (firmware 0.6.0, issue #162). Clarifications, no change of the data: `controller_record` can have the fields `mic_blank_us` and `mic_blanked` (section 5.1); `tee` and `link.txt` apply to protocol version 3 or later (sections 5.1 and 8). The check `impact_time` adds a sentence to its text when `mic_blank_us` is not `null`. Its result does not change. No change of `format_version` (section 10). |
+| 1 | 2026-12 | Club head model with a contact phase (issue #166). `truth.json`: `times.impact_us` has a value for a shot with a contact phase, else `null` (section 13.2); the new field `in_contact` of each flash (section 13.2); `at_rest` means "the flash ends before the impact" (before: "before the launch"; the same for a shot without a contact phase, because then the impact is at the launch); new fields of the object `club` and `separation_us` with the moved times of a played record (sections 13.4 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`: a reader of version 1 can read each file, the old meaning of `at_rest` applies without change to all the records without the club head, and only synthetic records with the club head have a contact phase (a reader that knows `in_contact` can tell these flashes apart). |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1265,6 +1266,7 @@ Fields of each object in `flashes`:
 | `t_us` | number | The time of the images of this flash: `start_us` + `width_us` / 2 ([vision design](vision-design.md), section 6.3) |
 | `width_us` | number | The flash width |
 | `at_rest` | true or false | `true`: the flash ends before the impact (`times.impact_us`, or `times.launch_us` for a shot without a contact phase). The image of this flash is the ball at rest. |
+| `in_contact` | true or false | `true`: `t_us` is in the contact phase of the club (from `times.impact_us` to the separation, section 13.4, `club`). The ball touches the club face: its image is not on the line of the free flight, and the club can cover a part of it. `false` for a shot without a contact phase. The benchmark reports these images apart (`in_contact` of `centres.csv`). |
 | `p_unit_m` | list | The centre of the ball at `t_us`, in the unit frame |
 | `p_target_m` | list | The same point in the target frame ([vision frames](vision-frames.md), section 7) |
 | `v_unit_mps` | list | The velocity of the ball at `t_us`, in the unit frame |
@@ -1322,12 +1324,12 @@ The first record of the session of `flopshot-synth session <data root> --seed 7`
            "strobe": {"position_unit_m": [-0.1, -0.08, 0.0], "e_per_us_at_ref": 700.0, "ref_distance_m": 0.5},
            "render": {"supersample": 8, "blur_samples": 8, "shading": "lambert"}},
  "flashes": [
-  {"frame": 0, "flash": 0, "start_us": 29998794, "t_us": 29998800.0, "width_us": 12, "at_rest": true,
+  {"frame": 0, "flash": 0, "start_us": 29998794, "t_us": 29998800.0, "width_us": 12, "at_rest": true, "in_contact": false,
    "p_unit_m": [-0.0986, 0.0019, 0.5875], "p_target_m": [0.0, 0.0, 0.0], "v_unit_mps": [0.0, 0.0, 0.0],
    "cameras": {"a": {"x": 415.4398, "y": 403.8888, "r": 48.7875, "centre_x_px": 415.7353, "centre_y_px": 403.883,
                      "ellipse": {...}, "depth_m": 0.5875, "range_m": 0.5957, "visible": true},
                "b": {...}}},
-  {"frame": 0, "flash": 1, "start_us": 30000294, "t_us": 30000300.0, "width_us": 12, "at_rest": false,
+  {"frame": 0, "flash": 1, "start_us": 30000294, "t_us": 30000300.0, "width_us": 12, "at_rest": false, "in_contact": false,
    "p_unit_m": [-0.08, -0.0036, 0.5912], "p_target_m": [0.0191, 0.0012, 0.0051], "v_unit_mps": [62.022, -18.4677, 12.3747],
    "cameras": {"a": {"x": 458.8655, "y": 391.3497, "r": 48.3643, "centre_x_px": 459.1008, "centre_y_px": 391.3603,
                      "ellipse": {...}, "depth_m": 0.5912, "range_m": 0.5966, "visible": true},

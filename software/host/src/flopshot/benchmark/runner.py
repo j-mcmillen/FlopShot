@@ -29,6 +29,7 @@ from flopshot.benchmark.compare import (
     ShotRow,
     compare_centres,
     compare_record,
+    contact_images,
 )
 from flopshot.benchmark.interface import (
     EMPTY_ERROR,
@@ -152,6 +153,12 @@ class BenchmarkRun:
     versions: dict[tuple[str, str, str, str], int]
     write_results: bool
     written: int
+
+    @property
+    def contact_images(self) -> int:
+        """The ball images of the truth in the contact phase of the club (shot record format
+        section 13.2, ``in_contact``), all the records."""
+        return sum(contact_images(o.truth) for o in self.outcomes)
 
     @property
     def set_names(self) -> list[str]:

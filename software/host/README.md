@@ -337,6 +337,8 @@ The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only.
 
    The run takes approximately 8 to 9 hours on a computer with 2 cores (`default` approximately 2 hours, `study` approximately 3.5 hours, `study-7` approximately 3 hours). A faster computer takes less time. Make sure that the computer does not go to sleep. To make one profile at a time, use `--profile default`, then `--profile study`, then `--profile study-7`, each time with `--write-manifest`.
 
+   The command uses one process: one core for most of the time. More cores do not make one run faster. On a computer with 3 cores or more, you can make the three profiles at the same time: open three PowerShell windows and do one command in each, each with its own profile and output folder and without `--write-manifest` (for example `uv run flopshot-synth sets C:\flopshot-sets-study --size full --profile study`). Then the time is that of the longest profile (approximately 3.5 hours). When the three runs are complete, do each command again with `--write-manifest`, one after the other: the sessions are in the index, thus the command only writes their hashes into the manifest. Do not write the manifest from two commands at the same time. Do step 4 for each folder.
+
 3. If the run stops (Ctrl+C, a restart or an error), do the same command again. The sessions that the index `C:\flopshot-sets\sets.json` has are not made again. If the command says that a folder has a session that is not in the index, remove that session folder, for example:
 
        Remove-Item -Recurse -Force C:\flopshot-sets\study\club-cover\0.60m\<session folder>
@@ -346,6 +348,8 @@ The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only.
 4. Check the sets against the manifest. The last line must be "<n> of <n> sessions pass.":
 
        uv run flopshot-synth sets C:\flopshot-sets --verify
+
+   `--verify` needs no other option: it checks each session of the index of the folder (`C:\flopshot-sets\sets.json`) against the files, the code and the manifest. It makes no sessions.
 
 5. Commit only the manifest (not the images), push the branch and open a pull request:
 
@@ -414,7 +418,7 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `summary.csv`: one row for each group and each value. `group_kind` is `all`, `set`, `distance` or `club`. The columns `shots` (M), `measured`, `estimated`, `none`, `one_camera` (a value from one camera only), `failed` (the analysis stopped), `counted`, `inside` (N), `required` (the N that the target needs) and `result` (`pass`, `fail` or `no shots`). The error statistics of the counted values, in the unit of the target: `error_mean`, `error_sd`, `error_rms`, `error_p95_abs`, `error_max_abs`. The statistics of the error divided by the uncertainty: `z_mean`, `z_sd`. The estimated values apart: `estimated_count`, `estimated_error_rms`.
 
-`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty.
+`centres.csv`: one row for each ball centre of the analysis. `camera`, `frame`, `flash` (empty for the ball at rest), `at_rest`. The truth circle `truth_x`, `truth_y`, `truth_r` and the image of the ball centre `truth_centre_x`, `truth_centre_y` (shot record format, section 13.2). The centre of the analysis `x`, `y`, `r` and its reported uncertainty `sigma_xy`, `sigma_r`. The errors `dx`, `dy`, `dr` (against the circle) and `dcx`, `dcy` (against the image of the ball centre). `zx`, `zy`, `zr`: the errors divided by the reported uncertainty. `in_contact`: the ball image is in the contact phase of the club (the ball on the club face, not on the line of the free flight; shot record format, section 13.2). The report gives the number of these images in the truth and in the centres.
 
 `centre_check.csv`: the check of vision design section 7.3, for all centres (`all`) and for each set. `zx_mean`, `zx_sd`, `zy_mean`, `zy_sd`, `zr_mean`, `zr_sd`, `error_xy_rms`, `error_r_rms`, `floor_px` (the `centre_sigma_floor_px` that the analysis used), `result`, and `suggested_floor_px` (the new value of `centre_sigma_floor_px` if the check fails: the RMS of the errors of x, y and r).
 

@@ -392,6 +392,10 @@ def test_a_shot_without_the_contact_phase() -> None:
     st = shot_truth(with_contact, g, rig, pat)
     times = truth_json(st, record=1, session_id="x", generator_version="0", seed=None)["times"]
     assert times["impact_us"] == pytest.approx(with_contact.impact_us)
+    plain_json = truth_json(
+        shot_truth(plain, g, rig, pat), record=1, session_id="x", generator_version="0", seed=None
+    )
+    assert [f["in_contact"] for f in plain_json["flashes"]] == [False, False, False]
     assert times["launch_us"] == with_contact.launch_us
     with pytest.raises(ValueError, match="use club_shot"):
         make_club(shot_spec(), g, ClubOptions(), "7i")
