@@ -654,10 +654,18 @@ The command `flopshot-firmware-update` loads a firmware file into the controller
 
 The file must be the merged file of `idf.py merge-bin` for the address 0x0 (the firmware README, section "Build", and the CI build). The command refuses all other files, also the application image `flopshot.bin` alone. There is no override. It checks:
 
-- The file is an ESP image for the ESP32-S3, with the bootloader at 0x0, the partition table at 0x8000 and the application at the address of the factory partition.
-- The checksum and the SHA-256 of each image, the MD5 sum of the partition table, the length of each segment (a truncated file), the size of the file against the flash size of the image header, the size of the application against its partition.
+- The path is a regular file of 16 MB or less (not a folder, not a device name of Windows such as `CON` or `COM1`). The command examines this before it reads the file.
+- The file is an ESP image for the ESP32-S3, with the bootloader at 0x0, the partition table at 0x8000 and the application at the address of the factory partition. That address is a multiple of 0x10000, at 0x10000 or later.
+- The checksum and the appended SHA-256 of each image (ESP-IDF appends it to the bootloader and to the application; an image without it is refused), the MD5 entry of the partition table (ESP-IDF writes it; a table without it is refused), the length of each segment (a truncated file), the size of the file against the flash size of the image header, the size of the application against its partition.
+- After the end of the application, the file has only 0xFF bytes (a file of `merge-bin --pad-to-size` passes).
 - The application description: the project name is `flopshot`, and the version has the form `0.6.0`.
-- If a file `<file>.sha256` is next to the file (the CI build gives one), the SHA-256 of the file must agree with it.
+- If a file `<file>.sha256` is next to the file (the CI build gives one), the SHA-256 of the file must agree with it. The command takes the first value of 64 hex digits in that file. It reads the files of `sha256sum` (also with `*name`), the output of PowerShell `Get-FileHash` and a file of PowerShell `>` (UTF-16).
+
+Limits by design (the check cannot see these):
+
+- The command does not compare the bootloader with a FlopShot bootloader. A different ESP32-S3 bootloader with a FlopShot application is accepted.
+- The project name `flopshot` is the only identity of the application. A different program with the project name `flopshot` and a correct version is accepted.
+- A file that was built before issue #195 has the git hash as its version (for example `8042a2a`). The command refuses it. Load such a file with the esptool-js page (the firmware README).
 
 `--inspect` prints the report of the file (chip, project, version, build date, ESP-IDF version, size, flash size, SHA-256) and stops. It does not open a port.
 
@@ -665,16 +673,16 @@ Without `--inspect` the command:
 
 1. Reads the controller: the `hello` record (firmware version, protocol version) and its state (`status`, `shot`).
 2. Without `--yes`: shows the change (for example "firmware 0.6.0 to firmware 0.7.0") and asks you to confirm. A run without a console (for example from a script) needs `--yes`.
-3. Refuses the update while the strobe is armed or the sequencer is not IDLE (a session runs). End the session first.
-4. Sends `stop`, then releases the port.
+3. Refuses the update while the strobe is armed or the sequencer is not IDLE (a session runs). End the session first. If no `hello` record arrives, it refuses the update, except in the recovery case (see "Recovery" below).
+4. Sends `stop` (only to a controller that sent its `hello` record), then releases the port.
 5. esptool resets the chip into the ROM download mode, checks that it is an ESP32-S3, writes the file at 0x0, verifies it and resets the chip.
 6. Waits for the port to come back (up to 30 s), reads the `hello` record, and compares the firmware version with the version of the file. It also checks that this app supports the protocol version.
 
-**The command does not arm the strobe and does not give flashes.** It sends only `info`, `clock`, `status`, `shot` and `stop` to the firmware.
+**The command does not arm the strobe and does not give flashes.** It sends only `info`, `clock`, `status`, `shot` and `stop` to the firmware. Before a `hello` record arrives, it sends only `info` (three times or less).
 
-Close the capture app and all other programs that use the port before the update. You can cancel only at the confirmation. Do not disconnect the controller while esptool writes.
+Close the capture app and all other programs that use the port before the update. You can cancel only at the confirmation. When the write starts, the command ignores Ctrl+C until the write ends: a cut write leaves a controller that does not start. Do not disconnect the controller while esptool writes.
 
-**NOTICE: The strobe rules of the firmware do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board hold the flash command (GPIO8) and ARM (GPIO9) low.**
+**NOTICE: The strobe rules of the firmware do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board (rev N) hold the flash command FLASH_CMD (R31, GPIO8) and ARM (R32, GPIO9 through R102) low. This is not measured yet. Until FLASH_CMD and ARM are measured on the real timing and strobe board during the reset into the download mode, the write and the restart, fit the SAFE shunt (J10 pins 1-2) for every firmware update. Park it again (pins 2-3) after the update.** The command does not ask for this. It prints the instruction after the file report.
 
 The settings of the firmware are in RAM only (`main/settings.c` does not use NVS). An update loses nothing that a restart does not lose. The capture app sends its settings again after each restart of the controller.
 
@@ -685,16 +693,22 @@ Exit codes:
 | 0 | Updated: the controller reports the version of the file (or `--inspect` with a good file) |
 | 1 | Failed: the line gives the stage and the reason, and the last lines of esptool |
 | 2 | A wrong argument |
-| 3 | Refused: nothing was written (a refused file, the strobe is armed, a session runs, the port does not open, esptool is missing, no `--yes` without a console) |
+| 3 | Refused: nothing was written (a refused file, the strobe is armed, a session runs, no `hello` record outside the recovery case, the port does not open, esptool is missing, no `--yes` without a console) |
 | 4 | Written and verified, but the version is not confirmed: no `hello` after the reset, or a different version |
 | 5 | Written, but this app does not support the protocol version of the new firmware |
 | 6 | Cancelled at the confirmation. Nothing was written. |
 
 ### Recovery
 
-- If the firmware does not answer (an empty board, a damaged firmware, a board in the ROM download mode), the command continues and tells you. The ROM download mode does not need the firmware.
+- If no `hello` record arrives, the strobe state is not known. The command continues (recovery: an empty board, a damaged firmware, a board in the ROM download mode; the ROM download mode does not need the firmware) only if both are true:
+  - The port is the USB Serial/JTAG port of the ESP32-S3: USB VID:PID 303A:1001 ("USB JTAG/serial debug unit" on Windows). The command reads this from the list of the ports of the system. It does not open a port for this.
+  - The port sends nothing: not one byte in the 5 s of the wait for the `hello` record.
+
+  Then the command shows a warning before the question: it cannot read the strobe state, the reset by esptool takes the firmware off the pins, and fit the SAFE shunt. It sends no `stop`.
+- If the port sends text but no `hello` record (an old firmware such as 0.2.0, or an unknown program), the command refuses the update. Load the firmware in another way: fit the SAFE shunt, push the BOOT button and hold it, push and release the RESET button, release the BOOT button, then use the esptool-js page (the firmware README, section "Load the firmware without ESP-IDF").
+- If the port is silent and it is not 303A:1001 (for example the UART connector of the board: it is silent while the firmware is armed on the USB connector), the command refuses the update. The text gives the description and the USB numbers of the port. Select the port of the connector marked USB, not UART.
 - If esptool cannot connect ("The chip does not answer"): hold the BOOT button, push and release the RESET button, then release the BOOT button. Then do the command again.
-- If the write failed after it started, the controller possibly does not start. Do the command again. The chip is then possibly still in the ROM download mode: the command says so.
+- esptool resets the chip also after a failed write or a failed verification. Then the chip is not in the ROM download mode. If the write failed after it started, the flash possibly holds only a part of the file: the bootloader does not start the damaged application, and the controller sends no `hello` record. Do the command again. If the command then refuses the update (text without a `hello` record) or esptool cannot connect, do the BOOT and RESET steps above first. Only after a failure before the write (a wrong chip) or after a lost port is the chip probably still in the ROM download mode: the command says so.
 - If the version is not confirmed (code 4): push the RESET button and look at the link status. If the controller does not answer, do the command again.
 
 ### The Firmware tab of the capture app
@@ -709,7 +723,7 @@ The settings window of the capture app has the tab "Firmware" (issue #195; [capt
 - At the end the tab shows the outcome, the recovery text after a failure in the ROM download mode, and "Show details" (the notes and the lines of esptool). The message area of the main window gets one line.
 - Without a session the tab does not update: use the command.
 
-The module `flopshot.firmware` has the code (`inspect_image`, `read_controller`, `update_firmware`). It does not import Qt. It does not import esptool: it starts esptool as a separate process (`python -m esptool`), so the app operates without esptool. Without esptool the update refuses with the text "The program esptool is not installed".
+The module `flopshot.firmware` has the code (`inspect_image`, `read_controller`, `update_firmware`). It does not import Qt. It does not import esptool: it starts esptool as a separate process, so the app operates without esptool. Without esptool the update refuses with the text "The program esptool is not installed". The process is `python -I -m esptool` (isolated mode: an `esptool` folder in the current folder or on `PYTHONPATH` does not replace the installed esptool), in the temporary folder of the file, without the `PYTHON*` and `ESPTOOL_*` environment variables. The command needs esptool 5 (`esptool>=5.0,<6`): its texts are compared with the source of esptool 5.7.0. A packed app (for example PyInstaller) cannot start esptool this way: it refuses the update with a plain text.
 
 ## OpenGolfSim output test
 

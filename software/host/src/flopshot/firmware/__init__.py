@@ -15,10 +15,12 @@ from flopshot.firmware.image import FirmwareImage, ImageError, Refusal, inspect_
 from flopshot.firmware.update import (
     ControllerInfo,
     Outcome,
+    PortIdentity,
     Progress,
     Stage,
     UpdateResult,
     UpdateTiming,
+    lookup_port_identity,
     read_controller,
     update_firmware,
 )
@@ -32,12 +34,14 @@ __all__ = [
     "Flasher",
     "ImageError",
     "Outcome",
+    "PortIdentity",
     "Progress",
     "Refusal",
     "Stage",
     "UpdateResult",
     "UpdateTiming",
     "inspect_image",
+    "lookup_port_identity",
     "read_controller",
     "update_firmware",
 ]
