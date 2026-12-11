@@ -299,7 +299,10 @@ def shot_records(
     mic_us = run.mic_us
     if cut is not None and run.trigger == "radar" and mic_us is not None and mic_us > cut:
         mic_us = None  # COLLECT ended before the microphone edge
-    end_ref = (flash_us[-1] if flash_us else camera_us + 2000) + SHUTTER_CLOSE_AFTER_US
+    # The exposure of the model ends after the planned flashes, also when they did not fire
+    # (the camera does not know about the flashes).
+    planned = plan.flash_us
+    end_ref = (planned[-1] if planned else camera_us + 2000) + SHUTTER_CLOSE_AFTER_US
 
     def shutter(open_us: int | None, delta: int) -> dict[str, Any]:
         if open_us is None:
