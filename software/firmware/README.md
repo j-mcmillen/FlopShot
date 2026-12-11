@@ -404,24 +404,39 @@ CI does the same steps on each change (section "Builds from CI"). You do not nee
 The workflow `.github/workflows/firmware.yml` builds the firmware on GitHub. It runs for each pull request and each push to `main` that changes this folder or the workflow. You can also start it by hand (Actions, "Controller firmware", "Run workflow").
 
 - The job "Host tests" runs `test/run_host_tests.sh`.
-- The job "Build" uses the container `espressif/idf:v5.5.6` (ESP-IDF 5.5.6). It does the commands of the section "Build". A compiler warning in a file of `main/` stops the job.
+- The job "Build" uses the container `espressif/idf:v5.5.6` (ESP-IDF 5.5.6), fixed by its digest. It does the commands of the section "Build". A warning that names a file of `main/`, `sdkconfig.defaults` or `CMakeLists.txt` stops the job.
+- The job "Build" also checks that each option of `sdkconfig.defaults` is in the configuration of the build (`sdkconfig`). If one is not there, the job stops.
 - The version comes from `FW_VERSION` in `main/main.c`. Change the version only there.
 
-The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<version>-esp32s3`. It contains three files:
+The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<version>-esp32s3`. It contains four files:
 
 | File | Contents |
 | --- | --- |
 | `flopshot-firmware-<version>-esp32s3.bin` | The merged file. Load it at address `0x0` (section "Load the firmware without ESP-IDF"). |
 | `flopshot-firmware-<version>-esp32s3.bin.sha256` | The SHA-256 checksum of the merged file |
-| `build-info.txt` | The firmware version, the git commit, the ESP-IDF version and the build date |
+| `build-info.txt` | The firmware version, the git commit, the ESP-IDF version, the container image and the build date |
+| `sdkconfig` | The configuration of the build (`sdkconfig.defaults` and the ESP-IDF default values) |
 
-To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell: `Get-FileHash <file>.bin`.
+To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell, in the folder of the files, this command shows `True` if the checksum agrees and `False` if it does not:
 
-To make a release: push the tag `firmware-v<version>` (for example `firmware-v0.6.0`) on the commit to release. The version in the tag must be `FW_VERSION`. The job "Release" then builds the firmware again and puts the same three files in a GitHub release with the name of the tag. If the tag and `FW_VERSION` do not agree, the job stops and makes no release. Nobody has done a release yet: this path has no test.
+```powershell
+(Get-FileHash .\flopshot-firmware-0.6.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.6.0-esp32s3.bin.sha256).Split(' ')[0]
+```
+
+Do not load the file if the result is `False`.
+
+To make a release: push the tag `firmware-v<version>` (for example `firmware-v0.6.0`) on a commit of `main`. The version in the tag must be `FW_VERSION`. The job "Release" then builds the firmware again and puts the same four files in a GitHub release with the name of the tag. The release is a prerelease. Its notes start with "NOBODY HAS RUN THIS VERSION ON HARDWARE." When a person has run a version on hardware, the owner removes this sentence from the job "Release" in the workflow.
+
+- If the tagged commit is not on `main`, the job stops and makes no release.
+- If the tag and `FW_VERSION` do not agree, the job stops and makes no release.
+- A run by hand (also on a tag) makes no release.
+- If a release with the name of the tag already exists, the job "Release" fails. Before you run the job again, delete the release on GitHub. Do not delete the tag.
+
+Nobody has done a release yet: this path has no test.
 
 For a pull request, GitHub builds the merge of the branch into `main`. Then `git_commit` in `build-info.txt` is that merge commit, and `branch_commit` is the last commit of the branch.
 
-The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot`. Its version field comes from ESP-IDF (`PROJECT_VER`, `version.txt` or `git describe`), not from `FW_VERSION`. Today it is the short git commit (for example `8042a2a`). The step "Application descriptor of the image" of the job shows the fields.
+The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot`. Its version field comes from ESP-IDF (`PROJECT_VER`, `version.txt` or `git describe`), not from `FW_VERSION`. Today it is the short hash of the git commit that CI builds (for example `8042a2a`). For a pull request, this is the short hash of the merge commit that GitHub makes (`git_commit` in `build-info.txt`), not the last commit of the branch. This stays so until the build sets the version from `FW_VERSION` (part 1 of issue #195). The step "Application descriptor of the image" of the job shows the fields.
 
 The first CI build of 0.6.0 (ESP-IDF 5.5.6): the application image is 369 888 bytes, 35 % of the 1 MB application partition. The merged file is 435 424 bytes. Internal RAM (DIRAM): 142 051 bytes of 341 760 bytes are in use (41.6 %).
 
