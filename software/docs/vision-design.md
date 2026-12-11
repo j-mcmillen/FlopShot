@@ -1205,6 +1205,42 @@ The owner made the range smaller on 8 December 2026 (it was 0.5 m to 1.0 m), bec
 
 If a later decision makes the range larger, a flash pattern that changes with the session distance is the most effective change.
 
+### 9.10 Measured with the fit (task V4-T4)
+
+These are measurements with the code of tasks V4-T1 to V4-T4: the detector 1.1.0, the associate step, the position step, the fit and the reference step, on synthetic shots. The synthetic calibration is perfect. Thus the errors have no part from the aim, the level or the lens.
+
+**Perfect observations with 0.25 px of noise** (the truth circles, `tests/associate_rig.py`, through the position step and the fit, `tests/test_analysis_fit.py`; 160 shots of the range of `draw_shot` for each case, 20 m/s to 80 m/s, VLA 0 to 40 degrees). The 95th percentile of the absolute error, and the standard deviation of the normalised error (error / reported `σ_fit`):
+
+| Profile | `D` | Speed | VLA | HLA | Launch time | Normalised error sd (speed, VLA, HLA, launch) |
+| --- | --- | --- | --- | --- | --- | --- |
+| default | 0.5 m | 0.36 % | 0.26° | 1.87° | 7.6 µs | 0.87, 1.01, 0.90, 0.90 |
+| default | 0.7 m | 0.94 % | 0.35° | 3.57° | 20.7 µs | 1.04, 0.92, 0.96, 1.03 |
+| study | 0.5 m | 0.12 % | 0.05° | 0.24° | 6.6 µs | 1.04, 1.00, 1.16, 1.00 |
+| study | 0.7 m | 0.11 % | 0.04° | 0.25° | 10.5 µs | 0.98, 0.93, 1.00, 1.00 |
+
+The reported uncertainty tells the real error (a standard deviation of the normalised error of 0.87 to 1.16). The numbers of section 8.3 (the simple fit of the test of task V4-T3, typical shots) are smaller, because this range has more slow and high shots. With the design value 0.25 px, the HLA of the default profile is far above the limit of 0.5 degrees (section 9.4).
+
+The same observations through the associate step as well (100 shots for each case): the study profile gives a two-camera result for 100 of 100 shots, and 100 (0.5 m) and 99 (0.7 m) of them have all three values inside the limits. The default profile gives a two-camera result for only 34 (0.5 m) and 28 (0.7 m) of 100 shots: in 57 of 100 shots each camera has only one moving image that is apart from the ball at rest (1 flash before and 2 after the impact; the first moving image often merges with the ball at rest). In 12 of the 34 shots at 0.5 m the associate step gave the merged image a flash number without `ambiguous`. Its centre is between the two balls: the speed is then 0.2 % to 0.3 % low (normalised error mean −2). This is inside the limit of 1 %, but the quality step (task V4-T5) or the associate step must find it.
+
+**Rendered frames, the milestone of Vision 4 by hand** (100 full swings for each case, 20 of each set `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges`, full size, through `analyse_record`; 400 shots, 563 s on 4 processes). "Inside": speed error 1 % or less, VLA and HLA errors 0.5 degrees or less, for the two-camera results.
+
+| Profile | `D` | Two-camera results | Inside: speed / VLA / HLA / all three | Inside and `measured`: speed / VLA / HLA |
+| --- | --- | --- | --- | --- |
+| default | 0.5 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
+| default | 0.7 m | 40 | 40 / 40 / 40 / 40 | 40 / 40 / 0 |
+| study | 0.5 m | 97 | 97 / 97 / 97 / 97 | 9 / 9 / 9 |
+| study | 0.7 m | 97 | 97 / 97 / 97 / 97 | 90 / 90 / 85 |
+
+- The largest errors of the two-camera results: speed 0.07 %, VLA 0.07 degrees, HLA 0.15 degrees. No two-camera result is outside the limits.
+- The default profile: 60 of 100 shots give no fit (fewer than 2 positions; most irons and wedges). The same limit shows with perfect observations (above): it is the flash pattern of the profile, not the detector. The HLA has the status `estimated` for all its results (its uncertainty is more than 0.25 degrees).
+- The study profile at 0.5 m: the detector 1.1.0 does not find the ball at rest (section 8.2). Thus the associate step sets `ambiguous` (`rival`) for 88 of 100 shots, and the values are `estimated` (section 8.8). This case waits for the fix of the detector. In 10 shots the associate step took a moving ball image (40 mm to 85 mm along the path) as the ball at rest. `launch_us` is then wrong by 0.3 ms to 3 ms, but each of these shots has `ambiguous`.
+- The study profile at 0.7 m: 3 wedge shots give no fit, 7 shots are `ambiguous` (`rival`), and 5 shots have an HLA uncertainty above 0.25 degrees.
+- The normalised error (error / reported `σ_fit`) on rendered frames has a standard deviation of 0.04 to 0.5: the reported uncertainty is 2 to 25 times too large, because the minimum of 0.25 px is much more than the error of the detector on synthetic frames (section 8.3).
+- Without a ball at rest the fit gives the velocity at the first position (section 8.4, step 6). Gravity has then changed the VLA: the VLA is 0.03 degrees low on average (at most 0.065 degrees) in these sets. The uncertainty does not include this bias.
+- With a stereo ball at rest, `launch_us` is correct within 0.7 µs (default) and 14 µs (study 0.7 m).
+
+**Time** (one CPU thread of the development PC, full-size frames, median of 12 shots): `analyse_record` 1.18 s. Of this, the detect step 1.01 s, the associate step 0.05 s (0.07 s to 0.24 s for the study profile), the position step 0.012 s, the fit 0.001 s, the reference and the quality step less than 0.001 s. The largest time was 1.84 s (and 4.2 s with 4 analyses in parallel). The live target is 2 s (section 12.3). The detector is the risk (open item 6 of section 14).
+
 ## 10. Quality flags and confidence
 
 The vision design owns these rules. Section 12 of the shot record format gives their encoding in `analysis.json`.
