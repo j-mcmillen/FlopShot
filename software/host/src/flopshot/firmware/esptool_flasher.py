@@ -150,11 +150,15 @@ _FAILURES: tuple[tuple[FlashFailure, tuple[str, ...]], ...] = (
 )
 
 
-def classify_failure(lines: Sequence[str]) -> FlashFailure:
-    """The kind of a failure from the output lines of esptool."""
+def classify_failure(lines: Sequence[str], *, connected: bool = False) -> FlashFailure:
+    """The kind of a failure from the output lines of esptool. ``connected``: esptool talked
+    with the chip before, so the port was not busy: an access error of the port then means
+    that the port disappeared (pyserial on Windows gives "PermissionError" for both)."""
     text = "\n".join(lines)
     for kind, needles in _FAILURES:
         if any(n in text for n in needles):
+            if kind is FlashFailure.PORT_BUSY and connected:
+                return FlashFailure.PORT_LOST
             return kind
     return FlashFailure.OTHER
 
@@ -269,7 +273,7 @@ class EsptoolFlasher:
         except OSError as exc:  # the process did not start
             raise FlashError(FlashFailure.OTHER, f"cannot start esptool: {exc}") from exc
         if code != 0:
-            kind = classify_failure(watch.lines)
+            kind = classify_failure(watch.lines, connected=watch.connected)
             detail = watch.error_line() or f"exit code {code}"
             raise FlashError(
                 kind,
