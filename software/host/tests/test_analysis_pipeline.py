@@ -23,8 +23,8 @@ import pytest
 import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import ANALYSIS_VERSION, AnalysisResult, analyse_record, record_input
 from flopshot.analysis.calibration import CalibrationProvider
-from flopshot.analysis.settings import SETTINGS_VERSION
-from flopshot.analysis.types import SHOT_KEYS, AnalysisInput, Circle
+from flopshot.analysis.settings import SETTINGS_VERSION, AnalysisSettings
+from flopshot.analysis.types import SHOT_KEYS, AnalysisInput, Circle, RadarValues
 from flopshot.benchmark.interface import cameras_used, resolve_analysis, two_cameras
 from flopshot.benchmark.runner import run_benchmark
 from flopshot.storage import names
@@ -117,9 +117,15 @@ def test_the_synthetic_sessions_give_the_truth_with_two_cameras(results):
         speed = values["ball_speed_mps"].value
         assert abs(_err("ball_speed_mps", speed, shot["ball_speed_mps"])) < 1.0
         assert abs(values["vla_deg"].value - shot["vla_deg"]) < 0.5
-        # The HLA: inside 4 reported sigma (the default profile has sigma above 1 degree).
+        # The HLA: a two-camera "measured" value must meet the milestone limit (0.5 degrees);
+        # another value must be inside 4 reported sigma (the default profile has a sigma above
+        # 1 degree: "estimated").
         hla = values["hla_deg"]
-        assert abs(hla.value - truth["shot"]["hla_deg"]) < max(0.5, 4.0 * hla.uncertainty)
+        hla_error = abs(hla.value - truth["shot"]["hla_deg"])
+        if hla.status == "measured":
+            assert hla_error < 0.5
+        else:
+            assert hla_error < 4.0 * hla.uncertainty
         if res.fit.launch_us is not None:
             # A ball at rest from one camera (the radius method) has a depth sigma of about
             # 13 mm: the launch time then has a sigma of 30 us to 80 us.
@@ -317,6 +323,162 @@ def test_hostile_input_fields_give_no_exception(results):
         except ValueError as exc:  # a bad tee zone: see the report of task V4-T4
             pytest.fail(f"{change}: {exc}")
         assert isinstance(res, AnalysisResult)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["record_none", "cameras_none", "frames_none", "frames_a_string", "cameras_a_list"],
+)
+def test_a_record_of_the_wrong_shape_gives_a_failed_result_without_an_exception(results, case):
+    """The cases of the review probe ``p6_fuzz.py`` that raised in ``record_flashes`` of the
+    associate step (``record=None``, ``cameras=None``, ``frames=None``): the pipeline guards
+    them at its input (review of task V4-T4, finding 8)."""
+    _, inp, _, _ = results[0]
+    rec = inp.record
+    record = {
+        "record_none": None,
+        "cameras_none": replace(rec, cameras=None),
+        "frames_none": replace(
+            rec, cameras={c: replace(r, frames=None) for c, r in rec.cameras.items()}
+        ),
+        "frames_a_string": replace(
+            rec, cameras={c: replace(r, frames="x") for c, r in rec.cameras.items()}
+        ),
+        "cameras_a_list": replace(rec, cameras=[1, 2]),
+    }[case]
+    res = analyse_record(replace(inp, record=record, record_dir=None))
+    assert isinstance(res, AnalysisResult)
+    assert res.quality.result == "failed" and res.cameras_used == ()
+    assert res.input_problems, case
+    assert set(res.camera_text) == {"a", "b"}
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"fx_px": float("nan")},
+        {"fy_px": float("inf")},
+        {"cx_px": float("nan")},
+        {"dist": (0.0, float("nan"), 0.0, 0.0, 0.0)},
+        {"fx_px": -1.0},
+    ],
+    ids=["fx_nan", "fy_inf", "cx_nan", "dist_nan", "fx_negative"],
+)
+def test_a_camera_calibration_with_a_bad_lens_value_is_not_used(results, change):
+    """``p6_fuzz.py``: a ``CameraModel`` with ``fx_px`` NaN raised in the detector interface.
+    The pipeline treats a calibration with a value that is not a finite number (or a focal
+    length that is not positive) as no calibration, with the marked reason."""
+    _, inp, _, _ = results[0]
+    cc = inp.camera_calibration
+    model = replace(cc.cameras["b"])
+    for key, value in change.items():
+        object.__setattr__(model, key, value)  # past the check of the type, as bad data can be
+    bad = replace(cc, cameras={**cc.cameras, "b": model})
+    res = analyse_record(replace(inp, camera_calibration=bad))
+    assert res.input_problems == ("camera_calibration_not_valid",)
+    assert res.calibration_id is None
+    # As without a camera calibration (section 11.4): the nominal lens, camera A only.
+    assert res.cameras_used in ((), ("a",))
+    for k in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        assert res.quality.values[k].status != "measured"
+
+
+def test_a_bad_pose_of_camera_b_is_not_used(results):
+    _, inp, _, _ = results[0]
+    cc = inp.camera_calibration
+    bad = replace(cc)
+    object.__setattr__(bad, "t_unit_cam_b", np.array([np.nan, 0.0, 0.0]))
+    res = analyse_record(replace(inp, camera_calibration=bad))
+    assert res.input_problems == ("camera_calibration_not_valid",)
+
+
+def test_a_wrong_focal_length_is_inside_the_reported_scale_uncertainty(results):
+    """Section 8.4: a focal length 1 % too large (both cameras) gives a speed about 1 % low.
+    The synthetic calibration says that its scale is exact (``scale_error_ratio_sigma`` 0):
+    then the speed stays ``measured`` (the limit of section 8.4). A calibration that reports a
+    scale uncertainty of 1 % gives the speed ``estimated`` and the error inside it."""
+    _, inp, first, truth = results[0]
+    cc = inp.camera_calibration
+    lens = {
+        k: replace(m, fx_px=m.fx_px * 1.01, fy_px=m.fy_px * 1.01) for k, m in cc.cameras.items()
+    }
+    wrong = replace(cc, cameras=lens)
+    true_speed = truth["shot"]["ball_speed_mps"]
+    res = analyse_record(replace(inp, camera_calibration=wrong))
+    speed = res.quality.values["ball_speed_mps"]
+    error = _err("ball_speed_mps", speed.value, true_speed)
+    print(f"\nfocal length +1 %: speed {error:+.2f} % ({speed.status})")
+    assert -1.5 < error < -0.5
+    assert speed.status == "measured"  # the known limit: the calibration claims no error
+    session = replace(inp.session_calibration, scale_error_ratio_sigma=0.01)
+    res = analyse_record(replace(inp, camera_calibration=wrong, session_calibration=session))
+    speed = res.quality.values["ball_speed_mps"]
+    assert res.fit.scale_sigma_ratio == 0.01
+    assert speed.status == "estimated"
+    assert abs(speed.value - true_speed) < 3.0 * speed.uncertainty
+    # Without the value (None): not known, not 0.
+    session = replace(inp.session_calibration, scale_error_ratio_sigma=None)
+    res = analyse_record(replace(inp, session_calibration=session))
+    assert res.fit.scale_sigma_ratio is None
+    assert res.quality.values["ball_speed_mps"].status == "estimated"
+    assert "calibration_scale_not_known" in [c.name for c in res.quality.causes]
+    assert first.quality.values["ball_speed_mps"].status == "measured"
+
+
+def test_without_a_session_calibration_the_hla_is_none_and_the_vla_is_honest(results):
+    """Section 8.5 (review of task V4-T4): the nominal orientation is the designed mounting of
+    the unit from the pose of camera B; its aim is not known. Each synthetic shot then has no
+    HLA (not a wrong ``estimated``) and a VLA inside 3 reported sigma."""
+    checked = 0
+    for path, inp, _, truth in results:
+        res = analyse_record(replace(inp, session_calibration=None))
+        if res.angles is None:
+            continue
+        checked += 1
+        assert res.angles.orientation_source == "nominal"
+        assert res.quality.values["hla_deg"].status == "none"
+        vla = res.quality.values["vla_deg"]
+        assert vla.status == "estimated", path
+        assert abs(vla.value - truth["shot"]["vla_deg"]) < 3.0 * vla.uncertainty
+    assert checked >= 6
+
+
+def test_the_radar_and_the_microphone_seam_carries_injected_values(results):
+    """``record_input`` gives no radar and no sound delay yet (tasks V6-T3, V5-T1). The input
+    fields are the seam: injected values reach ``FitChecks`` and the status."""
+    _, inp, first, truth = results[0]
+    assert first.fit.checks.mic_launch_z is None and first.fit.checks.radar_ball_z is None
+    launch = truth["times"]["launch_us"]
+    speed = truth["shot"]["ball_speed_mps"]
+    settings = AnalysisSettings()
+    mic = {**(inp.record.controller_record or {}), "mic_us": launch - settings.contact_half_us}
+    record = replace(inp.record, controller_record=mic)
+    good = replace(
+        inp,
+        record=record,
+        sound_delay_us=0.0,
+        radar=RadarValues(ball_speed_mps=0.97 * speed, ball_speed_sigma_mps=0.5),
+    )
+    res = analyse_record(good)
+    c = res.fit.checks
+    assert abs(c.mic_launch_z) < 1.0 and c.mic_contradiction is False
+    assert c.radar_contradiction is False
+    assert res.quality.values["ball_speed_mps"].status == "measured"
+    # A microphone one period late and a radar speed 40 % above the ball speed.
+    late = {**mic, "mic_us": mic["mic_us"] + 2000.0}
+    res = analyse_record(
+        replace(
+            good,
+            record=replace(record, controller_record=late),
+            radar=RadarValues(ball_speed_mps=1.4 * speed, ball_speed_sigma_mps=0.5),
+        )
+    )
+    c = res.fit.checks
+    assert c.mic_contradiction is True and c.radar_contradiction is True
+    names = [x.name for x in res.quality.causes]
+    assert "mic_disagrees" in names and "radar_disagrees" in names
+    assert res.quality.values["ball_speed_mps"].status == "estimated"
+    assert res.quality.launch_status == "estimated"
 
 
 def test_record_input_without_a_provider_and_with_bad_tee_zones(results, made):
