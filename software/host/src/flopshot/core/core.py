@@ -445,6 +445,8 @@ class Core:
                 snap.last_result,
                 snap.notes,
                 snap.last_refusal,
+                snap.last_sent_shot,
+                snap.last_test_shot,
             )
         )
 

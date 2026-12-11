@@ -484,6 +484,68 @@ def test_a_shot_with_an_hla_sent_as_0_carries_the_note_in_the_status_and_the_mes
         server.close()
 
 
+def test_last_sent_shot_carries_the_payload_that_went_for_a_record_and_for_the_test_shot(
+    tmp_path: Path,
+) -> None:
+    server = _StubServer().start()
+    bridge, _snaps, _msgs = _bridge_with_messages(
+        server.port, spin_if_none="default", spin_default_rpm=3200.0
+    )
+    try:
+        folder = tmp_path / "0007_shot"
+        folder.mkdir()
+        (folder / "analysis.json").write_text(
+            json.dumps(_analysis(hla_deg=(None, "none"), spin_rate_rpm=(None, "none"))),
+            encoding="utf-8",
+        )
+        assert bridge.on_analysis_written(_shot_record(7), folder) is True
+        (wire,) = server.wait_shots(1)
+        assert _wait(lambda: bridge.snapshot().last_sent_shot is not None, 2.0)
+        sent = bridge.snapshot().last_sent_shot
+        assert sent is not None and sent.sent and sent.record == 7 and not sent.is_test_shot
+        # The values are those of the payload on the wire, with the substituted values.
+        assert sent.shot.to_payload()["shot"] == wire["shot"]
+        assert sent.shot.horizontal_launch_angle_deg == 0.0
+        assert sent.shot.spin_speed_rpm == 3200.0
+        assert sent.shot.ball_speed_mph == pytest.approx(60.0 / MPS_PER_MPH)
+        assert sent.ball_speed_mps == pytest.approx(60.0)
+        assert sent.notes == (
+            "direction not measured: sent as 0",
+            "no spin rate: sent the default 3200 rpm",
+        )
+        assert sent.outcome == "sent: shot echoed"
+        assert bridge.snapshot().last_test_shot is None  # a record is not a test shot
+
+        test_shot = OpenGolfSimShot(150.0, 12.5, 0.0, 2500.0, 0.0)
+        assert bridge.send_test_shot(test_shot) is True
+        server.wait_shots(2)
+        assert _wait(lambda: bridge.snapshot().last_sent_shot.record is None, 2.0)  # type: ignore[union-attr]
+        snap = bridge.snapshot()
+        assert snap.last_sent_shot is not None and snap.last_sent_shot.is_test_shot
+        assert snap.last_sent_shot.shot == test_shot
+        assert snap.last_sent_shot.notes == ()  # the notes of the record do not go with it
+        assert snap.last_sent_shot.test_number == 1
+        assert snap.last_test_shot == snap.last_sent_shot
+        assert snap.last_sent_record == 7
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_a_test_shot_that_is_not_sent_gives_its_reason_and_no_last_sent_shot() -> None:
+    bridge, _snaps, _msgs = _bridge_with_messages(free_port(), persistent=False)
+    try:
+        assert bridge.send_test_shot(OpenGolfSimShot(150.0, 12.5, 0.0, 2500.0, 0.0)) is True
+        assert _wait(lambda: bridge.snapshot().last_test_shot is not None, 5.0)
+        snap = bridge.snapshot()
+        assert snap.last_test_shot is not None and not snap.last_test_shot.sent
+        assert snap.last_test_shot.outcome.startswith("send failed (not sent)")
+        assert snap.last_test_shot.test_number == 1
+        assert snap.last_sent_shot is None
+    finally:
+        bridge.close()
+
+
 def test_a_record_without_analysis_and_a_failed_check_are_told_but_a_label_is_quiet(
     tmp_path: Path,
 ) -> None:

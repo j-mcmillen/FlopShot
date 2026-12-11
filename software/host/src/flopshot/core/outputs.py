@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from flopshot.output.integration import OpenGolfSimShotOutcome
 from flopshot.storage.model import Labels, MissedRecord, ShotRecord
 from flopshot.teewatch.types import TeeStatus, TeeWatchConfig
 
@@ -319,6 +320,11 @@ class OpenGolfSimStatus:
     notes: tuple[str, ...] = ()
     #: The text of the last shot record that was not sent, with the reason.
     last_refusal: str | None = None
+    #: The last shot that the output sent (``OpenGolfSimShotOutcome``): the values that went,
+    #: the record number (None: the test shot) and the notes of that shot.
+    last_sent_shot: OpenGolfSimShotOutcome | None = None
+    #: The outcome of the last test shot (sent or not): the result of "Send test shot".
+    last_test_shot: OpenGolfSimShotOutcome | None = None
 
 
 CoreEvent = (
