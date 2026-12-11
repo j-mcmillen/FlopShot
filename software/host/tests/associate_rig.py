@@ -9,8 +9,8 @@ of the overlap; if the two centres are very near, one merged circle for the regi
 detector 1.1.0 always did; ``SPLIT_RADII = None`` gives that model). The brightness of an
 image is ``BRIGHTNESS`` for each flash of its light. The fuzz (``fuzz``) draws shots over the
 range of the design and counts the results of the step: correct, flagged (``ambiguous``), none
-(no flash number), and silent wrong (a wrong flash number without ``ambiguous``). The review of pull request #174 gave this method
-(probe scripts of the reviewer).
+(no flash number), and silent wrong (a wrong flash number without ``ambiguous``). The review
+of pull request #174 gave this method (probe scripts of the reviewer).
 """
 
 from __future__ import annotations
