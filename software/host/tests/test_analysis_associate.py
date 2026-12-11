@@ -508,10 +508,19 @@ def _rig_run(shot, drop=None, *, decline=0.02, **kw):
         # The cases of the review were found with the 7-flash pattern of the study (2000 us).
         # Since pull request #170 that pattern is the profile ``study-7``; ``study`` has 8
         # flashes, 1750 us apart. The cases keep their pattern: the same scenes as the review.
+        # The rows ``study`` are the same scenes on the 8-flash pattern (the review of pull
+        # request #187): the same speed, angles, distance and missed flashes, the launch time
+        # after the first flash scaled by 1750 / 2000.
         # F1 of the review: two times the speed (the old step gave 2 x 35 m/s, no flag).
         ("factor-2", rig.Shot("study-7", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
+        (
+            "factor-2",
+            rig.Shot("study", 0.675, 35.3, 31.8, 1.8, 1794.0 * 0.875, 2),
+            {"a": {3}, "b": {5}},
+        ),
         # F1: the flash numbers shifted by one (the old margin was exactly 1.0, no flag).
         ("shift", rig.Shot("study-7", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
+        ("shift", rig.Shot("study", 0.503, 35.8, 3.6, 2.9, 1164.0 * 0.875, 2), {"b": {6}}),
         # The same flash missed in the two cameras: the old step took an image as the ball at
         # rest and the true ball at rest (behind it on the path) was not used.
         (
@@ -519,7 +528,14 @@ def _rig_run(shot, drop=None, *, decline=0.02, **kw):
             rig.Shot("study-7", 0.547, 34.6, 33.5, 0.8, 968.0, 2),
             {"a": {5}, "b": {5}},
         ),
+        (
+            "rest-behind",
+            rig.Shot("study", 0.547, 34.6, 33.5, 0.8, 968.0 * 0.875, 2),
+            {"a": {5}, "b": {5}},
+        ),
     ],
+    ids=["factor-2-study-7", "factor-2-study", "shift-study-7", "shift-study"]
+    + ["rest-behind-study-7", "rest-behind-study"],
 )
 def test_the_cases_of_the_review_get_the_true_flash_numbers(name, shot, drop):
     for decline in (0.0, 0.02):
@@ -673,7 +689,8 @@ def test_degenerate_observations_give_no_exception():
 def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
     # F5 of the review: 16 equal images on one image line and 8 or 16 flashes took up to
     # minutes. The search budget limits the time; then the result is ambiguous. (Measured:
-    # 0.25 s or less on the development PC; the limit has a margin for slow test machines.)
+    # 0.35 s to 0.38 s on the development PC with settings 0.5.2; the limit has a margin for
+    # slow test machines.) This is not the slowest input: see the test below.
     cal = calibration(8.0)
     flashes = tuple(Flash(0, k, k * 2000, k * 2000 + 6.0, 12) for k in range(count))
     dets = [
@@ -687,6 +704,53 @@ def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
     result = associate(dets, flashes, cal)
     assert time.perf_counter() - start < 2.0
     assert result.ambiguous
+
+
+def _crowded_frame(layout: str, n: int, seed: int):
+    """``n`` equal ball images between the ball at rest and the last image of a study shot at
+    0.5 m (8 flashes), in each camera, and the ball at rest: on the image line of the path
+    (``line``), or scattered 2 radii across it (``cloud``)."""
+    t, flashes, cal, session = rig.truth(rig.Shot("study", 0.5, 40.0, 15.0, 0.0, 700.0, 2))
+    rng = np.random.default_rng(seed)
+    dets = []
+    for cam in ("a", "b"):
+        rest = t.at_rest_images[cam]
+        last = [f.images[cam] for f in t.flashes if not f.at_rest][-1]
+        r, x0, y0 = rest.outline_r_px, rest.outline_x_px, rest.outline_y_px
+        dx, dy = last.outline_x_px - x0, last.outline_y_px - y0
+        balls = []
+        for k in range(n):
+            if layout == "line":
+                u = (k + 1) / (n + 1)
+                o = rig.observation(
+                    cam, x0 + u * dx, y0 + u * dy, r * (1 + 0.002 * k), 60.0, rng=rng, noise=0.25
+                )
+            else:
+                u = rng.uniform(0, 1)
+                y = y0 + u * dy + rng.normal(0, 2 * r)
+                o = rig.observation(cam, x0 + u * dx, y, r * rng.uniform(0.95, 1.05), 60.0)
+            balls.append(o)
+        balls.append(rig.observation(cam, x0, y0, r, 120.0))
+        dets.append(rig.FrameDetections(cam, 0, "ok", tuple(balls), (), 8.0, "test", "0"))
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    return dets, flashes, cal, session, sizes
+
+
+@pytest.mark.parametrize(("layout", "n", "seed"), [("line", 9, 0), ("cloud", 9, 0)])
+def test_the_slowest_input_of_the_search_is_flagged_inside_its_time(layout, n, seed):
+    # The review of pull request #187 (probe ``adv2``): with the limits of settings 0.5.2 (900
+    # nodes, 500 lines) the slowest input is not 16 images (the search stops at its limit
+    # early) but 8 to 10 images on the image line or in a cloud near the path: the search
+    # completes under 900 nodes and step 5 evaluates up to 500 lines. Measured on the
+    # development PC with the session calibration: 1.03 s to 1.11 s (line, 9 images) and
+    # 1.00 s to 1.02 s (cloud, 9 images); 0.2 s with the limits 400 and 300 of settings
+    # 0.5.1. The bound 4 s is a margin for a loaded test machine; the live target of the
+    # whole analysis is 2 s (vision-design.md section 8.2 step 3). The result is flagged.
+    dets, flashes, cal, session, sizes = _crowded_frame(layout, n, seed)
+    start = time.perf_counter()
+    result = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
+    assert time.perf_counter() - start < 4.0
+    assert result.ambiguous and "rival" in result.reasons
 
 
 # ---------------------------------------------------------------- the flashes of a record

@@ -678,7 +678,8 @@ def test_the_microphone_catches_a_shift_of_one_flash():
 @pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
 def test_known_gap_a_spacing_error_without_the_radar_is_measured(case):
     """Images of the flashes 3, 4, 5 numbered 3, 5, 7: the speed is 50 % low, the launch is
-    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of 2 ms)
+    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of
+    1.75 ms of the study profile)
     and the path in space is correct (``rest_miss_m`` is normal). Without the radar and with
     a launch error (0.7 ms) of less than 3 sigma of the microphone (0.3 ms) nothing finds it:
     the gap of section 8.4."""
@@ -719,8 +720,12 @@ def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(ca
     give 6 positions at 0.5 m in this case), the outlier step removes the merged position and
     the speed of the other positions is correct. Measured over 150 shots of the fuzz at each
     distance (study profile, 0.5 m / 0.7 m): rejected 90 / 70, merged position removed 40 / 61
-    (no speed error above 1 %), kept 17 / 18 (the first image near the ball at rest: the
-    merge moves it little; the largest speed error 0.42 % / 0.52 %)."""
+    (no speed error above 1 %), kept 17 / 18 (the largest speed error 0.42 % / 0.52 %). The
+    review of pull request #187, 300 shots at each distance: kept 34 / 43, of them 33 / 42 with
+    a ``measured`` speed, the largest speed error 0.26 % / 0.70 %. Thus a merged first image
+    that the fit keeps gives a ``measured`` speed with an error up to about 0.7 %: inside the
+    limit of 1 %, but not by design (vision-design.md section 9.10). The first image is then
+    near the ball at rest: the merge moves it little."""
     f, q, speed = _honesty(case, _merged_first)
     if outcome == "rejected":
         assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"

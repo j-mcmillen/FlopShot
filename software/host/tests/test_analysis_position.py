@@ -577,11 +577,15 @@ def test_the_positions_of_rendered_frames_agree_with_the_truth(
     assert result.method == "stereo" and result.failures == ()
     assert len(result.moving) == len(assoc.pairs) >= 2
     # A ball image that the edge of the image cuts (its truth circle is not inside the frame)
-    # gives a biased circle (vision-design.md section 7.4). The position step must mark it
-    # with ``radius_contradiction`` (the quality step then gives no ``measured`` value from
-    # it); the accuracy checks below are for the whole images. Since pull request #170 the 8
-    # flashes of the study profile put the last image of study 0.5 m wedge-40 at the top edge
-    # of camera B (scale 0.25: y 11 px, r 17 px).
+    # can give a biased circle (vision-design.md section 7.4). Such a position is either
+    # marked with ``radius_contradiction`` (the quality step then gives no ``measured`` value
+    # from it) or accurate inside the error model of a whole image: the checks below are for
+    # all positions except the marked cut ones. The review of pull request #187 (full size,
+    # the milestone records): of 27 cut positions 7 were marked (all cut by more than half,
+    # errors 3 mm to 12.5 mm), 20 were not marked (cut 4 % to 59 %, errors 0.15 mm or less);
+    # about 150 positions moved to cut 10 %, 30 % or 50 % at the four edges: none marked, all
+    # accurate. Since pull request #170 the 8 flashes of the study profile put the last image
+    # of study 0.5 m wedge-40 at the top edge of camera B (scale 0.25: y 11 px, r 17 px).
     cut = {
         p.flash
         for p in result.moving
@@ -590,13 +594,11 @@ def test_the_positions_of_rendered_frames_agree_with_the_truth(
             for c in ("a", "b")
         )
     }
-    for p in result.moving:
-        if p.flash in cut:
-            assert p.radius_contradiction, p.flash
-    assert len(result.moving) - len(cut) >= 2
+    marked_cut = {p.flash for p in result.moving if p.flash in cut and p.radius_contradiction}
+    assert len(result.moving) - len(marked_cut) >= 2
     t_b = np.asarray(cal.t_unit_cam_b)
     errs, zs, ratios = [], [], []
-    for p in [*(p for p in result.moving if p.flash not in cut), result.at_rest]:
+    for p in [*(p for p in result.moving if p.flash not in marked_cut), result.at_rest]:
         e = p.p_unit_m - (truth.p0_unit_m if p is result.at_rest else _truth_p(truth, p.flash))
         errs.append(e)
         zs.append(e / np.sqrt(np.diag(p.p_unit_cov)))
@@ -618,7 +620,7 @@ def test_the_positions_of_rendered_frames_agree_with_the_truth(
         across = float(np.linalg.norm(e - (e @ u) * u))
         ratios.append((across / sigma_l, depth / sigma_z))
     for p in result.moving:
-        if p.flash in cut:
+        if p.flash in marked_cut:
             continue
         assert p.reprojection_px < 0.5
         # The radius agrees with the distance (the stereo position does not use it).
@@ -633,7 +635,8 @@ def test_the_positions_of_rendered_frames_agree_with_the_truth(
         f"design sigma: across max {ratio[:, 0].max():.2f}, depth max {ratio[:, 1].max():.2f}; "
         f"ball at rest {result.at_rest.status}; reprojection max "
         f"{max(p.reprojection_px for p in result.moving):.3f} px; radius_chi2 max "
-        f"{max(p.radius_chi2 for p in result.moving):.2f}; cut by the edge {sorted(cut)}"
+        f"{max(p.radius_chi2 for p in result.moving):.2f}; cut by the edge {sorted(cut)}, "
+        f"of them marked {sorted(marked_cut)}"
     )
     # The error in mm is inside 3 sigma of the design error model, across and along the line
     # of sight, for each moving position and the ball at rest.
@@ -1190,12 +1193,13 @@ def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
     """Finding 5: a wrong pair (the images of A and B swapped, or the image of the next flash
     in camera B) can have a small reprojection error with the study profile. The chi-square
     gate removes more of them than the 2 px gate; the radius check marks the others
-    (``radius_contradiction``). Correct pairs with 0.25 px of noise are kept and not marked."""
+    (``radius_contradiction``). Correct pairs with 0.25 px of noise are kept and not marked,
+    except the rate of the two gates (1 in 1000 each)."""
     rng = np.random.default_rng(5)
     noise = np.random.default_rng(6)
-    wrong = removed = marked = correct = false_marks = 0
+    wrong = removed = marked = correct = false_marks = lost = 0
     escaped = {"next": 0, "swap": 0}
-    for _ in range(12):
+    for _ in range(100):
         shot = rig.Shot(
             "study",
             float(rng.uniform(0.5, 0.7)),
@@ -1260,7 +1264,9 @@ def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
                 for im in (ims["a"][k], ims["b"][k])
             ]
             pos, _ = one(*noisy)
-            assert pos is not None
+            if pos is None:
+                lost += 1
+                continue
             correct += 1
             false_marks += pos.radius_contradiction
         for k in range(len(moving) - 1):
@@ -1279,15 +1285,22 @@ def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
                     escaped[kind] += 1
     print(
         f"\n{wrong} wrong pairs: removed by the gate {removed}, kept and marked {marked}, "
-        f"escaped {escaped}; {correct} correct pairs, marked {false_marks}"
+        f"escaped {escaped}; {correct + lost} correct pairs, removed {lost}, marked {false_marks}"
     )
     # Each wrong pair of the next flash is removed or marked. A swapped pair of two nearly
-    # equal circles can pass both checks (a known gap: see the test below). Measured over 200
-    # shots of this loop: 3 of 1546 wrong pairs (0.19 %) with the study profile of pull request
-    # #170 (8 flashes, 1750 us), 5 of 1306 (0.38 %) with the 7-flash pattern (``study-7``),
-    # all of them swapped pairs. These 12 shots have one (study, 0.63 m, flash 4).
+    # equal circles can pass both checks (a known gap: see the test below). Measured rates of
+    # the escaped swapped pairs: 3 of 1546 wrong pairs (0.19 %) over 200 shots of this loop
+    # with the study profile of pull request #170 (8 flashes, 1750 us), 5 of 1306 (0.38 %)
+    # with the 7-flash pattern (``study-7``); the review of pull request #187 with other seeds
+    # 2 of 2332 and 2 of 1924 (0.09 % to 0.10 %). The limit 1 % is more than two times the
+    # largest measured rate. These 100 shots: 1 of 772 (study, 0.63 m, flash 4); with fewer
+    # shots 1 % is less than one pair and the rate does not mean much.
     assert removed + marked + escaped["swap"] == wrong and escaped["next"] == 0
-    assert escaped["swap"] <= 0.02 * wrong
+    assert escaped["swap"] <= 0.01 * wrong
+    # The chi-square gate removes 1 correct pair in 1000 if the uncertainties are honest
+    # (``reprojection_chi2_max`` 10.83), the radius check marks 1 in 1000 (13.82). These 100
+    # shots: 1 of 486 removed, 0 marked (200 shots: 2 of 973 removed, 0 marked).
+    assert lost <= 0.005 * (correct + lost)
     assert false_marks <= 1
 
 
@@ -1298,7 +1311,7 @@ def test_known_gap_a_swapped_pair_of_nearly_equal_circles_passes_the_gate_and_th
     and a radius chi-square of 12.2 (the limit is 13.82). The position step keeps it without
     a mark, 2.3 mm from the truth. What is lost: nothing in the position step finds such a
     pair; the associate step must not make it (its pairs come from the epipolar check of the
-    two cameras, section 8.2 step 7). The rate in the fuzz of the test above: 0.2 % to 0.4 %
+    two cameras, section 8.2 step 7). The rate in the fuzz of the test above: 0.1 % to 0.4 %
     of the wrong pairs."""
     shot = rig.Shot("study", 0.6305, 43.21, 15.87, 5.69, 1267.0, 2)
     t, _, cal, session = rig.truth(shot)
