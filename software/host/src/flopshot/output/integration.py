@@ -526,7 +526,10 @@ class OpenGolfSimBridge:
         self._emit_message(level, text)
 
     def send_test_shot(self, shot: OpenGolfSimShot | ShotResult) -> bool:
-        """Send a standalone test shot without creating or modifying records."""
+        """Send a standalone test shot without creating or modifying records.
+
+        The test shot is a real shot for OpenGolfSim: it goes into the session of the
+        simulator. The rule of the values does not apply to it."""
         if isinstance(shot, ShotResult):
             payload = shot.to_opengolfsim()
         elif isinstance(shot, OpenGolfSimShot):

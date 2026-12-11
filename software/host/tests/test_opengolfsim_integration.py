@@ -37,6 +37,7 @@ from flopshot.output import (
     shotvalues,
 )
 from flopshot.output.integration import live_reason
+from flopshot.output.opengolfsim import MIN_MESSAGE_GAP_S
 from flopshot.output.shotvalues import ValueRules, decide_shot
 from flopshot.runner import cli as runner_cli
 from flopshot.sim import settings as sim_settings
@@ -109,6 +110,8 @@ class _StubServer:
         self.port = free_port()
         self.send_result = send_result
         self.messages: list[dict[str, Any]] = []
+        #: The arrival time (time.monotonic) of each message, in the order of ``messages``.
+        self.times: list[float] = []
         self.raw_chunks: list[bytes] = []
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -164,6 +167,7 @@ class _StubServer:
                         continue
                     with self._lock:
                         self.messages.append(obj)
+                        self.times.append(time.monotonic())
                     if obj.get("type") == "shot":
                         echo = {"type": "shot", "shot": obj["shot"]}
                         conn.sendall(
@@ -615,6 +619,16 @@ def test_persistent_mode_sends_device_ready_spaces_writes_and_reads_events() -> 
         assert any(e.get("type") == "result" for e in events)
         assert "connected" in statuses
         assert any(s == "sent: shot echoed" for s in statuses)
+        # The spacing of the writes (section 2: two messages in one read buffer give an
+        # error): each message arrives in its own read, and the gap between two messages
+        # at the server is at least MIN_MESSAGE_GAP_S (a margin of 10 ms for the clock).
+        with server._lock:
+            chunks = list(server.raw_chunks)
+            times = list(server.times)
+        assert len(times) >= 3  # device ready, shot, ..., shot
+        assert all(chunk.count(b"\n") <= 1 for chunk in chunks)
+        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+        assert min(gaps) >= MIN_MESSAGE_GAP_S - 0.01, gaps
     finally:
         assert client.close() is True
         server.close()
@@ -1039,3 +1053,22 @@ def test_runner_cli_opengolfsim_flags_and_describe() -> None:
         out.OpenGolfSimStatus(1, True, True, "127.0.0.1", 3111, "sent", "OpenGolfSim: sent.")
     )
     assert text == "ogs     OpenGolfSim: sent."
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [["--opengolfsim-port", "0"], ["--opengolfsim-port", "70000"], ["--opengolfsim-host", " "]],
+)
+def test_runner_cli_gives_an_argument_error_for_a_bad_opengolfsim_endpoint(
+    bad: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review of #171: a bad host or port gave a ValueError traceback."""
+    with pytest.raises(SystemExit) as stop:
+        runner_cli.main(["--sim", "--opengolfsim", *bad])
+    assert stop.value.code == 2
+    assert "--opengolfsim-host/--opengolfsim-port" in capsys.readouterr().err
+
+
+def test_runner_cli_help_tells_that_the_live_output_sends_nothing_yet() -> None:
+    text = " ".join(runner_cli.build_parser().format_help().split())
+    assert "the app runs no analysis after a capture yet (Vision 5), so today nothing is" in text

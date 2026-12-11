@@ -785,6 +785,28 @@ def test_close_ends_the_persistent_worker_at_once_while_it_waits_for_an_answer()
         server.close()
 
 
+def test_import_flopshot_output_and_the_test_command_stay_light() -> None:
+    """Review of #171: ``import flopshot.output`` pulled cv2, numpy and the link client."""
+    code = (
+        "import sys, flopshot.output, flopshot.output.cli, flopshot.output.opengolfsim; "
+        "heavy = ('cv2', 'numpy', 'PySide6'); "
+        "bad = sorted(m for m in sys.modules if m.split('.')[0] in heavy "
+        "or m.startswith(('flopshot.core', 'flopshot.link', 'flopshot.analysis', "
+        "'flopshot.output.integration'))); "
+        "print(bad); sys.exit(1 if bad else 0)"
+    )
+    run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stdout + run.stderr
+    # The names still come from the package (lazily).
+    code = (
+        "import flopshot.output as o; "
+        "assert o.OpenGolfSimConfig().allow_estimated is True; "
+        "assert o.ShotResult(60.0, 12.0).to_opengolfsim().ball_speed_mph > 0; "
+        "assert 'OpenGolfSimBridge' in dir(o)"
+    )
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
 def test_output_does_not_import_qt() -> None:
     code = (
         "import sys, flopshot.output, flopshot.output.cli; "

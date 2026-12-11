@@ -52,7 +52,8 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 
 ## 4. FlopShot values and integration (`#59`)
 
-- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". To send recorded or synthetic shots, use the command of section 8. The command `TestOpenGolfSim` (the test shot) puts a real shot into the session of the simulator.
+- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". The option `--opengolfsim` of the headless runner (`flopshot-record --opengolfsim`) turns the live output on with these limits; a bad `--opengolfsim-host` or `--opengolfsim-port` gives an argument error. To send recorded or synthetic shots, use the command of section 8.
+- **The test shot is a real shot.** The command `TestOpenGolfSim` (`OpenGolfSimBridge.send_test_shot`) sends its values as given, without the rule of the values. OpenGolfSim plays it as a real shot: it goes into the session of the simulator (its shot list, and the score of a round on a course). Send it on the practice range.
 - **Shot-result conversion** ([shot-record-format.md §12.9](shot-record-format.md), [vision-frames.md §10.1](vision-frames.md)):
   - `ball_speed_mph = ball_speed_mps / 0.44704`
   - `vertical_launch_angle_deg = vla_deg`
