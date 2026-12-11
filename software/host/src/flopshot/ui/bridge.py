@@ -10,7 +10,8 @@
 
 The other windows (settings, setup preview) get the ``AppProxy`` ("app_proxy"): they use
 ``command``, ``latest_frame``, ``camera_settings``, ``camera_status``, ``now_ns``, the
-read-only ``params``, ``session``, ``arm_state``, ``tee_event`` and ``tee_watch``, the
+read-only ``params``, ``session``, ``arm_state``, ``link_status``, ``tee_event`` and
+``tee_watch``, the
 ``remembered_tee_watch`` and the signals of ``events``. Keep these names stable. The proxy
 gives no access to the ``CaptureApp`` object itself: the UI reaches the core only through
 ``command`` and the read-only accessors (safety scan in test_core_safety.py).
@@ -130,6 +131,8 @@ class UiEvents(QObject):
     tee_event = Signal(object)
     tee_watch_sent = Signal(object)
     opengolfsim_status = Signal(object)
+    # The firmware update (issue #195): the answer of the core to ReleaseController.
+    controller_released = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -158,6 +161,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "AppEnded": "app_ended",
     "TeeEvent": "tee_event",
     "OpenGolfSimStatus": "opengolfsim_status",
+    "ControllerReleased": "controller_released",
 }
 
 
@@ -183,6 +187,7 @@ class AppProxy(QObject):
         self._app: CaptureAppLike | None = None
         self._state = "none"
         self._arm_state: Any = None
+        self._link_status: Any = None
         self._camera_status: dict[str, Any] = {}
         self._tee_event: Any = None
         self._tee_watch: Any = None
@@ -226,6 +231,12 @@ class AppProxy(QObject):
         """The last ``ArmState`` of the session, or None. A window that opens later (the
         settings window) starts from it: the core sends an ``ArmState`` only on a change."""
         return self._arm_state
+
+    @property
+    def link_status(self) -> Any:
+        """The last ``LinkStatus`` of the session, or None. The firmware tab of the settings
+        window starts from it (the hello record and the port)."""
+        return self._link_status
 
     @property
     def tee_event(self) -> Any:
@@ -274,6 +285,7 @@ class AppProxy(QObject):
         if self._state != "none":
             return False
         self._camera_status = {}
+        self._link_status = None
         self._tee_event = None
         self._tee_watch = None
         self._tee_watch_sent = None
@@ -408,6 +420,8 @@ class AppProxy(QObject):
             self._arm_state = item
             if _arm_state_known(item):
                 self._maybe_armed_until_s = None  # the controller confirmed the arm state
+        elif type(item).__name__ == "LinkStatus":
+            self._link_status = item
         elif type(item).__name__ == "TeeEvent":
             self._tee_event = item
             self._take_tee_watch(item)
@@ -441,6 +455,7 @@ class AppProxy(QObject):
         self._state = "none"
         self._app = None
         self._arm_state = None
+        self._link_status = None
         self._camera_status = {}
         self._tee_event = None
         self._tee_watch = None
