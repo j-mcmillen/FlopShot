@@ -645,6 +645,60 @@ To do the check with the simulated controller, start `uv run flopshot-sim` in a 
 
     uv run flopshot-link-check --tcp 127.0.0.1:7878
 
+## Firmware update (flopshot-firmware-update)
+
+The command `flopshot-firmware-update` loads a firmware file into the controller (issue #195). It uses esptool (Espressif). esptool has the licence GPL-2.0-or-later. That licence is compatible with the GPL-3.0 licence of FlopShot.
+
+    uv run flopshot-firmware-update <file> --inspect
+    uv run flopshot-firmware-update <file> --port COM5 [--dtr 0|1] [--rts 0|1] [--yes]
+
+The file must be the merged file of `idf.py merge-bin` for the address 0x0 (the firmware README, section "Build", and the CI build). The command refuses all other files, also the application image `flopshot.bin` alone. There is no override. It checks:
+
+- The file is an ESP image for the ESP32-S3, with the bootloader at 0x0, the partition table at 0x8000 and the application at the address of the factory partition.
+- The checksum and the SHA-256 of each image, the MD5 sum of the partition table, the length of each segment (a truncated file), the size of the file against the flash size of the image header, the size of the application against its partition.
+- The application description: the project name is `flopshot`, and the version has the form `0.6.0`.
+- If a file `<file>.sha256` is next to the file (the CI build gives one), the SHA-256 of the file must agree with it.
+
+`--inspect` prints the report of the file (chip, project, version, build date, ESP-IDF version, size, flash size, SHA-256) and stops. It does not open a port.
+
+Without `--inspect` the command:
+
+1. Reads the controller: the `hello` record (firmware version, protocol version) and its state (`status`, `shot`).
+2. Without `--yes`: shows the change (for example "firmware 0.6.0 to firmware 0.7.0") and asks you to confirm. A run without a console (for example from a script) needs `--yes`.
+3. Refuses the update while the strobe is armed or the sequencer is not IDLE (a session runs). End the session first.
+4. Sends `stop`, then releases the port.
+5. esptool resets the chip into the ROM download mode, checks that it is an ESP32-S3, writes the file at 0x0, verifies it and resets the chip.
+6. Waits for the port to come back (up to 30 s), reads the `hello` record, and compares the firmware version with the version of the file. It also checks that this app supports the protocol version.
+
+**The command does not arm the strobe and does not give flashes.** It sends only `info`, `clock`, `status`, `shot` and `stop` to the firmware.
+
+Close the capture app and all other programs that use the port before the update. You can cancel only at the confirmation. Do not disconnect the controller while esptool writes.
+
+**NOTICE: The strobe rules of the firmware do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board hold the flash command (GPIO8) and ARM (GPIO9) low.**
+
+The settings of the firmware are in RAM only (`main/settings.c` does not use NVS). An update loses nothing that a restart does not lose. The capture app sends its settings again after each restart of the controller.
+
+Exit codes:
+
+| Code | Outcome |
+| --- | --- |
+| 0 | Updated: the controller reports the version of the file (or `--inspect` with a good file) |
+| 1 | Failed: the line gives the stage and the reason, and the last lines of esptool |
+| 2 | A wrong argument |
+| 3 | Refused: nothing was written (a refused file, the strobe is armed, a session runs, the port does not open, esptool is missing, no `--yes` without a console) |
+| 4 | Written and verified, but the version is not confirmed: no `hello` after the reset, or a different version |
+| 5 | Written, but this app does not support the protocol version of the new firmware |
+| 6 | Cancelled at the confirmation. Nothing was written. |
+
+### Recovery
+
+- If the firmware does not answer (an empty board, a damaged firmware, a board in the ROM download mode), the command continues and tells you. The ROM download mode does not need the firmware.
+- If esptool cannot connect ("The chip does not answer"): hold the BOOT button, push and release the RESET button, then release the BOOT button. Then do the command again.
+- If the write failed after it started, the controller possibly does not start. Do the command again. The chip is then possibly still in the ROM download mode: the command says so.
+- If the version is not confirmed (code 4): push the RESET button and look at the link status. If the controller does not answer, do the command again.
+
+The module `flopshot.firmware` has the code (`inspect_image`, `read_controller`, `update_firmware`). It does not import Qt. It does not import esptool: it starts esptool as a separate process (`python -m esptool`), so the app operates without esptool. Without esptool the update refuses with the text "The program esptool is not installed".
+
 ## OpenGolfSim output test
 
 The first plugin test does not need the timing board or the golf cameras. It sends a line-delimited JSON shot to OpenGolfSim Developer API port 3111.
@@ -715,5 +769,5 @@ GitHub Actions does the same checks on Windows for each pull request that change
 ## Rules for the code
 
 - Read the design before you change the code.
-- The parts `link`, `core`, `storage`, `sim`, `cameras` and `output` must not import Qt.
+- The parts `link`, `core`, `storage`, `sim`, `cameras`, `output` and `firmware` must not import Qt.
 - Each pull request: Claude reviews it, then the author merges it. Justin merges the pull requests that Claude writes.

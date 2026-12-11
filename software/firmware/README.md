@@ -397,6 +397,10 @@ On the first board with the timing and strobe board, measure the false edges tha
 4. Do the command `idf.py build`.
 5. Do the command `idf.py merge-bin -o flopshot-firmware-0.6.0-esp32s3.bin`. This makes one file in the folder `build/`.
 
+The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
+
+Nobody compiled the change of `CMakeLists.txt` (issue #195) yet. The CI build examines it.
+
 ## Tests on a computer
 
 The pure functions have unit tests that do not need ESP-IDF: the arm extension decision, the ack text, the request parser, the detector values, the chunk counts, the event ring, the readers of the radar ring buffer, the settings as JSON, and the worst-case length of each record line. 0.5.0 adds: the watch flash decision (R11), the ball gate (R12), the watch schedule and R13, the rate rule and the IDLE rule of the watch settings, the `stop` and `disarm` lines during a wait, and the exact text of the new records. 0.6.0 adds: the per-flash blank of the microphone (single flash, 7 and 8 flashes, the boundaries, the gaps, overlapped intervals, a late start, a refused sequence, large timer values, and a comparison with a simple reference), the split of the event ring, the new setting and the new fields.
@@ -415,6 +419,22 @@ The pure functions have unit tests that do not need ESP-IDF: the arm extension d
 6. Open the console of the same page, or a serial terminal program. Push the Enter key. Do the command `info`.
 
 If the page cannot connect: hold the BOOT button, push and release the RESET button, then release the BOOT button. Then connect again.
+
+## Load the firmware from the capture app
+
+The capture app has the command `flopshot-firmware-update` (issue #195). It uses esptool. It does not need ESP-IDF or a web page. [The README of the capture app](../host/README.md), section "Firmware update", gives all the details.
+
+1. Close the capture app and all other programs that use the port.
+2. Open a terminal in the folder `software/host`.
+3. Examine the file: `uv run flopshot-firmware-update <file> --inspect`. The command accepts only the merged file for the address 0x0 with the project name `flopshot` and a correct version.
+4. Load it: `uv run flopshot-firmware-update <file> --port COM5`. The command shows the current version and the new version and asks you to confirm.
+5. The command refuses the update while the strobe is armed or a session runs. It sends `stop`, writes the file, verifies it, resets the controller and compares the version of the `hello` record with the version of the file.
+
+If the firmware does not answer (an empty board or a damaged firmware), the command continues: the ROM download mode does not need the firmware. If esptool cannot connect, do the BOOT and RESET steps above, then do the command again.
+
+**NOTICE: The strobe rules of the firmware (section "Strobe rules in the firmware") do not operate while the chip is in reset and in the ROM download mode. In this time, the 10 k pull-down resistors of the timing and strobe board hold the flash command and ARM low.**
+
+The settings are not kept after a restart (section "Settings"): an update loses nothing that a restart does not lose.
 
 ## Files
 
