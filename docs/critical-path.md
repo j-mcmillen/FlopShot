@@ -1,6 +1,6 @@
 # FlopShot critical path
 
-Status of this document: agreed on 5 December 2026. Changed on 8 December 2026 for [the vision plan](../software/docs/vision-plan.md): stage 4, stage 5, the present condition and the work that can start early. Changed on 10 December 2026: the present condition (section 4), the mount of stage 1, the status of stage 4 and stage 5, the work that can start early and the open decisions. The values are first targets.
+Status of this document: agreed on 5 December 2026. Changed on 8 December 2026 for [the vision plan](../software/docs/vision-plan.md): stage 4, stage 5, the present condition and the work that can start early. Changed on 10 December 2026: the present condition (section 4), the mount of stage 1, the status of stage 4 and stage 5, the work that can start early and the open decisions. Changed on 11 December 2026: the open decisions (section 12) after the design revision of issue #168. The values are first targets.
 
 ## 1. About this document
 
@@ -353,4 +353,6 @@ This work does not need the board. It can start before stage 1 is complete.
 Decisions that are open:
 
 - The tolerance between the images and the side radar after the first recorded shots.
-- The flash pattern: 7 or 8 flashes, and the time between them. The owner permits a maximum of 8 flashes (10 December 2026). [The camera geometry study](../software/docs/camera-geometry-study.md), section 7.4, selects 8 flashes 1750 microseconds apart (2 before the impact and 6 after it), with the alternative of 7 flashes 2000 microseconds apart. The owner must accept the selection. The decision sets the settings of stage 2 and stage 3. The owner must accept the exposure calculation for the pattern first ([the safety document](safety.md), section 2.4).
+- The flash pattern: 7 or 8 flashes, and the time between them. The owner permits a maximum of 8 flashes (10 December 2026). [The camera geometry study](../software/docs/camera-geometry-study.md), section 7.4, selects 8 flashes 1750 microseconds apart (2 before the impact and 6 after it), with the alternative of 7 flashes 2000 microseconds apart. The owner must accept the selection. The decision sets the settings of stage 2 and stage 3. The owner must accept the exposure calculation for the pattern first ([the safety document](safety.md), section 2.4). [The vision design](../software/docs/vision-design.md), section 5.1, gives the evidence for the two patterns. One new item: with 8 flashes at 0.5 m the analysis of Vision 4 has three weak cases (pull request #185).
+- The ball at rest at 0.5 m: the mat near the tee is above the threshold of the detector, thus the region of the ball at rest joins the tee and the mat. The first detector has a rule for this case. The other options are a darker surface, a lower camera gain, a different strobe position or a shorter flash ([the vision design](../software/docs/vision-design.md), section 14, item 11).
+- A change of the firmware so that a `stop` or a `disarm` can cut a flash sequence that has started. Firmware 0.6.0 gives all the flashes of a sequence that has started (pull request #182).
