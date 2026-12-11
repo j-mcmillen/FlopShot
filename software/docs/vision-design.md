@@ -299,6 +299,7 @@ class Detector(Protocol):
 | `flash_count` | int | - | The number of flashes in the exposure of this frame |
 | `ball_r_min_px`, `ball_r_max_px` | float | px | The range of the radius of a ball image (section 11.2) |
 | `tee_zone` | `Circle` or `None` | px | The tee zone of this camera, if known. A hint only. |
+| `camera_model` | `CameraModel` or `None` | - | The lens of this camera from the camera calibration (section 6.5), if known. `None`: the nominal lens (section 11.4). The first detector uses it for the image of the ball (section 7.3, step 6a). |
 
 ### 7.2 Output types
 
@@ -342,24 +343,42 @@ Box convention: the box contains the outer edges of its pixels. A box from the p
 
 ### 7.3 First detector (task V4-T1)
 
-The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit. All thresholds are first values.
+The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit and a shading refinement. All thresholds are first values.
 
-Two stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
+Three stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
 
 - `find_regions(image, context)`: steps 1 to 3. It gives the regions with their area, box and centre.
-- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4. The fixture solver gives it its own points.
+- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4 (`edge_points`). The fixture solver gives it its own points.
+- `refine_circle(image, x, y, r, use=..., background=..., camera_model=...)`: step 6a.
+
+The ball finder of the capture checks (`flopshot.core.ballfind`) and the tee watcher (`flopshot.teewatch.finder`) use the background and threshold functions of step 1 and 2 (`flopshot.analysis.detect.regions`: `background_level`, `bright_threshold`, `moment_ratio`), with their own values. The ball finder keeps its 5 px box blur before the threshold; the detector does not blur, because a blur moves the edge of a ball that is lit from one side.
 
 1. Background: the median of a sub-sampled image (each 8th pixel and row).
 2. Threshold: background + 40 grey levels, not below 30 (as `ballfind`). Close small holes (a morphological close of 3 px). A dark mark on a marked ball must not cut the region into pieces (vision plan, section 7).
-3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round, can be a club head or two ball images that overlap (`merged`).
-4. Edge points: from the centre of the region, 64 radial lines. On each line, find the maximum of the gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 10 grey levels for each pixel.
-5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit.
-6. Accept the circle if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less.
-7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px. This is the fit part of the error only. The position step adds a minimum from the settings (section 8.3).
-8. `confidence` = (`arc_deg` / 360) × exp(−RMS / 0.5 px) × min(1, contrast / 80 grey levels).
-9. Club head: a region that is not a ball and that has an area of 2 or more ball images. The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
+3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round (second moments: smaller / larger axis less than 0.6), can be a club head or two ball images that overlap (`merged`).
+4. Edge points: from the centre of the region, 64 radial lines. On each line, the image is sampled (bicubic, 0.25 px steps) from 0.4 to 1.6 times the radius of the region. Find the maximum of the falling gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 10 grey levels for each pixel.
+5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit. Then the points with a residual of more than max(2 px, 4 × 1.4826 × the median absolute residual) are removed (the edge of a tee, of the seat of a fixture ball or of a club) and the fit is done again one time.
+6. Accept the circle if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less. `arc_deg`: 360 degrees less the gaps between the angles of the remaining edge points, each gap less the median gap.
+
+   6a. Shading refinement (added by task V4-T1). The strobe lights the ball from one side. The maximum of the gradient is then inside the true outline, more on the dark side: on synthetic frames the circle of step 5 is 0.6 px to 1.5 px too small and its centre is 0.5 px to 2.5 px toward the strobe (the same as the [camera geometry study](camera-geometry-study.md), section 9.1). That is more than the design value. Thus a least-squares fit (Levenberg-Marquardt, Huber 10 grey levels) of a model image to the pixels of the ball follows: a sphere through the lens of the camera (`context.camera_model`, with its distortion), Lambert light from a point source (3 parameters), a brightness and a background, the pixels near the outline as the mean of 4 × 4 samples, the model limited to 255. The pixels of other regions and the outer part of the sectors of the removed edge points are not used. The result is the circle of the outline of the fitted sphere: the centre of its ellipse and the square root of the product of its half axes (with distortion: the least-squares circle through the distorted outline), the same definition as the truth of `flopshot.synth`. The detector uses the refined circle if the fit converges, its radius is in the range of the context, and its centre and its radius are within 0.15 × `r` of the circle of step 5. Else it keeps the circle of step 5. The model fits the synthetic renderer; a real ball can need a different model (open item 6 of section 14). Time: approximately 0.15 s to 0.25 s for each ball image of 60 px (one processor core).
+7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px; `r_sigma_px` = RMS × √(1 / number of edge points), minimum 0.05 px. If the refinement is used and its own uncertainty (from its normal equations and the RMS of its grey level residuals) is larger, the larger value. This is the fit part of the error only. The position step adds a minimum from the settings (section 8.3).
+8. `confidence` = (`arc_deg` / 360) × exp(−RMS / 0.5 px) × min(1, contrast / 80 grey levels). The contrast is `brightness` less the background.
+9. Club head: a region that is not a ball and that has an area of 2 or more ball images (π × `r`², `r` the middle of the range of the context). The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
 
 The circle fit is a separate function (`flopshot.analysis.detect.circlefit`). A trained detector uses it as its last step (vision plan, task V11-T3).
+
+Measured centre error of the first detector on `flopshot.synth` frames (task V4-T1; full size, default profile, the reference is the truth circle of the outline; RMS of the errors of `x` and `y`; test `tests/test_analysis_detect_synth.py`):
+
+| Ball image | 0.5 m | 0.7 m |
+| --- | --- | --- |
+| Moving, sharp (16 images each) | 0.047 px (`r`: 0.045 px) | 0.023 px (`r`: 0.016 px) |
+| Moving, lens blur 0.5 px (16 images each) | 0.061 px (`r`: 0.068 px) | 0.036 px (`r`: 0.047 px) |
+| Moving, 0.6 m, a lens with distortion and an offset principal point (8 images) | 0.029 px | |
+| Ball at rest (8 images) | not tested (it merges with the mat in camera B) | 0.032 px |
+| Fixture ball (8 images) | 0.26 px, 13 of 16 found (not tested) | 0.092 px (FX-1: 0.19 px) |
+| Without step 6a, moving | 1.2 px | 0.59 px |
+
+These are errors on frames of the same light model as the model of step 6a. The errors on real frames can be larger (open item 6 of section 14).
 
 Error of a ball centre (one rule for all the Vision 1 documents):
 
@@ -1108,7 +1127,8 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
             interface.py   Detector, DetectContext
             regions.py     find_regions: the region stage (section 7.3, steps 1 to 3), public
             circlefit.py   fit_circle: the sub-pixel circle fit with edge points from the caller, public
-            classic.py     the first detector (section 7.3)
+            shading.py     refine_circle: the shading refinement (section 7.3, step 6a), public
+            classic.py     the first detector (section 7.3), edge_points (step 4)
             labels.py      the image label detector (section 7.4)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
@@ -1135,7 +1155,7 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
 | `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
-The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records, and `flopshot.core.ballfind` for the first stage of the detector (task V4-T1 can move these functions into `flopshot.analysis.detect`). It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
+The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
 
 ### 12.2 Main function
 
@@ -1209,6 +1229,8 @@ This design is for right-handed players only. For a left-handed player, the unit
 | 2 | The design value of the centre error (0.25 px) is a first target. The benchmark measures it (section 7.3). | Tasks V4-T1, V4-T7 |
 | 3 | The status rule of the radar values. Until task V6-T3 gives the uncertainty of the radar values, they are `measured` or `none`. | Task V6-T3 |
 | 4 | The rule for what an output sends for each status | Issue #59 (OpenGolfSim output) |
+| 5 | The detector misses some ball images on synthetic frames: a ball at rest at 0.5 m that merges with the mat in camera B, dim balls lit from the side at the far edge of the image with the study profile (4 of 28 at 0.5 m, 1 of 35 at 0.7 m), and fixture balls in camera B at 0.5 m (3 of 16). A saturated fixture ball at 0.5 m has an error of up to 1.1 px. | Tasks V4-T7, V3-T4 |
+| 6 | The model of the shading refinement (section 7.3, step 6a) is the light model of the synthetic renderer. Measure the centre error on real frames (dimples, lens blur, a light that is not a point) and change or remove the model. Its time (0.15 s to 0.25 s for each ball image) is also a risk for the time target of section 12.3. | Tasks V4-T7, V5-T4, Vision 12 |
 
 Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.7.2), a session calibration after a record (section 11.1), the distance range (section 14.2).
 
