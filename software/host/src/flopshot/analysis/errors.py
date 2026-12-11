@@ -27,11 +27,10 @@ import math
 
 import numpy as np
 
-#: vision-design.md section 6.2 (4 mm lens, 3 micrometre pixels). ``flopshot.synth.constants``
-#: has the same value; the analysis owns it when Vision 4 makes the package.
-FOCAL_NOMINAL_PX = 1333.3
-#: vision-design.md section 6.2 (diameter 42.67 mm).
-BALL_RADIUS_M = 0.021335
+# vision-design.md section 6.2: ``flopshot.analysis.types`` owns the constants. This module
+# keeps the names (``errors.FOCAL_NOMINAL_PX``, ``errors.BALL_RADIUS_M``) for its users.
+from flopshot.analysis.types import BALL_RADIUS_M, FOCAL_NOMINAL_PX
+
 #: The measured limit of the horizontal launch angle and the first value of the aim
 #: uncertainty: vision-design.md sections 9.4 ("error budget") and 10.2.
 HLA_MEASURED_LIMIT_DEG = 0.25
