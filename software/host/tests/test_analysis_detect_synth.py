@@ -9,7 +9,10 @@ design).
 - A ball that does not move and gets many flashes: requirement FX-1 of
   calibration-fixture-spec.md section 5.4: 0.19 px at 0.7 m (b = 100 mm, the default rig).
   Measured on the calibration fixture (``flopshot.synth.objects``) and on the ball at rest of a
-  shot at 0.7 m.
+  shot at 0.7 m (and at 0.5 m).
+- The cases of the review of PR #173: a saturated ball, the study profile, a marked ball, a dim
+  ball, a light law that the model of the refinement does not have, and the ratio of the error
+  to the reported uncertainty.
 
 The reference is the circle of the outline of the truth (``outline_x_px``, ``outline_y_px``,
 ``outline_r_px``: the ball circle of ``truth.json``), as the benchmark check of
@@ -18,7 +21,8 @@ bias and the spread together). The calibration of the detect context comes from 
 for synthetic images (``flopshot.synth.calibration``), not from the truth.
 
 These tests need FULL-SIZE frames (1280 x 800): the accuracy depends on the size of the ball
-image in pixels. They render 8 shots (16 frames) and 1 calibration frame (approximately 25 s).
+image in pixels. They render 26 shots (52 frames) and 2 calibration frames, and run the
+detector on each (approximately 75 s).
 """
 
 from __future__ import annotations

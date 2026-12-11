@@ -378,14 +378,43 @@ Measured centre error of the first detector on `flopshot.synth` frames (task V4-
 
 | Ball image | 0.5 m | 0.7 m |
 | --- | --- | --- |
-| Moving, sharp (16 images each) | 0.047 px (`r`: 0.045 px) | 0.023 px (`r`: 0.016 px) |
-| Moving, lens blur 0.5 px (16 images each) | 0.061 px (`r`: 0.068 px) | 0.036 px (`r`: 0.047 px) |
-| Moving, 0.6 m, a lens with distortion and an offset principal point (8 images) | 0.029 px | |
-| Ball at rest (8 images) | not tested (it merges with the mat in camera B) | 0.032 px |
-| Fixture ball (8 images) | 0.26 px, 13 of 16 found (not tested) | 0.092 px (FX-1: 0.19 px) |
-| Without step 6a, moving | 1.2 px | 0.59 px |
+| Moving, sharp (16 images each) | 0.032 px (`r`: 0.036 px) | 0.013 px (`r`: 0.016 px) |
+| Moving, lens blur 0.5 px (16 images each) | 0.046 px (`r`: 0.057 px) | 0.022 px (`r`: 0.042 px) |
+| Moving, 0.6 m, a lens with distortion and an offset principal point (8 images) | 0.014 px | |
+| Moving, saturated (strobe 2.5 times, 8 images each) | 0.105 px | 0.034 px |
+| Moving, study profile (2 shots) | 0.073 px, 14 images | 0.030 px, 17 images |
+| Moving, marked ball with dots (8 images each) | 0.030 px | 0.016 px |
+| Moving, dim (strobe 0.43 times, peak approximately 50 grey levels) | | 0.022 px, 6 of 8 found (2 below the threshold of the regions) |
+| Ball at rest (8 images) | 0.032 px | 0.025 px |
+| Fixture ball (8 images) | 0.075 px | 0.102 px (FX-1: 0.19 px) |
+| Without step 6a, moving (6 shots, 24 images) | 1.18 px | 0.59 px |
 
-These are errors on frames of the same light model as the model of step 6a. The errors on real frames can be larger (open item 6 of section 14).
+With 6 shots of each case (24 to 50 images, `flopshot.synth`, the probe of the review of task V4-T1): all moving ball images are found except the cases of open item 5 of section 14; the centre error is 0.027 px (default), 0.114 px (saturated), 0.073 px (study) at 0.5 m and 0.014 px to 0.035 px at 0.7 m. The first version: 0.043 px (default), 1.08 px (saturated, 21 of 24 found), 0.118 px (study, 33 of 40 found) at 0.5 m.
+
+These are errors on frames of the same light model as the model of step 6a. The errors on real frames can be larger (section 7.3.1 and open item 6 of section 14).
+
+#### 7.3.1 Sensitivity to the light model
+
+The model of step 6a is the light model of the synthetic renderer. The table shows the error when the frames have a light that the model does not have (6 shots, 24 moving ball images for each distance, default profile, sharp; review of task V4-T1). Centre RMS: the RMS of the errors of `x` and `y`. Covered: the part of the centre errors with |error / `centre_sigma_px`| of 3 or less. The model of the detector was not changed to fit this table.
+
+| Frames | Centre RMS 0.5 m | Covered 0.5 m | Centre RMS 0.7 m | Covered 0.7 m |
+| --- | --- | --- | --- | --- |
+| The light model of the detector (reference) | 0.027 px | 100 % | 0.014 px | 100 % |
+| Without motion blur (a flash of 0 µs) | 0.015 px | 100 % | 0.013 px | 100 % |
+| No step 6a (the circle of step 5 only) | 1.18 px | 100 % | 0.59 px | 100 % |
+| Area light (a ring of 30 mm diameter, 13 points, not one point) | 0.027 px | 100 % | 0.015 px | 100 % |
+| Strobe moved to (0, −0.15, 0) m (default (−0.10, −0.08, 0) m) | 0.028 px | 100 % | 0.023 px | 100 % |
+| Strobe moved to (0.25, −0.05, 0) m (the other side of the cameras) | 0.016 px | 100 % | 0.014 px | 100 % |
+| Specular part 0.5 (Blinn, exponent 40) | 0.107 px | 100 % | 0.091 px | 100 % (mean error / sigma +2.1) |
+| Ambient light 5 % of the strobe light at 0.6 m | 0.094 px | 98 % | 0.138 px | 73 % |
+| Ambient light 15 % of the strobe light at 0.6 m | 0.265 px | 62 % | 0.480 px | 92 % |
+| Minnaert k = 0.7 | 1.18 px, 22 of 24 found, none refined (fit ratio 6 to 9) | 100 % | 0.58 px, none refined | 100 % |
+| Minnaert k = 0.9 | 0.112 px | 100 % | 0.120 px | 100 % |
+| Minnaert k = 1.1 | 0.149 px | 77 % | 0.093 px | 92 % |
+| Minnaert k = 1.3 | 0.98 px, 18 of 24 found | 92 % | 0.35 px | 98 % |
+| Lens blur 1.0 px | 0.085 px | 100 % | 0.052 px | 100 % |
+
+A light that is different from the model by a small amount (ambient light, k = 1.1) gives an error of 0.1 px to 0.5 px with a fit ratio near 1, thus the detector cannot see it and the reported uncertainty is too small; only a large difference (k = 0.7) is seen by the fit ratio. The refinement therefore needs a check on real frames before its uncertainty is trusted (open item 6 of section 14).
 
 Error of a ball centre (one rule for all the Vision 1 documents):
 
@@ -1236,8 +1265,8 @@ This design is for right-handed players only. For a left-handed player, the unit
 | 2 | The design value of the centre error (0.25 px) is a first target. The benchmark measures it (section 7.3). | Tasks V4-T1, V4-T7 |
 | 3 | The status rule of the radar values. Until task V6-T3 gives the uncertainty of the radar values, they are `measured` or `none`. | Task V6-T3 |
 | 4 | The rule for what an output sends for each status | Issue #59 (OpenGolfSim output) |
-| 5 | The detector misses some ball images on synthetic frames: a ball at rest at 0.5 m that merges with the mat in camera B, dim balls lit from the side at the far edge of the image with the study profile (4 of 28 at 0.5 m, 1 of 35 at 0.7 m), and fixture balls in camera B at 0.5 m (3 of 16). A saturated fixture ball at 0.5 m has an error of up to 1.1 px. | Tasks V4-T7, V3-T4 |
-| 6 | The model of the shading refinement (section 7.3, step 6a) is the light model of the synthetic renderer. Measure the centre error on real frames (dimples, lens blur, a light that is not a point) and change or remove the model. Its time (0.15 s to 0.25 s for each ball image) is also a risk for the time target of section 12.3. | Tasks V4-T7, V5-T4, Vision 12 |
+| 5 | The first version of the detector missed ball images that it can see: the review of task V4-T1 found that the cause was not a dim ball or a merge with the mat, but the gate of step 6 (an RMS of 1 px on the edge points of a ball lit from the side or of a marked ball) and the stop rule of step 6a (saturated balls). Both are fixed. The detector still misses on synthetic frames (6 shots of each case): dim balls (strobe at 0.43 times) whose image is below the threshold of the regions, 4 of 24 at 0.7 m; one marked ball at 0.5 m whose circle of step 5 is 13 px wrong (1 of 24); balls with a Minnaert light law (k = 0.7: 2 of 24, k = 1.3: 6 of 24, at 0.5 m). | Tasks V4-T7, V3-T4 |
+| 6 | The model of the shading refinement (section 7.3, step 6a) is the light model of the synthetic renderer. Section 7.3.1 shows how the error changes when the light is different. Measure the centre error on real frames (dimples, lens blur, a light that is not a point, ambient light) and change or remove the model. Its time (approximately 0.1 s for each ball image, 0.4 s for a saturated ball at 0.5 m) is also a risk for the time target of section 12.3. | Tasks V4-T7, V5-T4, Vision 12 |
 
 Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.7.2), a session calibration after a record (section 11.1), the distance range (section 14.2).
 
