@@ -295,7 +295,7 @@ A different contributor does this work. Pull request #62 added the protocol docu
 The output sends the shot data of the analysis result.
 The first output sends a spin rate of 0 RPM. Step 3 of the work needs an estimated spin. Task V4-T8 (issue #150) gives this value.
 The capture app does not use the output at this time, because the analysis does not exist.
-[The OpenGolfSim output document](../software/docs/opengolfsim-output.md), section 3, gives the items that a test with OpenGolfSim must examine: the frame of a message, the acknowledgement, the connection and the limits of the angles.
+[The OpenGolfSim output document](../software/docs/opengolfsim-output.md), section 3, gives the items that a test with OpenGolfSim must examine. One test with OpenGolfSim 1.21.2 (10 December 2026) confirmed the frame of a message, the acknowledgement of a valid shot and one connection for each shot (section 3.1). The acknowledgement of a refused shot, the `device` message from the state "Initializing", the `player` and `result` events and the limits of the angles are not confirmed (section 3.2).
 
 ### Work
 

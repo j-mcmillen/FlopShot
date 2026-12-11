@@ -42,15 +42,36 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 
 The server can send `player` (selected player/club) and `result` (simulated shot outcome) JSON events on the socket.
 
-## 3. Not confirmed (requires test with real OpenGolfSim)
+## 3. Test with real OpenGolfSim
 
-The items below are not specified in the OpenGolfSim help pages and must be confirmed against a running OpenGolfSim desktop installation before issue #59:
+The items in this section are not specified in the OpenGolfSim help pages.
+A test with a running OpenGolfSim desktop installation must confirm each item before issue #59.
+
+### 3.1 Confirmed by one test (10 December 2026)
+
+The test used OpenGolfSim 1.21.2 on Windows, on the same computer as the sender.
+OpenGolfSim was open on the driving range before the test.
+The command was:
+
+    uv run flopshot-opengolfsim-test --send --ball-speed 150 --vla 12.5 --hla -2.5 --spin 2500 --spin-axis -3.2
+
+The test sent one shot. It is one observation, not a repeated test.
+
+| Item | Adapter behaviour | Result |
+| --- | --- | --- |
+| Framing | One JSON object followed by `\n` per send. | OpenGolfSim accepted the shot and showed the flight of the ball. |
+| Acknowledgement of a valid shot | Reads until a `type: "shot"` echo or `status`/`Code` JSON line. | OpenGolfSim replied with a `type: "shot"` echo. The echo had the five values of `shot` with no change. It did not have the key `unit`. |
+| Connection lifetime and `device` message | Opens one TCP connection per shot and does not send `{"type":"device","status":"ready"}`. | OpenGolfSim played the shot. A persistent connection and a `device: ready` message were not necessary in this condition. |
+
+The test did not examine the signs of the horizontal launch angle and of the spin axis (section 4).
+
+### 3.2 Not confirmed
 
 | Item | Current adapter assumption | Test to confirm |
 | --- | --- | --- |
-| Framing | One JSON object followed by `\n` per send. | Send one `shot` with `flopshot-opengolfsim-test --send` to live OpenGolfSim and check shot ingestion. |
-| Acknowledgement | Reads until a `type: "shot"` echo or `status`/`Code` JSON line, or treats read timeout/EOF after `sendall` as `"sent (no acknowledgement)"`. Public connector reports for OpenGolfSim 1.21.2 describe shot echo and `{"status":400,"error":...}` refusals. | Inspect the reply returned by live OpenGolfSim on port `3111` for both valid and invalid payloads. |
-| Connection lifetime and `device` message | Opens one TCP connection per shot and does not send `{"type":"device","status":"ready"}`. | Verify whether live OpenGolfSim requires a persistent connection and an initial `device: ready` message to leave "Initializing" and play shots, and whether `player`/`result` events need a persistent reader. |
+| Acknowledgement of a refused shot | Reads a `status`/`Code` JSON line, or treats read timeout/EOF after `sendall` as `"sent (no acknowledgement)"`. Public connector reports for OpenGolfSim 1.21.2 describe `{"status":400,"error":...}` refusals. | Send an invalid payload to live OpenGolfSim on port `3111` and inspect the reply. |
+| `device` message from the state "Initializing" | Does not send `{"type":"device","status":"ready"}`. | Verify whether OpenGolfSim needs a `device: ready` message to leave "Initializing" when it was not open on the driving range before the shot. |
+| `player` and `result` events | Does not read them. | Verify whether `player`/`result` events need a persistent reader. |
 | Angle limits | Adapter does not clamp or reject angles outside `0`–`45` or `-45`–`45`. | Send a high-VLA shot (`> 45` degrees) to live OpenGolfSim to see if OpenGolfSim accepts or refuses it. |
 
 ## 4. FlopShot first values
