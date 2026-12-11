@@ -227,6 +227,7 @@ The fit is linear: the values are in proportion to σc. With the larger baseline
 - Task V2-T6 (#74), done: the study rendered the fixture with the decided arrangement, the seat, the light from one side and the lens blur. Its reference estimator gives a total error of 0.546 pixel at 0.7 m (0.94 to 0.96 pixel at 0.5 m), systematic: the mean of 8 frames does not decrease it. **It does not meet FX-1** (study section 9.3, table `fixture_rendered`). The aim and level errors that it gives are 0.18 to 0.31 degrees.
 - Task V4-T1 (#83), done: the first detector gives 0.102 pixel at 0.7 m and 0.075 pixel at 0.5 m on synthetic calibration frames ([vision design](vision-design.md), section 7.3), but with the default rig of `flopshot.synth` (b = 0.10 m, parallel cameras), not with the decided arrangement and not on the study images.
 - Task V3-T4 (#78), open: the outline fit of the fixture solver (section 14.2).
+- Issue #188: the measurement of the first detector on the rendered fixture frames of the study.
 - The acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, apply to the detector and to the fixture solver on the same images: the rendered fixture frames of the study (`step_fixture` of `python -m flopshot.synth.study`, 0.5 m, 0.6 m and 0.7 m, three placements, 1 and 8 frames). The limit: FX-1 (0.239 pixel at 0.7 m), and the aim, the level and the scale within the limits of section 14.3.
 - Task V12-T2 (#120) does the session calibration many times on real images. The spread of `scale_error_ratio` and the residuals of the distances against the measured part give the real total σc.
 
@@ -257,7 +258,7 @@ The distances between the balls (design values):
 
 **Decided arrangement (revision 3).** The owner decided the arrangement on 10 December 2026. The camera geometry study (task V2-T6) gives these values ([camera geometry study](camera-geometry-study.md), sections 6, 13 and 14):
 
-- Camera B is 0.25 m from camera A, along the X axis of camera A (thus approximately along the target line), toward the target.
+- Camera B is 0.25 m from camera A, toward the target. The baseline is horizontal and approximately along the target line. Because camera A is turned toward camera B, the baseline is not along the X axis of camera A: camera B is at approximately 0.245 m along X and 0.051 m along Z of camera frame A (`profiles.unit(PROFILES["study"], d)` of `flopshot.synth.sets.profiles`, `t_unit_cam_b` = (0.2447, 0, 0.0510) m at each distance d).
 - Each camera is turned 11.8 degrees toward the other camera. The two optical axes cross 0.60 m in front of the centre of the baseline. The optical axes do not point at the fixture: the view is centred on the shot.
 - The cameras are level, 0.10 m above the mat (first value, study requirement E4).
 - The user puts the unit so that the tee (the reference point) is 0.08 m from the left edge of the common view (study assumption S3). Then camera A is 0.020 m (at 0.5 m), 0.046 m (at 0.6 m) and 0.070 m (at 0.7 m) in front of the reference point along the target line (study section 6.2).
@@ -265,7 +266,7 @@ The distances between the balls (design values):
 
 What the study found for the fixture in the view of the decided arrangement (study section 14.2, table `fixture_view`):
 
-- With a camera height of 0.05 m and 0.10 m, the four balls are fully in the two images at 0.5 m, 0.6 m and 0.7 m, at the nominal place of the unit and with the unit 0.10 m away from the target along the target line. The smallest gap between two ball outlines is 0.77 to 1.01 times the radius (the requirement of section 6.3 is 0.20).
+- With a camera height of 0.05 m and 0.10 m, the four balls are fully in the two images at 0.5 m, 0.6 m and 0.7 m, at the nominal place of the unit and with the unit 0.10 m away from the target along the target line. For these placements, the smallest gap between two ball outlines is 0.866 to 1.017 times the radius (table `fixture_view`, column `min_gap_ratio`; the requirement of section 6.3 is 0.20).
 - **The camera height is limited.** With level cameras 0.20 m or more above the mat, `B1` and `B2` are below the bottom of the image at 0.5 m and 0.6 m. At 0.7 m, 0.20 m passes and 0.30 m fails. Revision 2 permitted 0 m to 0.30 m.
 - **The place of the unit toward the target is limited.** With the unit 0.10 m toward the target from its nominal place, the fixture is at the left edge of the common view and is not fully in the two images, at all three distances.
 - The study did not calculate a placement window in pixels (section 6.2) or the gaps of section 6.4 (the sights and the posts) for the decided arrangement. These stay open (section 20).
@@ -858,7 +859,7 @@ This document is for right-handed players only. For a left-handed player the uni
 
 ## 19. Assumptions
 
-1. Revision 3: camera B is 0.25 m from camera A along the X axis of camera A, each camera turned 11.8 degrees toward the other (owner decision of 10 December 2026, section 6.1). Revision 2 (the script of Appendix A): 100 mm with parallel optical axes; the script also examined 60 mm and 150 mm.
+1. Revision 3: camera B is 0.25 m from camera A, toward the target along the target line, each camera turned 11.8 degrees toward the other (in camera frame A: approximately 0.245 m along X and 0.051 m along Z) (owner decision of 10 December 2026, section 6.1). Revision 2 (the script of Appendix A): 100 mm with parallel optical axes; the script also examined 60 mm and 150 mm.
 2. Revision 3: level cameras 0.10 m above the mat, the view centred on the shot (the tee 0.08 m from the left edge of the common view). Revision 2: the cameras point at the fixture, and the fixture is near the centre of the common view; the camera height is 0 m to 0.30 m. Camera A is 0.20 m behind to 0.20 m in front of the reference point (section 6.1, the first value of the placement limit).
 3. The error of a ball centre is random and the same in the two cameras in the calculation of section 5.4. Requirement FX-1 gives the permitted total error. No person measured this error.
 4. No lens distortion in the script. The camera calibration corrects the distortion in the real system.
@@ -876,7 +877,7 @@ This document is for right-handed players only. For a left-handed player the uni
 | --- | --- |
 | Done for the decided arrangement (revision 3): FX-1 for the baseline of 0.25 m (section 5.4). Open: the placement window in pixels (section 6.2), the gaps of the sights and the posts (section 6.4) and the full placement limit (section 6.1) for the cameras turned toward each other (camera geometry study, O6). Calculate FX-1 again if the real camera height or placement is different. | Task V3-T3 (#77), V3-T4 (#78) |
 | Reflection of the body, the balls and the spirit level at 850 nm (sections 7 and 10) | Task V3-T11 (#134) |
-| The real error of a fixture-ball centre (requirement FX-1) and the floor σfloor of section 14.2, step 10. First the acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, on the rendered fixture frames of the camera geometry study: the detector (V4-T1) is not measured on them, and the reference estimator of the study does not meet FX-1 | Tasks V4-T1 (#83), V3-T4 (#78) and V12-T2 (#120) |
+| The real error of a fixture-ball centre (requirement FX-1) and the floor σfloor of section 14.2, step 10. First the acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, on the rendered fixture frames of the camera geometry study: the detector (V4-T1) is not measured on them (issue #188), and the reference estimator of the study does not meet FX-1 | Tasks V4-T1 (#83), V3-T4 (#78) and V12-T2 (#120) |
 | A method to measure `aim_offset_deg` | Task V3-T3 (#77) |
 | A caliper can reach each pair of balls (section 12.1) | Task V3-T3 |
 | The flash pattern and the exposure of the calibration frames | Task V3-T9 (#132) |
