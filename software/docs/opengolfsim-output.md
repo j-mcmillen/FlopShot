@@ -52,7 +52,7 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 
 ## 4. FlopShot values and integration (`#59`)
 
-- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". The option `--opengolfsim` of the headless runner (`flopshot-record --opengolfsim`) turns the live output on with these limits; a bad `--opengolfsim-host` or `--opengolfsim-port` gives an argument error. To send recorded or synthetic shots, use the command of section 8.
+- **Today the live output sends nothing.** The app runs no analysis after a capture yet, so no `analysis.json` with `origin` `"live"` exists. The live analysis comes with Vision 5. Until then each shot record gives the status "not sent: no live analysis result (analysis.json)". The option `--opengolfsim` of the headless runner (`flopshot-record --opengolfsim`) turns the live output on with these limits; a bad `--opengolfsim-host` or `--opengolfsim-port` gives an argument error. In the capture app, the OpenGolfSim tab and the option `--opengolfsim` of `flopshot` turn it on (section 9). To send recorded or synthetic shots, use the command of section 8.
 - **The test shot is a real shot.** The command `TestOpenGolfSim` (`OpenGolfSimBridge.send_test_shot`) sends its values as given, without the rule of the values. OpenGolfSim plays it as a real shot: it goes into the session of the simulator (its shot list, and the score of a round on a course). Send it on the practice range.
 - **Shot-result conversion** ([shot-record-format.md §12.9](shot-record-format.md), [vision-frames.md §10.1](vision-frames.md)):
   - `ball_speed_mph = ball_speed_mps / 0.44704`
@@ -186,3 +186,15 @@ From a synthetic session to OpenGolfSim in three commands (the host README gives
     uv run flopshot-synth session data --seed 7 --shots 3 --scale 0.25
     uv run flopshot-analyse data\<session folder>
     uv run flopshot-opengolfsim-send data\<session folder> --allow-estimated --missing-hla-as-zero
+
+## 9. The control in the capture app (issue #61)
+
+The capture app (`flopshot`) has the tab "OpenGolfSim" in its settings window. The menu "Connection", "OpenGolfSim..." opens it. The code is `flopshot.ui.opengolfsim_panel` and `flopshot.ui.opengolfsim_settings`; [the capture app design](capture-app-design.md), section 10.2, gives the details.
+
+- **Connect and Disconnect** send `SetOpenGolfSim` with `OpenGolfSimConfig(enabled=True)` or `enabled=False`, through the app proxy. The UI thread never opens a socket and never waits: the rules of section 5 apply.
+- **Host and port**: default `127.0.0.1` and `3111`, checked with `validate_endpoint`. A bad value sends nothing. Locked while the output is on. A host that is not this computer gives a warning, not a refusal.
+- **The rule of the values** (section 4.1): "Send estimated values" is `allow_estimated` (on by default). "When a shot has no spin" is `spin_if_none`: "Do not send" (`"refuse"`, default), "Send a default spin" (`"default"` with `spin_default_rpm`, 0 to 15000 rpm), "Send 0 rpm" (`"zero"`). The tab has no control for `hla_if_none`: an HLA `"none"` goes as 0, and the status shows the note. A change applies at once without a new connection.
+- **Status**: from `OpenGolfSimStatus` (`UiEvents.opengolfsim_status`): the connection (off, connecting, connected, disconnected with the reason and the reconnect rule of section 5), the last sent shot with its values and `notes`, the `result` event, `last_refusal` and `last_error`.
+- **Test shot**: the button "Send test shot" sends `TestOpenGolfSim` with 150 mph, VLA 12.5 degrees, HLA 0, spin 2500 rpm, spin axis 0 (the example of section 2). It operates only while connected. It is a real shot for OpenGolfSim (section 4).
+- **Start**: the output is off at each start of the app. Only the option `--opengolfsim` of `flopshot` (with `--opengolfsim-host` and `--opengolfsim-port`) turns it on at the start. The output belongs to the session; the app turns it on again for each next session of the same run. The preference store keeps the host, the port and the switches, never "on".
+- Until Vision 5 the tab tells in one line that live shots are not sent yet, and that the test shot and section 8 send shots today.
