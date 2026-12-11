@@ -43,7 +43,7 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 | Size of the assembled frame | 300 mm x 110 mm x 151 mm (width x depth x height) | - |
 
 - Camera B is on the left, seen from the front. Camera A is on the right. For a right-handed player, camera B is then on the side of the target (E2). The analysis uses the nominal mounting only if camera B is on that side.
-- Camera A is then near the connector J5 and camera B near the connector J4. The two connectors give the same signals. Connect each camera to the nearer connector.
+- Camera A is then near the connector J5 (CAM B) and camera B near the connector J4 (CAM A). The firmware has a different trigger pin and a different strobe input for each camera. Thus connect camera A to J4 and camera B to J5. The two cables cross behind the tower. Make each cable approximately 300 mm long.
 - The study gives a height of 100 mm above the mat (E4). The bar holds the optical centres 130 mm above the ground. This is 100 mm above a mat that is 30 mm thick, when the unit is on the floor.
 - If the unit is at the level of the top of the mat, the height is 130 mm. The study gives a pass at 100 mm and a fail at 200 mm for the view of the calibration fixture at 0.5 m. No calculation exists for 130 mm. To change the height, change `LENS_HEIGHT` and the bar.
 - The strobe is approximately 100 mm below the baseline. The study used a strobe 50 mm above it (E6, first value).
