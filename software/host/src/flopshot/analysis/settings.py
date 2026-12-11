@@ -15,8 +15,10 @@ from dataclasses import dataclass
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
 #: search limits, the launch time from the hints. 0.3.0: the values of the position step
-#: (section 8.3, task V4-T3).
-SETTINGS_VERSION = "0.3.0"
+#: (section 8.3, task V4-T3). 0.4.0: the review of the position step (pull request #175): the
+#: reprojection gate is a chi-square gate with a pixel ceiling of 5 px (was 2 px), the marker
+#: of a radius that contradicts a stereo position, the distance range of a position.
+SETTINGS_VERSION = "0.4.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,9 +135,25 @@ class AnalysisSettings:
     motion_fail_penalty: float = 6.0
 
     # --- Step 3: position (section 8.3) ---
-    #: A stereo position with a larger RMS reprojection error (px) is removed (section 8.3,
-    #: cases that fail).
-    reprojection_max_px: float = 2.0
+    #: A stereo position with a larger reprojection chi-square (the normalised centre
+    #: residuals, 1 degree of freedom) is removed (section 8.3, cases that fail). 10.83: the
+    #: chi-square of 1 degree of freedom with the probability 0.001 above it, thus 1 correct
+    #: pair in 1000 is removed if the reported uncertainties are honest.
+    reprojection_chi2_max: float = 10.83
+    #: A ceiling of the RMS reprojection error (px) for a stereo position, also when the
+    #: reported uncertainties are large (then the chi-square gate is weak). A pair that passes
+    #: the chi-square gate has an RMS error of at most sqrt(10.83 / 2) x the larger
+    #: uncertainty: 4.65 px for 2 px. Thus 5 px removes no such pair for uncertainties up to
+    #: 2.15 px.
+    reprojection_max_px: float = 5.0
+    #: ``radius_chi2`` of a stereo position (2 degrees of freedom) above this value sets
+    #: ``radius_contradiction``. 13.82: the probability 0.001 above it.
+    radius_chi2_max: float = 13.82
+    #: A position nearer to camera A or farther from it is a failure (``out_of_range``). A
+    #: limit of sanity, not of accuracy: the session distance is 0.5 m to 0.7 m (section 9.9),
+    #: and the ball moves less than 0.3 m toward or away from the unit in the view.
+    position_distance_min_m: float = 0.2
+    position_distance_max_m: float = 1.5
     #: The smallest angle between the two lines of sight of a stereo position (degrees). With a
     #: smaller angle the depth is not defined (``parallel``). The smallest real angle is
     #: approximately 8 degrees (baseline 0.10 m at 0.7 m).

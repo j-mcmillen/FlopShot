@@ -483,6 +483,11 @@ def triangulate_circles(
         d, _ = sphere_from_circles(model, safe[:, 0], safe[:, 1], safe[:, 2])
         lines.append((np.asarray(t_uc, dtype=np.float64), d @ np.asarray(r_uc).T))
     (o_a, d_a), (o_b, d_b) = lines
+    # A line of sight that is not finite (for example a lens model whose undistortion does not
+    # converge) is not a parallel line.
+    no_line = ok & ~(np.all(np.isfinite(d_a), axis=1) & np.all(np.isfinite(d_b), axis=1))
+    reason[no_line] = "non_finite"
+    ok &= ~no_line
     with np.errstate(invalid="ignore", divide="ignore"):
         cos_ab = np.einsum("ij,ij->i", d_a, d_b)
         den = 1.0 - cos_ab * cos_ab
