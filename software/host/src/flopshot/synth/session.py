@@ -356,8 +356,9 @@ def controller_lines(
     """The controller lines of one shot, the trigger time and the send time (controller us).
 
     The simulated controller makes the records (controller-link.md sections 4 and 7.7). The
-    radar data has the swing of the simulator with the impact at ``launch_us``. The
-    microphone hears the impact after the sound delay of ``mic_distance_m``.
+    radar data has the swing of the simulator with the impact at ``shot.impact_us`` (the start
+    of the contact; ``launch_us`` for a shot without a contact phase). The microphone hears the
+    impact after the sound delay of ``mic_distance_m``.
     """
     if pattern.frame != 0:
         raise ValueError("one frame for each shot: the pattern must have frame 0")
@@ -367,9 +368,9 @@ def controller_lines(
     if pattern.offsets_us is None:
         s["flash_period_us"] = int(pattern.period_us)
     trigger = _trigger_us(pattern, s)
-    launch = round(float(shot.launch_us))
-    radar.add_swing(sample_index(launch))
-    mic_us = launch + round(mic_distance_m / 343.0 * 1_000_000)
+    impact = round(float(shot.impact_us))
+    radar.add_swing(sample_index(impact))
+    mic_us = impact + round(mic_distance_m / 343.0 * 1_000_000)
     send_at = trigger + int(s["radar_post_ms"]) * 1000 + SEND_DELAY_US
     run = ShotRun(
         shot_id, "radar", trigger, trigger, mic_us, send_at, s, BANK_MV, gate=None, proto=proto

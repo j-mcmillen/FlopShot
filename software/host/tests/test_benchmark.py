@@ -59,6 +59,7 @@ from flopshot.benchmark.report import (
 from flopshot.benchmark.runner import BenchmarkError, parse_records, run_benchmark
 from flopshot.benchmark.targets import SHOT_KEYS, TARGETS
 from flopshot.storage import names
+from flopshot.storage.fields import FLASH_KEY
 from flopshot.storage.lock import LOCK_FILE, SessionLock
 from flopshot.storage.results import (
     analysis_file_name,
@@ -523,6 +524,52 @@ def test_the_centre_check_runs_on_the_set(sessions: list[Path], tmp_path: Path) 
     assert ",fail," in text[1]
     assert all(c.dx == pytest.approx(0.5) for c in run.centres)
     assert "Set centre_sigma_floor_px to" in (out / REPORT_HTML).read_text("utf-8")
+
+
+def test_ball_images_in_the_contact_phase_are_reported_apart(tmp_path: Path) -> None:
+    """A shot with the club model: the second flash is in the contact phase (the ball on the
+    club face). ``centres.csv`` marks its centres ``in_contact`` and the report gives the
+    count (shot record format section 13.2, issue #166)."""
+    import csv
+
+    from flopshot.synth import ShotSpec, pattern_around_launch
+    from flopshot.synth.objects import ClubOptions, SceneOptions, club_shot, record_spec
+    from flopshot.synth.session import SessionSpec
+    from flopshot.synth.sets.profiles import PROFILES, unit
+
+    rig, g = unit(PROFILES["study"], 0.6, 0.25)
+    shot = ShotSpec(
+        ball_speed_mps=66.6,
+        vla_deg=10.9,
+        hla_deg=0.0,
+        launch_us=20_000_000.0,
+        club_speed_mps=45.0,
+    )
+    options = SceneOptions(club=ClubOptions())
+    shot = club_shot(shot, options.club, "DR")
+    first_after = 0.5 * shot.contact_time_us
+    pat = pattern_around_launch(shot.impact_us, before=1, after=2, first_after_us=first_after)
+    rec = record_spec(shot, pat, options, rig=rig, geometry=g, club="DR", noise=False)
+    written = write_session(SessionSpec(rig, g, [rec], seed=4, name="contact"), tmp_path / "d")
+    truth = read_truth(written.records[0].path)
+    assert [f["in_contact"] for f in truth["flashes"]] == [False, True, False]
+    assert [f["at_rest"] for f in truth["flashes"]] == [True, False, False]
+
+    def exact(inp: Any, detector: Any = None) -> Result:
+        return _truth_result(read_truth(inp.record_dir))
+
+    run = run_benchmark([written.folder], _analysis(exact, "exact"), write_results=False)
+    assert run.contact_images == 2  # one flash, two cameras
+    out = tmp_path / "report"
+    write_report(run, out)
+    with (out / CENTRES_CSV).open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    contact = [r for r in rows if r["in_contact"] == "yes"]
+    assert {(r["camera"], r[FLASH_KEY]) for r in contact} == {("a", "1"), ("b", "1")}
+    assert all(r["in_contact"] == "no" for r in rows if r not in contact)
+    page = (out / REPORT_HTML).read_text(encoding="utf-8")
+    assert "The truth has 2 ball images in the contact phase" in page
+    assert "2 of the ball centres are of these images" in page
 
 
 # ---------------------------------------------------------------- sessions and options

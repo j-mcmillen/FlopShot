@@ -323,6 +323,10 @@ class CentreRow:
     dcx: float | None
     dcy: float | None
     floor_px: float
+    #: The truth image is in the contact phase (``in_contact`` of the flash in ``truth.json``,
+    #: shot record format section 13.2): the ball on the club face, not on the line of the
+    #: free flight.
+    in_contact: bool = False
 
     @property
     def zx(self) -> float:
@@ -337,14 +341,32 @@ class CentreRow:
         return self.dr / self.sigma_r
 
 
+def _truth_flash(truth: Mapping[str, Any], c: CentreReport) -> Mapping[str, Any] | None:
+    """The flash of ``truth.json`` of a moving ball centre (None for the ball at rest)."""
+    if c.at_rest:
+        return None
+    for f in truth.get("flashes") or ():
+        if f.get("frame") == c.frame and f.get(FLASH_KEY) == c.flash and not f.get("at_rest"):
+            return f
+    return None
+
+
 def _truth_image(truth: Mapping[str, Any], c: CentreReport) -> Mapping[str, Any] | None:
     if c.at_rest:
         cams = (truth.get("ball_at_rest") or {}).get("cameras") or {}
         return cams.get(c.camera)
+    f = _truth_flash(truth, c)
+    return None if f is None else (f.get("cameras") or {}).get(c.camera)
+
+
+def contact_images(truth: Mapping[str, Any]) -> int:
+    """The ball images of the truth in the contact phase (``in_contact``, one for each flash
+    and each camera with a visible ball)."""
+    n = 0
     for f in truth.get("flashes") or ():
-        if f.get("frame") == c.frame and f.get(FLASH_KEY) == c.flash and not f.get("at_rest"):
-            return (f.get("cameras") or {}).get(c.camera)
-    return None
+        if f.get("in_contact") and not f.get("at_rest"):
+            n += sum(1 for img in (f.get("cameras") or {}).values() if img and img.get("visible"))
+    return n
 
 
 def compare_centres(outcome: RecordOutcome) -> tuple[list[CentreRow], int]:
@@ -394,6 +416,7 @@ def compare_centres(outcome: RecordOutcome) -> tuple[list[CentreRow], int]:
                 dcx=None if cx is None else c.x - cx,
                 dcy=None if cy is None else c.y - cy,
                 floor_px=outcome.floor_px,
+                in_contact=bool((_truth_flash(outcome.truth, c) or {}).get("in_contact")),
             )
         )
     return rows, unmatched
@@ -490,6 +513,7 @@ __all__ = [
     "centre_checks",
     "compare_centres",
     "compare_record",
+    "contact_images",
     "stats",
     "summarise",
     "summary_row",

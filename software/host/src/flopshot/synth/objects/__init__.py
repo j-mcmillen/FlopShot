@@ -9,9 +9,11 @@ Modules
     Simple solids (ellipsoid, box, cylinder, rectangle, disc) with an albedo or an albedo
     function, and ``Composite`` (a ``SceneObject`` from shapes, with an optional movement).
 ``club``
-    The club head and the shaft on a swing arc, before and after the impact (vision-design.md
-    section 5 fact 2). Truth: the club reference point at each flash, and the part of each ball
-    image that the club covers.
+    The club head (a union of simple solids for a driver, an iron and a wedge), the hosel and
+    the shaft on a swing arc, before, during and after the impact: loft, contact time, head
+    speed after the impact from momentum (vision-design.md section 5 fact 2, issue #166).
+    Truth: the club reference point at each flash, and the part of each ball image that the
+    club covers.
 ``player``
     The legs and the shoes of the player (vision-frames.md section 12), with a slow movement.
 ``marked``
@@ -65,7 +67,10 @@ from flopshot.synth.objects.club import (
     ClubShape,
     club_kind,
     club_path,
+    club_shot,
     club_truth,
+    head_parts,
+    impact,
     make_club,
 )
 from flopshot.synth.objects.common import covered_fraction, hand_of
@@ -157,12 +162,15 @@ __all__ = [
     "calibration_scene",
     "club_kind",
     "club_path",
+    "club_shot",
     "club_truth",
     "covered_fraction",
     "default_fixture_definition",
     "fixture_truth",
     "flashes_in_exposure",
     "hand_of",
+    "head_parts",
+    "impact",
     "make_background",
     "make_club",
     "make_fixture",
