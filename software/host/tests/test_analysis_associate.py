@@ -533,7 +533,9 @@ def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
                 if r is not None:
                     z = zones[c]
                     assert math.hypot(r.obs.x - z.x, r.obs.y - z.y) <= z.r + 0.5 * r.obs.r
-                    assert want[id(r.obs)] == "rest", shot
+                    # A moving image inside the zone (the zone is 1.5 radii) can still be
+                    # taken: then with the flag.
+                    assert want[id(r.obs)] == "rest" or result.ambiguous, shot
             assert rig.classify(result, dets, want)[0] != "silent", shot
 
 

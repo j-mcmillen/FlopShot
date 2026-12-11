@@ -581,6 +581,8 @@ class _CameraHypothesis:
     window_s: tuple[float, float] | None = None
     #: True if a flash is at the limit of the count of the flashes at rest (step 5).
     count_open: bool = False
+    #: True if the ball at rest fits as a moving image of a flash at the launch time too.
+    rest_at_flash: bool = False
 
 
 def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -> int:
@@ -697,16 +699,18 @@ class _Frame:
 
 def _choose_rest(
     frame: _Frame, line: _Line, settings: AnalysisSettings
-) -> tuple[_Image | None, float | None]:
+) -> tuple[_Image | None, float | None, bool]:
     """Step 1: the ball at rest of a line: an image that is not in the line, on the line
     before its first image (within ``rest_line_radii`` radii), not before the first flash, and
     with a radius near the radius of the first image. The candidates of step 1 first; then the
     one nearest to the start of the line. A merged observation can be the ball at rest (the
     ball at rest and the first image after the impact in one region). An observation that is
-    not merged is not the ball at rest if the line passes it at the time of a flash (it is a
-    moving image; also if a flash comes at the launch time), or if a flash follows the launch
-    after the ball moved a quarter of its diameter and before it moved one diameter (the two
-    images would be one region). Returns the image and the launch time (s)."""
+    not a candidate is not the ball at rest if a flash follows the launch after the ball moved
+    a quarter of its diameter and before it moved one diameter (the two images would be one
+    region). If the line passes it at the time of a flash (within 0.1 interval), it can be a
+    moving image of that flash as well: it comes after the other observations, and the third
+    value is True (``launch-at-flash``). Returns the image, the launch time (s) and that
+    value."""
     times = frame.times_s
     first_tau = float(times[line.flashes[0]])
     gap = _min_interval(times)
@@ -720,7 +724,7 @@ def _choose_rest(
     used = {id(frame.imgs[k]) for k in line.images}
     cands = [im for im in frame.imgs if id(im) not in used]
     if not cands:
-        return None, None
+        return None, None, False
     taus, misses = _launch_times(line.theta, np.array([im.d for im in cands]))
     for im, tau, miss in zip(cands, taus.tolist(), misses.tolist(), strict=True):
         if miss > settings.rest_line_radii * BALL_RADIUS_M:
@@ -732,18 +736,20 @@ def _choose_rest(
             continue
         if not _rest_place_ok(im, frame, settings):
             continue
+        at_flash = False
         if not (im.obs.merged or im.rest_candidate):
             dt = times - tau
             if np.any((dt > 0.25 * touch) & (dt < touch)):
                 continue
-            if np.any(np.abs(dt) < near_flash):
-                continue  # it fits as a moving image of that flash: not the ball at rest
-        key = (im.rest_candidate, tau, im)
-        if best is None or key[:2] > best[:2]:
+            # It fits as a moving image of that flash too: the ball at rest only after the
+            # others, and the result is ``launch-at-flash``.
+            at_flash = bool(np.any(np.abs(dt) < near_flash))
+        key = (im.rest_candidate, not at_flash, tau, im)
+        if best is None or key[:3] > best[:3]:
             best = key
     if best is None:
-        return None, None
-    return best[2], best[1]
+        return None, None, False
+    return best[3], best[2], not best[1]
 
 
 def _overlaps(x: float, y: float, r: float, o: BallObservation) -> bool:
@@ -856,7 +862,7 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
     path and the flashes at rest."""
     times = frame.times_s
     nf = len(times)
-    rest, launch = _choose_rest(frame, line, settings)
+    rest, launch, rest_at_flash = _choose_rest(frame, line, settings)
     in_line = set(line.images)
     unused = [k for k in range(len(frame.imgs)) if k not in in_line and frame.imgs[k] is not rest]
     pos = _trajectory(line.theta, times, frame.gdir)
@@ -886,8 +892,17 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
             tau_b = _nearest_times(line.theta, np.array([im.d for im in behind]), frame.gdir)
             r_b = p_b - _trajectory(line.theta, tau_b, frame.gdir)
             chi2_b = _chi2(r_b, c_b + _line_cov_at(line.cov, tau_b))
-            early = launch - BALL_RADIUS_M / max(line.speed_mps, 1e-9)
-            on_path += int(np.sum((chi2_b <= settings.fit_chi2_max) & (tau_b < early)))
+            speed = max(line.speed_mps, 1e-9)
+            early = launch - BALL_RADIUS_M / speed
+            # A merged circle of the region of the ball at rest, a quarter radius or more
+            # behind it: the two circles cannot both be the ball at rest; this one can be the
+            # true ball at rest and the chosen one the first image after the impact.
+            region = np.array(
+                [im.obs.merged and _touches(im.obs, rest.obs) for im in behind], dtype=bool
+            )
+            region &= tau_b < launch - 0.25 * BALL_RADIUS_M / speed
+            fits_b = chi2_b <= settings.fit_chi2_max
+            on_path += int(np.sum(fits_b & ((tau_b < early) | region)))
     score = line.score + settings.unused_on_path_penalty * on_path
     lead: list[float] = []
     assigned = set(line.flashes)
@@ -954,6 +969,7 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
         on_path,
         window,
         count_open,
+        rest_at_flash,
     )
 
 
@@ -1592,7 +1608,8 @@ def associate(
             near = 0.1 * _min_interval(times_s)
             flash_near = [j for j, t in enumerate(times_s) if abs(float(t) - launch) < near]
             labelled = {j for h in chosen.values() for j in h.assignment.values()}
-            if any(j in labelled and not _moved(chosen, frames, j) for j in flash_near):
+            at_flash = any(h.rest_at_flash for h in chosen.values())
+            if at_flash or any(j in labelled and not _moved(chosen, frames, j) for j in flash_near):
                 why.append("launch-at-flash")
         if has_label and impact_window is not None:
             lo_i, hi_i = impact_window
