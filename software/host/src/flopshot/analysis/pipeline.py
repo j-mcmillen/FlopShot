@@ -10,9 +10,13 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 3. Position (section 8.3).
 4. Fit (section 8.4), with gravity along the level of the session calibration.
 5. Reference (section 8.5).
-6. Club (task V6-T1) and 7. spin (task V4-T8, Vision 8): not yet; ``None``.
-8. Quality, first version (``flopshot.analysis.quality``): the values and their status. Task
-   V4-T5 adds the flags.
+6. Club (task V6-T1): not yet; ``None``.
+7. Spin (section 8.7): the measured spin of Vision 8 (``measured_spin``, not yet: ``None``),
+   else the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the club label, the
+   ball speed and the VLA. The model runs only if the ball speed and the VLA do not have the
+   status ``none`` (section 8.7.2), thus after the first part of step 8.
+8. Quality, first version (``flopshot.analysis.quality``): the values and their status, then
+   the spin values (``with_spin``). Task V4-T5 adds the flags.
 
 A failure is a result (section 4.3): a missing or bad frame, a record without flashes, no ball
 image, no position or no fit gives the status ``none`` for the values and a note in
@@ -60,9 +64,10 @@ from flopshot.analysis.calibration import (
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
-from flopshot.analysis.quality import quality
+from flopshot.analysis.quality import quality, with_spin
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
+from flopshot.analysis.spinmodel import model_spin, select_spin
 from flopshot.analysis.types import (
     CAMERAS,
     IMAGE_WIDTH_PX,
@@ -74,7 +79,9 @@ from flopshot.analysis.types import (
     Camera,
     Circle,
     FrameDetections,
+    Quality,
     RadarValues,
+    SpinResult,
 )
 from flopshot.storage.model import Labels, ShotRecord
 from flopshot.storage.reader import FormatError, SessionData, load_frame_image
@@ -419,6 +426,25 @@ def _notes(
     return out
 
 
+def measured_spin(inp: AnalysisInput) -> SpinResult | None:
+    """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3): not yet.
+
+    The seam of Vision 8: when this gives a spin rate, ``select_spin`` takes it in place of
+    the model."""
+    return None
+
+
+def _model_spin(inp: AnalysisInput, q: Quality) -> SpinResult | None:
+    """Step 7 from the spin model (section 8.7.2, task V4-T8). It runs only if the ball speed
+    and the VLA do not have the status ``none``; an ``estimated`` value is used."""
+    speed = q.values["ball_speed_mps"]
+    vla = q.values["vla_deg"]
+    if speed.status == "none" or vla.status == "none":
+        return None
+    club = inp.labels.club if isinstance(inp.labels, Labels) else None
+    return model_spin(club, speed.value, vla.value)
+
+
 def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> AnalysisResult:
     """The analysis of one shot record (vision-design.md section 12.2).
 
@@ -491,6 +517,8 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     q = quality(association, positions, ball_fit, angles)
+    spin = select_spin(measured_spin(inp), _model_spin(inp, q))
+    q = with_spin(q, spin)
 
     cameras_used: tuple[Camera, ...] = ()
     if positions.method == "stereo":
@@ -514,6 +542,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         positions=positions,
         fit=ball_fit,
         angles=angles,
+        spin=spin,
         cameras_used=cameras_used,
         camera_text=_notes(notes, detections, association, positions, ball_fit),
         ambiguous=association.ambiguous,
@@ -526,5 +555,6 @@ __all__ = [
     "ANALYSIS_VERSION",
     "analyse_record",
     "detect_frames",
+    "measured_spin",
     "record_input",
 ]

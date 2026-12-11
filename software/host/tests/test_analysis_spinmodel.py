@@ -7,6 +7,9 @@
   negative inputs do not raise.
 - The model against the truth of the synthetic shot sets (the plans only, no images): the
   evidence for the uncertainty. Only the test reads the truth; the model does not.
+- ``analyse_record``: the spin of the model in the result, also from ``estimated`` values; no
+  spin without a club row or without a ball speed; the seam of the measured spin (Vision 8).
+  Two small synthetic records (scale 0.25); no test needs the full image size.
 """
 
 from __future__ import annotations
@@ -14,10 +17,13 @@ from __future__ import annotations
 import math
 import subprocess
 import sys
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
+import flopshot.analysis.pipeline as pipeline
+from flopshot.analysis import analyse_record, record_input
 from flopshot.analysis.quality import quality, shot_value, with_spin
 from flopshot.analysis.spinmodel import (
     CLUB_SPIN,
@@ -27,7 +33,10 @@ from flopshot.analysis.spinmodel import (
     model_spin,
     select_spin,
 )
-from flopshot.analysis.types import SHOT_KEYS, Quality, SpinResult
+from flopshot.analysis.types import SHOT_KEYS, AnalysisInput, Quality, SpinResult
+from flopshot.storage.reader import read_session, read_shot
+from flopshot.synth.calibration import SyntheticCalibrationProvider
+from flopshot.synth.sets.build import jobs, write_job
 from flopshot.synth.sets.clubs import CHIP_CLUBS, CLUB_DATA, CLUB_GROUPS, MIXED_CLUBS
 from flopshot.synth.sets.plan import plan_set
 
@@ -263,6 +272,92 @@ def test_the_model_against_the_truth_of_the_synthetic_full_swing_sets():
     print(f"\nall: n {len(every)}, rms relative error {rms:.3f}, within 1 sigma {within:.2f}")
     assert rms <= MODEL_SIGMA_RATIO
     assert within >= 0.68
+
+
+# ---------------------------------------------------------------- in analyse_record
+
+
+@pytest.fixture(scope="module")
+def analysed(tmp_path_factory: pytest.TempPathFactory) -> list[tuple[AnalysisInput, object]]:
+    """Two small synthetic records (size ``ci``, scale 0.25) through ``record_input`` with the
+    synthetic calibration and ``analyse_record``."""
+    root = tmp_path_factory.mktemp("spinmodel")
+    provider = SyntheticCalibrationProvider()
+    out = []
+    for job in jobs(sets=["full-irons"], profiles=["study"], distances=[0.7], size="ci", count=2):
+        folder = write_job(job, root).folder
+        session = read_session(folder)
+        for ref in session.records:
+            record = read_shot(ref.path, load_images=True)
+            inp = record_input(session, ref.path, record, provider)
+            out.append((inp, analyse_record(inp)))
+    return out
+
+
+def test_analyse_record_gives_the_model_spin_from_the_club_label(analysed):
+    counted = 0
+    for inp, res in analysed:
+        values = res.quality.values
+        if values["ball_speed_mps"].status == "none" or values["vla_deg"].status == "none":
+            continue
+        counted += 1
+        expected = model_spin(
+            inp.labels.club, values["ball_speed_mps"].value, values["vla_deg"].value
+        )
+        assert inp.labels.club in CLUB_SPIN
+        assert isinstance(res.spin, SpinResult) and res.spin.method == "model"
+        assert res.spin.model_club == inp.labels.club
+        rate = values["spin_rate_rpm"]
+        assert rate.status == "estimated" and rate.method == "model"
+        assert rate.value == pytest.approx(expected.spin_rate_rpm)
+        assert rate.uncertainty == pytest.approx(MODEL_SIGMA_RATIO * rate.value)
+        assert values["spin_axis_deg"].status == "none"
+        assert values["spin_axis_deg"].value is None
+    assert counted >= 1
+
+
+def test_analyse_record_gives_the_spin_also_from_estimated_values(analysed):
+    """Without a session calibration the VLA is ``estimated`` (nominal orientation): the model
+    still runs."""
+    inp, _ = analysed[0]
+    res = analyse_record(replace(inp, session_calibration=None))
+    values = res.quality.values
+    assert values["vla_deg"].status == "estimated"
+    assert values["spin_rate_rpm"].status == "estimated"
+    assert values["spin_rate_rpm"].method == "model"
+
+
+@pytest.mark.parametrize("club", [None, "PT", "unknown club"])
+def test_analyse_record_without_a_club_row_gives_no_spin(analysed, club):
+    inp, first = analysed[0]
+    res = analyse_record(replace(inp, labels=replace(inp.labels, club=club)))
+    assert res.spin is not None and res.spin.method == "none"
+    assert res.quality.values["spin_rate_rpm"].status == "none"
+    assert res.quality.values["ball_speed_mps"] == first.quality.values["ball_speed_mps"]
+    assert res.quality.result == first.quality.result
+
+
+def test_analyse_record_without_a_ball_speed_gives_no_spin(analysed):
+    inp, _ = analysed[0]
+    res = analyse_record(replace(inp, record=replace(inp.record, cameras={})))
+    assert res.quality.values["ball_speed_mps"].status == "none"
+    assert res.spin is None
+    assert res.quality.values["spin_rate_rpm"].status == "none"
+    assert res.quality.result == "failed"
+    # Labels that are not a ``Labels`` object do not raise.
+    res = analyse_record(replace(inp, labels="DR"))  # type: ignore[arg-type]
+    assert res.spin is not None and res.spin.method == "none"
+
+
+def test_a_measured_spin_takes_precedence_in_analyse_record(analysed, monkeypatch):
+    inp, _ = analysed[0]
+    measured = SpinResult(6400.0, 150.0, 3.0, 1.0, method="pattern")
+    monkeypatch.setattr(pipeline, "measured_spin", lambda _inp: measured)
+    res = analyse_record(inp)
+    assert res.spin is measured
+    assert res.quality.values["spin_rate_rpm"].value == 6400.0
+    assert res.quality.values["spin_rate_rpm"].method == "pattern"
+    assert res.quality.values["spin_axis_deg"].value == 3.0
 
 
 def test_the_spin_model_does_not_import_qt():
