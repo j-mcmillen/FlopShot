@@ -685,7 +685,7 @@ Cases that fail (each gives a `PositionFailure` with its reason, never an except
 - A session calibration with the status `"fail"` (section 6.6): the step does not use it (no `t_unit_cam_b`, no `p_fixture_m`). A `p_fixture_m` with a value that is not finite (a session calibration with such values) is `None`.
 - A ball near the edge of the image: the distortion model is less accurate there.
 
-The settings of the step are `reprojection_chi2_max`, `reprojection_max_px`, `radius_chi2_max`, `position_distance_min_m`, `position_distance_max_m`, `stereo_angle_min_deg` and `rest_saturated_r_sigma_ratio` (settings version 0.4.0; 0.3.0 had only the gate of 2 px).
+The settings of the step are `reprojection_chi2_max`, `reprojection_max_px`, `radius_chi2_max`, `position_distance_min_m`, `position_distance_max_m`, `stereo_angle_min_deg` and `rest_saturated_r_sigma_ratio` (settings version 0.3.1; 0.3.0 had only the gate of 2 px).
 
 **Results** (task V4-T3, `tests/test_analysis_position.py`). Perfect circles of the synthetic truth give the positions of the truth to 10⁻⁹ m: the default profile (parallel cameras) and the study profile (toed cameras), 0.5 m and 0.7 m, without and with a strong lens distortion (k1 = −0.25), stereo and radius, and the worked example of [the coordinate frames document](vision-frames.md), section 11.1. The time of the step is approximately 10 ms for each shot without distortion and 0.1 s to 0.15 s with distortion (most of it in the undistortion of `sphere_from_circles`).
 

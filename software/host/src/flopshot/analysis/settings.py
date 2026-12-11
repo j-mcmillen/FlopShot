@@ -15,10 +15,10 @@ from dataclasses import dataclass
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
 #: search limits, the launch time from the hints. 0.3.0: the values of the position step
-#: (section 8.3, task V4-T3). 0.4.0: the review of the position step (pull request #175): the
+#: (section 8.3, task V4-T3). 0.3.1: the review of the position step (pull request #175): the
 #: reprojection gate is a chi-square gate with a pixel ceiling of 5 px (was 2 px), the marker
 #: of a radius that contradicts a stereo position, the distance range of a position.
-SETTINGS_VERSION = "0.4.0"
+SETTINGS_VERSION = "0.3.1"
 
 
 @dataclass(frozen=True, slots=True)
