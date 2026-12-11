@@ -435,6 +435,95 @@ def test_the_check_finds_each_bad_field(path: str, value: Any, problem: str) -> 
     assert problems and any(problem in p for p in problems), problems
 
 
+FORMAT_DOC = Path(__file__).resolve().parents[2] / "docs" / "shot-record-format.md"
+
+
+def _examples_of_12_11() -> list[dict[str, Any]]:
+    """The JSON examples of section 12.11 of the format document."""
+    text = FORMAT_DOC.read_text(encoding="utf-8")
+    section = text.split("### 12.11 Examples", 1)[1].split("\n## ", 1)[0]
+    blocks = [b.split("```", 1)[0] for b in section.split("```json\n")[1:]]
+    return [json.loads(b) for b in blocks]
+
+
+def test_the_two_examples_of_section_12_11_pass_the_check() -> None:
+    examples = _examples_of_12_11()
+    assert [e["cameras_used"] for e in examples] == [["a", "b"], ["a"]]
+    for data in examples:
+        assert check_analysis_object(data) == []
+
+
+def test_a_comparison_value_needs_the_two_values_with_a_status() -> None:
+    # Section 12.7: the difference is null if one of the two values has the status "none".
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["radar"]["ball_speed_mps"] = {
+        "value": None,
+        "uncertainty": None,
+        "status": "none",
+        "confidence": None,
+        "method": None,
+    }
+    problems = check_analysis_object(data)
+    assert any(p.startswith("comparison.radar_ball_difference") for p in problems), problems
+    assert not any("radar_club_difference" in p for p in problems)
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["shot"]["club_speed_mps"] = data["shot"]["spin_axis_deg"]  # status "none"
+    problems = check_analysis_object(data)
+    assert any(p.startswith("comparison.radar_club_difference") for p in problems), problems
+    data["comparison"]["radar_club_difference"] = None
+    assert check_analysis_object(data) == []
+
+
+def test_an_impact_utc_needs_an_impact_us() -> None:
+    # Section 12.6: impact_utc is the same time as impact_us, in computer time.
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["times"]["impact_us"] = None
+    assert any(p.startswith("times.impact_utc") for p in check_analysis_object(data))
+    data["times"]["impact_utc"] = None
+    assert check_analysis_object(data) == []
+
+
+def test_one_camera_gives_no_measured_horizontal_launch_angle() -> None:
+    # Section 12.8: with one camera, shot.hla_deg is "estimated" or "none".
+    one = _examples_of_12_11()[1]
+    one["shot"]["hla_deg"]["status"] = "measured"
+    one["shot"]["hla_deg"]["uncertainty"] = 0.2
+    assert any(p.startswith("shot.hla_deg.status") for p in check_analysis_object(one))
+    two = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    two["shot"]["hla_deg"]["status"] = "measured"
+    assert check_analysis_object(two) == []  # two cameras: a measured HLA is permitted
+
+
+def test_a_flag_that_applies_is_in_examined() -> None:
+    # Section 12.6: a flag that is not in examined was not examined; a flag in flags applies.
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["quality"]["examined"].remove("level_not_confirmed")
+    problems = check_analysis_object(data)
+    assert any("level_not_confirmed" in p and "examined" in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["9999-99-99T99:99:99Z", "2026-02-30T10:00:00Z", "2026-12-20T24:00:00.000000Z"],
+)
+def test_created_utc_is_a_real_date_and_time(value: str) -> None:
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["created_utc"] = value
+    assert any(p.startswith("created_utc") for p in check_analysis_object(data))
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["created_utc"] = "2026-12-20T19:30:36Z"  # without the fraction: permitted
+    assert check_analysis_object(data) == []
+
+
+def test_a_flash_time_is_not_negative() -> None:
+    # Section 4.2: a controller time is a value of esp_timer, which starts at 0.
+    data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    data["times"]["flash_us"] = [-1500, 0, 1500]
+    assert any(p.startswith("times.flash_us") for p in check_analysis_object(data))
+    data["times"]["flash_us"] = [0, 1500]
+    assert check_analysis_object(data) == []
+
+
 def test_the_check_finds_a_result_that_does_not_agree_with_the_values() -> None:
     data = json.loads(EXAMPLE.read_text(encoding="utf-8"))
     data["shot"]["vla_deg"]["status"] = "estimated"
