@@ -1504,7 +1504,7 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
 | `detect` | One frame in, observations out. `find_regions` and `fit_circle` are public for the fixture solver. | Know the flash, read files, keep state between calls |
 | `associate`, `geometry`, `position`, `fit`, `reference`, `club`, `spin`, `spinmodel`, `quality` | One step each. Pure functions: arguments in, return value out. | Do input or output, use a clock |
 | `pipeline` | Calls the steps in sequence. Catches nothing: an exception goes to the caller. | Write files |
-| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin)`), and a failed result after an exception (`failed_json(error, run, origin)`). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
+| `result` | Makes the JSON object of the analysis result (`to_json(result, run, origin, ...)`), and a failed result after an exception (`failed_json(error, run, origin, ...)`). The other arguments are keyword arguments of the caller: the record number, the `session_id`, `created_utc`, `app`, the clock relation, the radar values and `duration_ms` (section 8.9). Section 12 of the shot record format gives the file name, the temporary file and the rename. | Write or change any other file of the record |
 | `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
@@ -1554,6 +1554,15 @@ The time of the steps for one full-size shot (task V4-T4, one CPU thread of the 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
 
 The command reads the session and the records with `flopshot.storage.reader`, selects the calibrations (section 11.1) and calls `analyse_record` for each record. It ignores the `.partial` folders. It takes the session lock while it writes. It writes `analysis.json` if the record has no result, else `analysis_<n>.json`, with `origin` `"replay"` (shot record format, section 12). It writes a summary line for each record: the record number, the status of each value and the flags.
+
+Implementation (task V4-T6, issue #88): `flopshot.analysis.cli`, the command `flopshot-analyse` (`software/host/README.md` gives the options). Additions to the text above:
+
+- **The lock.** The command takes the session lock before it reads the session, and keeps it to the end of the run. A session that an app has open is refused (exit status 3). The command does not wait.
+- **The rule for a newer analysis** (`flopshot.storage.results.decide`). A record that has a result gets a new file only if the analysis is newer than each result that the command can read: `analysis_version`, then `settings_version`, then `detector_version`, compared as version numbers. The same versions: no new file. A result of a newer analysis: no file (shot record format, section 12.2: an older analysis writes outside the record folder). The origin of a result does not count. A file with a later `format_version`, or a version that is not a version number, cannot be compared: no file. `--force` adds a file in all cases.
+- **The calibration.** Until Vision 3 gives the calibration files, `--calibration auto` uses `flopshot.synth.calibration.SyntheticCalibrationProvider` for a session with the synthetic mark (shot record format, section 6.1), and no calibration for another session (section 11.4). The result tells the source: `calibration_id` and `session_calibration_id` are `"synthetic"`, or `null` without a calibration.
+- **Errors.** An exception of the analysis, or a record that cannot be read, gives a result with `result` `"failed"` and the reason in `error` (`result.failed_json`). The next record follows. The exit status is then 1.
+- **The check of the file.** `flopshot.storage.results.check_analysis_object` examines each field of shot record format sections 12.3 to 12.7 before the write. A result that does not agree is not written.
+- The records are analysed one after the other, in one thread.
 
 ### 12.5 Benchmark (task V2-T5)
 

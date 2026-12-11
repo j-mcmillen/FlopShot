@@ -384,6 +384,32 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
 
+### Analysis of a recorded session (flopshot-analyse)
+
+    uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]
+                            [--calibration auto|synthetic|none] [--force] [--utc <time>]
+
+The replay tool (task V4-T6, issue #88). The command does the analysis on each shot record of a recorded session, without the app, and adds an analysis result file to each record: `analysis.json` if the record has no result, else `analysis_<n>.json` (shot record format, section 12). The result has the origin `replay`. The design is in `../docs/vision-design.md`, section 12.4. `python -m flopshot.analysis.cli` is the same command.
+
+| Option | Meaning |
+| --- | --- |
+| `<session folder>` | One session folder. The command ignores the `.partial` folders. A missed-shot record gets no result. |
+| `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
+| `--detector` | The detector of the ball images. Only `classic` (the first detector) at this time. |
+| `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark, else `none`. `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration (the calibration files of Vision 3 do not exist yet); the analysis uses the nominal lens and one camera, the result has `calibration_id` `null`, and the horizontal launch angle has no value. |
+| `--force` | Add a result also to a record that has a result of the same or of a newer analysis. |
+| `--utc` | The time for `created_utc` of the result files (ISO 8601). Default: the time of the computer when each result is complete. |
+
+Rules:
+
+- **The session lock.** The command takes the session lock (`session.lock`) before it reads the session and keeps it to the end. If an app has the session open, the command writes nothing and stops with the exit status 3. It does not wait.
+- **The raw files do not change.** The command adds only the result files. It does not change or delete a file. It writes each result to a temporary file in the record folder, then gives the final name with an operation that does not replace a file (`flopshot.storage.results`). It checks each result against the fields of section 12 of the shot record format before the write.
+- **A newer analysis.** A record that has a result gets a new file only if this analysis is newer than each result of the record: the command compares `analysis_version`, then `settings_version`, then `detector_version`, as version numbers. With the same versions, the record is not analysed again. If a result of a newer analysis is there, the command writes no file into the record folder (section 12.2). The origin of a result does not count. `--force` adds a file in all cases. The earlier files stay.
+- **Errors.** If the analysis of a record stops with an error, or the record cannot be read, the record gets a result with `result` `"failed"` and the reason in `error`. The command then continues with the next record.
+- The command writes a line for each record (the file, `result`, the status of each value and the quality flags) and a summary with the time. The records are analysed one after the other, in one thread. A full-size record takes approximately 0.6 s on the development PC; a record of a session with `--scale 0.25` takes approximately 0.2 s.
+
+Exit status: 0 when each selected shot record has a result (new or already there), 1 when a record had an error (an exception, a record that cannot be read, a write that failed), 2 for a bad argument, 3 when the session cannot be used (not a session folder, in use by an app, cannot be read).
+
 ### Play a synthetic session
 
 The simulated controller can play the records of a synthetic session to the app as live shots (task V2-T7, issue #131). The app then records a new session. Use it to test the app and, later, the analysis with known shots (vision plan, section 4.8).

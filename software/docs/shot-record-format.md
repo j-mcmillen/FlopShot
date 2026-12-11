@@ -772,7 +772,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 The analysis (package `flopshot.analysis`) calculates the shot data of one shot record. This section gives the files that it adds to the record folder.
 Issue #65 is the record of this section.
 
-**Status: draft.** The analysis (Vision 4) does not exist at this time. Only the benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. Until Vision 4, its result has no values (the empty analysis). The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
+**Status: draft.** The benchmark (task V2-T5) writes these files, with the origin `"benchmark"`, into synthetic sessions. The replay tool `flopshot-analyse` (task V4-T6) writes them with the origin `"replay"`. The live analysis in the app (task V5-T1) does not exist at this time. The example session has one example file (section 12.11). The values of the examples are invented: no analysis program made them.
 
 This section gives the encoding and the file mechanics: the file names, the fields, the names of the methods and of the flags, and who writes the file. [The vision design](vision-design.md) gives the rules: the steps of the analysis, the rule of the value status, the rule of each quality flag and the calculation of the confidence. [The vision frames](vision-frames.md) give the frames, the axes and the signs.
 
