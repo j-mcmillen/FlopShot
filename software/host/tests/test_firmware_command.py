@@ -4,13 +4,21 @@ is replaced by a fake runner that gives the output lines of esptool: no hardware
 from __future__ import annotations
 
 import importlib.util
+import signal
 import sys
 import tomllib
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from firmware_fakes import SimFlasher
+from firmware_fakes import (
+    ESPRESSIF_PORT,
+    SilentTransport,
+    SimFlasher,
+    firmware_020_armed,
+    identity_of,
+)
 from firmware_images import ImageSpec, merged_image
 from test_core_safety import is_arm_command
 
@@ -119,6 +127,72 @@ def test_the_user_says_yes_and_the_firmware_is_updated(firmware: Path, server: S
     assert lines[-1].startswith("UPDATED (confirm)") and "0.7.0" in lines[-1]
     assert "  write 100 %" in lines
     assert len(flasher.writes) == 1
+
+
+def test_inspect_tells_to_fit_the_safe_shunt(firmware: Path) -> None:
+    code, lines = _run([str(firmware), "--inspect"])
+    assert code == 0 and any("SAFE shunt (J10 pins 1-2)" in ln for ln in lines)
+
+
+def test_a_recovery_shows_the_warning_before_the_question(firmware: Path) -> None:
+    questions: list[str] = []
+    lines: list[str] = []
+
+    def ask(question: str) -> str:
+        questions.append(question)
+        lines.append("<question>")
+        return "n"
+
+    flasher = SimFlasher(None)
+    port = SilentTransport()
+    code = cli.run(
+        cli.build_parser().parse_args([str(firmware), "--port", "COM5"]),
+        flasher=flasher, interactive=True, ask=ask, out=lines.append,
+        transport_factory=lambda: port, timing=replace(FAST, hello_s=1.0),
+        port_identity=identity_of(ESPRESSIF_PORT),
+    )  # fmt: skip
+    assert code == 6 and flasher.writes == [] and questions
+    warning = next(i for i, ln in enumerate(lines) if ln.startswith("WARNING:"))
+    assert warning < lines.index("<question>")
+    text = lines[warning]
+    assert "cannot read the strobe state" in text and "takes the firmware off the pins" in text
+    assert "SAFE shunt (J10 pins 1-2)" in text
+    assert "stop" not in port.written
+
+
+def test_the_command_refuses_an_old_firmware_without_a_hello(firmware: Path) -> None:
+    flasher = SimFlasher(None)
+    for extra in ([], ["--yes"]):
+        port = firmware_020_armed()
+        code, lines = _run(
+            [str(firmware), "--port", "COM5", *extra], flasher=flasher, interactive=True,
+            ask=lambda q: "y", transport_factory=lambda port=port: port,
+            timing=replace(FAST, hello_s=1.0), port_identity=identity_of(ESPRESSIF_PORT),
+        )  # fmt: skip
+        assert code == 3 and "no hello record" in lines[-1]
+        assert "stop" not in port.written
+    assert flasher.writes == []
+
+
+def test_ctrl_c_has_no_effect_during_the_write(firmware: Path, server: SimServer) -> None:
+    """The command ignores SIGINT from the start of the write to its end, then restores the
+    handler."""
+    before = signal.getsignal(signal.SIGINT)
+    during: list[object] = []
+
+    class Watch(SimFlasher):
+        def write(self, port, path, progress):  # noqa: ANN001, ANN201
+            during.append(signal.getsignal(signal.SIGINT))
+            return super().write(port, path, progress)
+
+    code, lines = _run(
+        [str(firmware), "--port", "COM5", "--yes"], flasher=Watch(server),
+        transport_factory=lambda: TcpTransport("127.0.0.1", server.port), timing=FAST,
+    )  # fmt: skip
+    assert code == 0, lines
+    assert during == [signal.SIG_IGN]
+    assert signal.getsignal(signal.SIGINT) is before
+    assert any("The write cannot be stopped" in ln for ln in lines)
 
 
 def test_the_command_refuses_an_armed_controller(firmware: Path, server: SimServer) -> None:

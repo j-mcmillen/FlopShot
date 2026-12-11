@@ -4,25 +4,40 @@ received: never an arm command."""
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
-from firmware_fakes import SilentTransport, SimFlasher
+import serial.tools.list_ports
+from firmware_fakes import (
+    ESPRESSIF_PORT,
+    UART_BRIDGE_PORT,
+    ConsoleTransport,
+    SilentTransport,
+    SimFlasher,
+    firmware_020_armed,
+    identity_of,
+)
 from firmware_images import ImageSpec, merged_image
 from test_core_safety import is_arm_command
 
+from flopshot.firmware import update as update_module
 from flopshot.firmware.flasher import FlashError, FlashFailure
 from flopshot.firmware.image import FirmwareImage, inspect_bytes
 from flopshot.firmware.update import (
+    ESPRESSIF_USB_JTAG_ID,
     UPDATE_COMMANDS,
     ControllerInfo,
     Outcome,
+    PortIdentity,
     Progress,
     Stage,
     UpdateTiming,
     UpdateTransport,
     check_update_line,
+    lookup_port_identity,
     parse_state,
     read_controller,
     update_firmware,
@@ -160,7 +175,7 @@ def test_a_cancel_at_the_start_does_not_open_the_port(image: FirmwareImage) -> N
     assert opened == [] and flasher.writes == []
 
 
-def test_a_board_without_an_answer_is_updated_as_recovery(image: FirmwareImage) -> None:
+def test_a_silent_espressif_usb_port_is_updated_as_recovery(image: FirmwareImage) -> None:
     ports: list[SilentTransport] = []
 
     def factory() -> Transport:
@@ -169,17 +184,152 @@ def test_a_board_without_an_answer_is_updated_as_recovery(image: FirmwareImage) 
 
     flasher = SimFlasher(None)
     timing = replace(FAST, hello_s=1.0, reconnect_s=1.0)
+    seen: list[Progress] = []
     result = update_firmware(
-        "COM5", image, flasher=flasher, transport_factory=factory, timing=timing
-    )
+        "COM5", image, progress=seen.append, flasher=flasher, transport_factory=factory,
+        timing=timing, port_identity=identity_of(ESPRESSIF_PORT),
+    )  # fmt: skip
     assert result.recovery and result.before is not None and not result.before.answered
-    assert any("recovery" in n for n in result.notes)
+    assert result.before.silent and result.before.usb_id == "303A:1001"
+    assert result.before.recovery_possible
+    assert any("recovery" in n and "SAFE shunt" in n for n in result.notes)
+    assert any("cannot read the strobe state" in p.text for p in seen)
     assert flasher.writes == [("COM5", image.data)]
     # Written and verified, but the silent board gives no hello: not confirmed.
     assert result.outcome is Outcome.NOT_CONFIRMED and result.stage is Stage.RECONNECT
-    assert result.verified is True
-    assert "stop" in ports[0].written  # the console stop before the release
+    assert result.verified is True and not result.stop_sent
+    # Before the write: only the 'info' of the handshake, three times or less. No 'stop'.
+    assert set(ports[0].written) == {"info"} and len(ports[0].written) <= 3
     assert all(check_update_line(line) for p in ports for line in p.written)
+
+
+@pytest.mark.parametrize(
+    ("identity", "words"),
+    [
+        (None, "does not give its USB numbers"),
+        (UART_BRIDGE_PORT, "10C4:EA60"),
+        (PortIdentity(description="Bluetooth link"), "does not give its USB numbers"),
+    ],
+)
+def test_a_silent_port_that_is_not_the_espressif_usb_port_is_refused(
+    image: FirmwareImage, identity: PortIdentity | None, words: str
+) -> None:
+    """The UART connector of a board that is armed on its USB connector is silent: refuse."""
+    port = SilentTransport()
+    flasher = SimFlasher(None)
+    timing = replace(FAST, hello_s=1.0)
+    result = update_firmware(
+        "COM7", image, flasher=flasher, transport_factory=lambda: port, timing=timing,
+        port_identity=identity_of(identity),
+    )  # fmt: skip
+    assert result.outcome is Outcome.REFUSED and result.stage is Stage.CONTROLLER
+    assert words in result.text and "marked USB, not UART" in result.text
+    assert result.before is not None and result.before.silent is True
+    assert not result.before.recovery_possible and not result.stop_sent
+    assert flasher.writes == [] and set(port.written) <= {"info"}
+
+
+def test_a_transport_factory_without_an_identity_gets_no_recovery(image: FirmwareImage) -> None:
+    """A test or simulator port: the identity is not known unless the caller gives it."""
+    port = SilentTransport()
+    timing = replace(FAST, hello_s=1.0)
+    info = read_controller("COM5", transport_factory=lambda: port, timing=timing)
+    assert info.silent is True and info.usb_id is None and not info.recovery_possible
+    assert info.refusal() is not None
+
+
+def test_firmware_0_2_0_armed_is_refused_without_a_write_or_a_stop(image: FirmwareImage) -> None:
+    """Firmware 0.2.0 has 'arm', no hello record and no 'stop'; its 'info' prints "Strobe
+    armed". Also on the Espressif USB port: text without a hello is refused."""
+    for identity in (ESPRESSIF_PORT, None):
+        port = firmware_020_armed()
+        flasher = SimFlasher(None)
+        result = update_firmware(
+            "COM5", image, flasher=flasher, transport_factory=lambda port=port: port,
+            timing=replace(FAST, hello_s=1.0), port_identity=identity_of(identity),
+        )  # fmt: skip
+        assert result.outcome is Outcome.REFUSED and result.stage is Stage.CONTROLLER
+        assert flasher.writes == [] and not result.stop_sent and not result.recovery
+        assert "stop" not in port.written and set(port.written) == {"info"}
+        assert len(port.written) <= 3
+        assert "sends text, but no hello record" in result.text
+        assert "strobe state is not known" in result.text and "esptool-js" in result.text
+        assert "BOOT" in result.text and "RESET" in result.text
+        assert result.before is not None and result.before.silent is False
+        assert result.before.first_text == "> info"
+
+
+def test_a_port_with_bytes_but_no_lines_is_refused(image: FirmwareImage) -> None:
+    """Some bytes without a line end (a different baud rate, a boot message): not silent."""
+    port = ConsoleTransport(noise=b"\x00\xff\x13\x8a")
+    flasher = SimFlasher(None)
+    result = update_firmware(
+        "COM5", image, flasher=flasher, transport_factory=lambda: port,
+        timing=replace(FAST, hello_s=1.0), port_identity=identity_of(ESPRESSIF_PORT),
+    )  # fmt: skip
+    assert result.outcome is Outcome.REFUSED and flasher.writes == []
+    assert result.before is not None and result.before.silent is False
+    assert "stop" not in port.written
+
+
+def test_the_port_identity_comes_from_the_system_list_without_an_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Listed:
+        def __init__(self, device: str, vid: int | None, pid: int | None, text: str) -> None:
+            self.device, self.vid, self.pid, self.description = device, vid, pid, text
+
+    listed = [
+        Listed("COM3", None, None, "Communications Port (COM3)"),
+        Listed("COM5", 0x303A, 0x1001, "USB JTAG/serial debug unit (COM5)"),
+    ]
+    monkeypatch.setattr(serial.tools.list_ports, "comports", lambda: listed)
+    if os.name == "nt":
+        assert lookup_port_identity("com5") == ESPRESSIF_PORT
+    assert lookup_port_identity("COM5") == ESPRESSIF_PORT
+    assert lookup_port_identity("COM3") == PortIdentity(None, None, "Communications Port (COM3)")
+    assert lookup_port_identity("COM9") is None
+    assert ESPRESSIF_PORT.usb_id == ESPRESSIF_USB_JTAG_ID == "303A:1001"
+
+    def broken() -> list[Listed]:
+        raise OSError("no list")
+
+    monkeypatch.setattr(serial.tools.list_ports, "comports", broken)
+    assert lookup_port_identity("COM5") is None
+
+
+def test_a_temporary_file_that_cannot_be_written_is_a_failure_before_the_write(
+    server: SimServer, image: FirmwareImage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(self: Path, data: bytes) -> int:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(update_module.Path, "write_bytes", full)
+    flasher = SimFlasher(server)
+    result = update_firmware(
+        "COM5", image, flasher=flasher, transport_factory=_tcp(server), timing=FAST
+    )
+    assert result.outcome is Outcome.FAILED and result.stage is Stage.WRITE
+    assert not result.write_started and flasher.writes == []
+    assert "No space left" in result.text and "Nothing was written" in result.text
+    assert result.stop_sent and "sent 'stop'" in result.text
+
+
+def test_a_progress_function_that_raises_does_not_stop_the_write(
+    server: SimServer, image: FirmwareImage
+) -> None:
+    def progress(p: Progress) -> None:
+        if p.stage is Stage.WRITE and p.fraction:
+            raise RuntimeError("display fault")
+
+    flasher = SimFlasher(server)
+    result = update_firmware(
+        "COM5", image, progress=progress, flasher=flasher, transport_factory=_tcp(server),
+        timing=FAST,
+    )  # fmt: skip
+    assert result.outcome is Outcome.UPDATED, result.text
+    assert flasher.progress == [0.0, 0.25, 0.5, 0.75, 1.0]
+    assert any("display fault" in n for n in result.notes)
 
 
 def test_a_port_that_does_not_open_is_refused(image: FirmwareImage) -> None:
@@ -383,11 +533,16 @@ def test_the_state_of_the_firmware_texts_and_of_the_simulator() -> None:
         (ControllerInfo("COM5", True, "0.6.0", 4, strobe=None, sequencer="idle"), False),
         (ControllerInfo("COM5", True, "0.6.0", 4, strobe="disarmed", sequencer=None), False),
         (ControllerInfo("COM5", True, "0.6.0", None), False),
-        (ControllerInfo("COM5", False), True),  # the recovery case
-        (ControllerInfo("COM5", False, open_error="busy"), False),
+        (ControllerInfo("COM5", False), False),  # nothing known: no recovery
+        (ControllerInfo("COM5", False, silent=True, usb_id="303A:1001"), True),  # recovery
+        (ControllerInfo("COM5", False, silent=False, usb_id="303A:1001"), False),  # text
+        (ControllerInfo("COM5", False, silent=None, usb_id="303A:1001"), False),
+        (ControllerInfo("COM5", False, silent=True, usb_id="10C4:EA60"), False),  # UART
+        (ControllerInfo("COM5", False, silent=True), False),  # identity not known
+        (ControllerInfo("COM5", False, open_error="busy", silent=True, usb_id="303A:1001"), False),
     ],
 )
-def test_the_update_starts_only_with_a_disarmed_idle_or_silent_controller(
+def test_the_update_starts_only_with_a_disarmed_idle_or_silent_espressif_controller(
     info: ControllerInfo, allowed: bool
 ) -> None:
     assert (info.refusal() is None) is allowed

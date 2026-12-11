@@ -10,21 +10,30 @@ confirmation on the console. A run without a console (input not a terminal) need
 The update sends only ``info``, ``clock``, ``status``, ``shot`` and ``stop`` to the firmware,
 then esptool writes the file (``flopshot.firmware.update``). It never arms the strobe.
 
+During the write, Ctrl+C has no effect (the command says so on the screen): a cut write leaves
+a controller that does not start. The handler of Ctrl+C comes back after the write.
+
 Exit codes: see ``EXIT_CODES`` (also in the README).
 """
 
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from flopshot.firmware.esptool_flasher import EsptoolFlasher
 from flopshot.firmware.flasher import Flasher
 from flopshot.firmware.image import ImageError, inspect_image
 from flopshot.firmware.update import (
+    RECOVERY_WARNING,
+    SAFE_SHUNT_TEXT,
     Outcome,
+    PortLookup,
     Progress,
     Stage,
     TransportFactory,
@@ -69,15 +78,46 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-class _ProgressPrinter:
-    """Prints each new stage text, and the write progress in steps of 10 %."""
+class _InterruptGuard:
+    """Ignores Ctrl+C (SIGINT) from the start of the write to its end. Only in the main
+    thread (the only thread that can set a signal handler)."""
 
     def __init__(self, out: Callable[[str], None]) -> None:
         self._out = out
+        self._old: Any = None
+        self.active = False
+
+    def start(self) -> None:
+        if self.active or threading.current_thread() is not threading.main_thread():
+            return
+        self._old = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.active = True
+        self._out("The write cannot be stopped: Ctrl+C has no effect until the write ends.")
+
+    def restore(self) -> None:
+        if not self.active:
+            return
+        signal.signal(signal.SIGINT, self._old if self._old is not None else signal.SIG_DFL)
+        self.active = False
+
+
+class _ProgressPrinter:
+    """Prints each new stage text, and the write progress in steps of 10 %. Ignores Ctrl+C
+    during the write stage (``guard``)."""
+
+    def __init__(self, out: Callable[[str], None], guard: _InterruptGuard | None = None) -> None:
+        self._out = out
+        self._guard = guard
         self._last_text = ""
         self._last_step = -1
 
     def __call__(self, p: Progress) -> None:
+        if self._guard is not None:
+            if p.stage is Stage.WRITE:
+                self._guard.start()
+            else:
+                self._guard.restore()
         if p.stage is Stage.WRITE and p.fraction is not None:
             step = int(p.fraction * 10)
             if step != self._last_step:
@@ -99,6 +139,7 @@ def run(
     ask: Callable[[str], str] = input,
     interactive: bool | None = None,
     out: Callable[[str], None] = print,
+    port_identity: PortLookup | None = None,
 ) -> int:
     """The command without the argument parse. The keyword arguments are for the tests."""
     try:
@@ -108,6 +149,7 @@ def run(
         return EXIT_REFUSED
     for line in image.report_lines():
         out(line)
+    out(f"NOTICE: {SAFE_SHUNT_TEXT}")
     if args.inspect:
         return EXIT_OK
     if not args.port:
@@ -126,8 +168,9 @@ def run(
             out("REFUSED: no console for the confirmation. Add --yes to update without it.")
             return EXIT_REFUSED
         info = read_controller(
-            args.port, transport_factory=transport_factory, timing=timing, dtr=dtr, rts=rts
-        )
+            args.port, transport_factory=transport_factory, timing=timing, dtr=dtr, rts=rts,
+            port_identity=port_identity,
+        )  # fmt: skip
         refusal = info.refusal()
         if refusal is not None:
             out(f"REFUSED: {refusal}")
@@ -141,6 +184,7 @@ def run(
                 f"The controller on {args.port} does not answer (an empty board, a damaged "
                 "firmware or the ROM download mode). The update can load the file (recovery)."
             )
+            out(f"WARNING: {RECOVERY_WARNING}")
             out(f"Change: unknown firmware to firmware {image.version}.")
         try:
             answer = ask(
@@ -151,16 +195,21 @@ def run(
         if answer.strip().lower() not in ("y", "yes"):
             out("Cancelled. Nothing was written.")
             return EXIT_CANCELLED
-    result = update_firmware(
-        args.port,
-        image,
-        progress=_ProgressPrinter(out),
-        flasher=flasher,
-        transport_factory=transport_factory,
-        timing=timing,
-        dtr=dtr,
-        rts=rts,
-    )
+    guard = _InterruptGuard(out)
+    try:
+        result = update_firmware(
+            args.port,
+            image,
+            progress=_ProgressPrinter(out, guard),
+            flasher=flasher,
+            transport_factory=transport_factory,
+            timing=timing,
+            dtr=dtr,
+            rts=rts,
+            port_identity=port_identity,
+        )
+    finally:
+        guard.restore()
     for note in result.notes:
         out(f"NOTE: {note}")
     out(f"{result.outcome.upper()} ({result.stage}): {result.text}")
