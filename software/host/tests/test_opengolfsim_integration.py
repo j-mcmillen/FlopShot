@@ -357,6 +357,12 @@ def test_a_spin_without_value_follows_the_spin_policy() -> None:
     zero = decide_shot(data, OpenGolfSimConfig(spin_if_none="zero").value_rules())
     assert zero.result is not None and zero.result.spin_rate_rpm == 0.0
     assert zero.notes == (shotvalues.NOTE_SPIN_ZERO,)
+    # A default of 0 (``--spin-if-none 0``) does not say "sent the default 0 rpm".
+    default_zero = decide_shot(
+        data, ValueRules(spin_if_none=shotvalues.SPIN_IF_NONE_DEFAULT, spin_default_rpm=0.0)
+    )
+    assert default_zero.result is not None and default_zero.result.spin_rate_rpm == 0.0
+    assert default_zero.notes == (shotvalues.NOTE_SPIN_ZERO,)
 
 
 @pytest.mark.parametrize(
@@ -603,6 +609,17 @@ def test_persistent_mode_sends_device_ready_spaces_writes_and_reads_events() -> 
         on_status=statuses.append,
         on_event=events.append,
     )
+    # The spacing of the writes is measured where it is decided: at the client, around each
+    # write (the reader thread of the fake server can be late under CPU load).
+    writes: list[tuple[float, float, bytes]] = []
+    real_write = client._write_line
+
+    def timed_write(sock: socket.socket, data: bytes) -> None:
+        start = time.monotonic()
+        real_write(sock, data)
+        writes.append((start, time.monotonic(), bytes(data)))
+
+    client._write_line = timed_write  # type: ignore[method-assign]
     try:
         client.start()
         client.submit(OpenGolfSimShot(150.0, 12.5, -2.5, 0.0, 0.0))
@@ -620,15 +637,12 @@ def test_persistent_mode_sends_device_ready_spaces_writes_and_reads_events() -> 
         assert "connected" in statuses
         assert any(s == "sent: shot echoed" for s in statuses)
         # The spacing of the writes (section 2: two messages in one read buffer give an
-        # error): each message arrives in its own read, and the gap between two messages
-        # at the server is at least MIN_MESSAGE_GAP_S (a margin of 10 ms for the clock).
-        with server._lock:
-            chunks = list(server.raw_chunks)
-            times = list(server.times)
-        assert len(times) >= 3  # device ready, shot, ..., shot
-        assert all(chunk.count(b"\n") <= 1 for chunk in chunks)
-        gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
-        assert min(gaps) >= MIN_MESSAGE_GAP_S - 0.01, gaps
+        # error): each write is one message, and the time from the end of one write to the
+        # start of the next is at least MIN_MESSAGE_GAP_S (a margin of 2 ms for the clock).
+        assert len(writes) >= 3  # device ready, shot, ..., shot
+        assert all(data.count(b"\n") == 1 and data.endswith(b"\n") for _, _, data in writes)
+        gaps = [b[0] - a[1] for a, b in zip(writes, writes[1:], strict=False)]
+        assert min(gaps) >= MIN_MESSAGE_GAP_S - 0.002, gaps
     finally:
         assert client.close() is True
         server.close()
@@ -692,6 +706,8 @@ class _SilentServer:
         self.accepts = 0
         self.ended = 0
         self.shot_lines = 0
+        #: The ball speed (mph) of each shot line, in the order of arrival.
+        self.speeds: list[float] = []
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -711,6 +727,7 @@ class _SilentServer:
 
     def _read(self, conn: socket.socket) -> None:
         conn.settimeout(0.05)
+        buf = b""
         with conn:
             while not self._stop.is_set():
                 try:
@@ -721,8 +738,14 @@ class _SilentServer:
                     break
                 if not chunk:
                     break
+                buf += chunk
                 with self._lock:
                     self.shot_lines += chunk.count(b'"type":"shot"')
+                    while b"\n" in buf:
+                        raw, buf = buf.split(b"\n", 1)
+                        obj = json.loads(raw)
+                        if obj.get("type") == "shot":
+                            self.speeds.append(float(obj["shot"]["ballSpeed"]))
         with self._lock:
             self.ended += 1
 
@@ -773,22 +796,163 @@ def test_configure_returns_at_once_while_the_worker_waits_for_an_answer() -> Non
 
 
 def test_thirty_toggles_leave_no_thread_and_no_connection() -> None:
-    server = _SilentServer()
-    on = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=0.5)
-    off = OpenGolfSimConfig(enabled=False, host="127.0.0.1", port=server.port, timeout_s=0.5)
+    server = _SilentServer()  # never answers: a call that waits on the network takes 10 s
+    on = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=10.0)
+    off = OpenGolfSimConfig(enabled=False, host="127.0.0.1", port=server.port, timeout_s=10.0)
     before = threading.active_count()
     bridge = OpenGolfSimBridge(off)
     try:
-        started = time.monotonic()
+        durations: list[float] = []
         for _ in range(30):
-            bridge.configure(on)
-            bridge.configure(off)
-        assert time.monotonic() - started < 0.5
+            for config in (on, off):
+                started = time.monotonic()
+                bridge.configure(config)
+                durations.append(time.monotonic() - started)
+            if len(durations) == 2:
+                # One shot waits for its answer (up to 10 s) while the output is turned off.
+                bridge.configure(on)
+                assert _wait(lambda: bridge.snapshot().connected, 3.0)
+                assert bridge.send_test_shot(OpenGolfSimShot(140.0, 11.0)) is True
+                assert _wait(lambda: server.shot_lines == 1, 3.0)
+                started = time.monotonic()
+                bridge.configure(off)
+                durations.append(time.monotonic() - started)
+        # No single call waits on the network (a generous bound for a loaded machine).
+        assert max(durations) < 3.0, max(durations)
         assert _wait(lambda: _ogs_threads() == 0, 3.0)
         assert _wait(lambda: server.open_connections() == 0, 3.0)
         # The reader threads of the fake server end with their connections.
         assert _wait(lambda: threading.active_count() == before, 3.0)
     finally:
+        bridge.close()
+        server.close()
+
+
+def _record_of_speed(speed_mph: float) -> int:
+    """The record number of a shot of the tests below (ball speed 60 m/s + the number)."""
+    return round(speed_mph * MPS_PER_MPH - 60.0)
+
+
+def test_each_record_gets_one_true_outcome_when_the_queue_overflows_during_a_shot() -> None:
+    """Review of #180 (F1): record 1 in flight, the queue full: the output dropped record 2,
+    the bridge reported "record 2: sent (no acknowledgement)" and never showed record 1."""
+    server = _SilentServer()  # never answers
+    msgs: list[tuple[str, str]] = []
+    config = OpenGolfSimConfig(
+        enabled=True, host="127.0.0.1", port=server.port, timeout_s=0.8, max_queue=2
+    )
+    bridge = OpenGolfSimBridge(config, on_message=lambda lvl, txt: msgs.append((lvl, txt)))
+    try:
+        assert _wait(lambda: bridge.snapshot().connected, 3.0)
+        assert bridge._submit_result(ShotResult(61.0, 12.0), 1) is True
+        assert _wait(lambda: server.shot_lines == 1, 3.0)  # record 1 waits for its answer
+        for number in range(2, 6):  # 2 and 3 are dropped (the queue holds 2 shots)
+            assert bridge._submit_result(ShotResult(60.0 + number, 12.0), number) is True
+        assert bridge.flush(15.0) is True
+        with server._lock:
+            received = {_record_of_speed(speed) for speed in server.speeds}
+    finally:
+        bridge.close()
+        server.close()
+    outcomes: dict[int, list[str]] = {}
+    for _, text in msgs:
+        if text.startswith("OpenGolfSim record "):
+            number_text, outcome = text.removeprefix("OpenGolfSim record ").split(": ", 1)
+            outcomes.setdefault(int(number_text), []).append(outcome)
+    assert sorted(outcomes) == [1, 2, 3, 4, 5]
+    assert all(len(texts) == 1 for texts in outcomes.values()), outcomes
+    reported_sent = {n for n, texts in outcomes.items() if texts[0].startswith("sent")}
+    assert all("(not sent)" in outcomes[n][0] for n in set(outcomes) - reported_sent), outcomes
+    # The outcome of each record equals what the server received.
+    assert reported_sent == received == {1, 4, 5}
+    assert outcomes[2][0].startswith("send warning: queue full")
+
+
+def test_two_threads_that_configure_together_leave_one_output() -> None:
+    """Review of #180 (F3): the old output was taken out before the new one was assigned; two
+    configure calls at once (a slow retire forces the thread switch) left an output running."""
+
+    class SlowRetire(OpenGolfSimOutput):
+        def close(self, timeout_s: float | None = None) -> bool:
+            if timeout_s == 0.0:  # the retire by configure
+                time.sleep(0.3)
+            return super().close(timeout_s)
+
+    s1 = _SilentServer()
+    s2 = _SilentServer()
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=s1.port),
+        output_factory=SlowRetire,
+    )
+    try:
+        assert _wait(lambda: bridge.snapshot().connected, 3.0)
+        first = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=s2.port)
+        second = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=s1.port, timeout_s=3.0)
+        t1 = threading.Thread(target=bridge.configure, args=(first,))
+        t1.start()
+        time.sleep(0.1)  # t1 is in the slow retire now
+        t2 = threading.Thread(target=bridge.configure, args=(second,))
+        t2.start()
+        t1.join(5.0)
+        t2.join(5.0)
+        assert bridge.config == second
+        output = bridge._output
+        assert output is not None
+        assert (output.port, output.timeout_s) == (s1.port, 3.0)
+        assert _wait(lambda: _ogs_threads() == 1, 3.0)
+        assert _wait(lambda: s2.open_connections() == 0, 3.0)
+    finally:
+        bridge.close()
+    assert _wait(lambda: _ogs_threads() == 0, 3.0)
+    s1.close()
+    s2.close()
+
+
+def test_turning_the_output_off_during_the_spacing_wait_sends_no_shot() -> None:
+    """Review of #180 (F4): the worker took the shot, waited for the spacing and wrote it after
+    "off". The shot is reported as not sent."""
+    server = _SilentServer()
+    msgs: list[tuple[str, str]] = []
+    in_wait = threading.Event()
+    release = threading.Event()
+
+    def factory(*args: Any, **kwargs: Any) -> OpenGolfSimOutput:
+        output = OpenGolfSimOutput(*args, **kwargs)
+        real_send_shot = output._send_persistent_shot
+        real_space = output._space_write
+        shot_phase = threading.Event()
+
+        def send_shot(*a: Any) -> float:
+            shot_phase.set()
+            return real_send_shot(*a)
+
+        def held_space(last_write_t: float) -> None:
+            if shot_phase.is_set():
+                in_wait.set()
+                release.wait(5.0)
+            real_space(last_write_t)
+
+        output._send_persistent_shot = send_shot  # type: ignore[method-assign]
+        output._space_write = held_space  # type: ignore[method-assign]
+        return output
+
+    on = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=1.0)
+    bridge = OpenGolfSimBridge(
+        on, output_factory=factory, on_message=lambda lvl, txt: msgs.append((lvl, txt))
+    )
+    try:
+        assert _wait(lambda: bridge.snapshot().connected, 3.0)
+        assert bridge._submit_result(ShotResult(61.0, 12.0), 1) is True
+        assert in_wait.wait(3.0)
+        bridge.configure(OpenGolfSimConfig(enabled=False, host="127.0.0.1", port=server.port))
+        release.set()
+        assert _wait(lambda: _ogs_threads() == 0, 3.0)
+        time.sleep(0.3)  # the time for bytes to arrive at the server
+        assert server.shot_lines == 0
+        assert ("info", "OpenGolfSim record 1: send failed (not sent): output closed.") in msgs
+        assert bridge.snapshot().state == "disabled"
+    finally:
+        release.set()
         bridge.close()
         server.close()
 
