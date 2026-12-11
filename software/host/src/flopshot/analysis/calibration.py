@@ -7,16 +7,21 @@ synthetic session knows.
 
 Task V4-T1 (issue #83) makes this module with the types of sections 6.5 and 6.6 and the range
 of the ball radius of sections 11.2 and 11.3 (the detector needs it). Task V4-T2 (issue #84)
-adds ``MovementStatus`` (section 6.7, a field of the analysis input of section 6.4). The later
-tasks add the selection of section 11.1.
+adds ``MovementStatus`` (section 6.7, a field of the analysis input of section 6.4). Task V4-T4
+(issue #86) adds the provider interface (``CalibrationProvider``, ``RecordCalibration``) and the
+two rules of section 11.1 that apply to one given session calibration
+(``applicable_session_calibration``). Vision 3 adds the selection of the newest session
+calibration before the record.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Literal
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 import numpy as np
 
@@ -29,6 +34,12 @@ from flopshot.analysis.types import (
     IMAGE_WIDTH_PX,
     Camera,
 )
+
+if TYPE_CHECKING:
+    from flopshot.storage.model import ShotRecord
+    from flopshot.storage.reader import SessionData
+
+log = logging.getLogger(__name__)
 
 #: The range of the ball radius for the detector, relative to the radius at the distance of
 #: the session calibration (section 11.2, first values). The ball moves toward or away from
@@ -151,6 +162,59 @@ class MovementStatus:
     def __post_init__(self) -> None:
         if self.movement not in MOVEMENT_VALUES:
             raise ValueError(f"movement must be one of {', '.join(MOVEMENT_VALUES)}")
+
+
+# --- The calibration input of one record (task V4-T4) -------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class RecordCalibration:
+    """The calibration values of one record: the input fields ``camera_calibration``,
+    ``session_calibration`` and ``movement`` of ``AnalysisInput`` (section 6.4)."""
+
+    camera_calibration: CameraCalibration | None = None
+    session_calibration: SessionCalibration | None = None
+    movement: MovementStatus = field(default_factory=lambda: MovementStatus("not_run"))
+
+
+@runtime_checkable
+class CalibrationProvider(Protocol):
+    """The source of the calibration values of a record (task V4-T4; owner decision of
+    Vision 4).
+
+    ``flopshot.analysis.record_input`` asks a provider for the values of each record. Two
+    providers give the same types: ``flopshot.synth.calibration.SyntheticCalibrationProvider``
+    (from what a synthetic session knows) and later the calibration records of Vision 3 (tasks
+    V3-T2, V3-T5, V3-T7: the selection of section 11.1 and the movement status). The analysis
+    itself never reads ``truth.json`` (section 4.3).
+    """
+
+    def calibration(
+        self, session: SessionData, record_dir: Path, record: ShotRecord
+    ) -> RecordCalibration: ...
+
+
+def applicable_session_calibration(
+    camera_calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None,
+) -> SessionCalibration | None:
+    """The session calibration that applies (section 11.1), of the one that the provider gave:
+    none with the status ``"fail"``, and none that used a different camera calibration (a
+    warning in the log)."""
+    if session_calibration is None or session_calibration.status == "fail":
+        return None
+    if (
+        camera_calibration is not None
+        and session_calibration.calibration_id != camera_calibration.calibration_id
+    ):
+        log.warning(
+            "the session calibration %s used the camera calibration %s, not %s: it does not apply",
+            session_calibration.session_calibration_id,
+            session_calibration.calibration_id,
+            camera_calibration.calibration_id,
+        )
+        return None
+    return session_calibration
 
 
 def ball_radius_px(distance_m: float, focal_px: float = FOCAL_NOMINAL_PX) -> float:

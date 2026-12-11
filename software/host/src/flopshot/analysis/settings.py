@@ -15,8 +15,9 @@ from dataclasses import dataclass
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
 #: search limits, the launch time from the hints. 0.3.0: the values of the position step
-#: (section 8.3, task V4-T3).
-SETTINGS_VERSION = "0.3.0"
+#: (section 8.3, task V4-T3). 0.4.0: the values of the fit and of the reference step (sections
+#: 8.4 and 8.5, task V4-T4).
+SETTINGS_VERSION = "0.4.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,3 +146,26 @@ class AnalysisSettings:
     #: ``"radius"`` is then at least this part of the radius (the bias of an edge fit, section
     #: 7.3 step 7).
     rest_saturated_r_sigma_ratio: float = 0.02
+
+    # --- Step 4: fit (section 8.4) ---
+    #: With this number of positions or more, the fit can remove one outlier (step 4).
+    fit_outlier_min_positions: int = 4
+    #: The largest ``chi2_per_dof`` of the fit. Above it the fit removes the position with the
+    #: largest normalised residual one time; if it stays above, the fit is rejected.
+    fit_chi2_per_dof_max: float = 9.0
+    #: The permitted ball speed of the fit (m/s). A full swing or a chip cannot give a speed
+    #: outside this range: the fit is rejected (section 8.4, cases that fail).
+    fit_speed_min_mps: float = 3.0
+    fit_speed_max_mps: float = 90.0
+    #: The largest horizontal angle of the velocity from the target line, to either side
+    #: (degrees). A larger angle (also a ball that goes backward) rejects the fit.
+    fit_side_max_deg: float = 60.0
+    #: Newton iterations of the launch time (step 5) and the time step below which they stop (s).
+    launch_iterations: int = 8
+    launch_tolerance_s: float = 1e-9
+
+    # --- Step 5: reference (section 8.5) ---
+    #: The uncertainty of the aim and of the level of the nominal orientation (degrees), used
+    #: without a session calibration (sections 8.5 and 11.3).
+    nominal_aim_sigma_deg: float = 3.0
+    nominal_level_sigma_deg: float = 3.0

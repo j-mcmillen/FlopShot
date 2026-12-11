@@ -5,8 +5,11 @@ constants of section 6.2, ``Circle`` (section 6.4) and the output types of the d
 (section 7.2). Task V4-T2 (issue #84) adds ``Flash`` (section 6.3), ``AnalysisInput`` (section
 6.4), ``RadarValues`` (section 8.6, a field of the input) and the output types of the associate
 step (section 8.2). Task V4-T3 (issue #85) adds the output types of the position step
-(section 8.3): ``BallPosition``, ``BallAtRest``, ``BallPositions`` and ``PositionFailure``. The
-later tasks of Vision 4 add the other types of sections 8 here (vision-design.md section 12.1).
+(section 8.3): ``BallPosition``, ``BallAtRest``, ``BallPositions`` and ``PositionFailure``.
+Task V4-T4 (issue #86) adds the output of the fit (``BallFit``, ``FitResidual``, ``FitChecks``,
+section 8.4), of the reference step (``LaunchAngles``, section 8.5), the value types of the
+quality step (``ShotValue``, ``QualityFlag``, ``Quality``, section 8.8) and ``AnalysisResult``
+(section 12.2). The later tasks of Vision 4 add the other types of section 8 here (section 12.1).
 
 Conventions (section 6.1): each type is a frozen data class with slots. The image coordinates
 are pixels: ``x`` to the right, ``y`` down, (0, 0) at the centre of the top-left pixel
@@ -419,6 +422,245 @@ class BallPositions:
     #: True if the step used the nominal lens (no camera calibration, or a calibration of
     #: another image size, section 11.4). Then only camera A gives positions.
     nominal_lens: bool = False
+
+
+# --- The output of the fit (section 8.4) --------------------------------------------------------
+
+#: The state of a fit (an addition of task V4-T4). ``"ok"``: a velocity that passed the checks
+#: of section 8.4. ``"rejected"``: a velocity that the checks of section 8.4 (cases that fail)
+#: reject; the values stay in the type for the debug view, the quality step gives no value.
+#: ``"none"``: no velocity (fewer than 2 usable positions, or a singular fit).
+FitStatus = Literal["ok", "rejected", "none"]
+
+#: Why a fit is ``"rejected"`` or ``"none"``. ``few_positions``: fewer than 2 usable positions.
+#: ``singular``: the normal matrix of the fit cannot be inverted (for example two positions at
+#: the same time). ``speed``: the speed is outside ``fit_speed_min_mps`` to
+#: ``fit_speed_max_mps``. ``direction``: the horizontal angle from the target line is more than
+#: ``fit_side_max_deg``. ``chi2``: ``chi2_per_dof`` stays more than ``fit_chi2_per_dof_max``
+#: after the removal of one outlier.
+FitReason = Literal["few_positions", "singular", "speed", "direction", "chi2"]
+
+
+@dataclass(frozen=True, slots=True)
+class FitResidual:
+    """The residual of one position of the fit (an addition of task V4-T4)."""
+
+    frame: int
+    flash: int | None
+    t_us: float
+    #: The position less the fitted path at ``t_us`` (m, unit frame).
+    residual_m: np.ndarray
+    #: ``residual^T  p_unit_cov^-1  residual``: a chi-square with 3 degrees of freedom less the
+    #: share of the 6 unknowns.
+    chi2: float
+
+
+@dataclass(frozen=True, slots=True)
+class FitChecks:
+    """Evidence of the fit that does not come from the residual (an addition of task V4-T4).
+    The quality step (task V4-T5) uses these numbers, for example to find a wrong flash number
+    that the associate step did not flag (section 8.2, cases that fail). ``None``: not known.
+    """
+
+    #: The distance from the centre of the ball at rest to the fitted path at ``launch_us`` (m).
+    #: The path of a correct fit passes the ball at rest.
+    rest_miss_m: float | None = None
+    #: The same distance normalised with its covariance (the fit and the ball at rest), in the
+    #: plane perpendicular to the path: a chi-square with 2 degrees of freedom.
+    rest_miss_chi2: float | None = None
+    #: The number of flashes of the frame before ``launch_us``. The associate step gives the
+    #: number of flashes at rest from the brightness (``BallAtRest.flashes_at_rest``): they must
+    #: agree.
+    flashes_before_launch: int | None = None
+    #: The number of flashes between ``launch_us`` and the first position of the fit. More than
+    #: 0: a ball image of the shot is missing, or a flash number is wrong.
+    flashes_skipped: int | None = None
+    #: The time from ``launch_us`` to the first position of the fit (us). It must be more than
+    #: 0 and, if ``flashes_skipped`` is 0, less than the interval between two flashes.
+    launch_lead_us: float | None = None
+    #: ``launch_us`` less the launch time from the microphone (the impact time plus
+    #: ``contact_half_us``), in us.
+    mic_launch_difference_us: float | None = None
+    #: (ball speed - radar ball speed) / radar ball speed. The side radar measures a part of the
+    #: speed: the ball speed must not be much less than the radar speed (section 8.2 step 5).
+    radar_ball_difference: float | None = None
+    #: (ball speed - radar ball speed) / the combined standard uncertainty. ``None`` without the
+    #: uncertainty of the radar speed.
+    radar_ball_z: float | None = None
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class BallFit:
+    """The output of the fit (section 8.4).
+
+    The fields after ``gravity`` are additions of task V4-T4. With the status ``"none"`` the
+    values of the velocity are ``None``.
+    """
+
+    #: The reference time of the fit: ``launch_us`` if known, else the time of the first
+    #: position (controller us). ``None`` without a fit.
+    t0_us: float | None
+    #: The position of the ball at ``t0_us`` (m, unit frame).
+    p_unit_m: np.ndarray | None
+    #: The velocity of the ball at ``t0_us`` (m/s, unit frame).
+    v_unit_mps: np.ndarray | None
+    #: The covariance of ``v_unit_mps`` (m^2/s^2).
+    v_unit_cov: np.ndarray | None
+    #: ``|v_unit_mps|`` and its standard uncertainty (m/s).
+    ball_speed_mps: float | None
+    ball_speed_sigma_mps: float | None
+    #: The time when the fitted path passes the centre of the ball at rest (controller us), and
+    #: its standard uncertainty. ``None`` without a ball at rest.
+    launch_us: float | None
+    launch_sigma_us: float | None
+    #: The number of positions that the fit used.
+    n_positions: int
+    #: The flash numbers of the positions that the fit removed (outlier or not usable).
+    removed: tuple[int | None, ...]
+    #: The sum of the squared normalised residuals divided by the degrees of freedom
+    #: (3 n - 6). ``None`` for 2 positions.
+    chi2_per_dof: float | None
+    #: True if the fit included gravity (only with a session calibration).
+    gravity: bool
+    status: FitStatus = "none"
+    reason: FitReason | None = None
+    #: The method of the positions: ``"stereo"``, ``"radius"`` or ``"none"``.
+    method: Literal["stereo", "radius", "none"] = "none"
+    #: The camera of the radius method, else ``None``.
+    radius_camera: Camera | None = None
+    #: The covariance of ``p_unit_m`` (m^2).
+    p_unit_cov: np.ndarray | None = None
+    #: The residual of each position that the fit used.
+    residuals: tuple[FitResidual, ...] = ()
+    #: The evidence that does not come from the residual (for the quality step).
+    checks: FitChecks = field(default_factory=FitChecks)
+
+    @property
+    def ok(self) -> bool:
+        return self.status == "ok"
+
+
+# --- The output of the reference step (section 8.5) ---------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class LaunchAngles:
+    """The output of the reference step (section 8.5)."""
+
+    #: The velocity in the target frame (m/s) and its covariance (m^2/s^2).
+    v_target_mps: np.ndarray
+    v_target_cov: np.ndarray
+    #: The vertical launch angle and its standard uncertainty (degrees): the fit and the level.
+    vla_deg: float
+    vla_sigma_deg: float
+    #: The horizontal launch angle and its standard uncertainty (degrees): the fit, the aim and
+    #: the level. ``None`` for a vertical velocity (vision-frames.md section 8.2).
+    hla_deg: float | None
+    hla_sigma_deg: float | None
+    #: ``"session_calibration"`` or ``"nominal"``.
+    orientation_source: Literal["session_calibration", "nominal"]
+    #: The session calibration that the step used.
+    session_calibration_id: str | None
+    #: The part of the uncertainty from the fit only (degrees). Additions of task V4-T4.
+    vla_fit_sigma_deg: float = 0.0
+    hla_fit_sigma_deg: float | None = None
+
+
+# --- The output of the quality step (section 8.8) -----------------------------------------------
+
+#: The shot data keys, in the sequence of shot record format section 12.5.
+SHOT_KEYS: tuple[str, ...] = (
+    "ball_speed_mps",
+    "vla_deg",
+    "hla_deg",
+    "club_speed_mps",
+    "spin_rate_rpm",
+    "spin_axis_deg",
+)
+
+ValueStatus = Literal["measured", "estimated", "none"]
+
+
+@dataclass(frozen=True, slots=True)
+class ShotValue:
+    """One value of the shot data (section 8.8; shot record format section 12.4)."""
+
+    key: str
+    #: The value, ``None`` if the status is ``"none"``.
+    value: float | None = None
+    #: The standard uncertainty (k = 1), ``None`` if the status is ``"none"``.
+    uncertainty: float | None = None
+    status: ValueStatus = "none"
+    #: 0 to 1 (section 10.4), ``None`` if the status is ``"none"``.
+    confidence: float | None = None
+    #: ``"stereo"``, ``"radius"``, ``"ball_depth"``, ``"pattern"`` or ``"model"``; ``None`` if
+    #: the status is ``"none"``.
+    method: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class QualityFlag:
+    """One quality flag (section 8.8). A flag is for the full result."""
+
+    name: str
+    keys: tuple[str, ...] = ()
+    value: float | int | str | None = None
+    text: str = ""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class Quality:
+    """The output of the quality step (section 8.8)."""
+
+    #: The flags that apply, in the sequence of the table of section 10.1.
+    flags: tuple[QualityFlag, ...]
+    #: The names of all the flags that this version of the analysis examined.
+    examined: tuple[str, ...]
+    #: The six values of the shot data.
+    values: Mapping[str, ShotValue]
+    #: ``"ok"``, ``"partial"`` or ``"failed"``.
+    result: Literal["ok", "partial", "failed"]
+
+
+# --- The result of the analysis (section 12.2) --------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class AnalysisResult:
+    """The result of ``analyse_record`` (section 12.2).
+
+    The benchmark reads it by the names of the design (``flopshot.benchmark.interface``). The
+    fields after ``spin`` are additions of task V4-T4.
+    """
+
+    analysis_version: str
+    settings_version: str
+    detector: str
+    detector_version: str
+    calibration_id: str | None
+    session_calibration_id: str | None
+    level_reference: str | None
+    pointing_sigma_deg: float | None
+    quality: Quality
+    ball_at_rest: BallAtRest | None
+    #: The output of each step. In the memory only (section 8.9).
+    detections: tuple[FrameDetections, ...]
+    association: Association | None
+    positions: BallPositions | None
+    fit: BallFit | None
+    angles: LaunchAngles | None
+    #: The club step (task V6-T1) and the spin (task V4-T8, Vision 8) do not exist yet: None.
+    club: object | None = None
+    spin: object | None = None
+    #: The cameras of the positions of the fit: ``("a", "b")``, one camera, or empty
+    #: (``cameras_used`` of ``analysis.json``, section 8.9).
+    cameras_used: tuple[Camera, ...] = ()
+    #: A note for each camera (``cameras.<x>.text`` of ``analysis.json``).
+    camera_text: Mapping[Camera, str] = field(default_factory=dict)
+    #: ``Association.ambiguous`` and its reasons, carried to the result: the flash numbers of the
+    #: positions are not certain (section 8.2). The quality step (task V4-T5) sets the flag.
+    ambiguous: bool = False
+    ambiguous_reasons: tuple[str, ...] = ()
 
 
 def _largest_sigma(cov: np.ndarray) -> float:
