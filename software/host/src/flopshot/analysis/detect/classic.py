@@ -2,7 +2,7 @@
 
 Steps (all thresholds are first values):
 
-1. to 3. The region stage, ``regions.find_regions``.
+1. to 3a. The region stage, ``regions.find_regions``.
 4. Edge points (``edge_points``): from the centre of the region, 64 radial lines. On each line
    the image is sampled (bicubic, 0.25 px steps) from 0.4 to 1.6 times the radius of the
    region. The edge is the maximum of the falling gradient along the line, with a parabola
@@ -43,7 +43,31 @@ Steps (all thresholds are first values):
 9. Club head: a region that gives no ball and that has an area of 2 ball images or more
    (``pi x r^2`` with ``r`` the middle of the radius range of the context). The first version
    gives the centre of the region and its box, with ``confidence`` 0.5. Task V6-T1 gives the
-   club head detector.
+   club head detector. A piece of step 3a is never a club head (it is the mat).
+10. A region with more than one ball image (``balls_in_region``, version 1.2.0). The region
+   can have more than one image if it is ``merged`` (step 3), if steps 4 to 6 give no circle,
+   or if more than 0.08 x the area of the circle of step 5 is region pixels more than 2 px
+   outside it (a tee: 0.02 to 0.03; a second image 16 px to 27 px away: 0.13 or more). Then:
+
+   - Edge candidates (``edge_candidates``): 128 radial lines from the centre of the region,
+     on each the 3 largest maxima of the falling gradient (also the edge of one image inside
+     another one).
+   - Circles (``_circle_search``): a random sample search with a fixed seed. A circle through
+     3 candidates gets a score: the number of lines with a candidate within 0.04 x ``r`` (not
+     below 1.5 px). In the order of the score, the fit of step 5 with these candidates, and
+     the gate of step 6 (the arc as 64 angle bins). A rejected circle does not take its
+     candidates. At most 4 circles; a circle less than 0.2 x ``ball_r_min_px`` from one found
+     before is the same image. Up to 3 passes: a next pass starts from the centre of the
+     region pixels outside the circles found (an image at the end of a chain).
+   - If there are 2 circles or more (or one circle with more than 0.08 of its area outside
+     it): the refinement of step 6a for each circle, without the pixels inside the other
+     circles (2 px larger). Only a refined circle is kept (a circle through the edges of two
+     images does not fit the model of one lit sphere). Each observation has ``merged`` true,
+     and its uncertainty gets the merged part ``0.02 x r`` (as the bias of step 5): the error
+     of a refined merged circle was 0.01 px to 0.2 px and once 1.4 px on synthetic frames. The
+     circle of steps 4 to 8 is also kept (``merged`` true) if it is not near a kept circle.
+   - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
+     0.08 of its area is outside it.
 
 A region that is ``merged`` (step 3) can still give one observation, with ``merged`` true
 (section 7.3, "Cases that fail").
@@ -54,7 +78,7 @@ No I/O, no state between calls (section 7.1). NumPy and OpenCV only.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -66,7 +90,7 @@ from flopshot.analysis.detect.regions import Region, RegionSearch, find_regions
 from flopshot.analysis.types import BallObservation, ClubObservation, FrameDetections
 
 DETECTOR_NAME = "classic"
-DETECTOR_VERSION = "1.1.0"
+DETECTOR_VERSION = "1.2.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -109,6 +133,36 @@ CONFIDENCE_CONTRAST = 80.0
 #: Step 9: a club head has an area of this many ball images or more, and this confidence.
 CLUB_MIN_BALL_AREAS = 2.0
 CLUB_CONFIDENCE = 0.5
+#: Step 10, a region with more than one ball image: the region pixels more than
+#: ``MERGED_OUTSIDE_PX`` outside the circle, relative to the area of the circle, above which
+#: the region has more than the ball image of the circle (a tee: 0.02 to 0.03; a second ball
+#: image 20 px away: 0.11 to 0.24).
+MERGED_OUTSIDE_PX = 2.0
+MERGED_OUTSIDE_MAX = 0.08
+#: Step 10: the radial lines of the edge candidates, the maxima on each line, and how far the
+#: lines go past half the diagonal of the box of the region (relative to ``ball_r_max_px``).
+MERGED_RAYS = 128
+MERGED_PEAKS_PER_RAY = 3
+MERGED_REACH_FRACTION = 0.3
+#: Step 10: the most passes of the search (a next pass starts from the centre of the region
+#: pixels outside the circles found).
+MERGED_PASSES = 3
+#: Step 10: the circle search. The trials of each circle, the seed of the random sample, the
+#: tolerance of a candidate on a circle (relative to ``r``, not below the minimum in px), the
+#: most circles, and the smallest distance between two centres (relative to ``ball_r_min_px``;
+#: a circle nearer to a circle found before is the edge of the light inside the same image).
+MERGED_TRIALS = 400
+MERGED_TRIES = 40
+MERGED_SEED = 0
+MERGED_TOLERANCE_FRACTION = 0.04
+MERGED_TOLERANCE_MIN_PX = 1.5
+MERGED_MAX_CIRCLES = 4
+MERGED_SEPARATION_FRACTION = 0.2
+#: Step 10: the refinement of one circle does not use the pixels inside the other circles, each
+#: this much larger (px).
+MERGED_MASK_MARGIN_PX = 2.0
+#: Step 10: the part of the uncertainty of a ball image in a merged region, relative to ``r``.
+MERGED_SIGMA_FRACTION = 0.02
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -269,14 +323,18 @@ def _refine(
     search: RegionSearch,
     edges: EdgePoints,
     fit: CircleFit,
+    exclude: np.ndarray | None = None,
 ) -> _Refined | None:
     """Step 6a and its gates: the refined circle, or ``None`` if it is not used."""
+    use = _fit_mask(search, region, edges, fit)
+    if exclude is not None:
+        use &= ~exclude
     shaded = shading.refine_circle(
         image,
         fit.x,
         fit.y,
         fit.r,
-        use=_fit_mask(search, region, edges, fit),
+        use=use,
         background=search.background_level,
         camera_model=context.camera_model,
     )
@@ -302,6 +360,16 @@ def ball_in_region(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
 ) -> BallObservation | None:
     """Steps 4 to 8 for one region: the ball observation, or ``None``."""
+    step5 = _edge_circle(image, region, context, search)
+    if step5 is None:
+        return None
+    return _observe(image, region, context, search, *step5)
+
+
+def _edge_circle(
+    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
+) -> tuple[EdgePoints, CircleFit] | None:
+    """Steps 4 to 6 for one region: the edge points and the accepted circle of step 5."""
     r0 = min(max(region.radius_px, context.ball_r_min_px), context.ball_r_max_px)
     contrast0 = region_contrast(image, region, search)
     edges = edge_points(image, region.x, region.y, r0, min_gradient=edge_threshold(contrast0))
@@ -313,9 +381,24 @@ def ball_in_region(
         return None
     if not _accept(fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * fit.r):
         return None
+    return edges, fit
+
+
+def _observe(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    edges: EdgePoints,
+    fit: CircleFit,
+    exclude: np.ndarray | None = None,
+) -> BallObservation | None:
+    """Steps 6a to 8 for the accepted circle ``fit`` of step 5. ``exclude``: pixels that the
+    refinement must not use (bool, the shape of the image; the other ball images of a merged
+    region)."""
     background = search.background_level
     # Step 6a: the shading refinement (module ``shading``) and its gates.
-    refined = _refine(image, region, context, search, edges, fit)
+    refined = _refine(image, region, context, search, edges, fit, exclude)
     if refined is not None:
         cx, cy, cr = refined.x, refined.y, refined.r
         centre_sigma, r_sigma = refined.centre_sigma_px, refined.r_sigma_px
@@ -352,6 +435,285 @@ def ball_in_region(
         merged=region.merged,
         refined=refined is not None,
     )
+
+
+# --- Step 10: a region with more than one ball image ---------------------------------------
+
+
+def outside_fraction(
+    search: RegionSearch, region: Region, circles: list[tuple[float, float, float]]
+) -> float:
+    """The pixels of ``region`` that are more than ``MERGED_OUTSIDE_PX`` outside each circle
+    ``(x, y, r)``, divided by the area of the first circle (pi x r^2)."""
+    rest = _outside_pixels(search, region, circles)
+    count = 0 if rest is None else rest[2]
+    return count / (math.pi * circles[0][2] ** 2)
+
+
+def _outside_pixels(
+    search: RegionSearch, region: Region, circles: list[tuple[float, float, float]]
+) -> tuple[float, float, int] | None:
+    """The centre (x, y) and the number of the pixels of ``region`` that are more than
+    ``MERGED_OUTSIDE_PX`` outside each circle ``(x, y, r)``; ``None`` if there is none."""
+    labels = search.labels
+    assert labels is not None
+    x0, x1 = round(region.box_x_min + 0.5), round(region.box_x_max + 0.5)
+    y0, y1 = round(region.box_y_min + 0.5), round(region.box_y_max + 0.5)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    out = labels[y0:y1, x0:x1] == region.label
+    for x, y, r in circles:
+        out &= (xx - x) ** 2 + (yy - y) ** 2 > (r + MERGED_OUTSIDE_PX) ** 2
+    n = int(np.count_nonzero(out))
+    if n == 0:
+        return None
+    return float(xx[out].mean()), float(yy[out].mean()), n
+
+
+def edge_candidates(
+    image: np.ndarray, x: float, y: float, reach: float, min_gradient: float
+) -> tuple[EdgePoints, np.ndarray]:
+    """Step 10, edge candidates: on ``MERGED_RAYS`` radial lines from ``(x, y)`` to ``reach``,
+    the ``MERGED_PEAKS_PER_RAY`` largest local maxima of the falling gradient (more than
+    ``min_gradient``), sub-pixel as in step 4. Also the edge of a ball image inside another one
+    (the grey level falls from the sum of the two images to one image). Returns the points and
+    the index of the line of each point."""
+    img = np.asarray(image, dtype=np.float32)
+    angles = np.linspace(0.0, 2.0 * math.pi, MERGED_RAYS, endpoint=False)
+    s = np.arange(2.0, max(reach, 4.0), EDGE_STEP_PX)
+    ca, sa = np.cos(angles), np.sin(angles)
+    prof = _sample(img, x + np.outer(ca, s), y + np.outer(sa, s))
+    grad = -np.gradient(prof, EDGE_STEP_PX, axis=1)
+    g0, g1, g2 = grad[:, :-2], grad[:, 1:-1], grad[:, 2:]
+    score = np.where((g1 > g0) & (g1 >= g2) & (g1 > min_gradient), g1, -np.inf)
+    best = np.argsort(-score, axis=1)[:, :MERGED_PEAKS_PER_RAY]
+    rows = np.repeat(np.arange(MERGED_RAYS), best.shape[1])
+    i = best.ravel() + 1
+    keep = np.isfinite(score[rows, i - 1])
+    rows, i = rows[keep], i[keep]
+    a, b, c = grad[rows, i - 1], grad[rows, i], grad[rows, i + 1]
+    den = a - 2.0 * b + c
+    off = np.where(den < 0.0, 0.5 * (a - c) / np.where(den < 0.0, den, -1.0), 0.0)
+    rr = s[i] + off * EDGE_STEP_PX
+    pts = np.stack([x + rr * ca[rows], y + rr * sa[rows]], axis=1)
+    return EdgePoints(pts, b, angles[rows]), rows
+
+
+def _three_point_circles(p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The circles through the three points of each row of ``p`` (m, 3, 2): x, y, r (NaN if
+    the points are on a line)."""
+    a, b, c = p[:, 0], p[:, 1], p[:, 2]
+    d = 2.0 * (
+        a[:, 0] * (b[:, 1] - c[:, 1])
+        + b[:, 0] * (c[:, 1] - a[:, 1])
+        + c[:, 0] * (a[:, 1] - b[:, 1])
+    )
+    d = np.where(np.abs(d) > 1e-9, d, np.nan)
+    na, nb, nc = (a * a).sum(1), (b * b).sum(1), (c * c).sum(1)
+    ux = (na * (b[:, 1] - c[:, 1]) + nb * (c[:, 1] - a[:, 1]) + nc * (a[:, 1] - b[:, 1])) / d
+    uy = (na * (c[:, 0] - b[:, 0]) + nb * (a[:, 0] - c[:, 0]) + nc * (b[:, 0] - a[:, 0])) / d
+    return ux, uy, np.hypot(a[:, 0] - ux, a[:, 1] - uy)
+
+
+def _binned_arc(fit: CircleFit, points: np.ndarray) -> CircleFit:
+    """``fit`` with the arc of its kept points as ``EDGE_RAYS`` angle bins seen from its centre:
+    the number of bins with a point x (360 / ``EDGE_RAYS``) degrees. The arc of
+    ``fit_circle`` limits each step to the median step; the candidates of step 10 are not at
+    equal steps (up to 3 on one line, from a point that is not the centre), thus its median
+    step is too small."""
+    p = points[fit.inliers]
+    ang = np.arctan2(p[:, 1] - fit.y, p[:, 0] - fit.x)
+    bins = np.floor((ang + math.pi) / (2.0 * math.pi) * EDGE_RAYS).astype(int) % EDGE_RAYS
+    return replace(fit, arc_deg=np.unique(bins).size * 360.0 / EDGE_RAYS)
+
+
+def _circle_search(
+    cand: EdgePoints, rays: np.ndarray, context: DetectContext, before: list[CircleFit]
+) -> list[tuple[CircleFit, EdgePoints]]:
+    """Step 10, the circles: a random sample search (fixed seed, thus the same result each
+    time). Each trial is the circle through 3 free candidates; its score is the number of
+    radial lines with a free candidate within the tolerance. In the order of the score, a trial
+    gets the fit of step 5 with the free candidates near it. The first fit that passes the loose
+    gate of step 6, and that is not near a circle found before, is kept, and its candidates are
+    then not free. A rejected fit does not take its candidates (it can be a circle through the
+    edges of two images). ``before``: the circles of an earlier pass (their candidates are not
+    free). Returns each kept circle with the points of its fit."""
+    pts, wts = cand.points, cand.gradients
+    rng = np.random.default_rng(MERGED_SEED)
+    free = np.ones(len(pts), dtype=bool)
+    for f in before:
+        d0 = np.abs(np.hypot(pts[:, 0] - f.x, pts[:, 1] - f.y) - f.r)
+        free &= d0 >= max(MERGED_TOLERANCE_MIN_PX, MERGED_TOLERANCE_FRACTION * f.r)
+    found: list[tuple[CircleFit, np.ndarray]] = []
+    tried: list[tuple[float, float, float]] = [(f.x, f.y, f.r) for f in before]
+    separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
+
+    def known(x: float, y: float, r: float) -> bool:
+        return any(
+            math.hypot(x - tx, y - ty) < separation and abs(r - tr) < separation
+            for tx, ty, tr in tried
+        )
+
+    while len(before) + len(found) < MERGED_MAX_CIRCLES:
+        idx = np.flatnonzero(free)
+        if idx.size < ACCEPT_MIN_POINTS:
+            break
+        tri = idx[rng.integers(0, idx.size, size=(MERGED_TRIALS, 3))]
+        ux, uy, ur = _three_point_circles(pts[tri])
+        ok = np.isfinite(ur) & (ur >= context.ball_r_min_px) & (ur <= context.ball_r_max_px)
+        if not ok.any():
+            break
+        ux, uy, ur = ux[ok], uy[ok], ur[ok]
+        tol = np.maximum(MERGED_TOLERANCE_MIN_PX, MERGED_TOLERANCE_FRACTION * ur)
+        d = np.hypot(pts[idx, 0][None, :] - ux[:, None], pts[idx, 1][None, :] - uy[:, None])
+        near = np.abs(d - ur[:, None]) < tol[:, None]
+        # The score: the number of different radial lines with a point near the circle.
+        hit = np.zeros((near.shape[0], MERGED_RAYS), dtype=bool)
+        rr, cc = np.nonzero(near)
+        hit[rr, rays[idx][cc]] = True
+        score = hit.sum(axis=1)
+        got: tuple[CircleFit, np.ndarray] | None = None
+        # The trials in the order of their score. A rejected circle does not take its
+        # candidates (a circle through the edges of two images must not remove them).
+        for best in np.argsort(-score, kind="stable")[:MERGED_TRIES]:
+            if score[best] < ACCEPT_MIN_POINTS:
+                break
+            if known(ux[best], uy[best], ur[best]):
+                continue
+            tried.append((float(ux[best]), float(uy[best]), float(ur[best])))
+            sel = idx[near[best]]
+            try:
+                fit = fit_circle(pts[sel], wts[sel])
+                # Again with all the free candidates near the fitted circle.
+                d1 = np.abs(np.hypot(pts[idx, 0] - fit.x, pts[idx, 1] - fit.y) - fit.r)
+                sel = idx[d1 < max(MERGED_TOLERANCE_MIN_PX, MERGED_TOLERANCE_FRACTION * fit.r)]
+                fit = _binned_arc(fit_circle(pts[sel], wts[sel]), pts[sel])
+            except ValueError:
+                continue
+            tried.append((fit.x, fit.y, fit.r))
+            if not _accept(fit, context, ACCEPT_MAX_RMS_FRACTION_REFINE * fit.r):
+                continue
+            centres = [*before, *(f for f, _ in found)]
+            if any(math.hypot(fit.x - f.x, fit.y - f.y) < separation for f in centres):
+                continue
+            got = (fit, sel)
+            break
+        if got is None:
+            break
+        found.append(got)
+        free[got[1]] = False
+    out: list[tuple[CircleFit, EdgePoints]] = []
+    for fit, sel in found:
+        angles = np.arctan2(pts[sel, 1] - fit.y, pts[sel, 0] - fit.x)
+        out.append((fit, EdgePoints(pts[sel], wts[sel], angles)))
+    return out
+
+
+def _disc_mask(shape: tuple[int, ...], circles: list[CircleFit], margin: float) -> np.ndarray:
+    """The pixels inside the circles, each ``margin`` px larger (bool, ``shape``)."""
+    mask = np.zeros(shape, dtype=bool)
+    h, w = shape
+    for f in circles:
+        r = f.r + margin
+        x0, x1 = max(0, math.floor(f.x - r)), min(w, math.ceil(f.x + r) + 1)
+        y0, y1 = max(0, math.floor(f.y - r)), min(h, math.ceil(f.y + r) + 1)
+        if x0 >= x1 or y0 >= y1:
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        mask[y0:y1, x0:x1] |= (xx - f.x) ** 2 + (yy - f.y) ** 2 <= r * r
+    return mask
+
+
+def _merged(obs: BallObservation, extra_px: float) -> BallObservation:
+    """``obs`` with ``merged`` true and the merged part of the uncertainty (step 10)."""
+    return replace(
+        obs,
+        merged=True,
+        centre_sigma_px=math.hypot(obs.centre_sigma_px, extra_px),
+        r_sigma_px=math.hypot(obs.r_sigma_px, extra_px),
+    )
+
+
+def balls_in_region(
+    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
+) -> tuple[BallObservation, ...]:
+    """Steps 4 to 8 and step 10 for one region: its ball observations (none, one, or one for
+    each ball image of a merged region)."""
+    step5 = _edge_circle(image, region, context, search)
+    if step5 is not None and not region.merged:
+        fit5 = step5[1]
+        if outside_fraction(search, region, [(fit5.x, fit5.y, fit5.r)]) <= MERGED_OUTSIDE_MAX:
+            # One ball image (steps 4 to 8 as before step 10 existed).
+            single = _observe(image, region, context, search, *step5)
+            return () if single is None else (single,)
+    # Step 10: the region can have more than one ball image. The refinement of the circle of
+    # step 5 is done only if it is used (it is the slow part).
+    cache: list[BallObservation | None] = []
+
+    def single_observation() -> BallObservation | None:
+        if not cache:
+            cache.append(
+                None if step5 is None else _observe(image, region, context, search, *step5)
+            )
+        return cache[0]
+
+    reach = (
+        0.5 * math.hypot(region.box_x_max - region.box_x_min, region.box_y_max - region.box_y_min)
+        + MERGED_REACH_FRACTION * context.ball_r_max_px
+    )
+    threshold = edge_threshold(region_contrast(image, region, search))
+    found: list[tuple[CircleFit, EdgePoints]] = []
+    x, y = region.x, region.y
+    for _ in range(MERGED_PASSES):
+        cand, rays = edge_candidates(image, x, y, reach, threshold)
+        new = _circle_search(cand, rays, context, [f for f, _ in found])
+        if not new:
+            break
+        found += new
+        # The next pass starts from the centre of the region pixels outside the circles (a
+        # ball image far from the centre of a chain of images has few candidates).
+        rest = _outside_pixels(search, region, [(f.x, f.y, f.r) for f, _ in found])
+        if rest is None or rest[2] <= MERGED_OUTSIDE_MAX * math.pi * context.ball_r_min_px**2:
+            break
+        x, y = rest[0], rest[1]
+    circles = [f for f, _ in found]
+    many = len(circles) >= 2 or (
+        len(circles) == 1
+        and outside_fraction(search, region, [(c.x, c.y, c.r) for c in circles])
+        > MERGED_OUTSIDE_MAX
+    )
+    if many:
+        out: list[BallObservation] = []
+        separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
+        for k, (fit, edges) in enumerate(found):
+            others = [c for j, c in enumerate(circles) if j != k]
+            exclude = _disc_mask(image.shape, others, MERGED_MASK_MARGIN_PX) if others else None
+            obs = _observe(image, region, context, search, edges, fit, exclude)
+            # Only a refined circle: the fit of the model of a lit sphere confirms that the
+            # circle is a ball image and not a circle through the edges of two images.
+            if obs is None or not obs.refined:
+                continue
+            if any(math.hypot(obs.x - o.x, obs.y - o.y) < separation for o in out):
+                continue
+            out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
+        if out:
+            # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
+            # (a ball image whose refinement failed here, beside a round object).
+            fit5 = None if step5 is None else step5[1]
+            if fit5 is not None and all(
+                math.hypot(fit5.x - o.x, fit5.y - o.y) >= separation for o in out
+            ):
+                single = single_observation()
+                if single is not None and all(
+                    math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out
+                ):
+                    out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
+            return tuple(out)
+    single = single_observation()
+    if single is None:
+        return ()
+    if outside_fraction(search, region, [(single.x, single.y, single.r)]) > MERGED_OUTSIDE_MAX:
+        return (_merged(single, MERGED_SIGMA_FRACTION * single.r),)
+    return (single,)
 
 
 def _club(region: Region, context: DetectContext) -> ClubObservation | None:
@@ -395,10 +757,12 @@ class ClassicDetector:
         balls: list[BallObservation] = []
         clubs: list[ClubObservation] = []
         for region in search.regions:
-            ball = ball_in_region(image, region, context, search)
-            if ball is not None:
-                balls.append(ball)
+            found = balls_in_region(image, region, context, search)
+            if found:
+                balls.extend(found)
                 continue
+            if region.piece:
+                continue  # a piece of step 3a that is not a ball: the mat, not a club head
             club = _club(region, context)
             if club is not None:
                 clubs.append(club)

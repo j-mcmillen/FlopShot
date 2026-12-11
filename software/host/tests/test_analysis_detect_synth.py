@@ -13,6 +13,9 @@ design).
 - The cases of the review of PR #173: a saturated ball, the study profile, a marked ball, a dim
   ball, a light law that the model of the refinement does not have, and the ratio of the error
   to the reported uncertainty.
+- The ball at rest of the study profile (in one region with the tee and the bright mat at
+  0.5 m), and a count of all the ball images wholly inside the frame, also the images that
+  overlap (two shots of the ``ci`` size of the sets, ``CI_SHOTS``).
 
 The reference is the circle of the outline of the truth (``outline_x_px``, ``outline_y_px``,
 ``outline_r_px``: the ball circle of ``truth.json``), as the benchmark check of
@@ -21,8 +24,8 @@ bias and the spread together). The calibration of the detect context comes from 
 for synthetic images (``flopshot.synth.calibration``), not from the truth.
 
 These tests need FULL-SIZE frames (1280 x 800): the accuracy depends on the size of the ball
-image in pixels. They render 26 shots (52 frames) and 2 calibration frames, and run the
-detector on each (approximately 75 s).
+image in pixels. They render 34 shots (68 frames) and 2 calibration frames, and run the
+detector on each (approximately 100 s).
 """
 
 from __future__ import annotations
@@ -36,7 +39,7 @@ import pytest
 
 from flopshot.analysis.calibration import ball_radius_range_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext, find_regions
-from flopshot.analysis.types import BallObservation
+from flopshot.analysis.types import BallObservation, FrameDetections
 from flopshot.synth import (
     CameraModel,
     Renderer,
@@ -57,7 +60,8 @@ from flopshot.synth.objects import make_fixture, render_calibration_frames
 from flopshot.synth.objects.marked import BallPattern, MarkedBall
 from flopshot.synth.projection import BallProjection, project_ball
 from flopshot.synth.scene import Strobe
-from flopshot.synth.sets import profiles
+from flopshot.synth.sets import plan, profiles
+from flopshot.synth.sets.build import BALL_Z_M
 
 #: vision-design.md section 7.3: the design value of a moving ball image (1 sigma, x, y, r).
 MOVING_LIMIT_PX = 0.25
@@ -96,6 +100,8 @@ class Frame:
     moving: tuple[BallProjection, ...]
     at_rest: BallProjection | None
     context: DetectContext
+    #: The name of the shot (for the messages of the tests).
+    label: str = ""
 
 
 def _context(rig: StereoRig, geometry: SessionGeometry, camera: str, flashes: int) -> DetectContext:
@@ -161,6 +167,7 @@ def shot_frames(
                     if any(f.at_rest for f in frames.truth.flashes)
                     else None,
                     context=_context(rig, geometry, cam, len(pattern.flashes())),
+                    label=f"shot {k}",
                 )
             )
     _FRAMES[key] = out
@@ -513,3 +520,189 @@ def test_the_reported_uncertainty_of_a_refined_circle_agrees_with_the_error() ->
     # limits below keep what is reached.
     assert np.all(mean <= 0.6) and np.all(mean >= -0.2)
     assert np.all(sd >= 0.2) and np.all(sd <= 1.25)
+
+
+# ------------------------------------------------- the ball at rest and the merged ball images
+
+#: Shots of the ``ci`` size of the sets ``full-driver`` and ``full-wedges`` (the shots of
+#: ``test_analysis_associate_synth``, with its seeds). driver-60: the first moving image is
+#: 16 px to 27 px from the ball at rest (one region). wedge-28: in the default profile the ball
+#: at rest and the two moving images are a chain of images that overlap (one region).
+CI_SHOTS = {"driver-60": ("full-driver", 1, 1017), "wedge-28": ("full-wedges", 1, 1034)}
+
+#: The ball images wholly inside the frame that the detector does not find (profile, distance,
+#: shot, camera, image: "rest" or the index of the moving image), and why.
+NOT_FOUND = {
+    ("study", 0.5, "driver-60", "b", 0): (
+        "the first moving image is 22 px from the saturated ball at rest. The two images are "
+        "255 where they overlap, the dark side of the moving image is faint, and the edges of "
+        "the saturated part are not on one circle: no circle of step 10 for it passes the "
+        "refinement (the ball at rest is found, merged, with an error of 3.1 px and an "
+        "uncertainty of 3.2 px)"
+    ),
+}
+
+
+def ci_frames(distance_m: float, profile: str, name: str) -> list[Frame]:
+    """The two frames of a shot of ``CI_SHOTS`` at the full size."""
+    key = ("ci", distance_m, profile, name)
+    if key in _FRAMES:
+        return _FRAMES[key]
+    set_name, index, seed = CI_SHOTS[name]
+    sp = [s for p in plan.plan_set(set_name, "ci") for s in p.shots][index]
+    prof = profiles.PROFILES[profile]
+    rig, geometry = profiles.unit(prof, distance_m)
+    shot = ShotSpec(
+        ball_speed_mps=sp.ball_speed_mps,
+        vla_deg=sp.vla_deg,
+        hla_deg=sp.hla_deg,
+        launch_us=LAUNCH_US,
+        spin_rate_rpm=sp.spin_rate_rpm,
+        spin_axis_deg=sp.spin_axis_deg,
+        club_speed_mps=sp.club_speed_mps,
+        ball_fixture_m=(sp.tee_x_m, sp.tee_y_m, BALL_Z_M),
+    )
+    lo, top = plan.DEFAULT_WINDOW_US[0], float(prof.period_us - 100)
+    pattern = profiles.pattern(prof, LAUNCH_US, lo + sp.phase * (top - lo))
+    seed += round(10 * distance_m)
+    frames = render_shot(shot, geometry, rig, pattern, seed=seed, renderer=Renderer(rig))
+    assert frames.truth is not None
+    out = [
+        Frame(
+            camera=cam,
+            image=frames.images[cam],
+            blurred=frames.images[cam],
+            moving=tuple(f.images[cam] for f in frames.truth.moving()),
+            at_rest=frames.truth.at_rest_images[cam],
+            context=_context(rig, geometry, cam, len(pattern.flashes())),
+            label=name,
+        )
+        for cam in ("a", "b")
+    ]
+    _FRAMES[key] = out
+    return out
+
+
+_DETECTIONS: dict[int, FrameDetections] = {}
+
+
+def _detect(frame: Frame) -> FrameDetections:
+    """The detections of the frame (sharp image), once for each frame."""
+    if id(frame) not in _DETECTIONS:
+        _DETECTIONS[id(frame)] = DETECTOR.detect(frame.image, frame.context)
+    return _DETECTIONS[id(frame)]
+
+
+def _wholly_inside(p: BallProjection, shape: tuple[int, ...]) -> bool:
+    """The full outline of the ball image is inside the image (``synth.sets.build``)."""
+    h, w = shape
+    x, y, r = p.outline_x_px, p.outline_y_px, p.outline_r_px
+    return p.visible and x - r >= -0.5 and x + r <= w - 0.5 and y - r >= -0.5 and y + r <= h - 0.5
+
+
+def _assign(
+    balls: tuple[BallObservation, ...], images: list[BallProjection]
+) -> list[BallObservation | None]:
+    """One observation for each ball image (or None): the pairs nearer than 0.5 x ``r`` of the
+    image, the nearest pairs first, each observation for one image only."""
+    pairs = sorted(
+        (math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px), i, j)
+        for i, p in enumerate(images)
+        for j, b in enumerate(balls)
+    )
+    out: list[BallObservation | None] = [None] * len(images)
+    used: set[int] = set()
+    for d, i, j in pairs:
+        if out[i] is None and j not in used and d < 0.5 * images[i].outline_r_px:
+            out[i] = balls[j]
+            used.add(j)
+    return out
+
+
+def _z(b: BallObservation, p: BallProjection) -> float:
+    """The larger of the errors of x and y divided by the reported uncertainty."""
+    e = max(abs(b.x - p.outline_x_px), abs(b.y - p.outline_y_px))
+    return e / b.centre_sigma_px
+
+
+def _overlaps(p: BallProjection, others: tuple[BallProjection, ...]) -> bool:
+    return any(
+        math.hypot(q.outline_x_px - p.outline_x_px, q.outline_y_px - p.outline_y_px)
+        < p.outline_r_px + q.outline_r_px
+        for q in others
+    )
+
+
+@pytest.mark.parametrize("distance_m", [0.5, 0.7])
+def test_the_ball_at_rest_of_the_study_profile_is_found_in_both_cameras(distance_m: float) -> None:
+    # Review of #173, fix 2: at 0.5 m the ball at rest (two flashes, saturated), the tee and the
+    # mat (above the threshold of step 2) were one region larger than the area limit, thus
+    # detector 1.1.0 did not find the ball at rest. Step 3a cuts it out with a local background.
+    # driver-60: the first moving image overlaps the ball at rest; step 10 gives both with
+    # ``merged`` true and the merged part of the uncertainty.
+    frames = [*shot_frames(distance_m, profile="study", shots=2)]
+    frames += ci_frames(distance_m, "study", "driver-60")
+    alone: list[tuple[BallObservation, BallProjection]] = []
+    merged: list[tuple[BallObservation, BallProjection]] = []
+    for frame in frames:
+        p = frame.at_rest
+        assert p is not None and _wholly_inside(p, frame.image.shape)
+        b = _assign(_detect(frame).balls, [p, *frame.moving])[0]
+        assert b is not None, f"{frame.label} {frame.camera}: the ball at rest is not found"
+        if _overlaps(p, frame.moving):
+            assert b.merged, f"{frame.label} {frame.camera}"
+            merged.append((b, p))
+        else:
+            assert not b.merged, f"{frame.label} {frame.camera}"
+            alone.append((b, p))
+    err = _errors(alone)
+    print(
+        f"\nat rest, study, {distance_m} m: {len(alone)} images, RMS x/y "
+        f"{_rms(err[:, :2]):.3f} px, largest {np.abs(err[:, :2]).max():.3f} px; merged: "
+        + ", ".join(f"{math.hypot(*_errors([m])[0, :2]):.3f} px (z {_z(*m):.2f})" for m in merged)
+    )
+    assert len(alone) == 4 and len(merged) == 2
+    assert {b.camera for b, _ in alone} == {b.camera for b, _ in merged} == {"a", "b"}
+    assert _rms(err[:, :2]) <= FX1_LIMIT_PX
+    # The uncertainty of a merged ball image covers its error.
+    assert all(_z(b, p) <= 3.0 for b, p in merged)
+
+
+@pytest.mark.parametrize("distance_m", [0.5, 0.7])
+@pytest.mark.parametrize("profile", ["default", "study"])
+def test_each_ball_image_wholly_inside_the_frame_is_found(profile: str, distance_m: float) -> None:
+    # Review of #173, fix 2: the earlier tests count only the moving images that are alone
+    # (``_find``), thus they did not see the ball at rest that 1.1.0 missed. This test counts
+    # each ball image wholly inside the frame: the ball at rest, the moving images, the images
+    # that overlap. Each observation is for one image only. ``NOT_FOUND`` lists the misses.
+    frames = [*shot_frames(distance_m, profile=profile, shots=4 if profile == "default" else 2)]
+    for name in CI_SHOTS:
+        frames += ci_frames(distance_m, profile, name)
+    total = 0
+    missed: list[tuple[object, ...]] = []
+    merged: list[tuple[BallObservation, BallProjection]] = []
+    for frame in frames:
+        out = _detect(frame)
+        assert frame.at_rest is not None
+        images = [frame.at_rest, *frame.moving]
+        names: list[object] = ["rest", *range(len(frame.moving))]
+        found = _assign(out.balls, [p for p in images if p.visible])
+        found_of = dict(zip([id(p) for p in images if p.visible], found, strict=True))
+        # Each observation is a ball image of the shot (no tee, no mat, no other object).
+        assert len([b for b in found if b is not None]) == len(out.balls), frame.label
+        for name, p in zip(names, images, strict=True):
+            if not _wholly_inside(p, frame.image.shape):
+                continue
+            total += 1
+            b = found_of[id(p)]
+            if b is None:
+                missed.append((profile, distance_m, frame.label, frame.camera, name))
+            elif b.merged:
+                merged.append((b, p))
+    print(f"\n{profile}, {distance_m} m: {total - len(missed)} of {total} ball images found")
+    for key in missed:
+        print(f"not found {key}: {NOT_FOUND.get(key, 'NOT EXPECTED')}")
+    assert set(missed) <= set(NOT_FOUND)
+    # The uncertainty of each merged ball image covers its error.
+    print("merged: " + ", ".join(f"z {_z(b, p):.2f}" for b, p in merged))
+    assert all(_z(b, p) <= 3.0 for b, p in merged)
