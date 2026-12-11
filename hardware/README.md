@@ -38,13 +38,14 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
 | [timing-strobe-board/archive/](timing-strobe-board/archive/) | Revision F (2 layers) to revision M, for reference only |
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
+| [enclosure/](enclosure/) | Print files for the enclosure, version 1: an open frame that holds the board and the two cameras. No person printed the parts at this time. |
 | [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
 
 The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
 
 [The system overview](../docs/system-overview.md) shows how the board operates with the other parts of the system.
 
-Other hardware of the system is not in this folder at this time: the enclosure and the camera mount.
+The enclosure of version 1 has no front cover. A front cover is not designed at this time.
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. READ [THE SAFETY DOCUMENT](../docs/safety.md) BEFORE YOU APPLY POWER TO THE BOARD.**
 
