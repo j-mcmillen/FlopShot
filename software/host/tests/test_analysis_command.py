@@ -286,6 +286,99 @@ def test_a_broken_record_does_not_stop_the_others(
     assert "1 written, 0 not analysed again, 2 failed with an error" in out
 
 
+def test_a_record_folder_that_cannot_be_listed_does_not_stop_the_run(
+    session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    records = _records(session)
+    real = cli.decide
+
+    def decide(record_dir: Path, versions: Any, **kw: Any) -> Any:
+        if Path(record_dir).name == records[1].name:
+            raise PermissionError(13, "Access is denied", str(record_dir))
+        return real(record_dir, versions, **kw)
+
+    monkeypatch.setattr(cli, "decide", decide)
+    assert _run(session) == cli.EXIT_RECORD_ERROR
+    captured = capsys.readouterr()
+    # The other records are analysed and written; record 2 gets no file.
+    assert [bool(analysis_files(f)) for f in records] == [True, False, True]
+    assert "record 0002: no result written: PermissionError:" in captured.out
+    assert "record 0003: analysis.json" in captured.out
+    # The summary follows, with the record in the count of "not written".
+    assert f"Session {session.name}: {SHOTS} shot record(s): 2 written" in captured.out
+    assert "1 not written" in captured.out
+    assert "Traceback" not in captured.out + captured.err
+    SessionLock.acquire(session).release()  # the lock is released
+
+
+def test_an_error_is_one_line_and_debug_shows_the_traceback(
+    session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def analyse(inp: Any, detector: Any = None) -> Any:
+        raise RuntimeError("a bug in a step")
+
+    monkeypatch.setattr(cli, "analyse_record", analyse)
+    assert _run(session, "--records", "1") == cli.EXIT_RECORD_ERROR
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.out + captured.err
+    line = next(x for x in captured.out.splitlines() if x.startswith("record 0001"))
+    assert "RuntimeError: a bug in a step" in line
+
+    assert _run(session, "--records", "2", "--debug") == cli.EXIT_RECORD_ERROR
+    captured = capsys.readouterr()
+    assert "Traceback" in captured.err and "RuntimeError: a bug in a step" in captured.err
+
+
+def test_ctrl_c_releases_the_lock_and_exits_with_130(
+    session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    real = cli.analyse_record
+
+    def analyse(inp: Any, detector: Any = None) -> Any:
+        if inp.record.number == 2:
+            raise KeyboardInterrupt
+        return real(inp, detector)
+
+    monkeypatch.setattr(cli, "analyse_record", analyse)
+    assert _run(session) == cli.EXIT_INTERRUPTED == 130
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.out + captured.err
+    assert [x for x in captured.err.splitlines() if x] == [
+        f"{cli.PROG}: stopped (Ctrl-C). The results written so far stay."
+    ]
+    # Record 1 was written before; record 2 and 3 have no file; the lock is released.
+    assert [bool(analysis_files(f)) for f in _records(session)] == [True, False, False]
+    SessionLock.acquire(session).release()
+
+
+def test_force_writes_no_file_when_a_result_of_a_newer_analysis_exists(
+    session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(pipeline_module, "ANALYSIS_VERSION", "0.99.0")
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    monkeypatch.undo()
+    snap = _snapshot(session)
+    capsys.readouterr()
+    assert _run(session, "--records", "1", "--force") == cli.EXIT_OK
+    assert _snapshot(session) == snap
+    out = capsys.readouterr().out
+    assert "is from a newer analysis (0.99.0)" in out and "also with --force" in out
+
+
+def test_a_zero_byte_png_loses_only_that_camera(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = _records(session)[0]
+    (folder / "cam_b_0.png").write_bytes(b"")
+    assert _run(session, "--records", "1") == cli.EXIT_OK
+    data = read_analysis_file(folder / "analysis.json")
+    assert check_analysis_object(data) == []
+    # The record stays analysable with camera A (section 12.8).
+    assert data["result"] in ("ok", "partial")
+    assert data["cameras_used"] == ["a"]
+    assert data["cameras"]["b"]["frames"] == []
+
+
 def test_a_missed_shot_record_and_a_partial_folder_get_no_result(
     session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -354,10 +447,32 @@ def test_a_folder_that_is_not_a_session_is_refused(tmp_path: Path) -> None:
 
 
 def test_parse_records() -> None:
-    assert cli.parse_records("1,4,7-9") == frozenset({1, 4, 7, 8, 9})
-    for bad in ("0", "3-1", "a", ""):
+    selection = cli.parse_records("1,4,7-9")
+    assert [n for n in range(12) if n in selection] == [1, 4, 7, 8, 9]
+    assert selection.count() == 5
+    # ASCII digits only: other digits of Unicode (Arabic-Indic, superscript, full width) are
+    # refused; a number with more digits than a record number can have is refused.
+    for bad in ("0", "3-1", "a", "", "٣", "²", "３", "1-" + "9" * 19):
         with pytest.raises(ValueError):
             cli.parse_records(bad)
+
+
+def test_a_large_range_does_not_build_each_number() -> None:
+    selection = cli.parse_records("1-10000000000,5")
+    assert selection.ranges == ((1, 10_000_000_000), (5, 5))
+    assert 10_000_000_000 in selection and 10_000_000_001 not in selection
+    assert selection.count() == 10_000_000_000
+    named, count = selection.missing({1, 2, 4}, 5)
+    assert named == [3, 5, 6, 7, 8] and count == 10_000_000_000 - 3
+
+
+def test_the_summary_names_a_few_missing_numbers_and_a_count(
+    session: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(session, "--records", "2-10000000000") == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert [bool(analysis_files(f)) for f in _records(session)] == [False, True, True]
+    assert "Not in the session: 4, 5, 6, 7, 8 and 9999999992 more (9999999997 in all)." in out
 
 
 # ---------------------------------------------------------------- installation and imports
