@@ -271,8 +271,11 @@ def _images(
     out = []
     for k, b in enumerate(balls):
         dist = BALL_RADIUS_M / math.sin(float(alpha[k]))
-        s_c = max(b.centre_sigma_px, settings.centre_sigma_floor_px) / model.fx_px * dist
-        s_d = dist * max(b.r_sigma_px, settings.radius_sigma_floor_px) / b.r
+        # A sigma that is not a finite number gets the floor (no NaN in the fit).
+        c_sig = b.centre_sigma_px if math.isfinite(b.centre_sigma_px) else 0.0
+        r_sig = b.r_sigma_px if math.isfinite(b.r_sigma_px) else 0.0
+        s_c = max(c_sig, settings.centre_sigma_floor_px) / model.fx_px * dist
+        s_d = dist * max(r_sig, settings.radius_sigma_floor_px) / b.r
         dd = np.outer(d[k], d[k])
         across = np.eye(3) - dd
         w = across / (s_c * s_c) + dd / (s_d * s_d)
@@ -343,8 +346,20 @@ def _line_cov_at(cov: np.ndarray, tau: np.ndarray) -> np.ndarray:
 
 
 def _chi2(r: np.ndarray, s: np.ndarray) -> np.ndarray:
-    """``r^T S^-1 r`` for stacks of 3-vectors and 3 x 3 matrices."""
-    return np.einsum("...i,...i->...", r, np.linalg.solve(s, r[..., None])[..., 0])
+    """``r^T S^-1 r`` for stacks of 3-vectors and 3 x 3 matrices (the pseudo-inverse for a
+    singular matrix of a degenerate observation: no exception)."""
+    try:
+        x = np.linalg.solve(s, r[..., None])[..., 0]
+    except np.linalg.LinAlgError:
+        s, r = np.broadcast_arrays(s, r[..., None])
+        r = r[..., 0]
+        ok = np.isfinite(s).all(axis=(-2, -1)) & np.isfinite(r).all(axis=-1)
+        x = np.full(r.shape, np.inf)
+        if np.any(ok):
+            x[ok] = np.einsum("nij,nj->ni", np.linalg.pinv(s[ok]), r[ok])
+        out = np.einsum("...i,...i->...", np.where(ok[..., None], r, 1.0), x)
+        return np.where(ok, out, np.inf)
+    return np.einsum("...i,...i->...", r, x)
 
 
 def _search(
@@ -553,9 +568,8 @@ def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -
     """Step 6: round(brightness of the ball at rest / median brightness of the moving
     images)."""
     median = float(np.median([o.brightness for o in moving])) if moving else 0.0
-    if median <= 0.0:
-        return 0
-    return round(rest.brightness / median)
+    ratio = rest.brightness / median if median > 0.0 else math.nan
+    return round(ratio) if math.isfinite(ratio) else 0
 
 
 def _rest_count_range(
@@ -566,9 +580,9 @@ def _rest_count_range(
     nearest one: the light of the strobe changes along the path), +-0.5. A saturated ball at
     rest gives a lower limit only. For a merged region the number includes the moving images in
     the region (step 5 adds them to the number of flashes before the launch)."""
-    if first.brightness <= 0.0:
-        return 0.0, math.inf
-    ratio = rest.brightness / first.brightness
+    ratio = rest.brightness / first.brightness if first.brightness > 0.0 else math.nan
+    if not math.isfinite(ratio):
+        return 0.0, math.inf  # no brightness: no limit
     lo, hi = ratio - 0.5, ratio + 0.5
     if rest.saturated_fraction > settings.rest_saturated_limit:
         hi = math.inf

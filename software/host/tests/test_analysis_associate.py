@@ -519,6 +519,22 @@ def test_the_radar_speed_never_clears_ambiguous_and_needs_its_uncertainty():
     assert base.ambiguous and no_sigma.ambiguous and with_sigma.ambiguous
 
 
+def test_degenerate_observations_give_no_exception():
+    # The reviewer's safety fuzz: NaN brightness and sigma, zero sigma, far and tiny circles.
+    cal = calibration(8.0)
+    sc = scene(7, 2000, 1, 45.0, rest=(-0.07, 0.05, 0.6))
+    bad = [
+        ball("a", 500.0, 400.0, 40.0, math.nan),
+        ball("a", 600.0, 380.0, 40.0, 60.0, centre_sigma_px=math.nan, r_sigma_px=0.0),
+        ball("a", 1e9, 400.0, 40.0, 60.0),
+        ball("a", 700.0, 360.0, 1e-12, 60.0),
+        ball("a", 800.0, 340.0, 40.0, 60.0, centre_sigma_px=0.0),
+    ]
+    dets = [detections("a", [*observe(cal, sc, "a"), *bad]), detections("b", observe(cal, sc, "b"))]
+    result = associate(dets, sc.flashes, cal, radar_ball_speed_mps=math.nan, impact_us=math.inf)
+    assert isinstance(result.ambiguous, bool)
+
+
 @pytest.mark.parametrize("count", [8, 16])
 def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
     # F5 of the review: 16 equal images on one image line and 8 or 16 flashes took up to

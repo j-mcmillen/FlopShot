@@ -132,7 +132,8 @@ def _outline(theta: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarr
     product of the half axes). ``theta``: the angle of the centre of the sphere from the optical
     axis; ``alpha``: the half-angle of the cone that touches the sphere."""
     centre, radial, across = _half_axes(theta, alpha)
-    return centre, np.sqrt(radial * across)
+    prod = radial * across
+    return centre, np.sqrt(np.where(prod >= 0.0, prod, np.nan))
 
 
 def _half_axes(theta: np.ndarray, alpha: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
