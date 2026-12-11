@@ -301,6 +301,7 @@ def test_the_empty_analysis_writes_valid_result_files_on_request(
     out = tmp_path / "report"
     utc = "2026-12-21T10:00:00Z"
     args = [str(sessions[0]), "--out", str(out), "--write-results", "--utc", utc]
+    args += ["--analysis", "empty"]
     assert bench_cli.main(args) == 0
     files = _result_files([sessions[0]])
     assert [p.name for p in files] == [names.ANALYSIS_JSON] * FAR_SHOTS

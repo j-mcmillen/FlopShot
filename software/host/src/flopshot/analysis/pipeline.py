@@ -100,12 +100,23 @@ def _tee_zones(session: SessionData) -> dict[Camera, Circle]:
         if not isinstance(z, Mapping):
             continue
         try:
-            x, y, r = (float(z[k]) for k in ("cx", "cy", "r"))
+            circle = _circle(Circle(*(float(z[k]) for k in ("cx", "cy", "r"))))
         except (KeyError, TypeError, ValueError):
             continue
-        if all(math.isfinite(v) for v in (x, y, r)) and r > 0.0:
-            out[cam] = Circle(x, y, r)
+        if circle is not None:
+            out[cam] = circle
     return out
+
+
+def _circle(c: object) -> Circle | None:
+    """A tee zone with finite values and a positive radius, else ``None`` (not used)."""
+    if not isinstance(c, Circle):
+        return None
+    try:
+        values = (float(c.x), float(c.y), float(c.r))
+    except (TypeError, ValueError):
+        return None
+    return c if all(math.isfinite(v) for v in values) and values[2] > 0.0 else None
 
 
 def record_input(
@@ -212,7 +223,7 @@ def detect_frames(
     detections: list[FrameDetections] = []
     sizes: dict[Camera, tuple[int, int]] = {}
     notes: dict[Camera, str] = {}
-    zones = dict(inp.tee_zones or {})
+    zones = _zones(inp)
     for cam, fr in _frames(inp.record):
         image = None if getattr(fr, "status", None) != "ok" else _frame_image(fr, inp.record_dir)
         if image is None:
@@ -250,6 +261,13 @@ def detect_frames(
 
 
 # ---------------------------------------------------------------- the main function
+
+
+def _zones(inp: AnalysisInput) -> dict[Camera, Circle]:
+    """The tee zones of the input with finite values and a positive radius."""
+    zones = inp.tee_zones if isinstance(inp.tee_zones, Mapping) else {}
+    out = {cam: _circle(zones.get(cam)) for cam in CAMERAS}
+    return {cam: c for cam, c in out.items() if c is not None}
 
 
 def _radar(inp: AnalysisInput) -> RadarValues | None:
@@ -323,7 +341,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         detections,
         flashes,
         camera_cal,
-        tee_zones=dict(inp.tee_zones or {}),
+        tee_zones=_zones(inp),
         radar_ball_speed_mps=radar_speed,
         impact_us=impact,
         image_sizes=sizes,
