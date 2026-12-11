@@ -679,7 +679,7 @@ def test_a_port_lost_while_connected_shows_the_download_mode_recovery_text(
     assert text.startswith(fv.RECOVERY_TEXT) and "probably still in the ROM download mode" in text
     # The module text has no BOOT steps here: the tab gives them once.
     assert fv.BOOT_STEPS not in tab.outcome_text.text()
-    assert text.count(fv.BOOT_STEPS) == 1
+    assert text.lower().count("hold the boot button") == 1 and fv.RECOVERY_BOOT_TEXT in text
 
 
 def test_a_chip_that_does_not_answer_shows_the_unknown_state_text(
@@ -808,10 +808,14 @@ def test_the_recovery_text_goes_only_with_a_failure_in_the_download_mode() -> No
     def result(**kw: Any) -> UpdateResult:
         kw.setdefault("outcome", Outcome.FAILED)
         kw.setdefault("stage", Stage.WRITE)
-        return UpdateResult(kw.pop("outcome"), kw.pop("stage"), "t", "0.7.0", **kw)
+        text = kw.pop("text", "t")
+        return UpdateResult(kw.pop("outcome"), kw.pop("stage"), text, "0.7.0", **kw)
 
     likely = fv.recovery_text(result(download_mode_likely=True))
-    assert likely.startswith(fv.RECOVERY_TEXT) and fv.BOOT_STEPS in likely
+    assert likely.startswith(fv.RECOVERY_TEXT) and "hold the BOOT button" in likely
+    # The outcome text has the steps: the tab does not repeat them.
+    with_steps = result(download_mode_likely=True, text=f"x {fv.BOOT_STEPS}")
+    assert fv.recovery_text(with_steps) == fv.RECOVERY_TEXT
     assert fv.recovery_text(result(download_mode_likely=False)) == ""
     # An error of the flasher in the write: not known. The text "t" has no BOOT steps: the
     # tab gives them.

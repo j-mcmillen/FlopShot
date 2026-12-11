@@ -64,6 +64,8 @@ RESTART_TEXT = (
 )
 #: The BOOT and RESET steps without "Then try again." (the tab says what to do then).
 BOOT_STEPS = BOOT_BUTTON_STEPS.removesuffix(" Then try again.")
+#: The same steps inside a sentence: "hold the BOOT button, ... the BOOT button".
+_BOOT_STEPS_IN_TEXT = BOOT_STEPS[:1].lower() + BOOT_STEPS[1:].removesuffix(".")
 #: ``download_mode_likely`` True: the chip is probably still in the ROM download mode.
 RECOVERY_TEXT = (
     "Recovery: the chip is probably still in the ROM download mode. Keep the SAFE shunt "
@@ -71,7 +73,9 @@ RECOVERY_TEXT = (
     "firmware."
 )
 #: ... and the BOOT steps if the outcome text does not have them.
-RECOVERY_BOOT_TEXT = f"If the update cannot connect to the chip: {BOOT_STEPS} Then push Update."
+RECOVERY_BOOT_TEXT = (
+    f"If the update cannot connect to the chip: {_BOOT_STEPS_IN_TEXT}. Then push Update again."
+)
 #: ``download_mode_likely`` None after a failure in the write: the state is not known.
 UNKNOWN_STATE_TEXT = (
     "The state of the chip is not known. If the controller then sends no hello record (the "
@@ -376,11 +380,7 @@ def recovery_text(result: UpdateResult) -> str:
     if result.download_mode_likely is True:
         return RECOVERY_TEXT if steps_in_text else f"{RECOVERY_TEXT} {RECOVERY_BOOT_TEXT}"
     if result.download_mode_likely is None and result.stage is Stage.WRITE:
-        steps = (
-            "do the BOOT and RESET steps above"
-            if steps_in_text
-            else BOOT_STEPS[:1].lower() + BOOT_STEPS[1:].removesuffix(".")
-        )
+        steps = "do the BOOT and RESET steps above" if steps_in_text else _BOOT_STEPS_IN_TEXT
         return UNKNOWN_STATE_TEXT.format(steps=steps)
     return ""
 
