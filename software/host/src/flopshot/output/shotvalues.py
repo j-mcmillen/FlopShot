@@ -4,7 +4,9 @@ analysis result (shot record format, section 12.9; docs/opengolfsim-output.md, s
 One rule code serves the live output of the app (``OpenGolfSimBridge``, with the options of
 ``OpenGolfSimConfig``) and the command ``flopshot-opengolfsim-send`` (with its own options,
 strict by default). ``decide_shot`` gives a ``ShotDecision``: the values to send with the notes
-of what it replaced, or the reason why the shot is not sent. Nothing is replaced silently.
+of what it replaced, or the reason why the shot is not sent. Each replacement gives a note that
+the user sees, except one: a spin axis ``"none"`` sent as 0 gives a debug note only (the debug
+log), because 0 is the rule of the spin model (step 6).
 
 This module uses only the standard library and ``flopshot.output.opengolfsim``.
 
@@ -19,10 +21,13 @@ The rule (each step refuses the shot or goes to the next one):
    0 with the note ``NOTE_HLA_ZERO``; ``HLA_IF_NONE_REFUSE`` refuses.
 5. Spin rate: ``"measured"``. ``"estimated"`` when allowed; the spin of the spin model
    (method ``"model"``) is accepted in both positions of the switch: until Vision 8 it is the
-   only spin there is, and the note names it "model". ``"none"``: the spin policy
-   (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
-6. Spin axis: ``"measured"`` or ``"estimated"``; ``"none"`` is sent as 0 (pure back spin, the
-   rule of the spin model, section 12.5). The note of that is a debug note only.
+   only spin there is, and the note names it "model". This exception trusts the ``method``
+   field of the file: the rule does not examine where the spin rate came from. ``"none"``: the
+   spin policy (``SPIN_IF_NONE_REFUSE``, ``SPIN_IF_NONE_DEFAULT``, ``SPIN_IF_NONE_ZERO``).
+6. Spin axis: ``"measured"`` or ``"estimated"``. An ``"estimated"`` spin axis is sent in both
+   positions of the ``allow_estimated`` switch (the switch does not apply to the spin axis).
+   ``"none"`` is sent as 0 (pure back spin, the rule of the spin model, section 12.5). The note
+   of that is a debug note only.
 7. Each value with a status other than ``"none"`` is a finite number (not negative for the
    ball speed and the spin rate).
 8. The values convert to the units of OpenGolfSim, and each value is in its plausible range
@@ -331,7 +336,12 @@ def decide_shot(
             notes.append(NOTE_SPIN_ZERO)
         else:
             spin_value = float(rules.spin_default_rpm)
-            notes.append(f"no spin rate: sent the default {spin_value:.0f} rpm")
+            # A default of 0 (``--spin-if-none 0``) is the same replacement as the policy zero.
+            notes.append(
+                NOTE_SPIN_ZERO
+                if spin_value == 0.0
+                else f"no spin rate: sent the default {spin_value:.0f} rpm"
+            )
     elif spin == STATUS_ESTIMATED:
         model = spin_method == METHOD_MODEL
         if not (rules.allow_estimated or rules.any_estimated_spin or model):

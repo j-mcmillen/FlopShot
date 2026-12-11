@@ -7,6 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 import pytest
@@ -450,7 +451,14 @@ def test_close_emits_closed_after_in_flight_shot_and_drops_pending(
     release.set()
     assert output.close(timeout_s=2.0) is True
     assert sent_speeds == [150.0]
-    assert statuses == ["not connected", "sent: Shot received", "closed"]
+    # Each shot gets one status: the two queued shots are reported as not sent at close().
+    assert statuses == [
+        "not connected",
+        "send failed (not sent): output closed",
+        "send failed (not sent): output closed",
+        "sent: Shot received",
+        "closed",
+    ]
 
 
 def test_oversized_acknowledgement_is_rejected() -> None:
@@ -783,6 +791,125 @@ def test_close_ends_the_persistent_worker_at_once_while_it_waits_for_an_answer()
     finally:
         output.close(1.0)
         server.close()
+
+
+def test_no_shot_is_written_after_close_returns_in_persistent_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #180 (F4): the worker took the shot, waited for the spacing, and wrote it after
+    close(). Here close() comes during the spacing wait of the shot."""
+    server = _Holding(answer=False)
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1", server.port, timeout_s=1.0, persistent=True, on_status=statuses.append
+    )
+    shot_phase = threading.Event()
+    in_wait = threading.Event()
+    release = threading.Event()
+    real_send_shot = output._send_persistent_shot
+    real_space = output._space_write
+
+    def send_shot(*args: object) -> float:
+        shot_phase.set()
+        return real_send_shot(*args)  # type: ignore[arg-type]
+
+    def held_space(last_write_t: float) -> None:
+        if shot_phase.is_set():  # the spacing wait of the shot (not of the device status)
+            in_wait.set()
+            release.wait(5.0)
+        real_space(last_write_t)
+
+    monkeypatch.setattr(output, "_send_persistent_shot", send_shot)
+    monkeypatch.setattr(output, "_space_write", held_space)
+    try:
+        output.start()
+        assert _wait_for(lambda: "connected" in statuses, 3.0)
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert in_wait.wait(3.0)
+        output.close(0.0)  # returns at once; the worker is in the spacing wait
+        release.set()
+        thread = output._thread
+        assert thread is not None
+        thread.join(3.0)
+        assert not thread.is_alive()
+        time.sleep(0.3)  # the time for bytes to arrive at the server
+        assert server.shots() == []
+        assert "send failed (not sent): output closed" in statuses
+        assert statuses[-1] == "closed"
+    finally:
+        release.set()
+        output.close(1.0)
+        server.close()
+
+
+def test_no_shot_is_written_after_close_returns_in_per_shot_mode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review of #180 (F4): the shot in flight went after its blocking connect. Here close()
+    comes during the connect."""
+    import flopshot.output.opengolfsim as ogs
+
+    server = _Holding(answer=False)
+    statuses: list[str] = []
+    output = OpenGolfSimOutput("127.0.0.1", server.port, timeout_s=1.0, on_status=statuses.append)
+    in_connect = threading.Event()
+    release = threading.Event()
+    real_connect = socket.create_connection
+
+    def held_connect(*args: Any, **kwargs: Any) -> socket.socket:
+        sock = real_connect(*args, **kwargs)
+        in_connect.set()
+        release.wait(5.0)
+        return sock
+
+    monkeypatch.setattr(ogs.socket, "create_connection", held_connect)
+    try:
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert in_connect.wait(3.0)
+        output.close(0.0)
+        release.set()
+        thread = output._thread
+        assert thread is not None
+        thread.join(3.0)
+        assert not thread.is_alive()
+        time.sleep(0.3)
+        assert server.accepts == 1  # the connect was made, the shot was not written
+        assert server.shots() == []
+        assert statuses == ["not connected", "send failed (not sent): output closed", "closed"]
+    finally:
+        release.set()
+        output.close(1.0)
+        server.close()
+
+
+@pytest.mark.parametrize("persistent", [True, False])
+def test_a_connect_without_an_answer_gives_a_plain_text(persistent: bool) -> None:
+    """Review of #180 (F6): "OpenGolfSim is not running" showed as "disconnected: timed out"
+    (on Windows a refused local port can time out)."""
+    port = free_port()
+    statuses: list[str] = []
+    output = OpenGolfSimOutput(
+        "127.0.0.1",
+        port,
+        timeout_s=0.3,
+        persistent=persistent,
+        reconnect_s=5.0,
+        reconnect_max_s=5.0,
+        on_status=statuses.append,
+    )
+    try:
+        output.submit(OpenGolfSimShot(150.0, 12.5))
+        assert output.flush(5.0) is True
+    finally:
+        assert output.close(2.0) is True
+    plain = f"no answer from 127.0.0.1:{port} (is OpenGolfSim running?) ["
+    failed = [s for s in statuses if s.startswith("send failed")]
+    assert len(failed) == 1 and failed[0].startswith(f"send failed (not sent): {plain}"), statuses
+    # The technical reason follows the text in brackets.
+    assert failed[0].endswith(("[timed out]", "[connection refused]")), failed
+    if persistent:
+        down = [s for s in statuses if s.startswith("disconnected")]
+        assert down == [f"disconnected: {failed[0].removeprefix('send failed (not sent): ')}"]
 
 
 def test_import_flopshot_output_and_the_test_command_stay_light() -> None:
