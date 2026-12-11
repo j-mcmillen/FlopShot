@@ -261,3 +261,70 @@ def test_the_core_does_not_touch_the_port_while_the_update_has_it(tmp_path: Path
         server.close()
     assert guard.violations == []
     assert not [ln for ln in server.controller.lines_received if is_arm_command(ln)]
+
+
+def _wait_for(done: Any, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if done():
+            return True
+        time.sleep(0.02)
+    return bool(done())
+
+
+def test_the_session_settings_are_on_the_controller_again_after_the_update(
+    tmp_path: Path,
+) -> None:
+    """The new firmware starts with its default settings. After the take-back the core finds
+    the restart and sends the session settings again (design 7.2, step 4). The real CaptureApp
+    and link client, the simulated controller and the real update sequence (fake flasher)."""
+    server = SimServer(port=0, seed=5)
+    server.start()
+    guard = GuardTransport(server.port)
+    events = Events()
+    app = CaptureApp(
+        SessionParams("fw", tmp_path),
+        guard,
+        {},
+        listeners=[events],
+        link_options={"reconnect_s": 0.05},
+    )
+    image = inspect_bytes(merged_image(ImageSpec(version="0.7.0")), "fw.bin")
+
+    def sim_settings() -> tuple[object, object]:
+        s = server.controller.settings  # a restart of the simulator makes a new dict
+        return s["flash_count"], s["lockout_ms"]
+
+    try:
+        app.start()
+        events.wait(out.LinkStatus, pred=lambda e: e.ready)
+        events.wait(out.ArmState, pred=lambda e: e.state == "idle" and not e.unconfirmed)
+        defaults = sim_settings()
+        assert defaults != (5, 700)
+        app.command(cmd.ChangeSetting("flash_count", 5))
+        app.command(cmd.ChangeSetting("lockout_ms", 700))
+        assert _wait_for(lambda: sim_settings() == (5, 700))
+        app.command(cmd.ReleaseController(True))
+        (answer,) = events.wait(out.ControllerReleased)
+        assert answer.ok and answer.released
+        guard.forbidden.set()
+        result = update_firmware(
+            "COM_TEST_FW",
+            image,
+            flasher=SimFlasher(server),
+            transport_factory=lambda: TcpTransport("127.0.0.1", server.port),
+            timing=FAST,
+        )
+        assert result.outcome is Outcome.UPDATED, result.text
+        # The restart of the new firmware: the default settings.
+        assert sim_settings() == defaults
+        guard.forbidden.clear()
+        app.command(cmd.ReleaseController(False))
+        events.wait(out.LinkStatus, pred=lambda e: e.ready and (e.hello or {}).get("fw") == "0.7.0")
+        assert _wait_for(lambda: sim_settings() == (5, 700))
+        assert events.of(out.ControllerRestarted)
+    finally:
+        app.end()
+        server.close()
+    assert guard.violations == []
+    assert not [ln for ln in server.controller.lines_received if is_arm_command(ln)]
