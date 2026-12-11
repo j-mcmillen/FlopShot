@@ -545,6 +545,8 @@ class _CameraHypothesis:
     #: A window of the launch time from the hints of this camera (tee zone, session
     #: calibration), ``(lo, hi)`` in s, or None.
     window_s: tuple[float, float] | None = None
+    #: True if a flash is at the limit of the count of the flashes at rest (step 5).
+    count_open: bool = False
 
 
 def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -> int:
@@ -853,8 +855,13 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
         lo, hi = _rest_count_range(rest.obs, frame.imgs[line.images[0]].obs, settings)
         diff = max(lo - k_hi, k_lo - hi, 0.0)
         score += settings.rest_count_penalty * math.ceil(diff - 1e-9)
+        # A flash at the limit (the launch, or the edge of the region of the ball at rest): the
+        # brightness cannot tell if it lit the ball at rest. Then flash numbers shifted by one
+        # with one more missed image are almost as probable (step 5, the decision).
+        count_open = k_hi > k_lo
     else:
         window = _hint_window(frame, line, settings)
+        count_open = False
     return _CameraHypothesis(
         frame.camera,
         line,
@@ -866,6 +873,7 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
         first,
         on_path,
         window,
+        count_open,
     )
 
 
@@ -1107,7 +1115,7 @@ def _joint(
 
     best_total = math.inf
     for combo in sorted(product(*(hyps[c] for c in cams)), key=lower):
-        if lower(combo) > best_total + settings.ambiguity_score:
+        if lower(combo) > best_total + settings.ambiguity_score + settings.missing_image_penalty:
             break  # no later combination can be the best or almost as good
         chosen = dict(zip(cams, combo, strict=True))
         total = sum(h.score for h in combo)
@@ -1232,7 +1240,12 @@ def _select(
     score, then consecutive flash numbers, then the later flash numbers (without a launch time
     the last image is most probably of the last flash)."""
     best = joints[0]
-    near = [j for j in joints if j.total <= best.total + settings.ambiguity_score]
+    margin = settings.ambiguity_score
+    if any(h.count_open for h in best.hyps.values()):
+        # A flash at the limit of the flashes at rest: an assignment with one more missed
+        # image is almost as probable.
+        margin += settings.missing_image_penalty
+    near = [j for j in joints if j.total <= best.total + margin]
     rivals = [j for j in near[1:] if _conflict(best, j)]
     if not rivals:
         return best, False
