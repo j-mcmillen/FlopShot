@@ -214,21 +214,23 @@ def test_a_changed_file_content_is_refused(image: FirmwareImage) -> None:
 @pytest.mark.parametrize(
     ("error", "download_mode", "words"),
     [
-        (FlashError(FlashFailure.NO_CHIP_ANSWER, "Failed to connect"), False, "BOOT"),
+        (FlashError(FlashFailure.NO_CHIP_ANSWER, "Failed to connect"), None, "BOOT"),
         (FlashError(FlashFailure.PORT_BUSY, "could not open port"), False, "busy"),
         (
             FlashError(FlashFailure.WRONG_CHIP, "This chip is ESP32", connected=True),
             True,
-            "ESP32-S3",
+            "ROM download mode",
         ),
-        (
-            FlashError(FlashFailure.VERIFY_FAILED, connected=True, write_started=True),
-            True,
+        (   # esptool 5 resets the chip after a verification error: not in the download mode
+            FlashError(
+                FlashFailure.VERIFY_FAILED, connected=True, write_started=True, reset_seen=True
+            ),
+            False,
             "part of the file",
         ),
         (FlashError(FlashFailure.PORT_LOST, connected=True, write_started=True), True, "USB cable"),
     ],
-)
+)  # fmt: skip
 def test_a_failed_write_gives_the_stage_the_reason_and_the_download_mode(
     server: SimServer, image: FirmwareImage, error: FlashError, download_mode: bool, words: str
 ) -> None:
@@ -240,6 +242,9 @@ def test_a_failed_write_gives_the_stage_the_reason_and_the_download_mode(
     assert result.download_mode_likely is download_mode
     assert result.write_started is error.write_started
     assert words in result.text
+    assert ("ROM download mode" in result.text) is (download_mode is True)
+    if error.write_started:
+        assert "Do the update again" in result.text
     assert len(flasher.writes) == 1
 
 

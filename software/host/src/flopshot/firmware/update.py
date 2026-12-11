@@ -496,7 +496,7 @@ def update_firmware(
                 Outcome.FAILED,
                 Stage.WRITE,
                 _failure_text(exc),
-                download_mode_likely=exc.connected,
+                download_mode_likely=exc.download_mode_likely,
                 write_started=exc.write_started,
                 flash_log=exc.log,
                 **common,
@@ -558,18 +558,24 @@ def update_firmware(
 
 
 def _failure_text(exc: FlashError) -> str:
+    """The text of a failed write. esptool 5 resets the chip after an error of the write or
+    of the verification (``flasher.download_mode_likely``): then the bootloader refuses the
+    damaged application and the controller sends no ``hello``."""
     text = exc.text
+    likely = exc.download_mode_likely
     if exc.write_started:
         text += (
-            " The flash possibly holds only a part of the file, so the controller possibly "
-            "does not start. Do the update again: the ROM download mode does not need the "
-            "firmware."
+            " The flash possibly holds only a part of the file. Then the controller does not "
+            "start its firmware and sends no hello record. Do the update again."
         )
-    if exc.connected:
+    if likely is True:
         text += (
-            " The chip is probably still in the ROM download mode: push the RESET button "
-            "after the update, or do the update again."
+            " The chip is probably still in the ROM download mode: do the update again, or "
+            "push the RESET button."
         )
     elif exc.kind is not FlashFailure.NO_CHIP_ANSWER:  # that text has the BOOT button steps
-        text += " If the controller does not answer: " + BOOT_BUTTON_STEPS
+        text += (
+            " If the tool then refuses the update (no hello record) or esptool cannot connect: "
+            + BOOT_BUTTON_STEPS
+        )
     return text
