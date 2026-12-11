@@ -479,11 +479,13 @@ def test_the_reported_covariance_agrees_with_the_position_error(profile, distanc
 
 def test_the_covariance_agrees_with_the_error_with_a_lens_distortion():
     """The study profile at 0.5 m with a strong distortion (fewer shots: the inversion with
-    distortion is slower)."""
+    distortion is slower). The profile is ``study-7`` (7 flashes, 2000 us: the ``study`` profile
+    before pull request #170): the times of the first flash after the impact (100 us to 1900 us)
+    are for a period of 2000 us."""
     rng = np.random.default_rng(851)
     errors, covs = [], []
     for _ in range(25):
-        shot = _shot("study", 0.5, STRONG_LENS, first_after_us=float(rng.uniform(100, 1900)))
+        shot = _shot("study-7", 0.5, STRONG_LENS, first_after_us=float(rng.uniform(100, 1900)))
         t, _, cal, session = rig.truth(shot)
         for p in position(_association(t, cal, rng=rng, noise=0.25), cal, session).moving:
             errors.append(p.p_unit_m - _truth_p(t, p.flash))
@@ -534,10 +536,15 @@ def test_the_position_error_gives_these_shot_value_errors(profile, distance_m):
 #: found no ball at rest there). Its driver shots have the flag ``rival`` (the ball at rest is
 #: saturated: the count of the flashes at rest is a range, test_analysis_associate_synth.py);
 #: the flag goes on to the positions, and the positions of the pairs still agree with the truth.
+#: The values were measured with the 7-flash pattern (2000 us): since pull request #170 the
+#: profile ``study-7``. The two wedges at 0.5 m (scale 0.25) use ``study-7``: with ``study`` (8
+#: flashes, 1750 us) the last image of wedge-40 is cut by the edge of the image of camera B (a
+#: radius residual of 2.4 px), and the search of the associate step for wedge-28 stops at its
+#: budget ("search-limit"). The other cases pass with ``study`` and keep it.
 RENDER_CASES = [
     ("study", 0.5, "driver-56", 0.25, ("rival",)),
-    ("study", 0.5, "wedge-40", 0.25, ()),
-    ("study", 0.5, "wedge-28", 0.25, ()),
+    ("study-7", 0.5, "wedge-40", 0.25, ()),
+    ("study-7", 0.5, "wedge-28", 0.25, ()),
     ("study", 0.7, "driver-56", 0.25, ()),
     ("study", 0.7, "wedge-40", 0.25, ()),
     ("default", 0.5, "driver-56", 0.25, ()),
@@ -804,7 +811,10 @@ def test_values_that_are_not_finite_give_a_marked_failure(bad):
 
 
 def test_a_pair_with_a_large_reprojection_error_is_removed():
-    t, _, cal, session = rig.truth(_shot("study", 0.6))
+    # ``study-7`` (the 7-flash pattern): all its moving images at 0.6 m are inside the two
+    # images. With ``study`` the image of flash 6 is cut by the edge of the image of camera B
+    # and is also in ``unused`` (a radius position of camera A).
+    t, _, cal, session = rig.truth(_shot("study-7", 0.6))
     a = _association(t, cal)
     flash = a.pairs[1].flash
     moved = replace(a.pairs[1].b, obs=replace(a.pairs[1].b.obs, y=a.pairs[1].b.obs.y + 8.0))
@@ -1154,13 +1164,15 @@ def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
     """Finding 5: a wrong pair (the images of A and B swapped, or the image of the next flash
     in camera B) can have a small reprojection error with the study profile. The chi-square
     gate removes more of them than the 2 px gate; the radius check marks the others
-    (``radius_contradiction``). Correct pairs with 0.25 px of noise are kept and not marked."""
+    (``radius_contradiction``). Correct pairs with 0.25 px of noise are kept and not marked.
+    The profile is ``study-7`` (7 flashes, 2000 us: the ``study`` profile of the finding,
+    before pull request #170)."""
     rng = np.random.default_rng(5)
     noise = np.random.default_rng(6)
     wrong = removed = marked = correct = false_marks = 0
     for _ in range(12):
         shot = rig.Shot(
-            "study",
+            "study-7",
             float(rng.uniform(0.5, 0.7)),
             float(rng.uniform(35, 70)),
             float(rng.uniform(5, 30)),

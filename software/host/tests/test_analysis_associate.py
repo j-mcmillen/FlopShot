@@ -502,13 +502,17 @@ def _rig_run(shot, drop=None, *, decline=0.02, **kw):
     return rig.classify(result, dets, want), result
 
 
+# The review found these cases with the 7-flash pattern (2000 us, 2 before the impact). Since
+# pull request #170 that pattern is the profile ``study-7``: ``study`` has 8 flashes, 1750 us
+# apart. The first two cases use ``study-7`` (with ``study`` the value 1794 us of ``factor-2`` is
+# more than the period, and flash 6 of ``shift`` is another image).
 @pytest.mark.parametrize(
     ("name", "shot", "drop"),
     [
         # F1 of the review: two times the speed (the old step gave 2 x 35 m/s, no flag).
-        ("factor-2", rig.Shot("study", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
+        ("factor-2", rig.Shot("study-7", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
         # F1: the flash numbers shifted by one (the old margin was exactly 1.0, no flag).
-        ("shift", rig.Shot("study", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
+        ("shift", rig.Shot("study-7", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
         # The same flash missed in the two cameras: the old step took an image as the ball at
         # rest and the true ball at rest (behind it on the path) was not used.
         ("rest-behind", rig.Shot("study", 0.547, 34.6, 33.5, 0.8, 968.0, 2), {"a": {5}, "b": {5}}),
@@ -525,9 +529,12 @@ def test_the_fuzz_gives_no_wrong_flash_number_without_the_flag():
     # 0.5 to 0.7 m, 20 to 80 m/s, VLA 0 to 40, HLA -8 to 8 degrees, 1 to 3 flashes at rest,
     # the launch at any time and at a flash, 0.25 px noise, 0, 1 or 2 missed images in one
     # or both cameras, without the ball at rest with each hint). A wrong flash number must
-    # have ``ambiguous``. The larger run by hand: see the pull request.
+    # have ``ambiguous``. The larger run by hand: see the pull request. The study profile of
+    # the fuzz is ``study-7`` (7 flashes, 2000 us, 2 before the impact: the ``study`` profile
+    # before pull request #170). With ``study`` (6 flashes after the impact) 3 flashes at rest
+    # give 9 flashes: outside the range of docs/safety.md section 2.4.
     silent = []
-    for profile, trials in (("default", 12), ("study", 3)):
+    for profile, trials in (("default", 12), ("study-7", 3)):
         for mode in rig.MODES:
             _, s = rig.fuzz(trials, 7, profile, mode)
             silent += s
@@ -544,8 +551,9 @@ def test_a_merged_moving_image_beside_the_ball_at_rest_gets_its_flash_number(spl
     # moving image with its larger uncertainty; the light of the overlap in the brightness of
     # the ball at rest does not count as one more flash at rest (the old step shifted the flash
     # numbers by one with the flag ``rival``). ``None``: one circle for the region (detector
-    # 1.1.0, or two centres too near).
-    shot = rig.Shot("study", 0.5, 48.28, 23.19, -4.99, 285.0, 2)
+    # 1.1.0, or two centres too near). The case of the review is for the 7-flash pattern: the
+    # profile ``study-7`` since pull request #170.
+    shot = rig.Shot("study-7", 0.5, 48.28, 23.19, -4.99, 285.0, 2)
     t, flashes, cal, _ = rig.truth(shot)
     dets, want = rig.perfect(t, cal, split_radii=split_radii)
     sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
@@ -577,11 +585,13 @@ def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
     # Finding (2) of the fit build: a moving image some radii along the path was the ball at
     # rest. With a tee zone the ball at rest is in the zone (half a radius of margin); with
     # the session calibration its height above the mat permits a ball at rest. Study profile
-    # at 0.5 m, with and without the ball at rest found.
+    # at 0.5 m, with and without the ball at rest found. The study profile of this test is
+    # ``study-7`` (the 7-flash pattern; ``study`` with 3 flashes at rest gives 9 flashes,
+    # outside the range of docs/safety.md section 2.4).
     rng = np.random.default_rng(5)
     for _ in range(12):
-        shot = rig.draw_shot(rng, "study")
-        shot = rig.Shot("study", 0.5, shot.speed_mps, shot.vla_deg, shot.hla_deg,
+        shot = rig.draw_shot(rng, "study-7")
+        shot = rig.Shot("study-7", 0.5, shot.speed_mps, shot.vla_deg, shot.hla_deg,
                         shot.first_after_us, shot.before)  # fmt: skip
         t, flashes, cal, session = rig.truth(shot)
         zones = rig.tee_zones(t, rng)
@@ -601,9 +611,12 @@ def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
 
 
 def test_the_step_is_correct_with_a_strong_lens_distortion():
-    # F4 of the review: the pairs and the lines use the exact inversion with distortion.
+    # F4 of the review: the pairs and the lines use the exact inversion with distortion. The
+    # review used the 7-flash pattern: the profile ``study-7`` since pull request #170.
     for k1, dist_m in ((-0.12, 0.5), (-0.3, 0.7)):
-        shot = rig.Shot("study", dist_m, 45.0, 15.0, 3.0, 700.0, 2, dist=(k1, 0.05, 0.0, 0.0, 0.0))
+        shot = rig.Shot(
+            "study-7", dist_m, 45.0, 15.0, 3.0, 700.0, 2, dist=(k1, 0.05, 0.0, 0.0, 0.0)
+        )
         (kind, wrong), result = _rig_run(shot)
         assert (kind, wrong) == ("correct", []), k1
         assert result.pairs and max(p.epipolar_px for p in result.pairs) < 0.05

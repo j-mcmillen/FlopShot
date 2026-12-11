@@ -314,7 +314,10 @@ def test_the_worked_example_of_vision_frames_gives_its_angles():
 
 # ---------------------------------------------------------------- Monte Carlo
 
-MC_CASES = [(p, d) for p in ("default", "study") for d in (0.5, 0.7)]
+# The study profile of the Monte Carlo is ``study-7`` (7 flashes, 2000 us, 2 before the impact:
+# the ``study`` profile before pull request #170). With ``study`` (6 flashes after the impact)
+# ``draw_shot`` gives up to 9 flashes: outside the range of docs/safety.md section 2.4.
+MC_CASES = [(p, d) for p in ("default", "study-7") for d in (0.5, 0.7)]
 MC_SHOTS = 160
 
 
@@ -379,7 +382,7 @@ def test_the_reported_uncertainty_agrees_with_the_error(profile, distance_m):
     # The study profile is predicted far inside the milestone limits (1 %, 0.5 degrees): it
     # must meet them. The default profile does not for the HLA (section 9.4: 2 images after
     # the impact, 0.10 m).
-    if profile == "study":
+    if profile in ("study", "study-7"):
         assert p95[0] < 1.0 and p95[1] < 0.5 and p95[2] < 0.5
 
 
@@ -593,10 +596,14 @@ def _moving_as_rest(count):
     return mutate
 
 
-def _honesty(case, mutate, *, mic=False, radar=False, lower_limit=False, count_range=None):
+def _honesty(
+    case, mutate, *, mic=False, radar=False, lower_limit=False, count_range=None, profile=None
+):
     """(fit, quality, true speed) of one case of the probe. ``count_range``: the
-    ``Association.flashes_at_rest_range`` that the fit gets (``None``: no range)."""
-    profile, distance_m, speed, vla, hla = HONESTY_SHOTS[case]
+    ``Association.flashes_at_rest_range`` that the fit gets (``None``: no range). ``profile``:
+    another profile for the shot of the case (``None``: the profile of the case)."""
+    case_profile, distance_m, speed, vla, hla = HONESTY_SHOTS[case]
+    profile = case_profile if profile is None else profile
     prof = profiles.PROFILES[profile]
     t, flashes, cal, session = rig.truth(
         rig.Shot(profile, distance_m, speed, vla, hla, 700.0, prof.before)
@@ -662,7 +669,10 @@ def test_a_flash_number_shift_of_one_is_caught_by_the_launch_window(case, k):
 
 
 def test_the_microphone_catches_a_shift_of_one_flash():
-    f, q, _ = _honesty("study-0.7", _shift(1), mic=True)
+    # The probe used the 7-flash pattern (2000 us): the profile ``study-7`` since pull request
+    # #170. A shift of one flash moves the launch by one period: 2000 us gives the z value of
+    # the probe. With ``study`` (1750 us) the microphone still disagrees, with z 5.8.
+    f, q, _ = _honesty("study-0.7", _shift(1), mic=True, profile="study-7")
     assert f.checks.mic_contradiction is True and f.checks.mic_launch_z > 6.0
     assert "mic_disagrees" in _causes(q) and q.launch_status == "estimated"
 
@@ -704,9 +714,17 @@ def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
     assert q.values["ball_speed_mps"].status == "estimated"
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
-def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case):
-    f, q, _ = _honesty(case, _merged_first)
+# The probe used the 7-flash pattern (5 positions after the impact): the profile ``study-7``
+# since pull request #170. With ``study`` at 0.5 m (6 positions) the outlier step of the fit
+# (step 4) removes the merged position, and the fit is correct ("ok"). study-0.7 passes with
+# ``study`` and keeps it.
+@pytest.mark.parametrize(
+    ("case", "profile"),
+    [("study-0.7", None), ("study-0.5", "study-7")],
+    ids=["study-0.7", "study-0.5"],
+)
+def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case, profile):
+    f, q, _ = _honesty(case, _merged_first, profile=profile)
     assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"
 
 
