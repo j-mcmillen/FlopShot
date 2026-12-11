@@ -288,7 +288,10 @@ def load_frame_image(record_dir: Path, frame: FrameRecord) -> ImagePayload | Non
     data = path.read_bytes()  # bytes + imdecode: cv2.imread fails on non-ASCII Windows paths
     if frame.encoding == names.JPEG or path.suffix.lower() == ".jpg":
         return data
-    image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    try:
+        image = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+    except cv2.error as exc:  # an empty file: OpenCV refuses the empty buffer
+        raise FormatError(f"{path}: cannot decode the PNG image: {exc}") from exc
     if image is None:
         raise FormatError(f"{path}: cannot decode the PNG image")
     if image.ndim != 2 or image.dtype != np.uint8:

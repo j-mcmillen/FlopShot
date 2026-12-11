@@ -87,6 +87,18 @@ def test_read_the_example_shot() -> None:
     assert full.cameras["b"].frames[0].image.shape == (800, 1280)
 
 
+@pytest.mark.parametrize("content", [b"", b"not a png"], ids=["empty", "not_png"])
+def test_an_empty_or_damaged_png_gives_a_format_error(tmp_path: Path, content: bytes) -> None:
+    # A zero-byte PNG made OpenCV raise cv2.error (an empty buffer); the reader gives the
+    # FormatError of a damaged file, as for a PNG that cannot be decoded.
+    record = tmp_path / "0001_shot"
+    shutil.copytree(EXAMPLE / "records" / "0001_shot", record)
+    frame = read_shot(record).cameras["b"].frames[0]
+    (record / frame.file).write_bytes(content)
+    with pytest.raises(FormatError, match="cannot decode the PNG image"):
+        load_frame_image(record, frame)
+
+
 def test_partial_and_unknown_folders_are_ignored(tmp_path: Path) -> None:
     folder = tmp_path / "s"
     shutil.copytree(EXAMPLE, folder)
