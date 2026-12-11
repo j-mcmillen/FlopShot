@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import core_rig
 import pytest
 from core_rig import BOOT, Rig, make_hello
 
@@ -26,7 +27,7 @@ from flopshot.core.safety import (
     check_arm_command,
     check_command,
 )
-from flopshot.link.client import ControllerRestart, LinkDisconnected
+from flopshot.link.client import ControllerRestart, LinkDisconnected, LinkReleased
 from flopshot.link.protocol import dumps_record
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "flopshot"
@@ -1045,9 +1046,46 @@ def test_without_the_guard_the_client_sends_arm_words() -> None:
         _client(False).request("ready 300")
 
 
-def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
+class _ReleasableLink(core_rig.FakeLink):
+    """The fake link with the port methods of the link client (``ReleaseController``)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.port_calls: list[str] = []
+
+    def release_port(self) -> None:
+        self.port_calls.append("release")
+
+    def resume_port(self) -> None:
+        self.port_calls.append("resume")
+
+    def reconnect_now(self) -> None:
+        self.port_calls.append("reconnect")
+
+
+def _release_and_take_back(rig: Rig) -> None:
+    """The firmware update of the core side (design 10.2) on a strobe that is not armed:
+    release, the link client closes the port, Ready and a confirmed bench arm while the port
+    is released (both refused), then the take-back."""
+    assert not rig.core.arm.armed
+    rig.core.handle(cmd.ReleaseController(True))
+    rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "released"))
+    rig.core.handle(LinkReleased(rig.clock.now_ns(), "tcp"))
+    assert rig.core.link_released
+    for command in (cmd.Ready(), cmd.BenchArm(60, confirmed=True), cmd.ChangeSetting("x", 1)):
+        rig.core.handle(command)
+        rig.run_jobs()
+    rig.core.handle(cmd.ReleaseController(False))
+    rig.run_jobs()
+    assert not rig.core.link_released
+
+
+def test_no_core_path_sends_an_arm_command(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every user command except Ready and BenchArm, a restart, a fault, a disk below 2 GB
-    while armed (by somebody else), the end: no arm command."""
+    while armed (by somebody else), the release of the port for the firmware update and its
+    take-back (while armed: refused; while not armed: with Ready and a bench arm while the
+    port is released), the end: no arm command."""
+    monkeypatch.setattr(core_rig, "FakeLink", _ReleasableLink)
     rig = Rig(tmp_path)
     rig.link.settings["flash_count"] = 5
     rig.ready()
@@ -1074,9 +1112,12 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
         cmd.SetCameraControls("a", {"exposure": -7.0}),
         cmd.Reconnect("controller"),
         cmd.Reconnect("a"),
+        cmd.ReleaseController(True),  # armed (by somebody else): refused
+        cmd.ReleaseController(False),
     ):
         rig.core.handle(command)
         rig.run_jobs()
+    assert not rig.core.link_released
     rig.feed(rig.lines(1, 5.0), at_s=5.2)
     rig.at(7.0)
     rig.feed([dumps_record({"t": "fault", "text": "FAULT"})])
@@ -1087,6 +1128,12 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     rig.link.settings["flash_count"] = 3  # the defaults after the restart: the core sets 5
     rig.core.handle(ControllerRestart(rig.clock.now_ns(), BOOT, 9, make_hello(9), 1))
     rig.run_jobs()
+    rig.feed([dumps_record({"t": "state", "state": "idle", "reason": "x", "fault": False})])
+    rig.run_jobs()
+    _release_and_take_back(rig)  # not armed
+    link: Any = rig.link
+    assert link.port_calls[-3:] == ["release", "resume", "reconnect"]
+    assert link.port_calls.count("release") == 1  # the release while armed was refused
     rig.core.handle(LinkDisconnected(rig.clock.now_ns(), "tcp", "x"))
     rig.core.handle(cmd.EndSession())
     rig.run_jobs()
@@ -1096,16 +1143,19 @@ def test_no_core_path_sends_an_arm_command(tmp_path: Any) -> None:
     assert {c.split()[0] for c in sent} <= ALLOWED_COMMANDS
 
 
-def test_no_core_path_sends_an_arm_command_protocol_3(tmp_path: Any) -> None:
+def test_no_core_path_sends_an_arm_command_protocol_3(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Protocol 3 (issues #53 and #54): the tee watcher on and off, the watch and state
     records with the gate, the frames of a ball that is still on the tee, and the paths of
-    the other test. Without Ready (an arm that the app did not start): no arm command and no
-    ``ball present``."""
+    the other test (also the release of the port while armed and while not armed). Without
+    Ready (an arm that the app did not start): no arm command and no ``ball present``."""
     import numpy as np
     from tee_fake import FakeTeeWatcher
 
     from flopshot.teewatch.types import TeeWatchConfig, TeeZone
 
+    monkeypatch.setattr(core_rig, "FakeLink", _ReleasableLink)
     watcher = FakeTeeWatcher()
     rig = Rig(tmp_path, tee_factory=lambda: watcher)
     rig.ready(proto=3)
@@ -1142,10 +1192,15 @@ def test_no_core_path_sends_an_arm_command_protocol_3(tmp_path: Any) -> None:
         cmd.ReadSettings(),
         cmd.ChangeSetting("watch_hz", 19),
         cmd.Reconnect("controller"),
+        cmd.ReleaseController(True),  # armed (by somebody else): refused
+        cmd.ReleaseController(False),
     ):
         rig.core.handle(command)
         rig.run_jobs()
+    assert not rig.core.link_released
     rig.feed([dumps_record({"t": "state", "state": "idle", "reason": "x", "fault": False})])
+    rig.run_jobs()
+    _release_and_take_back(rig)  # not armed
     rig.core.handle(ControllerRestart(rig.clock.now_ns(), BOOT, 9, make_hello(9, "0.5.0", 3), 1))
     rig.run_jobs()
     rig.core.handle(cmd.EndSession())

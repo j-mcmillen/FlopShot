@@ -457,10 +457,19 @@ class LinkClient:
         """Give the port free for another program, for example esptool for the firmware
         update (capture app design 10.2, issue #195). Does not wait.
 
-        From the return of this call, no line goes to the port: a write that is on its way
-        ends first (the write lock), and each later write raises ``NotConnectedNotSent``. The
-        reader closes the port in its next step (0.1 s or less), then puts ``LinkReleased`` on
-        ``items``. Until ``resume_port()`` the reader does not open the port, also not for
+        The sequence:
+
+        1. From the return of this call, no line goes to the port: a write that is on its way
+           ends first (the write lock), and each later write raises ``NotConnectedNotSent``.
+        2. An open of the port that the reader does at this time completes (the reader is in
+           it; a good open gives ``LinkConnected``). The handshake after it writes nothing
+           (step 1).
+        3. In its next step the reader closes the port (0.1 s or less after a read; after an
+           open that is in progress, when the open ends). A connection that was open gives
+           ``LinkDisconnected`` first.
+        4. Then the reader puts ``LinkReleased`` on ``items``: the port is closed.
+
+        Until ``resume_port()`` the reader does not open the port, also not for
         ``reconnect_now()`` or ``retry()``."""
         with self._write_lock:
             self._released = True

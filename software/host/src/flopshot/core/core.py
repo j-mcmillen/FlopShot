@@ -139,6 +139,12 @@ RELEASE_ARMED_TEXT = (
     "The strobe is armed, or an arm command is on its way. Push Stop, then start the firmware "
     "update again."
 )
+TAKE_BACK_TEXT = "The app connects to the controller again."
+#: A settings command while the port is released: nothing goes to the controller.
+RELEASED_SETTINGS_TEXT = (
+    "Not sent: the controller port is released for the firmware update. Change the settings "
+    "after the update."
+)
 RELEASE_RECORD_TEXT = (
     "A shot record or a missed-shot dump is open. Wait for its end, then start the firmware "
     "update again."
@@ -843,7 +849,9 @@ class Core:
             if self._resume_link is not None:
                 self._resume_link()
             self.info("link", "The firmware update ended. The app takes the controller port back.")
-            answer(False, True, "The app connects to the controller again.")
+            answer(False, True, TAKE_BACK_TEXT)
+            # The status leaves RELEASED now, also if the controller does not come back.
+            self.emit(out.LinkStatus(now, False, False, TAKE_BACK_TEXT, None, port))
             self.arm.publish()
             self._reconnect("controller")  # the same path as the menu "Connect ... again"
             return
@@ -1260,6 +1268,8 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
+            self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
             self._link_job("settings_read", "get")
         elif isinstance(c, cmd.ChangeSetting):

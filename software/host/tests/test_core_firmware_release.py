@@ -25,7 +25,13 @@ from test_link_release import GuardTransport
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import CaptureApp, SessionParams
-from flopshot.core.core import RELEASE_ARMED_TEXT, RELEASE_RECORD_TEXT, RELEASED_TEXT
+from flopshot.core.core import (
+    RELEASE_ARMED_TEXT,
+    RELEASE_RECORD_TEXT,
+    RELEASED_SETTINGS_TEXT,
+    RELEASED_TEXT,
+    TAKE_BACK_TEXT,
+)
 from flopshot.firmware import Outcome, UpdateTiming, update_firmware
 from flopshot.firmware.image import inspect_bytes
 from flopshot.link.client import LinkConnected, LinkDisconnected, LinkReleased
@@ -146,6 +152,38 @@ def test_the_take_back_resumes_the_port_and_connects_as_the_menu_does(rig: Rig) 
     # A late LinkReleased after the take-back changes nothing.
     rig.core.handle(LinkReleased(rig.clock.now_ns(), "COM_TEST_FW"))
     assert len(_answers(rig)) == 2
+
+
+def test_the_take_back_ends_the_released_status_also_without_a_controller(rig: Rig) -> None:
+    """The status leaves RELEASED at the take-back, not only when the port opens again (a
+    controller that does not come back must not show RELEASED for ever)."""
+    _release(rig)
+    assert rig.of(out.LinkStatus)[-1].released
+    rig.core.handle(cmd.ReleaseController(False))
+    status = rig.of(out.LinkStatus)[-1]
+    assert not status.released and not status.connected and not status.ready
+    assert status.text == TAKE_BACK_TEXT and status.port == "COM_TEST_FW"
+    # No LinkConnected comes (the controller does not come back): the status stays so.
+    rig.run_jobs()
+    assert not rig.of(out.LinkStatus)[-1].released
+
+
+def test_settings_commands_are_refused_while_the_port_is_released(rig: Rig) -> None:
+    """Nothing goes to the controller, and the text does not tell of a 'set' without an answer."""
+    _release(rig)
+    sent = len(rig.link.commands)
+    rig.core.handle(cmd.ChangeSetting("flash_count", 4))
+    rig.core.handle(cmd.ReadSettings())
+    rig.run_jobs()
+    assert rig.link.commands[sent:] == []
+    warnings = rig.messages("warning")
+    assert warnings.count(RELEASED_SETTINGS_TEXT) == 2
+    assert not [m for m in rig.messages() if "no answer to 'set'" in m]
+    # After the take-back the settings commands go again.
+    rig.core.handle(cmd.ReleaseController(False))
+    rig.core.handle(cmd.ReadSettings())
+    rig.run_jobs()
+    assert "get" in [c.split()[0] for c in rig.link.commands[sent:]]
 
 
 def test_the_link_status_carries_the_port_name(rig: Rig) -> None:
