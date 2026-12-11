@@ -76,6 +76,8 @@ jobs:
           NAME: ${{ steps.version.outputs.name }}
           VERSION: ${{ steps.version.outputs.version }}
           COMMIT: ${{ github.sha }}
+          # For a pull request, github.sha is the merge commit; this is the last commit of the branch.
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
           mkdir -p dist
@@ -89,6 +91,7 @@ jobs:
             echo "flash_address: 0x0"
             echo "target: esp32s3"
             echo "git_commit: $COMMIT"
+            echo "branch_commit: $BRANCH_COMMIT"
             echo "idf_version: $(idf.py --version)"
             echo "build_date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } > dist/build-info.txt
