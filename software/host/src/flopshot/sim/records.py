@@ -248,6 +248,7 @@ def shot_records(
     run: ShotRun,
     radar: SyntheticRadar,
     *,
+    now_us: int,
     aborted: bool,
     cameras: bool,
     ignored_triggers: int,
@@ -255,8 +256,11 @@ def shot_records(
     """The records of one shot: ``shot``, ``radar``, ``shot_det``, ``shot_end``.
 
     ``run.halt``: a ``stop`` or ``disarm`` during the shot (the module text). ``aborted``: the
-    flag of the record (true after a ``stop``)."""
+    flag of the record (true after a ``stop``). ``aborted`` without ``run.halt``: a ``stop``
+    at ``now_us``."""
     s = run.settings
+    if aborted and run.halt is None:
+        run.halt = Halt(int(now_us), int(now_us))
     plan = plan_flashes(run, cameras=cameras)
     count, width = int(s["flash_count"]), int(s["flash_width_us"])
     period, level = int(s["flash_period_us"]), int(s["shutter_open_level"])

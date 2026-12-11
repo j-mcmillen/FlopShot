@@ -1079,6 +1079,7 @@ class SimController:
         for record in shot_records(
             run,
             self.radar,
+            now_us=self.clock.now_us(),
             aborted=aborted,
             cameras=self.cameras,
             ignored_triggers=self.ignored_triggers,
