@@ -6,8 +6,9 @@ gives the real values. Until then, ``flopshot.synth.calibration`` makes them fro
 synthetic session knows.
 
 Task V4-T1 (issue #83) makes this module with the types of sections 6.5 and 6.6 and the range
-of the ball radius of sections 11.2 and 11.3 (the detector needs it). The later tasks add
-``MovementStatus`` (section 6.7) and the selection of section 11.1.
+of the ball radius of sections 11.2 and 11.3 (the detector needs it). Task V4-T2 (issue #84)
+adds ``MovementStatus`` (section 6.7, a field of the analysis input of section 6.4). The later
+tasks add the selection of section 11.1.
 """
 
 from __future__ import annotations
@@ -128,6 +129,28 @@ class SessionCalibration:
         object.__setattr__(self, "reasons", tuple(self.reasons))
         if not math.isfinite(self.distance_m) or self.distance_m <= 0.0:
             raise ValueError("distance_m must be a positive number")
+
+
+MovementValue = Literal["not_moved", "moved", "not_known", "not_run"]
+MOVEMENT_VALUES: tuple[MovementValue, ...] = ("not_moved", "moved", "not_known", "not_run")
+
+
+@dataclass(frozen=True, slots=True)
+class MovementStatus:
+    """The movement status of one record (section 6.7; tasks V3-T6 and V3-T7 give it).
+
+    ``"not_moved"``: the check found no turn and no tilt after the session calibration.
+    ``"moved"``: the check found a turn or a tilt. ``"not_known"``: the frames did not show a
+    background. ``"not_run"``: no check was done for this record.
+    """
+
+    movement: MovementValue
+    #: The session calibration that the check used as its reference.
+    session_calibration_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.movement not in MOVEMENT_VALUES:
+            raise ValueError(f"movement must be one of {', '.join(MOVEMENT_VALUES)}")
 
 
 def ball_radius_px(distance_m: float, focal_px: float = FOCAL_NOMINAL_PX) -> float:
