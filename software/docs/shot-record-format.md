@@ -887,8 +887,8 @@ Which file to read:
 
 | Purpose | File |
 | --- | --- |
-| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9) |
-| The best shot data of the record | The analysis result with the highest `analysis_version` (compared as version numbers), then the highest `run` |
+| The result that the OpenGolfSim output used | `analysis.json` with `origin` `"live"` (section 12.9). The command `flopshot-opengolfsim-send` keeps no record of what it sent: no file tells which result it sent, or when. |
+| The best shot data of the record | The analysis result with the highest `analysis_version` (compared as version numbers), then the highest `run` (`flopshot.storage.results.best_result`; a file whose `analysis_version` is not a version number does not count) |
 | A comparison of the runs | All analysis result files, in the sequence of `run` |
 
 A reader that cannot read the `format_version` of a file uses the file with the highest `run` that it can read. It tells the user that a newer result exists.
@@ -1103,7 +1103,7 @@ Section 12.11 gives an example.
 
 The OpenGolfSim output (issue #59) sends the shot data of an analysis result to OpenGolfSim. The analysis side gives these guarantees:
 
-- The output sends only the shot data of `analysis.json` with `origin` `"live"`. A result of the replay tool or of the benchmark does not go to OpenGolfSim.
+- The live output sends only the shot data of `analysis.json` with `origin` `"live"`. It does not send a result of the replay tool or of the benchmark. The one exception is the command `flopshot-opengolfsim-send` ([OpenGolfSim shot output](opengolfsim-output.md), section 8): the user starts it to send the results of a recorded session, also with `origin` `"replay"` or `"benchmark"`. It is not the live output. It reads the best result of section 12.2. It changes no file, except with `--analyse`: then it first writes the missing result files with the code of the replay tool (and takes the session lock, `session.lock`).
 - In the app, the output gets a result only after its `analysis.json` is on the disk (section 12.1). Thus each result that the output can send is in the record folder.
 - No program changes or deletes that file (section 12.2). Thus the result that went to OpenGolfSim stays.
 - The file gives the value status of each value. The output decides what it sends for each status.

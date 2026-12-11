@@ -314,6 +314,11 @@ class OpenGolfSimStatus:
     last_error: str | None = None
     last_sent_record: int | None = None
     last_result: dict[str, Any] | None = None
+    #: The notes of the last sent shot: what the rule of the values replaced, for example
+    #: "direction not measured: sent as 0" (docs/opengolfsim-output.md, section 4).
+    notes: tuple[str, ...] = ()
+    #: The text of the last shot record that was not sent, with the reason.
+    last_refusal: str | None = None
 
 
 CoreEvent = (

@@ -20,8 +20,10 @@ from flopshot.storage.results import (
     NOT_KNOWN,
     OLDER,
     UP_TO_DATE,
+    BestResult,
     analysis_files,
     analysis_key,
+    best_result,
     decide,
     version_key,
     write_analysis_file,
@@ -207,3 +209,53 @@ def test_the_checked_write_gives_the_next_run(record_dir: Path) -> None:
     assert _write(record_dir, current_versions()) == 2
     assert [r for r, _p in analysis_files(record_dir)] == [1, 2]
     assert json.loads((record_dir / "analysis_2.json").read_text(encoding="utf-8"))["run"] == 2
+
+
+# ---------------------------------------------------------------- the best shot data (section 12.2)
+
+
+def test_the_best_result_is_the_highest_analysis_version_then_the_highest_run(
+    record_dir: Path,
+) -> None:
+    assert best_result(record_dir) == BestResult(None)
+    _write(record_dir, MINE)
+    _write(record_dir, _with(analysis_version="0.10.0"))  # run 2: a newer analysis
+    _write(record_dir, _with(analysis_version="0.9.9"))  # run 3: older than run 2
+    assert best_result(record_dir).file.run == 2
+    _write(record_dir, _with(analysis_version="0.10.0", settings_version="0.0.1"))  # run 4
+    # The same analysis_version: the higher run counts, the settings_version does not.
+    best = best_result(record_dir)
+    assert best.file.run == 4
+    assert best.unreadable == best.later_format == best.no_version == ()
+
+
+def test_a_file_that_does_not_count_for_the_best_result_is_listed(record_dir: Path) -> None:
+    _write(record_dir, MINE)  # run 1: the only file that counts
+    _write(record_dir, _with(analysis_version="99.0.0-dev"))  # run 2: not a version number
+    _write(record_dir, _with(analysis_version="", settings_version="", detector_version=""))
+    (record_dir / "analysis_4.json").write_text("{not json", encoding="utf-8")
+    later = _obj(5, _with(analysis_version="99.0.0"))
+    later["format_version"] = 2
+    (record_dir / "analysis_5.json").write_text(json.dumps(later), encoding="utf-8")
+    best = best_result(record_dir)
+    assert best.file is not None and best.file.run == 1
+    assert [f.run for f in best.no_version] == [2, 3]
+    assert [f.run for f in best.unreadable] == [4]
+    assert [f.run for f in best.later_format] == [5]
+
+
+def test_only_files_without_a_version_number_give_no_best_result(record_dir: Path) -> None:
+    _write(record_dir, _with(analysis_version="dev"))
+    best = best_result(record_dir)
+    assert best.file is None and [f.run for f in best.no_version] == [1]
+
+
+def test_the_best_result_and_decide_can_name_different_files(record_dir: Path) -> None:
+    """The best result counts only analysis_version and run (section 12.2); decide compares
+    also the settings_version and the detector_version. With the same analysis_version and an
+    older settings_version in the higher run, the two name different files."""
+    _write(record_dir, _with(settings_version="0.9.0"))  # run 1
+    _write(record_dir, _with(settings_version="0.1.0"))  # run 2
+    assert best_result(record_dir).file.run == 2
+    d = decide(record_dir, _with(settings_version="0.5.0"))
+    assert d.action == OLDER and d.file.run == 1

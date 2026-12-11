@@ -27,8 +27,13 @@ Task V4-T6 (issue #88) adds:
   does not apply when a result of a newer analysis or a file of a later ``format_version`` is
   there: an older analysis writes outside the record folder (section 12.2).
 
-The caller holds the session lock (section 12.2: the replay tool and the benchmark) or is the
-storage writer of the app that has the session open.
+The command ``flopshot-opengolfsim-send`` adds:
+
+- ``best_result``: the best shot data of a record (section 12.2, "Which file to read"): the
+  result with the highest ``analysis_version``, then the highest ``run``. It only reads.
+
+A caller that writes holds the session lock (section 12.2: the replay tool and the benchmark)
+or is the storage writer of the app that has the session open.
 """
 
 from __future__ import annotations
@@ -709,6 +714,58 @@ def decide(record_dir: Path, versions: Mapping[str, Any], *, force: bool = False
     return Decision(action, file, unreadable)
 
 
+@dataclass(frozen=True, slots=True)
+class BestResult:
+    """The best shot data of a record (section 12.2, ``best_result``) and the files that do
+    not count."""
+
+    #: The result with the highest ``analysis_version``, then the highest ``run``. None if no
+    #: file counts.
+    file: ResultFile | None
+    #: The files that cannot be read (damaged).
+    unreadable: tuple[ResultFile, ...] = ()
+    #: The files of a later ``format_version`` than this program can read: a newer result
+    #: can exist (section 12.2: the reader "tells the user that a newer result exists").
+    later_format: tuple[ResultFile, ...] = ()
+    #: The files whose ``analysis_version`` is not a version number (for example the empty
+    #: analysis of the benchmark): the rule cannot compare them.
+    no_version: tuple[ResultFile, ...] = ()
+
+
+def best_result(record_dir: Path) -> BestResult:
+    """The best shot data of the record (section 12.2, table "Which file to read"): "the
+    analysis result with the highest ``analysis_version`` (compared as version numbers), then
+    the highest ``run``".
+
+    - A file that cannot be read, a file of a later ``format_version`` and a file whose
+      ``analysis_version`` is not a version number do not count. ``BestResult`` lists them, so
+      that the caller can tell the user.
+    - Only ``analysis_version`` and ``run`` count, as section 12.2 says. ``decide`` (the rule
+      for a newer analysis of the replay tool) compares also ``settings_version`` and
+      ``detector_version``; this function does not change it.
+    """
+    files = result_files(record_dir)
+    best: ResultFile | None = None
+    best_key: tuple[tuple[int, ...], int] | None = None
+    no_version: list[ResultFile] = []
+    for f in files:
+        if f.data is None:
+            continue
+        version = version_key(f.data.get("analysis_version"))
+        if version is None:
+            no_version.append(f)
+            continue
+        key = (version, f.run)
+        if best_key is None or key > best_key:
+            best, best_key = f, key
+    return BestResult(
+        best,
+        tuple(f for f in files if f.data is None and not f.later_format),
+        tuple(f for f in files if f.later_format),
+        tuple(no_version),
+    )
+
+
 __all__ = [
     "ANALYSIS_FORMAT_VERSION",
     "FORCED",
@@ -730,9 +787,11 @@ __all__ = [
     "STATUSES",
     "UP_TO_DATE",
     "VERSION_FIELDS",
+    "BestResult",
     "Decision",
     "ResultFile",
     "analysis_key",
+    "best_result",
     "check_analysis_object",
     "decide",
     "result_files",

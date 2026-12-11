@@ -193,14 +193,19 @@ class SetTeeWatch:
 
 @dataclass(frozen=True, slots=True)
 class SetOpenGolfSim:
-    """OpenGolfSim output configuration for the session (issues #59 and #61)."""
+    """OpenGolfSim output configuration for the session (issues #59 and #61). The core thread
+    applies it without a wait on the network (docs/opengolfsim-output.md, section 5)."""
 
     config: OpenGolfSimConfig
 
 
 @dataclass(frozen=True, slots=True)
 class TestOpenGolfSim:
-    """Send a standalone test shot to OpenGolfSim without creating a record (issue #61)."""
+    """Send a standalone test shot to OpenGolfSim without creating a record (issue #61).
+
+    The test shot is a real shot for OpenGolfSim: it goes into the session of the simulator
+    (its shot list, the score of a round on a course). The shot values are sent as given; the
+    rule of the values of the live output does not apply."""
 
     shot: OpenGolfSimShot
 

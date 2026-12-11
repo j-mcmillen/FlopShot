@@ -443,6 +443,8 @@ class Core:
                 snap.last_error,
                 snap.last_sent_record,
                 snap.last_result,
+                snap.notes,
+                snap.last_refusal,
             )
         )
 
@@ -1599,7 +1601,8 @@ class Core:
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
         if self.opengolfsim is not None:
-            self.opengolfsim.close(5.0)
+            # Bounded and short: at most CLOSE_WAIT_S (0.5 s) for the worker thread.
+            self.opengolfsim.close()
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
