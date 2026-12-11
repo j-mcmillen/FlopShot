@@ -167,18 +167,65 @@ def test_fit_circle_gives_the_exact_circle_of_exact_points() -> None:
     assert fit.centre_sigma_px == circlefit.SIGMA_MIN_PX  # the minimum of section 7.3 step 7
 
 
+def _covariance_sigmas(fit: circlefit.CircleFit, points: np.ndarray, weights: np.ndarray):
+    """The uncertainty of section 7.3 step 7, computed here from its formula: ``(J^T W J)^-1
+    x sum(W r^2) / (n - 3)`` on the kept points, W = weight x Huber weight."""
+    p, w = points[fit.inliers], weights[fit.inliers] / weights.max()
+    d = np.hypot(p[:, 0] - fit.x, p[:, 1] - fit.y)
+    res = d - fit.r
+    w = w * np.minimum(1.0, circlefit.HUBER_PX / np.maximum(np.abs(res), 1e-12))
+    j = np.stack([-(p[:, 0] - fit.x) / d, -(p[:, 1] - fit.y) / d, -np.ones_like(d)], axis=1)
+    cov = np.linalg.inv((j.T * w) @ j) * np.sum(w * res * res) / (len(p) - 3)
+    return math.sqrt(np.linalg.eigvalsh(cov[:2, :2])[-1]), math.sqrt(cov[2, 2])
+
+
 def test_the_reported_uncertainty_follows_the_residuals() -> None:
     # Section 7.3 step 7, checked with a Monte Carlo of 400 circles (fixed seed).
     rng = np.random.default_rng(7)
     base = circle_points(300.0, 200.0, 50.0, n=64)
     normal = (base - [300.0, 200.0]) / 50.0
-    fits = [fit_circle(base + normal * rng.normal(0.0, 0.5, 64)[:, None]) for _ in range(400)]
-    for fit in fits[:5]:
-        assert fit.centre_sigma_px == pytest.approx(fit.rms_px * math.sqrt(2.0 / fit.n_points))
-        assert fit.r_sigma_px == pytest.approx(fit.rms_px * math.sqrt(1.0 / fit.n_points))
+    noisy = [base + normal * rng.normal(0.0, 0.5, 64)[:, None] for _ in range(400)]
+    fits = [fit_circle(p) for p in noisy]
+    for fit, pts in zip(fits[:5], noisy[:5], strict=True):
+        c_sig, r_sig = _covariance_sigmas(fit, pts, np.ones(64))
+        assert fit.centre_sigma_px == pytest.approx(c_sig)
+        assert fit.r_sigma_px == pytest.approx(r_sig)
+        # A full circle with equal weights: the formula of the first version, with n - 3.
+        assert fit.centre_sigma_px == pytest.approx(
+            fit.rms_px * math.sqrt(2.0 / (fit.n_points - 3)), rel=0.05
+        )
     sigma = float(np.mean([f.centre_sigma_px for f in fits]))
     assert np.std([f.x for f in fits]) == pytest.approx(sigma, rel=0.2)
     assert np.std([f.y for f in fits]) == pytest.approx(sigma, rel=0.2)
+    assert np.std([f.r for f in fits]) == pytest.approx(
+        float(np.mean([f.r_sigma_px for f in fits])), rel=0.2
+    )
+
+
+@pytest.mark.parametrize("weighted", [False, True], ids=["equal_weights", "weights"])
+@pytest.mark.parametrize("arc_deg", [240.0, 180.0, 130.0])
+def test_the_reported_uncertainty_is_right_for_a_partial_arc(
+    arc_deg: float, weighted: bool
+) -> None:
+    # Review finding F5: the uncertainty comes from the covariance of the fit, thus it is
+    # right for a partial arc (the detector accepts arcs down to 120 degrees) and with
+    # weights. Monte Carlo of 300 circles of 40 points, 0.5 px radial noise (fixed seed). The
+    # weights are relative inverse variances: the noise of a point is 0.5 px / sqrt(weight).
+    # The first version reported 1 / 2.3 of the real spread at 180 degrees and 1 / 4 at 130.
+    rng = np.random.default_rng(int(arc_deg) + (1000 if weighted else 0))
+    a = np.radians(np.linspace(0.0, arc_deg, 40))
+    base = np.stack([300.0 + 50.0 * np.cos(a), 200.0 + 50.0 * np.sin(a)], axis=1)
+    normal = (base - [300.0, 200.0]) / 50.0
+    w = 0.3 + 0.7 * (1.0 + np.cos(a - 0.3)) / 2.0 if weighted else np.ones(a.size)
+    noise = 0.5 / np.sqrt(w)
+    fits = [
+        fit_circle(base + normal * (rng.normal(0.0, 1.0, a.size) * noise)[:, None], w)
+        for _ in range(300)
+    ]
+    assert np.median([f.arc_deg for f in fits]) == pytest.approx(arc_deg, abs=10.0)
+    # The centre value is for the worse axis (toward the gap of the arc).
+    worst = max(np.std([f.x for f in fits]), np.std([f.y for f in fits]))
+    assert worst == pytest.approx(float(np.mean([f.centre_sigma_px for f in fits])), rel=0.2)
     assert np.std([f.r for f in fits]) == pytest.approx(
         float(np.mean([f.r_sigma_px for f in fits])), rel=0.2
     )
