@@ -238,7 +238,10 @@ def tee_zones(t: ShotTruth, rng: np.random.Generator, radius_radii: float = 1.5)
 
 def classify(result, dets: list[FrameDetections], want: dict[int, object]) -> tuple[str, list]:
     """``"correct"``, ``"flagged"``, ``"none"`` or ``"silent"`` (a wrong number without the
-    flag), and the wrong labels."""
+    flag), and the wrong labels. Also checks that ``flashes_at_rest_range`` holds the count."""
+    k, k_range = result.flashes_at_rest, result.flashes_at_rest_range
+    assert (k is None) == (k_range is None)
+    assert k is None or k_range[0] <= k <= k_range[1]
     good, wrong = 0, []
     for d in dets:
         cam = d.camera

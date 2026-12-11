@@ -1682,14 +1682,20 @@ def associate(
                     if k_hi < 0:
                         k_hi = k_max
                 rest_counts[cam] = int(min(max(k_rest, 0), k_max))
+                if k_lo is None and why:
+                    # The count comes from the flash numbers or the launch time, and the flag
+                    # says that they can be wrong: one flash more or less is possible.
+                    k_lo, k_hi = k_rest - 1, k_rest + 1
                 lo_c = rest_counts[cam] if k_lo is None else int(min(max(k_lo, 0), k_max))
                 hi_c = rest_counts[cam] if k_hi is None else int(min(max(k_hi, 0), k_max))
                 rest_ranges[cam] = (min(lo_c, rest_counts[cam]), max(hi_c, rest_counts[cam]))
         if not rest_counts and best.window_s is not None:
             lo, hi = best.window_s
             if not np.any((times_s >= lo) & (times_s <= hi)):
-                rest_counts["a"] = int(np.sum(times_s < lo))
-                rest_ranges["a"] = (rest_counts["a"], rest_counts["a"])
+                k = int(np.sum(times_s < lo))
+                n_max = len(frame_flashes) - max(len(h.assignment) for h in chosen.values())
+                rest_counts["a"] = k
+                rest_ranges["a"] = (max(k - 1, 0), max(min(k + 1, n_max), k)) if why else (k, k)
         for j, ka, kb, e in best.pairs:
             f = frame_flashes[j]
             pairs.append(StereoPair(f.frame, f.flash, f.t_us, images["a"][ka], images["b"][kb], e))
