@@ -57,6 +57,7 @@ ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
         {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),
     "core/safety.py": frozenset({"ball present"}),
+    "output/opengolfsim.py": frozenset({"ready"}),
 }
 #: The module that holds the data key constants: the only exemption for the data key.
 DATA_KEY_MODULE = SRC / "storage" / "fields.py"
@@ -409,6 +410,9 @@ DECIDED_ARM_WORD_ALLOWED: dict[str, frozenset[str]] = {
         {"flash", "flashtest", "hold", "selftest", "ready", "bench", "arm", "ball present"}
     ),  # the runtime guard and the ack time-outs
     "core/safety.py": frozenset({"ball present"}),  # the ArmLink guard
+    "output/opengolfsim.py": frozenset(
+        {"ready"}
+    ),  # OpenGolfSim Developer API {"type":"device","status":"ready"}
 }
 #: The calls that send a line to the controller or write to a port (the link client, the
 #: SafeLink and ArmLink, a transport, a serial port or a socket). The data key constant must

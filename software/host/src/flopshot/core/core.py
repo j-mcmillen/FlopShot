@@ -89,6 +89,12 @@ from flopshot.link.protocol import (
     State,
     Watch,
 )
+from flopshot.output.integration import (
+    OpenGolfSimBridge,
+    OpenGolfSimConfig,
+    OpenGolfSimSnapshot,
+    ShotAnalyzer,
+)
 from flopshot.storage import labels as lab
 from flopshot.storage import names
 from flopshot.storage.disk import DiskLevel, DiskStatus, UsageFunction, check_free_space
@@ -171,6 +177,9 @@ class Core:
         data_root: Path | None = None,
         app: AppInfo | None = None,
         keep_events: bool = False,
+        opengolfsim: OpenGolfSimConfig | None = None,
+        shot_analyzer: ShotAnalyzer | None = None,
+        opengolfsim_bridge: OpenGolfSimBridge | None = None,
     ) -> None:
         self.session = session
         self.clock = clock
@@ -249,6 +258,13 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        self._shot_analyzer = shot_analyzer
+        self._ogs_pending: dict[int, ShotRecord] = {}
+        self.opengolfsim: OpenGolfSimBridge | None = (
+            opengolfsim_bridge
+            if opengolfsim_bridge is not None
+            else (self._make_opengolfsim(opengolfsim) if opengolfsim is not None else None)
+        )
         # SetPreview(True) while a shot record is open (or its trigger-mode frames wait for
         # the shot record): the stream mode waits for the end of the record.
         self._preview_mode_pending = False
@@ -269,6 +285,8 @@ class Core:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        if self.opengolfsim is not None:
+            self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
         self._thread = threading.Thread(target=self.run, name="core", daemon=True)
         self._thread.start()
@@ -363,6 +381,10 @@ class Core:
             self.end_session()
         elif isinstance(item, cmd.Command):
             self._on_command(item)
+        elif isinstance(item, _OgsStatus):
+            self._emit_ogs_snapshot(item.snapshot)
+        elif isinstance(item, _OgsMessage):
+            self.message(item.level, "opengolfsim", item.text)
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -390,6 +412,8 @@ class Core:
         self._listeners.append(listener)
 
     def emit(self, event: out.CoreEvent) -> None:
+        if self.opengolfsim is not None and isinstance(event, out.TeeEvent):
+            self.opengolfsim.on_tee_gate(event.gate)
         if self.events is not None:
             self.events.put(event)
         for listener in self._listeners:
@@ -397,6 +421,30 @@ class Core:
                 listener(event)
             except Exception:
                 log.exception("core: a listener failed")
+
+    def _make_opengolfsim(self, config: OpenGolfSimConfig) -> OpenGolfSimBridge:
+        return OpenGolfSimBridge(
+            config,
+            analyzer=self._shot_analyzer,
+            on_status=lambda snap: self.put(_OgsStatus(snap)),
+            on_message=lambda level, text: self.put(_OgsMessage(level, text)),
+        )
+
+    def _emit_ogs_snapshot(self, snap: OpenGolfSimSnapshot) -> None:
+        self.emit(
+            out.OpenGolfSimStatus(
+                self.clock.now_ns(),
+                snap.enabled,
+                snap.connected,
+                snap.host,
+                snap.port,
+                snap.state,
+                snap.text,
+                snap.last_error,
+                snap.last_sent_record,
+                snap.last_result,
+            )
+        )
 
     def write_task(self, name: str, fn: Callable[[], object]) -> None:
         """A file write in the storage writer thread, in order with the records."""
@@ -584,6 +632,19 @@ class Core:
             except Exception as exc:
                 log.exception("core: a record consumer failed")
                 self.warn("core", f"a record consumer failed with record {record.number}: {exc}")
+        if self.opengolfsim is not None:
+            if isinstance(record, ShotRecord):
+                self._ogs_pending[record.number] = record
+                while len(self._ogs_pending) > 64:
+                    oldest = next(iter(self._ogs_pending))
+                    self._ogs_pending.pop(oldest, None)
+            try:
+                self.opengolfsim(record)
+            except Exception as exc:
+                log.exception("core: OpenGolfSim output failed")
+                self.warn(
+                    "opengolfsim", f"OpenGolfSim output failed with record {record.number}: {exc}"
+                )
 
     # ================================================================== link
 
@@ -963,6 +1024,17 @@ class Core:
         )
         if not result.ok:
             self.message("error", "storage", text)
+        if self.opengolfsim is not None and result.kind == names.SHOT and result.number is not None:
+            rec = self._ogs_pending.pop(result.number, None)
+            if result.ok and result.path is not None and rec is not None:
+                try:
+                    self.opengolfsim.on_analysis_written(rec, result.path)
+                except Exception as exc:
+                    log.exception("core: OpenGolfSim analysis read failed")
+                    self.warn(
+                        "opengolfsim",
+                        f"OpenGolfSim analysis read failed for record {result.number}: {exc}",
+                    )
         self.check_disk()
 
     def _show_warnings(self, result: WriteResult) -> None:
@@ -1089,6 +1161,17 @@ class Core:
             self._reconnect(c.target)
         elif isinstance(c, cmd.SetTeeWatch):
             self.tee.set_tee_watch(c.enabled, c.config)
+        elif isinstance(c, cmd.SetOpenGolfSim):
+            if self.opengolfsim is None:
+                self.opengolfsim = self._make_opengolfsim(c.config)
+                self._emit_ogs_snapshot(self.opengolfsim.snapshot())
+            else:
+                self.opengolfsim.configure(c.config)
+        elif isinstance(c, cmd.TestOpenGolfSim):
+            if self.opengolfsim is None or not self.opengolfsim.config.enabled:
+                self.warn("opengolfsim", "OpenGolfSim output is off.")
+            else:
+                self.opengolfsim.send_test_shot(c.shot)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()
@@ -1515,6 +1598,8 @@ class Core:
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
+        if self.opengolfsim is not None:
+            self.opengolfsim.close(5.0)
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
@@ -1742,3 +1827,14 @@ def finish_session(
         except Exception as close_exc:
             text += f"; the session close failed too: {close_exc}"
         return session.info, text if error is None else f"{error}; {text}"
+
+
+@dataclass(frozen=True, slots=True)
+class _OgsStatus:
+    snapshot: OpenGolfSimSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class _OgsMessage:
+    level: out.Level
+    text: str
