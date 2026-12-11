@@ -4,8 +4,8 @@ All values are first values. The analysis result records the version (``settings
 section 12.2): change ``SETTINGS_VERSION`` when a value changes.
 
 Task V4-T2 (issue #84) makes this module with the values of the associate step (section 8.2)
-and ``centre_sigma_floor_px`` (section 8.3; the associate step also uses it). The later tasks
-add their own values.
+and ``centre_sigma_floor_px`` (section 8.3; the associate step also uses it). Task V4-T3 (issue
+#85) adds the values of the position step (section 8.3). The later tasks add their own values.
 """
 
 from __future__ import annotations
@@ -14,8 +14,9 @@ from dataclasses import dataclass
 
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
-#: search limits, the launch time from the hints.
-SETTINGS_VERSION = "0.2.0"
+#: search limits, the launch time from the hints. 0.3.0: the values of the position step
+#: (section 8.3, task V4-T3).
+SETTINGS_VERSION = "0.3.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,3 +131,17 @@ class AnalysisSettings:
     #: agree: a chi-square of the difference above this value adds ``motion_fail_penalty``.
     motion_chi2_max: float = 100.0
     motion_fail_penalty: float = 6.0
+
+    # --- Step 3: position (section 8.3) ---
+    #: A stereo position with a larger RMS reprojection error (px) is removed (section 8.3,
+    #: cases that fail).
+    reprojection_max_px: float = 2.0
+    #: The smallest angle between the two lines of sight of a stereo position (degrees). With a
+    #: smaller angle the depth is not defined (``parallel``). The smallest real angle is
+    #: approximately 8 degrees (baseline 0.10 m at 0.7 m).
+    stereo_angle_min_deg: float = 1.0
+    #: A ball at rest with a saturated part above ``rest_saturated_limit`` can have a radius
+    #: that is too large (blooming, section 7.3). Its radius uncertainty for the method
+    #: ``"radius"`` is then at least this part of the radius (the bias of an edge fit, section
+    #: 7.3 step 7).
+    rest_saturated_r_sigma_ratio: float = 0.02
