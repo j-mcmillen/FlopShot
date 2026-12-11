@@ -17,7 +17,7 @@ shot counts as wrong.
 The tests are rules, not a snapshot of the results (F3 of the review of PR #174):
 
 1. No wrong flash number without ``ambiguous``.
-2. The number of correct labels is at least the value measured with the detector 1.1.0 for that
+2. The number of correct labels is at least the value measured with the detector 1.2.0 for that
    case (a better detector or step can give more).
 3. A result with ``ambiguous`` says why (``Association.reasons``).
 """
@@ -190,31 +190,36 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
     assert set(reasons) <= set(result.reasons), result.reasons
 
 
-# The cases, the correct labels measured with the detector 1.1.0 (scale 0.25), and the reasons of
-# the flag. Why the flags:
-# - default 0.5 and 0.7 driver-60: the first image after the impact is in one region with the
-#   ball at rest; one separate image in a camera: no line ("no-line"); without a hint the launch
-#   time is not known ("no-launch").
-# - default wedge-28: the same, and the second image is not separate either: no label.
-# - study 0.5: the detector does not find the ball at rest (it is in one region with the tee and
-#   the bright mat, a detector defect reported with the review fixes): "no-launch".
+# The cases, the correct labels measured with the detector 1.2.0 (scale 0.25), and the reasons of
+# the flag. The detector 1.2.0 gives a merged circle for each ball image of a region (the ball at
+# rest and the first image after the impact), and it finds the ball at rest of the study profile
+# at 0.5 m. Why the flags:
+# - default 0.5 wedge-28: camera B has only the first image (its ball at rest is at the edge of
+#   the image); that image is on the path of camera A: "unused-on-path".
+# - default 0.7 driver-60: the region of the ball at rest gives a third circle (2 px from the
+#   ball at rest, a smaller radius); the circle not used is on the path: "unused-on-path".
+# - default 0.7 wedge-28: the detector finds one image in camera A and the ball at rest and one
+#   image in camera B: no line ("no-line"), the flash number of that image is not fixed.
+# - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
+#   flashes at rest only) and the last images are outside the image: the flash numbers shifted
+#   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
 CASES = [
     ("default", 0.5, "driver-56", 6, ()),
-    ("default", 0.5, "driver-60", 4, ("no-line", "no-launch")),
+    ("default", 0.5, "driver-60", 5, ()),
     ("default", 0.5, "wedge-40", 6, ()),
-    ("default", 0.5, "wedge-28", 0, ()),
+    ("default", 0.5, "wedge-28", 3, ("unused-on-path",)),
     ("default", 0.7, "driver-56", 6, ()),
-    ("default", 0.7, "driver-60", 2, ("no-line", "no-launch")),
+    ("default", 0.7, "driver-60", 6, ("unused-on-path",)),
     ("default", 0.7, "wedge-40", 6, ()),
-    ("default", 0.7, "wedge-28", 0, ()),
-    ("study", 0.5, "driver-56", 0, ("no-launch",)),
-    ("study", 0.5, "driver-60", 0, ("no-launch",)),
-    ("study", 0.5, "wedge-40", 10, ("no-launch",)),
-    ("study", 0.5, "wedge-28", 9, ("no-launch",)),
+    ("default", 0.7, "wedge-28", 2, ("no-line",)),
+    ("study", 0.5, "driver-56", 8, ("rival",)),
+    ("study", 0.5, "driver-60", 9, ("rival",)),
+    ("study", 0.5, "wedge-40", 12, ()),
+    ("study", 0.5, "wedge-28", 11, ()),
     ("study", 0.7, "driver-56", 11, ()),
-    ("study", 0.7, "driver-60", 10, ()),
+    ("study", 0.7, "driver-60", 11, ()),
     ("study", 0.7, "wedge-40", 12, ()),
-    ("study", 0.7, "wedge-28", 10, ()),
+    ("study", 0.7, "wedge-28", 12, ()),
 ]
 
 
@@ -228,10 +233,9 @@ def test_the_ball_images_get_the_flash_numbers_of_the_truth(
 @pytest.mark.parametrize(
     ("profile", "distance_m", "shot_name", "at_least", "reasons"),
     [
-        # Full size (about 2.5 s each). Study 0.5 m: the detector does not find the ball at rest
-        # at the full size either.
+        # Full size (2 s to 4.5 s each for the render and the detector).
         ("default", 0.5, "driver-56", 6, ()),
-        ("study", 0.5, "driver-56", 0, ("no-launch",)),
+        ("study", 0.5, "driver-56", 8, ("rival",)),
         ("study", 0.7, "driver-56", 11, ()),
     ],
 )
@@ -241,14 +245,20 @@ def test_the_rules_hold_at_the_full_size(profile, distance_m, shot_name, at_leas
 
 @pytest.mark.parametrize(
     ("shot_name", "at_least"),
-    [("driver-56", 6), ("driver-60", 0), ("wedge-40", 10), ("wedge-28", 9)],
+    [("driver-56", 8), ("driver-60", 9), ("wedge-40", 12), ("wedge-28", 11)],
 )
-def test_the_impact_time_of_the_microphone_helps_without_the_ball_at_rest(shot_name, at_least):
-    # The study profile at 0.5 m: the detector does not find the ball at rest. The impact time
-    # of the microphone (225 us before the launch) gives a window of the launch time (+-600 us).
-    # driver-60: the launch is near a flash, the window has two possible first flashes: the
-    # result keeps the flag.
-    _check(*_run("study", 0.5, shot_name, impact=True), at_least)
+def test_the_study_profile_at_0_5_m_works_on_rendered_frames(shot_name, at_least):
+    # The purpose of the detector 1.2.0: the ball at rest in front of the bright mat is found in
+    # the two cameras. Without a hint the wedges are correct without a flag, and the drivers
+    # are correct with the flag "rival" only (see CASES). The impact time of the microphone
+    # (225 us before the launch, a window of +-600 us) fixes the flash numbers of the drivers:
+    # all four shots correct without a flag.
+    out, result = _run("study", 0.5, shot_name)
+    assert out.at_rest == {"a": True, "b": True}
+    assert set(result.reasons) <= {"rival"}
+    out, result = _run("study", 0.5, shot_name, impact=True)
+    _check(out, result, at_least)
+    assert out.good == out.total and not out.ambiguous, out.lines
 
 
 def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images():
@@ -258,9 +268,11 @@ def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images():
 
 
 @pytest.mark.parametrize(
-    # Measured: default 2 of 3 (flagged), study 9 of 9 (two ball images are covered by spheres).
+    # Measured with the detector 1.2.0: default 6 of 6 (flagged "unused-on-path": a merged
+    # circle of a sphere is near the path), study 10 of 10 (one ball image is covered by a
+    # sphere). The ball images merged with a sphere are merged circles: moving images now.
     ("profile", "distance_m", "at_least"),
-    [("default", 0.5, 2), ("study", 0.7, 9)],
+    [("default", 0.5, 6), ("study", 0.7, 10)],
 )
 def test_round_bright_static_objects_are_not_ball_images_of_the_shot(profile, distance_m, at_least):
     # The background of the set ``difficult-round``: a wall, edges and five spheres, three of

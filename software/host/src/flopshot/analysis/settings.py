@@ -14,8 +14,10 @@ from dataclasses import dataclass
 
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
-#: search limits, the launch time from the hints.
-SETTINGS_VERSION = "0.2.0"
+#: search limits, the launch time from the hints. 0.2.1: detector 1.2.0 (merged observations are
+#: candidates for moving images): ``lines_evaluated_max`` 150 to 300, the new value
+#: ``rest_zone_margin_radii``.
+SETTINGS_VERSION = "0.2.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +68,11 @@ class AnalysisSettings:
     #: (many images on one image line).
     search_budget: int = 400
     #: Step 5: the largest number of lines (the best line scores) that step 5 evaluates in one
-    #: camera. With more lines the step sets ``ambiguous`` (perfect detections give fewer than
-    #: 140 lines).
-    lines_evaluated_max: int = 150
+    #: camera. With more lines the step sets ``ambiguous``. Perfect detections give fewer than
+    #: 140 lines with one circle for each region, and up to about 180 lines with a separate
+    #: merged circle for each image of a region (detector 1.2.0: its larger uncertainty lets
+    #: more lines fit).
+    lines_evaluated_max: int = 300
     #: Step 3: the score of a line is (normalised residual) - this value x (number of images).
     #: A ball at rest on the line counts as one more image (step 1).
     image_weight: float = 2.0
@@ -80,6 +84,9 @@ class AnalysisSettings:
     direction_max_deg: float = 45.0
     #: Step 4: the line of two images must pass within this number of radii of the ball at rest.
     rest_line_radii: float = 3.0
+    #: Step 1: with a tee zone, the centre of the ball at rest is in the zone or less than this
+    #: number of its radii outside it (the zone is only approximate).
+    rest_zone_margin_radii: float = 0.5
     #: Step 5: a missing image (a flash after the impact without an image) that no fact
     #: explains adds this value to the score.
     missing_image_penalty: float = 3.0

@@ -3,11 +3,13 @@
 
 The observations come from the exact image of each ball (``flopshot.synth.shot.shot_truth``):
 the circle of the truth, with a normal noise of ``noise_px`` on ``x``, ``y`` and ``r``. A
-moving image that overlaps the ball at rest is one merged region with it (the realistic case:
-the detector gives one region). The brightness of an image is ``BRIGHTNESS`` for each flash of
-its light. The fuzz (``fuzz``) draws shots over the range of the design and counts the results
-of the step: correct, flagged (``ambiguous``), none (no flash number), and silent wrong (a
-wrong flash number without ``ambiguous``). The review of pull request #174 gave this method
+moving image that overlaps the ball at rest is in one region with it. The detector 1.2.0 gives
+a ``merged`` circle for each ball image of the region, with a larger uncertainty and the light
+of the overlap; if the two centres are very near, one merged circle for the region (as the
+detector 1.1.0 always did; ``SPLIT_RADII = None`` gives that model). The brightness of an
+image is ``BRIGHTNESS`` for each flash of its light. The fuzz (``fuzz``) draws shots over the
+range of the design and counts the results of the step: correct, flagged (``ambiguous``), none
+(no flash number), and silent wrong (a wrong flash number without ``ambiguous``). The review of pull request #174 gave this method
 (probe scripts of the reviewer).
 """
 
@@ -46,6 +48,12 @@ MODES = (
     "two-each",
     "first-both",
 )
+#: Detector 1.2.0 (section 7.3 step 10): the merged part of the uncertainty (relative to r),
+#: and the distance (ball radii) from the ball at rest from which a moving image in its
+#: region is a separate circle (rendered frames: separate at 0.45 r and more, one circle at
+#: 0.40 r).
+MERGED_SIGMA_FRACTION = 0.02
+SPLIT_RADII = 0.45
 #: The hints of the fuzz without the ball at rest.
 HINTS = ("nothing", "impact", "tee-zone", "session")
 
@@ -115,6 +123,33 @@ def observation(cam, x, y, r, brightness, *, merged=False, sat=0.0, rng=None, no
     )
 
 
+def _disc(r: float) -> float:
+    return math.pi * r * r
+
+
+def _lens(d: float, r1: float, r2: float) -> float:
+    """The area that two circles share."""
+    if d >= r1 + r2:
+        return 0.0
+    if d <= abs(r1 - r2):
+        return _disc(min(r1, r2))
+    a1 = r1 * r1 * math.acos((d * d + r1 * r1 - r2 * r2) / (2 * d * r1))
+    a2 = r2 * r2 * math.acos((d * d + r2 * r2 - r1 * r1) / (2 * d * r2))
+    k = (-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2)
+    return a1 + a2 - 0.5 * math.sqrt(max(k, 0.0))
+
+
+def _as_merged(o: BallObservation, light: float) -> BallObservation:
+    extra = MERGED_SIGMA_FRACTION * o.r
+    return replace(
+        o,
+        merged=True,
+        brightness=o.brightness + light,
+        centre_sigma_px=math.hypot(o.centre_sigma_px, extra),
+        r_sigma_px=math.hypot(o.r_sigma_px, extra),
+    )
+
+
 def perfect(
     t: ShotTruth,
     cal: CameraCalibration,
@@ -125,12 +160,16 @@ def perfect(
     noise: float = 0.0,
     extra: Mapping[str, list[BallObservation]] | None = None,
     decline: float = 0.02,
+    split_radii: float | None = SPLIT_RADII,
 ) -> tuple[list[FrameDetections], dict[int, object]]:
     """The observations of the two cameras and the truth of each (``id`` of the observation
     to ``"rest"``, the flash number, or ``"junk"``). ``drop``: the flash numbers of the moving
     images that the detector misses, for each camera. ``decline``: the brightness of a moving
     image falls by this fraction for each flash number (the light of the strobe changes along
-    the path)."""
+    the path). ``split_radii``: a moving image that overlaps the ball at rest with its centre
+    this number of radii or more from the centre of the ball at rest is a separate ``merged``
+    circle (detector 1.2.0); nearer, or with ``None`` (detector 1.1.0), one merged circle for
+    the region."""
     drop = drop or {}
     dets, want = [], {}
     n_rest = sum(f.at_rest for f in t.flashes)
@@ -151,16 +190,28 @@ def perfect(
             if not (0 <= p.outline_x_px < w and 0 <= p.outline_y_px < h):
                 continue
             gap = math.hypot(p.outline_x_px - rp.outline_x_px, p.outline_y_px - rp.outline_y_px)
-            if n_rest and gap < p.outline_r_px + rp.outline_r_px + 1.0:
+            light = BRIGHTNESS * (1.0 - decline * f.flash.flash)
+            touch = n_rest and gap < p.outline_r_px + rp.outline_r_px + 1.0
+            # Without the ball at rest (the detector does not find its region), an image in its
+            # region is not found either.
+            one = rest_obs is None or split_radii is None or gap < split_radii * rp.outline_r_px
+            if touch and one:
+                # One circle for the region (detector 1.1.0, or two centres too near).
                 if rest_obs is not None:
                     rest_obs = replace(
                         rest_obs, merged=True, brightness=rest_obs.brightness + BRIGHTNESS
                     )
                 continue
             o = observation(
-                cam, p.outline_x_px, p.outline_y_px, p.outline_r_px,
-                BRIGHTNESS * (1.0 - decline * f.flash.flash), rng=rng, noise=noise,
+                cam, p.outline_x_px, p.outline_y_px, p.outline_r_px, light, rng=rng, noise=noise,
             )  # fmt: skip
+            if touch:
+                # Detector 1.2.0 (section 7.3 step 10): a circle for each ball image of the
+                # region, ``merged``, with the merged part of the uncertainty (0.02 r) and the
+                # light of the overlap in the brightness of each.
+                part = _lens(gap, rp.outline_r_px, p.outline_r_px)
+                o = _as_merged(o, light=part * BRIGHTNESS * n_rest / _disc(p.outline_r_px))
+                rest_obs = _as_merged(rest_obs, light=part * light / _disc(rp.outline_r_px))
             balls.append(o)
             want[id(o)] = f.flash.flash
         if rest_obs is not None:
@@ -261,7 +312,9 @@ def trial(
     t, flashes, cal, session = truth(shot)
     moving = [f.flash.flash for f in t.flashes if not f.at_rest]
     drop = _drop(rng, mode, moving)
-    dets, want = perfect(t, cal, rest=hint is None, drop=drop, rng=rng, noise=noise)
+    dets, want = perfect(
+        t, cal, rest=hint is None, drop=drop, rng=rng, noise=noise, split_radii=SPLIT_RADII
+    )
     sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
     kw: dict[str, object] = {}
     if hint == "impact":

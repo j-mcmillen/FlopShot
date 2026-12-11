@@ -418,7 +418,9 @@ def test_the_club_images_get_the_last_flashes():
     assert [c.flash for c in associate(dets, sc.flashes, cal).club["a"]] == [None, None]
 
 
-def test_merged_regions_are_not_moving_images():
+def test_a_merged_observation_off_the_path_is_not_a_moving_image():
+    # A merged observation is a candidate for a moving image (detector 1.2.0), but a large
+    # bright blob off the path does not fit a line.
     cal = calibration(0.0)
     sc = scene(3, 1500, 0, 55.0, rest=(-0.07, 0.05, 0.5))
     a = observe(cal, sc, "a")
@@ -472,6 +474,67 @@ def test_the_fuzz_gives_no_wrong_flash_number_without_the_flag():
             _, s = rig.fuzz(trials, 7, profile, "none", hint=hint)
             silent += s
     assert silent == []
+
+
+@pytest.mark.parametrize("split_radii", [rig.SPLIT_RADII, None])
+def test_a_merged_moving_image_beside_the_ball_at_rest_gets_its_flash_number(split_radii):
+    # Detector 1.2.0 (section 7.3 step 10): the region of the ball at rest and the first image
+    # after the impact (0.65 radii apart) gives a merged circle for each. The merged image is a
+    # moving image with its larger uncertainty; the light of the overlap in the brightness of
+    # the ball at rest does not count as one more flash at rest (the old step shifted the flash
+    # numbers by one with the flag ``rival``). ``None``: one circle for the region (detector
+    # 1.1.0, or two centres too near).
+    shot = rig.Shot("study", 0.5, 48.28, 23.19, -4.99, 285.0, 2)
+    t, flashes, cal, _ = rig.truth(shot)
+    dets, want = rig.perfect(t, cal, split_radii=split_radii)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    result = associate(dets, flashes, cal, image_sizes=sizes)
+    assert rig.classify(result, dets, want) == ("correct", [])
+    merged = [i for c in ("a", "b") for i in result.moving[c] if i.obs.merged]
+    assert len(merged) == (2 if split_radii else 0)
+    assert all(i.flash == 2 and i.obs.centre_sigma_px > 1.0 for i in merged)
+    assert result.flashes_at_rest == 2
+
+
+def test_one_flash_at_rest_at_the_launch_is_not_a_silent_moving_image():
+    # Finding (1) of the fit build: default profile (1 flash at rest), the launch 7 us after
+    # the flash at rest, the session calibration as the only hint. The image of the ball at
+    # rest is also the image of flash 0 at the launch; the old step gave it flash 0 without
+    # the flag. Now the launch window of the hint contains flash 0: ``launch-at-flash``.
+    shot = rig.Shot("default", 0.5, 38.06, 13.51, 3.06, 1493.0, 1)
+    t, flashes, cal, session = rig.truth(shot)
+    dets, want = rig.perfect(t, cal, rng=np.random.default_rng(1), noise=0.25)
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    result = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
+    kind, wrong = rig.classify(result, dets, want)
+    assert kind in ("correct", "flagged"), wrong
+    if wrong:
+        assert "launch-at-flash" in result.reasons
+
+
+def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
+    # Finding (2) of the fit build: a moving image some radii along the path was the ball at
+    # rest. With a tee zone the ball at rest is in the zone (half a radius of margin); with
+    # the session calibration its height above the mat permits a ball at rest. Study profile
+    # at 0.5 m, with and without the ball at rest found.
+    rng = np.random.default_rng(5)
+    for _ in range(12):
+        shot = rig.draw_shot(rng, "study")
+        shot = rig.Shot("study", 0.5, shot.speed_mps, shot.vla_deg, shot.hla_deg,
+                        shot.first_after_us, shot.before)  # fmt: skip
+        t, flashes, cal, session = rig.truth(shot)
+        zones = rig.tee_zones(t, rng)
+        sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+        for rest in (True, False):
+            dets, want = rig.perfect(t, cal, rest=rest, rng=rng, noise=0.25)
+            result = associate(dets, flashes, cal, image_sizes=sizes, tee_zones=zones)
+            for c in ("a", "b"):
+                r = result.at_rest[c]
+                if r is not None:
+                    z = zones[c]
+                    assert math.hypot(r.obs.x - z.x, r.obs.y - z.y) <= z.r + 0.5 * r.obs.r
+                    assert want[id(r.obs)] == "rest", shot
+            assert rig.classify(result, dets, want)[0] != "silent", shot
 
 
 def test_the_step_is_correct_with_a_strong_lens_distortion():
@@ -689,7 +752,7 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.2.0"
+    assert SETTINGS_VERSION == "0.2.1"
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus

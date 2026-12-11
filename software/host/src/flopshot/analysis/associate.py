@@ -285,21 +285,40 @@ def _images(
     return out
 
 
+def _touches(a: BallObservation, b: BallObservation) -> bool:
+    """True if the two circles overlap or touch (with the gap of the regions)."""
+    return math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r + _OVERLAP_GAP_PX
+
+
 def _rest_candidates(
     balls: Sequence[BallObservation], zone: Circle | None, settings: AnalysisSettings
 ) -> list[tuple[bool, bool]]:
     """Step 1: the candidates for the ball at rest: ``(candidate, bright)`` for each ball
-    observation (``bright``: the condition of the brightness)."""
+    observation (``bright``: the condition of the brightness; a bright image is not a moving
+    image).
+
+    A merged observation (a ball image of a region with more than one ball image, section 7.3
+    step 10) is a candidate: the ball at rest and the first image after the impact can be one
+    region. Its brightness is the mean of its circle, and an other image that overlaps it adds
+    light to it: then its brightness does not exclude it from the lines (it can be a moving
+    image beside the ball at rest)."""
     out = []
     for k, b in enumerate(balls):
         others = [o.brightness for j, o in enumerate(balls) if j != k]
         bright = bool(others) and b.brightness >= settings.rest_brightness_ratio * float(
             np.median(others)
         )
+        if bright and b.merged:
+            bright = not any(j != k and _touches(b, o) for j, o in enumerate(balls))
         saturated = b.saturated_fraction > settings.rest_saturated_fraction
         in_zone = zone is not None and math.hypot(b.x - zone.x, b.y - zone.y) <= zone.r
-        out.append((bright or saturated or in_zone, bright))
+        out.append((bright or saturated or in_zone or b.merged, bright))
     return out
+
+
+def _reference(obs: Sequence[BallObservation]) -> BallObservation:
+    """The first observation that is not merged (its brightness is its own), else the first."""
+    return next((o for o in obs if not o.merged), obs[0])
 
 
 # ---------------------------------------------------------------- step 3: the search
@@ -544,7 +563,7 @@ class _CameraHypothesis:
     line: _Line | None
     #: Image index to flash index (into the flashes of the frame).
     assignment: Mapping[int, int]
-    #: The ball at rest (an image of ``_Frame.imgs`` or of ``_Frame.merged``), or None.
+    #: The ball at rest (an image of ``_Frame.imgs``), or None.
     rest: _Image | None
     #: The launch time from the ball at rest of this camera (s from the reference time).
     launch_s: float | None
@@ -566,26 +585,57 @@ class _CameraHypothesis:
 
 def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -> int:
     """Step 6: round(brightness of the ball at rest / median brightness of the moving
-    images)."""
-    median = float(np.median([o.brightness for o in moving])) if moving else 0.0
+    images). Merged moving images are not used if there are others (an overlap adds light)."""
+    own = [o for o in moving if not o.merged] or list(moving)
+    median = float(np.median([o.brightness for o in own])) if own else 0.0
     ratio = rest.brightness / median if median > 0.0 else math.nan
     return round(ratio) if math.isfinite(ratio) else 0
 
 
+def _overlap_part(a: BallObservation, b: BallObservation) -> float:
+    """The part of the area of circle ``a`` that circle ``b`` covers (0 to 1)."""
+    d, r1, r2 = math.hypot(a.x - b.x, a.y - b.y), a.r, b.r
+    if d >= r1 + r2:
+        return 0.0
+    if d <= abs(r1 - r2):
+        return min(r1, r2) ** 2 / (r1 * r1)
+    c1 = max(-1.0, min(1.0, (d * d + r1 * r1 - r2 * r2) / (2.0 * d * r1)))
+    c2 = max(-1.0, min(1.0, (d * d + r2 * r2 - r1 * r1) / (2.0 * d * r2)))
+    lens = (
+        r1 * r1 * math.acos(c1)
+        + r2 * r2 * math.acos(c2)
+        - 0.5 * math.sqrt(max((-d + r1 + r2) * (d + r1 - r2) * (d - r1 + r2) * (d + r1 + r2), 0.0))
+    )
+    return lens / (math.pi * r1 * r1)
+
+
 def _rest_count_range(
-    rest: BallObservation, first: BallObservation, settings: AnalysisSettings
+    rest: BallObservation,
+    first: BallObservation,
+    settings: AnalysisSettings,
+    overlap: float = 0.0,
 ) -> tuple[float, float]:
     """The range of the number of flashes at rest that the brightness permits (steps 5 and
     6): the brightness of the ball at rest / the brightness of the first moving image (the
     nearest one: the light of the strobe changes along the path), +-0.5. A saturated ball at
     rest gives a lower limit only. For a merged region the number includes the moving images in
-    the region (step 5 adds them to the number of flashes before the launch)."""
+    the region (step 5 adds them to the number of flashes before the launch). ``overlap``: the
+    number of flashes of light that moving images found in the circle of the ball at rest add
+    (the sum of their parts of its area); it is subtracted."""
     ratio = rest.brightness / first.brightness if first.brightness > 0.0 else math.nan
     if not math.isfinite(ratio):
         return 0.0, math.inf  # no brightness: no limit
+    ratio -= overlap
     lo, hi = ratio - 0.5, ratio + 0.5
     if rest.saturated_fraction > settings.rest_saturated_limit:
         hi = math.inf
+        if (
+            first.saturated_fraction <= settings.rest_saturated_limit
+            and rest.saturated_fraction - overlap > settings.rest_saturated_limit
+        ):
+            # The light of one flash does not saturate a moving image: a saturated part that
+            # the overlap with a moving image does not explain needs 2 flashes or more.
+            lo = max(lo, 1.5)
     return lo, hi
 
 
@@ -627,12 +677,10 @@ class _Frame:
     camera: Camera
     model: CameraModel
     size: tuple[int, int]
-    #: The candidates for the moving images (not merged), sorted by ``x``.
+    #: The candidates for the moving images and the ball at rest (merged observations too),
+    #: sorted by ``x``.
     imgs: list[_Image]
-    #: The merged observations: candidates for the ball at rest only (the ball at rest and the
-    #: first image after the impact can be one region).
-    merged: list[_Image]
-    #: The ball observations that are not in ``imgs`` (merged, or beyond ``max_candidates``).
+    #: The ball observations that are not in ``imgs`` (beyond ``max_candidates``).
     others: tuple[BallObservation, ...]
     clubs: tuple[ClubObservation, ...]
     times_s: np.ndarray
@@ -670,7 +718,7 @@ def _choose_rest(
     r_first = frame.imgs[line.images[0]].obs.r
     best: tuple[bool, float, _Image] | None = None
     used = {id(frame.imgs[k]) for k in line.images}
-    cands = [im for im in (*frame.imgs, *frame.merged) if id(im) not in used]
+    cands = [im for im in frame.imgs if id(im) not in used]
     if not cands:
         return None, None
     taus, misses = _launch_times(line.theta, np.array([im.d for im in cands]))
@@ -681,6 +729,8 @@ def _choose_rest(
             continue
         ratio = im.obs.r / r_first
         if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
+            continue
+        if not _rest_place_ok(im, frame, settings):
             continue
         if not (im.obs.merged or im.rest_candidate):
             dt = times - tau
@@ -821,11 +871,14 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
         r = p_u[:, None, :] - pos[None, :, :]
         s = c_u[:, None] + _line_cov_at(line.cov, times)[None]
         fits = _chi2(r, s) <= settings.fit_chi2_max
-        on_path = int(np.sum(_on_path(ims, line.theta, line.cov, frame, launch, settings)))
+        # Without a ball at rest, an image on the path before the first flash is evidence too:
+        # it can be the ball at rest that this hypothesis leaves (section 8.2 step 5).
+        lo = launch if rest is not None else -math.inf
+        on_path = int(np.sum(_on_path(ims, line.theta, line.cov, frame, lo, settings)))
     if rest is not None and launch is not None:
         # An other image on the path before the launch (also a bright image or a merged
         # region): the ball was at rest there, thus it can be the true ball at rest.
-        behind = [im for im in (*frame.imgs, *frame.merged) if im is not rest]
+        behind = [im for im in frame.imgs if im is not rest]
         behind = [im for im in behind if all(im is not frame.imgs[k] for k in in_line)]
         if behind:
             p_b = np.array([im.p for im in behind])
@@ -851,7 +904,7 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
     window = None
     if rest is not None and launch is not None:
         score -= settings.image_weight
-        # The flashes that lit the region of the ball at rest: the flashes before the launch,
+        # The flashes that lit the circle of the ball at rest: the flashes before the launch,
         # and for a merged region also the flashes of the moving images in it (within 2.2
         # radii). The launch time from the line has an uncertainty: the time of a quarter
         # radius of movement. A flash in that time can count or not. A moving image less than
@@ -859,14 +912,27 @@ def _evaluate(frame: _Frame, line: _Line, settings: AnalysisSettings) -> _Camera
         # report it without ``merged``, thus it can count.
         speed = max(line.speed_mps, 1e-9)
         tol = 0.25 * BALL_RADIUS_M / speed
-        if rest.obs.merged:
-            end = launch + _REST_OVERLAP_RADII * BALL_RADIUS_M / speed
+        end = launch + _REST_OVERLAP_RADII * BALL_RADIUS_M / speed
+        # The moving images of the line that overlap the ball at rest: the detector found them
+        # as separate circles (section 7.3 step 10). Their light in the circle of the ball at
+        # rest is their part of its area.
+        inside = [frame.imgs[k].obs for k in line.images if _touches(rest.obs, frame.imgs[k].obs)]
+        overlap = sum(_overlap_part(rest.obs, o) for o in inside)
+        if rest.obs.merged and not inside:
+            # One circle for the region: its light includes the moving images in it.
             k_lo = int(np.sum(times < end - tol))
             k_hi = int(np.sum(times < end + tol))
+        elif inside:
+            # Separate circles: the light of the images found is the overlap above. A flash
+            # near the launch, or in the region without a circle of the line, can count.
+            k_lo = int(np.sum(times < launch - tol))
+            maybe = (times >= launch - tol) & (times < end + tol)
+            k_hi = k_lo + sum(1 for j in np.flatnonzero(maybe) if int(j) not in line.flashes)
         else:
             k_lo = int(np.sum(times < launch - tol))
             k_hi = int(np.sum(times < launch + BALL_RADIUS_M / speed))
-        lo, hi = _rest_count_range(rest.obs, frame.imgs[line.images[0]].obs, settings)
+        first_obs = _reference([frame.imgs[k].obs for k in line.images])
+        lo, hi = _rest_count_range(rest.obs, first_obs, settings, overlap)
         diff = max(lo - k_hi, k_lo - hi, 0.0)
         score += settings.rest_count_penalty * math.ceil(diff - 1e-9)
         # A flash at the limit (the launch, or the edge of the region of the ball at rest): the
@@ -902,6 +968,20 @@ def _rest_height_ok(im: _Image, frame: _Frame, settings: AnalysisSettings) -> bo
     return settings.rest_height_min_m - 3 * sigma <= h <= settings.rest_height_max_m + 3 * sigma
 
 
+def _rest_place_ok(im: _Image, frame: _Frame, settings: AnalysisSettings) -> bool:
+    """Step 1: the place of a ball at rest, if the hints tell it. With a tee zone: the centre
+    is in the zone, or less than ``rest_zone_margin_radii`` of its radius outside it. With the
+    session calibration: the height above the mat permits a ball at rest
+    (``_rest_height_ok``). A moving image some radii along the path, or a static object away
+    from the tee, is then not the ball at rest."""
+    zone = frame.zone
+    if zone is not None:
+        dist = math.hypot(im.obs.x - zone.x, im.obs.y - zone.y)
+        if dist > zone.r + settings.rest_zone_margin_radii * im.obs.r:
+            return False
+    return _rest_height_ok(im, frame, settings)
+
+
 def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_CameraHypothesis]:
     """Step 5: one moving image and a ball at rest before it (no line). The flash number comes
     from the ball at rest: at least 1 flash at rest, plus 1 for a merged region (the region has
@@ -913,7 +993,7 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
     it has the brightness of a moving image. With the session calibration its height above the
     mat must permit a ball at rest."""
     nf = len(frame.times_s)
-    rests = [im for im in frame.imgs if im.rest_candidate] + list(frame.merged)
+    rests = [im for im in frame.imgs if im.rest_candidate and _rest_place_ok(im, frame, settings)]
     plain = [im for im in frame.imgs if not im.bright]
     if (
         not rests
@@ -932,21 +1012,28 @@ def _single_hypotheses(frame: _Frame, settings: AnalysisSettings) -> list[_Camer
             ratio = rest.obs.r / im.obs.r
             if not settings.rest_radius_ratio_min <= ratio <= settings.rest_radius_ratio_max:
                 continue
+            # The other images after the ball at rest (moving images that this hypothesis does
+            # not explain) or before it (the true ball at rest, then this one is a moving image).
             others = sum(
                 1
                 for o in frame.imgs
                 if o is not im
                 and o is not rest
-                and not o.bright
-                and _direction_ok(rest.obs, o.obs, settings)
+                and (not o.bright or not _direction_ok(rest.obs, o.obs, settings))
+                and (
+                    _direction_ok(rest.obs, o.obs, settings)
+                    or _direction_ok(o.obs, rest.obs, settings)
+                )
             )
             base = -2.0 * settings.image_weight + settings.unused_on_path_penalty * others
-            j_min = 2 if rest.obs.merged else 1
+            # A merged ball at rest: the first image after the impact is in its region; it is
+            # this image only if the two touch.
+            j_min = 2 if rest.obs.merged and not _touches(rest.obs, im.obs) else 1
             count = rest.obs.brightness / im.obs.brightness if im.obs.brightness > 0 else 0.0
             saturated = rest.obs.saturated_fraction > settings.rest_saturated_limit
             for j in range(j_min, nf):
                 score = base
-                if not rest.obs.merged and count > 0.0:
+                if not (rest.obs.merged or im.obs.merged) and count > 0.0:
                     diff = max(count - 0.5 - j, 0.0) if saturated else max(abs(count - j) - 0.5, 0)
                     score += settings.rest_count_penalty * diff
                 out.append(_CameraHypothesis(frame.camera, None, {k: j}, rest, None, score, (), j))
@@ -1271,7 +1358,16 @@ def _select(
         fast = [j for j in group if (j.speed_mps() or 0.0) >= floor]
         if fast:
             group = fast
-    return min(group, key=lambda j: (j.total, not j.consecutive(), -j.first())), True
+
+    def key(j: _Joint) -> tuple[float, bool, int]:
+        # With a ball at rest: the fewest flashes at rest that explain its light (a saturated
+        # ball at rest gives a lower limit only). Without: the later flash
+        # numbers (the last image is most probably of the last flash).
+        # Equal scores within 0.001 (the rounding of the sums) are equal.
+        rest = any(h.rest is not None for h in j.hyps.values())
+        return round(j.total, 3), not j.consecutive(), j.first() if rest else -j.first()
+
+    return min(group, key=key), True
 
 
 # ---------------------------------------------------------------- step 8: the club
@@ -1340,6 +1436,24 @@ def _mats(
         t = np.zeros(3) if cam == "a" else np.asarray(calibration.t_unit_cam_b, dtype=np.float64)
         out[cam] = (rot.T @ up, rot.T @ (point - t))
     return out
+
+
+def _moved(
+    chosen: Mapping[Camera, _CameraHypothesis], frames: Mapping[Camera, _Frame], j: int
+) -> bool:
+    """True if in a camera the image of flash ``j`` is a separate circle whose centre is a
+    quarter radius or more from the centre of the ball at rest (detector 1.2.0, section 7.3
+    step 10): the ball moved before that flash, thus the flash did not light the ball at
+    rest."""
+    for cam, h in chosen.items():
+        if h.rest is None:
+            continue
+        for k, jj in h.assignment.items():
+            obs = frames[cam].imgs[k].obs
+            rest = h.rest.obs
+            if jj == j and math.hypot(obs.x - rest.x, obs.y - rest.y) >= 0.25 * rest.r:
+                return True
+    return False
 
 
 def associate(
@@ -1415,13 +1529,12 @@ def associate(
             balls = det.balls if det is not None and det.status == "ok" else ()
             clubs = det.clubs if det is not None and det.status == "ok" else ()
             good = [b for b in balls if b.r > 0.0 and math.isfinite(b.x + b.y + b.r)]
-            usable = [b for b in good if not b.merged]
-            usable = sorted(usable, key=lambda b: -b.confidence)[: settings.max_candidates]
+            # Merged observations too (detector 1.2.0 gives one for each ball image of a
+            # merged region, with a larger uncertainty): they can be moving images.
+            usable = sorted(good, key=lambda b: -b.confidence)[: settings.max_candidates]
             usable.sort(key=lambda b: (b.x, b.y))
-            merged = [b for b in good if b.merged]
-            rest = _rest_candidates([*usable, *merged], zones.get(cam), settings)
-            imgs = _images(usable, models[cam], rest[: len(usable)], settings)
-            merged_imgs = _images(merged, models[cam], rest[len(usable) :], settings)
+            rest = _rest_candidates(usable, zones.get(cam), settings)
+            imgs = _images(usable, models[cam], rest, settings)
             others = tuple(b for b in balls if all(b is not u for u in usable))
             lines, complete = _search(imgs, times_s, gdirs[cam], settings)
             # Step 5 evaluates the best lines only: with more lines the search is incomplete.
@@ -1431,7 +1544,6 @@ def associate(
                 models[cam],
                 sizes[cam],
                 imgs,
-                merged_imgs,
                 others,
                 clubs,
                 times_s,
@@ -1480,7 +1592,23 @@ def associate(
             near = 0.1 * _min_interval(times_s)
             flash_near = [j for j, t in enumerate(times_s) if abs(float(t) - launch) < near]
             labelled = {j for h in chosen.values() for j in h.assignment.values()}
-            if any(j in labelled for j in flash_near):
+            if any(j in labelled and not _moved(chosen, frames, j) for j in flash_near):
+                why.append("launch-at-flash")
+        if has_label and impact_window is not None:
+            lo_i, hi_i = impact_window
+            if any(
+                h.launch_s is not None and not lo_i <= h.launch_s <= hi_i for h in chosen.values()
+            ):
+                # The launch time of the ball at rest is outside the window of the microphone:
+                # the ball at rest (or the impact time) is not right.
+                why.append("hint-conflict")
+        has_rest = any(h.rest is not None for h in chosen.values())
+        if has_label and not has_rest and best.window_s is not None:
+            # No ball at rest: a labelled image whose flash is in the window of the hints can
+            # be the ball at rest lit by that flash (one flash at rest: it has the brightness
+            # of a moving image).
+            labelled = {j for h in chosen.values() for j in h.assignment.values()}
+            if any(float(times_s[j]) <= best.window_s[1] for j in labelled):
                 why.append("launch-at-flash")
         if best.unexplained:
             why.append("unused-on-path")  # the evidence is not consistent
@@ -1508,7 +1636,11 @@ def associate(
                     # The region has a moving image too: the count from the launch time.
                     k_rest = int(np.sum(times_s < h.launch_s))
                 elif obs.merged:
+                    # One moving image: the first image after the impact is in the region of
+                    # the ball at rest, or it is this image if the two touch.
                     k_rest = min(h.assignment.values(), default=1) - 1
+                    if any(_touches(obs, fr.imgs[k].obs) for k in h.assignment):
+                        k_rest += 1
                 else:
                     k_rest = _flashes_at_rest(obs, [fr.imgs[k].obs for k in h.assignment])
                 rest_counts[cam] = int(min(max(k_rest, 0), len(frame_flashes) - n_moving))
