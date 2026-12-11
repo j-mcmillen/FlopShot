@@ -132,6 +132,11 @@ class SessionCalibration:
     level_reference: str | None = None
     scale_error_ratio: float = 0.0
     reasons: tuple[str, ...] = ()
+    #: The standard uncertainty of ``scale_error_ratio`` (calibration-fixture-spec.md section
+    #: 14.5): the relative uncertainty of the scale of the stereo positions, thus of the ball
+    #: speed (section 8.4). ``None``: not known (the analysis then does not use 0; the ball
+    #: speed gets ``estimated`` at best). Added by the review of task V4-T4.
+    scale_error_ratio_sigma: float | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "R_unit_fixture", _mat3(self.R_unit_fixture))

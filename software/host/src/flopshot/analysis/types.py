@@ -495,12 +495,20 @@ class FitResidual:
 @dataclass(frozen=True, slots=True)
 class FitChecks:
     """Evidence of the fit that does not come from the residual (an addition of task V4-T4).
-    The quality step (task V4-T5) uses these numbers, for example to find a wrong flash number
-    that the associate step did not flag (section 8.2, cases that fail). ``None``: not known.
+    The first quality step uses the contradictions (``launch_outside_window``,
+    ``mic_contradiction``, ``radar_contradiction``, ``radius_contradictions``,
+    ``rest_radius_contradiction``) for the best status; task V4-T5 makes flags of them.
+    ``None``: not known.
+
+    What each check can find (section 8.4, "What the checks can find"): the geometry checks
+    (``rest_miss_m``, the radius checks) do not depend on the time. Thus they cannot find a
+    wrong flash number. Only the flash timing (``launch_window_z``), the microphone and the radar
+    are evidence of the time and the speed.
     """
 
     #: The distance from the centre of the ball at rest to the fitted path at ``launch_us`` (m).
-    #: The path of a correct fit passes the ball at rest.
+    #: The path of a correct fit passes the ball at rest. A wrong flash number does not change
+    #: the path in space, only its time scale: thus this distance does not find it.
     rest_miss_m: float | None = None
     #: The same distance normalised with its covariance (the fit and the ball at rest), in the
     #: plane perpendicular to the path: a chi-square with 2 degrees of freedom.
@@ -515,15 +523,46 @@ class FitChecks:
     #: The time from ``launch_us`` to the first position of the fit (us). It must be more than
     #: 0 and, if ``flashes_skipped`` is 0, less than the interval between two flashes.
     launch_lead_us: float | None = None
+    #: ``launch_lead_us`` / ``launch_sigma_us`` (added by the review of task V4-T4).
+    launch_lead_z: float | None = None
+    #: The interval from the flash before the first position to the first position (us), in
+    #: the frame of the first position (added by the review of task V4-T4).
+    flash_period_us: float | None = None
+    #: The window of the launch time from the flash timing (controller us; added by the review
+    #: of task V4-T4). The ball at rest was seen at ``flashes_at_rest`` flashes: the launch is
+    #: after the last of them (``lo``) and before the next flash and before the first position
+    #: (``hi``). With a saturated ball at rest (``flashes_at_rest`` is a lower limit), ``hi`` is
+    #: the first position only. ``None``: no limit on that side.
+    launch_window_lo_us: float | None = None
+    launch_window_hi_us: float | None = None
+    #: The distance of ``launch_us`` outside the window divided by ``launch_sigma_us`` (0 inside
+    #: the window).
+    launch_window_z: float | None = None
+    #: True if ``launch_window_z`` is more than ``AnalysisSettings.launch_window_z_max``.
+    launch_outside_window: bool | None = None
     #: ``launch_us`` less the launch time from the microphone (the impact time plus
     #: ``contact_half_us``), in us.
     mic_launch_difference_us: float | None = None
+    #: ``mic_launch_difference_us`` / the combined standard uncertainty (``launch_sigma_us`` and
+    #: ``AnalysisSettings.impact_sigma_us``), and True if its size is more than
+    #: ``AnalysisSettings.mic_launch_z_max`` (added by the review of task V4-T4).
+    mic_launch_z: float | None = None
+    mic_contradiction: bool | None = None
     #: (ball speed - radar ball speed) / radar ball speed. The side radar measures a part of the
     #: speed: the ball speed must not be much less than the radar speed (section 8.2 step 5).
     radar_ball_difference: float | None = None
     #: (ball speed - radar ball speed) / the combined standard uncertainty. ``None`` without the
     #: uncertainty of the radar speed.
     radar_ball_z: float | None = None
+    #: True if the rule of the flag ``radar_disagrees`` (section 10.1) applies to the ball speed:
+    #: ``radar_ball_difference`` more than ``radar_difference_min`` and ``radar_ball_z`` more
+    #: than ``radar_sigma_factor`` in size (added by the review of task V4-T4).
+    radar_contradiction: bool | None = None
+    #: The number of positions of the fit with ``radius_contradiction``, and the marker of the
+    #: ball at rest (added by the review of task V4-T4). The fit keeps these positions; the
+    #: quality step limits the values to ``estimated``.
+    radius_contradictions: int = 0
+    rest_radius_contradiction: bool = False
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -571,6 +610,16 @@ class BallFit:
     residuals: tuple[FitResidual, ...] = ()
     #: The evidence that does not come from the residual (for the quality step).
     checks: FitChecks = field(default_factory=FitChecks)
+    #: The part of ``ball_speed_sigma_mps`` from the fit only (m/s), without the calibration
+    #: scale and the air drag (added by the review of task V4-T4).
+    ball_speed_fit_sigma_mps: float | None = None
+    #: The relative standard uncertainty of the scale of the positions from the calibration
+    #: (for example 0.002 is 0.2 %) that ``ball_speed_sigma_mps`` includes. ``None``: the
+    #: calibration does not give it (not known; not 0).
+    scale_sigma_ratio: float | None = None
+    #: The relative bias of the speed from the air drag (section 8.4 step 7) that
+    #: ``ball_speed_sigma_mps`` includes as an uncertainty.
+    drag_sigma_ratio: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -588,10 +637,14 @@ class LaunchAngles:
     v_target_mps: np.ndarray
     v_target_cov: np.ndarray
     #: The vertical launch angle and its standard uncertainty (degrees): the fit and the level.
+    #: The uncertainty is ``None`` if the level is not known (the nominal orientation without a
+    #: value of ``nominal_level_sigma_deg``).
     vla_deg: float
-    vla_sigma_deg: float
+    vla_sigma_deg: float | None
     #: The horizontal launch angle and its standard uncertainty (degrees): the fit, the aim and
-    #: the level. ``None`` for a vertical velocity (vision-frames.md section 8.2).
+    #: the level. ``None`` for a vertical velocity (vision-frames.md section 8.2). The
+    #: uncertainty is ``None`` if the aim is not known (the nominal orientation without a value
+    #: of ``nominal_aim_sigma_deg``): the HLA then has the status ``none``.
     hla_deg: float | None
     hla_sigma_deg: float | None
     #: ``"session_calibration"`` or ``"nominal"``.
@@ -645,6 +698,21 @@ class QualityFlag:
     text: str = ""
 
 
+@dataclass(frozen=True, slots=True)
+class StatusCause:
+    """A rule of the first quality step that limits the best status of values (an addition of
+    the review of task V4-T4). Task V4-T5 turns each cause into a quality flag of section 10.1:
+    ``name`` is the name of that flag where section 10.1 has one, else a new name for the
+    owner to accept."""
+
+    name: str
+    #: The keys of the values that the cause limits; ``"launch_us"`` for the launch time.
+    keys: tuple[str, ...]
+    #: The best status that the cause permits: ``"estimated"`` or ``"none"``.
+    best: ValueStatus
+    text: str = ""
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Quality:
     """The output of the quality step (section 8.8)."""
@@ -657,6 +725,12 @@ class Quality:
     values: Mapping[str, ShotValue]
     #: ``"ok"``, ``"partial"`` or ``"failed"``.
     result: Literal["ok", "partial", "failed"]
+    #: The rules that limited the best status of a value (added by the review of task V4-T4).
+    causes: tuple[StatusCause, ...] = ()
+    #: The status of ``BallFit.launch_us`` (not a value of the shot data; added by the review of
+    #: task V4-T4): ``none`` without a launch time, ``estimated`` if a cause limits it, else
+    #: ``measured``.
+    launch_status: ValueStatus = "none"
 
 
 # --- The result of the analysis (section 12.2) --------------------------------------------------
@@ -698,6 +772,10 @@ class AnalysisResult:
     #: positions are not certain (section 8.2). The quality step (task V4-T5) sets the flag.
     ambiguous: bool = False
     ambiguous_reasons: tuple[str, ...] = ()
+    #: Problems of the input that the analysis found and worked around (added by the review of
+    #: task V4-T4), for example ``camera_calibration_not_valid`` (a lens value that is not a
+    #: finite positive number: the analysis uses no camera calibration) or ``no_record``.
+    input_problems: tuple[str, ...] = ()
 
 
 def _largest_sigma(cov: np.ndarray) -> float:

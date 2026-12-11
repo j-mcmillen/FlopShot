@@ -182,9 +182,32 @@ class AnalysisSettings:
     #: Newton iterations of the launch time (step 5) and the time step below which they stop (s).
     launch_iterations: int = 8
     launch_tolerance_s: float = 1e-9
+    #: ``FitChecks.launch_outside_window``: the launch time is more than this number of its
+    #: standard uncertainties outside the window of the flash timing (review of task V4-T4).
+    launch_window_z_max: float = 3.0
+    #: ``FitChecks.mic_contradiction``: the launch time differs from the launch time of the
+    #: microphone by more than this number of the combined standard uncertainties.
+    mic_launch_z_max: float = 3.0
+    #: ``FitChecks.radar_contradiction``: the rule of the flag ``radar_disagrees`` (section
+    #: 10.1): a difference of more than this part of the radar speed, and more than
+    #: ``radar_sigma_factor`` combined standard uncertainties.
+    radar_difference_min: float = 0.05
+    #: The air drag of assumption A10 (section 8.4 step 7): ``k = rho Cd A / (2 m)`` (1/m) with
+    #: rho = 1.204 kg/m^3, Cd = 0.30, the radius 21.335 mm and the mass 45.93 g of the ball (the
+    #: values of the drag model of ``flopshot.synth.flight``). The fit does not correct the
+    #: drag: it adds the bias ``k x speed x (mean time of the positions - t0)`` (relative) to the
+    #: uncertainty of the ball speed. 0 removes the term.
+    drag_k_per_m: float = 0.005623
 
     # --- Step 5: reference (section 8.5) ---
     #: The uncertainty of the aim and of the level of the nominal orientation (degrees), used
-    #: without a session calibration (sections 8.5 and 11.3).
-    nominal_aim_sigma_deg: float = 3.0
-    nominal_level_sigma_deg: float = 3.0
+    #: without a session calibration (sections 8.5 and 11.3). The nominal orientation is the
+    #: designed mounting of the unit (section 8.5). ``None``: not known. Then the angle that
+    #: needs the value has no uncertainty and the status ``none``. The design does not give the
+    #: spread of the aim of a unit that a user places by eye (the only limit is the check of 45
+    #: degrees of vision-frames.md section 6.5): thus the aim is ``None`` and the HLA has the
+    #: status ``none`` without a session calibration (review of task V4-T4, a decision for the
+    #: owner). The level: 3 degrees (first value); the VLA error of the synthetic rigs with the
+    #: designed mounting is at most 2.6 degrees (section 8.5).
+    nominal_aim_sigma_deg: float | None = None
+    nominal_level_sigma_deg: float | None = 3.0

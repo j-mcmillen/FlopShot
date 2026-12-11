@@ -82,7 +82,8 @@ def synthetic_session_calibration(
     The aim, the level, the reference point, the distance and the position of camera B are
     exact. The uncertainties are the first values of the vision design (0.1 degree, section
     10.2), as a fixture solver would report them; the status is ``"ok"`` and the level
-    reference is ``"mat"`` (the synthetic mat is level).
+    reference is ``"mat"`` (the synthetic mat is level). ``scale_error_ratio_sigma`` is 0: the
+    scale of the synthetic calibration is exact.
     """
     return SessionCalibration(
         session_calibration_id=session_calibration_id,
@@ -98,6 +99,10 @@ def synthetic_session_calibration(
         level_sigma_deg=level_sigma_deg,
         level_reference="mat",
         scale_error_ratio=0.0,
+        # The synthetic calibration is exact: its scale has no uncertainty (0, not "not
+        # known"). Thus a synthetic speed has no calibration term in its uncertainty, and a
+        # test that changes the lens must not expect the uncertainty to show it (section 8.4).
+        scale_error_ratio_sigma=0.0,
     )
 
 

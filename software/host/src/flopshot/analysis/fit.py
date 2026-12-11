@@ -6,7 +6,8 @@ Task V4-T4 (issue #86). Input: the ``BallPositions`` of step 3 and the level (co
 - **Model** (step 1): ``p(t) = p_c + v (t - t_c) + g (t - t_c)^2 / 2`` with
   ``g = -GRAVITY_MPS2 x level``. Without a level, ``g`` is 0 (the direction of gravity is not
   known) and ``BallFit.gravity`` is false. Air drag is not in the model (step 7, assumption
-  A10): approximately 0.1 % of the speed in 3 ms at 60 m/s.
+  A10): approximately 0.1 % of the speed in 3 ms at 60 m/s. Its bias goes into the
+  uncertainty of the speed (``drag_k_per_m``), not into the value.
 - **Weights** (step 2): generalised least squares with the full covariance of each position.
   The depth of a stereo position is much less accurate than its other two components; the
   covariance gives each component its weight. The unknowns are ``p_c`` and ``v`` at the mean
@@ -20,16 +21,22 @@ Task V4-T4 (issue #86). Input: the ``BallPositions`` of step 3 and the level (co
   covariance of the ball at rest. Without a ball at rest, ``t0_us`` is the time of the first
   position (step 6).
 - **Uncertainty**: the covariance of the velocity, ``sigma`` of the speed along the velocity,
-  and ``sigma`` of the launch time, all by linear propagation.
+  and ``sigma`` of the launch time, all by linear propagation. Two terms along the velocity
+  add to the covariance of the velocity (they change the speed, not the angles): the scale
+  uncertainty of the calibration (``scale_sigma_ratio``; ``None`` if the calibration does not
+  give it) and the bias of the air drag.
 - **Cases that fail**: fewer than 2 usable positions or a singular fit (``"none"``); a speed
   outside 3 m/s to 90 m/s, a horizontal angle of more than 60 degrees from the target line, or
   ``chi2_per_dof`` that stays above 9 (``"rejected"``). A position with a value that is not a
   finite number or a covariance that is not positive definite is not used (``removed``).
 
-``FitChecks`` gives the evidence that does not come from the residual: the distance of the
-ball at rest from the path, the flashes before the launch and between the launch and the first
-position, the difference from the launch time of the microphone and the radar ball speed. The
-quality step (task V4-T5) uses them to find a wrong flash number.
+``FitChecks`` gives the evidence that does not come from the residual (section 8.4, "What the
+checks can find"). A wrong flash number changes the time scale of the path, not the path in
+space. Thus the distance of the ball at rest from the path (``rest_miss_m``) and the radius
+checks of the positions do not find it. The evidence of the time and the speed is: the window
+of the launch time from the flash timing (the ball at rest was seen at ``flashes_at_rest``
+flashes), the launch time of the microphone and the radar ball speed. The first quality step
+gives a value that one of them contradicts the best status ``estimated``.
 
 A pure function: arguments in, ``BallFit`` out. No exception for any position values.
 """
@@ -55,10 +62,61 @@ from flopshot.analysis.types import (
     RadarValues,
 )
 
-#: The nominal ``R_unit_fixture`` (vision-frames.md section 12): the unit level, camera A
-#: perpendicular to the target line. The reference step and the direction check of the fit
-#: use it without a session calibration.
+#: The nominal ``R_unit_fixture`` of camera A (vision-frames.md section 12): camera A level and
+#: perpendicular to the target line. ``nominal_r_unit_fixture`` uses it without a pose of
+#: camera B.
 NOMINAL_R_UNIT_FIXTURE = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+
+#: The smallest cosine between the baseline and the X axis of camera A for the designed
+#: mounting (the baseline goes to the right in the image of camera A, toward the target).
+_BASELINE_COS_MIN = math.sqrt(0.5)
+
+
+def nominal_r_unit_fixture(
+    R_unit_cam_b: np.ndarray | None = None, t_unit_cam_b: np.ndarray | None = None
+) -> np.ndarray:
+    """The nominal ``R_unit_fixture`` without a session calibration (section 8.5, review of task
+    V4-T4): the designed mounting of the unit (assumption A3 of section 15; camera geometry
+    study, assumption S2). The baseline is horizontal and along the target line (camera B
+    toward the target); the unit is perpendicular to the target line and level: the mean of
+    the two optical axes is horizontal and perpendicular to the target line.
+
+    - Fixture +X: the direction of the baseline ``t_unit_cam_b``.
+    - Fixture +Y: the mean of the optical axes of the two cameras, without its part along the
+      baseline (from the unit toward the player).
+    - Fixture +Z: ``X x Y`` (up).
+
+    For parallel cameras this is the orientation of vision-frames.md section 12 (camera A
+    perpendicular to the target line). For toed cameras camera A is turned toward the target by
+    half the angle between the two axes. Without a valid pose of camera B (values that are not
+    finite, a baseline shorter than 1 mm, or a baseline that does not go to the right in the
+    image of camera A) the result is ``NOMINAL_R_UNIT_FIXTURE``.
+    """
+    try:
+        r = np.asarray(R_unit_cam_b, dtype=np.float64).reshape(3, 3)
+        t = np.asarray(t_unit_cam_b, dtype=np.float64).reshape(3)
+    except (TypeError, ValueError):
+        return NOMINAL_R_UNIT_FIXTURE
+    if not (np.all(np.isfinite(r)) and np.all(np.isfinite(t))):
+        return NOMINAL_R_UNIT_FIXTURE
+    base = float(np.linalg.norm(t))
+    if not base >= 1e-3:
+        return NOMINAL_R_UNIT_FIXTURE
+    x = t / base
+    if x[0] < _BASELINE_COS_MIN:
+        return NOMINAL_R_UNIT_FIXTURE
+    axis_b = r[:, 2]
+    norm_b = float(np.linalg.norm(axis_b))
+    if not norm_b > 0.0:
+        return NOMINAL_R_UNIT_FIXTURE
+    mean = np.array([0.0, 0.0, 1.0]) + axis_b / norm_b
+    y = mean - float(mean @ x) * x
+    norm_y = float(np.linalg.norm(y))
+    if not norm_y > 1e-6 or y[2] <= 0.0:
+        return NOMINAL_R_UNIT_FIXTURE
+    y /= norm_y
+    return np.stack([x, y, np.cross(x, y)], axis=1)
+
 
 #: The largest condition number of a covariance of a position that the fit uses.
 _COV_CONDITION_MAX = 1e14
@@ -246,6 +304,31 @@ def _none(reason: FitReason, removed: tuple[int | None, ...], gravity: bool, pos
     )
 
 
+def _frame_window(
+    flashes: Sequence[Flash],
+    first: BallPosition,
+    rest_count: int | None,
+    count_is_lower_limit: bool,
+) -> tuple[float | None, float | None, float | None]:
+    """(lo, hi, period) of ``FitChecks``: the window of the launch time from the flash timing
+    of the frame of the first position, and the interval from the flash before the first
+    position to the first position. ``hi`` is at most the time of the first position."""
+    t_first = float(first.t_us)  # type: ignore[arg-type]
+    times = sorted(
+        float(f.t_us) for f in flashes if f.frame == first.frame and _finite(f.t_us) is not None
+    )
+    before = [t for t in times if t < t_first]
+    period = t_first - before[-1] if before else None
+    lo = hi = None
+    if isinstance(rest_count, int) and not isinstance(rest_count, bool) and times:
+        if 1 <= rest_count <= len(times):
+            lo = times[rest_count - 1]
+        if not count_is_lower_limit and 0 <= rest_count < len(times):
+            hi = times[rest_count]
+    hi = t_first if hi is None else min(hi, t_first)
+    return lo, hi, period
+
+
 def fit(
     positions: BallPositions,
     level: np.ndarray | None = None,
@@ -255,6 +338,8 @@ def fit(
     mic_impact_us: float | None = None,
     radar: RadarValues | None = None,
     settings: AnalysisSettings | None = None,
+    scale_sigma_ratio: float | None = None,
+    rest_count_is_lower_limit: bool = False,
 ) -> BallFit:
     """Step 4 (vision-design.md section 8.4): the velocity of the ball and the launch time.
 
@@ -263,10 +348,17 @@ def fit(
     - ``level``: column 3 of ``R_unit_fixture`` of the session calibration that applies (the up
       direction in the unit frame). ``None``: no gravity in the model.
     - ``R_unit_fixture``: the orientation for the direction check (the session calibration, or
-      ``None`` for the nominal orientation of vision-frames.md section 12).
+      the nominal orientation of section 8.5; ``None``: ``NOMINAL_R_UNIT_FIXTURE``).
     - ``flashes``: the flashes of the record (``Association.flashes``) for ``FitChecks``.
     - ``mic_impact_us``: the impact time from the microphone, or ``None`` (``FitChecks``).
     - ``radar``: the radar values, or ``None`` (``FitChecks``).
+    - ``scale_sigma_ratio``: the relative scale uncertainty of the positions from the
+      calibration (``SessionCalibration.scale_error_ratio_sigma`` for stereo positions).
+      ``None``: not known; ``BallFit.scale_sigma_ratio`` is then ``None`` and the quality step
+      does not give the speed ``measured``.
+    - ``rest_count_is_lower_limit``: ``BallAtRest.flashes_at_rest`` is a lower limit only (a
+      saturated ball at rest, section 8.2 step 6): the launch window then has no upper limit
+      from the next flash.
     """
     settings = settings or AnalysisSettings()
     g = np.zeros(3)
@@ -358,28 +450,84 @@ def fit(
                     launch_us = launch_sigma = None
 
     speed = float(np.linalg.norm(v0))
-    cov_v = cov0[3:, 3:]
-    speed_sigma = (
-        math.sqrt(max(float(v0 @ cov_v @ v0) / (speed * speed), 0.0)) if speed > 0.0 else None
-    )
+    cov_fit = cov0[3:, 3:]
+
+    def along(cov: np.ndarray) -> float | None:
+        if not speed > 0.0:
+            return None
+        return math.sqrt(max(float(v0 @ cov @ v0) / (speed * speed), 0.0))
+
+    speed_fit_sigma = along(cov_fit)
+    # The terms along the velocity (section 8.4): the scale of the calibration and the bias of
+    # the air drag. A term s (relative) adds s^2 v v^T: the speed changes, the angles do not.
+    scale = _finite(scale_sigma_ratio)
+    scale = scale if scale is not None and scale >= 0.0 else None
+    t_mean_us = t_ref + sol.t_c * 1e6
+    drag_k = _finite(settings.drag_k_per_m)
+    drag = abs(drag_k) * speed * max(t_mean_us - t0_us, 0.0) * 1e-6 if drag_k is not None else 0.0
+    extra = (scale or 0.0) ** 2 + drag**2
+    cov_v = cov_fit + extra * np.outer(v0, v0)
+    speed_sigma = along(cov_v)
 
     # Evidence for the quality step (FitChecks).
     t_first_us = float(first.t_us)  # type: ignore[arg-type]
-    if launch_us is not None:
+    used_positions = [used[k] for k in keep]
+    checks["radius_contradictions"] = sum(
+        1 for p in used_positions if getattr(p, "radius_contradiction", False) is True
+    )
+    rest_used = launch_us is not None and rest is not None
+    checks["rest_radius_contradiction"] = bool(
+        rest_used and getattr(rest, "radius_contradiction", False) is True
+    )
+    if launch_us is not None and launch_sigma is not None:
         frame = [f for f in flashes if f.frame == first.frame]
-        checks["launch_lead_us"] = t_first_us - launch_us
+        lead = t_first_us - launch_us
+        checks["launch_lead_us"] = lead
+        if launch_sigma > 0.0:
+            checks["launch_lead_z"] = lead / launch_sigma
         if frame:
             checks["flashes_before_launch"] = sum(1 for f in frame if f.t_us < launch_us)
             checks["flashes_skipped"] = sum(1 for f in frame if launch_us < f.t_us < t_first_us)
+            lo, hi, period = _frame_window(
+                frame,
+                first,
+                getattr(rest, "flashes_at_rest", None),
+                rest_count_is_lower_limit,
+            )
+            checks["launch_window_lo_us"] = lo
+            checks["launch_window_hi_us"] = hi
+            checks["flash_period_us"] = period
+            outside = max(
+                0.0,
+                (lo - launch_us) if lo is not None else 0.0,
+                (launch_us - hi) if hi is not None else 0.0,
+            )
+            if outside == 0.0:
+                z = 0.0
+            else:
+                z = outside / launch_sigma if launch_sigma > 0.0 else math.inf
+            checks["launch_window_z"] = z
+            checks["launch_outside_window"] = z > settings.launch_window_z_max
         mic = _finite(mic_impact_us)
         if mic is not None:
-            checks["mic_launch_difference_us"] = launch_us - (mic + settings.contact_half_us)
+            diff = launch_us - (mic + settings.contact_half_us)
+            checks["mic_launch_difference_us"] = diff
+            combined = math.hypot(launch_sigma, settings.impact_sigma_us)
+            if combined > 0.0 and math.isfinite(diff):
+                mz = diff / combined
+                checks["mic_launch_z"] = mz
+                checks["mic_contradiction"] = abs(mz) > settings.mic_launch_z_max
     radar_speed = _finite(getattr(radar, "ball_speed_mps", None))
     if radar_speed is not None and radar_speed > 0.0:
-        checks["radar_ball_difference"] = (speed - radar_speed) / radar_speed
+        diff = (speed - radar_speed) / radar_speed
+        checks["radar_ball_difference"] = diff
         r_sigma = _finite(getattr(radar, "ball_speed_sigma_mps", None))
         if r_sigma is not None and speed_sigma is not None and r_sigma > 0.0:
-            checks["radar_ball_z"] = (speed - radar_speed) / math.hypot(speed_sigma, r_sigma)
+            rz = (speed - radar_speed) / math.hypot(speed_sigma, r_sigma)
+            checks["radar_ball_z"] = rz
+            checks["radar_contradiction"] = (
+                abs(diff) > settings.radar_difference_min and abs(rz) > settings.radar_sigma_factor
+            )
 
     if reason is None and not (settings.fit_speed_min_mps <= speed <= settings.fit_speed_max_mps):
         reason = "speed"
@@ -420,7 +568,10 @@ def fit(
         p_unit_cov=0.5 * (cov0[:3, :3] + cov0[:3, :3].T),
         residuals=tuple(residuals),
         checks=FitChecks(**checks),  # type: ignore[arg-type]
+        ball_speed_fit_sigma_mps=speed_fit_sigma,
+        scale_sigma_ratio=scale,
+        drag_sigma_ratio=drag,
     )
 
 
-__all__ = ["NOMINAL_R_UNIT_FIXTURE", "fit"]
+__all__ = ["NOMINAL_R_UNIT_FIXTURE", "fit", "nominal_r_unit_fixture"]

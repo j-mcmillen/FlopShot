@@ -20,6 +20,13 @@ image, no position or no fit gives the status ``none`` for the values and a note
 exception is an error in the code; the caller writes a failed result). The tests give it
 damaged and hostile records and examine that no exception comes out.
 
+The input boundary (review of task V4-T4): a record that is not a ``ShotRecord``, ``cameras``
+that is not a mapping and ``frames`` that is not a list are an empty record (a failed result,
+``AnalysisResult.input_problems``). A camera calibration with a lens value or a pose that is
+not a finite number, or a focal length or an image size that is not positive, is not used
+(``camera_calibration_not_valid``): the analysis then has no camera calibration (section
+11.4).
+
 ``analyse_record`` does not write files. It reads a frame from ``record_dir`` only if the
 record does not have its image in the memory (read only, section 4.3).
 
@@ -33,6 +40,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -43,13 +51,14 @@ from flopshot.analysis.associate import associate, impact_from_microphone, recor
 from flopshot.analysis.calibration import (
     CalibrationProvider,
     CameraCalibration,
+    CameraModel,
     RecordCalibration,
     SessionCalibration,
     applicable_session_calibration,
     ball_radius_range_px,
 )
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
-from flopshot.analysis.fit import fit
+from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
 from flopshot.analysis.quality import quality
 from flopshot.analysis.reference import reference
@@ -195,7 +204,8 @@ def _camera_model(calibration: CameraCalibration | None, cam: Camera, size: tupl
 
 def _frames(record: ShotRecord) -> list[tuple[Camera, Any]]:
     out: list[tuple[Camera, Any]] = []
-    cameras = record.cameras if isinstance(record.cameras, Mapping) else {}
+    cameras = getattr(record, "cameras", None)
+    cameras = cameras if isinstance(cameras, Mapping) else {}
     for cam in CAMERAS:
         rec = cameras.get(cam)
         frames = getattr(rec, "frames", None)
@@ -274,6 +284,103 @@ def _radar(inp: AnalysisInput) -> RadarValues | None:
     return inp.radar if isinstance(inp.radar, RadarValues) else None
 
 
+def _finite_number(value: object, positive: bool = False) -> bool:
+    if isinstance(value, bool) or not isinstance(value, int | float | np.floating | np.integer):
+        return False
+    v = float(value)
+    return math.isfinite(v) and (v > 0.0 if positive else True)
+
+
+def _valid_lens(model: object) -> bool:
+    """A lens of the camera calibration with finite values, positive focal lengths and a
+    positive image size (section 6.5)."""
+    if not isinstance(model, CameraModel):
+        return False
+    try:
+        dist = [float(v) for v in model.dist]
+    except (TypeError, ValueError):
+        return False
+    return (
+        _finite_number(model.fx_px, True)
+        and _finite_number(model.fy_px, True)
+        and _finite_number(model.cx_px)
+        and _finite_number(model.cy_px)
+        and _finite_number(model.width_px, True)
+        and _finite_number(model.height_px, True)
+        and len(dist) == 5
+        and all(math.isfinite(v) for v in dist)
+    )
+
+
+def _valid_camera_calibration(calibration: object) -> bool:
+    """True if every lens and the pose of camera B have usable values. A calibration with a
+    bad value is not used at all: the lens of one camera and the pose belong together."""
+    if not isinstance(calibration, CameraCalibration):
+        return False
+    cameras = calibration.cameras if isinstance(calibration.cameras, Mapping) else None
+    if cameras is None or not all(_valid_lens(m) for m in cameras.values()):
+        return False
+    try:
+        r = np.asarray(calibration.R_unit_cam_b, dtype=np.float64).reshape(3, 3)
+        t = np.asarray(calibration.t_unit_cam_b, dtype=np.float64).reshape(3)
+    except (TypeError, ValueError):
+        return False
+    return bool(np.all(np.isfinite(r)) and np.all(np.isfinite(t)))
+
+
+def _clean_record(record: object) -> tuple[ShotRecord | None, tuple[str, ...]]:
+    """The record with the parts that the steps can read (the input boundary, see the module
+    text), and the problems found. ``None``: no usable record."""
+    if not isinstance(record, ShotRecord):
+        return None, ("no_record",)
+    problems: list[str] = []
+    cameras = record.cameras
+    if not isinstance(cameras, Mapping):
+        return replace(record, cameras={}), ("no_cameras",)
+    clean: dict[str, Any] = {}
+    for cam, rec in cameras.items():
+        if rec is None:
+            clean[cam] = rec
+            continue
+        frames = getattr(rec, "frames", None)
+        if not isinstance(frames, list | tuple):
+            problems.append(f"no_frames_{cam}")
+            try:
+                rec = replace(rec, frames=[])
+            except TypeError:
+                rec = None
+        clean[cam] = rec
+    if not problems:
+        return record, ()
+    return replace(record, cameras=clean), tuple(problems)
+
+
+def _scale_sigma(session_calibration: SessionCalibration | None, method: str) -> float | None:
+    """The relative scale uncertainty of the positions (section 8.4): for stereo positions
+    ``scale_error_ratio_sigma`` of the session calibration that applies. ``None`` (not known)
+    without it, and for the radius method (the scale comes from the focal length; no field of
+    the calibration gives its uncertainty)."""
+    if method != "stereo" or session_calibration is None:
+        return None
+    value = getattr(session_calibration, "scale_error_ratio_sigma", None)
+    if not _finite_number(value) or float(value) < 0.0:  # type: ignore[arg-type]
+        return None
+    return float(value)  # type: ignore[arg-type]
+
+
+def _rest_count_is_lower_limit(association: Association, settings: AnalysisSettings) -> bool:
+    """True if the image of the ball at rest that gave ``flashes_at_rest`` (camera A, else
+    camera B, as the associate step) is saturated: the count is then a lower limit only
+    (section 8.2 step 6)."""
+    for cam in CAMERAS:
+        image = association.at_rest.get(cam) if isinstance(association.at_rest, Mapping) else None
+        if image is not None:
+            obs = getattr(image, "obs", None)
+            fraction = getattr(obs, "saturated_fraction", 0.0)
+            return _finite_number(fraction) and float(fraction) > settings.rest_saturated_limit
+    return False
+
+
 def _notes(
     notes: dict[Camera, str],
     detections: list[FrameDetections],
@@ -319,22 +426,34 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     """
     detector = detector or ClassicDetector()
     settings = inp.settings if isinstance(inp.settings, AnalysisSettings) else AnalysisSettings()
+    problems: list[str] = []
     camera_cal = (
         inp.camera_calibration if isinstance(inp.camera_calibration, CameraCalibration) else None
     )
+    if camera_cal is not None and not _valid_camera_calibration(camera_cal):
+        log.warning(
+            "the camera calibration %s has a value that is not usable: it is not used",
+            camera_cal.calibration_id,
+        )
+        camera_cal = None
+        problems.append("camera_calibration_not_valid")
     session_given = (
         inp.session_calibration if isinstance(inp.session_calibration, SessionCalibration) else None
     )
     session_cal = applicable_session_calibration(camera_cal, session_given)
 
-    flashes = record_flashes(inp.record)
+    record, record_problems = _clean_record(inp.record)
+    problems.extend(record_problems)
+    if record is not inp.record:
+        inp = replace(inp, record=record)
+    flashes = record_flashes(record) if record is not None else ()
     counts: dict[int, int] = {}
     for f in flashes:
         counts[f.frame] = counts.get(f.frame, 0) + 1
     detections, sizes, notes = detect_frames(inp, detector, counts, camera_cal, session_cal)
 
     radar = _radar(inp)
-    impact = impact_from_microphone(inp.record, inp.sound_delay_us)
+    impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
@@ -351,16 +470,25 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     )
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
+    # Without a session calibration: the designed mounting of the unit from the pose of camera
+    # B of the camera calibration (section 8.5).
+    nominal = (
+        nominal_r_unit_fixture(camera_cal.R_unit_cam_b, camera_cal.t_unit_cam_b)
+        if camera_cal is not None
+        else nominal_r_unit_fixture()
+    )
     ball_fit = fit(
         positions,
         level,
-        R_unit_fixture=None if session_cal is None else session_cal.R_unit_fixture,
+        R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
         flashes=association.flashes,
         mic_impact_us=impact,
         radar=radar,
         settings=settings,
+        scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
+        rest_count_is_lower_limit=_rest_count_is_lower_limit(association, settings),
     )
-    angles = reference(ball_fit, session_cal, settings)
+    angles = reference(ball_fit, session_cal, settings, nominal=nominal)
     q = quality(association, positions, ball_fit, angles)
 
     cameras_used: tuple[Camera, ...] = ()
@@ -389,6 +517,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         camera_text=_notes(notes, detections, association, positions, ball_fit),
         ambiguous=association.ambiguous,
         ambiguous_reasons=tuple(association.reasons),
+        input_problems=tuple(problems),
     )
 
 

@@ -29,7 +29,7 @@ import numpy as np
 import pytest
 from test_analysis_position import _association
 
-from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE, fit
+from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE, fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
 from flopshot.analysis.quality import LIMITS, quality, shot_value
 from flopshot.analysis.reference import reference
@@ -42,6 +42,7 @@ from flopshot.analysis.types import (
     BallPosition,
     BallPositions,
     Flash,
+    RadarValues,
 )
 from flopshot.synth.flight import DragModel
 from flopshot.synth.sets import profiles
@@ -197,16 +198,66 @@ def test_a_slow_chip_needs_gravity_in_the_model():
 
 
 @pytest.mark.parametrize("profile", ["default", "study"])
-def test_air_drag_gives_a_small_known_bias(profile):
+def test_air_drag_gives_a_small_known_bias_that_the_uncertainty_includes(profile):
     """Air drag is not in the model (section 8.4 step 7). With the drag of assumption A10 the
-    speed comes out a little low; the bias is far inside the limit of 1 %."""
+    speed comes out a little low; the bias is far inside the limit of 1 %. The fit adds the
+    predicted bias to the uncertainty of the speed (``drag_k_per_m``): the predicted bias
+    agrees with the bias of a flight integrated with drag, and the error is inside the
+    reported uncertainty."""
     t, session = _truth_drag(_shot(profile, 0.7, 80.0, 10.0, 0.0))
-    f = fit(_exact_positions(t), session.R_unit_fixture[:, 2])
+    f = fit(_exact_positions(t), session.R_unit_fixture[:, 2], scale_sigma_ratio=0.0)
     a = reference(f, session)
     e_speed, e_vla, e_hla, e_launch = _errors(f, a, t)
-    print(f"\n{profile} drag at 80 m/s: speed {e_speed:+.3f} %, VLA {e_vla:+.4f} deg")
+    sigma_pct = 100.0 * f.ball_speed_sigma_mps / f.ball_speed_mps
+    print(
+        f"\n{profile} drag at 80 m/s: speed {e_speed:+.3f} %, VLA {e_vla:+.4f} deg; predicted "
+        f"bias {100 * f.drag_sigma_ratio:.3f} %, reported sigma {sigma_pct:.3f} %"
+    )
     assert -0.3 < e_speed < 0.0
     assert abs(e_vla) < 0.05 and abs(e_hla) < 0.01
+    # The setting is the drag model of the synthetic flight (assumption A10).
+    assert AnalysisSettings().drag_k_per_m == pytest.approx(DragModel().k_per_m, rel=1e-3)
+    assert 100.0 * f.drag_sigma_ratio == pytest.approx(-e_speed, rel=0.2)
+    assert abs(e_speed) <= 1.2 * sigma_pct
+    # The term is along the velocity: the angle uncertainty does not change.
+    plain = fit(
+        _exact_positions(t),
+        session.R_unit_fixture[:, 2],
+        scale_sigma_ratio=0.0,
+        settings=AnalysisSettings(drag_k_per_m=0.0),
+    )
+    assert plain.drag_sigma_ratio == 0.0
+    assert plain.ball_speed_sigma_mps < f.ball_speed_sigma_mps
+    assert reference(plain, session).vla_fit_sigma_deg == pytest.approx(a.vla_fit_sigma_deg)
+
+
+def test_the_scale_uncertainty_of_the_calibration_goes_into_the_speed_only():
+    """Section 8.4: a relative scale uncertainty s of the calibration adds s x speed to the
+    uncertainty of the speed, not to the angles. ``None`` (not known) is not 0: the speed is
+    then ``estimated`` at best (cause ``calibration_scale_not_known``)."""
+    t, _, _, session = rig.truth(_shot("study", 0.7, 60.0, 12.0, 2.0))
+    pos = _exact_positions(t)
+    level = session.R_unit_fixture[:, 2]
+    exact = fit(pos, level, scale_sigma_ratio=0.0)
+    wide = fit(pos, level, scale_sigma_ratio=0.01)
+    unknown = fit(pos, level)
+    assert exact.scale_sigma_ratio == 0.0 and unknown.scale_sigma_ratio is None
+    total = math.sqrt(exact.ball_speed_sigma_mps**2 + (0.01 * wide.ball_speed_mps) ** 2)
+    assert wide.ball_speed_sigma_mps == pytest.approx(total, rel=1e-6)
+    assert wide.ball_speed_fit_sigma_mps == pytest.approx(exact.ball_speed_fit_sigma_mps)
+    a_exact, a_wide = reference(exact, session), reference(wide, session)
+    assert a_wide.vla_fit_sigma_deg == pytest.approx(a_exact.vla_fit_sigma_deg, rel=1e-6)
+    assert a_wide.hla_fit_sigma_deg == pytest.approx(a_exact.hla_fit_sigma_deg, rel=1e-6)
+    assert quality(None, pos, exact, a_exact).values["ball_speed_mps"].status == "measured"
+    # 1 % of scale uncertainty is more than the measured limit of 0.5 %.
+    assert quality(None, pos, wide, a_wide).values["ball_speed_mps"].status == "estimated"
+    q = quality(None, pos, unknown, reference(unknown, session))
+    assert q.values["ball_speed_mps"].status == "estimated"
+    assert q.values["vla_deg"].status == "measured"
+    assert [c.name for c in q.causes] == ["calibration_scale_not_known"]
+    # A bad value is not known, not 0.
+    for bad in (float("nan"), -0.01, float("inf")):
+        assert fit(pos, level, scale_sigma_ratio=bad).scale_sigma_ratio is None
 
 
 def test_the_worked_example_of_vision_frames_gives_its_angles():
@@ -251,8 +302,12 @@ def test_the_worked_example_of_vision_frames_gives_its_angles():
     a = reference(f, replace(session, status="fail"))
     assert a.orientation_source == "nominal" and a.session_calibration_id is None
     np.testing.assert_allclose(a.v_target_mps, NOMINAL_R_UNIT_FIXTURE.T @ v)
-    # The nominal orientation adds 3 degrees of aim and level uncertainty (section 8.5).
+    # The nominal orientation adds 3 degrees of level uncertainty (section 8.5). The aim of the
+    # nominal orientation is not known (review of task V4-T4): the HLA has no uncertainty.
     assert a.vla_sigma_deg == pytest.approx(math.hypot(a.vla_fit_sigma_deg, 3.0))
+    assert a.hla_deg is not None and a.hla_sigma_deg is None
+    # With a known spread of the aim (a setting), the formula of section 8.5 step 4.
+    a = reference(f, None, AnalysisSettings(nominal_aim_sigma_deg=3.0))
     tilt = 3.0 * math.tan(math.radians(a.vla_deg))
     assert a.hla_sigma_deg == pytest.approx(math.sqrt(a.hla_fit_sigma_deg**2 + 9.0 + tilt**2))
 
@@ -284,8 +339,10 @@ def _monte_carlo(profile: str, distance_m: float, shots: int, seed: int):
             continue
         a = reference(f, session)
         e = _errors(f, a, t)
+        # The parts of the uncertainty from the fit only: the synthetic flight has no air drag
+        # and the synthetic calibration is exact (the total also has the drag term).
         s = (
-            100.0 * f.ball_speed_sigma_mps / t.shot.ball_speed_mps,
+            100.0 * f.ball_speed_fit_sigma_mps / t.shot.ball_speed_mps,
             a.vla_fit_sigma_deg,
             a.hla_fit_sigma_deg,
             f.launch_sigma_us,
@@ -312,11 +369,18 @@ def test_the_reported_uncertainty_agrees_with_the_error(profile, distance_m):
     # The reported uncertainty tells the real error: sd of the normalised error 1 (+-20 %).
     assert np.all(np.abs(z.std(axis=0) - 1.0) < 0.2)
     assert np.all(np.abs(z.mean(axis=0)) < 0.25)
-    # The milestone limits for speed and VLA (1 %, 0.5 degrees) hold in all four cells; the
-    # HLA of the default profile does not (section 9.4: 2 images after the impact, 0.10 m).
-    assert p95[0] < 1.0 and p95[1] < 0.5
+    # The 95th percentile of the error against the prediction of the error model: 1.96 x the
+    # RMS of the reported sigma, with a margin of 35 % for the sampling of 160 shots (the
+    # largest ratio over the seeds 86, 1 and 2 is 1.25). Not the milestone number: the default
+    # profile at 0.7 m is predicted at 0.7 % to 0.8 % for the speed, near the milestone 1 %.
+    predicted = 1.96 * np.sqrt(np.mean(sig**2, axis=0))
+    print(f"predicted 95th percentile {np.round(predicted, 3)}")
+    assert np.all(p95[:3] < 1.35 * predicted[:3])
+    # The study profile is predicted far inside the milestone limits (1 %, 0.5 degrees): it
+    # must meet them. The default profile does not for the HLA (section 9.4: 2 images after
+    # the impact, 0.10 m).
     if profile == "study":
-        assert p95[2] < 0.5
+        assert p95[0] < 1.0 and p95[1] < 0.5 and p95[2] < 0.5
 
 
 # ---------------------------------------------------------------- special cases
@@ -325,7 +389,7 @@ def test_the_reported_uncertainty_agrees_with_the_error(profile, distance_m):
 def test_without_a_ball_at_rest_the_fit_gives_values_and_no_launch_time():
     t, flashes, _, session = rig.truth(_shot("study", 0.5, 60.0, 12.0, 2.0))
     pos = _exact_positions(t, rest=False)
-    f = fit(pos, session.R_unit_fixture[:, 2], flashes=flashes)
+    f = fit(pos, session.R_unit_fixture[:, 2], flashes=flashes, scale_sigma_ratio=0.0)
     assert f.ok and f.launch_us is None and f.launch_sigma_us is None
     assert f.t0_us == pos.moving[0].t_us
     assert f.checks.rest_miss_m is None and f.checks.flashes_before_launch is None
@@ -465,13 +529,294 @@ def test_the_flash_checks_count_the_flashes_before_the_launch():
     assert f.checks.flashes_before_launch == 2 and f.checks.flashes_skipped == 1
     # The microphone (impact time) and the radar ball speed as independent evidence.
     impact = rig.LAUNCH_US - AnalysisSettings().contact_half_us + 20.0
-    from flopshot.analysis.types import RadarValues
-
     radar = RadarValues(ball_speed_mps=59.0, ball_speed_sigma_mps=0.5)
     f = fit(pos, session.R_unit_fixture[:, 2], flashes=flashes, mic_impact_us=impact, radar=radar)
     assert f.checks.mic_launch_difference_us == pytest.approx(-20.0, abs=1e-3)
     assert f.checks.radar_ball_difference == pytest.approx(1.0 / 59.0, rel=1e-6)
     assert f.checks.radar_ball_z > 0.0
+
+
+# ---------------------------------------------------------------- what the checks can find
+#
+# The cases of the review of task V4-T4 (probe ``p3_honesty.py``): a wrong flash number, a
+# wrong spacing, a merged first image, a moving image as the ball at rest. The positions are
+# the truth circles with 0.25 px of noise through the position step. The associate step gives
+# ``flashes_at_rest`` from the brightness of the ball at rest: the tests set the count of the
+# truth (the helper ``_association`` always gives 1). Each case is caught (the speed and the
+# launch time are not ``measured``) or a known gap (the test name says it, and the test
+# asserts the behaviour of today).
+
+#: (profile, distance, speed, VLA, HLA) of the probe.
+HONESTY_SHOTS = {
+    "study-0.7": ("study", 0.7, 60.0, 12.0, 3.0),
+    "default-0.5": ("default", 0.5, 60.0, 12.0, 3.0),
+    "study-0.5": ("study", 0.5, 30.0, 30.0, -4.0),
+}
+
+
+def _renumber(pos, tmap, numbers):
+    moving = []
+    for p, n in zip(pos.moving, numbers, strict=False):
+        if n not in tmap:
+            break
+        moving.append(replace(p, flash=n, t_us=tmap[n]))
+    return replace(pos, moving=tuple(moving))
+
+
+def _shift(k):
+    return lambda pos, tmap: _renumber(pos, tmap, [p.flash + k for p in pos.moving])
+
+
+def _spacing_x2(pos, tmap):
+    first = pos.moving[0].flash
+    return _renumber(pos, tmap, [first + 2 * i for i in range(len(pos.moving))])
+
+
+def _merged_first(pos, tmap):
+    """The first moving position between the ball at rest and itself (a merged region)."""
+    p = pos.moving[0]
+    mid = 0.5 * (p.p_unit_m + pos.at_rest.p_unit_m)
+    return replace(pos, moving=(replace(p, p_unit_m=mid), *pos.moving[1:]))
+
+
+def _moving_as_rest(count):
+    """The first moving image taken as the ball at rest; ``count``: its ``flashes_at_rest``
+    (the brightness of one moving image gives 1; ``None``: the count of the true ball)."""
+
+    def mutate(pos, tmap):
+        p = pos.moving[0]
+        rest = replace(pos.at_rest, p_unit_m=p.p_unit_m, p_unit_cov=p.p_unit_cov)
+        if count is not None:
+            rest = replace(rest, flashes_at_rest=count)
+        return replace(pos, at_rest=rest, moving=pos.moving[1:])
+
+    return mutate
+
+
+def _honesty(case, mutate, *, mic=False, radar=False, lower_limit=False):
+    """(fit, quality, true speed) of one case of the probe."""
+    profile, distance_m, speed, vla, hla = HONESTY_SHOTS[case]
+    prof = profiles.PROFILES[profile]
+    t, flashes, cal, session = rig.truth(
+        rig.Shot(profile, distance_m, speed, vla, hla, 700.0, prof.before)
+    )
+    pos = position(_association(t, cal, rng=np.random.default_rng(1), noise=0.25), cal, session)
+    pos = replace(pos, at_rest=replace(pos.at_rest, flashes_at_rest=prof.before))
+    pos = mutate(pos, {f.flash: f.t_us for f in flashes})
+    kw = {}
+    if mic:
+        kw["mic_impact_us"] = rig.LAUNCH_US - AnalysisSettings().contact_half_us
+    if radar:
+        # A side radar sees most of the speed: 97 %, with 0.5 m/s of uncertainty.
+        kw["radar"] = RadarValues(ball_speed_mps=0.97 * speed, ball_speed_sigma_mps=0.5)
+    f = fit(
+        pos,
+        session.R_unit_fixture[:, 2],
+        R_unit_fixture=session.R_unit_fixture,
+        flashes=flashes,
+        scale_sigma_ratio=0.0,
+        rest_count_is_lower_limit=lower_limit,
+        **kw,
+    )
+    return f, quality(None, pos, f, reference(f, session)), speed
+
+
+def _speed_error_pct(f, speed):
+    return 100.0 * (f.ball_speed_mps - speed) / speed
+
+
+def _causes(q):
+    return [c.name for c in q.causes]
+
+
+@pytest.mark.parametrize("case", sorted(HONESTY_SHOTS))
+def test_a_correct_shot_passes_the_independent_checks(case):
+    f, q, speed = _honesty(case, lambda pos, tmap: pos, mic=True, radar=True)
+    c = f.checks
+    assert f.ok and abs(_speed_error_pct(f, speed)) < 0.1
+    assert c.launch_window_z == 0.0 and c.launch_outside_window is False
+    assert abs(c.mic_launch_z) < 1.0 and c.mic_contradiction is False
+    # 3 % below the radar is inside the 5 % of the rule of radar_disagrees.
+    assert c.radar_contradiction is False
+    assert 0.0 < c.launch_lead_us < c.flash_period_us and c.launch_lead_z > 3.0
+    assert q.values["ball_speed_mps"].status == "measured" and q.launch_status == "measured"
+    assert q.causes == ()
+
+
+@pytest.mark.parametrize(
+    ("case", "k"), [("study-0.7", 1), ("study-0.7", -1), ("default-0.5", -1), ("study-0.5", -1)]
+)
+def test_a_flash_number_shift_of_one_is_caught_by_the_launch_window(case, k):
+    """The speed is correct, but the launch time is wrong by one period: the launch is then
+    outside the window between the last flash at rest and the next flash."""
+    f, q, speed = _honesty(case, _shift(k))
+    assert f.ok and abs(_speed_error_pct(f, speed)) < 0.1
+    assert f.checks.launch_outside_window is True and f.checks.launch_window_z > 100.0
+    # The geometry does not see it: the path in space is the same.
+    good, _, _ = _honesty(case, lambda pos, tmap: pos)
+    assert f.checks.rest_miss_m == pytest.approx(good.checks.rest_miss_m, rel=1e-6)
+    assert q.values["ball_speed_mps"].status == "estimated" and q.launch_status == "estimated"
+    assert _causes(q) == ["launch_outside_window"]
+
+
+def test_the_microphone_catches_a_shift_of_one_flash():
+    f, q, _ = _honesty("study-0.7", _shift(1), mic=True)
+    assert f.checks.mic_contradiction is True and f.checks.mic_launch_z > 6.0
+    assert "mic_disagrees" in _causes(q) and q.launch_status == "estimated"
+
+
+@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+def test_known_gap_a_spacing_error_without_the_radar_is_measured(case):
+    """Images of the flashes 3, 4, 5 numbered 3, 5, 7: the speed is 50 % low, the launch is
+    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of 2 ms)
+    and the path in space is correct (``rest_miss_m`` is normal). Without the radar and with
+    a launch error (0.7 ms) of less than 3 sigma of the microphone (0.3 ms) nothing finds it:
+    the gap of section 8.4."""
+    f, q, speed = _honesty(case, _spacing_x2, mic=True)
+    assert _speed_error_pct(f, speed) < -49.0
+    assert f.checks.launch_outside_window is False and f.checks.flashes_skipped == 0
+    assert f.checks.rest_miss_m < 0.002
+    assert f.checks.mic_contradiction is False and abs(f.checks.mic_launch_z) < 3.0
+    assert q.values["ball_speed_mps"].status == "measured"
+
+
+@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+def test_the_radar_catches_a_spacing_error(case):
+    f, q, speed = _honesty(case, _spacing_x2, radar=True)
+    assert _speed_error_pct(f, speed) < -49.0
+    assert f.checks.radar_contradiction is True and f.checks.radar_ball_z < -20.0
+    assert q.values["ball_speed_mps"].status == "estimated" and "radar_disagrees" in _causes(q)
+
+
+def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
+    """The default profile (2 moving positions): the first position halfway to the ball at
+    rest gives a speed 23 % high, a path through the ball at rest and a launch inside its
+    window. With 2 positions there is no residual. Only the radar finds it."""
+    f, q, speed = _honesty("default-0.5", _merged_first, mic=True)
+    assert _speed_error_pct(f, speed) > 20.0
+    assert f.chi2_per_dof is None and f.checks.launch_outside_window is False
+    assert f.checks.mic_contradiction is False
+    assert q.values["ball_speed_mps"].status == "measured"
+    f, q, _ = _honesty("default-0.5", _merged_first, radar=True)
+    assert f.checks.radar_contradiction is True
+    assert q.values["ball_speed_mps"].status == "estimated"
+
+
+@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case):
+    f, q, _ = _honesty(case, _merged_first)
+    assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"
+
+
+@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+def test_a_moving_image_taken_as_the_ball_at_rest_is_caught_by_the_launch_window(case):
+    """The brightness of a moving image is that of one flash: ``flashes_at_rest`` 1. The
+    launch (at the time of that image) is then one period after the window."""
+    f, q, _ = _honesty(case, _moving_as_rest(1))
+    assert f.checks.launch_outside_window is True
+    assert q.launch_status == "estimated" and "launch_outside_window" in _causes(q)
+
+
+@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+def test_known_gap_a_moving_image_as_the_ball_at_rest_with_the_true_count_is_measured(case):
+    """If the count of the flashes at rest is the true count (2), the launch time (0.7 ms
+    late, at the time of the first moving image) is at the end of the window: the check does
+    not find it, and the microphone gives only 2.3 sigma. The speed is correct."""
+    f, q, speed = _honesty(case, _moving_as_rest(None), mic=True)
+    assert abs(_speed_error_pct(f, speed)) < 0.1
+    assert f.checks.launch_outside_window is False and f.checks.mic_contradiction is False
+    assert q.launch_status == "measured"
+
+
+def test_known_gap_with_a_saturated_ball_at_rest_a_late_shift_is_not_caught():
+    """A saturated ball at rest gives a lower limit of the flashes at rest: the window has no
+    upper limit from the next flash. A shift of +1 then stays inside the window."""
+    f, q, _ = _honesty("study-0.7", _shift(1), lower_limit=True)
+    assert f.checks.launch_outside_window is False
+    assert f.checks.launch_window_hi_us == f.residuals[0].t_us
+    assert q.launch_status == "measured"
+    # A shift of -1 is still caught (the lower limit of the window stays).
+    f, _, _ = _honesty("study-0.7", _shift(-1), lower_limit=True)
+    assert f.checks.launch_outside_window is True
+
+
+def test_without_a_ball_at_rest_there_is_no_launch_window_and_no_launch_status():
+    f, q, _ = _honesty("study-0.7", lambda pos, tmap: replace(pos, at_rest=None))
+    assert f.launch_us is None and f.checks.launch_window_z is None
+    assert q.values["ball_speed_mps"].status == "measured" and q.launch_status == "none"
+
+
+def test_a_radius_contradiction_limits_the_values_of_the_fit():
+    """Section 8.3: ``radius_contradiction`` of a position of the fit or of the ball at rest.
+    The fit keeps the position (the stereo position does not use the radius); the values of
+    the fit get the best status ``estimated``."""
+    f0, q0, _ = _honesty("study-0.7", lambda pos, tmap: pos)
+
+    def one(pos, tmap):
+        moving = (replace(pos.moving[0], radius_contradiction=True), *pos.moving[1:])
+        return replace(pos, moving=moving)
+
+    f, q, _ = _honesty("study-0.7", one)
+    assert f.checks.radius_contradictions == 1 and not f.checks.rest_radius_contradiction
+    assert f.n_positions == f0.n_positions and f.ball_speed_mps == f0.ball_speed_mps
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        assert q0.values[key].status == "measured" and q.values[key].status == "estimated"
+    assert q.launch_status == "estimated" and _causes(q) == ["radius_contradiction"]
+
+    def rest(pos, tmap):
+        return replace(pos, at_rest=replace(pos.at_rest, radius_contradiction=True))
+
+    f, q, _ = _honesty("study-0.7", rest)
+    assert f.checks.rest_radius_contradiction and f.checks.radius_contradictions == 0
+    assert q.values["vla_deg"].status == "estimated" and _causes(q) == ["radius_contradiction"]
+
+
+# ---------------------------------------------------------------- the nominal orientation
+
+NOMINAL_CASES = [(p, d) for p in ("default", "study") for d in (0.5, 0.6, 0.7)]
+
+
+@pytest.mark.parametrize(
+    ("profile", "distance_m"), NOMINAL_CASES, ids=[f"{p}-{d}m" for p, d in NOMINAL_CASES]
+)
+def test_the_nominal_orientation_reports_an_honest_uncertainty(profile, distance_m):
+    """Without a session calibration (section 8.5): the designed mounting of the unit from the
+    pose of camera B. The study rig is placed as designed (the error is 0); the default rig of
+    the synthetic model looks at a point 0.10 m past the ball (8 to 11 degrees of turn, 6 to 8
+    degrees down). The VLA error is inside 3 reported sigma; the aim is not known, thus the
+    HLA has no uncertainty and the status none, not a wrong ``estimated``."""
+    _, _, _, cal, session = rig.rig(profile, distance_m, 1.0, (0.0,) * 5)
+    nominal = nominal_r_unit_fixture(cal.R_unit_cam_b, cal.t_unit_cam_b)
+    worst = 0.0
+    for speed, vla, hla in RANGE:
+        t, _, _, _ = rig.truth(_shot(profile, distance_m, speed, vla, hla))
+        pos = _exact_positions(t)
+        f = fit(pos, None, R_unit_fixture=nominal, scale_sigma_ratio=0.0)
+        a = reference(f, None, nominal=nominal)
+        assert f.ok and a.orientation_source == "nominal"
+        error = a.vla_deg - vla
+        worst = max(worst, abs(error) / a.vla_sigma_deg)
+        assert abs(error) < 3.0 * a.vla_sigma_deg
+        assert a.hla_sigma_deg is None
+        q = quality(None, pos, f, a)
+        assert q.values["hla_deg"].status == "none"
+        assert q.values["vla_deg"].status == "estimated"
+        if profile == "study":
+            # The designed mounting is the orientation of the study rig: the same angles as
+            # with the true orientation (the fit without gravity has its own small error).
+            true = reference(f, session)
+            assert abs(a.vla_deg - true.vla_deg) < 1e-6 and abs(a.hla_deg - true.hla_deg) < 1e-6
+    print(f"\n{profile} {distance_m} m nominal: largest |VLA error| / sigma {worst:.2f}")
+
+
+def test_the_nominal_orientation_of_parallel_cameras_is_that_of_vision_frames():
+    np.testing.assert_allclose(
+        nominal_r_unit_fixture(np.eye(3), np.array([0.10, 0.0, 0.0])), NOMINAL_R_UNIT_FIXTURE
+    )
+    for r, t in ((None, None), (np.full((3, 3), np.nan), np.zeros(3)), (np.eye(3), np.zeros(3))):
+        assert nominal_r_unit_fixture(r, t) is NOMINAL_R_UNIT_FIXTURE
+    # A baseline that does not go to the right in the image (a left-handed unit): not designed.
+    assert nominal_r_unit_fixture(np.eye(3), np.array([-0.1, 0.0, 0.0])) is NOMINAL_R_UNIT_FIXTURE
 
 
 # ---------------------------------------------------------------- the value status
@@ -480,7 +825,8 @@ def test_the_flash_checks_count_the_flashes_before_the_launch():
 def _ok_fit(t, session, method="stereo"):
     pos = _exact_positions(t, method=method)
     pos = replace(pos, moving=tuple(replace(p, p_unit_cov=np.eye(3) * 1e-8) for p in pos.moving))
-    f = fit(pos, session.R_unit_fixture[:, 2])
+    # The synthetic calibration is exact: its scale uncertainty is 0 (known).
+    f = fit(pos, session.R_unit_fixture[:, 2], scale_sigma_ratio=0.0)
     return pos, f
 
 
@@ -508,11 +854,15 @@ def test_one_camera_values_have_an_estimated_hla():
 def test_the_nominal_orientation_and_lens_and_an_ambiguous_association_limit_the_status():
     t, _, _, session = rig.truth(_shot("study", 0.7, 60.0, 12.0, 2.0))
     pos, f = _ok_fit(t, session)
-    # The nominal orientation: the VLA and the HLA (sigma 3 degrees: above sigma_m).
+    # The nominal orientation: the VLA (level sigma 3 degrees: above sigma_m) is estimated; the
+    # aim is not known, thus the HLA has the status none (section 8.5, review of task V4-T4).
     q = quality(None, pos, f, reference(f, None))
     assert q.values["ball_speed_mps"].status == "measured"
     assert q.values["vla_deg"].status == "estimated"
-    assert q.values["hla_deg"].status == "estimated" and q.result == "partial"
+    assert q.values["hla_deg"].status == "none" and q.result == "partial"
+    names = {(c.name, c.keys, c.best) for c in q.causes}
+    assert ("no_session_calibration", ("hla_deg",), "none") in names
+    assert ("no_session_calibration", ("vla_deg",), "estimated") in names
     # The nominal lens: all three.
     q = quality(None, replace(pos, nominal_lens=True), f, reference(f, session))
     assert {q.values[k].status for k in ("ball_speed_mps", "vla_deg", "hla_deg")} == {"estimated"}
