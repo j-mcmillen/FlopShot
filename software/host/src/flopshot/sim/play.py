@@ -51,8 +51,10 @@ the controller can start a shot. A shot that is due waits until the controller c
 A ``trig`` command or ``inject_shot`` also plays the next record (the lines of the record keep
 the trigger source of the source record).
 
-A ``stop`` or a ``disarm`` during a played shot (issue #167) acts as in the firmware
-(``flopshot.sim.records``, module text): the controller gives the halt to the player
+A halt during a played shot (issue #167: a ``stop``, a ``disarm``, a fault or the end of the
+arm time) acts as in the firmware (``flopshot.sim.records``, module text). The halt time is
+not before the camera trigger of the played record (the played trigger is 0 to 5 ms after the
+start of the shot). The controller gives the halt to the player
 (``SessionPlayer.halt``), and ``halt_played_records`` changes the lines of the record:
 
 - Before the first flash: no flash fires. ``flash_us`` is empty, ``flash_error`` is that of
@@ -63,9 +65,10 @@ A ``stop`` or a ``disarm`` during a played shot (issue #167) acts as in the firm
 - After the start of the first flash: all flashes fire (the firmware cannot cut the
   sequence). The frame is the stored image. ``truth.json`` has the object ``halt`` in
   ``played``.
-- A ``stop``: the record ends at the stop (``aborted`` true): the shutter edges, the
-  microphone edge and the radar blocks after it are not in the record, and the radar samples
-  that did not arrive are ``missing`` (zero values).
+- A ``stop`` during the collection of the shot: the record ends at the stop (``aborted``
+  true): the shutter edges, the microphone edge and the radar blocks after it are not in the
+  record, and the radar samples that did not arrive are ``missing`` (zero values). A
+  ``stop`` after the collection gives the complete record (``aborted`` false).
 
 The player then continues with the next record at the next shot (after a new arm): the ball
 of a stopped shot was hit, so a real session does not hit it again.
@@ -85,17 +88,7 @@ from typing import Any
 
 import numpy as np
 
-from flopshot.link.protocol import decode_s24le_b64, encode_s24le_b64
-from flopshot.sim.radar import BLOCK, sample_index
-from flopshot.sim.records import (
-    DET_CHUNK,
-    Halt,
-    available_index,
-    cut_shutter,
-    det_record,
-    flash_fate,
-    in_exposure,
-)
+from flopshot.sim.records import Halt, apply_halt, halt_fate
 
 #: The record types of the lines of one shot (controller-link.md sections 4 and 7.7).
 SHOT_LINE_TYPES = ("shot", "radar", "shot_det", "shot_end")
@@ -237,100 +230,12 @@ def offset_for(source_trigger_us: int, now_us: int) -> int:
     return math.ceil((int(now_us) - int(source_trigger_us)) / OFFSET_STEP_US) * OFFSET_STEP_US
 
 
-def _head_fate(head: Mapping[str, Any], halt: Halt) -> Any:
-    width = int((head.get("flash") or {}).get("width_us") or 0)
-    return flash_fate([int(v) for v in head.get("flash_us") or ()], width, halt)
-
-
 def halt_played_records(
-    records: Sequence[Mapping[str, Any]], halt: Halt, *, aborted: bool
+    records: Sequence[Mapping[str, Any]], halt: Halt
 ) -> tuple[dict[str, Any], ...]:
-    """The lines of a played shot after ``halt`` (a ``stop`` or ``disarm`` during the shot),
-    as the firmware sends them (``flopshot.sim.records``, module text). ``aborted``: the flag
-    of the record (true after a ``stop``)."""
-    out = [copy.deepcopy(dict(r)) for r in records]
-    head = out[0]
-    fate = _head_fate(head, halt)
-    width = int(head["flash"]["width_us"])
-    if not fate.fired:
-        head["flash_us"] = []
-        if head.get("frame_flash_us") is not None:
-            head["frame_flash_us"] = [[] for _ in head["frame_flash_us"]]
-        head["flash_error"] = fate.error
-    flags = head.setdefault("flags", {})
-    cut = fate.cut_us
-    if cut is not None:
-        for name, seen in (("shutter_a", "shutter_a_seen"), ("shutter_b", "shutter_b_seen")):
-            if isinstance(head.get(name), dict):
-                head[name] = cut_shutter(head[name], cut)
-                flags[seen] = head[name]["open_us"] is not None
-        mic = head.get("mic_us")
-        if head.get("trigger") == "radar" and mic is not None and mic > cut:
-            head["mic_us"] = None
-            flags["mic_seen"] = False
-        blank = head.get("mic_blank_us")
-        if blank is not None and blank > cut:
-            head["mic_blank_us"] = None
-            head["mic_blanked"] = 0
-        _cut_radar(out, available_index(cut))
-    shutters = [head[n] for n in ("shutter_a", "shutter_b") if isinstance(head.get(n), dict)]
-    flags["flashes_in_exposure"] = in_exposure(head["flash_us"], width, shutters)
-    flags["aborted"] = bool(aborted)
-    return tuple(out)
-
-
-def _cut_radar(out: list[dict[str, Any]], avail: int) -> None:
-    """Radar samples from index ``avail`` did not arrive: 0 and ``missing``. The detector
-    values of the blocks that did not arrive are not in the record (radar_ring.c)."""
-    head = out[0]
-    missing = 0
-    det_first: int | None = None
-    det_values: list[float] = []
-    keep: list[dict[str, Any]] = [head]
-    end: dict[str, Any] | None = None
-    for r in out[1:]:
-        t = r.get("t")
-        if t == "radar":
-            first = sample_index(int(r["first_us"]))
-            got = max(0, min(int(r["n"]), avail - first))
-            if got < int(r["n"]):
-                q, i = decode_s24le_b64(r["q"]), decode_s24le_b64(r["i"])
-                q[got:] = 0
-                i[got:] = 0
-                r["q"], r["i"] = encode_s24le_b64(q), encode_s24le_b64(i)
-                missing += int(r["n"]) - got
-            keep.append(r)
-        elif t == "shot_det":
-            block = sample_index(int(r["first_us"])) // BLOCK
-            if det_first is None:
-                det_first = block
-            n = max(0, avail // BLOCK - block)
-            det_values.extend(list(r["v"])[:n])
-        elif t == "shot_end":
-            end = r
-    dets: list[dict[str, Any]] = []
-    if det_first is not None and det_values:
-        of = math.ceil(len(det_values) / DET_CHUNK)
-        for k in range(of):
-            a = k * DET_CHUNK
-            dets.append(
-                det_record(
-                    "shot_det",
-                    "id",
-                    int(head["id"]),
-                    k,
-                    of,
-                    det_first + a,
-                    det_values[a : a + DET_CHUNK],
-                )
-            )
-    radar = head.get("radar")
-    if isinstance(radar, dict):
-        radar["missing"] = int(radar.get("missing") or 0) + missing
-        radar["det_chunks"] = len(dets)
-    if end is not None:
-        end["det_chunks"] = len(dets)
-    out[:] = keep + dets + ([end] if end is not None else [])
+    """The lines of a played shot after ``halt``, as the firmware sends them
+    (``flopshot.sim.records.apply_halt``)."""
+    return tuple(apply_halt(records, halt))
 
 
 # ---------------------------------------------------------------- the source session
@@ -497,7 +402,7 @@ class PlayedShot:
     @property
     def flashes_fired(self) -> bool:
         """False if a halt came before the first flash: no flash fired."""
-        return self.halt is None or _head_fate(self.records[0], self.halt).fired
+        return self.halt is None or halt_fate(self.records[0], self.halt).fired
 
     @property
     def trigger_us(self) -> int:
@@ -535,9 +440,12 @@ class PlayedShot:
             "offset_us": self.offset_us,
         }
         if self.halt is not None:
+            fate = halt_fate(self.records[0], self.halt)
             truth["played"]["halt"] = {
-                "disarm_us": self.halt.disarm_us,
+                "cause": self.halt.cause,
+                "at_us": self.halt.at_us,
                 "stop_us": self.halt.stop_us,
+                "aborted": fate.aborted,
             }
         return truth
 

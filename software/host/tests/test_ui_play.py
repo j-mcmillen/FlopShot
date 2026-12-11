@@ -130,10 +130,11 @@ def test_the_app_records_the_played_session(source: Path, tmp_path: Path) -> Non
 
 def test_a_stop_from_the_app_during_a_played_shot(source: Path, tmp_path: Path) -> None:
     """Esc in the main window during a played shot (issue #167). The lines of each record come
-    3 s after the trigger here, so the stop comes after the flashes and the radar window and
-    before the record (case d): the record is complete with ``aborted`` (firmware shot.c), it
-    passes the checks, and its truth has ``played.halt``. After a new arm the player plays
-    record 2."""
+    3 s after the trigger here, so the stop comes after the flashes and after the data
+    collection of the firmware, before the record. Firmware shot.c 874: ``aborted`` is set only
+    in the collection loop, so the record is complete with ``aborted`` false; the state record
+    says "... during a shot." (1119-1121). The record passes the checks, and its truth has
+    ``played.halt``. After a new arm the player plays record 2."""
     import dataclasses
 
     from PySide6.QtCore import Qt
@@ -193,10 +194,11 @@ def test_a_stop_from_the_app_during_a_played_shot(source: Path, tmp_path: Path) 
     data = read_session(folder)
     r1, r2 = data.records
     head = json.loads((r1.path / "link.txt").read_text(encoding="utf-8").splitlines()[0][1:])
-    assert head["flags"]["aborted"] is True
+    assert head["flags"]["aborted"] is False
     assert len(head["flash_us"]) == head["flash"]["count"] and head["radar"]["missing"] == 0
     truth1 = read_truth(r1.path)
-    assert truth1["played"]["halt"]["stop_us"] is not None
+    halt = truth1["played"]["halt"]
+    assert halt["cause"] == "stop" and halt["stop_us"] is not None and halt["aborted"] is False
     assert truth1["times"]["flash_us"] == read_shot(r1.path).cameras["a"].frames[0].flash_us
     truth2 = read_truth(r2.path)
     assert truth2["played"]["record"] == 2 and "halt" not in truth2["played"]
