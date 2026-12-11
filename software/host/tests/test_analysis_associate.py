@@ -505,13 +505,20 @@ def _rig_run(shot, drop=None, *, decline=0.02, **kw):
 @pytest.mark.parametrize(
     ("name", "shot", "drop"),
     [
+        # The cases of the review were found with the 7-flash pattern of the study (2000 us).
+        # Since pull request #170 that pattern is the profile ``study-7``; ``study`` has 8
+        # flashes, 1750 us apart. The cases keep their pattern: the same scenes as the review.
         # F1 of the review: two times the speed (the old step gave 2 x 35 m/s, no flag).
-        ("factor-2", rig.Shot("study", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
+        ("factor-2", rig.Shot("study-7", 0.675, 35.3, 31.8, 1.8, 1794.0, 2), {"a": {3}, "b": {5}}),
         # F1: the flash numbers shifted by one (the old margin was exactly 1.0, no flag).
-        ("shift", rig.Shot("study", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
+        ("shift", rig.Shot("study-7", 0.503, 35.8, 3.6, 2.9, 1164.0, 2), {"b": {6}}),
         # The same flash missed in the two cameras: the old step took an image as the ball at
         # rest and the true ball at rest (behind it on the path) was not used.
-        ("rest-behind", rig.Shot("study", 0.547, 34.6, 33.5, 0.8, 968.0, 2), {"a": {5}, "b": {5}}),
+        (
+            "rest-behind",
+            rig.Shot("study-7", 0.547, 34.6, 33.5, 0.8, 968.0, 2),
+            {"a": {5}, "b": {5}},
+        ),
     ],
 )
 def test_the_cases_of_the_review_get_the_true_flash_numbers(name, shot, drop):
@@ -521,13 +528,14 @@ def test_the_cases_of_the_review_get_the_true_flash_numbers(name, shot, drop):
 
 
 def test_the_fuzz_gives_no_wrong_flash_number_without_the_flag():
-    # F1 of the review: a deterministic fuzz over the range of the design (both profiles,
-    # 0.5 to 0.7 m, 20 to 80 m/s, VLA 0 to 40, HLA -8 to 8 degrees, 1 to 3 flashes at rest,
-    # the launch at any time and at a flash, 0.25 px noise, 0, 1 or 2 missed images in one
-    # or both cameras, without the ball at rest with each hint). A wrong flash number must
-    # have ``ambiguous``. The larger run by hand: see the pull request.
+    # F1 of the review: a deterministic fuzz over the range of the design (the three profiles:
+    # ``study`` with 8 flashes 1750 us apart and ``study-7`` with 7 flashes 2000 us apart since
+    # pull request #170; 0.5 to 0.7 m, 20 to 80 m/s, VLA 0 to 40, HLA -8 to 8 degrees, 1 to 3
+    # flashes at rest, the launch at any time and at a flash, 0.25 px noise, 0, 1 or 2 missed
+    # images in one or both cameras, without the ball at rest with each hint). A wrong flash
+    # number must have ``ambiguous``. The larger run by hand: see the pull request.
     silent = []
-    for profile, trials in (("default", 12), ("study", 3)):
+    for profile, trials in (("default", 12), ("study", 3), ("study-7", 3)):
         for mode in rig.MODES:
             _, s = rig.fuzz(trials, 7, profile, mode)
             silent += s
@@ -815,7 +823,7 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.5.1"
+    assert SETTINGS_VERSION == "0.5.2"
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus

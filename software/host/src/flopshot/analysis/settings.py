@@ -23,8 +23,11 @@ from dataclasses import dataclass
 #: 0.3.2: the merge of the values 0.2.1 of the associate step into the position step. 0.4.0:
 #: the values of the fit and of the reference step (sections 8.4 and 8.5, task V4-T4). 0.5.0:
 #: 0.4.0 on top of 0.3.1, and the review of the fit (pull request #176). 0.5.1: 0.5.0 on top
-#: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``.
-SETTINGS_VERSION = "0.5.1"
+#: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``. 0.5.2: the
+#: 8 flashes of the study profile (1750 us apart, pull request #170): ``search_budget`` 400 to
+#: 900 and ``lines_evaluated_max`` 300 to 500 (the search of perfect detections needs up to 539
+#: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7).
+SETTINGS_VERSION = "0.5.2"
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,15 +77,17 @@ class AnalysisSettings:
     line_flash_gap_max: int = 3
     #: Step 3: the largest number of nodes of the search of one camera and one frame. If the
     #: search needs more, it stops and the step sets ``ambiguous``. Perfect detections of the
-    #: synthetic shots need fewer than 250 nodes; the budget limits the time of the worst case
+    #: synthetic shots (the fuzz of ``tests/associate_rig.py``, 2640 searches for each profile)
+    #: need up to 355 nodes with 7 flashes and up to 539 nodes with the 8 flashes of the study
+    #: profile (64 of 2640 searches above 400). The budget limits the time of the worst case
     #: (many images on one image line).
-    search_budget: int = 400
+    search_budget: int = 900
     #: Step 5: the largest number of lines (the best line scores) that step 5 evaluates in one
     #: camera. With more lines the step sets ``ambiguous``. Perfect detections give fewer than
-    #: 140 lines with one circle for each region, and up to about 180 lines with a separate
-    #: merged circle for each image of a region (detector 1.2.0: its larger uncertainty lets
-    #: more lines fit).
-    lines_evaluated_max: int = 300
+    #: 140 lines with one circle for each region, and up to about 230 lines (7 flashes) and 320
+    #: lines (8 flashes) with a separate merged circle for each image of a region (detector
+    #: 1.2.0: its larger uncertainty lets more lines fit).
+    lines_evaluated_max: int = 500
     #: Step 3: the score of a line is (normalised residual) - this value x (number of images).
     #: A ball at rest on the line counts as one more image (step 1).
     image_weight: float = 2.0
