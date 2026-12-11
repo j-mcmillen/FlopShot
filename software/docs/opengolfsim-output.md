@@ -106,33 +106,55 @@ The first plugin does not:
 The command `flopshot-opengolfsim-send` sends the analysis results of a recorded session to OpenGolfSim. It is an explicit action of the user. It is not the live output: the live output of the app sends only `analysis.json` with `origin` `"live"` (section 4 and [shot-record-format.md §12.9](shot-record-format.md)), and the command does not change that rule. The command uses the reader and the transport of this document: `shot_result_from_analysis(..., require_live=False)` and `OpenGolfSimOutput.send_now`. The code is `flopshot.output.session_send`.
 
     flopshot-opengolfsim-send <session folder> [--records 3-10] [--host 127.0.0.1] [--port 3111]
-                              [--timeout 2] [--analyse] [--dry-run] [--allow-estimated]
+                              [--timeout 2] [--gap 5] [--analyse] [--dry-run] [--allow-estimated]
                               [--missing-hla-as-zero] [--spin-if-none RPM]
 
-For each shot record, the command reads the current result: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md)). It sends one shot line for each record, on one connection for each shot.
+For each shot record, the command reads the best result of the record: the analysis result with the highest `analysis_version`, then the highest `run` ([shot-record-format.md §12.2](shot-record-format.md); the code is `flopshot.storage.results.best_result`). A file that cannot be read, a file of a later `format_version` and a file whose `analysis_version` is not a version number do not count; the line of the record names each of them. The command sends one shot line for each record, on one connection for each shot.
 
-Rule of the values. The conversion of section 4 changes a value with the status `"none"` into `0.0`. For the spin axis that is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
+**Each run sends each selected shot again.** The command keeps no record of what it sent. Two runs on the same records give each shot two times in OpenGolfSim. Use `--records` to send only the shots that are not in OpenGolfSim.
+
+### 8.1 The gates of sections 4 and 7 for a recorded session
+
+Sections 4 and 7 give the gates of the live output. For a recorded session the command applies them as this table tells. Where the table differs from sections 4 and 7, the table is the rule of this command; sections 4 and 7 stay the rule of the live output.
+
+| Gate of the live output (section) | For a recorded session |
+| --- | --- |
+| Never a `MissedRecord` (4, 7) | Applies: never sent. |
+| Not marked `false_trigger` or `bad_capture` (4, 7) | Applies: never sent. |
+| Not a `manual` trigger, unless configured (4) | Applies, and stricter: a manual trigger in each letter case (`"Manual"`, `"MANUAL"`) is never sent, and no option sends it. |
+| The trigger (not a gate of section 4: the live output sends a record without a trigger or with an unknown trigger word) | Stricter: only the shot triggers `"radar"` and `"mic"` ([shot-record-format.md](shot-record-format.md), section 4) are sent. A record without a trigger or with another trigger word is never sent. The trigger is `trigger` of `shot.json`, else `trigger` of the controller record. |
+| Pass the required checks (`checks.verdict`) and the ball-seen check (`checks.is_real_shot`) (4) | Does not apply. The analysis examined the images, and the value status of the result is the gate. The line of the record shows the failed check as a note. |
+| Never an incomplete record (4, 7) | Does not apply to a record without a controller record: the analysis result decides. A missed-shot record and a `.partial` folder are never sent. |
+| Only `analysis.json` with `origin` `"live"` (4) | Does not apply. The command sends the best result of section 12.2 with the origin `"live"`, `"replay"` or `"benchmark"`. A result of another origin is not sent. |
+| `ball_speed_mps` and `vla_deg` `"measured"`, unless estimated values are enabled (4) | Applies, with the table of section 8.2 for each value. |
+| Do not make a hardware false trigger into a shot (7) | Applies through the label false trigger and the trigger rule above. |
+
+### 8.2 Rule of the values
+
+The conversion of section 4 changes a value with the status `"none"` into `0.0`. For the spin axis that is correct: the spin model gives no axis, and 0 is pure back spin. For the HLA and the spin rate a 0 is not a value, so the command does not send it silently:
 
 | Value | Sent by default | Option |
 | --- | --- | --- |
 | Ball speed, VLA | `"measured"` only | `--allow-estimated`: also `"estimated"` |
 | HLA | `"measured"` only | `--allow-estimated`: also `"estimated"`. `--missing-hla-as-zero`: a record with HLA `"none"` goes with HLA 0. |
-| Spin rate | `"measured"` or `"estimated"` (until Vision 8 the spin rate comes from the spin model and is always `"estimated"`) | `--spin-if-none RPM`: a record with spin rate `"none"` goes with this spin rate |
-| Spin axis | Each status; `"none"` goes as 0 | - |
+| Spin rate | `"measured"` or `"estimated"` (until Vision 8 the spin rate comes from the spin model and is always `"estimated"`) | `--spin-if-none RPM` (0 to 15000 rpm): a record with spin rate `"none"` goes with this spin rate |
+| Spin axis | `"measured"` or `"estimated"`; `"none"` goes as 0. Another status: not sent. | - |
+| `result` | `"ok"`. `"failed"` is never sent. | `--allow-estimated`: also `"partial"` (the reader of section 4 sends `"partial"` only with estimated values enabled) |
 
-A record that the rule refuses is not sent. Its line tells the reason and the option.
+A value with the status `"measured"` or `"estimated"` must be a finite number (not negative for the ball speed and the spin rate). A record that the rule refuses is not sent. Its line tells the reason and the option. A value that the conversion cannot send (for example a ball speed so large that it is not finite in mph) gives a "not sent" line for its record, and the next records follow.
 
-The command never sends: a missed-shot record, a record with the label false trigger or bad capture, a record of a manual trigger (`is_eligible_record`), or a result with `result` `"failed"`. The capture checks of `is_eligible_record` (`checks.verdict`, the ball in the two cameras, the controller record) are a gate of the live output only. For a recorded result the analysis examined the images, and the value status is the gate. The line of the record shows the capture check as a note.
+### 8.3 Other rules
 
-Other rules:
-
-- `--analyse` first does the analysis with the code of `flopshot-analyse` for each selected shot record that has no result. That analysis takes the session lock while it writes. If an app has the session open, the command stops with the exit status 3 and sends nothing.
+- `--analyse` first does the analysis with the code of `flopshot-analyse` for each selected shot record that has no result. That analysis takes the session lock and writes the result files (and the lock file `session.lock`). If an app has the session open and a selected record needs the analysis, the command stops with the exit status 3 and sends nothing. If each selected shot record has a result, `--analyse` does nothing, and the command does not take the lock.
 - Without `--analyse` the command only reads. It does not take the session lock and it changes no file of the session.
 - `--dry-run` prints each shot line that the command would send, and opens no connection.
-- If the connection fails (refused, timed out), the command does not try the next records. An answer of OpenGolfSim that refuses one shot does not stop the next records.
-- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary.
+- `--gap SECONDS` (default 5, 0 to 60): the wait between two sent shots. No wait after the last shot and none with `--dry-run`. Section 2 tells that two messages in one read buffer give an error; the command uses one connection for each shot, but OpenGolfSim very probably also cannot play several shots that arrive together. **The right gap is not measured on OpenGolfSim yet.**
+- If the connection fails (refused, timed out), the command does not try the next records. An answer of OpenGolfSim that refuses one shot (`Code` or `status` 400 or more) does not stop the next records.
+- If OpenGolfSim received the shot but its answer is not understood (not JSON, not an object, too long), the line says that the shot was delivered and the answer was not understood. The shot can be in OpenGolfSim: look in OpenGolfSim (`RECENT SHOTS`) before you send that record again. The exit status is 1. The next records follow.
+- An error in the handling of one record gives a "not sent" line for that record. The next records and the summary follow.
+- The output has one line for each record: the file, the origin, each value with its unit and its status, and the answer of OpenGolfSim; or the reason why the record is not sent. Then a summary. The summary names at most 5 selected record numbers that are not in the session, then their count.
 
-Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, manual trigger) do not change the exit status.
+Exit status: 0 when each selected shot record was sent (with `--dry-run`: would be sent); 1 when a selected shot record was not sent, a send failed, a shot was delivered with an answer that is not understood, or a selected record number is not in the session; 2 for a bad argument; 3 when the session cannot be used. The records that are never sent (missed shot, false trigger, bad capture, a trigger that is not a shot trigger) do not change the exit status.
 
 From a synthetic session to OpenGolfSim in three commands (the host README gives the details):
 
