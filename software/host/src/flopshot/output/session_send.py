@@ -62,10 +62,10 @@ import dataclasses
 import json
 import math
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flopshot.output.integration import (
     MPS_PER_MPH,
@@ -84,6 +84,9 @@ from flopshot.storage import names
 from flopshot.storage.model import ShotRecord
 from flopshot.storage.reader import FormatError, RecordRef, read_session, read_shot
 from flopshot.storage.results import ResultFile, result_files, version_key
+
+if TYPE_CHECKING:
+    from flopshot.analysis.cli import RecordSelection
 
 PROG = "flopshot-opengolfsim-send"
 
@@ -150,14 +153,17 @@ class SendSummary:
     session: str
     dry_run: bool
     lines: list[RecordLine] = field(default_factory=list)
+    #: The first selected record numbers that are not in the session (at most
+    #: ``NOT_FOUND_NAMED``), and the count of all of them.
     not_found: list[int] = field(default_factory=list)
+    not_found_count: int = 0
 
     def count(self, outcome: str) -> int:
         return sum(1 for line in self.lines if line.outcome == outcome)
 
     @property
     def exit_status(self) -> int:
-        if self.count(NOT_SENT) or self.not_found:
+        if self.count(NOT_SENT) or self.not_found_count:
             return EXIT_NOT_SENT
         return EXIT_OK
 
@@ -169,7 +175,9 @@ class SendSummary:
             "manual trigger)."
         )
         if self.not_found:
-            text += f" Not in the session: {', '.join(str(n) for n in self.not_found)}."
+            text += f" Not in the session: {', '.join(str(n) for n in self.not_found)}"
+            more = self.not_found_count - len(self.not_found)
+            text += f" and {more} more ({self.not_found_count} in all)." if more > 0 else "."
         return text
 
 
@@ -373,7 +381,7 @@ def _analyse(folder: Path, numbers: frozenset[int], say: Progress) -> None:
 def run_send(
     folder: Path,
     *,
-    records: frozenset[int] | None = None,
+    records: RecordSelection | Iterable[int] | None = None,
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
     timeout_s: float = 2.0,
@@ -388,6 +396,12 @@ def run_send(
     port."""
     say = progress or (lambda _text: None)
     rules = rules or SendRules()
+    if records is not None:
+        # Imported here: the selection of flopshot-analyse --records (ranges, not each number).
+        from flopshot.analysis.cli import RecordSelection
+
+        if not isinstance(records, RecordSelection):
+            records = RecordSelection.of(records)
     host, port = validate_endpoint(host, port)
     folder = Path(folder)
     if folder.name.endswith(names.PARTIAL_SUFFIX):
@@ -414,7 +428,9 @@ def run_send(
 
     summary = SendSummary(folder.name, dry_run)
     if records is not None:
-        summary.not_found = sorted(records - present)
+        from flopshot.analysis.cli import NOT_FOUND_NAMED
+
+        summary.not_found, summary.not_found_count = records.missing(present, NOT_FOUND_NAMED)
     target = f"{host}:{port}"
     say(
         f"Dry run: nothing goes to OpenGolfSim at {target}."
@@ -499,7 +515,7 @@ def _send(output: OpenGolfSimOutput, line: RecordLine) -> bool:
 # ---------------------------------------------------------------- the command
 
 
-def _records(text: str) -> frozenset[int]:
+def _records(text: str) -> RecordSelection:
     # Imported here: the same form as flopshot-analyse --records, from its module.
     from flopshot.analysis.cli import parse_records
 

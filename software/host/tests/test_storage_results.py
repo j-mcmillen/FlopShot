@@ -14,6 +14,7 @@ from flopshot.storage import names
 from flopshot.storage.model import AppInfo
 from flopshot.storage.results import (
     FORCED,
+    LATER_FORMAT,
     NEW,
     NEWER,
     NOT_KNOWN,
@@ -131,18 +132,55 @@ def test_the_result_of_the_empty_benchmark_analysis_is_older(record_dir: Path) -
     assert decide(record_dir, MINE).action == NEWER
 
 
-def test_a_later_format_version_cannot_be_compared(record_dir: Path) -> None:
+def test_a_later_format_version_gives_no_file_also_with_force(record_dir: Path) -> None:
+    # A newer program wrote the file. This program can be an older analysis, and an older
+    # analysis writes outside the record folder (section 12.2): no file, also with force.
     obj = _obj(1, MINE)
     obj["format_version"] = 2
     (record_dir / "analysis.json").write_text(json.dumps(obj), encoding="utf-8")
     d = decide(record_dir, MINE)
-    assert d.action == NOT_KNOWN and not d.write
-    assert decide(record_dir, MINE, force=True).action == FORCED
+    assert d.action == LATER_FORMAT and not d.write and d.file.run == 1
+    forced = decide(record_dir, MINE, force=True)
+    assert forced.action == LATER_FORMAT and not forced.write
 
 
 def test_a_version_that_is_not_a_version_number_cannot_be_compared(record_dir: Path) -> None:
     _write(record_dir, _with(analysis_version="dev"))
     assert decide(record_dir, MINE).action == NOT_KNOWN
+    # force overrides a comparison that is not possible.
+    forced = decide(record_dir, MINE, force=True)
+    assert forced.action == FORCED and forced.write
+
+
+def test_force_overrides_versions_of_this_analysis_that_are_not_version_numbers(
+    record_dir: Path,
+) -> None:
+    _write(record_dir, MINE)
+    assert decide(record_dir, _with(settings_version="dev")).action == NOT_KNOWN
+    assert decide(record_dir, _with(settings_version="dev"), force=True).action == FORCED
+
+
+def test_force_gives_no_file_when_a_result_of_a_newer_analysis_exists(record_dir: Path) -> None:
+    _write(record_dir, _with(analysis_version="0.2.0"))
+    d = decide(record_dir, MINE, force=True)
+    assert d.action == OLDER and not d.write
+    assert d.file.data["analysis_version"] == "0.2.0"
+
+
+def test_a_newer_result_decides_before_a_result_that_cannot_be_compared(
+    record_dir: Path,
+) -> None:
+    _write(record_dir, _with(analysis_version="dev"))
+    _write(record_dir, _with(analysis_version="0.2.0"))
+    for force in (False, True):
+        d = decide(record_dir, MINE, force=force)
+        assert d.action == OLDER and not d.write and d.file.run == 2
+
+
+def test_force_does_not_change_a_newer_analysis(record_dir: Path) -> None:
+    _write(record_dir, _with(analysis_version="0.0.9"))
+    d = decide(record_dir, MINE, force=True)
+    assert d.action == NEWER and d.write
 
 
 def test_a_damaged_file_does_not_count_but_is_listed(record_dir: Path) -> None:
