@@ -11,7 +11,8 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 No person printed the parts at this time. No person measured the board or the cameras.
 The dimensions of the board come from the KiCad files of revision N.
 The dimensions of the camera come from the drawing in the manual of the Innomaker U20CAM-9281M.
-The camera geometry study (issue #74) is not complete. Thus the positions of the cameras are first values.
+The positions of the cameras come from [the camera geometry study](../../software/docs/camera-geometry-study.md), section 13 (requirements E1 to E4 and E10). The camera bar is revision 2. Revision 1 had a baseline of 200 mm and is not in this folder.
+A screw M2 goes through the holes of the camera of the owner and a screw M3 does not (11 December 2026).
 
 **WARNING: THE STROBE GIVES INFRARED RADIATION THAT YOU CANNOT SEE. VERSION 1 HAS NO FRONT COVER. IT DOES NOT KEEP THE EYES OF PERSONS AND ANIMALS 100 MM FROM THE EMITTERS. READ [THE SAFETY DOCUMENT](../../docs/safety.md). DO NOT USE VERSION 1 WHERE CHILDREN OR ANIMALS CAN COME NEAR THE UNIT.**
 
@@ -20,9 +21,9 @@ The camera geometry study (issue #74) is not complete. Thus the positions of the
 | File | Part | Quantity |
 | --- | --- | --- |
 | `enclosure-v1-tower.stl` | Tower: base, rear wall and the four supports for the board | 1 |
-| `enclosure-v1-camera-bar.stl` | Camera bar: holds camera A and camera B | 1 |
+| `enclosure-v1-camera-bar-r2.stl` | Camera bar, revision 2: holds camera A and camera B | 1 |
 | `insert-test-coupon.stl` | Small part to test the holes for the inserts | 1 |
-| `enclosure-v1-tower.step`, `enclosure-v1-camera-bar.step` | The same parts for a CAD program | - |
+| `enclosure-v1-tower.step`, `enclosure-v1-camera-bar-r2.step` | The same parts for a CAD program | - |
 | `enclosure-v1-assembly.step` | The two parts with models of the board and the cameras | - |
 | `make_enclosure.py` | Python script that makes all the files | - |
 
@@ -32,19 +33,20 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 
 | Parameter | Value | Name in the script |
 | --- | --- | --- |
-| Distance between the cameras (baseline) | 200 mm | `BASELINE` |
-| Height of the lens centre above the ground | 130 mm | `LENS_HEIGHT` |
-| Turn of each camera toward the centre | 9.46 degrees. The two optical axes cross at approximately 0.6 m. | `CONVERGE_DIST` |
-| Tilt of each camera | 3 degrees down | `PITCH` |
+| Distance between the optical centres of the cameras (baseline) | 250 mm (E1) | `BASELINE` |
+| Optical centre | 10 mm in front of the rear face of the camera board (first value of the study) | `OPTICAL_CENTRE_DEPTH` |
+| Height of the optical centres above the ground | 130 mm | `LENS_HEIGHT` |
+| Turn of each camera toward the centre | 11.77 degrees. The two optical axes cross 0.60 m in front of the centre of the baseline (E3). | `CONVERGE_DIST` |
+| Tilt of each camera | 0 degrees: the cameras are level (E3) | `PITCH` |
 | Board | Vertical, top edge up. The bottom edge is 8 mm above the ground. | `PCB_BOTTOM_Z` |
 | Space behind the board | 8 mm | `PCB_STANDOFF` |
-| Size of the assembled frame | 244 mm x 110 mm x 151 mm (width x depth x height) | - |
+| Size of the assembled frame | 300 mm x 110 mm x 151 mm (width x depth x height) | - |
 
-- Camera A is on the left, seen from the front. This is the side of the connector CAM A (J4). Camera B is on the right.
-- For a right-handed player, camera A is then on the side of the target. The camera calibration gives the real position of camera B. No software change is necessary.
-- The baseline of 200 mm is the largest value for a bar that most printers can print in one piece. The vision design shows that a larger baseline gives a better horizontal launch angle.
-- The turn of the cameras keeps the common view of the two cameras: approximately 0.49 m wide at 0.5 m and 0.61 m wide at 0.7 m (calculated).
-- The view of each camera at 0.5 m is from approximately 50 mm below the ground level of the unit to 250 mm above it (calculated).
+- Camera B is on the left, seen from the front. Camera A is on the right. For a right-handed player, camera B is then on the side of the target (E2). The analysis uses the nominal mounting only if camera B is on that side.
+- Camera A is then near the connector J5 and camera B near the connector J4. The two connectors give the same signals. Connect each camera to the nearer connector.
+- The study gives a height of 100 mm above the mat (E4). The bar holds the optical centres 130 mm above the ground. This is 100 mm above a mat that is 30 mm thick, when the unit is on the floor.
+- If the unit is at the level of the top of the mat, the height is 130 mm. The study gives a pass at 100 mm and a fail at 200 mm for the view of the calibration fixture at 0.5 m. No calculation exists for 130 mm. To change the height, change `LENS_HEIGHT` and the bar.
+- The strobe is approximately 100 mm below the baseline. The study used a strobe 50 mm above it (E6, first value).
 
 ## Hardware
 
@@ -57,7 +59,7 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 | Screw M2 x 5 | 8 | Cameras |
 
 The holes of the camera are 2.1 mm in diameter (manual of the camera). An M3 screw does not go through them. Thus the cameras use M2 screws and M2 inserts.
-The 3D model of the manufacturer shows holes of 3.0 mm. Measure the holes of your camera. If they are 3.2 mm or larger, change the camera supports to M3.
+The 3D model of the manufacturer shows holes of 3.0 mm. This is not correct for the camera of the owner.
 
 | Hole for an insert | Diameter in the model | Applicable insert |
 | --- | --- | --- |
@@ -72,7 +74,7 @@ If an insert is loose or does not go in, change the diameter in the script and m
 1. Use PETG or PLA. A matte black material decreases reflections of the strobe.
 2. Tower: print it upright, with the base on the print bed. Supports are not necessary. Each support for the board has a rib below it.
 3. Camera bar: print it with the flat rear face on the print bed. The camera supports point up. Supports are not necessary.
-4. The camera bar is 244 mm long. On a print bed of 220 mm x 220 mm, turn it 45 degrees.
+4. The camera bar is 300 mm long and 42 mm wide. On the Bambu Lab P1S (print bed of 256 mm x 256 mm), put it on the diagonal of the print bed (E10). Use the diagonal from the rear left corner to the front right corner: the front left corner has an area where the printer cannot print. With a margin of 5 mm at each edge, 5.9 mm of length stay. Do not use a brim.
 5. Use a layer height of 0.2 mm, 4 perimeters and 20 % infill or more.
 
 ## Assemble
@@ -106,4 +108,5 @@ If the image of a camera is not upright, remove the camera, turn it and install 
 
 - A front cover that keeps the eyes 100 mm from the emitters.
 - Seats for the 850 nm filters in the front cover.
-- The final positions of the cameras from the camera geometry study (issue #74).
+- The measured size of the camera board and the real place of its optical centre (open item O8 of the study).
+- The height of the cameras for the real mat.
