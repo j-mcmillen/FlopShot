@@ -11,7 +11,7 @@ import math
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import associate_rig as rig
 import numpy as np
@@ -372,7 +372,64 @@ def test_the_count_of_flashes_at_rest_comes_from_the_brightness():
         dets = [detections(c, observe(cal, sc, c)) for c in ("a", "b")]
         result = associate(dets, sc.flashes, cal)
         assert result.flashes_at_rest == launch_after + 1
+        assert result.flashes_at_rest_range == (launch_after + 1, launch_after + 1)
         assert labels(result, "a") == expected(cal, sc, "a")
+
+
+def _relit(obs: list[BallObservation], rest_brightness: float, fall: float, **rest_kw):
+    """The observations with the light of the strobe that falls along the path: the moving
+    image n (in the order of x) has ``MOVING_BRIGHTNESS * (1 - fall * n)``."""
+    rest, *moving = obs
+    moving = sorted(moving, key=lambda o: o.x)
+    out = [replace(rest, brightness=rest_brightness, **rest_kw)]
+    out += [
+        replace(o, brightness=MOVING_BRIGHTNESS * (1.0 - fall * n)) for n, o in enumerate(moving)
+    ]
+    return out
+
+
+def test_the_count_of_flashes_at_rest_uses_the_nearest_moving_image():
+    # Rendered study frames at 0.7 m (full driver records 6 and 19, full woods 8): the moving
+    # images had 80, 70, 60, 50 and the ball at rest 164 (2 flashes). The median gave 2.53, thus
+    # 3; the first (nearest) moving image gives 2.05.
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    dets = [
+        detections(c, _relit(observe(cal, sc, c), 2.05 * MOVING_BRIGHTNESS, 0.125))
+        for c in ("a", "b")
+    ]
+    result = associate(dets, sc.flashes, cal)
+    assert result.flashes_at_rest == 2
+    assert result.flashes_at_rest_range == (2, 2)
+    assert labels(result, "a") == expected(cal, sc, "a")
+
+
+def test_a_count_of_flashes_at_rest_that_is_not_exact_is_a_range():
+    cal = calibration(8.0)
+    sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
+    for rest_brightness, kw, want in (
+        # A ratio between two integers: both are possible.
+        (2.5 * MOVING_BRIGHTNESS, {}, (2, 3)),
+        # A saturated ball at rest: a lower limit only (up to all the flashes without an image).
+        (2.1 * MOVING_BRIGHTNESS, {"saturated_fraction": 0.4}, (2, 2)),
+    ):
+        # The last image is out of the frame: the count is not limited to 2 by the flashes
+        # without an image.
+        last = sc.flashes[-1].flash
+        dets = [
+            detections(c, _relit(observe(cal, sc, c, drop=(last,)), rest_brightness, 0.0, **kw))
+            for c in ("a", "b")
+        ]
+        result = associate(dets, sc.flashes, cal)
+        assert result.flashes_at_rest is not None
+        lo, hi = result.flashes_at_rest_range
+        assert lo <= result.flashes_at_rest <= hi
+        if kw:
+            n_moving = len(result.moving["a"])
+            assert lo == want[0]
+            assert hi == len(sc.flashes) - n_moving
+        else:
+            assert (lo, hi) == want
 
 
 def test_a_ball_that_moves_steeply_down_is_not_a_line():

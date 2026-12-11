@@ -15,8 +15,8 @@ from dataclasses import dataclass
 #: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
 #: penalty of an unused image on the path, the check of the movement of the two cameras, the
 #: search limits, the launch time from the hints. 0.2.1: detector 1.2.0 (merged observations are
-#: candidates for moving images): ``lines_evaluated_max`` 150 to 300, the new value
-#: ``rest_zone_margin_radii``.
+#: candidates for moving images): ``lines_evaluated_max`` 150 to 300, the new values
+#: ``rest_zone_margin_radii`` and ``rest_count_tolerance``.
 SETTINGS_VERSION = "0.2.1"
 
 
@@ -42,6 +42,9 @@ class AnalysisSettings:
     #: Step 6: the ball at rest is saturated (``flashes_at_rest`` is a lower limit only) if its
     #: saturated part is larger than this value.
     rest_saturated_limit: float = 0.05
+    #: Step 6: the count of the flashes at rest is exact only if the brightness ratio is this
+    #: near an integer (else ``flashes_at_rest_range`` gives the two integers around it).
+    rest_count_tolerance: float = 0.3
     #: The ratio of the radius of the ball at rest to the radius of the first moving image:
     #: smallest and largest value (blooming can make the ball at rest larger).
     rest_radius_ratio_min: float = 0.75

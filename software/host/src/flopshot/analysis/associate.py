@@ -585,13 +585,26 @@ class _CameraHypothesis:
     rest_at_flash: bool = False
 
 
-def _flashes_at_rest(rest: BallObservation, moving: Sequence[BallObservation]) -> int:
-    """Step 6: round(brightness of the ball at rest / median brightness of the moving
-    images). Merged moving images are not used if there are others (an overlap adds light)."""
-    own = [o for o in moving if not o.merged] or list(moving)
-    median = float(np.median([o.brightness for o in own])) if own else 0.0
-    ratio = rest.brightness / median if median > 0.0 else math.nan
-    return round(ratio) if math.isfinite(ratio) else 0
+def _flashes_at_rest(
+    rest: BallObservation, moving: Sequence[BallObservation], settings: AnalysisSettings
+) -> tuple[int, int, int]:
+    """Step 6: round(brightness of the ball at rest / brightness of the first moving image),
+    and the range ``(lo, hi)`` of the count that the brightness permits. ``moving`` is in the
+    sequence of the flashes. The first image is the nearest to the ball at rest: the light of
+    the strobe falls along the path, so a median of all the images gives a ratio that is too
+    large. Merged moving images are not used if there are others (an overlap adds light). The
+    range is one value only if the ratio is near an integer (``rest_count_tolerance``) and the
+    ball at rest is not saturated; a saturated ball at rest has no upper limit (``hi`` = -1)."""
+    first = _reference(moving) if moving else None
+    ratio = rest.brightness / first.brightness if first and first.brightness > 0.0 else math.nan
+    if not math.isfinite(ratio):
+        return 0, 0, -1
+    k = round(ratio)
+    if rest.saturated_fraction > settings.rest_saturated_limit:
+        return k, max(math.floor(ratio), 1), -1
+    if abs(ratio - k) <= settings.rest_count_tolerance:
+        return k, k, k
+    return k, math.floor(ratio), math.ceil(ratio)
 
 
 def _overlap_part(a: BallObservation, b: BallObservation) -> float:
@@ -1530,6 +1543,7 @@ def associate(
     pairs: list[StereoPair] = []
     used: set[int] = set()
     rest_counts: dict[Camera, int] = {}
+    rest_ranges: dict[Camera, tuple[int, int]] = {}
     ambiguous = False
     reasons: list[str] = []
 
@@ -1649,6 +1663,8 @@ def associate(
                 at_rest[cam] = BallImage(obs, True, None, None)
                 used.add(id(obs))
                 n_moving = len(h.assignment)
+                k_max = len(frame_flashes) - n_moving
+                k_lo = k_hi = None
                 if obs.merged and h.launch_s is not None:
                     # The region has a moving image too: the count from the launch time.
                     k_rest = int(np.sum(times_s < h.launch_s))
@@ -1659,12 +1675,21 @@ def associate(
                     if any(_touches(obs, fr.imgs[k].obs) for k in h.assignment):
                         k_rest += 1
                 else:
-                    k_rest = _flashes_at_rest(obs, [fr.imgs[k].obs for k in h.assignment])
-                rest_counts[cam] = int(min(max(k_rest, 0), len(frame_flashes) - n_moving))
+                    seq = sorted(h.assignment, key=lambda k: h.assignment[k])
+                    k_rest, k_lo, k_hi = _flashes_at_rest(
+                        obs, [fr.imgs[k].obs for k in seq], settings
+                    )
+                    if k_hi < 0:
+                        k_hi = k_max
+                rest_counts[cam] = int(min(max(k_rest, 0), k_max))
+                lo_c = rest_counts[cam] if k_lo is None else int(min(max(k_lo, 0), k_max))
+                hi_c = rest_counts[cam] if k_hi is None else int(min(max(k_hi, 0), k_max))
+                rest_ranges[cam] = (min(lo_c, rest_counts[cam]), max(hi_c, rest_counts[cam]))
         if not rest_counts and best.window_s is not None:
             lo, hi = best.window_s
             if not np.any((times_s >= lo) & (times_s <= hi)):
                 rest_counts["a"] = int(np.sum(times_s < lo))
+                rest_ranges["a"] = (rest_counts["a"], rest_counts["a"])
         for j, ka, kb, e in best.pairs:
             f = frame_flashes[j]
             pairs.append(StereoPair(f.frame, f.flash, f.t_us, images["a"][ka], images["b"][kb], e))
@@ -1675,10 +1700,18 @@ def associate(
         for b in d.balls
         if id(b) not in used
     )
+    count = rest_counts.get("a", rest_counts.get("b"))
+    # The range covers the two cameras: if they do not agree, the count is not exact.
+    count_range = (
+        (min(r[0] for r in rest_ranges.values()), max(r[1] for r in rest_ranges.values()))
+        if rest_ranges
+        else None
+    )
     return Association(
         flashes=all_flashes,
         at_rest=at_rest,
-        flashes_at_rest=rest_counts.get("a", rest_counts.get("b")),
+        flashes_at_rest=count,
+        flashes_at_rest_range=count_range,
         moving={c: tuple(sorted(moving[c], key=lambda i: i.t_us or 0.0)) for c in CAMERAS},
         pairs=tuple(pairs),
         club={c: tuple(club[c]) for c in CAMERAS},
