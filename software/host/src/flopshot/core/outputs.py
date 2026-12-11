@@ -300,6 +300,22 @@ class TeeEvent:
     config_enabled: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class OpenGolfSimStatus:
+    """OpenGolfSim output state for the UI and headless runner (issues #59 and #61)."""
+
+    t_ns: int
+    enabled: bool
+    connected: bool
+    host: str
+    port: int
+    state: str
+    text: str
+    last_error: str | None = None
+    last_sent_record: int | None = None
+    last_result: dict[str, Any] | None = None
+
+
 CoreEvent = (
     LinkStatus
     | ControllerRestarted
@@ -321,4 +337,5 @@ CoreEvent = (
     | ControllerSettings
     | SessionCountsEvent
     | TeeEvent
+    | OpenGolfSimStatus
 )

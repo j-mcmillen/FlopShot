@@ -129,6 +129,7 @@ class UiEvents(QObject):
     # proxy sent a SetTeeWatch (the windows show it, the main window remembers it).
     tee_event = Signal(object)
     tee_watch_sent = Signal(object)
+    opengolfsim_status = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -156,6 +157,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "AppStarted": "app_started",
     "AppEnded": "app_ended",
     "TeeEvent": "tee_event",
+    "OpenGolfSimStatus": "opengolfsim_status",
 }
 
 

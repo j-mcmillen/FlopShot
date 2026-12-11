@@ -107,6 +107,13 @@ def build_parser() -> argparse.ArgumentParser:
         "trigger of the controller)",
     )
     p.add_argument("--seconds", type=float, help="end the session after S seconds")
+    p.add_argument(
+        "--opengolfsim",
+        action="store_true",
+        help="send completed shot results to OpenGolfSim",
+    )
+    p.add_argument("--opengolfsim-host", default="127.0.0.1", help="OpenGolfSim host")
+    p.add_argument("--opengolfsim-port", type=int, default=3111, help="OpenGolfSim TCP port")
     return p
 
 
@@ -152,6 +159,8 @@ def describe(event: Any) -> str | None:
         return f"disk    {event.text}"
     if isinstance(event, out.SessionEnded):
         return f"session ended: {event.counts}"
+    if isinstance(event, out.OpenGolfSimStatus):
+        return f"ogs     {event.text}"
     return None
 
 
@@ -202,6 +211,7 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
     from flopshot.core import commands as cmd
     from flopshot.core.app import CaptureApp, SessionParams
     from flopshot.link.transport import SerialTransport, TcpTransport
+    from flopshot.output.integration import OpenGolfSimConfig
     from flopshot.runner.keys import KeyReader
     from flopshot.storage.session import SessionInUseError
 
@@ -264,7 +274,16 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
                 completed.append(event.number)
 
         listeners += [truth_writer, count_shot]
-    app = CaptureApp(params, transport, cameras, listeners=listeners)
+    ogs_config = (
+        OpenGolfSimConfig(
+            enabled=True,
+            host=args.opengolfsim_host,
+            port=args.opengolfsim_port,
+        )
+        if args.opengolfsim
+        else None
+    )
+    app = CaptureApp(params, transport, cameras, listeners=listeners, opengolfsim=ogs_config)
     if truth_writer is not None:
         truth_writer.bind(app)
     try:
