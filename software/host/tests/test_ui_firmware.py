@@ -1,0 +1,640 @@
+"""The Firmware tab of the settings window (ui/firmware_panel.py, issue #195, part 2).
+
+Qt runs offscreen. The tests use the main window over the fake app (``ui_rig.UiRig``): the
+test emits ``LinkStatus``, ``ArmState`` and ``ControllerReleased`` as the core does. The update
+itself is the real ``update_firmware`` with the fakes of part 1: the simulated controller on a
+free TCP port and ``SimFlasher``. No test opens a serial port or starts esptool. The test
+``test_core_firmware_release`` proves the core side (the link client does not touch the port
+while the update has it).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from firmware_fakes import SimFlasher
+from firmware_images import ImageSpec, merged_image
+from PySide6.QtWidgets import QMessageBox
+from test_core_safety import is_arm_command
+from ui_rig import (
+    UiRig,
+    process_events,
+    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
+)
+
+from flopshot.core import commands as cmd
+from flopshot.core.outputs import ArmState, ControllerReleased, LinkStatus
+from flopshot.firmware import FlashError, FlashFailure, Outcome, Stage, UpdateResult, UpdateTiming
+from flopshot.firmware.image import inspect_bytes
+from flopshot.link.transport import TcpTransport
+from flopshot.sim import SimServer
+from flopshot.ui import firmware_panel, settings_window
+from flopshot.ui import firmware_view as fv
+from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
+from flopshot.ui.keys import Action
+
+PORT = "COM_TEST_FW"  # a port name that does not exist: no test opens a serial port
+FAST = UpdateTiming(
+    hello_s=3.0,
+    hello_try_s=0.3,
+    request_s=1.0,
+    console_s=0.3,
+    release_s=0.05,
+    reconnect_s=5.0,
+    reopen_s=0.1,
+)
+
+
+@pytest.fixture
+def server() -> Iterator[SimServer]:
+    s = SimServer(port=0, seed=9)
+    s.start()
+    yield s
+    s.close()
+    assert not [ln for ln in s.controller.lines_received if is_arm_command(ln)]
+
+
+@pytest.fixture
+def rig(tmp_path: Path) -> Iterator[UiRig]:
+    r = UiRig(tmp_path)
+    yield r
+    control = r.window.firmware
+    if control.busy:  # a test that failed in the middle: end the update first
+        control.cancel()
+        control.wait_worker(10.0)
+        wait_until(control, lambda: not control.busy)
+    window = settings_window.find_settings(r.window)
+    if window is not None:
+        window.close()
+    r.close()
+
+
+def wait_until(control: FirmwareUpdateControl, done: Callable[[], bool], timeout: float = 15.0):
+    """Run the timer of the control and the Qt events until ``done``."""
+    deadline = time.monotonic() + timeout
+    while not done():
+        if time.monotonic() > deadline:
+            pytest.fail("the expected state of the firmware control did not come")
+        control.poll()
+        process_events(1)
+        time.sleep(0.01)
+
+
+def write_file(folder: Path, spec: ImageSpec | None = None, *, sha_file: bool = False) -> Path:
+    data = merged_image(spec or ImageSpec(version="0.7.0"))
+    path = folder / "flopshot-0.7.0-merged.bin"
+    path.write_bytes(data)
+    if sha_file:
+        digest = hashlib.sha256(data).hexdigest()
+        (folder / (path.name + ".sha256")).write_text(f"{digest}  {path.name}\n", "utf-8")
+    return path
+
+
+def connect(
+    rig: UiRig, *, fw: str = "0.6.0", proto: int = 4, sim: bool = False, port: str = PORT
+) -> None:
+    """The session runs and the core reports a ready controller, not armed."""
+    if not rig.proxy.running:
+        rig.start()
+    hello: dict[str, Any] = {"t": "hello", "fw": fw, "proto": proto, "boot": 7}
+    if sim:
+        hello["sim"] = True
+    rig.emit(
+        LinkStatus(1, True, True, f"Controller ready: firmware {fw}.", hello, port),
+        ArmState(2, False, "Not armed.", "idle", can_arm=True, arm_time_s=300),
+    )
+
+
+def open_tab(rig: UiRig) -> FirmwareTab:
+    rig.window.open_settings()
+    process_events()
+    window = settings_window.find_settings(rig.window)
+    assert window is not None and window.firmware_tab is not None
+    return window.firmware_tab
+
+
+def select(rig: UiRig, path: Path) -> FirmwareUpdateControl:
+    control = rig.window.firmware
+    control.select_file(path)
+    wait_until(control, lambda: not control.checking)
+    return control
+
+
+def use_fakes(control: FirmwareUpdateControl, server: SimServer, flasher: Any = None) -> Any:
+    flasher = flasher if flasher is not None else SimFlasher(server)
+    control.flasher = flasher
+    control.transport_factory = lambda: TcpTransport("127.0.0.1", server.port)
+    control.timing = FAST
+    return flasher
+
+
+def releases(rig: UiRig) -> list[bool]:
+    return [c.release for c in rig.fake_app.commands if isinstance(c, cmd.ReleaseController)]
+
+
+def answer_release(rig: UiRig, *, ok: bool = True, text: str = "") -> None:
+    rig.emit(ControllerReleased(3, ok, ok, PORT, text or f"The port {PORT} is free."))
+
+
+def arm_commands(rig: UiRig) -> list[str]:
+    return [n for n in rig.sent() if n in ("Ready", "BenchArm")]
+
+
+@pytest.fixture
+def confirm(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The confirmation window answers "Update"; the texts of the windows are kept."""
+    texts: list[str] = []
+
+    def answer(box: QMessageBox, _update: Any) -> bool:
+        texts.append(box.text())
+        return True
+
+    monkeypatch.setattr(firmware_panel, "run_confirm_box", answer)
+    return texts
+
+
+# ----- the controller and the file ----------------------------------------------------------------
+
+
+def test_the_tab_shows_the_controller_from_the_hello_record_without_a_command(
+    rig: UiRig,
+) -> None:
+    tab = open_tab(rig)
+    assert tab.state.text() == "NO SESSION" and tab.port.text() == "not known"
+    connect(rig, fw="0.5.0", proto=3)
+    assert tab.state.text() == "CONNECTED"
+    assert tab.version.text() == "0.5.0 (protocol 3)" and tab.port.text() == PORT
+    # The tab reads what the core reported: it sends nothing and opens no port for it.
+    assert not [n for n in rig.sent() if n == "ReleaseController"]
+    rig.emit(LinkStatus(4, False, False, "lost", None, PORT))
+    assert tab.state.text() == "NOT CONNECTED" and tab.port.text() == PORT
+
+
+def test_a_port_without_a_hello_is_the_recovery_case(rig: UiRig) -> None:
+    tab = open_tab(rig)
+    rig.start()
+    rig.emit(LinkStatus(1, True, False, f"Port {PORT} is open.", None, PORT))
+    assert tab.state.text() == "PORT OPEN" and "recovery" in tab.detail.text()
+
+
+def test_a_good_file_shows_its_report_and_the_folder_is_kept(rig: UiRig, tmp_path: Path) -> None:
+    tab = open_tab(rig)
+    path = write_file(tmp_path, sha_file=True)
+    select(rig, path)
+    values = {k: v.text() for k, v in tab.report_values.items()}
+    assert values["Project"] == "flopshot" and values["Version"] == "0.7.0"
+    assert values["Built"] == "Dec 11 2026 10:20:30" and values["ESP-IDF"] == "v5.5"
+    assert values["Size"] == f"{path.stat().st_size} bytes"
+    assert values["SHA-256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert values["SHA-256 file"] == f"agrees with {path.name}.sha256"
+    assert tab.report_host.isVisibleTo(tab) and not tab.file_error.isVisibleTo(tab)
+    assert rig.window.firmware.last_folder() == str(tmp_path)
+
+
+def test_the_file_window_starts_in_the_last_folder(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tab = open_tab(rig)
+    path = write_file(tmp_path)
+    folders: list[str] = []
+
+    def choose(_parent: object, folder: str) -> str:
+        folders.append(folder)
+        return str(path)
+
+    monkeypatch.setattr(firmware_panel, "choose_file", choose)
+    tab.select_button.click()
+    wait_until(rig.window.firmware, lambda: not rig.window.firmware.checking)
+    tab.select_button.click()
+    assert folders == ["", str(tmp_path)]
+
+
+@pytest.mark.parametrize(
+    ("spec", "words"),
+    [
+        (ImageSpec(project="other"), "This is not FlopShot firmware"),
+        (ImageSpec(version="1a2b3c4-dirty"), "FW_VERSION"),
+        (ImageSpec(app_chip=5), "ESP32-C3"),
+    ],
+)
+def test_a_file_that_is_not_flopshot_firmware_is_refused_with_its_reason(
+    rig: UiRig, tmp_path: Path, spec: ImageSpec, words: str
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path, spec))
+    assert tab.file_error.isVisibleTo(tab) and words in tab.file_error.text()
+    assert tab.file_error.text().startswith("REFUSED: ")
+    assert not tab.update_button.isEnabled()
+    assert "Select a valid firmware file." in tab.reasons.text()
+
+
+def test_a_file_of_more_than_16_mb_is_refused_before_it_is_read(rig: UiRig, tmp_path: Path) -> None:
+    path = tmp_path / "big.bin"
+    with path.open("wb") as f:
+        f.truncate(fv.MAX_FILE_BYTES + 1)
+    control = rig.window.firmware
+    control.select_file(path)
+    assert not control.checking and control.image is None
+    assert "more than 16 MB" in (control.image_error or "")
+
+
+def test_a_wrong_sha256_file_refuses_the_file(rig: UiRig, tmp_path: Path) -> None:
+    path = write_file(tmp_path)
+    (tmp_path / (path.name + ".sha256")).write_text("0" * 64 + "  x.bin\n", "utf-8")
+    control = select(rig, path)
+    assert control.image is None and "does not agree" in (control.image_error or "")
+
+
+# ----- the rules of the Update button -------------------------------------------------------------
+
+
+def test_the_simulated_controller_has_no_firmware_to_load(rig: UiRig, tmp_path: Path) -> None:
+    tab = open_tab(rig)
+    connect(rig, sim=True, port="tcp:127.0.0.1:7878")
+    select(rig, write_file(tmp_path))
+    assert "SIMULATED CONTROLLER" in tab.detail.text()
+    assert not tab.update_button.isEnabled() and fv.SIM_TEXT in tab.reasons.text()
+    assert rig.window.firmware.start() is False
+    assert releases(rig) == []
+
+
+def test_no_update_starts_while_armed_also_through_the_methods_of_the_tab(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    assert tab.update_button.isEnabled()
+    asked: list[object] = []
+    monkeypatch.setattr(firmware_panel, "run_confirm_box", lambda *a: asked.append(a) or True)
+    for state, armed in (("armed", True), ("bench", True), ("stopped", True)):
+        rig.emit(ArmState(5, armed, "Armed.", state, arm_end_ns=10**12, can_arm=True))
+        assert not tab.update_button.isEnabled()
+        assert "The strobe is armed" in tab.reasons.text()
+        assert tab.ask_update() is False  # the method of the button, not the button
+        assert rig.window.firmware.start() is False
+        assert "Not started: " in rig.window.firmware.notice
+    assert asked == [] and releases(rig) == [] and arm_commands(rig) == []
+
+
+def test_each_reason_is_shown_next_to_the_button(rig: UiRig, tmp_path: Path) -> None:
+    tab = open_tab(rig)
+    assert tab.reasons.text() == (
+        "Select a valid firmware file. No session: start a session first."
+    )
+    connect(rig, port="tcp:127.0.0.1:7878")
+    assert "is not a serial port" in tab.reasons.text()
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    assert tab.reasons.text() == "" and tab.update_button.isEnabled()
+
+
+def test_the_confirmation_names_the_change_and_its_default_is_cancel(rig: UiRig) -> None:
+    tab = open_tab(rig)
+    image = inspect_bytes(merged_image(ImageSpec(version="0.6.0")), "fw.bin")
+    now = fv.ControllerNow("CONNECTED", "0.6.0 (protocol 4)", PORT, "", "0.6.0", 4)
+    text = fv.confirm_text(now, image, PORT)
+    assert text.startswith("Controller: 0.6.0 (protocol 4) -> file: 0.6.0")
+    assert "SAME VERSION" in text and f"Port: {PORT}" in text and fv.RESTART_TEXT in text
+    older = fv.ControllerNow("CONNECTED", "", PORT, "", "0.7.0", 4)
+    assert "DOWNGRADE" in fv.confirm_text(older, image, PORT)
+    box, update = firmware_panel.confirm_box(tab, text)
+    assert box.defaultButton() is not update and box.defaultButton().text() == "Cancel"
+    assert box.escapeButton() is box.defaultButton()
+    box.deleteLater()
+
+
+def test_a_cancel_in_the_confirmation_sends_nothing(
+    rig: UiRig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    monkeypatch.setattr(firmware_panel, "run_confirm_box", lambda *a: False)
+    assert tab.ask_update() is False
+    assert releases(rig) == [] and tab.notice.text() == fv.CANCELLED_TEXT
+
+
+# ----- the update ---------------------------------------------------------------------------------
+
+
+def test_the_update_releases_the_port_runs_and_takes_the_port_back(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig, fw="0.6.0", proto=4)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    seen: list[tuple[list[bool], str]] = []
+
+    class Recording(SimFlasher):
+        def write(self, port: str, path: Path, progress: Any) -> Any:
+            seen.append((releases(rig), control.state))
+            return super().write(port, path, progress)
+
+    flasher = use_fakes(control, server, Recording(server))
+    assert tab.ask_update() is True
+    assert confirm and confirm[0].startswith("Controller: 0.6.0 (protocol 4) -> file: 0.7.0")
+    assert releases(rig) == [True] and control.busy
+    time.sleep(0.2)
+    control.poll()
+    assert flasher.writes == []  # nothing before the core answered: the port was released
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    # The write came after the release and before the take-back.
+    assert seen == [([True], firmware_panel.RUNNING)]
+    assert releases(rig) == [True, False]
+    result = control.result
+    assert result is not None and result.outcome is Outcome.UPDATED, result
+    assert tab.outcome.text() == "UPDATED" and "0.7.0" in tab.outcome_text.text()
+    assert not tab.recovery.isVisibleTo(tab)
+    assert flasher.writes == [(PORT, write_file(tmp_path).read_bytes())]
+    assert arm_commands(rig) == []
+    entries = rig.window.messages.entries()
+    assert any("INFO" in e and "firmware: Firmware update: UPDATED" in e for e in entries)
+
+
+def test_the_progress_bar_and_the_stage_follow_the_update(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    go_on = threading.Event()
+    in_write = threading.Event()
+
+    class Slow(SimFlasher):
+        def write(self, port: str, path: Path, progress: Any) -> Any:
+            progress(0.5)
+            in_write.set()
+            go_on.wait(10.0)
+            return super().write(port, path, progress)
+
+    use_fakes(control, server, Slow(server))
+    assert tab.ask_update()
+    assert tab.cancel_button.isEnabled() and tab.progress.isVisibleTo(tab)
+    answer_release(rig)
+    assert in_write.wait(10.0)
+    wait_until(control, lambda: control.write_started and control.progress is not None)
+    wait_until(control, lambda: control.progress.fraction == 0.5)
+    assert tab.progress.value() == 50 and "write" in tab.stage.text()
+    assert not tab.cancel_button.isEnabled()  # the write cannot be cancelled
+    assert control.cancel() is False
+    assert tab.busy_label.isVisibleTo(tab)
+    go_on.set()
+    wait_until(control, lambda: not control.busy)
+    assert control.result is not None and control.result.outcome is Outcome.UPDATED
+
+
+def test_the_app_does_not_close_end_or_arm_during_the_update(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    window = settings_window.find_settings(rig.window)
+    assert window is not None
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    go_on = threading.Event()
+
+    class Held(SimFlasher):
+        def write(self, port: str, path: Path, progress: Any) -> Any:
+            go_on.wait(10.0)
+            return super().write(port, path, progress)
+
+    use_fakes(control, server, Held(server))
+    assert tab.ask_update()
+    answer_release(rig)
+    wait_until(control, lambda: control.write_started)
+    rig.clear_sent()
+    # The settings window: Close, Esc-free reject and the end of the session do not close it.
+    window.close()
+    window.reject()
+    process_events()
+    assert window.isVisible() and not window.closed
+    assert window.message_label.text() == fv.BUSY_CLOSE_TEXT
+    # The main window: no close, no end of the session, no Ready, no bench arm.
+    rig.window.close()
+    process_events()
+    assert rig.window.isVisible() and rig.proxy.running
+    rig.window.end_session_from_menu()
+    assert rig.proxy.running
+    rig.window.on_button(Action.READY)
+    window.strobe_tab.bench_button.setEnabled(True)
+    window.strobe_tab.ask_bench_arm()
+    assert rig.sent() == [] and arm_commands(rig) == []
+    # Ctrl+C in the console: the app closes after the update.
+    rig.window.end_and_close("Ctrl+C in the console")
+    assert rig.proxy.running and rig.window.close_after_update == "Ctrl+C in the console"
+    rig.window.close_after_update = None  # the test closes the app itself
+    go_on.set()
+    wait_until(control, lambda: not control.busy)
+    window.close()
+    process_events()
+    assert window.closed
+
+
+def test_the_tab_cannot_start_two_updates(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    use_fakes(control, server)
+    assert tab.ask_update()
+    assert not tab.update_button.isEnabled()
+    assert tab.ask_update() is False and control.start() is False
+    assert "A firmware update runs." in control.notice
+    control.select_file(write_file(tmp_path))  # the file does not change during an update
+    assert "does not change" in control.notice
+    assert releases(rig) == [True]
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    assert releases(rig) == [True, False]
+
+
+def test_a_crash_of_the_worker_leaves_the_tab_usable_and_takes_the_port_back(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+
+    class Broken(SimFlasher):
+        def unavailable(self) -> str | None:
+            raise RuntimeError("the flasher broke")
+
+    use_fakes(control, server, Broken(server))
+    assert tab.ask_update()
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    result = control.result
+    assert result is not None and result.outcome is Outcome.FAILED
+    assert "RuntimeError: the flasher broke" in result.text
+    assert releases(rig) == [True, False]
+    assert tab.outcome.text() == "FAILED" and tab.select_button.isEnabled()
+    # The tab operates again: a second update can start.
+    use_fakes(control, server)
+    assert tab.update_button.isEnabled() and tab.ask_update()
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    assert control.result is not None and control.result.outcome is Outcome.UPDATED
+
+
+def test_a_failed_write_shows_the_recovery_text_and_the_details(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    fail = FlashError(
+        FlashFailure.VERIFY_FAILED,
+        connected=True,
+        write_started=True,
+        log=("Writing at 0x00010000... (50 %)", "A fatal error occurred: verify failed"),
+    )
+    flasher = use_fakes(control, server, SimFlasher(server, fail=fail))
+    assert tab.ask_update()
+    answer_release(rig)
+    wait_until(control, lambda: not control.busy)
+    result = control.result
+    assert result is not None and result.outcome is Outcome.FAILED
+    assert result.download_mode_likely is True and flasher.writes
+    assert tab.outcome.text() == "FAILED" and tab.recovery.isVisibleTo(tab)
+    assert "BOOT" in tab.recovery.text() and "RESET" in tab.recovery.text()
+    assert not tab.details.isVisibleTo(tab)
+    tab.details_button.click()
+    assert tab.details.isVisibleTo(tab)
+    assert "A fatal error occurred: verify failed" in tab.details.toPlainText()
+    assert releases(rig) == [True, False]
+
+
+def test_the_refusal_of_the_core_ends_the_update_without_a_write(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    flasher = use_fakes(control, server)
+    assert tab.ask_update()
+    rig.emit(ControllerReleased(3, False, False, PORT, "The strobe is armed."))
+    process_events()
+    assert not control.busy and flasher.writes == []
+    assert control.result is not None and control.result.outcome is Outcome.REFUSED
+    assert "The strobe is armed." in control.result.text
+    assert releases(rig) == [True]  # the core did not release: nothing to take back
+
+
+def test_a_cancel_before_the_write_writes_nothing(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    # 1. While the app releases the port.
+    flasher = use_fakes(control, server)
+    assert tab.ask_update()
+    tab.cancel_button.click()
+    assert not control.busy and control.result is not None
+    assert control.result.outcome is Outcome.CANCELLED
+    assert releases(rig) == [True, False]
+    answer_release(rig)  # a late answer of the core changes nothing
+    assert not control.busy
+    # 2. In the update, before the write.
+    go_on = threading.Event()
+
+    class Waits(SimFlasher):
+        def unavailable(self) -> str | None:
+            go_on.wait(10.0)
+            return None
+
+    flasher = use_fakes(control, server, Waits(server))
+    assert tab.ask_update()
+    answer_release(rig)
+    assert control.state == firmware_panel.RUNNING and tab.cancel_button.isEnabled()
+    tab.cancel_button.click()
+    go_on.set()
+    wait_until(control, lambda: not control.busy)
+    assert control.result is not None and control.result.outcome is Outcome.CANCELLED
+    assert flasher.writes == [] and releases(rig) == [True, False, True, False]
+
+
+def test_no_answer_of_the_core_ends_the_update_after_the_time_limit(
+    rig: UiRig, tmp_path: Path, server: SimServer, confirm: list[str]
+) -> None:
+    tab = open_tab(rig)
+    connect(rig)
+    select(rig, write_file(tmp_path))
+    control = rig.window.firmware
+    flasher = use_fakes(control, server)
+    control._release_timeout_s = 0.2
+    assert tab.ask_update()
+    wait_until(control, lambda: not control.busy, timeout=5.0)
+    assert control.result is not None and control.result.outcome is Outcome.REFUSED
+    assert "did not release the port" in control.result.text and flasher.writes == []
+    assert releases(rig) == [True, False]
+
+
+def test_the_result_goes_to_the_message_area_at_its_level(rig: UiRig) -> None:
+    control = rig.window.firmware
+    got: list[tuple[str, str]] = []
+    control.report.connect(lambda level, text: got.append((level, text)))
+    rig.start()
+    for outcome, level in (
+        (Outcome.UPDATED, "info"),
+        (Outcome.NOT_CONFIRMED, "warning"),
+        (Outcome.PROTOCOL_NOT_SUPPORTED, "error"),
+        (Outcome.FAILED, "error"),
+        (Outcome.REFUSED, "warning"),
+        (Outcome.CANCELLED, "info"),
+    ):
+        control._finish(UpdateResult(outcome, Stage.CONFIRM, "text", "0.7.0"))
+        assert got[-1][0] == level and got[-1][1].startswith("Firmware update: ")
+
+
+# ----- the texts without Qt -----------------------------------------------------------------------
+
+
+def test_the_version_change_names_a_downgrade_and_the_same_version() -> None:
+    assert fv.version_change("0.5.0", "0.6.0")[0] == "newer"
+    assert fv.version_change("0.6.0", "0.6.0")[0] == "same"
+    assert fv.version_change("0.7.0", "0.6.0")[0] == "older"
+    assert fv.version_change("0.6.0-sim", "0.6.0")[0] == "other build"
+    assert fv.version_change(None, "0.6.0")[0] == "unknown"
+
+
+def test_the_progress_covers_the_stages_in_order() -> None:
+    from flopshot.firmware import Progress
+
+    values = [
+        fv.progress_percent(Progress(stage, 1.0 if stage is Stage.WRITE else None, ""))
+        for stage in Stage
+    ]
+    assert values == sorted(values) and fv.progress_percent(None) == 0
+    assert fv.progress_percent(Progress(Stage.WRITE, 0.5, "")) == 50
+
+
+def test_the_recovery_text_goes_only_with_a_failure_in_the_download_mode() -> None:
+    def result(**kw: Any) -> UpdateResult:
+        kw.setdefault("outcome", Outcome.FAILED)
+        kw.setdefault("stage", Stage.WRITE)
+        return UpdateResult(kw.pop("outcome"), kw.pop("stage"), "t", "0.7.0", **kw)
+
+    assert fv.needs_recovery_text(result(download_mode_likely=True))
+    assert not fv.needs_recovery_text(result(download_mode_likely=False))
+    assert fv.needs_recovery_text(result())  # an error of the flasher in the write
+    assert not fv.needs_recovery_text(result(stage=Stage.PREPARE))
+    assert not fv.needs_recovery_text(result(outcome=Outcome.NOT_CONFIRMED))
