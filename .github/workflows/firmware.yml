@@ -1,0 +1,229 @@
+name: Controller firmware
+
+# Builds the controller firmware (software/firmware) with ESP-IDF 5.5 for the ESP32-S3 and keeps the
+# merged file as a workflow artifact. A tag firmware-v<version> on a commit of main also puts the
+# same files in a GitHub prerelease. The README of the firmware, section "Builds from CI", tells how to use them.
+
+on:
+  pull_request:
+    paths:
+      - "software/firmware/**"
+      - ".github/workflows/firmware.yml"
+  push:
+    branches: [main]
+    tags: ["firmware-v*"]
+    paths:
+      - "software/firmware/**"
+      - ".github/workflows/firmware.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: Host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests of the pure code (gcc)
+        run: sh software/firmware/test/run_host_tests.sh
+
+  build:
+    name: Build (ESP-IDF 5.5, esp32s3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The exact release tag, not release-v5.5: that tag moves with each commit on the 5.5 branch.
+    # v5.5.6 is the newest 5.5 bug-fix release. The digest fixes the image: a new push of the same
+    # tag does not change the build. Change the tag and the digest on purpose, in their own pull
+    # request. Also change IDF_IMAGE in the step "Merged file, checksum and build information".
+    container: espressif/idf:v5.5.6@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84
+    defaults:
+      run:
+        shell: bash
+        working-directory: software/firmware
+    steps:
+      - uses: actions/checkout@v4
+      - name: Firmware version
+        id: version
+        # The single source of the version is FW_VERSION in main/main.c.
+        run: |
+          version=$(sed -n 's/^#define FW_VERSION "\([^"]*\)".*$/\1/p' main/main.c)
+          # A whole-string test: two FW_VERSION lines give two lines in $version, and the test fails.
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::FW_VERSION in main/main.c not found, found more than one time, or not in the form X.Y.Z: '$version'"
+            exit 1
+          fi
+          echo "Firmware version: $version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "name=flopshot-firmware-$version-esp32s3" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh" > /dev/null
+          # set-target also reads sdkconfig.defaults. Its warnings (for example an unknown option)
+          # go into build.log too.
+          set -o pipefail
+          idf.py set-target esp32s3 2>&1 | tee build.log
+          idf.py build 2>&1 | tee -a build.log
+      - name: Compiler and configuration warnings
+        # Version 0.5.0 had no compiler warnings. A warning that names the firmware sources,
+        # sdkconfig.defaults or CMakeLists.txt of the project stops the job. Warnings in other files
+        # (ESP-IDF itself) are only shown.
+        run: |
+          grep -E 'warning:|CMake Warning' build.log > warnings.txt || true
+          echo "Warnings: $(wc -l < warnings.txt)"
+          cat warnings.txt
+          if grep -E 'software/firmware/(sdkconfig\.defaults|CMakeLists\.txt|main/)' warnings.txt; then
+            echo "::error::Warnings in the firmware sources, sdkconfig.defaults or CMakeLists.txt (see above)."
+            exit 1
+          fi
+      - name: Options of sdkconfig.defaults in the built configuration
+        # Each option line of sdkconfig.defaults must be in the configuration of the build (the file
+        # sdkconfig that set-target makes). An option that ESP-IDF does not know or that it changed
+        # is not there.
+        run: |
+          missing=0
+          while IFS= read -r line || [ -n "$line" ]; do
+            line="${line%$'\r'}"
+            case "$line" in ''|'#'*) continue ;; esac
+            if grep -Fxq -- "$line" sdkconfig; then
+              echo "present: $line"
+            else
+              echo "::error::Option of sdkconfig.defaults not in the built configuration: $line"
+              missing=1
+            fi
+          done < sdkconfig.defaults
+          exit "$missing"
+      - name: Merged file, checksum and build information
+        env:
+          NAME: ${{ steps.version.outputs.name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ github.sha }}
+          # For a pull request, github.sha is the merge commit; this is the last commit of the branch.
+          BRANCH_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+          # The same image as "container:" of this job. Change the two together.
+          IDF_IMAGE: espressif/idf:v5.5.6@sha256:bf72fe7a15c22849a9a94147301165a545fb8905d97c176cf748e3e4614cac84
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          mkdir -p dist
+          idf.py merge-bin -o "$NAME.bin"
+          # merge-bin writes a relative output path into the build folder.
+          if [ -f "build/$NAME.bin" ]; then cp "build/$NAME.bin" "dist/$NAME.bin"; else cp "$NAME.bin" "dist/$NAME.bin"; fi
+          (cd dist && sha256sum "$NAME.bin" > "$NAME.bin.sha256")
+          # The configuration of the build, made from sdkconfig.defaults and the ESP-IDF defaults.
+          cp sdkconfig dist/sdkconfig
+          {
+            echo "firmware_version: $VERSION"
+            echo "file: $NAME.bin"
+            echo "flash_address: 0x0"
+            echo "target: esp32s3"
+            echo "git_commit: $COMMIT"
+            echo "branch_commit: $BRANCH_COMMIT"
+            echo "idf_version: $(idf.py --version)"
+            echo "idf_image: $IDF_IMAGE"
+            echo "build_date_utc: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > dist/build-info.txt
+          cat dist/build-info.txt
+          cat "dist/$NAME.bin.sha256"
+          ls -l dist build/flopshot.bin
+      - name: Size of the image
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py size
+      - name: Application descriptor of the image
+        # CMakeLists.txt sets PROJECT_VER from FW_VERSION, so esp_app_desc_t has the firmware version.
+        # This step shows what the image holds. The next step checks the version.
+        run: |
+          . "$IDF_PATH/export.sh" > /dev/null
+          esptool.py --chip esp32s3 image_info --version 2 build/flopshot.bin || true
+          python3 - build/flopshot.bin <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], "rb").read()
+          # esp_app_desc_t follows the image header (24 bytes) and the first segment header (8 bytes).
+          off = 24 + 8
+          magic, = struct.unpack_from("<I", data, off)
+          assert magic == 0xABCD5432, hex(magic)
+          def text(start, size):
+              return data[off + start:off + start + size].split(b"\0")[0].decode("ascii", "replace")
+          print("app_desc.project_name:", text(48, 32))
+          print("app_desc.version:     ", text(16, 32))
+          print("app_desc.idf_ver:     ", text(112, 32))
+          print("app_desc.date/time:   ", text(96, 16), text(80, 16))
+          PY
+      - name: Descriptor version must be FW_VERSION
+        # The capture app recognises a FlopShot firmware file by the project name and the version of
+        # esp_app_desc_t, and compares that version with the hello record after an update (#195).
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          read_field() {
+            python3 -c 'import sys; d = open(sys.argv[1], "rb").read(); o = 32 + int(sys.argv[2]); print(d[o:o + 32].split(b"\0")[0].decode("ascii"))' build/flopshot.bin "$1"
+          }
+          desc=$(read_field 16)
+          project=$(read_field 48)
+          echo "esp_app_desc_t: project_name '$project' version '$desc'; FW_VERSION '$VERSION'"
+          if [ "$desc" != "$VERSION" ]; then
+            echo "::error::esp_app_desc_t.version '$desc' differs from FW_VERSION '$VERSION' in main/main.c"
+            exit 1
+          fi
+          if [ "$project" != "flopshot" ]; then
+            echo "::error::esp_app_desc_t.project_name is '$project', not 'flopshot'"
+            exit 1
+          fi
+          echo "app_desc_version: $desc" >> dist/build-info.txt
+          echo "app_desc_project_name: $project" >> dist/build-info.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.version.outputs.name }}
+          path: software/firmware/dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Release (tag firmware-v* only)
+    # Runs only for a pushed tag firmware-v<version>. For a pull request, a push to main or a run by
+    # hand (also on a tag) it is skipped.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/firmware-v')
+    needs: [host-tests, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # The checkout comes first: it empties the workspace. The artifact then goes into dist/.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::The tag $GITHUB_REF_NAME is on commit $GITHUB_SHA. This commit is not on main. Put the tag on a commit of main."
+            exit 1
+          fi
+          echo "Commit $GITHUB_SHA of tag $GITHUB_REF_NAME is on main."
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the tag against the firmware version
+        run: |
+          tag="${GITHUB_REF_NAME#firmware-v}"
+          ls dist
+          if [ ! -f "dist/flopshot-firmware-$tag-esp32s3.bin" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME does not agree with FW_VERSION in main/main.c."
+            exit 1
+          fi
+          (cd dist && sha256sum -c "flopshot-firmware-$tag-esp32s3.bin.sha256")
+      - name: Make the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        # A prerelease, with the hardware warning in the notes. When a person has run a version on
+        # hardware, the owner removes the sentence "NOBODY HAS RUN THIS VERSION ON HARDWARE." here
+        # (and can then remove --prerelease).
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --prerelease \
+            --title "Controller firmware ${GITHUB_REF_NAME#firmware-v}" \
+            --notes "NOBODY HAS RUN THIS VERSION ON HARDWARE. Controller firmware for the ESP32-S3, built by CI from commit $GITHUB_SHA. Load the .bin file at address 0x0. Compare its SHA-256 with the .sha256 file."

@@ -9,7 +9,7 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 The firmware is version 0.6.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
 
-**Nobody has run this version on hardware.** The build of version 0.5.0 has no errors and no compiler warnings. Nobody built version 0.6.0 with ESP-IDF yet: do the build (section "Build") and correct the errors before you load it. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
+**Nobody has run this version on hardware.** CI builds version 0.6.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"). The build of version 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -399,7 +399,50 @@ On the first board with the timing and strobe board, measure the false edges tha
 
 The version of the firmware is in one place: the line `#define FW_VERSION "x.y.z"` in `main/main.c`. The `hello` record sends it. `CMakeLists.txt` reads the same line and sets `PROJECT_VER`, so the application description of the image (`esp_app_desc_t`) has the same version. Without this, ESP-IDF takes the version from `git describe` (a commit hash). The capture app compares the two versions after an update. Keep the line in this form: `CMakeLists.txt` and the CI build read it. When `main/main.c` changes, the build configures the project again.
 
-Nobody compiled the change of `CMakeLists.txt` (issue #195) yet. The CI build examines it.
+The CI build compiles this and stops if the version of the application description is not `FW_VERSION` (section "Builds from CI").
+
+CI does the same steps on each change (section "Builds from CI"). You do not need ESP-IDF to get the merged file.
+
+## Builds from CI
+
+The workflow `.github/workflows/firmware.yml` builds the firmware on GitHub. It runs for each pull request and each push to `main` that changes this folder or the workflow. You can also start it by hand (Actions, "Controller firmware", "Run workflow").
+
+- The job "Host tests" runs `test/run_host_tests.sh`.
+- The job "Build" uses the container `espressif/idf:v5.5.6` (ESP-IDF 5.5.6), fixed by its digest. It does the commands of the section "Build". A warning that names a file of `main/`, `sdkconfig.defaults` or `CMakeLists.txt` stops the job.
+- The job "Build" also checks that each option of `sdkconfig.defaults` is in the configuration of the build (`sdkconfig`). If one is not there, the job stops.
+- The version comes from `FW_VERSION` in `main/main.c`. Change the version only there.
+
+The job "Build" keeps one artifact for 30 days. Its name is `flopshot-firmware-<version>-esp32s3`. It contains four files:
+
+| File | Contents |
+| --- | --- |
+| `flopshot-firmware-<version>-esp32s3.bin` | The merged file. Load it at address `0x0` (section "Load the firmware without ESP-IDF"). |
+| `flopshot-firmware-<version>-esp32s3.bin.sha256` | The SHA-256 checksum of the merged file |
+| `build-info.txt` | The firmware version, the git commit, the ESP-IDF version, the container image and the build date |
+| `sdkconfig` | The configuration of the build (`sdkconfig.defaults` and the ESP-IDF default values) |
+
+To get the files: open the run on the page Actions of the repository, then download the artifact at the bottom of the page (you must be signed in to GitHub). The artifact is a zip file. Before you load the merged file, compare its SHA-256 with the `.sha256` file. In PowerShell, in the folder of the files, this command shows `True` if the checksum agrees and `False` if it does not:
+
+```powershell
+(Get-FileHash .\flopshot-firmware-0.6.0-esp32s3.bin).Hash -eq (Get-Content .\flopshot-firmware-0.6.0-esp32s3.bin.sha256).Split(' ')[0]
+```
+
+Do not load the file if the result is `False`.
+
+To make a release: push the tag `firmware-v<version>` (for example `firmware-v0.6.0`) on a commit of `main`. The version in the tag must be `FW_VERSION`. The job "Release" then builds the firmware again and puts the same four files in a GitHub release with the name of the tag. The release is a prerelease. Its notes start with "NOBODY HAS RUN THIS VERSION ON HARDWARE." When a person has run a version on hardware, the owner removes this sentence from the job "Release" in the workflow.
+
+- If the tagged commit is not on `main`, the job stops and makes no release.
+- If the tag and `FW_VERSION` do not agree, the job stops and makes no release.
+- A run by hand (also on a tag) makes no release.
+- If a release with the name of the tag already exists, the job "Release" fails. Before you run the job again, delete the release on GitHub. Do not delete the tag.
+
+Nobody has done a release yet: this path has no test.
+
+For a pull request, GitHub builds the merge of the branch into `main`. Then `git_commit` in `build-info.txt` is that merge commit, and `branch_commit` is the last commit of the branch.
+
+The application descriptor of the image (`esp_app_desc_t`) has the project name `flopshot` and the version `FW_VERSION` (section "Build"). The step "Descriptor version must be FW_VERSION" of the job "Build" reads the version from the built image and stops the job if it is not `FW_VERSION`. `build-info.txt` has it as `app_desc_version`. The capture app uses these two fields to recognise a FlopShot firmware file (section "Load the firmware from the capture app").
+
+The first CI build of 0.6.0 (ESP-IDF 5.5.6): the application image is 369 888 bytes, 35 % of the 1 MB application partition. The merged file is 435 424 bytes. Internal RAM (DIRAM): 142 051 bytes of 341 760 bytes are in use (41.6 %).
 
 ## Tests on a computer
 
