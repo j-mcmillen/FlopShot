@@ -236,7 +236,7 @@ The transform from the unit frame to the target frame:
 
 The launch angles and the spin axis use only directions. Thus they do not use `p0_unit` and `t_unit_fixture`. The positions in the target frame use `p0_unit`.
 
-If the record has no session calibration, the analysis uses the nominal `R_unit_fixture` of section 12 (vision design, sections 8.5 and 11.3). The launch angles and the spin axis then have the status `estimated` at best. The quality flag is `no_session_calibration`. `position_fixture_m` is then `null`.
+If the record has no session calibration, the analysis uses a nominal `R_unit_fixture`: the designed mounting of the unit (vision design, sections 8.5 and 11.3; for parallel cameras the nominal `R_unit_fixture` of section 12). The vertical launch angle and the spin axis then have the status `estimated` at best. The aim of the unit is not known: the horizontal launch angle has the status `none`. The quality flag is `no_session_calibration`. `position_fixture_m` is then `null`.
 
 ## 8. Shot data: definitions and signs
 

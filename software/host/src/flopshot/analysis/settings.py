@@ -20,8 +20,11 @@ from dataclasses import dataclass
 #: step (section 8.3, task V4-T3). 0.3.1: the review of the position step (pull request #175):
 #: the reprojection gate is a chi-square gate with a pixel ceiling of 5 px (was 2 px), the
 #: marker of a radius that contradicts a stereo position, the distance range of a position.
-#: 0.3.2: the merge of the values 0.2.1 of the associate step into the position step.
-SETTINGS_VERSION = "0.3.2"
+#: 0.3.2: the merge of the values 0.2.1 of the associate step into the position step. 0.4.0:
+#: the values of the fit and of the reference step (sections 8.4 and 8.5, task V4-T4). 0.5.0:
+#: 0.4.0 on top of 0.3.1, and the review of the fit (pull request #176). 0.5.1: 0.5.0 on top
+#: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``.
+SETTINGS_VERSION = "0.5.1"
 
 
 @dataclass(frozen=True, slots=True)
@@ -174,3 +177,49 @@ class AnalysisSettings:
     #: ``"radius"`` is then at least this part of the radius (the bias of an edge fit, section
     #: 7.3 step 7).
     rest_saturated_r_sigma_ratio: float = 0.02
+
+    # --- Step 4: fit (section 8.4) ---
+    #: With this number of positions or more, the fit can remove one outlier (step 4).
+    fit_outlier_min_positions: int = 4
+    #: The largest ``chi2_per_dof`` of the fit. Above it the fit removes the position with the
+    #: largest normalised residual one time; if it stays above, the fit is rejected.
+    fit_chi2_per_dof_max: float = 9.0
+    #: The permitted ball speed of the fit (m/s). A full swing or a chip cannot give a speed
+    #: outside this range: the fit is rejected (section 8.4, cases that fail).
+    fit_speed_min_mps: float = 3.0
+    fit_speed_max_mps: float = 90.0
+    #: The largest horizontal angle of the velocity from the target line, to either side
+    #: (degrees). A larger angle (also a ball that goes backward) rejects the fit.
+    fit_side_max_deg: float = 60.0
+    #: Newton iterations of the launch time (step 5) and the time step below which they stop (s).
+    launch_iterations: int = 8
+    launch_tolerance_s: float = 1e-9
+    #: ``FitChecks.launch_outside_window``: the launch time is more than this number of its
+    #: standard uncertainties outside the window of the flash timing (review of task V4-T4).
+    launch_window_z_max: float = 3.0
+    #: ``FitChecks.mic_contradiction``: the launch time differs from the launch time of the
+    #: microphone by more than this number of the combined standard uncertainties.
+    mic_launch_z_max: float = 3.0
+    #: ``FitChecks.radar_contradiction``: the rule of the flag ``radar_disagrees`` (section
+    #: 10.1): a difference of more than this part of the radar speed, and more than
+    #: ``radar_sigma_factor`` combined standard uncertainties.
+    radar_difference_min: float = 0.05
+    #: The air drag of assumption A10 (section 8.4 step 7): ``k = rho Cd A / (2 m)`` (1/m) with
+    #: rho = 1.204 kg/m^3, Cd = 0.30, the radius 21.335 mm and the mass 45.93 g of the ball (the
+    #: values of the drag model of ``flopshot.synth.flight``). The fit does not correct the
+    #: drag: it adds the bias ``k x speed x (mean time of the positions - t0)`` (relative) to the
+    #: uncertainty of the ball speed. 0 removes the term.
+    drag_k_per_m: float = 0.005623
+
+    # --- Step 5: reference (section 8.5) ---
+    #: The uncertainty of the aim and of the level of the nominal orientation (degrees), used
+    #: without a session calibration (sections 8.5 and 11.3). The nominal orientation is the
+    #: designed mounting of the unit (section 8.5). ``None``: not known. Then the angle that
+    #: needs the value has no uncertainty and the status ``none``. The design does not give the
+    #: spread of the aim of a unit that a user places by eye (the only limit is the check of 45
+    #: degrees of vision-frames.md section 6.5): thus the aim is ``None`` and the HLA has the
+    #: status ``none`` without a session calibration (review of task V4-T4, a decision for the
+    #: owner). The level: 3 degrees (first value); the VLA error of the synthetic rigs with the
+    #: designed mounting is at most 2.6 degrees (section 8.5).
+    nominal_aim_sigma_deg: float | None = None
+    nominal_level_sigma_deg: float | None = 3.0

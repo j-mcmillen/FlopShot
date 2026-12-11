@@ -4,12 +4,11 @@ Vision 4 builds this package. At this time it contains:
 
 - ``errors``: the formulas of the error model (vision-design.md section 9), which the camera
   geometry study (task V2-T6, issue #74) and the tests use.
-- ``types``: the constants of section 6.2 and the data types of the detector (sections 6.4 and
-  7.2). Task V4-T1 (issue #83). Task V4-T2 (issue #84) adds ``Flash`` (section 6.3),
-  ``AnalysisInput`` (section 6.4) and the output types of the associate step (section 8.2).
-- ``calibration``: the calibration values that the analysis uses (sections 6.5, 6.6) and the
-  range of the ball radius (sections 11.2, 11.3). Task V4-T1. Task V4-T2 adds
-  ``MovementStatus`` (section 6.4).
+- ``types``: the constants of section 6.2 and the data types of sections 6 to 8 and 12.2.
+  Task V4-T1 (issue #83) to task V4-T4 (issue #86).
+- ``calibration``: the calibration values that the analysis uses (sections 6.5, 6.6), the range
+  of the ball radius (sections 11.2, 11.3), ``MovementStatus`` (section 6.7), and the provider
+  interface of the calibration input (``CalibrationProvider``, task V4-T4).
 - ``settings``: ``AnalysisSettings``, the thresholds of the analysis (section 12.1). Task V4-T2.
 - ``geometry``: the projection of camera points, the image of a sphere and the epipolar check.
 - ``detect``: the detector interface and the first detector (section 7). Task V4-T1.
@@ -17,7 +16,27 @@ Vision 4 builds this package. At this time it contains:
   8.2). Task V4-T2.
 - ``position``: step 3, the position of the ball at each flash and of the ball at rest, with
   a covariance (section 8.3). Task V4-T3 (issue #85).
+- ``fit``: step 4, the velocity and the launch time (section 8.4). Task V4-T4.
+- ``reference``: step 5, the launch angles (section 8.5). Task V4-T4.
+- ``quality``: step 8, first version: the values and their status (sections 8.8, 10.2 to
+  10.4). Task V4-T4; task V4-T5 adds the flags.
+- ``pipeline``: ``analyse_record`` (section 12.2) and ``record_input`` (section 12.5). Task
+  V4-T4.
 
-The other steps (sections 8.4 to 10) and ``analyse_record`` (section 12.2) come with the later
-tasks of Vision 4. The package does not import Qt (vision-design.md section 4.3).
+The club step (V6-T1), the spin (V4-T8, Vision 8), the result file (``result``, V4-T6) and the
+command ``flopshot-analyse`` (V4-T6) come later. The package does not import Qt (vision-design.md
+section 4.3).
 """
+
+from flopshot.analysis.pipeline import ANALYSIS_VERSION, analyse_record, record_input
+from flopshot.analysis.settings import SETTINGS_VERSION
+from flopshot.analysis.types import AnalysisInput, AnalysisResult
+
+__all__ = [
+    "ANALYSIS_VERSION",
+    "SETTINGS_VERSION",
+    "AnalysisInput",
+    "AnalysisResult",
+    "analyse_record",
+    "record_input",
+]
