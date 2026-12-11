@@ -79,6 +79,10 @@ class BallObservation:
     #: True if the region is larger than one ball image and can contain two ball images
     #: that overlap.
     merged: bool
+    #: True if the circle comes from the shading refinement (section 7.3, step 6a). False: the
+    #: circle of the edge fit only; its uncertainty then contains the bias of the side light.
+    #: A detector without a refinement gives False.
+    refined: bool = False
 
 
 @dataclass(frozen=True, slots=True)

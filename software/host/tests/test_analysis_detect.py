@@ -9,7 +9,9 @@ background. The accuracy on rendered frames of ``flopshot.synth`` is in
 from __future__ import annotations
 
 import math
+import warnings
 
+import cv2
 import numpy as np
 import pytest
 
@@ -18,10 +20,12 @@ from flopshot.analysis.detect import (
     DetectContext,
     Detector,
     circlefit,
+    classic,
     edge_points,
     find_regions,
     fit_circle,
     regions,
+    shading,
 )
 from flopshot.analysis.types import BallObservation, FrameDetections
 from flopshot.core import ballfind
@@ -60,11 +64,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.0.0")
+    assert (det.name, det.version) == ("classic", "1.1.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.0.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.1.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -335,3 +339,69 @@ def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None
     )
     assert (club.x, club.y) == pytest.approx((309.5, 139.5))
     assert club.confidence == 0.5
+
+
+def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:
+    # Section 7.3 step 6a: a flat disc is not the image of a lit sphere. The fit of the
+    # refinement does not reach the noise (here only the rounding), thus the detector gives
+    # the circle of step 5, with refined false and the bias term in its uncertainty.
+    img = disc_image([(312.37, 188.81, 47.3)])
+    ball = ClassicDetector().detect(img, context()).balls[0]
+    assert not ball.refined
+    assert (ball.x, ball.y) == pytest.approx((312.37, 188.81), abs=0.05)
+    assert ball.centre_sigma_px == pytest.approx(classic.EDGE_BIAS_FRACTION * ball.r, rel=0.05)
+
+
+def test_the_outline_of_degenerate_sphere_parameters_gives_no_warning() -> None:
+    # Review finding F9: the outline of a sphere whose cone is not an ellipse (a sphere very
+    # near the camera or far from the axis) took the square root of a negative number.
+    lens = shading._Lens.of(None, (800, 1280))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert shading._outline(lens, np.array([2600.0, 400.0, 6000.0, 0.0, 0.0, 0.0])) is None
+        good = shading._outline(lens, np.array([640.0, 400.0, 50.0, 0.0, 0.0, 0.0]))
+    assert good is not None and good[2] == pytest.approx(50.0, rel=1e-3)
+
+
+def _fuzz_images(chosen: set[int]) -> list[np.ndarray]:
+    """The random images of the robustness probe of the review of PR #173 (``fuzz.py``, seed
+    7): noise, discs and shaded blobs, some across the border of the image. The random draws
+    of all 300 images are made in their order; only the ``chosen`` images are built."""
+    rng = np.random.default_rng(7)
+    out = []
+    for i in range(300):
+        h, w = int(rng.integers(5, 800)), int(rng.integers(5, 1280))
+        level, spread = rng.integers(0, 120), rng.uniform(0, 15)
+        noise = rng.normal(level, spread, (h, w))
+        img = np.clip(noise, 0, 255).astype(np.uint8) if i in chosen else None
+        for _ in range(int(rng.integers(0, 6))):
+            c = (int(rng.integers(-60, w + 60)), int(rng.integers(-60, h + 60)))
+            r = int(rng.integers(5, 120))
+            if rng.random() < 0.5:
+                value = int(rng.integers(0, 256))
+                if img is not None:
+                    cv2.circle(img, c, r, value, -1)
+            else:
+                gain = rng.uniform(80, 400)
+                if img is not None:
+                    yy, xx = np.mgrid[0:h, 0:w]
+                    d2 = (xx - c[0]) ** 2 + (yy - c[1]) ** 2
+                    z = np.sqrt(np.maximum(r * r - d2, 0)) / r
+                    val = np.clip(gain * np.maximum(0, 0.6 * z - 0.5 * (xx - c[0]) / r), 0, 255)
+                    img = np.where(d2 < r * r, np.maximum(img, val), img).astype(np.uint8)
+        if img is not None:
+            out.append(img)
+    return out
+
+
+def test_the_detector_gives_no_warning_on_the_images_of_the_robustness_probe() -> None:
+    # Review finding F9: image 234 of the probe gave "invalid value encountered in sqrt" in
+    # the refinement (the outline of degenerate parameters). The images around it too.
+    det = ClassicDetector()
+    ctx = DetectContext("a", 0, 3, 30.0, 74.0)  # type: ignore[arg-type]
+    images = _fuzz_images(set(range(228, 241)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for img in images:
+            for ball in det.detect(img, ctx).balls:
+                assert np.all(np.isfinite([ball.x, ball.y, ball.r, ball.centre_sigma_px]))
