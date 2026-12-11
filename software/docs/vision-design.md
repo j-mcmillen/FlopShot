@@ -299,6 +299,7 @@ class Detector(Protocol):
 | `flash_count` | int | - | The number of flashes in the exposure of this frame |
 | `ball_r_min_px`, `ball_r_max_px` | float | px | The range of the radius of a ball image (section 11.2) |
 | `tee_zone` | `Circle` or `None` | px | The tee zone of this camera, if known. A hint only. |
+| `camera_model` | `CameraModel` or `None` | - | The lens of this camera from the camera calibration (section 6.5), if known. `None`: the nominal lens (section 11.4). The first detector uses it for the image of the ball (section 7.3, step 6a). |
 
 ### 7.2 Output types
 
@@ -311,12 +312,15 @@ class Detector(Protocol):
 | `x`, `y` | float | px | The centre of the circle, in image coordinates |
 | `r` | float | px | The radius of the circle |
 | `confidence` | float | 0 to 1 | The confidence of the detector that this is one image of a ball |
-| `centre_sigma_px` | float | px | The standard uncertainty of `x` and of `y`, from the residuals of the circle fit |
+| `centre_sigma_px` | float | px | The standard uncertainty of `x` and of `y` (section 7.3, step 7: from the fit, and the model error or the bias of the edge) |
 | `r_sigma_px` | float | px | The standard uncertainty of `r` |
 | `brightness` | float | grey level | The mean grey level inside the circle |
 | `saturated_fraction` | float | 0 to 1 | The part of the pixels inside the circle with the level 255 |
 | `arc_deg` | float | deg | The angle of the edge that the circle fit used. 360 for a full edge. Less for a ball that the club covers or that is at the edge of the image. |
 | `merged` | bool | - | `true` if the region is larger than one ball image and can contain two ball images that overlap |
+| `refined` | bool | - | `true` if the circle comes from the shading refinement (section 7.3, step 6a). `false`: the circle of the edge fit only; its uncertainty then contains the bias of the side light (section 7.3, step 7). Default `false` (a detector without a refinement). Added by the review of task V4-T1. |
+
+The benchmark (`flopshot.benchmark.interface`) has its own minimal `BallObservation` with the fields that it reads (`camera`, `frame`, `x`, `y`, `r`, `centre_sigma_px`, `r_sigma_px`, `confidence`). It reads the observations of the analysis by these names only, thus it needs no `refined` field.
 
 `ClubObservation`: one image of the club head in one frame.
 
@@ -342,24 +346,89 @@ Box convention: the box contains the outer edges of its pixels. A box from the p
 
 ### 7.3 First detector (task V4-T1)
 
-The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit. All thresholds are first values.
+The first detector uses classical image processing. It uses the method of the ball finder of the capture checks (`flopshot.core.ballfind`) as its first stage. It adds a sub-pixel circle fit and a shading refinement. All thresholds are first values.
 
-Two stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
+Three stages are public functions, because the fixture solver uses them for its own fit of the sphere outline ([calibration fixture specification](calibration-fixture-spec.md)):
 
-- `find_regions(image, context)`: steps 1 to 3. It gives the regions with their area, box and centre.
-- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4. The fixture solver gives it its own points.
+- `find_regions(image, context)`: steps 1 to 3a. It gives the regions with their area, box and centre. `split_large=False` gives steps 1 to 3 only (detector version 1.1.0).
+- `fit_circle(points, weights)`: step 5. It takes the edge points and their weights from the caller and gives the circle, the residuals and the uncertainty. The detector gives it the points of step 4 (`edge_points`). The fixture solver gives it its own points.
+- `refine_circle(image, x, y, r, use=..., background=..., camera_model=...)`: step 6a.
+
+The ball finder of the capture checks (`flopshot.core.ballfind`) and the tee watcher (`flopshot.teewatch.finder`) use the background and threshold functions of step 1 and 2 (`flopshot.analysis.detect.regions`: `background_level`, `bright_threshold`, `moment_ratio`), with their own values. The ball finder keeps its 5 px box blur before the threshold; the detector does not blur, because a blur moves the edge of a ball that is lit from one side.
 
 1. Background: the median of a sub-sampled image (each 8th pixel and row).
 2. Threshold: background + 40 grey levels, not below 30 (as `ballfind`). Close small holes (a morphological close of 3 px). A dark mark on a marked ball must not cut the region into pieces (vision plan, section 7).
-3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round, can be a club head or two ball images that overlap (`merged`).
-4. Edge points: from the centre of the region, 64 radial lines. On each line, find the maximum of the gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 10 grey levels for each pixel.
-5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit.
-6. Accept the circle if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 1.0 px or less.
-7. `centre_sigma_px` = RMS of the residuals × √(2 / number of edge points), minimum 0.05 px. This is the fit part of the error only. The position step adds a minimum from the settings (section 8.3).
-8. `confidence` = (`arc_deg` / 360) × exp(−RMS / 0.5 px) × min(1, contrast / 80 grey levels).
-9. Club head: a region that is not a ball and that has an area of 2 or more ball images. The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
+3. Regions: connected components. Keep a region if its area is between π × (0.6 × `ball_r_min_px`)² and 4 × π × `ball_r_max_px`². A region that is larger than 1.6 × π × `ball_r_max_px`², or that is not round (second moments: smaller / larger axis less than 0.6), can be a club head or two ball images that overlap (`merged`).
+
+   3a. A region that is larger than the area limit (added by version 1.2.0). With the study profile at 0.5 m, the mat near the tee is 50 to 160 grey levels, above the threshold of step 2. Thus the ball at rest, the tee and the mat were one region of approximately 200 000 px (the limit is approximately 69 000 px), and version 1.1.0 did not find the ball at rest in either camera. Step 3a: the local background of the region is the grey level opening of the image with a square of 2.5 × `ball_r_max_px` on each side (the minimum over the square, then the maximum). The opening removes each bright object that does not contain the square (a ball image) and keeps a large bright area, also with a slope of its grey level (the mat). The pixels of the region that are 40 grey levels or more above the local background, closed as in step 2, give pieces. A piece in the area limits is a region (`piece` true). The other pixels of the region (the mat) become background: the background plane of step 6a models them. A piece out of the area limits keeps the label of the large region, thus step 6a does not use its pixels. A piece is never a club head (step 9). Regions in the area limits do not change. A geometric cut at the narrow parts of the region (the tee) was tried first; it does not work, because the mat touches the lower edge of the ball, not only the tee.
+4. Edge points: from the centre of the region, 64 radial lines. On each line, the image is sampled (bicubic, 0.25 px steps) from 0.4 to 1.6 times the radius of the region. Find the maximum of the falling gradient with a parabola through three samples (sub-pixel). Keep the point if the gradient is more than 0.1 × the contrast of the region (its 95th percentile less the background), not below 4 and not above 10 grey levels for each pixel. (The first version used 10 for all regions; a dim ball, peak approximately 50 grey levels, then had too few points on its dark side.)
+5. Circle fit: an algebraic fit (Taubin) gives the first circle. Then a geometric least-squares fit (Gauss-Newton, 10 iterations maximum) with a robust weight (Huber, 1 px) and a weight from the gradient of each edge point. Thus the dark side of the ball away from the strobe gets less weight, but it stays in the fit. Then the points with a residual of more than max(2 px, 4 × 1.4826 × the median absolute residual) are removed (the edge of a tee, of the seat of a fixture ball or of a club) and the fit is done again one time.
+6. Accept the circle for step 6a if: `r` is in the range of the context, 16 or more edge points remain, `arc_deg` is 120 degrees or more, and the RMS of the residuals is 0.15 × `r` or less. `arc_deg`: 360 degrees less the gaps between the angles of the remaining edge points, each gap less the median gap. The RMS limit is loose because the edge points are not on a circle for a ball lit from the side (RMS 1 px to 2 px with toed cameras) or for a marked ball (the marks give edge points inside the ball: RMS 3 px to 7 px); step 6a then decides. The strict limit, an RMS of 1.0 px or less, applies to a circle of step 5 that the detector gives without step 6a.
+
+   6a. Shading refinement (added by task V4-T1). The strobe lights the ball from one side. The maximum of the gradient is then inside the true outline, more on the dark side: on synthetic frames the circle of step 5 is 0.6 px to 1.5 px too small and its centre is 0.5 px to 2.5 px toward the strobe (the same as the [camera geometry study](camera-geometry-study.md), section 9.1). That is more than the design value. Thus a least-squares fit (Levenberg-Marquardt, Huber 10 grey levels) of a model image to the pixels of the ball follows: a sphere through the lens of the camera (`context.camera_model`, with its distortion), Lambert light from a point source (3 parameters), a brightness, a background plane (a level and two slopes: the mat below the ball is lit by the strobe; with a constant background the centre was 0.02 px to 0.06 px too low), the pixels near the outline as the mean of 4 × 4 samples, the model limited to 255. The pixels of other regions and the outer part of the sectors of the removed edge points are not used. The fit stops at a minimum: no step decreases the cost, the step of the centre is less than 0.002 px, or the cost decreases by less than 10⁻⁴ of its value. It stops after 25 iterations at the most (a limit of the time only; the result is then also used). The result is the circle of the outline of the fitted sphere: the centre of its ellipse and the square root of the product of its half axes (with distortion: the least-squares circle through the distorted outline), the same definition as the truth of `flopshot.synth`. The quality of the fit is the fit ratio: the robust RMS of the grey level residuals (1.4826 × their median absolute value) divided by the pixel noise inside the ball, which the image itself gives (the median absolute response of the 3 × 3 kernel [[1, −2, 1], [−2, 4, −2], [1, −2, 1]] divided by 6 × 0.6745, at least 1/√12 grey levels). On synthetic frames the fit ratio is 0.6 to 1.0 (up to 1.36 for a marked ball); it is not known for a ball that is saturated inside. The detector uses the refined circle (`refined` true) if the fit gives a result, its radius is in the range of the context, its centre and its radius are within 0.15 × `r` of the circle of step 5, and the fit ratio is 3 or less (or not known). Else it gives the circle of step 5 if it passes the strict limit of step 6 (`refined` false), or no observation. The model has no motion blur (a 12 µs flash moves the ball image by up to 2 px at 0.5 m): a model with the blur (two more parameters) halved the remaining bias (0.07 px to 0.04 px, study profile, 0.5 m) but made the fit 2.5 to 3 times slower, thus step 7 covers it instead. The model fits the synthetic renderer; a real ball can need a different model (open item 6 of section 14). Time of the detector (one processor core, for each ball image): approximately 0.11 s at 0.5 m and 0.08 s at 0.7 m, 0.4 s for a saturated ball at 0.5 m (the first version: 0.14 s, 0.08 s and 0.34 s).
+7. The uncertainty of the circle fit comes from the covariance of the weighted fit: C = (Jᵀ W J)⁻¹ × Σ(W × residual²) / (n − 3). J: the derivatives of the residuals for `x`, `y`, `r`; W: the weight of each point (the weight of the caller times the robust weight); n: the number of edge points. The weights are relative inverse variances. `centre_sigma_px` = √ of the larger eigenvalue of the `x`, `y` part of C (the axis toward the gap of a partial arc), minimum 0.05 px; `r_sigma_px` = √C(r, r), minimum 0.05 px. For equal weights on a full circle this is RMS × √(2 / (n − 3)) and RMS × √(1 / (n − 3)). For a partial arc it is larger: a Monte Carlo (0.5 px noise, 40 points) gives approximately 1.4 times the full-circle value at 240 degrees, 2.3 times at 180 degrees and 4 to 5 times at 130 degrees, and the formula agrees with the real spread within 20 % for these arcs, with and without weights (`tests/test_analysis_detect.py`). The uncertainty of the observation:
+   - A refined circle (`refined` true): `centre_sigma_px` = √((s × max(1, q))² + (m × `r`)² + (0.003 × f × `r`)²), minimum 0.05 px. s: the uncertainty of the refinement from its normal equations and the RMS of its grey level residuals (0.005 px to 0.015 px: the noise part only); q: the fit ratio; m = 0.001 × (1 + 12 × max(0, q − 1)): the model error (the motion blur and the other errors of the model that remain on synthetic frames; it grows when the model does not fit to the noise); f: the saturated fraction. `r_sigma_px` in the same way with the radius part of s. The values of m: the RMS error of a refined centre for each axis is 0.0005 × `r` (default profile, 0.5 m) to 0.0013 × `r` (study profile, 0.5 m), thus 0.001 × `r` (0.057 px at 0.5 m, 0.041 px at 0.7 m) covers the larger case. The saturated part: the error of a saturated ball at 0.5 m is 0.1 px to 0.3 px.
+   - The circle of step 5 (`refined` false): √(fit part² + (0.02 × `r`)²). The second term is the bias of the side light: the RMS of the error of step 5 for each axis is 0.020 × `r` to 0.023 × `r` at 0.5 m (1.1 px to 1.3 px) and 0.014 × `r` to 0.017 × `r` at 0.7 m (0.6 px to 0.7 px), default and study profiles, normal and saturated balls (6 shots each); the largest error is 0.05 × `r` (default profile) and 0.09 × `r` (study profile). The detector keeps these observations and does not drop them: the associate step needs each ball image to count the flashes, and the uncertainty gives them a small weight in the fit.
+
+   This uncertainty is for one image. The position step adds a minimum from the settings (section 8.3).
+8. `confidence` = (`arc_deg` / 360) × exp(−e / 0.5 px) × min(1, contrast / 80 grey levels). e: the RMS of the circle fit for a circle of step 5; 0.5 px × max(0, q − 1) for a refined circle (the edge points of a ball lit from the side are not on a circle; the fit ratio tells more). The contrast is `brightness` less the background.
+9. Club head: a region that is not a ball and that has an area of 2 or more ball images (π × `r`², `r` the middle of the range of the context). The first version gives the centre of the region and its box, with `confidence` 0.5. Task V6-T1 gives the club head detector.
+10. A region with more than one ball image (added by version 1.2.0, `balls_in_region`). Version 1.1.0 gave one circle for a region with two ball images that overlap. When the first moving image was 16 px to 27 px from the ball at rest (a launch near a flash), that circle was 0.2 px to 1.5 px wrong with `merged` false and an uncertainty of 0.17 px, or there was no observation. The region can have more than one image if it is `merged` (step 3), if steps 4 to 6 give no circle, or if the region pixels more than 2 px outside the circle of step 5 are more than 0.08 × the area of the circle (a tee: 0.02 to 0.03; a second image 16 px to 27 px away: 0.13 or more; on 279 regions with one image, 0.05 or less). Then:
+   - Edge candidates: 128 radial lines from the centre of the region; on each line, the 3 largest maxima of the falling gradient above the threshold of step 4. They include the edge of one image inside another (the grey level falls from the sum of two images to one).
+   - Circles: a random sample search with a fixed seed (the same result each time). A circle through 3 candidates gets a score: the number of lines with a candidate within 0.04 × `r` (not below 1.5 px). In the order of the score (40 trials at the most), the fit of step 5 with the candidates near the circle, and the gate of step 6. The arc is the number of occupied angle bins (64 bins): the arc of step 5 is too small for candidates that are not at equal angle steps. A rejected circle does not take its candidates (it can go through the edges of two images). At the most 4 circles; a circle less than 0.2 × `ball_r_min_px` from a circle found before is the same image (the edge of the light inside a saturated ball). Up to 3 passes: a next pass starts from the centre of the region pixels outside the circles found (an image at the end of a chain of three).
+   - With 2 circles or more (or one circle with more than 0.08 of its area outside it): step 6a for each circle, without the pixels inside the other circles (each 2 px larger). Only a refined circle gives an observation: a circle through the edges of two images does not fit the model of one lit sphere. Each observation has `merged` true. Its uncertainty gets a merged part of 0.02 × `r` (the bias term of step 7 for a circle of step 5). The circle of steps 4 to 8 is also given (`merged` true) if it is not near a refined circle (a ball image beside a round object whose refinement failed).
+   - Else: the circle of steps 4 to 8, with `merged` true and the merged part if more than 0.08 of its area is outside it.
+
+   Measured (ci shots driver-60 and wedge-28 of the sets, default and study profiles, 0.5 m and 0.7 m, full size): the error of a refined merged ball image is 0.01 px to 0.2 px (error / uncertainty 0.2 or less); in one case (study, 0.5 m, camera B, a saturated ball at rest with a moving image 22 px away) it is 3.1 px with an uncertainty of 3.2 px, and the moving image is not found. The merged part is large for most cases, but it covers this case and a 1.4 px error of an earlier version of step 10. Time: step 10 adds 0.1 s to 0.3 s for each merged region (most in step 6a).
 
 The circle fit is a separate function (`flopshot.analysis.detect.circlefit`). A trained detector uses it as its last step (vision plan, task V11-T3).
+
+Measured centre error of the first detector on `flopshot.synth` frames (task V4-T1; full size, default profile, the reference is the truth circle of the outline; RMS of the errors of `x` and `y`; test `tests/test_analysis_detect_synth.py`):
+
+| Ball image | 0.5 m | 0.7 m |
+| --- | --- | --- |
+| Moving, sharp (16 images each) | 0.032 px (`r`: 0.036 px) | 0.013 px (`r`: 0.016 px) |
+| Moving, lens blur 0.5 px (16 images each) | 0.046 px (`r`: 0.057 px) | 0.022 px (`r`: 0.042 px) |
+| Moving, 0.6 m, a lens with distortion and an offset principal point (8 images) | 0.014 px | |
+| Moving, saturated (strobe 2.5 times, 8 images each) | 0.105 px | 0.034 px |
+| Moving, study profile (2 shots) | 0.073 px, 14 images | 0.030 px, 17 images |
+| Moving, marked ball with dots (8 images each) | 0.030 px | 0.016 px |
+| Moving, dim (strobe 0.43 times, peak approximately 50 grey levels) | | 0.022 px, 6 of 8 found (2 below the threshold of the regions) |
+| Ball at rest (8 images) | 0.032 px | 0.025 px |
+| Ball at rest, study profile (2 shots, 4 images; version 1.1.0: 0 of 4 found at 0.5 m) | 0.127 px (camera A 0.17 px: a saturated ball) | 0.019 px |
+| Ball at rest and the first moving image in one region (shot driver-60, merged, 2 cameras) | default 0.03 px and 0.04 px; study 0.02 px and 3.1 px (uncertainty 3.2 px) | 0.01 px to 0.03 px |
+| All ball images wholly inside the frame (default: 4 shots and 2 ci shots; study: 2 shots and 2 ci shots) | default 36 of 36, study 39 of 40 | default 36 of 36, study 44 of 44 |
+| Fixture ball (8 images) | 0.075 px | 0.102 px (FX-1: 0.19 px) |
+| Without step 6a, moving (6 shots, 24 images) | 1.18 px | 0.59 px |
+
+Version 1.2.0 (steps 3a and 10): time for one full-size frame, the 40 frames of these tests with the ball at rest: mean 0.38 s, largest 0.79 s (version 1.1.0: 0.29 s and 0.49 s). The increase is the refinement of the saturated ball at rest of the study profile at 0.5 m and step 10. On 48 frames with a club head, round objects or glare (2 shots, both profiles, both distances): mean 0.97 s (version 1.1.0: 0.46 s), largest 3.3 s. The club head is a merged region: step 10 searches circles in it and the refinement of each circle fails. Not solved: a gate before the refinement of step 10 (for example the grey level inside the circle) can remove most of this time. The earlier tests counted only the moving images that are alone, thus they did not see that version 1.1.0 missed the ball at rest. The test of all ball images inside the frame (`test_each_ball_image_wholly_inside_the_frame_is_found`) counts each image, at rest or moving, alone or merged, and lists the misses with the reason.
+
+With 6 shots of each case (24 to 50 images, `flopshot.synth`, the probe of the review of task V4-T1): all moving ball images are found except the cases of open item 5 of section 14; the centre error is 0.027 px (default), 0.114 px (saturated), 0.073 px (study) at 0.5 m and 0.014 px to 0.035 px at 0.7 m. The first version: 0.043 px (default), 1.08 px (saturated, 21 of 24 found), 0.118 px (study, 33 of 40 found) at 0.5 m.
+
+These are errors on frames of the same light model as the model of step 6a. The errors on real frames can be larger (section 7.3.1 and open item 6 of section 14).
+
+#### 7.3.1 Sensitivity to the light model
+
+The model of step 6a is the light model of the synthetic renderer. The table shows the error when the frames have a light that the model does not have (6 shots, 24 moving ball images for each distance, default profile, sharp; review of task V4-T1). Centre RMS: the RMS of the errors of `x` and `y`. Covered: the part of the centre errors with |error / `centre_sigma_px`| of 3 or less. The model of the detector was not changed to fit this table.
+
+| Frames | Centre RMS 0.5 m | Covered 0.5 m | Centre RMS 0.7 m | Covered 0.7 m |
+| --- | --- | --- | --- | --- |
+| The light model of the detector (reference) | 0.027 px | 100 % | 0.014 px | 100 % |
+| Without motion blur (a flash of 0 µs) | 0.015 px | 100 % | 0.013 px | 100 % |
+| No step 6a (the circle of step 5 only) | 1.18 px | 100 % | 0.59 px | 100 % |
+| Area light (a ring of 30 mm diameter, 13 points, not one point) | 0.027 px | 100 % | 0.015 px | 100 % |
+| Strobe moved to (0, −0.15, 0) m (default (−0.10, −0.08, 0) m) | 0.028 px | 100 % | 0.023 px | 100 % |
+| Strobe moved to (0.25, −0.05, 0) m (the other side of the cameras) | 0.016 px | 100 % | 0.014 px | 100 % |
+| Specular part 0.5 (Blinn, exponent 40) | 0.107 px | 100 % | 0.091 px | 100 % (mean error / sigma +2.1) |
+| Ambient light 5 % of the strobe light at 0.6 m | 0.094 px | 98 % | 0.138 px | 73 % |
+| Ambient light 15 % of the strobe light at 0.6 m | 0.265 px | 62 % | 0.480 px | 92 % |
+| Minnaert k = 0.7 | 1.18 px, 22 of 24 found, none refined (fit ratio 6 to 9) | 100 % | 0.58 px, none refined | 100 % |
+| Minnaert k = 0.9 | 0.112 px | 100 % | 0.120 px | 100 % |
+| Minnaert k = 1.1 | 0.149 px | 77 % | 0.093 px | 92 % |
+| Minnaert k = 1.3 | 0.98 px, 18 of 24 found | 92 % | 0.35 px | 98 % |
+| Lens blur 1.0 px | 0.085 px | 100 % | 0.052 px | 100 % |
+
+A light that is different from the model by a small amount (ambient light, k = 1.1) gives an error of 0.1 px to 0.5 px with a fit ratio near 1, thus the detector cannot see it and the reported uncertainty is too small; only a large difference (k = 0.7) is seen by the fit ratio. The refinement therefore needs a check on real frames before its uncertainty is trusted (open item 6 of section 14).
 
 Error of a ball centre (one rule for all the Vision 1 documents):
 
@@ -374,7 +443,7 @@ Benchmark requirement (tasks V4-T1 and V4-T7): on each synthetic set, divide the
 
 Cases that fail:
 
-- **Ball images that overlap.** A slow ball (less than approximately 33 m/s) gives one region with two or more ball images. The detector gives one observation with `merged` `true`, or no observation. Vision 7 gives the fit for this case.
+- **Ball images that overlap.** A slow ball (less than approximately 33 m/s), or a launch near a flash, gives one region with two or more ball images. Step 10 gives one observation for each image that it finds, with `merged` `true` and a larger uncertainty, or one observation for the region, or no observation. It fails when a saturated ball at rest overlaps a moving image: the overlap is 255, thus the edges inside are lost (study profile, 0.5 m: the moving image is not found, the ball at rest has an error of 3.1 px with an uncertainty of 3.2 px). Vision 7 gives the fit for this case.
 - **A ball that the club head covers.** The edge is partly hidden. If `arc_deg` is less than 120 degrees, the detector gives no observation. If the ball region touches the club region, the two can become one region.
 - **A ball at the edge of the image.** As a covered ball.
 - **A saturated ball before the impact.** The light of many flashes can make the image larger than the ball (blooming). The radius is then too large. The centre stays correct if the blooming is the same in all directions.
@@ -1108,7 +1177,8 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
             interface.py   Detector, DetectContext
             regions.py     find_regions: the region stage (section 7.3, steps 1 to 3), public
             circlefit.py   fit_circle: the sub-pixel circle fit with edge points from the caller, public
-            classic.py     the first detector (section 7.3)
+            shading.py     refine_circle: the shading refinement (section 7.3, step 6a), public
+            classic.py     the first detector (section 7.3), edge_points (step 4)
             labels.py      the image label detector (section 7.4)
         associate.py       step 2
         geometry.py        lens model, undistortion, the sphere correction, triangulation, epipolar distance
@@ -1135,7 +1205,7 @@ The analysis uses the nominal lens (section 6.5) without distortion, and the rad
 | `consumer` | Live analysis in the app (section 12.3) | Do work in the core thread |
 | `cli` | The command for recorded sessions | - |
 
-The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records, and `flopshot.core.ballfind` for the first stage of the detector (task V4-T1 can move these functions into `flopshot.analysis.detect`). It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
+The package uses NumPy and OpenCV. These are dependencies of `software/host` already. It imports `flopshot.storage` to read the records. Task V4-T1 moved the shared functions of the first stage into `flopshot.analysis.detect.regions`; `flopshot.core.ballfind` and `flopshot.teewatch.finder` import them from there. The constants of section 6.2 are in `types.py`; `errors.py` and `flopshot.synth.constants` import them. The calibration input for synthetic sessions (values of the types of sections 6.5 and 6.6, from the rig and the geometry of the synthetic session, never from `truth.json`) comes from `flopshot.synth.calibration`. It does not import Qt (`PySide6`, `shiboken6`, `pyqtgraph`), and it does not import `flopshot.ui`.
 
 ### 12.2 Main function
 
@@ -1209,6 +1279,8 @@ This design is for right-handed players only. For a left-handed player, the unit
 | 2 | The design value of the centre error (0.25 px) is a first target. The benchmark measures it (section 7.3). | Tasks V4-T1, V4-T7 |
 | 3 | The status rule of the radar values. Until task V6-T3 gives the uncertainty of the radar values, they are `measured` or `none`. | Task V6-T3 |
 | 4 | The rule for what an output sends for each status | Issue #59 (OpenGolfSim output) |
+| 5 | The first version of the detector missed ball images that it can see: the review of task V4-T1 found that the cause was not a dim ball or a merge with the mat, but the gate of step 6 (an RMS of 1 px on the edge points of a ball lit from the side or of a marked ball) and the stop rule of step 6a (saturated balls). Both are fixed. The detector still misses on synthetic frames (6 shots of each case): dim balls (strobe at 0.43 times) whose image is below the threshold of the regions, 4 of 24 at 0.7 m; one marked ball at 0.5 m whose circle of step 5 is 13 px wrong (1 of 24); balls with a Minnaert light law (k = 0.7: 2 of 24, k = 1.3: 6 of 24, at 0.5 m). | Tasks V4-T7, V3-T4 |
+| 6 | The model of the shading refinement (section 7.3, step 6a) is the light model of the synthetic renderer. Section 7.3.1 shows how the error changes when the light is different. Measure the centre error on real frames (dimples, lens blur, a light that is not a point, ambient light) and change or remove the model. Its time (approximately 0.1 s for each ball image, 0.4 s for a saturated ball at 0.5 m) is also a risk for the time target of section 12.3. | Tasks V4-T7, V5-T4, Vision 12 |
 
 Closed by the owner decisions of 8 December 2026: the estimated spin (section 8.7.2), a session calibration after a record (section 11.1), the distance range (section 14.2).
 
