@@ -35,6 +35,13 @@ MPS_PER_MPH = 0.44704
 ANALYSIS_FILENAME = "analysis.json"
 FORMAT_ANALYSIS = "flopshot-analysis"
 
+MAX_TIMEOUT_S = 10.0
+"""The longest ``OpenGolfSimConfig.timeout_s`` (connect, write, wait for the answer). A worker
+that the bridge retires can run for about two such times in per-shot mode."""
+CLOSE_WAIT_S = 0.5
+"""The longest wait of ``OpenGolfSimBridge.close()`` (the app end) for the worker thread. The
+persistent worker ends within about ``IO_SLICE_S`` (0.1 s)."""
+
 MessageLevel = Literal["info", "warning", "error"]
 ShotAnalyzer = Callable[[ShotRecord], "ShotResult | Mapping[str, Any] | None"]
 OutputFactory = Callable[..., OpenGolfSimOutput]
@@ -223,6 +230,8 @@ class OpenGolfSimConfig:
             raise ValueError("timeout_s must be a number")
         if not math.isfinite(float(self.timeout_s)) or self.timeout_s <= 0:
             raise ValueError("timeout_s must be finite and positive")
+        if self.timeout_s > MAX_TIMEOUT_S:
+            raise ValueError(f"timeout_s must not be more than {MAX_TIMEOUT_S:g} s")
         if (
             not isinstance(self.max_queue, int)
             or isinstance(self.max_queue, bool)
@@ -276,6 +285,13 @@ class OpenGolfSimBridge:
 
     May be passed directly as a ``CaptureApp`` record consumer or managed by
     ``CaptureApp`` when ``OpenGolfSimConfig`` is enabled.
+
+    The non-blocking rule (docs/opengolfsim-output.md, section 5): the core thread calls
+    ``configure``, ``__call__``, ``on_analysis_written``, ``send_test_shot``, ``on_tee_gate``,
+    ``snapshot`` and ``close``. None of them waits on the network or on the worker thread,
+    except ``close`` (the app end): it waits at most ``CLOSE_WAIT_S``. ``configure`` retires
+    the old output without a wait: its daemon worker ends by itself, and the bridge ignores
+    each later status of it (a generation number).
     """
 
     def __init__(
@@ -303,6 +319,8 @@ class OpenGolfSimBridge:
         self._last_sent_record: int | None = None
         self._last_result: dict[str, Any] | None = None
         self._pending_records: list[int | None] = []
+        #: The number of the current output; a status of an older output is ignored.
+        self._generation = 0
 
         if self._config.enabled:
             self._start_output(self._config)
@@ -345,17 +363,28 @@ class OpenGolfSimBridge:
                 log.exception("opengolfsim: message listener failed")
 
     def _start_output(self, cfg: OpenGolfSimConfig) -> None:
+        with self._lock:
+            self._generation += 1
+            gen = self._generation
         out = self._output_factory(
             cfg.host,
             cfg.port,
             timeout_s=cfg.timeout_s,
             persistent=cfg.persistent,
             max_queue=cfg.max_queue,
-            on_status=self._handle_output_status,
-            on_event=self._handle_output_event,
+            on_status=lambda text: self._handle_output_status(text, gen),
+            on_event=lambda event: self._handle_output_event(event, gen),
         )
         with self._lock:
-            self._output = out
+            if gen != self._generation or self._closed:
+                retired = True
+            else:
+                retired = False
+                self._output = out
+        if retired:
+            out.close(0.0)
+            return
+        with self._lock:
             self._connected = False
             self._state = "connecting"
             self._text = f"OpenGolfSim {cfg.host}:{cfg.port}: connecting..."
@@ -384,6 +413,7 @@ class OpenGolfSimBridge:
             if same_endpoint:
                 return
             old_output, self._output = self._output, None
+            self._generation += 1  # each later status of the old output is ignored
             self._pending_records.clear()
             if not config.enabled:
                 self._connected = False
@@ -394,7 +424,8 @@ class OpenGolfSimBridge:
                 restart = True
                 snap = None
         if old_output is not None:
-            old_output.close()
+            # No wait (the non-blocking rule): the daemon worker ends by itself.
+            old_output.close(0.0)
         if snap is not None:
             self._emit_status(snap)
         if restart:
@@ -504,14 +535,23 @@ class OpenGolfSimBridge:
             out = self._output
         return True if out is None else out.flush(timeout_s)
 
-    def close(self, timeout_s: float | None = None) -> bool:
+    def close(self, timeout_s: float = CLOSE_WAIT_S) -> bool:
+        """Stop the output (the app end). Waits at most ``timeout_s`` for the worker thread;
+        True if it ended (the worker is a daemon thread: it ends by itself in any case)."""
         with self._lock:
             if self._closed:
                 return True
             self._closed = True
+            self._generation += 1  # each later status of the output is ignored
             out, self._output = self._output, None
             self._pending_records.clear()
-        return True if out is None else out.close(timeout_s)
+            self._connected = False
+            self._state = "closed"
+            self._text = "OpenGolfSim output closed."
+            snap = self._snapshot_locked()
+        stopped = True if out is None else out.close(timeout_s)
+        self._emit_status(snap)
+        return stopped
 
     def _coerce_result(
         self,
@@ -570,12 +610,12 @@ class OpenGolfSimBridge:
             snap = self._snapshot_locked()
         self._emit_status(snap)
 
-    def _handle_output_status(self, text: str) -> None:
+    def _handle_output_status(self, text: str, generation: int | None = None) -> None:
         level: MessageLevel | None = None
         emit_msg = text
         with self._lock:
-            if self._closed and text != "closed":
-                return
+            if self._closed or (generation is not None and generation != self._generation):
+                return  # a status of a retired output
             if text == "connected":
                 # One message for each change of the connection state (the output reports
                 # only changes; the bridge does not repeat a state either).
@@ -631,7 +671,7 @@ class OpenGolfSimBridge:
         if level is not None:
             self._emit_message(level, emit_msg)
 
-    def _handle_output_event(self, event: dict[str, object]) -> None:
+    def _handle_output_event(self, event: dict[str, object], generation: int | None = None) -> None:
         if event.get("type") != "result":
             return
         data = event.get("data")
@@ -639,6 +679,8 @@ class OpenGolfSimBridge:
         if not isinstance(result, Mapping):
             return
         with self._lock:
+            if self._closed or (generation is not None and generation != self._generation):
+                return
             self._last_result = dict(result)
             snap = self._snapshot_locked()
         self._emit_status(snap)

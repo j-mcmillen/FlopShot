@@ -78,7 +78,9 @@ The OpenGolfSim Developer API listens on TCP port `3111`.
 - A successful write with no response before timeout gives `"sent (no acknowledgement)"`.
 - A send failure does not change a shot record or stop capture recording.
 - `on_status` and `on_event` may be called from the worker thread or from the thread calling `close()`.
-- `close()` drops unstarted queued shots and waits for the worker thread so `"closed"` is emitted last.
+- `OpenGolfSimOutput.close(timeout_s)` drops unstarted queued shots, stops the worker and waits at most `timeout_s` for it (`0`: no wait). The worker gives `"closed"` last.
+- **Non-blocking rule.** The core thread calls the bridge (`OpenGolfSimBridge`): `configure` (the command `SetOpenGolfSim`), the delivery of a record and of an `analysis.json`, `send_test_shot` (the command `TestOpenGolfSim`), the ball gate (`device` status) and `snapshot`. None of these calls waits on the network or on the worker thread: they only put work in the queue of the worker. `configure` retires the old output with `close(0)`: its daemon worker ends by itself (persistent mode: within about 0.1 s; per-shot mode: after the send that runs). The bridge ignores each later status of a retired output. At the app end, `OpenGolfSimBridge.close()` waits at most `CLOSE_WAIT_S` (0.5 s) for the worker.
+- `OpenGolfSimConfig.timeout_s` (connect, write, wait for the answer) is more than 0 and at most `MAX_TIMEOUT_S` (10 s).
 
 ## 6. Validation
 

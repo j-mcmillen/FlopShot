@@ -413,6 +413,143 @@ def test_the_bridge_gives_one_message_for_each_change_of_the_connection_state() 
     assert all(txt.startswith("OpenGolfSim disconnected") for txt in warnings)
 
 
+class _SilentServer:
+    """Accepts connections, reads, never answers; counts the connections that the client
+    closed."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(64)
+        self.sock.settimeout(0.05)
+        self.port = int(self.sock.getsockname()[1])
+        self.accepts = 0
+        self.ended = 0
+        self.shot_lines = 0
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            with self._lock:
+                self.accepts += 1
+            threading.Thread(target=self._read, args=(conn,), daemon=True).start()
+
+    def _read(self, conn: socket.socket) -> None:
+        conn.settimeout(0.05)
+        with conn:
+            while not self._stop.is_set():
+                try:
+                    chunk = conn.recv(4096)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                with self._lock:
+                    self.shot_lines += chunk.count(b'"type":"shot"')
+        with self._lock:
+            self.ended += 1
+
+    def open_connections(self) -> int:
+        with self._lock:
+            return self.accepts - self.ended
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(2.0)
+        self.sock.close()
+
+
+def _wait(predicate: Any, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return bool(predicate())
+
+
+def _ogs_threads() -> int:
+    return sum(1 for t in threading.enumerate() if t.name == "flopshot-opengolfsim")
+
+
+def test_configure_returns_at_once_while_the_worker_waits_for_an_answer() -> None:
+    """Review of #171: configure(disabled) blocked the core thread for 1.82 s."""
+    server = _SilentServer()
+    config = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=2.0)
+    bridge = OpenGolfSimBridge(config)
+    try:
+        assert _wait(lambda: bridge.snapshot().connected, 2.0)
+        assert bridge.send_test_shot(OpenGolfSimShot(140.0, 11.0)) is True
+        assert _wait(lambda: server.shot_lines == 1, 2.0)  # the worker waits up to 2 s now
+        started = time.monotonic()
+        bridge.configure(OpenGolfSimConfig(enabled=False, host="127.0.0.1", port=server.port))
+        assert time.monotonic() - started < 0.1
+        assert bridge.snapshot().state == "disabled"
+        # The retired worker ends by itself and its connection closes; its late statuses do
+        # not change the state of the bridge.
+        assert _wait(lambda: _ogs_threads() == 0, 2.0)
+        assert _wait(lambda: server.open_connections() == 0, 2.0)
+        assert bridge.snapshot().state == "disabled"
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_thirty_toggles_leave_no_thread_and_no_connection() -> None:
+    server = _SilentServer()
+    on = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=0.5)
+    off = OpenGolfSimConfig(enabled=False, host="127.0.0.1", port=server.port, timeout_s=0.5)
+    before = threading.active_count()
+    bridge = OpenGolfSimBridge(off)
+    try:
+        started = time.monotonic()
+        for _ in range(30):
+            bridge.configure(on)
+            bridge.configure(off)
+        assert time.monotonic() - started < 0.5
+        assert _wait(lambda: _ogs_threads() == 0, 3.0)
+        assert _wait(lambda: server.open_connections() == 0, 3.0)
+        # The reader threads of the fake server end with their connections.
+        assert _wait(lambda: threading.active_count() == before, 3.0)
+    finally:
+        bridge.close()
+        server.close()
+
+
+def test_close_at_the_app_end_waits_at_most_a_short_time() -> None:
+    server = _SilentServer()
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=server.port, timeout_s=10.0)
+    )
+    try:
+        assert _wait(lambda: bridge.snapshot().connected, 2.0)
+        bridge.send_test_shot(OpenGolfSimShot(140.0, 11.0))
+        assert _wait(lambda: server.shot_lines == 1, 2.0)  # the worker waits up to 10 s now
+        started = time.monotonic()
+        assert bridge.close() is True
+        assert time.monotonic() - started < 0.5
+        assert bridge.snapshot().state == "closed"
+    finally:
+        server.close()
+
+
+def test_the_time_out_of_the_configuration_has_an_upper_limit() -> None:
+    assert OpenGolfSimConfig(timeout_s=10.0).timeout_s == 10.0
+    with pytest.raises(ValueError, match="timeout_s must not be more than 10 s"):
+        OpenGolfSimConfig(timeout_s=10.5)
+
+
 # ------------------------------------------------------------------ Core & CaptureApp integration
 
 
