@@ -594,14 +594,21 @@ def _flashes_at_rest(
     the strobe falls along the path, so a median of all the images gives a ratio that is too
     large. Merged moving images are not used if there are others (an overlap adds light). The
     range is one value only if the ratio is near an integer (``rest_count_tolerance``) and the
-    ball at rest is not saturated; a saturated ball at rest has no upper limit (``hi`` = -1)."""
+    ball at rest is not saturated. A saturated ball at rest gives a lower limit only (``hi`` =
+    -1): the count is then the ratio rounded up (less the tolerance), 2 or more if the first
+    moving image is not saturated."""
     first = _reference(moving) if moving else None
     ratio = rest.brightness / first.brightness if first and first.brightness > 0.0 else math.nan
     if not math.isfinite(ratio):
         return 0, 0, -1
     k = round(ratio)
     if rest.saturated_fraction > settings.rest_saturated_limit:
-        return k, max(math.floor(ratio), 1), -1
+        # The ratio is a lower limit. One flash does not saturate a moving image: if the first
+        # one is not saturated, the ball at rest has 2 flashes or more (as in step 5).
+        lo = max(math.floor(ratio), 1)
+        if first.saturated_fraction <= settings.rest_saturated_limit:
+            lo = max(lo, 2)
+        return max(math.ceil(ratio - settings.rest_count_tolerance), lo), lo, -1
     if abs(ratio - k) <= settings.rest_count_tolerance:
         return k, k, k
     return k, math.floor(ratio), math.ceil(ratio)

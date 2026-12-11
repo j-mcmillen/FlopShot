@@ -412,6 +412,9 @@ def test_a_count_of_flashes_at_rest_that_is_not_exact_is_a_range():
         (2.5 * MOVING_BRIGHTNESS, {}, (2, 3)),
         # A saturated ball at rest: a lower limit only (up to all the flashes without an image).
         (2.1 * MOVING_BRIGHTNESS, {"saturated_fraction": 0.4}, (2, 2)),
+        # Rendered study frames at 0.5 m: 2 flashes, saturated, ratio 1.4 to 1.9. One flash does
+        # not saturate the moving images, thus 2 or more (round(1.5) gave 1 or 2).
+        (1.45 * MOVING_BRIGHTNESS, {"saturated_fraction": 0.7}, (2, 2)),
     ):
         # The last image is out of the frame: the count is not limited to 2 by the flashes
         # without an image.
@@ -426,6 +429,7 @@ def test_a_count_of_flashes_at_rest_that_is_not_exact_is_a_range():
         assert lo <= result.flashes_at_rest <= hi
         if kw:
             n_moving = len(result.moving["a"])
+            assert result.flashes_at_rest == want[0]
             assert lo == want[0]
             assert hi == len(sc.flashes) - n_moving
         else:
