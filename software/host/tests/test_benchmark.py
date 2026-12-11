@@ -255,10 +255,10 @@ def test_the_report_runs_with_the_empty_analysis_and_shows_0_of_n(
     sessions: list[Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     out = tmp_path / "report"
-    assert bench_cli.main([*map(str, sessions), "--out", str(out)]) == 0
+    assert bench_cli.main([*map(str, sessions), "--out", str(out), "--analysis", "empty"]) == 0
     text = capsys.readouterr().out
     total = FAR_SHOTS + NEAR_SHOTS
-    assert "flopshot.analysis.analyse_record does not exist" in text
+    assert "The empty analysis was selected" in text
     assert f"ball_speed_mps: 0 of {total} shots inside the target" in text
 
     assert sorted(p.name for p in out.iterdir()) == sorted(
@@ -302,6 +302,7 @@ def test_the_empty_analysis_writes_valid_result_files_on_request(
     out = tmp_path / "report"
     utc = "2026-12-21T10:00:00Z"
     args = [str(sessions[0]), "--out", str(out), "--write-results", "--utc", utc]
+    args += ["--analysis", "empty"]
     assert bench_cli.main(args) == 0
     files = _result_files([sessions[0]])
     assert [p.name for p in files] == [names.ANALYSIS_JSON] * FAR_SHOTS
@@ -648,10 +649,16 @@ def test_the_set_name_comes_from_the_synthetic_mark(sessions: list[Path]) -> Non
 
 
 def test_the_analysis_is_found_at_run_time(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert not hasattr(flopshot.analysis, "analyse_record")
+    # Vision 4 (task V4-T4) gives analyse_record and record_input: "auto" finds them, and the
+    # input has the calibration of the synthetic session.
+    real = resolve_analysis("auto")
+    assert not real.empty and real.analyse is flopshot.analysis.analyse_record
+    assert "SyntheticCalibrationProvider" in real.note
+    monkeypatch.delattr(flopshot.analysis, "analyse_record")
     a = resolve_analysis("auto")
     assert a.empty and a.analyse is empty_analysis and "does not exist" in a.note
     monkeypatch.setattr(flopshot.analysis, "analyse_record", perfect_analysis, raising=False)
+    monkeypatch.delattr(flopshot.analysis, "record_input")
     b = resolve_analysis("auto")
     assert not b.empty and b.analyse is perfect_analysis
     assert "record_input does not exist" in b.note

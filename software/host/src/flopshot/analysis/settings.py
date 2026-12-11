@@ -1,0 +1,225 @@
+"""The thresholds of the analysis and their version (vision-design.md sections 6.4 and 12.1).
+
+All values are first values. The analysis result records the version (``settings_version``,
+section 12.2): change ``SETTINGS_VERSION`` when a value changes.
+
+Task V4-T2 (issue #84) makes this module with the values of the associate step (section 8.2)
+and ``centre_sigma_floor_px`` (section 8.3; the associate step also uses it). Task V4-T3 (issue
+#85) adds the values of the position step (section 8.3). The later tasks add their own values.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+#: The version of the values. 0.2.0: the review of the associate step (pull request #174): the
+#: penalty of an unused image on the path, the check of the movement of the two cameras, the
+#: search limits, the launch time from the hints. 0.2.1: detector 1.2.0 (merged observations are
+#: candidates for moving images): ``lines_evaluated_max`` 150 to 300, the new values
+#: ``rest_zone_margin_radii`` and ``rest_count_tolerance``. 0.3.0: the values of the position
+#: step (section 8.3, task V4-T3). 0.3.1: the review of the position step (pull request #175):
+#: the reprojection gate is a chi-square gate with a pixel ceiling of 5 px (was 2 px), the
+#: marker of a radius that contradicts a stereo position, the distance range of a position.
+#: 0.3.2: the merge of the values 0.2.1 of the associate step into the position step. 0.4.0:
+#: the values of the fit and of the reference step (sections 8.4 and 8.5, task V4-T4). 0.5.0:
+#: 0.4.0 on top of 0.3.1, and the review of the fit (pull request #176). 0.5.1: 0.5.0 on top
+#: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``.
+SETTINGS_VERSION = "0.5.1"
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisSettings:
+    """The thresholds of the analysis (first values). Section 8.2 gives the use of each value
+    of the associate step."""
+
+    version: str = SETTINGS_VERSION
+
+    # --- The ball centre (sections 7.3 and 8.3) ---
+    #: The smallest standard uncertainty of a ball centre and of a radius (px): the design
+    #: value of a moving ball image (section 7.3). The detector gives only the fit part.
+    centre_sigma_floor_px: float = 0.25
+
+    # --- Step 2: associate (section 8.2) ---
+    #: Step 1: a ball observation with this ratio (or more) to the median brightness of the
+    #: other ball observations of the frame is a candidate for the ball at rest.
+    rest_brightness_ratio: float = 1.5
+    #: Step 1: a ball observation with a larger saturated part is a candidate for the ball at
+    #: rest.
+    rest_saturated_fraction: float = 0.3
+    #: Step 6: the ball at rest is saturated (``flashes_at_rest`` is a lower limit only) if its
+    #: saturated part is larger than this value.
+    rest_saturated_limit: float = 0.05
+    #: Step 6: the count of the flashes at rest is exact only if the brightness ratio is this
+    #: near an integer (else ``flashes_at_rest_range`` gives the two integers around it).
+    rest_count_tolerance: float = 0.3
+    #: The ratio of the radius of the ball at rest to the radius of the first moving image:
+    #: smallest and largest value (blooming can make the ball at rest larger).
+    rest_radius_ratio_min: float = 0.75
+    rest_radius_ratio_max: float = 1.5
+    #: Step 3: the largest number of candidates of one frame for the search (the ones with the
+    #: largest confidence). 16: the largest number of flashes of the firmware.
+    max_candidates: int = 16
+    #: Step 3: the largest ratio of the radii of two images that follow each other in a line.
+    radius_ratio_max: float = 1.3
+    #: Step 3: the smallest standard uncertainty of a radius for the depth of a ball image
+    #: (px): the design value of section 7.3.
+    radius_sigma_floor_px: float = 0.25
+    #: Step 3: the largest normalised residual (RMS for each degree of freedom) of a line.
+    line_residual_max: float = 3.0
+    #: Step 3: one image fits a line (or a predicted position) if its chi-square against the
+    #: line, with the uncertainty of the line, is this value or less (3 degrees of freedom).
+    fit_chi2_max: float = 25.0
+    #: Step 3: the largest difference of the flash numbers of two images that follow each other
+    #: in a line (3: two missing images between them at most).
+    line_flash_gap_max: int = 3
+    #: Step 3: the largest number of nodes of the search of one camera and one frame. If the
+    #: search needs more, it stops and the step sets ``ambiguous``. Perfect detections of the
+    #: synthetic shots need fewer than 250 nodes; the budget limits the time of the worst case
+    #: (many images on one image line).
+    search_budget: int = 400
+    #: Step 5: the largest number of lines (the best line scores) that step 5 evaluates in one
+    #: camera. With more lines the step sets ``ambiguous``. Perfect detections give fewer than
+    #: 140 lines with one circle for each region, and up to about 180 lines with a separate
+    #: merged circle for each image of a region (detector 1.2.0: its larger uncertainty lets
+    #: more lines fit).
+    lines_evaluated_max: int = 300
+    #: Step 3: the score of a line is (normalised residual) - this value x (number of images).
+    #: A ball at rest on the line counts as one more image (step 1).
+    image_weight: float = 2.0
+    #: Step 4: the permitted ball speed (m/s).
+    speed_min_mps: float = 3.0
+    speed_max_mps: float = 90.0
+    #: Step 4: the largest angle between the movement in the image and the expected direction
+    #: (degrees). The expected direction: to the right in the image (right-handed player).
+    direction_max_deg: float = 45.0
+    #: Step 4: the line of two images must pass within this number of radii of the ball at rest.
+    rest_line_radii: float = 3.0
+    #: Step 1: with a tee zone, the centre of the ball at rest is in the zone or less than this
+    #: number of its radii outside it (the zone is only approximate).
+    rest_zone_margin_radii: float = 0.5
+    #: Step 5: a missing image (a flash after the impact without an image) that no fact
+    #: explains adds this value to the score.
+    missing_image_penalty: float = 3.0
+    #: Step 5: a ball observation that the line does not use, but that is on the path of the
+    #: line after the launch (it fits the line at some time), adds this value to the score. It
+    #: is evidence against the line: a line that skips a real image, or a line with the wrong
+    #: spacing, leaves such an image.
+    unused_on_path_penalty: float = 3.0
+    #: Step 5: the first flash after the launch without an image and without an explanation
+    #: adds this smaller value: the club head can cover that image (section 5), and the image
+    #: can be in one region with the ball at rest or the mat. It is less than
+    #: ``ambiguity_score``.
+    first_missing_penalty: float = 0.5
+    #: Step 5 and 6: each flash of difference between the flashes at rest from the brightness
+    #: and from the launch time of the line adds this value to the score. Equal to
+    #: ``missing_image_penalty``: a missed last image and one more flash at rest are then
+    #: equally probable (``ambiguous``), not a silent choice.
+    rest_count_penalty: float = 3.0
+    #: Step 5: a missing image is explained if its predicted centre is outside the image or
+    #: nearer than this number of radii to the edge (a dim image at the edge can be missed).
+    edge_margin_radii: float = 2.0
+    #: Step 5: two assignments with this difference of the score or less are almost equal
+    #: (``ambiguous``).
+    ambiguity_score: float = 1.0
+    #: Step 5: the impact time of the microphone gives the launch time: impact time + this
+    #: value (half the contact time, assumption A9 of section 8.6) (us).
+    contact_half_us: float = 225.0
+    #: Step 5: the standard uncertainty of the launch time from the microphone (us). The step
+    #: uses the window +-2 x this value.
+    impact_sigma_us: float = 300.0
+    #: Step 5: the height of the centre of the ball at rest above the mat (m): smallest and
+    #: largest value (a ball on the mat, a ball on a high tee). With the session calibration
+    #: the path of the line gives a window of the launch time.
+    rest_height_min_m: float = 0.018
+    rest_height_max_m: float = 0.070
+    #: Step 5: the radar ball speed is a lower limit of the ball speed (the side radar measures
+    #: the part of the speed along its line of sight). A hypothesis below the radar speed by
+    #: more than this number of radar standard uncertainties is not selected.
+    radar_sigma_factor: float = 3.0
+    #: Step 7: the largest distance of a pair from the epipolar line (px).
+    epipolar_max_px: float = 2.0
+    #: Step 7: in the joint search of the two cameras, each pair that passes the epipolar check
+    #: subtracts this value from the score, and each flash with an image in the two cameras
+    #: that fails the check adds ``pair_fail_penalty``.
+    pair_bonus: float = 1.0
+    pair_fail_penalty: float = 3.0
+    #: Step 7: the movements of the two cameras (position and velocity in the unit frame) must
+    #: agree: a chi-square of the difference above this value adds ``motion_fail_penalty``.
+    motion_chi2_max: float = 100.0
+    motion_fail_penalty: float = 6.0
+
+    # --- Step 3: position (section 8.3) ---
+    #: A stereo position with a larger reprojection chi-square (the normalised centre
+    #: residuals, 1 degree of freedom) is removed (section 8.3, cases that fail). 10.83: the
+    #: chi-square of 1 degree of freedom with the probability 0.001 above it, thus 1 correct
+    #: pair in 1000 is removed if the reported uncertainties are honest.
+    reprojection_chi2_max: float = 10.83
+    #: A ceiling of the RMS reprojection error (px) for a stereo position, also when the
+    #: reported uncertainties are large (then the chi-square gate is weak). A pair that passes
+    #: the chi-square gate has an RMS error of at most sqrt(10.83 / 2) x the larger
+    #: uncertainty: 4.65 px for 2 px. Thus 5 px removes no such pair for uncertainties up to
+    #: 2.15 px.
+    reprojection_max_px: float = 5.0
+    #: ``radius_chi2`` of a stereo position (2 degrees of freedom) above this value sets
+    #: ``radius_contradiction``. 13.82: the probability 0.001 above it.
+    radius_chi2_max: float = 13.82
+    #: A position nearer to camera A or farther from it is a failure (``out_of_range``). A
+    #: limit of sanity, not of accuracy: the session distance is 0.5 m to 0.7 m (section 9.9),
+    #: and the ball moves less than 0.3 m toward or away from the unit in the view.
+    position_distance_min_m: float = 0.2
+    position_distance_max_m: float = 1.5
+    #: The smallest angle between the two lines of sight of a stereo position (degrees). With a
+    #: smaller angle the depth is not defined (``parallel``). The smallest real angle is
+    #: approximately 8 degrees (baseline 0.10 m at 0.7 m).
+    stereo_angle_min_deg: float = 1.0
+    #: A ball at rest with a saturated part above ``rest_saturated_limit`` can have a radius
+    #: that is too large (blooming, section 7.3). Its radius uncertainty for the method
+    #: ``"radius"`` is then at least this part of the radius (the bias of an edge fit, section
+    #: 7.3 step 7).
+    rest_saturated_r_sigma_ratio: float = 0.02
+
+    # --- Step 4: fit (section 8.4) ---
+    #: With this number of positions or more, the fit can remove one outlier (step 4).
+    fit_outlier_min_positions: int = 4
+    #: The largest ``chi2_per_dof`` of the fit. Above it the fit removes the position with the
+    #: largest normalised residual one time; if it stays above, the fit is rejected.
+    fit_chi2_per_dof_max: float = 9.0
+    #: The permitted ball speed of the fit (m/s). A full swing or a chip cannot give a speed
+    #: outside this range: the fit is rejected (section 8.4, cases that fail).
+    fit_speed_min_mps: float = 3.0
+    fit_speed_max_mps: float = 90.0
+    #: The largest horizontal angle of the velocity from the target line, to either side
+    #: (degrees). A larger angle (also a ball that goes backward) rejects the fit.
+    fit_side_max_deg: float = 60.0
+    #: Newton iterations of the launch time (step 5) and the time step below which they stop (s).
+    launch_iterations: int = 8
+    launch_tolerance_s: float = 1e-9
+    #: ``FitChecks.launch_outside_window``: the launch time is more than this number of its
+    #: standard uncertainties outside the window of the flash timing (review of task V4-T4).
+    launch_window_z_max: float = 3.0
+    #: ``FitChecks.mic_contradiction``: the launch time differs from the launch time of the
+    #: microphone by more than this number of the combined standard uncertainties.
+    mic_launch_z_max: float = 3.0
+    #: ``FitChecks.radar_contradiction``: the rule of the flag ``radar_disagrees`` (section
+    #: 10.1): a difference of more than this part of the radar speed, and more than
+    #: ``radar_sigma_factor`` combined standard uncertainties.
+    radar_difference_min: float = 0.05
+    #: The air drag of assumption A10 (section 8.4 step 7): ``k = rho Cd A / (2 m)`` (1/m) with
+    #: rho = 1.204 kg/m^3, Cd = 0.30, the radius 21.335 mm and the mass 45.93 g of the ball (the
+    #: values of the drag model of ``flopshot.synth.flight``). The fit does not correct the
+    #: drag: it adds the bias ``k x speed x (mean time of the positions - t0)`` (relative) to the
+    #: uncertainty of the ball speed. 0 removes the term.
+    drag_k_per_m: float = 0.005623
+
+    # --- Step 5: reference (section 8.5) ---
+    #: The uncertainty of the aim and of the level of the nominal orientation (degrees), used
+    #: without a session calibration (sections 8.5 and 11.3). The nominal orientation is the
+    #: designed mounting of the unit (section 8.5). ``None``: not known. Then the angle that
+    #: needs the value has no uncertainty and the status ``none``. The design does not give the
+    #: spread of the aim of a unit that a user places by eye (the only limit is the check of 45
+    #: degrees of vision-frames.md section 6.5): thus the aim is ``None`` and the HLA has the
+    #: status ``none`` without a session calibration (review of task V4-T4, a decision for the
+    #: owner). The level: 3 degrees (first value); the VLA error of the synthetic rigs with the
+    #: designed mounting is at most 2.6 degrees (section 8.5).
+    nominal_aim_sigma_deg: float | None = None
+    nominal_level_sigma_deg: float | None = 3.0
