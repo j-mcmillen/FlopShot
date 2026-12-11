@@ -4,9 +4,13 @@
 Three printed parts:
   1. Tower: base plate, upright wall, two gussets. The timing/strobe PCB
      screws to four bosses on the wall front.
-  2. Camera bar: a flanged plate that screws to the top of the wall front.
-     It holds two Innomaker U20CAM-9281M cameras (A left, B right), toed in
-     so the optical axes cross on the centre plane.
+  2. Camera bar, revision 2: a flanged plate that screws to the top of the
+     wall front. It holds two Innomaker U20CAM-9281M cameras. Camera B is on
+     the left as seen from the front, camera A on the right (so B is to the
+     right of A when looking out of the lens, toward the target). The
+     optical centres are 250 mm apart. The cameras are level and toed in so
+     the optical axes cross on the centre plane, 600 mm in front of the
+     centre of the baseline.
   3. Insert test coupon: one M3 and one M2 boss to test heat-set inserts.
 
 Run:  python3 make_enclosure.py            (build, export, check)
@@ -89,7 +93,7 @@ BAR_SCREW_CLEAR_D = 3.4
 BAR_SCREWS_XZ = [(-42.0, 120.0), (42.0, 120.0), (-42.0, 140.0), (42.0, 140.0)]
 
 # Camera bar
-BAR_X = (-122.0, 122.0)
+BAR_X = (-150.0, 150.0)    # revision 2: longer for the 250 mm baseline
 BAR_Z = (109.0, 151.0)
 BAR_PLATE_T = 5.0         # plate y in [-BAR_PLATE_T, 0]
 BAR_RIM_DEPTH = 14.0      # rim flanges y in [-BAR_RIM_DEPTH, 0]
@@ -108,11 +112,16 @@ CAM_CONN_X = (-10.7, -2.4)
 CAM_CONN_Y = (-14.44, -11.14)
 CAM_CONN_Z = (-4.5, 0.0)
 
-BASELINE = 200.0          # distance between the two camera origins
-LENS_HEIGHT = 130.0       # z of camera origins
+# Camera arrangement (camera geometry study, section 13)
+BASELINE = 250.0          # distance between the two OPTICAL CENTRES (E1)
+OPTICAL_CENTRE_DEPTH = 10.0  # optical centre is this far in front of the board back face,
+                          # on the optical axis: local point (0, 0, 10) (first value, study 13.1)
+# z of the optical centres. E4 asks for 100 mm above the mat: 130 mm above
+# the ground is 100 mm above a mat 30 mm thick.
+LENS_HEIGHT = 130.0
 CAM_ORIGIN_Y = -13.0      # y of camera origins (board back face centre)
-CONVERGE_DIST = 600.0     # distance at which the axes cross
-PITCH = 3.0               # downward tilt, degrees
+CONVERGE_DIST = 600.0     # axes cross this far in front of the centre of the baseline (E3)
+PITCH = 0.0               # downward tilt, degrees; 0 = level cameras (E3)
 
 CAM_BOSS_D = 6.0
 CAM_BOSS_LEN = 30.0       # from local z = 0 back to local z = -CAM_BOSS_LEN (then clipped)
@@ -122,7 +131,7 @@ WIN_WIDE = 16.5           # plus-shaped window: half length of each arm
 # Letters on the bar front
 LETTER_DEPTH = 0.6
 LETTER_FONT_SIZE = 13.5   # font size giving about 10 mm cap height
-LETTER_X = 68.0
+LETTER_X = 85.0           # "B" at x = -85, "A" at x = +85
 LETTER_Z = 130.0
 FONT_PATH = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 
@@ -133,6 +142,16 @@ COUPON_T = 3.0
 COUPON_BOSS_H = 8.0
 COUPON_M3_X = -7.5
 COUPON_M2_X = 7.5
+
+# Check values
+TOWER_VOLUME = 158486.3   # tower must not change (mm^3)
+BED = 256.0               # Bambu Lab P1S bed side (E10)
+BED_MARGIN = 5.0          # margin at each edge of the bed (study 13.1)
+BOARD_WALL_MIN = 1.0      # least clearance from a camera board corner to an end wall
+# Camera image frame (X right, Y down, Z forward, looking out of the lens) in
+# camera local coordinates. The local frame of this script has X to the left
+# and Y up, so the image frame is the local frame turned 180 deg about Z.
+IMAGE_X_LOCAL = (-1.0, 0.0, 0.0)
 
 # Export
 STL_TOL = 0.02
@@ -145,12 +164,16 @@ OUT_DIR = Path(__file__).resolve().parent
 # --------------------------------------------------------------------------
 # Derived values
 # --------------------------------------------------------------------------
+# toe of each camera toward the other (E3): 11.768 deg for 250 / 600
 TOE = math.degrees(math.atan((BASELINE / 2) / CONVERGE_DIST))
 PCB_HOLES_XZ = [(px - PCB_W / 2, PCB_BOTTOM_Z + PCB_H - py) for px, py in PCB_HOLES_PX]
 PCB_BACK_Y = -PCB_STANDOFF
 PCB_FRONT_Y = PCB_BACK_Y - PCB_T
 CAM_HOLES = [(sx * CAM_HOLE_PITCH / 2, sy * CAM_HOLE_PITCH / 2) for sx in (-1, 1) for sy in (-1, 1)]
-CAMS = {"A": -1, "B": +1}
+# E2: camera B must be on the +X side of camera A's image frame (to the right
+# when looking out of the lens, toward the target). Looking out of the unit,
+# right is -x. So B is at sx = -1 (left as seen from the front), A at sx = +1.
+CAMS = {"A": +1, "B": -1}
 BIG = 1000.0
 
 
@@ -193,8 +216,19 @@ def rot_matrix(sx: int) -> np.ndarray:
     return rz(-sx * TOE) @ rx(PITCH) @ rx(90.0)
 
 
+def optical_centre(sx: int) -> np.ndarray:
+    """Optical centre OC of the camera on side sx (world)."""
+    return np.array([sx * BASELINE / 2, OC_Y, LENS_HEIGHT])
+
+
 def cam_origin(sx: int) -> np.ndarray:
-    return np.array([sx * BASELINE / 2, CAM_ORIGIN_Y, LENS_HEIGHT])
+    """Camera origin Pb (centre of the board back face): OC - R . (0, 0, OPTICAL_CENTRE_DEPTH)."""
+    return optical_centre(sx) - rot_matrix(sx) @ np.array([0.0, 0.0, OPTICAL_CENTRE_DEPTH])
+
+
+# y of the optical centres, chosen so that the y of Pb is CAM_ORIGIN_Y
+# (the y component of R . (0, 0, d) is the same for both sides)
+OC_Y = CAM_ORIGIN_Y + (rot_matrix(+1) @ np.array([0.0, 0.0, OPTICAL_CENTRE_DEPTH]))[1]
 
 
 def pose(shape: cq.Shape, sx: int) -> cq.Shape:
@@ -468,10 +502,17 @@ def check(tower, bar, coupon, mock, bar_printed, letters_ok) -> int:
     c.ok(worst < -1.0, f"M2 holes stay blind: deepest hole edge at y = {worst:.2f} (back face y = 0)")
 
     print("\n=== 5. Camera geometry ===")
-    oa, ob = cam_origin(-1), cam_origin(1)
-    da, db = rot_matrix(-1)[:, 2], rot_matrix(1)[:, 2]
+    sa, sb = CAMS["A"], CAMS["B"]
+    oa, ob = optical_centre(sa), optical_centre(sb)
+    da, db = rot_matrix(sa)[:, 2], rot_matrix(sb)[:, 2]
+    for n, sx in CAMS.items():
+        oc, pb = optical_centre(sx), cam_origin(sx)
+        print(f"      cam {n}: optical centre ({oc[0]:.3f}, {oc[1]:.3f}, {oc[2]:.3f}), "
+              f"origin Pb ({pb[0]:.3f}, {pb[1]:.3f}, {pb[2]:.3f})")
+    c.ok(all(abs(cam_origin(sx)[1] - CAM_ORIGIN_Y) < 1e-9 for sx in CAMS.values()),
+         f"camera origins at y = {CAM_ORIGIN_Y:.3f}")
     dist = np.linalg.norm(ob - oa)
-    c.ok(abs(dist - BASELINE) < 1e-6, f"origin distance {dist:.3f} mm")
+    c.ok(abs(dist - BASELINE) < 1e-6, f"optical centre distance {dist:.3f} mm (E1)")
     w0 = oa - ob
     a, b, cc, d, e = da @ da, da @ db, db @ db, da @ w0, db @ w0
     den = a * cc - b * b
@@ -480,12 +521,25 @@ def check(tower, bar, coupon, mock, bar_printed, letters_ok) -> int:
     pa, pb = oa + s * da, ob + t * db
     gap = np.linalg.norm(pa - pb)
     mid = (pa + pb) / 2
-    c.ok(gap < 1.0 and s > 0 and t > 0,
-         f"optical axes: closest gap {gap:.4f} mm, crossing at ({mid[0]:.2f}, {mid[1]:.2f}, {mid[2]:.2f}), "
-         f"{s:.1f} mm in front of the cameras")
+    centre = (oa + ob) / 2
+    ahead = centre[1] - mid[1]   # forward is -y
+    c.ok(gap < 1e-6 and s > 0 and t > 0 and abs(ahead - CONVERGE_DIST) < 1e-6
+         and abs(mid[0]) < 1e-6 and abs(mid[2] - LENS_HEIGHT) < 1e-6,
+         f"optical axes: closest gap {gap:.2e} mm, crossing at ({mid[0]:.3f}, {mid[1]:.3f}, {mid[2]:.3f}), "
+         f"{ahead:.3f} mm in front of the centre of the baseline (E3)")
     print(f"      TOE = {TOE:.3f} deg, axis A = ({da[0]:.4f}, {da[1]:.4f}, {da[2]:.4f}), "
           f"axis B = ({db[0]:.4f}, {db[1]:.4f}, {db[2]:.4f})")
-    c.ok(db[0] < 0 and da[0] > 0 and db[1] < 0 and db[2] < 0, "axes point forward, down, and toward x = 0")
+    c.ok(abs(da[2]) < 1e-12 and abs(db[2]) < 1e-12 and da[1] < 0 and db[1] < 0
+         and np.sign(da[0]) == -sa and np.sign(db[0]) == -sb,
+         "axes level (z = 0), point forward and toward x = 0 (E3)")
+    img_xa = rot_matrix(sa) @ np.array(IMAGE_X_LOCAL)
+    e2 = (ob - oa) @ img_xa / BASELINE
+    c.ok(e2 >= 0.9, f"E2: B on the +X side of A's image: dot(OC_B - OC_A, X_A) / {BASELINE:.0f} = {e2:.4f} "
+         f"(cos TOE = {math.cos(math.radians(TOE)):.4f}); image X of A = "
+         f"({img_xa[0]:.4f}, {img_xa[1]:.4f}, {img_xa[2]:.4f})")
+    loc_xa = rot_matrix(sa)[:, 0]
+    print(f"      (local X of A = R(A).(1,0,0) = ({loc_xa[0]:.4f}, {loc_xa[1]:.4f}, {loc_xa[2]:.4f}) "
+          f"points to the left looking out; dot with it = {(ob - oa) @ loc_xa / BASELINE:.4f})")
 
     print("\n=== 6. Bar screws ===")
     for x, z in BAR_SCREWS_XZ:
@@ -495,14 +549,41 @@ def check(tower, bar, coupon, mock, bar_printed, letters_ok) -> int:
 
     print("\n=== 7. Print bounding boxes ===")
     bb = bar_printed.BoundingBox()
-    c.ok(abs(bb.xlen - 244) < 0.05 and abs(bb.ylen - 42) < 0.05 and bb.zlen <= 25 and abs(bb.zmin) < 0.01,
+    bar_l, bar_w = bb.xlen, bb.ylen
+    c.ok(abs(bb.xlen - (BAR_X[1] - BAR_X[0])) < 0.05 and abs(bb.ylen - (BAR_Z[1] - BAR_Z[0])) < 0.05
+         and bb.zlen <= 25 and abs(bb.zmin) < 0.01,
          f"camera bar print box {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
+    # bar on the diagonal of the bed, BED_MARGIN at each edge (study 13.1, E10)
+    side = BED - 2 * BED_MARGIN
+    diag = (bar_l + bar_w) / math.sqrt(2)
+    l_max = math.sqrt(2) * side - bar_w
+    c.ok(diag <= side, f"P1S bed: (L + W) / sqrt(2) = {diag:.2f} <= {side:.0f} mm; "
+         f"L_max = {l_max:.2f} mm, spare length {l_max - bar_l:.2f} mm")
     bb = tower.BoundingBox()
     c.ok(abs(bb.xlen - 110) < 0.05 and abs(bb.ylen - 110) < 0.05 and abs(bb.zlen - 151) < 0.05 and abs(bb.zmin) < 0.01,
          f"tower box {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
+    c.ok(abs(tower.Volume() - TOWER_VOLUME) < 0.5,
+         f"tower volume {tower.Volume():.1f} mm^3 (must be {TOWER_VOLUME:.1f} +/- 0.5)")
     bb = coupon.BoundingBox()
     print(f"      coupon box {bb.xlen:.2f} x {bb.ylen:.2f} x {bb.zlen:.2f}")
     print(f"      letters engraved: {letters_ok}")
+
+    print("\n=== 8. Bar ends ===")
+    wall_in = BAR_X[1] - BAR_RIM_T
+    h = CAM_BOARD / 2
+    corner_x = max(abs(to_world(sx, (cx, cy, cz))[0]) for sx in CAMS.values()
+                   for cx in (-h, h) for cy in (-h, h) for cz in (0.0, CAM_BOARD_T))
+    back = box((-BIG, BIG), (-BIG, 0), (-BIG, BIG))
+    boss_x = 0.0
+    for sx in CAMS.values():
+        for hx, hy in CAM_HOLES:
+            bbx = pose(local_cyl(hx, hy, 0, -CAM_BOSS_LEN, CAM_BOSS_D), sx).intersect(back).BoundingBox()
+            boss_x = max(boss_x, abs(bbx.xmin), abs(bbx.xmax))
+    print(f"      outermost |x|: camera board corner {corner_x:.2f}, boss {boss_x:.2f} "
+          f"(end wall inner face {wall_in:.2f}, outer face {BAR_X[1]:.2f})")
+    c.ok(wall_in - corner_x > BOARD_WALL_MIN,
+         f"board corner to end wall inner face: {wall_in - corner_x:.2f} mm (> {BOARD_WALL_MIN:.1f})")
+    c.ok(boss_x < BAR_X[1], f"bosses stay inside the bar ends: {boss_x:.2f} < {BAR_X[1]:.2f}")
 
     print(f"\n{'ALL CHECKS PASSED' if c.fails == 0 else f'{c.fails} CHECK(S) FAILED'}")
     return c.fails
@@ -520,8 +601,8 @@ def export_all(tower, bar, bar_printed, coupon, mock):
 
     stl(tower, "enclosure-v1-tower.stl")
     step(tower, "enclosure-v1-tower.step")
-    stl(bar_printed, "enclosure-v1-camera-bar.stl")
-    step(bar_printed, "enclosure-v1-camera-bar.step")
+    stl(bar_printed, "enclosure-v1-camera-bar-r2.stl")
+    step(bar_printed, "enclosure-v1-camera-bar-r2.step")
     stl(coupon, "insert-test-coupon.stl")
 
     asm = cq.Assembly(name="enclosure-v1")
