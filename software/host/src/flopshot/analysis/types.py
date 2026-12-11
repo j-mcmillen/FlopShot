@@ -295,15 +295,34 @@ class Association:
 PositionMethod = Literal["stereo", "radius"]
 
 #: Why the position step gives no position for a ball image or a pair (section 8.3, cases that
-#: fail). ``non_finite``: a value of the observation is not a finite number, or the radius or
-#: the uncertainty is not positive. ``parallel``: the two lines of sight are almost parallel
-#: (the depth is not defined). ``behind_camera``: the lines of sight meet behind a camera, or
-#: the position is not in front of a camera. ``reprojection``: the RMS reprojection error of a
-#: stereo position is more than ``AnalysisSettings.reprojection_max_px``. ``no_pose``: the
-#: image of camera B without a camera calibration (the position of camera B in the unit frame
-#: is not known).
+#: fail). ``non_finite``: a value of the observation is not a finite number, the radius is not
+#: positive, or an uncertainty is negative. ``parallel``: the two lines of sight are almost
+#: parallel (the depth is not defined). ``behind_camera``: the lines of sight meet behind a
+#: camera, or the position is not in front of a camera. ``reprojection``: the reprojection
+#: chi-square of a stereo position is more than ``AnalysisSettings.reprojection_chi2_max``, or
+#: its RMS reprojection error is more than ``AnalysisSettings.reprojection_max_px``.
+#: ``no_pose``: an image of camera B without a usable position of camera B in the unit frame
+#: (no camera calibration for the two cameras, or a pose that is not valid). Added by the
+#: review of task V4-T3: ``no_lens``: the camera has no usable lens (an image size that is not
+#: positive, and no calibration of the camera). ``outside_image``: the circle cannot be a ball
+#: image of the camera (its centre is outside the image by more than its radius, or its radius
+#: is more than half the image height). ``large_sigma``: the reported uncertainty is more than
+#: the radius of the circle (the image tells nothing about the position). ``out_of_range``:
+#: the position is not between ``position_distance_min_m`` and ``position_distance_max_m``
+#: from camera A. ``no_flash``: a moving image without a flash number or a time. ``duplicate``:
+#: a second image or pair of a flash that already has a position (section 8.3 step 5).
 PositionFailureReason = Literal[
-    "non_finite", "parallel", "behind_camera", "reprojection", "no_pose"
+    "non_finite",
+    "parallel",
+    "behind_camera",
+    "reprojection",
+    "no_pose",
+    "no_lens",
+    "outside_image",
+    "large_sigma",
+    "out_of_range",
+    "no_flash",
+    "duplicate",
 ]
 
 
@@ -345,6 +364,12 @@ class BallPosition:
     #: The sum over the cameras of (``radius_residual_px`` / uncertainty of the radius)^2.
     #: ``None`` for the method ``"radius"``.
     radius_chi2: float | None = None
+    #: True if ``radius_chi2`` is more than ``AnalysisSettings.radius_chi2_max``: the radii of
+    #: the two images contradict the distance of the stereo position (for example a wrong pair
+    #: with a small reprojection error, or a saturated ball image). A marker for the quality
+    #: step; the step keeps the position. Always false for the method ``"radius"``. Added by the
+    #: review of task V4-T3.
+    radius_contradiction: bool = False
 
     @property
     def uncertainty_m(self) -> float:
@@ -391,6 +416,8 @@ class BallAtRest:
     #: The residuals of the position (as ``BallPosition``; additions of task V4-T3).
     reprojection_px: float | None = None
     radius_residual_px: Mapping[Camera, float] = field(default_factory=dict)
+    #: As ``BallPosition.radius_contradiction`` (added by the review of task V4-T3).
+    radius_contradiction: bool = False
 
     @property
     def uncertainty_m(self) -> float | None:
@@ -419,9 +446,19 @@ class BallPositions:
     unused: tuple[BallPosition, ...] = ()
     #: The ball images and pairs without a position, with the reason (addition of task V4-T3).
     failures: tuple[PositionFailure, ...] = ()
-    #: True if the step used the nominal lens (no camera calibration, or a calibration of
-    #: another image size, section 11.4). Then only camera A gives positions.
+    #: True if the camera calibration does not apply to the two cameras (no camera
+    #: calibration, or a calibration of another image size for one camera, section 11.4).
+    #: Then only camera A gives positions: with its calibrated lens if the calibration has the
+    #: image size of camera A (as the associate step), else with the nominal lens.
     nominal_lens: bool = False
+    #: True if ``moving`` has fewer than 2 positions: the fit cannot give a velocity from it.
+    #: The step keeps a single radius position in ``moving`` (method ``"radius"``); it is
+    #: also true for the method ``"none"`` (added by the review of task V4-T3).
+    too_few_positions: bool = False
+    #: ``Association.ambiguous`` and ``Association.reasons`` of the associate step, carried
+    #: here so that the later steps cannot lose them (added by the review of task V4-T3).
+    ambiguous: bool = False
+    ambiguous_reasons: tuple[str, ...] = ()
 
 
 # --- The output of the fit (section 8.4) --------------------------------------------------------
