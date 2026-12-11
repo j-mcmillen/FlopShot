@@ -6,12 +6,20 @@ The shots are the shots of the ``ci`` size of the sets ``full-driver`` (56 and 6
 ``full-wedges`` (39.5 and 28 m/s), at the scale 0.25 of the ``ci`` size, for the default profile
 (3 flashes, 1 before the impact, parallel cameras 0.10 m apart) and the study profile (7
 flashes, 2 before the impact, cameras 0.25 m apart and turned toward each other), at 0.5 m and
-0.7 m. The test uses the truth only to check the result.
+0.7 m. A few cases also at the full size (2 to 3 s each for the render and the detector). The
+test uses the truth only to check the result.
 
 A ball image is correct if the step gives it the flash number of the truth (a moving image) or
 marks it as the ball at rest (the ball before the impact). Merged regions (two ball images in
 one region) are not counted. An image that the step uses but that is not a ball image of the
 shot counts as wrong.
+
+The tests are rules, not a snapshot of the results (F3 of the review of PR #174):
+
+1. No wrong flash number without ``ambiguous``.
+2. The number of correct labels is at least the value measured with the detector 1.1.0 for that
+   case (a better detector or step can give more).
+3. A result with ``ambiguous`` says why (``Association.reasons``).
 """
 
 from __future__ import annotations
@@ -62,15 +70,15 @@ class Outcome:
 
 
 @cache
-def _rig(profile: str, distance_m: float):
+def _rig(profile: str, distance_m: float, scale: float):
     prof = profiles.PROFILES[profile]
-    rig, geometry = profiles.unit(prof, distance_m, SCALE)
+    rig, geometry = profiles.unit(prof, distance_m, scale)
     return prof, rig, geometry, Renderer(rig)
 
 
 @cache
-def _render(profile: str, distance_m: float, shot_name: str, objects: str):
-    prof, rig, geometry, renderer = _rig(profile, distance_m)
+def _render(profile: str, distance_m: float, shot_name: str, objects: str, scale: float = SCALE):
+    prof, rig, geometry, renderer = _rig(profile, distance_m, scale)
     sp = _shots()[shot_name]
     shot = ShotSpec(
         ball_speed_mps=sp.ball_speed_mps,
@@ -138,8 +146,10 @@ def _score(result, dets: list[FrameDetections], truth) -> Outcome:
     return Outcome(good, total, result.ambiguous, at_rest, lines)
 
 
-def _run(profile, distance_m, shot_name, objects="none", drop=None, impact=False) -> Outcome:
-    dets, flashes, cal, sizes, truth = _render(profile, distance_m, shot_name, objects)
+def _run(
+    profile, distance_m, shot_name, objects="none", drop=None, impact=False, scale=SCALE
+) -> tuple[Outcome, object]:
+    dets, flashes, cal, sizes, truth = _render(profile, distance_m, shot_name, objects, scale)
     if drop is not None:
         # A missed ball image in one camera: the moving image of flash ``drop`` of camera B.
         proj = next(f.images["b"] for f in truth.flashes if f.flash.flash == drop)
@@ -152,91 +162,110 @@ def _run(profile, distance_m, shot_name, objects="none", drop=None, impact=False
         )
         assert len(kept) == len(b.balls) - 1, "the image to drop is not in the detections"
         dets = [dets[0], replace(b, balls=kept)]
-    impact_us = LAUNCH_US if impact else None
+    # A realistic microphone time (F3 of the review): the impact is half the contact time
+    # (225 us) before the launch.
+    impact_us = LAUNCH_US - 225.0 if impact else None
     result = associate(dets, flashes, cal, image_sizes=sizes, impact_us=impact_us)
     out = _score(result, dets, truth)
     print(
-        f"{profile} {distance_m} m {shot_name} {objects} drop={drop} impact={impact}: "
-        f"{out.good}/{out.total} ambiguous={out.ambiguous} at_rest={out.at_rest}"
+        f"{profile} {distance_m} m {shot_name} {objects} drop={drop} impact={impact} "
+        f"scale={scale}: {out.good}/{out.total} ambiguous={out.ambiguous} "
+        f"reasons={result.reasons} at_rest={out.at_rest}"
     )
     for line in out.lines:
         print("   ", line)
-    return out
+    return out, result
 
 
-# The cases and the results of the step at the time of task V4-T2. "all": all ball images
-# correct. "ambiguous": no camera finds the ball at rest (the detector does not separate it from
-# the tee and the mat, or the first image after the impact is in one region with it), some flash
-# numbers are wrong, and the step reports ``ambiguous``.
-# "none": fewer than 2 separate moving images in each camera (3 flashes, 1 before the impact,
-# and a merged first image): the step associates nothing (no wrong number).
+def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -> None:
+    """The three rules of the module docstring. ``reasons``: codes that must be in
+    ``result.reasons`` (the measured cause of the flag)."""
+    wrong = [line for line in out.lines if "got None" not in line]
+    # Rule 1: no wrong flash number (and no image that is not a ball) without the flag.
+    assert out.ambiguous or not wrong, wrong
+    # Rule 2: at least the measured number of correct labels.
+    assert out.good >= at_least, out.lines
+    # Rule 3: a flag says why.
+    assert out.ambiguous == bool(result.reasons)
+    assert set(reasons) <= set(result.reasons), result.reasons
+
+
+# The cases, the correct labels measured with the detector 1.1.0 (scale 0.25), and the reasons of
+# the flag. Why the flags:
+# - default 0.5 and 0.7 driver-60: the first image after the impact is in one region with the
+#   ball at rest; one separate image in a camera: no line ("no-line"); without a hint the launch
+#   time is not known ("no-launch").
+# - default wedge-28: the same, and the second image is not separate either: no label.
+# - study 0.5: the detector does not find the ball at rest (it is in one region with the tee and
+#   the bright mat, a detector defect reported with the review fixes): "no-launch".
 CASES = [
-    ("default", 0.5, "driver-56", "all"),
-    ("default", 0.5, "driver-60", "none"),
-    ("default", 0.5, "wedge-40", "all"),
-    ("default", 0.5, "wedge-28", "none"),
-    ("default", 0.7, "driver-56", "all"),
-    ("default", 0.7, "driver-60", "none"),
-    ("default", 0.7, "wedge-40", "all"),
-    ("default", 0.7, "wedge-28", "none"),
-    ("study", 0.5, "driver-56", "ambiguous"),
-    ("study", 0.5, "driver-60", "ambiguous"),
-    ("study", 0.5, "wedge-40", "ambiguous"),
-    ("study", 0.5, "wedge-28", "all"),
-    ("study", 0.7, "driver-56", "all"),
-    ("study", 0.7, "driver-60", "all"),
-    ("study", 0.7, "wedge-40", "all"),
-    ("study", 0.7, "wedge-28", "all"),
+    ("default", 0.5, "driver-56", 6, ()),
+    ("default", 0.5, "driver-60", 4, ("no-line", "no-launch")),
+    ("default", 0.5, "wedge-40", 6, ()),
+    ("default", 0.5, "wedge-28", 0, ()),
+    ("default", 0.7, "driver-56", 6, ()),
+    ("default", 0.7, "driver-60", 2, ("no-line", "no-launch")),
+    ("default", 0.7, "wedge-40", 6, ()),
+    ("default", 0.7, "wedge-28", 0, ()),
+    ("study", 0.5, "driver-56", 0, ("no-launch",)),
+    ("study", 0.5, "driver-60", 0, ("no-launch",)),
+    ("study", 0.5, "wedge-40", 10, ("no-launch",)),
+    ("study", 0.5, "wedge-28", 9, ("no-launch",)),
+    ("study", 0.7, "driver-56", 11, ()),
+    ("study", 0.7, "driver-60", 10, ()),
+    ("study", 0.7, "wedge-40", 12, ()),
+    ("study", 0.7, "wedge-28", 10, ()),
 ]
 
 
-def _check(out: Outcome, expect: str) -> None:
-    if expect == "all":
-        assert out.good == out.total, out.lines
-        assert out.total > 0
-    elif expect == "ambiguous":
-        assert out.ambiguous, out.lines
-        assert not any("not a ball image" in line for line in out.lines)
-    elif expect == "none":
-        assert out.good <= out.total
-        assert all("got None" in line for line in out.lines), out.lines
-    else:
-        raise AssertionError(expect)
-
-
-@pytest.mark.parametrize(("profile", "distance_m", "shot_name", "expect"), CASES)
-def test_the_ball_images_get_the_flash_numbers_of_the_truth(profile, distance_m, shot_name, expect):
-    _check(_run(profile, distance_m, shot_name), expect)
+@pytest.mark.parametrize(("profile", "distance_m", "shot_name", "at_least", "reasons"), CASES)
+def test_the_ball_images_get_the_flash_numbers_of_the_truth(
+    profile, distance_m, shot_name, at_least, reasons
+):
+    _check(*_run(profile, distance_m, shot_name), at_least, reasons)
 
 
 @pytest.mark.parametrize(
-    ("shot_name", "expect"),
-    # driver-60: the image of the first flash after the impact is not found (not separate from
-    # the tee and the mat); an image of that flash or of the flash after the last image are
-    # almost equally probable: ambiguous.
-    [("driver-56", "all"), ("driver-60", "ambiguous"), ("wedge-40", "all")],
+    ("profile", "distance_m", "shot_name", "at_least", "reasons"),
+    [
+        # Full size (about 2.5 s each). Study 0.5 m: the detector does not find the ball at rest
+        # at the full size either.
+        ("default", 0.5, "driver-56", 6, ()),
+        ("study", 0.5, "driver-56", 0, ("no-launch",)),
+        ("study", 0.7, "driver-56", 11, ()),
+    ],
 )
-def test_the_impact_time_of_the_microphone_gives_the_flash_numbers_without_the_ball_at_rest(
-    shot_name, expect
-):
+def test_the_rules_hold_at_the_full_size(profile, distance_m, shot_name, at_least, reasons):
+    _check(*_run(profile, distance_m, shot_name, scale=1.0), at_least, reasons)
+
+
+@pytest.mark.parametrize(
+    ("shot_name", "at_least"),
+    [("driver-56", 6), ("driver-60", 0), ("wedge-40", 10), ("wedge-28", 9)],
+)
+def test_the_impact_time_of_the_microphone_helps_without_the_ball_at_rest(shot_name, at_least):
     # The study profile at 0.5 m: the detector does not find the ball at rest. The impact time
-    # (here the exact launch time of the truth) fixes the first flash number.
-    _check(_run("study", 0.5, shot_name, impact=True), expect)
+    # of the microphone (225 us before the launch) gives a window of the launch time (+-600 us).
+    # driver-60: the launch is near a flash, the window has two possible first flashes: the
+    # result keeps the flag.
+    _check(*_run("study", 0.5, shot_name, impact=True), at_least)
 
 
 def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images():
-    out = _run("study", 0.7, "driver-56", drop=4)
-    assert out.good == out.total, out.lines
+    out, result = _run("study", 0.7, "driver-56", drop=4)
+    _check(out, result, 10)
+    assert not out.ambiguous
 
 
 @pytest.mark.parametrize(
-    ("profile", "distance_m", "expect"),
-    [("default", 0.5, "ambiguous"), ("study", 0.7, "all")],
+    # Measured: default 2 of 3 (flagged), study 9 of 9 (two ball images are covered by spheres).
+    ("profile", "distance_m", "at_least"),
+    [("default", 0.5, 2), ("study", 0.7, 9)],
 )
-def test_round_bright_static_objects_are_not_ball_images_of_the_shot(profile, distance_m, expect):
+def test_round_bright_static_objects_are_not_ball_images_of_the_shot(profile, distance_m, at_least):
     # The background of the set ``difficult-round``: a wall, edges and five spheres, three of
     # them near the ball (``plan.NEAR_ROUND_OBJECTS``). The spheres get the light of all the
     # flashes: they are as bright as a ball at rest or brighter.
-    out = _run(profile, distance_m, "driver-56", objects="round")
+    out, result = _run(profile, distance_m, "driver-56", objects="round")
     assert not any("not a ball image" in line for line in out.lines), out.lines
-    _check(out, expect)
+    _check(out, result, at_least)

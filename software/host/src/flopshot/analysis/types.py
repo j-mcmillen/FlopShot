@@ -273,5 +273,9 @@ class Association:
     club: Mapping[Camera, tuple[ClubImage, ...]]
     #: The ball observations that the step did not use (the review queue can show them).
     rejected: tuple[BallObservation, ...]
-    #: True if two assignments of the flash numbers were almost equally good (step 5).
+    #: True if two assignments of the flash numbers were almost equally good (step 5), or if
+    #: the evidence does not fix the flash numbers (``reasons``).
     ambiguous: bool
+    #: Why ``ambiguous`` is set: short codes (``rival``, ``no-line``, ``no-launch``,
+    #: ``launch-at-flash``, ``unused-on-path``, ``search-limit``). Empty if not ambiguous.
+    reasons: tuple[str, ...] = ()

@@ -683,7 +683,7 @@ def test_the_settings_have_the_benchmark_fields():
     # line is worth (F1 of the review: the penalty 3 > the image weight 2).
     assert s.unused_on_path_penalty > s.image_weight
     assert s.missing_image_penalty > s.image_weight
-    assert 0 < s.search_budget and 0 < s.lines_evaluated_max
+    assert s.search_budget > 0 and s.lines_evaluated_max > 0
 
 
 def test_the_new_modules_do_not_import_qt():

@@ -1374,6 +1374,7 @@ def associate(
     used: set[int] = set()
     rest_counts: dict[Camera, int] = {}
     ambiguous = False
+    reasons: list[str] = []
 
     for frame_no in sorted({f for _, f in dets} | set(by_frame)):
         frame_flashes = by_frame.get(frame_no, [])
@@ -1430,19 +1431,20 @@ def associate(
             width = 2.0 * settings.impact_sigma_us * 1e-6
             impact_window = (launch - width, launch + width)
         joints = _joint(frames, hyps, epipolar, impact_window, settings, cal)
-        best, amb = _select(joints, radar_ball_speed_mps, radar_ball_speed_sigma_mps, settings)
+        best, rival = _select(joints, radar_ball_speed_mps, radar_ball_speed_sigma_mps, settings)
+        why: list[str] = ["rival"] if rival else []
         chosen = best.hyps
         has_line = any(h.line is not None for h in chosen.values())
         has_label = any(h.assignment for h in chosen.values())
         if has_label and not has_line:
             # One moving image in each camera: no speed, thus the missing images cannot be
             # predicted. The number from the ball at rest is given with the flag.
-            amb = True
+            why.append("no-line")
         if has_label and best.window_s is None:
             # No ball at rest and no hint of the launch time: nothing fixes the first flash
             # number (an image can also be the ball at rest lit by one flash, and the detector
             # can miss the ball at rest). Section 8.2 step 5.
-            amb = True
+            why.append("no-launch")
         if has_label and best.window_s is not None and best.window_s[0] == best.window_s[1]:
             # The launch at the time of a flash: the image of that flash is in the region of
             # the ball at rest, and the step cannot tell if that flash lit the ball at rest or
@@ -1452,12 +1454,13 @@ def associate(
             flash_near = [j for j, t in enumerate(times_s) if abs(float(t) - launch) < near]
             labelled = {j for h in chosen.values() for j in h.assignment.values()}
             if any(j in labelled for j in flash_near):
-                amb = True
+                why.append("launch-at-flash")
         if best.unexplained:
-            amb = True  # an unused image on the path: the evidence is not consistent
+            why.append("unused-on-path")  # the evidence is not consistent
         if has_label and not all(frames[c].complete for c in CAMERAS):
-            amb = True  # the search stopped at its budget
-        ambiguous = ambiguous or amb
+            why.append("search-limit")  # the search stopped at its budget
+        reasons.extend(r for r in why if r not in reasons)
+        ambiguous = ambiguous or bool(why)
         images: dict[Camera, dict[int, BallImage]] = {}
         for cam in CAMERAS:
             h = chosen[cam]
@@ -1505,4 +1508,5 @@ def associate(
         club={c: tuple(club[c]) for c in CAMERAS},
         rejected=rejected,
         ambiguous=ambiguous,
+        reasons=tuple(reasons),
     )
