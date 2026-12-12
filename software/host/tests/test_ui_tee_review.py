@@ -221,6 +221,38 @@ def test_the_preview_warns_on_another_image_size_and_clamps_the_zone(
     window.close()
 
 
+def test_save_sends_the_rotation_of_each_camera_with_a_zone(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review F6: the zones are stored with the rotation of the camera."""
+    app = rig.start()
+    turns = {"a": 180, "b": 0}
+    monkeypatch.setattr(rig.proxy, "camera_settings", lambda c: {"rotation": turns[c]})
+    window = _preview(rig, monkeypatch, None)
+    window.zone_rows["a"].spins["cx"].setValue(600.0)
+    window.save_zones_button.click()
+    sent = tee_commands(app)[-1]
+    assert sent.config.rotations == {"a": 180}  # camera B has no zone
+    window.close()
+
+
+def test_the_preview_tells_to_set_a_zone_of_another_rotation_again(
+    rig: UiRig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review F6: a remembered zone that was saved with rotation 0, the camera now turns its
+    frames by 180 degrees."""
+    rig.proxy.remembered_tee_watch = cmd.SetTeeWatch(
+        True, TeeWatchConfig(zones={"a": ZONE}, rotations={"a": 0})
+    )
+    monkeypatch.setattr(rig.proxy, "camera_settings", lambda c: {"rotation": 180})
+    rig.start()
+    window = _preview(rig, monkeypatch, None)
+    text = window.tee_label.text()
+    assert "The tee zone of camera A was saved with the rotation 0 degrees" in text
+    assert "now turns its frames by 180 degrees" in text and "Set the zone again" in text
+    window.close()
+
+
 def test_a_typed_zone_outside_the_image_is_written_back_clamped(
     rig: UiRig, monkeypatch: pytest.MonkeyPatch
 ) -> None:

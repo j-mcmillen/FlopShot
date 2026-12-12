@@ -19,11 +19,13 @@ measured) read() gives True and an empty frame. `watch` does not count such a fr
 frame (reader.py `is_empty_read`: all pixels 0 and a long read). A fast frame with all
 pixels 0 is a real dark frame and counts.
 
-Measured on the 0C45:636D cameras (11 December 2026, fix-round evidence): with Focus Auto
-the frames stop in YUY2 1280x800 10 fps and MJPG 1280x800 30 fps. In MJPG 1280x800 at 60
-and 120 fps the frames often go on (Focus reads back Auto): set(CAP_PROP_AUTOFOCUS, 1)
-through OpenCV did not stop them in 7 of 7 tries at 120 fps; the device call
-IAMCameraControl Set(Focus, Auto) alone stopped them in 5 of 5 tries.
+Measured on the two 0C45:636D cameras (11 December 2026, DSHOW): with Focus Auto the frames
+stop in YUY2 1280x800 10 fps (11 of 11 tries) and MJPG 1280x800 30 fps (4 of 4). In MJPG
+1280x800 at 120 fps the frames often go on, while Focus reads back Auto:
+set(CAP_PROP_AUTOFOCUS, 1) through OpenCV stopped them in 1 of 13 tries, the device call
+IAMCameraControl Set(Focus, Auto) alone in 6 of 7 tries. At 60 fps: 2 of 4 tries through
+OpenCV. The exposure value, automatic exposure and the order of the earlier calls made no
+difference; both camera units show it. Thus the check tries the device call first.
 """
 
 from __future__ import annotations

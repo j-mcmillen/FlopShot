@@ -66,7 +66,12 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
-from flopshot.cameras.rotation import ROTATIONS, load_rotation, save_rotation
+from flopshot.cameras.rotation import (
+    ROTATIONS,
+    load_rotation,
+    rotations_differ_text,
+    save_rotation,
+)
 from flopshot.core import commands as cmd
 from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
@@ -700,9 +705,25 @@ class CamerasTab(QWidget):
     def __init__(self, window: SettingsWindow) -> None:
         super().__init__(window)
         self.boxes = {c: CameraBox(window, c, self) for c in CAMERAS}
-        layout = QHBoxLayout(self)
+        boxes = QHBoxLayout()
         for c in CAMERAS:
-            layout.addWidget(self.boxes[c], 1)
+            boxes.addWidget(self.boxes[c], 1)
+            self.boxes[c].rotation.currentIndexChanged.connect(self.check_rotations)
+        # Review F6: a warning when the stored rotations of camera A and camera B differ.
+        self.rotation_warning = QLabel("", self)
+        self.rotation_warning.setObjectName("rotation_warning")
+        self.rotation_warning.setWordWrap(True)
+        self.rotation_warning.setStyleSheet("font-weight: bold; color: #b06000;")
+        layout = QVBoxLayout(self)
+        layout.addLayout(boxes, 1)
+        layout.addWidget(self.rotation_warning)
+        self.check_rotations()
+
+    def check_rotations(self, _index: int = 0) -> None:
+        a = int(self.boxes["a"].rotation.currentData())
+        b = int(self.boxes["b"].rotation.currentData())
+        self.rotation_warning.setText("" if a == b else rotations_differ_text(a, b))
+        self.rotation_warning.setVisible(a != b)
 
 
 TEE_FLASH_TEXT = (

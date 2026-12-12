@@ -23,6 +23,9 @@ radius (the global range applies) and the window says "Put a ball on the tee to 
 The preview detector itself uses the global range, so it can measure a new ball size. When
 the image size of a camera differs from the size of its saved zone, the window says so; a
 zone outside the image is clamped to the image and shown as not saved (review finding m3).
+Save also sends the rotation of each camera (0 or 180 degrees, cameras/rotation.py). When a
+camera now turns its frames by another angle than when its zone was saved, the window tells
+the user to set the zone again; the core does not use that zone (review F6).
 
 The window reads the frames with ``latest_frame(camera)`` from a QTimer in the UI thread. It
 never touches the link, the camera services or the storage. It decodes and paints a camera
@@ -36,7 +39,7 @@ import contextlib
 import math
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -65,8 +68,10 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.cameras.payload import jpeg_info
+from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import commands as cmd
-from flopshot.teewatch.types import CameraId, TeeView, TeeZone
+from flopshot.teewatch.limits import checked_rotation
+from flopshot.teewatch.types import CameraId, TeeView, TeeWatchConfig, TeeZone
 from flopshot.ui import tee_settings as tee
 from flopshot.ui.focus import BestFocus, focus_value
 from flopshot.ui.status import can_be_armed
@@ -648,7 +653,33 @@ class PreviewWindow(QDialog):
             self.tee_label.setText(REMEMBERED_TEXT)
         for c, size in self._image_sizes.items():
             self._check_size(c, size)
+        self._check_rotations(base.config)
         self._configure_detector()
+
+    def camera_rotation(self, camera: CameraId) -> int | None:
+        """The rotation of the frames of an open camera (its settings), or None."""
+        settings_of = getattr(self.proxy, "camera_settings", None)
+        if not callable(settings_of):
+            return None
+        try:
+            settings = settings_of(camera)
+        except Exception:
+            return None
+        if not isinstance(settings, Mapping):
+            return None
+        return checked_rotation(settings.get("rotation"))
+
+    def _check_rotations(self, config: TeeWatchConfig) -> None:
+        """Review F6: a zone that was saved with another rotation of the camera is at the
+        wrong place. Tell the user to set it again (the core does not use it)."""
+        texts: list[str] = []
+        for c in CAMERAS:
+            saved = config.rotations.get(c)
+            now = self.camera_rotation(c)
+            if c in config.zones and saved is not None and now is not None and saved != now:
+                texts.append(zone_rotation_text(c, saved, now))
+        if texts:
+            self.tee_label.setText(" ".join(texts))
 
     def _feed_detector(self, camera: CameraId, now: float) -> None:
         image = self.feeds[camera].image
@@ -768,7 +799,8 @@ class PreviewWindow(QDialog):
             else:
                 refs[c] = r
         sizes = {c: self._image_sizes[c] for c in CAMERAS if c in self._image_sizes}
-        command = tee.with_zones(self.proxy, zones, refs, sizes)
+        rotations = {c: r for c in CAMERAS if (r := self.camera_rotation(c)) is not None}
+        command = tee.with_zones(self.proxy, zones, refs, sizes, rotations)
         if self.proxy.command(command) is False:
             self.tee_label.setText("No session: not sent.")
             return

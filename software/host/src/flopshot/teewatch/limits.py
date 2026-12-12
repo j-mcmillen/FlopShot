@@ -28,6 +28,8 @@ FLASH_MIN_DELTA_MIN = 1.0
 BALL_R_MAX_PX = 400.0
 #: Largest image side (px) of a remembered image size.
 IMAGE_SIDE_MAX_PX = 65535
+#: The rotations of a camera (degrees; the same values as cameras/rotation.py).
+ROTATIONS: tuple[int, ...] = (0, 180)
 
 
 def finite(value: Any) -> bool:
@@ -61,6 +63,13 @@ def checked_size(value: Any) -> tuple[int, int] | None:
             return None
         out.append(side)
     return out[0], out[1]
+
+
+def checked_rotation(value: Any) -> int | None:
+    """The rotation of a camera (0 or 180 degrees) as an int, or None."""
+    if not finite(value) or float(value) != int(value):
+        return None
+    return int(value) if int(value) in ROTATIONS else None
 
 
 def checked_config(config: TeeWatchConfig) -> tuple[TeeWatchConfig, list[str]]:
@@ -124,11 +133,21 @@ def checked_config(config: TeeWatchConfig) -> tuple[TeeWatchConfig, list[str]]:
         else:
             problems.append(f"bad image size {size!r} for camera {cam!r}: ignored")
 
+    rotations: dict[CameraId, int] = {}
+    raw_rotations = config.rotations if isinstance(config.rotations, Mapping) else {}
+    for cam, rotation in raw_rotations.items():
+        good_rotation = checked_rotation(rotation)
+        if cam in CAMERAS and good_rotation is not None:
+            rotations[cam] = good_rotation
+        else:
+            problems.append(f"bad rotation {rotation!r} for camera {cam!r}: ignored")
+
     out = dataclasses.replace(
         config,
         zones=zones,
         ball_r_ref_px=refs,
         image_sizes=sizes,
+        rotations=rotations,
         lit=bool(config.lit),
         **values,
     )

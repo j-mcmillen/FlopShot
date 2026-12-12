@@ -802,6 +802,26 @@ def test_the_rotation_control_stores_the_rotation_at_once(
     assert combo is not None and combo.currentData() == 180
 
 
+def test_the_cameras_tab_warns_when_the_rotations_of_a_and_b_differ(
+    parent: QWidget, proxy: FakeProxy, tmp_path: Path
+) -> None:
+    """Review F6."""
+    parent.store = store_at(tmp_path)  # type: ignore[attr-defined]
+    window = open_window(parent, proxy)
+    warning = window.cameras_tab.rotation_warning
+    assert warning.text() == "" and warning.isHidden()
+    combo = window.findChild(QComboBox, "camera_a_rotation")
+    assert combo is not None
+    combo.setCurrentIndex(1)
+    assert "Camera A turns its frames by 180 degrees and camera B by 0 degrees" in warning.text()
+    assert not warning.isHidden()
+    other = window.findChild(QComboBox, "camera_b_rotation")
+    assert other is not None
+    other.setCurrentIndex(1)
+    assert warning.text() == "" and warning.isHidden()
+    window.close()
+
+
 def test_the_rotation_control_without_a_store_is_disabled(
     parent: QWidget, proxy: FakeProxy
 ) -> None:

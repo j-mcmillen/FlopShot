@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from flopshot.cameras.interface import CameraId, CameraMode, Frame
+from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -1084,6 +1085,18 @@ class Core:
         self._camera_settings[camera] = dict(settings) if isinstance(settings, dict) else None
         self._settings_after_frame.add(camera)
         self._write_session_cameras()
+        self._check_rotations()
+
+    def _check_rotations(self) -> None:
+        """A warning when camera A and camera B turn their frames by different angles
+        (review F6): with two cameras in the same enclosure, this is usually a wrong setting."""
+        rotations = {
+            c: (s or {}).get("rotation") for c, s in self._camera_settings.items() if s is not None
+        }
+        a, b = rotations.get("a"), rotations.get("b")
+        if a is None or b is None or a == b:
+            return
+        self.warn("cameras", rotations_differ_text(a, b))
 
     def _write_session_cameras(self) -> None:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)

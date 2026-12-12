@@ -54,10 +54,11 @@ the frames after a short settle time. More than TRIGGER_STREAM_FPS plus
 `trigger_rate_hz` (the watch frames, set by the camera service) frames each second means
 that the camera did not take the trigger mode: then the layer sets the stream flag again
 and reports "verified" False. Measured on the 0C45:636D cameras (11 December 2026): in
-MJPG 1280x800 at 60 and 120 fps the frames often went on with Focus Auto, and through
-OpenCV set(CAP_PROP_AUTOFOCUS, 1) they never stopped at 120 fps; the device call alone
-stopped them. The frames that the check reads are not lost: read() gives them later, with
-their own times (a real trigger can come during the check).
+MJPG 1280x800 at 120 fps the frames often went on with Focus Auto (through OpenCV they
+stopped in 1 of 13 tries, with the device call alone in 6 of 7); in YUY2 1280x800 10 fps
+(the default mode) they stopped in each try (probe/trigger.py). The frames that the check
+reads are not lost: read() gives them later, with their own times (a real trigger can come
+during the check). The check makes set_mode("trigger") take about 1.4 s.
 
 Close: the layer sets the stream mode again whenever Focus does not have the confirmed
 stream flag of the model (also after a failed change to the stream mode). If the program

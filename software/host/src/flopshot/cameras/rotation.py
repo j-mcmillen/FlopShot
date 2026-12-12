@@ -44,6 +44,24 @@ def check_rotation(value: object) -> int:
     return number
 
 
+def rotations_differ_text(a: object, b: object) -> str:
+    """The warning when camera A and camera B have different rotations (review F6)."""
+    return (
+        f"Camera A turns its frames by {a} degrees and camera B by {b} degrees. Both cameras "
+        "of the enclosure are usually mounted the same way: check the rotation of each camera "
+        "(settings window, Cameras tab). A change applies at the start of the next session."
+    )
+
+
+def zone_rotation_text(camera: str, saved: int, now: int) -> str:
+    """The message for a tee zone that was saved with another camera rotation (review F6)."""
+    return (
+        f"The tee zone of camera {camera.upper()} was saved with the rotation {saved} degrees, "
+        f"but the camera now turns its frames by {now} degrees. The zone is not used. Set the "
+        "zone again in the setup preview, then push Save tee zones."
+    )
+
+
 def turn_grey(image: np.ndarray, rotation: int) -> np.ndarray:
     """A new C-contiguous copy of a 2-D grey image, turned by `rotation` degrees."""
     if rotation == 0:

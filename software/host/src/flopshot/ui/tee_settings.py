@@ -32,7 +32,7 @@ from dataclasses import fields, replace
 from typing import Any, Protocol
 
 from flopshot.core.commands import SetTeeWatch
-from flopshot.teewatch.limits import checked_config, checked_size
+from flopshot.teewatch.limits import checked_config, checked_rotation, checked_size
 from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,8 @@ def config_to_json(config: TeeWatchConfig) -> dict[str, Any]:
             out[f.name] = {cam: float(r) for cam, r in value.items()}
         elif f.name == "image_sizes":
             out[f.name] = {cam: [int(size[0]), int(size[1])] for cam, size in value.items()}
+        elif f.name == "rotations":
+            out[f.name] = {cam: int(rotation) for cam, rotation in value.items()}
         else:
             out[f.name] = value
     return out
@@ -130,8 +132,16 @@ def config_from_json(raw: Any) -> TeeWatchConfig:
             if size is not None:
                 sizes[cam] = size
         changes["image_sizes"] = sizes
+    rotations_raw = raw.get("rotations")
+    if isinstance(rotations_raw, Mapping):
+        rotations: dict[CameraId, int] = {}
+        for cam in CAMERA_IDS:
+            rotation = checked_rotation(rotations_raw.get(cam))
+            if rotation is not None:
+                rotations[cam] = rotation
+        changes["rotations"] = rotations
     for f in fields(config):
-        if f.name in ("zones", "ball_r_ref_px", "image_sizes") or f.name not in raw:
+        if f.name in ("zones", "ball_r_ref_px", "image_sizes", "rotations") or f.name not in raw:
             continue
         default = getattr(config, f.name)
         value = raw[f.name]
@@ -211,11 +221,12 @@ def with_zones(
     zones: Mapping[CameraId, TeeZone | None],
     ball_r_ref_px: Mapping[CameraId, float] | None = None,
     image_sizes: Mapping[CameraId, tuple[int, int]] | None = None,
+    rotations: Mapping[CameraId, int] | None = None,
 ) -> SetTeeWatch:
     """The ``SetTeeWatch`` that the setup preview sends: the base with these zones, the ball
-    radius that the preview measured and the image size of each camera with a zone (review
-    findings M2 and m3; a camera without a measured ball has no reference radius: the global
-    radius range applies).
+    radius that the preview measured, the image size and the rotation of each camera with a
+    zone (review findings M2 and m3; a camera without a measured ball has no reference
+    radius: the global radius range applies).
 
     Saving a zone turns the tee watcher on (contract section 3: off until the owner sets a
     zone), except when the user turned it off in this session. Without a zone it is off:
@@ -229,7 +240,10 @@ def with_zones(
     sizes = {cam: size for cam, size in (image_sizes or {}).items() if cam in clean}
     explicitly_off = source == "session" and not base.enabled and bool(base.config.zones)
     enabled = bool(clean) and not explicitly_off
-    config = replace(base.config, zones=clean, ball_r_ref_px=refs, image_sizes=sizes)
+    turns = {cam: int(r) for cam, r in (rotations or {}).items() if cam in clean}
+    config = replace(
+        base.config, zones=clean, ball_r_ref_px=refs, image_sizes=sizes, rotations=turns
+    )
     return SetTeeWatch(enabled, checked_config(config)[0])
 
 
