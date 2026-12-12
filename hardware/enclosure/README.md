@@ -8,7 +8,8 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 
 ## Status
 
-No person printed the parts at this time. No person measured the board or the cameras.
+No person measured the board.
+The owner has a unit with the two cameras in a camera bar. A camera calibration measured the arrangement of its cameras on 12 December 2026 (section "Measured arrangement"). This file does not record which parts the owner printed.
 The dimensions of the board come from the KiCad files of revision N.
 The dimensions of the camera come from the drawing in the manual of the Innomaker U20CAM-9281M.
 The positions of the cameras come from [the camera geometry study](../../software/docs/camera-geometry-study.md), section 13 (requirements E1 to E4 and E10). The camera bar is revision 2. Revision 1 had a baseline of 200 mm and is not in this folder.
@@ -47,6 +48,21 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 - The study gives a height of 100 mm above the mat (E4). The bar holds the optical centres 130 mm above the ground. This is 100 mm above a mat that is 30 mm thick, when the unit is on the floor.
 - If the unit is at the level of the top of the mat, the height is 130 mm. The study gives a pass at 100 mm and a fail at 200 mm for the view of the calibration fixture at 0.5 m. No calculation exists for 130 mm. To change the height, change `LENS_HEIGHT` and the bar.
 - The strobe is approximately 100 mm below the baseline. The study used a strobe 50 mm above it (E6, first value).
+
+### Measured arrangement
+
+A camera calibration of the unit of the owner gave these values on 12 December 2026 (issue #75: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper, room light, no 850 nm filters). The standard deviation is in brackets.
+
+| Parameter | Measured | Design |
+| --- | --- | --- |
+| Baseline | 245.6 mm (0.3) | 250 mm |
+| Turn of each camera toward the centre | 12.0 degrees (camera A) and 10.8 degrees (camera B) (0.06) | 11.77 degrees |
+| The two optical axes cross | 0.61 m in front of the baseline | 0.60 m |
+| Tilt of each camera | 0.1 degree down and 0.0 degree (one view of the target on its holder) | 0 degrees |
+| Height of the optical centres above the ground | 123 mm and 127 mm (the same view) | 130 mm |
+
+- The baseline is 4.4 mm less than the design. A possible cause is the value `OPTICAL_CENTRE_DEPTH` (10 mm, first value): with a turn of 11.77 degrees, an optical centre that is 10.8 mm farther to the front gives 4.4 mm less baseline. This is a calculation. No person measured the position of the optical centre.
+- The analysis must use the measured values of the camera calibration, not the design values.
 
 ## Hardware
 

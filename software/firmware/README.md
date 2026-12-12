@@ -9,7 +9,7 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 The firmware is version 0.6.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
 
-**Nobody has run this version on hardware.** CI builds version 0.6.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"). The build of version 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
+**Version 0.6.0 ran on the controller board alone on 12 December 2026: the start, the console and the link (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar of this version on hardware.** CI builds version 0.6.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"). The build of version 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions or the radar on a board.
 
 - It sets the flash command (GPIO8) and ARM (GPIO9) to low before all other work.
 - It reports the chip, the flash size, the PSRAM size and the reset reason.
@@ -32,6 +32,21 @@ The firmware is version 0.6.0. It operates the strobe, the cameras, the micropho
 The radar detection (version 0) is a **placeholder**. It finds more signal power than usual. It does not find a club. Do not use it to decide that the club detection operates.
 
 The owner loaded the bring-up build (0.1.0) on the controller board on 6 December 2026. The command `info` reported an ESP32-S3 (revision 0.2), 16 MB of flash and 8 MB of octal PSRAM. This is the N16R8 module that the board design assumes.
+
+### First run on hardware
+
+On 12 December 2026 the CI build of version 0.6.0 (commit 613d659 of `main`) was loaded on the controller board of the owner with `flopshot-firmware-update`. The timing and strobe board was not attached. The computer has Windows 10 (driver `usbser.sys`).
+
+- The firmware starts and sends the `hello` record: `fw` 0.6.0, `proto` 4, `ring_s` 16.
+- `flopshot-link-check` with DTR 0 and RTS 0 gave no error. The open of the port did not reset the controller.
+- 50 of 50 `clock` requests got an ack. The round trip was 0.76 ms to 1.97 ms (median 1.73 ms).
+- `get` gave 24 settings. The ack came in 6.3 ms.
+- A dump of 10 s was complete: 942 of 942 radar records, 3 509 946 bytes in 12.0 s (291 kB/s). This is 0.73 s of radar data for each second: the dump is slower than real time.
+- A `stop` during the dump got its ack in 42 ms.
+- On Windows, a change of RTS alone does not go to the chip: `usbser.sys` sends the RTS state only together with a write of DTR. A program that resets the chip with RTS must write DTR after each change of RTS (esptool does this).
+- The build 0.1.0 has the flash size 4 MB in its image header. Its start messages show the warning "Detected size(16384k) larger than the size in the binary image header(4096k)". The image header of 0.6.0 also has 4 MB. The start messages of 0.6.0 were not examined.
+
+These values are from one run on one computer.
 
 ## Console commands
 
@@ -356,7 +371,7 @@ On the first board with the timing and strobe board, measure the false edges tha
 
 ## Known limits
 
-- Nobody has run this version on hardware.
+- Only the start, the console and the link of this version ran on hardware (section "First run on hardware"). Nobody has run the strobe functions, the camera functions, the microphone or the radar on hardware.
 - 0.5.0: the watch frames, the watch flashes and the ball gate were not run on a board. The jitter of the frame times and the time from `ball present` to the `ack` are not measured.
 - 0.5.0: a watch frame that is late by a quarter period or less comes late. The firmware skips a frame that is late by more. Frames are late only if the work of a frame takes longer than one period, for example `shutter_timeout_us` near `period_us`, or a slow link when the sequencer sends a `state` or `watch` record.
 - 0.5.0: the sequencer finds the end of the arm time within 50 ms. A trigger in this time with the gate open starts a shot that has no flash (as 0.4.0).
