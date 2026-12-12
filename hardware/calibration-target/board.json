@@ -46,5 +46,26 @@
     28,
     29,
     30
+  ],
+  "variants": [
+    {
+      "name": "bottom",
+      "pattern_face": "bottom",
+      "pattern_face_z_mm": 0.0,
+      "mapping": "x = margin + u, y = margin + v",
+      "white_stl": "calibration-target-white.stl",
+      "black_stl": "calibration-target-black.stl",
+      "face_png": "calibration-target-face.png",
+      "print_view_png": "calibration-target-print-view.png"
+    },
+    {
+      "name": "top",
+      "pattern_face": "top",
+      "pattern_face_z_mm": 5.0,
+      "mapping": "x = margin + u, y = plate_h - margin - v",
+      "white_stl": "calibration-target-top-white.stl",
+      "black_stl": "calibration-target-top-black.stl",
+      "face_png": "calibration-target-top-face.png"
+    }
   ]
 }

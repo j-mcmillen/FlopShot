@@ -2,9 +2,12 @@
 """Make the print files for the FlopShot camera-calibration target.
 
 The target is a flat ChArUco board for OpenCV, printed in two colours
-(white + black filament). The pattern face is the BOTTOM face of the plate
-(z = 0). It lies on the print bed, so it comes out flat and smooth. The black
-colour is an inlay INLAY deep from that face; the rest of the plate is white.
+(white + black filament). The script makes two variants:
+  "bottom": the pattern face is the BOTTOM face of the plate (z = 0). It lies
+            on the print bed, so it comes out flat and smooth.
+  "top":    the pattern face is the TOP face of the plate (z = THICK).
+The black colour is an inlay INLAY deep from the pattern face; the rest of
+the plate is white.
 
 Run:  python3 make_calibration_target.py
 Needs: opencv-contrib-python-headless (cv2.aruco), shapely, trimesh,
@@ -15,11 +18,14 @@ the script again.
 
 Coordinates
   Face coordinates: u to the right, v DOWN, as a camera looking at the
-  finished pattern face sees it. Model: x = MARGIN + u, y = MARGIN + v, z = 0
-  is the face. Turn the finished part over about its x axis
-  ((x, y, z) -> (x, -y, -z)) and the face is seen from above with u to the
-  right and v down. Seen from above in the slicer, through the part, the
-  pattern looks mirrored. That is intended.
+  finished pattern face sees it.
+  "bottom": x = MARGIN + u, y = MARGIN + v, z = 0 is the face. Turn the
+  finished part over about its x axis ((x, y, z) -> (x, -y, -z)) and the face
+  is seen from above with u to the right and v down. Seen from above in the
+  slicer, through the part, the pattern looks mirrored. That is intended.
+  "top": x = MARGIN + u, y = PLATE_H - MARGIN - v, z = THICK is the face.
+  Seen from above in the slicer (x right, y up) the pattern reads correctly,
+  not mirrored.
 """
 
 from __future__ import annotations
@@ -62,6 +68,7 @@ TEST_NOISE_SIGMA = 3.0
 TEST_SEED = 12345
 
 OUT_DIR = Path(__file__).resolve().parent
+FACES = ("bottom", "top")  # the variants; the script makes both
 
 # Derived
 PATTERN_W = SQUARES_X * SQUARE          # 216
@@ -106,10 +113,23 @@ def cell_matrix(board) -> np.ndarray:
 # --------------------------------------------------------------------------
 # Solid model
 # --------------------------------------------------------------------------
-def black_region(black: np.ndarray):
+def face_to_xy(u, v, face: str):
+    """Face coordinates (u, v) -> model (x, y) for the given variant."""
+    if face == "bottom":
+        return MARGIN + u, MARGIN + v
+    return MARGIN + u, PLATE_H - MARGIN - v
+
+
+def black_region(black: np.ndarray, face: str = "bottom"):
     """Union of all black cells in model x/y, shrunk by SHRINK (mitred corners)."""
-    cells = [box(MARGIN + CELL * c, MARGIN + CELL * r, MARGIN + CELL * (c + 1), MARGIN + CELL * (r + 1))
-             for r, c in np.argwhere(black)]
+    if face == "bottom":
+        cells = [box(MARGIN + CELL * c, MARGIN + CELL * r, MARGIN + CELL * (c + 1), MARGIN + CELL * (r + 1))
+                 for r, c in np.argwhere(black)]
+    else:
+        # top: v down on the face is y down in the model
+        cells = [box(MARGIN + CELL * c, PLATE_H - MARGIN - CELL * (r + 1),
+                     MARGIN + CELL * (c + 1), PLATE_H - MARGIN - CELL * r)
+                 for r, c in np.argwhere(black)]
     region = unary_union(cells).buffer(-SHRINK, join_style="mitre", mitre_limit=10.0)
     return shapely.make_valid(region)
 
@@ -138,8 +158,10 @@ def to_trimesh(m: mf.Manifold) -> trimesh.Trimesh:
                            faces=np.asarray(mesh.tri_verts), process=True)
 
 
-def make_bodies(region):
+def make_bodies(region, face: str = "bottom"):
     black = to_cross_section(region).extrude(INLAY)
+    if face == "top":
+        black = black.translate((0.0, 0.0, THICK - INLAY))   # inlay at the top face
     plate = mf.Manifold.cube((PLATE_W, PLATE_H, THICK))
     white = plate - black
     return white, black
@@ -163,12 +185,19 @@ def fill_triangles(canvas: np.ndarray, tris_px: np.ndarray, value: int):
     cv2.fillPoly(canvas, list(pts), value, lineType=cv2.LINE_8, shift=shift)
 
 
-def make_face_png(black_mesh: trimesh.Trimesh) -> np.ndarray:
+def make_face_png(black_mesh: trimesh.Trimesh, face: str = "bottom") -> np.ndarray:
     """The pattern face as a camera sees it, made from the black MESH."""
+    k = FACE_PX_PER_MM
+    if face == "top":
+        # top: no rotation; column = x, row = PLATE_H - y (y up)
+        tris = face_triangles(black_mesh, THICK, +1.0)
+        px = np.stack([tris[:, :, 0] * k, (PLATE_H - tris[:, :, 1]) * k], axis=2)
+        img = np.full((round(PLATE_H * k), round(PLATE_W * k)), 255, np.uint8)
+        fill_triangles(img, px, 0)
+        return img
     turned = black_mesh.copy()
     turned.apply_transform(np.diag([1.0, -1.0, -1.0, 1.0]))   # proper rotation about x
     tris = face_triangles(turned, 0.0, +1.0)                   # face now on top, normal +z
-    k = FACE_PX_PER_MM
     px = np.stack([tris[:, :, 0] * k, -tris[:, :, 1] * k], axis=2)   # column = x, row = -y_rotated (v down)
     img = np.full((round(PLATE_H * k), round(PLATE_W * k)), 255, np.uint8)
     fill_triangles(img, px, 0)
@@ -206,6 +235,25 @@ def edges_over_two(mesh: trimesh.Trimesh) -> int:
     return int(np.sum(counts > 2))
 
 
+def winding_number(mesh: trimesh.Trimesh, p) -> float:
+    """Generalised winding number of point p (about 1 inside, about 0 outside).
+    Solid-angle sum (Van Oosterom-Strackee); no picture code, no ray test."""
+    a, b, c = (mesh.triangles[:, i, :] - np.asarray(p, float) for i in range(3))
+    la, lb, lc = (np.linalg.norm(t, axis=1) for t in (a, b, c))
+    num = np.einsum("ij,ij->i", a, np.cross(b, c))
+    den = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+           + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb)
+    return float(np.sum(2 * np.arctan2(num, den)) / (4 * np.pi))
+
+
+def cell_is_black(black_cells: np.ndarray, u: float, v: float) -> bool:
+    """Board colour at face point (u, v) from the cell matrix (white outside the pattern)."""
+    c, r = int(np.floor(u / CELL)), int(np.floor(v / CELL))
+    if 0 <= r < N_ROWS and 0 <= c < N_COLS:
+        return bool(black_cells[r, c])
+    return False
+
+
 def detect(board, img: np.ndarray):
     det = cv2.aruco.CharucoDetector(board)
     ch_corners, ch_ids, mk_corners, mk_ids = det.detectBoard(img)
@@ -219,9 +267,12 @@ def marker_slots(board) -> dict[int, np.ndarray]:
     return {int(i): np.asarray(c)[:, :2].mean(axis=0) for i, c in zip(board.getIds().ravel(), board.getObjPoints())}
 
 
-def check(board, black_cells, white_m, black_m, white, black, face_img) -> int:
+def check(board, black_cells, white_m, black_m, white, black, face_img, face: str = "bottom",
+          ref_face_img: np.ndarray | None = None) -> int:
     c = Checker()
     ids = board.getIds().ravel()
+    png = FILES[face]["face_png"]
+    print(f"\n##### Variant \"{face}\" #####")
 
     print("\n=== 1. Meshes ===")
     for name, m in [("white", white), ("black", black)]:
@@ -231,6 +282,12 @@ def check(board, black_cells, white_m, black_m, white, black, face_img) -> int:
              f"bbox x[{lo[0]:.3f},{hi[0]:.3f}] y[{lo[1]:.3f},{hi[1]:.3f}] z[{lo[2]:.3f},{hi[2]:.3f}]")
         print(f"      {name}: bodies={m.body_count}  edges shared by >2 faces after vertex merge: {edges_over_two(m)}")
     c.ok(white.body_count == 1, f"white mesh is a single body (bodies={white.body_count})")
+    for name, m in [("white", white), ("black", black)]:
+        c.ok(edges_over_two(m) == 0, f"{name}: no edge shared by more than two faces")
+    z0, z1 = (0.0, INLAY) if face == "bottom" else (THICK - INLAY, THICK)
+    blo, bhi = black.bounds
+    c.ok(abs(blo[2] - z0) < 1e-6 and abs(bhi[2] - z1) < 1e-6,
+         f"black z range [{blo[2]:.4f}, {bhi[2]:.4f}] = [{z0:g}, {z1:g}]")
 
     print("\n=== 2. Volumes ===")
     plate_v = PLATE_W * PLATE_H * THICK
@@ -244,7 +301,7 @@ def check(board, black_cells, white_m, black_m, white, black, face_img) -> int:
     vi = (white_m ^ black_m).volume()
     c.ok(vi < 0.01, f"white AND black intersection volume = {vi:.6f} mm3")
 
-    print("\n=== 3. Detection on calibration-target-face.png ===")
+    print(f"\n=== 3. Detection on {png} ===")
     ch_c, ch_i, mk_c, mk_i, n_mk, n_ch = detect(board, face_img)
     found = set() if mk_i is None else set(int(i) for i in mk_i.ravel())
     slots = marker_slots(board)
@@ -304,28 +361,85 @@ def check(board, black_cells, white_m, black_m, white, black, face_img) -> int:
     print(f"      top-left square: {tl}; first marker id: {first} at face (u, v) = "
           f"({slots[first][0]:.1f}, {slots[first][1]:.1f}) mm")
 
-    print(f"\n{'ALL CHECKS PASSED' if c.fails == 0 else f'{c.fails} CHECK(S) FAILED'}")
+    if face == "top":
+        print("\n=== 7. Top variant: orientation from the mesh (no picture code) ===")
+        zp = THICK - INLAY / 2
+        # Marker id 0: centre (u, v) from the board, probe in its top-left black border cell.
+        mu, mv = slots[first]
+        bu, bv = mu - MARKER / 2 + CELL / 2, mv - MARKER / 2 + CELL / 2
+        bx, by = face_to_xy(bu, bv, "top")
+        mx, my = face_to_xy(mu, mv, "top")
+        w = winding_number(black, (bx, by, zp))
+        c.ok(cell_is_black(black_cells, bu, bv) and w > 0.5,
+             f"marker {first}: centre (u, v) = ({mu:.1f}, {mv:.1f}) -> (x, y) = ({mx:.1f}, {my:.1f}); "
+             f"border probe (u, v) = ({bu:.1f}, {bv:.1f}) -> ({bx:.1f}, {by:.1f}, {zp:.1f}): "
+             f"cell matrix black, inside black mesh (winding {w:.3f})")
+        # Top-left black square: u = v = SQUARE / 2.
+        su = sv = SQUARE / 2
+        sx, sy = face_to_xy(su, sv, "top")
+        w = winding_number(black, (sx, sy, zp))
+        c.ok(cell_is_black(black_cells, su, sv) and w > 0.5,
+             f"top-left square (u, v) = ({su:g}, {sv:g}) -> ({sx:g}, {sy:g}, {zp:.1f}): "
+             f"cell matrix black, inside black mesh (winding {w:.3f})")
+        # Mirrored location x -> PLATE_W - x: must follow the board's real colour there.
+        rx = PLATE_W - sx
+        ru, rv = rx - MARGIN, sv
+        exp = cell_is_black(black_cells, ru, rv)
+        w = winding_number(black, (rx, sy, zp))
+        c.ok((w > 0.5) == exp,
+             f"mirrored point ({rx:g}, {sy:g}, {zp:.1f}) = face (u, v) = ({ru:g}, {rv:g}): "
+             f"cell matrix {'black' if exp else 'white'}, mesh {'black' if w > 0.5 else 'white'} (winding {w:.3f})")
+
+        print("\n=== 8. Top variant: face picture equals the bottom variant's ===")
+        same = ref_face_img is not None and ref_face_img.shape == face_img.shape \
+            and np.array_equal(ref_face_img, face_img)
+        ndiff = -1 if ref_face_img is None or ref_face_img.shape != face_img.shape \
+            else int(np.count_nonzero(ref_face_img != face_img))
+        c.ok(same, f"{png} is pixel-identical to {FILES['bottom']['face_png']} (different pixels: {ndiff})")
+
+    print(f"\n{'ALL CHECKS PASSED' if c.fails == 0 else f'{c.fails} CHECK(S) FAILED'} (variant \"{face}\")")
     return c.fails
 
 
 # --------------------------------------------------------------------------
 # Main
 # --------------------------------------------------------------------------
+FILES = {
+    "bottom": {"white_stl": "calibration-target-white.stl", "black_stl": "calibration-target-black.stl",
+               "face_png": "calibration-target-face.png", "print_view_png": "calibration-target-print-view.png"},
+    "top": {"white_stl": "calibration-target-top-white.stl", "black_stl": "calibration-target-top-black.stl",
+            "face_png": "calibration-target-top-face.png"},
+}
+
+
+def build(black_cells: np.ndarray, face: str):
+    """Make one variant: bodies, meshes and the face picture."""
+    if face not in FACES:
+        raise ValueError(f"face must be one of {FACES}")
+    region = black_region(black_cells, face)
+    white_m, black_m = make_bodies(region, face)
+    white, black = to_trimesh(white_m), to_trimesh(black_m)
+    return white_m, black_m, white, black, make_face_png(black, face)
+
+
 def main() -> int:
     print(f"OpenCV {cv2.__version__}, manifold3d, trimesh {trimesh.__version__}, shapely {shapely.__version__}")
     print(f"pattern {PATTERN_W:g} x {PATTERN_H:g} mm, plate {PLATE_W:g} x {PLATE_H:g} x {THICK:g} mm, "
           f"cells {N_ROWS} rows x {N_COLS} cols")
     board = make_board()
     black_cells = cell_matrix(board)
-    region = black_region(black_cells)
-    white_m, black_m = make_bodies(region)
-    white, black = to_trimesh(white_m), to_trimesh(black_m)
-
-    white.export(OUT_DIR / "calibration-target-white.stl")
-    black.export(OUT_DIR / "calibration-target-black.stl")
-    face = make_face_png(black)
-    cv2.imwrite(str(OUT_DIR / "calibration-target-face.png"), face)
-    cv2.imwrite(str(OUT_DIR / "calibration-target-print-view.png"), make_print_view(black))
+    built = {}
+    written = []
+    for face in FACES:
+        white_m, black_m, white, black, face_img = built[face] = build(black_cells, face)
+        f = FILES[face]
+        white.export(OUT_DIR / f["white_stl"])
+        black.export(OUT_DIR / f["black_stl"])
+        cv2.imwrite(str(OUT_DIR / f["face_png"]), face_img)
+        written += [f["white_stl"], f["black_stl"], f["face_png"]]
+        if face == "bottom":
+            cv2.imwrite(str(OUT_DIR / f["print_view_png"]), make_print_view(black))
+            written.append(f["print_view_png"])
     info = {
         "squares_x": SQUARES_X, "squares_y": SQUARES_Y,
         "square_mm": SQUARE, "marker_mm": MARKER,
@@ -334,13 +448,21 @@ def main() -> int:
         "thickness_mm": THICK, "inlay_depth_mm": INLAY,
         "opencv_version": cv2.__version__,
         "marker_ids": [int(i) for i in board.getIds().ravel()],
+        "variants": [
+            {"name": "bottom", "pattern_face": "bottom", "pattern_face_z_mm": 0.0,
+             "mapping": "x = margin + u, y = margin + v", **FILES["bottom"]},
+            {"name": "top", "pattern_face": "top", "pattern_face_z_mm": THICK,
+             "mapping": "x = margin + u, y = plate_h - margin - v", **FILES["top"]},
+        ],
     }
     (OUT_DIR / "board.json").write_text(json.dumps(info, indent=2) + "\n")
-    for n in ["calibration-target-white.stl", "calibration-target-black.stl", "calibration-target-face.png",
-              "calibration-target-print-view.png", "board.json"]:
+    for n in written + ["board.json"]:
         print(f"wrote {n}")
 
-    fails = check(board, black_cells, white_m, black_m, white, black, face)
+    fails = 0
+    for face in FACES:
+        fails += check(board, black_cells, *built[face], face=face, ref_face_img=built["bottom"][4])
+    print(f"\n{'ALL VARIANTS: ALL CHECKS PASSED' if fails == 0 else f'ALL VARIANTS: {fails} CHECK(S) FAILED'}")
     return 1 if fails else 0
 
 

@@ -48,6 +48,17 @@ No person examined the two filaments at 850 nm (task V3-T11, issue #134). Do the
 | `board.json` | The pattern values for the software |
 | `make_calibration_target.py` | Python script that makes all the files and does the checks |
 
+## Two variants
+
+| Variant | Files | Pattern face |
+| --- | --- | --- |
+| Bottom | `calibration-target-white.stl`, `calibration-target-black.stl` | On the print bed. The face is flat and matte, but the small black cells of the first layer can come loose from the print bed. |
+| Top | `calibration-target-top-white.stl`, `calibration-target-top-black.stl` | The last layers of the print. The cells cannot come loose. The face is less flat and less matte. Seen from above in the slicer, the pattern is correct: it is not a mirror image. |
+
+For the top variant, set the slicer so that the top surface is not ironed and has no glossy finish. The black material is in the last 3 layers. The section "Print" below is for the bottom variant; steps 1, 2, 4, 5 and 7 apply to the two variants.
+
+A target on paper is also possible: print the picture of the face with a laser printer at 100 % and bond the paper to a flat, rigid plate. Black toner is usually dark at 850 nm. Many inkjet inks are not.
+
 ## Print
 
 The pattern face is the bottom of the part. It is on the print bed.
