@@ -1521,6 +1521,63 @@ static void test_evring_split(void)
     CHECK(n == 28 && na == 6 && nb == 6 && a[5] == 109 && bl[5] == 217);
 }
 
+/* 0.6.1: blank_mic_end_call(). blank.c calls it at each blank_end_after_strobe(); blank_begin() calls
+ * blank_mic_begin() only with mic_blank 1. No host test compiles blank.c (it needs ESP-IDF), so the rule is tested
+ * here with the pure functions: two overlapping flash calls A and B, each with mic_blank 0 or 1. */
+static void test_blank_mic_overlap(void)
+{
+    const int64_t T0 = 70000000;
+    const uint32_t W = 12;
+    blank_mic_t b;
+
+    /* No window since start-up: nothing to finish. */
+    blank_mic_init(&b);
+    CHECK(!blank_mic_open(&b));
+    CHECK(!blank_mic_end_call(&b, true, T0, T0 + W, T0 + 50));
+    CHECK(!blank_mic_open(&b) && blank_mic_end_us(&b) == INT64_MIN);
+
+    /* A begins at T0, B at T0 + 100. mic_blank of (A, B): (1, 0), (0, 1), (1, 1). The end of a call does not know
+     * its call, so the order of the two ends is the same for the pure logic: the first end, then the second. */
+    for (int order = 0; order < 3; order++) {
+        bool a_on = order != 1, b_on = order != 0;
+        blank_mic_init(&b);
+        if (a_on) blank_mic_begin(&b, T0, 300);
+        if (b_on) blank_mic_begin(&b, T0 + 100, 300);
+        CHECK(blank_mic_open(&b));
+        CHECK(blank_mic_check(&b, T0 + 5000) == BLANK_MIC_WHOLE);          /* open end */
+        /* The first end finishes the window (also if its call had mic_blank 0: the open end has no other end). */
+        CHECK(!blank_mic_end_call(&b, true, T0 + 1000, T0 + 1000 + W, T0 + 1100));
+        CHECK(!blank_mic_open(&b));
+        int64_t end1 = blank_mic_end_us(&b);
+        CHECK(end1 == T0 + 1000 + W + 300);
+        CHECK(blank_mic_check(&b, end1) == BLANK_MIC_WHOLE && blank_mic_check(&b, end1 + 1) == BLANK_MIC_NO);
+        /* The second end (a later flash) does not change the finished window. */
+        CHECK(!blank_mic_end_call(&b, true, T0 + 3000, T0 + 3000 + W, T0 + 3100));
+        CHECK(blank_mic_end_us(&b) == end1);
+        CHECK(blank_mic_check(&b, T0 + 3000 + W) == BLANK_MIC_NO);
+    }
+
+    /* (0, 0) after a finished per-flash window with a late start: the late start counts once (the open end), the
+     * two ends with mic_blank 0 do not change the window and do not count. */
+    const int64_t A = T0 + 700;
+    b = blank_seq(T0, A, 300, 8, W, 1750);
+    CHECK(blank_mic_end_call(&b, true, A + 350, A + 350 + 7 * 1750 + W, T0 + 15000));
+    CHECK(!blank_mic_open(&b) && b.plan && b.hi_us == A + 350);
+    blank_mic_t done = b;
+    int64_t end2 = blank_mic_end_us(&b);
+    CHECK(end2 == A + 350 + 7 * 1750 + W + 300);
+    CHECK(!blank_mic_end_call(&b, true, T0 + 40900, T0 + 40900 + 7 * 1750 + W, T0 + 55000));   /* 0.6.0: count */
+    CHECK(!blank_mic_end_call(&b, false, 0, 0, T0 + 56000));
+    CHECK(b.plan && b.hi_us == done.hi_us && b.until_us == done.until_us && blank_mic_end_us(&b) == end2);
+    CHECK(blank_mic_check(&b, T0 + 40900) == BLANK_MIC_NO);
+
+    /* A per-flash window with an open end and a start in the slack: the end gives the result of blank_mic_finish(). */
+    b = blank_seq(T0, A, 0, 8, W, 1750);
+    CHECK(!blank_mic_end_call(&b, true, A + 30, A + 30 + 7 * 1750 + W, T0 + 15000));
+    CHECK(!blank_mic_open(&b) && b.hi_us == A + BLANK_SLACK_US);
+    CHECK(blank_mic_end_us(&b) == A + BLANK_SLACK_US + 7 * 1750 + W);
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -1544,6 +1601,7 @@ int main(int argc, char **argv)
     test_drift();
     test_sort();
     test_blank_mic();
+    test_blank_mic_overlap();
     test_evring_split();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);

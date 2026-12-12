@@ -5,7 +5,7 @@
 #include "strobe.h"
 
 /* Radar: the window [s_from_us, s_until_us + BLANK_AFTER_FLASH_US]. Protected by s_mux. INT64_MAX = no end yet.
- * Microphone (0.6.0): s_mic, s_gen, s_per_flash, s_late; 0.6.1: s_mic_on. Protected by s_mux. */
+ * Microphone (0.6.0): s_mic, s_gen, s_per_flash, s_late. Protected by s_mux. */
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static int64_t s_from_us = INT64_MAX;     /* no window at start-up */
 static int64_t s_until_us = INT64_MIN;
@@ -15,7 +15,6 @@ static blank_mic_t s_mic = {
 };   /* the same values as blank_mic_init() */
 static uint32_t s_gen;
 static bool s_per_flash;
-static bool s_mic_on;                     /* 0.6.1: the open window is also a window of the microphone */
 static uint32_t s_late;
 
 void blank_begin(bool mic_on, uint32_t mic_after_us, bool per_flash)
@@ -28,8 +27,8 @@ void blank_begin(bool mic_on, uint32_t mic_after_us, bool per_flash)
     }
     s_until_us = INT64_MAX;
     s_open = true;
-    /* 0.6.1: with mic_blank 0, s_mic keeps the window of the call before (its blank ends as planned). */
-    s_mic_on = mic_on;
+    /* 0.6.1: with mic_blank 0, s_mic keeps the window of the call before: a finished window ends as planned, and
+     * an open end (an overlapping call with mic_blank 1) closes at the next blank_end_after_strobe(). */
     if (mic_on) {
         blank_mic_begin(&s_mic, now, mic_after_us);
         s_gen++;
@@ -59,11 +58,12 @@ void blank_end_after_strobe(void)
     /* If the call was refused, the last sequence is older than the window: close the window now. */
     s_until_us = (any && end_us >= s_from_us) ? end_us : now;
     s_open = false;
-    /* 0.6.1: without a microphone window of this call, s_mic is the window of a call before: do not change it. */
-    if (s_mic_on && blank_mic_finish(&s_mic, any, start_us, end_us, now)) {
+    /* 0.6.1: finish the microphone window only if its end is open. This end does not know if its call had
+     * mic_blank 1, and two flash calls can overlap: blank_mic_end_call() in blank_logic.h gives the rule for each
+     * order. A finished window does not change (its blank ends as planned, no wrong late count). */
+    if (blank_mic_end_call(&s_mic, any, start_us, end_us, now)) {
         s_late++;
     }
-    s_mic_on = false;
     s_per_flash = false;
     portEXIT_CRITICAL(&s_mux);
 }

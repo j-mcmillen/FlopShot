@@ -19,7 +19,8 @@
  *   flash. Until then (the wait for the mutex of the strobe module), and if strobe_flash() refuses, the microphone
  *   is blanked as in the whole form.
  * 0.6.1: the setting mic_blank. blank_begin(false, ...) opens the radar window only: the microphone is not blanked
- * by this flash call (a blank of a call before it stays until its end).
+ * by this flash call (a blank of a call before it stays until its end). If the call overlaps a call with mic_blank 1,
+ * the first blank_end_after_strobe() of the two calls ends that blank (blank_mic_end_call() in blank_logic.h).
  * The 1.5 ms are FIRST VALUES. Measure the false signals on the first board (hardware-interface.md, section 7).
  *
  * Owner of the state: this module. Protection: one spinlock (portMUX), so blank_overlaps() and blank_mic_key() are

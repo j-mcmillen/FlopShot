@@ -792,6 +792,7 @@ The app accepts the versions 2, 3 and 4. A record of version 3 has no field `mic
 - Nobody ran firmware 0.6.0 or 0.6.1 on a board.
 - The delay from T to the start of the first flash is not measured. Measure it on the first board: a logic analyser on GPIO8, and the count of the command `radar`. If the delay is often more than 200 us, increase the margin in the firmware.
 - `mic_blank_after_us` (1500 us in 0.6.0, 0 in 0.6.1), the margin before each flash (20 us) and the margin for the delay (200 us) are first values.
+- No host test compiles `blank.c`: it needs ESP-IDF, and CI only builds it. The host tests examine the pure rules in `blank_logic.c`, also the rule of firmware 0.6.1 for two flash calls that overlap (`blank_mic_end_call()`). The lock and the calls of `blank.c` are examined only by reading the code.
 - The simulated controller of the app has no strobe. It never ignores an edge: its records have `null`, 0 and empty lists.
 
 ### 9.5 Firmware 0.6.1: the microphone blank is a setting, and new defaults
@@ -809,6 +810,7 @@ Firmware 0.6.1 keeps protocol version 4: `hello` has `fw` `"0.6.1"` and `proto` 
 
 - `mic_blank` changes at any time. It applies from the next shot, the next watch flash and the next command `flash`, `flashtest` or `hold`.
 - With `mic_blank` 0, the firmware accepts each edge of the microphone during the flashes of a shot, a watch flash and a test flash. `mic_blank_us` is `null`, `mic_blanked` is 0, and the `dump` record has no blanked marks from these flashes. A blank that started with `mic_blank` 1 stays until its end.
+- Two flash calls can overlap (for example the command `flash` during a shot). The end of the first of the two calls ends a blank that has no end yet, also if that call had `mic_blank` 0, as in firmware 0.6.0. The end of the second call does not change a blank that has an end.
 - With `mic_blank` 0, a flash that disturbs the microphone gives a false edge. During a shot from the radar this edge can be the microphone time of the record: it is then a short time after a time of `flash_us`. A false edge from a watch flash comes only while the ball gate is closed (watch frames, section 8): it is a gated trigger (record `dump_gated`) and does not start a shot. A false edge from the command `flash`, `flashtest` or `hold` is a microphone event in IDLE. If the measurement on the first board shows such edges, set `mic_blank` to 1 and set `mic_blank_after_us`.
 - With `mic_blank` 1 and `mic_blank_after_us` 0, the firmware ignores the microphone from 20 us before each flash to 200 us plus `flash_width_us` after its planned start: 232 us of each 1750 us with the default pattern.
 - The radar detector does not change: it ignores the radar data during the flashes as in section 8 and section 9. The firmware records the radar samples of all of the shot in each version.
