@@ -63,6 +63,7 @@ from flopshot.storage.fileio import (
 )
 from flopshot.storage.labels import rewrite_labels
 from flopshot.storage.model import (
+    CalibrationRecord,
     CameraRecord,
     DetectorInfo,
     Labels,
@@ -93,7 +94,7 @@ TASK = "task"
 RENAME_IDLE_RETRY_S = 1.0
 """With records in the "rename pending" list and no work, try the renames again this often."""
 
-Item = ShotRecord | MissedRecord | OrphanFrame
+Item = ShotRecord | MissedRecord | CalibrationRecord | OrphanFrame
 
 
 class WriteState(StrEnum):
@@ -205,7 +206,7 @@ class StorageWriter:
 
     def submit(self, item: Item) -> None:
         """Queue a record or an orphan frame. Never blocks."""
-        if not isinstance(item, ShotRecord | MissedRecord | OrphanFrame):
+        if not isinstance(item, ShotRecord | MissedRecord | CalibrationRecord | OrphanFrame):
             raise TypeError(f"cannot write {type(item).__name__}")
         self._put(item)
 
@@ -379,7 +380,82 @@ class StorageWriter:
         t0 = time.perf_counter()
         if isinstance(item, OrphanFrame):
             return self._write_orphan(item, t0)
+        if isinstance(item, CalibrationRecord):
+            return self._write_calibration(item, t0)
         return self._write_record(item, t0)
+
+    def _write_calibration(self, record: CalibrationRecord, t0: float) -> WriteResult:
+        number = record.number
+        prefix = f"calibration {number}"
+        partial = names.calibration_path(self.folder, number, partial=True)
+        final = names.calibration_path(self.folder, number)
+        warnings: list[str] = []
+
+        def problem(text: str) -> None:
+            warnings.append(text)
+            self._error(f"{prefix}: {text}")
+
+        def fail(text: str) -> WriteResult:
+            self._error(f"{prefix}: {text}")
+            return WriteResult(
+                record.kind,
+                number,
+                False,
+                partial if partial.exists() else None,
+                f"{prefix}: {text}",
+                time.perf_counter() - t0,
+                warnings=tuple(warnings),
+            )
+
+        if final.exists():
+            return fail(f"the folder {final.name} exists; it is not overwritten")
+        if not partial.is_dir():
+            return fail(
+                f"the folder {partial.name} was not allocated (Session.allocate_calibration)"
+            )
+
+        try:
+            written: set[str] = set()
+            cameras = dict(record.cameras)
+            for camera in names.CAMERAS:
+                cam = record.cameras.get(camera)
+                if cam is not None:
+                    cameras[camera] = self._write_camera(camera, cam, partial, written, problem)
+            record = dataclasses.replace(record, cameras=cameras)
+
+            if record.fixture_data:
+                fix_bytes = _json_bytes(dict(record.fixture_data), names.FIXTURE_JSON, problem)
+                _write_file(partial / names.FIXTURE_JSON, fix_bytes)
+
+            lines = [str(line) for line in record.link_lines]
+            text = link_text(lines)
+            try:
+                data = text.encode("utf-8")
+            except UnicodeEncodeError:
+                data = text.encode("utf-8", errors="backslashreplace")
+            _write_file(partial / names.LINK_TXT, data)
+
+            main_data = _json_bytes(record.to_json(), names.CALIBRATION_JSON, problem)
+            _write_file(partial / names.CALIBRATION_JSON, main_data)
+            fsync_dir(partial)
+        except Exception as exc:
+            return fail(f"{type(exc).__name__}: {exc}")
+
+        try:
+            rename_with_retry(partial, final)
+        except OSError as exc:
+            return fail(f"rename: {type(exc).__name__}: {exc}")
+        fsync_dir(final.parent)
+        self._event("calibration", number, record.status)
+        return WriteResult(
+            record.kind,
+            number,
+            True,
+            final,
+            None,
+            time.perf_counter() - t0,
+            warnings=tuple(warnings),
+        )
 
     def _write_record(self, record: Record, t0: float) -> WriteResult:
         number, kind, verdict = record.number, record.kind, record.verdict

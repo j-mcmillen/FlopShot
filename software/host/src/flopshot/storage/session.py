@@ -44,6 +44,7 @@ from flopshot.storage.fileio import fsync_dir, rename_with_retry, write_json_ato
 from flopshot.storage.lock import SessionInUseError as SessionInUseError
 from flopshot.storage.lock import SessionLock
 from flopshot.storage.model import (
+    FORMAT_CALIBRATION,
     FORMAT_RECORD,
     AppInfo,
     CameraDevice,
@@ -109,6 +110,7 @@ class Session:
         self._info_lock = threading.Lock()  # _info and session.json
         self._number_lock = threading.Lock()  # _last_number and the record folders
         self._last_number = last_record_number(self.folder)
+        self._last_cal_number = last_calibration_number(self.folder)
         self._ended = False
         self.warnings: list[str] = []
         warning = data_root_warning(self.folder.parent)
@@ -328,6 +330,32 @@ class Session:
         fsync_dir(self.records_dir)
         return number
 
+    def allocate_calibration(self) -> int:
+        """Allocate the next calibration record number and create ``<n>_calibration.partial/``."""
+        cal_dir = self.folder / names.CALIBRATIONS_DIR
+        with self._number_lock:
+            self._check_open()
+            cal_dir.mkdir(exist_ok=True)
+            number = self._last_cal_number + 1
+            while True:
+                exists = any(
+                    names.calibration_path(self.folder, number, partial).exists()
+                    for partial in (False, True)
+                )
+                if exists:
+                    number += 1
+                    continue
+                path = names.calibration_path(self.folder, number, partial=True)
+                try:
+                    path.mkdir()
+                except FileExistsError:
+                    number += 1
+                    continue
+                break
+            self._last_cal_number = number
+        fsync_dir(cal_dir)
+        return number
+
     def _number_used(self, number: int) -> bool:
         return any(
             names.record_path(self.folder, number, kind, partial).exists()
@@ -368,6 +396,28 @@ class Session:
                 self.events.record(ref.number, ref.kind, verdict, recovered=True)
             except (OSError, ValueError):
                 log.exception("could not write the record event of %s", final.name)
+        cal_dir = self.folder / names.CALIBRATIONS_DIR
+        if cal_dir.is_dir():
+            for entry in sorted(cal_dir.iterdir()):
+                parsed = names.parse_calibration_folder(entry.name)
+                if parsed is None or not parsed.partial or not entry.is_dir():
+                    continue
+                cal_status = _complete_calibration_status(entry, parsed.number)
+                if cal_status is False:
+                    continue
+                final = names.calibration_path(self.folder, parsed.number)
+                if final.exists():
+                    continue
+                try:
+                    rename_with_retry(entry, final)
+                except OSError as exc:
+                    self._event_error(f"calibration {parsed.number} stays .partial: {exc}")
+                    continue
+                fsync_dir(cal_dir)
+                try:
+                    self.events.calibration(parsed.number, cal_status, recovered=True)
+                except (OSError, ValueError):
+                    log.exception("could not write calibration event of %s", final.name)
         return done
 
     def _event_error(self, text: str) -> None:
@@ -465,6 +515,37 @@ def last_record_number(session_folder: Path) -> int:
             if parsed is not None and entry.is_dir():
                 best = max(best, parsed.number)
     return best
+
+
+def last_calibration_number(session_folder: Path) -> int:
+    """The highest calibration number in ``calibrations/``, ``.partial`` included."""
+    cal_dir = Path(session_folder) / names.CALIBRATIONS_DIR
+    best = 0
+    if cal_dir.is_dir():
+        for entry in cal_dir.iterdir():
+            parsed = names.parse_calibration_folder(entry.name)
+            if parsed is not None and entry.is_dir():
+                best = max(best, parsed.number)
+    return best
+
+
+def _complete_calibration_status(path: Path, number: int) -> str | bool:
+    from flopshot.storage.reader import FormatError, _check_format, _read_json
+
+    main = path / names.CALIBRATION_JSON
+    if not main.is_file():
+        return False
+    try:
+        data = _read_json(main)
+        _check_format(data, FORMAT_CALIBRATION, main)
+    except (OSError, FormatError) as exc:
+        log.warning("%s is not complete: %s", path.name, exc)
+        return False
+    if data.get("calibration_number") != number:
+        log.warning("%s: calibration_number does not agree", path.name)
+        return False
+    status = data.get("status")
+    return status if isinstance(status, str) else "ok"
 
 
 def _complete_record_verdict(path: Path, number: int, kind: str) -> str | None | bool:

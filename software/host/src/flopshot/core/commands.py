@@ -225,6 +225,31 @@ class TestOpenGolfSim:
     shot: OpenGolfSimShot
 
 
+@dataclass(frozen=True, slots=True)
+class SetSessionCalibrationState:
+    """Enter or leave the session calibration state (closes the ball gate until absent)."""
+
+    active: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RunSessionCalibration:
+    """Capture/solve session calibration from fixture frames (V3-T5, V3-T10)."""
+
+    level_reference: str | None = "mat"
+    fixture_path: str | None = None
+    camera_calibration_id: str | None = None
+    frames_a: tuple[object, ...] | None = None
+    frames_b: tuple[object, ...] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReloadCameraCalibration:
+    """Reload active camera calibration from host store."""
+
+    calibration_id: str | None = None
+
+
 Command = (
     MissedShot
     | ToggleReport
@@ -251,4 +276,7 @@ Command = (
     | SetTeeWatch
     | SetOpenGolfSim
     | TestOpenGolfSim
+    | SetSessionCalibrationState
+    | RunSessionCalibration
+    | ReloadCameraCalibration
 )

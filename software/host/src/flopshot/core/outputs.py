@@ -350,6 +350,25 @@ class OpenGolfSimStatus:
     last_test_shot: OpenGolfSimShotOutcome | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CalibrationStatusEvent:
+    """Camera calibration, session calibration, gate lock, and movement status (V3-T5..T10)."""
+
+    t_ns: int
+    camera_calibration_id: str | None
+    session_cal_active: bool
+    session_calibration_id: str | None
+    status: str | None
+    distance_m: float | None = None
+    aim_sigma_deg: float | None = None
+    level_sigma_deg: float | None = None
+    level_reference: str | None = None
+    scale_error_ratio: float | None = None
+    reasons: tuple[str, ...] = ()
+    movement: str = "not_run"
+    text: str = ""
+
+
 CoreEvent = (
     LinkStatus
     | ControllerRestarted
@@ -373,4 +392,5 @@ CoreEvent = (
     | SessionCountsEvent
     | TeeEvent
     | OpenGolfSimStatus
+    | CalibrationStatusEvent
 )

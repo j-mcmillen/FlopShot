@@ -27,6 +27,7 @@ from flopshot.link.clock import AppClock, ClockRelation, parse_utc
 from flopshot.storage import names
 
 FORMAT_RECORD = "flopshot-record"
+FORMAT_CALIBRATION = "flopshot-calibration"
 FORMAT_LABELS = "flopshot-labels"
 FORMAT_SESSION = "flopshot-session"
 FORMAT_VERSION = 1
@@ -782,6 +783,107 @@ class MissedRecord:
 
 
 Record = ShotRecord | MissedRecord
+
+
+@dataclass(kw_only=True, slots=True)
+class CalibrationRecord:
+    """A session calibration record under ``calibrations/<nnnn>_calibration/`` (section 6.5)."""
+
+    KIND: ClassVar[str] = names.CALIBRATION_KIND
+
+    number: int
+    session_calibration_id: str
+    session_id: str
+    start_utc: str
+    created_utc: str
+    app: AppInfo = field(default_factory=AppInfo.current)
+    controller: dict[str, Any] | None = None
+    clock: ClockInfo | None = None
+    calibration_id: str | None = None
+    fixture_id: str = ""
+    level_reference: str | None = None
+    cameras: dict[str, CameraRecord] = field(default_factory=dict)
+    controller_settings: dict[str, Any] | None = None
+    camera_settings: dict[str, dict[str, Any] | None] = field(default_factory=dict)
+    status: str = "ok"
+    error: str | None = None
+    fixture_data: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    link_lines: list[str] = field(default_factory=list, repr=False)
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def kind(self) -> str:
+        return self.KIND
+
+    @property
+    def verdict(self) -> str | None:
+        return None
+
+    def to_json(self) -> Json:
+        return _with_extra(
+            {
+                "format": FORMAT_CALIBRATION,
+                "format_version": FORMAT_VERSION,
+                "calibration_number": self.number,
+                "session_calibration_id": self.session_calibration_id,
+                "session_id": self.session_id,
+                "start_utc": self.start_utc,
+                "created_utc": self.created_utc,
+                "app": self.app.to_json(),
+                "controller": self.controller,
+                "clock": self.clock.to_json() if self.clock else None,
+                "calibration_id": self.calibration_id,
+                "fixture_id": self.fixture_id,
+                "level_reference": self.level_reference,
+                "cameras": {
+                    c: self.cameras[c].to_json(c) for c in names.CAMERAS if c in self.cameras
+                },
+                "settings": {
+                    "controller": self.controller_settings,
+                    "cameras": {
+                        c: self.camera_settings.get(c)
+                        for c in names.CAMERAS
+                        if c in self.camera_settings
+                    },
+                },
+                "status": self.status,
+                "error": self.error,
+            },
+            self.extra,
+        )
+
+    _KNOWN: ClassVar[tuple[str, ...]] = _keys(
+        "format format_version calibration_number session_calibration_id session_id "
+        "start_utc created_utc app controller clock calibration_id fixture_id "
+        "level_reference cameras settings status error"
+    )
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> CalibrationRecord:
+        settings = d.get("settings") or {}
+        cam_settings = settings.get("cameras") or {}
+        cams = d.get("cameras") or {}
+        return cls(
+            number=int(d["calibration_number"]),
+            session_calibration_id=str(d["session_calibration_id"]),
+            session_id=str(d["session_id"]),
+            start_utc=str(d["start_utc"]),
+            created_utc=str(d["created_utc"]),
+            app=AppInfo.from_json(d.get("app")),
+            controller=_opt_dict(d.get("controller")),
+            clock=ClockInfo.from_json(d.get("clock")),
+            calibration_id=d.get("calibration_id"),
+            fixture_id=str(d.get("fixture_id") or ""),
+            level_reference=d.get("level_reference"),
+            cameras={c: CameraRecord.from_json(cams.get(c)) for c in names.CAMERAS if c in cams},
+            controller_settings=_opt_dict(settings.get("controller")),
+            camera_settings={
+                c: _opt_dict(cam_settings.get(c)) for c in names.CAMERAS if c in cam_settings
+            },
+            status=str(d.get("status") or "ok"),
+            error=d.get("error"),
+            extra=_unknown(d, cls._KNOWN),
+        )
 
 
 @dataclass(slots=True)
