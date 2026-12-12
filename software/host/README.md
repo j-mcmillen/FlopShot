@@ -507,7 +507,7 @@ Exit status: 0 when each selected shot record has a result (new or already there
 
 The comparison of the images and the radar (task V6-T4, issue #97). For each shot record, the command compares the club speed and the ball speed from the images with the speeds from the radar, and the impact time from the images with the microphone time and the radar detection. The design is in `../docs/vision-design.md`, section 12.7. `python -m flopshot.dataset.comparison` is the same command.
 
-The command only reads files: `session.json`, `shot.json` of each shot record, and the best analysis result of each shot record (shot record format, section 12.2: the highest `analysis_version`, then the highest `run`). It does no analysis and reads no `truth.json`. Thus give each session to `flopshot-analyse` first. It ignores the `.partial` folders and the missed-shot records. It does not take the session lock and writes nothing into a session folder.
+The command only reads files: `session.json`, `shot.json` of each shot record, and the best analysis result of each shot record (shot record format, section 12.2: the highest `analysis_version`, then the highest `run`). It calls no analysis step and reads no `truth.json`: thus give each session to `flopshot-analyse` first. (The module does not import the analysis package itself, but the process loads it through `core.checks`.) It ignores the `.partial` folders and the missed-shot records. It does not take the session lock and writes nothing into a session folder.
 
 | Option | Meaning |
 | --- | --- |
@@ -518,7 +518,7 @@ The command only reads files: `session.json`, `shot.json` of each shot record, a
 
 Exit status: 0 when each shot record has an analysis result that can be read, 1 when the files are written but a shot record has no result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read (then no file is written).
 
-Files in the report folder (UTF-8, a header line, the separator `,`; an empty cell is a value that is not known; a number has 6 significant digits, except a controller time, which has its full value):
+Files in the report folder (the CSV files are UTF-8 with a byte order mark, as the statistics CSV; a header line, the separator `,`; an empty cell is a value that is not known; a number has 6 significant digits, except a controller time, which has its full value):
 
 `comparison_shots.csv`: one row for each shot record, sorted by the session folder name, then the record number.
 
@@ -534,12 +534,12 @@ Files in the report folder (UTF-8, a header line, the separator `,`; an empty ce
 | `mic_us`, `radar_us` | The microphone time and the radar detection of the controller record (`shot.json`) |
 | `mic_distance_m`, `sound_delay_us` | The distance of `--mic-distance-m` and the sound delay |
 | `mic_impact_us` | `mic_us` - `sound_delay_us` |
-| `mic_difference_us` | `times.mic_difference_us` of the result. If it is null: `impact_us` - `mic_impact_us`. |
-| `radar_lead_us` | `impact_us` - `radar_us`. Positive: the radar detection is before the impact. |
+| `mic_difference_us` | `times.mic_difference_us` of the result. If it is null: `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay. |
+| `radar_lead_us` | `impact_us` - `radar_us`. Positive: the radar detection is before the impact. `radar_us` is the end of the last radar block of the detection (steps of about 5 ms): this is the lead of the trigger before the impact, not a second impact time. The analysis result has no field for an impact time from the radar. |
 | `first_flash_us` | The smallest flash start of the frames of `shot.json` |
-| `note` | Why values are missing, for example `no analysis result`, `later format: ...`, `radar none`, `club speed none: <the notes of the cameras>` |
+| `note` | Why values are missing, for example `no analysis result`, `later format: ...`, `<file> cannot be read (<error type>)` (no path), `radar none`, `club speed none: <the notes of the cameras>`, and `mic_difference_us from the analysis file, not calculated by the report` |
 
-`comparison_summary.csv`: one row for each session and quantity, then the rows of all sessions (`session` = `all`). The columns `shots` (the shot records), `with_result` (the shot records with a result), `quantity` (`radar_club_difference`, `radar_ball_difference`, `mic_difference_us` or `radar_lead_us`), `n` (the values), `mean`, `sd` (the sample standard deviation, empty for fewer than 2 values), `median`, `p95_abs` (the 95th percentile of the absolute values), `min`, `max`.
+`comparison_summary.csv`: one row for each session and quantity, then the rows of all sessions (`session` = `all`). The columns `shots` (the shot records), `with_result` (the shot records with a result), `quantity` (`radar_club_difference`, `radar_ball_difference`, `mic_difference_us` or `radar_lead_us`), `n` (the values in the statistics), `n_estimated` (for `radar_club_difference` and `radar_ball_difference`: the rows whose value from the images has the status `estimated`; they are not in the statistics, which use only `measured` image values, as the benchmark; 0 for the times), `mean`, `sd` (the sample standard deviation, empty for fewer than 2 values), `median`, `p95_abs` (the 95th percentile of the absolute values), `min`, `max`.
 
 `comparison.html`: one page without a script or a link to another file: the summary table, a chart of the speed from the images against the speed from the radar (club and ball, with the line of equal values), a chart of `mic_difference_us`, and the table of the shot records. When a quantity has no value, the page tells it ("no value"). The synthetic sessions have no radar values at this time: the signal of the simulated radar is a constant tone, which gives no speed.
 

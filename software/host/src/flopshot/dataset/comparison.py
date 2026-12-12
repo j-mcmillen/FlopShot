@@ -22,7 +22,9 @@ What it reads (only files on the disk):
   highest ``run``. The command checks it with ``check_analysis_object``: a result that does not
   agree with the format is not used.
 
-It does no analysis and reads no ``truth.json``. It calculates only the columns of the rules
+It calls no analysis step and reads no ``truth.json``. This module does not import the analysis
+package; the process loads it all the same, through ``flopshot.dataset`` and ``core.checks``
+(``core.ballfind`` imports ``analysis.detect``). It calculates only the columns of the rules
 below. It never writes into a session folder: the default report folder is ``./comparison``,
 and ``--out`` in a session folder is refused (the hashes of the synthetic shot sets depend on
 the files of the session).
@@ -32,13 +34,21 @@ Column rules of ``comparison_shots.csv``:
 - ``sound_delay_us`` = ``--mic-distance-m`` / the speed of sound (343 m/s), in us.
 - ``mic_impact_us`` = ``mic_us`` - ``sound_delay_us``.
 - ``mic_difference_us`` = ``times.mic_difference_us`` of the analysis result. If it is null:
-  ``impact_us`` - ``mic_impact_us``, when the two values are known.
+  ``impact_us`` - ``mic_impact_us``, when the two values are known. When the value of the
+  analysis is used, the note tells it (``NOTE_MIC_FROM_ANALYSIS``).
 - ``radar_lead_us`` = ``impact_us`` - ``radar_us``. A positive value: the radar detection is
-  before the impact.
+  before the impact. ``radar_us`` is the end of the last radar block of the detection (steps of
+  about 5 ms): the value is the lead of the trigger, not a second impact time.
 - ``first_flash_us`` = the smallest flash start of the frames of ``shot.json``.
 - An empty cell is a value that is not known. A number has 6 significant digits, except a
   controller time (``TIME_COLUMNS``: ``launch_us``, ``impact_us``, ``mic_us``,
   ``mic_impact_us``, ``radar_us``, ``first_flash_us``), which has its full value to 0.1 us.
+- A note of a file that cannot be read has the file name and the type of the error only (no
+  path). The CSV files are UTF-8 with a byte order mark, as ``dataset.stats.write_csv``.
+
+Summary: the statistics of ``radar_club_difference`` and ``radar_ball_difference`` use only
+the rows whose image value has the status "measured" (as the benchmark). ``n_estimated`` gives
+the rows with an "estimated" image value that are left out.
 
 Exit status (the same values as ``flopshot-analyse``): 0 when each shot record has an analysis
 result that can be read; 1 when the files are written, but a shot record has no result that can
@@ -49,6 +59,7 @@ be read.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import csv
 import html
 import io
@@ -70,7 +81,12 @@ from flopshot.dataset.stats import csv_cell
 from flopshot.storage import names
 from flopshot.storage.fileio import rename_with_retry, write_bytes_durable
 from flopshot.storage.reader import FormatError, RecordRef, SessionData, read_session, read_shot
-from flopshot.storage.results import ResultFile, best_result, check_analysis_object
+from flopshot.storage.results import (
+    ResultFile,
+    best_result,
+    check_analysis_object,
+    read_analysis_file,
+)
 
 PROG = "flopshot-compare"
 DEFAULT_OUT = Path("comparison")
@@ -100,6 +116,7 @@ SUMMARY_COLUMNS = (
     "with_result",
     "quantity",
     "n",
+    "n_estimated",
     "mean",
     "sd",
     "median",
@@ -113,6 +130,16 @@ NOTE_NO_RESULT = "no analysis result"
 NOTE_LATER_FORMAT = "later format"
 NOTE_RADAR_NONE = "radar none"
 NOTE_CLUB_NONE = "club speed none"
+NOTE_MIC_FROM_ANALYSIS = "mic_difference_us from the analysis file, not calculated by the report"
+"""``times.mic_difference_us`` of the result is used: the analysis used its own sound delay,
+thus ``impact_us`` - ``mic_impact_us`` of the row can be a different number."""
+
+#: The quantities of the summary that compare an image value, and the status column of that
+#: image value. Only the rows with a measured image value count (as in the benchmark).
+IMAGE_STATUS = {
+    "radar_club_difference": "club_speed_status",
+    "radar_ball_difference": "ball_speed_status",
+}
 
 _CAMERA_NAMES = {"a": "camera A", "b": "camera B"}
 
@@ -194,9 +221,17 @@ def _text(v: Any) -> str:
     return v if isinstance(v, str) else ""
 
 
-def _hide_path(text: str, path: Path) -> str:
-    """The text without the folder of the file: the report has no absolute path."""
-    return text.replace(str(path), path.name)
+def unreadable_note(path: Path) -> str:
+    """The note of an analysis result file that cannot be read: the file name and the type of
+    the error only. The text of the error is not used: it can contain the full path (also in
+    the repr form, with doubled backslashes), and the report has no path of a user folder."""
+    try:
+        read_analysis_file(path)
+    except Exception as exc:  # the type of each error that the reader gives
+        kind = type(exc).__name__
+    else:
+        kind = "the file changed during the run"
+    return f"{Path(path).name} cannot be read ({kind})"
 
 
 def _best(record_dir: Path) -> tuple[ResultFile | None, list[str]]:
@@ -204,10 +239,7 @@ def _best(record_dir: Path) -> tuple[ResultFile | None, list[str]]:
     the notes of the files that do not count."""
     best = best_result(record_dir)
     notes = [
-        *(
-            f"{f.path.name} cannot be read ({_hide_path(f.problem, f.path)})"
-            for f in best.unreadable
-        ),
+        *(unreadable_note(f.path) for f in best.unreadable),
         *(
             f"{NOTE_LATER_FORMAT}: {f.path.name} has a later format_version; a newer program "
             "wrote it and this program cannot read it"
@@ -309,7 +341,9 @@ def shot_row(session: str, ref: RecordRef, *, mic_distance_m: float) -> ShotRow:
             notes.append(NOTE_RADAR_NONE)
         if values["club_speed_status"] == "none":
             notes.append(_club_note(data))
-    if mic_difference is None and impact is not None and mic_impact is not None:
+    if mic_difference is not None:
+        notes.append(NOTE_MIC_FROM_ANALYSIS)
+    elif impact is not None and mic_impact is not None:
         mic_difference = impact - mic_impact
     return ShotRow(
         session=session,
@@ -385,6 +419,9 @@ class SummaryRow:
     with_result: int
     quantity: str
     n: int
+    #: The rows with a value whose image value is "estimated": they are not in the statistics
+    #: (only for ``radar_club_difference`` and ``radar_ball_difference``; else 0).
+    n_estimated: int = 0
     mean: float | None = None
     #: The sample standard deviation (n - 1). None for fewer than 2 values.
     sd: float | None = None
@@ -396,28 +433,49 @@ class SummaryRow:
 
 
 def summary_row(
-    session: str, shots: int, with_result: int, quantity: str, values: Sequence[float]
+    session: str,
+    shots: int,
+    with_result: int,
+    quantity: str,
+    values: Sequence[float],
+    n_estimated: int = 0,
 ) -> SummaryRow:
     a = np.asarray(values, dtype=np.float64)
     if a.size == 0:
-        return SummaryRow(session, shots, with_result, quantity, 0)
+        return SummaryRow(session, shots, with_result, quantity, 0, n_estimated)
+    lo, hi = float(a.min()), float(a.max())
+    equal = lo == hi  # exact statistics (no rounding residue such as an SD of 3e-18)
     return SummaryRow(
         session,
         shots,
         with_result,
         quantity,
         int(a.size),
-        mean=float(a.mean()),
-        sd=float(a.std(ddof=1)) if a.size > 1 else None,
-        median=float(np.median(a)),
+        n_estimated,
+        mean=lo if equal else float(a.mean()),
+        sd=None if a.size < 2 else (0.0 if equal else float(a.std(ddof=1))),
+        median=lo if equal else float(np.median(a)),
         p95_abs=float(np.percentile(np.abs(a), 95)),
-        min=float(a.min()),
-        max=float(a.max()),
+        min=lo,
+        max=hi,
     )
 
 
-def _quantity(rows: Iterable[ShotRow], quantity: str) -> list[float]:
-    return [v for r in rows if (v := getattr(r, quantity)) is not None]
+def _quantity(rows: Iterable[ShotRow], quantity: str) -> tuple[list[float], int]:
+    """The values of a quantity, and the count of the values left out because their image
+    value is "estimated" (``IMAGE_STATUS``)."""
+    status = IMAGE_STATUS.get(quantity)
+    values: list[float] = []
+    estimated = 0
+    for r in rows:
+        v = getattr(r, quantity)
+        if v is None:
+            continue
+        if status is None or getattr(r, status) == "measured":
+            values.append(v)
+        elif getattr(r, status) == "estimated":
+            estimated += 1
+    return values, estimated
 
 
 def summarise(sessions: Sequence[SessionRows]) -> list[SummaryRow]:
@@ -425,11 +483,13 @@ def summarise(sessions: Sequence[SessionRows]) -> list[SummaryRow]:
     out = []
     for s in sessions:
         for q in QUANTITIES:
-            out.append(summary_row(s.name, len(s.rows), s.with_result, q, _quantity(s.rows, q)))
+            values, estimated = _quantity(s.rows, q)
+            out.append(summary_row(s.name, len(s.rows), s.with_result, q, values, estimated))
     rows = [r for s in sessions for r in s.rows]
     with_result = sum(s.with_result for s in sessions)
     for q in QUANTITIES:
-        out.append(summary_row(ALL, len(rows), with_result, q, _quantity(rows, q)))
+        values, estimated = _quantity(rows, q)
+        out.append(summary_row(ALL, len(rows), with_result, q, values, estimated))
     return out
 
 
@@ -707,6 +767,7 @@ def _summary_table(summary: Sequence[SummaryRow]) -> str:
         "Shots",
         "With result",
         "n",
+        "Estimated, left out",
         "Mean",
         "SD",
         "Median",
@@ -720,7 +781,7 @@ def _summary_table(summary: Sequence[SummaryRow]) -> str:
         cells = [
             f"<td>{_e(s.session)}</td>",
             f'<td class="text">{_e(_SUMMARY_TITLES[s.quantity])}</td>',
-            f"<td>{s.shots}</td><td>{s.with_result}</td><td>{s.n}</td>",
+            f"<td>{s.shots}</td><td>{s.with_result}</td><td>{s.n}</td><td>{s.n_estimated}</td>",
         ]
         if s.n == 0:
             cells.append(f'<td colspan="6" class="text">{_none()}</td>')
@@ -807,7 +868,9 @@ def report_html(
     """The HTML page: inline CSS and SVG, no script, no link to another file."""
     title = "FlopShot comparison of the images and the radar"
     rows = [r for s in sessions for r in s.rows]
-    made = created_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    made = (created_utc or datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")).replace(
+        ".000000Z", "Z"
+    )
     with_result = sum(1 for r in rows if r.has_result)
     radar = sum(
         1 for r in rows if r.radar_club_speed_mps is not None or r.radar_ball_speed_mps is not None
@@ -851,7 +914,9 @@ def report_html(
         + f"<ul>{sessions_text}</ul>"
         "<h2>Summary</h2>"
         '<p class="meta">A difference of the speeds is (images - radar) / radar, in percent. '
-        "95 % of |value|: the 95th percentile of the absolute values.</p>"
+        "95 % of |value|: the 95th percentile of the absolute values. The statistics of a "
+        'speed difference use only the rows with a "measured" value from the images; '
+        '"Estimated, left out" gives the rows with an "estimated" value from the images.</p>'
         f"{_summary_table(summary)}"
         "<h2>Charts</h2>"
         f'<div class="charts">{scatter_chart(rows)}{strip_chart(rows)}</div>'
@@ -899,7 +964,9 @@ def write_report(
     paths = []
     for name, text in files.items():
         path = out / name
-        _write_atomic(path, text.encode("utf-8"))
+        # The CSV files with a byte order mark, as dataset.stats.write_csv: Excel then reads the
+        # characters of a session name correctly.
+        _write_atomic(path, text.encode("utf-8-sig" if name.endswith(".csv") else "utf-8"))
         paths.append(path)
     return paths
 
@@ -968,7 +1035,18 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _safe_output() -> None:
+    """A character that the output cannot encode (a session name outside the code page, with
+    the output redirected to a file) is written as an escape, not as an error."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            with contextlib.suppress(ValueError, OSError):
+                reconfigure(errors="backslashreplace")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    _safe_output()
     parser = build_parser()
     try:
         args = parser.parse_args(argv)
@@ -1042,6 +1120,8 @@ __all__ = [
     "SessionRows",
     "ShotRow",
     "SummaryRow",
+    "IMAGE_STATUS",
+    "NOTE_MIC_FROM_ANALYSIS",
     "build_parser",
     "fmt",
     "fmt_time",
@@ -1055,5 +1135,6 @@ __all__ = [
     "sound_delay_us",
     "summarise",
     "summary_csv",
+    "unreadable_note",
     "write_report",
 ]

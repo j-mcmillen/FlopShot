@@ -65,8 +65,8 @@ SHOT_COLUMNS = [
     "mic_difference_us", "radar_us", "radar_lead_us", "first_flash_us", "note",
 ]  # fmt: skip
 SUMMARY_COLUMNS = [
-    "session", "shots", "with_result", "quantity", "n", "mean", "sd", "median", "p95_abs",
-    "min", "max",
+    "session", "shots", "with_result", "quantity", "n", "n_estimated", "mean", "sd", "median",
+    "p95_abs", "min", "max",
 ]  # fmt: skip
 QUANTITIES = [
     "radar_club_difference",
@@ -186,7 +186,9 @@ def _run(args: list[str], *folders: Path) -> int:
 
 
 def _read_csv(path: Path) -> tuple[list[str], list[dict[str, str]]]:
-    text = path.read_text(encoding="utf-8")
+    data = path.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf"), "a CSV file has a byte order mark"
+    text = data.decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text))
     return list(reader.fieldnames or []), list(reader)
 
@@ -289,7 +291,9 @@ def test_the_hand_set_values_and_the_column_rules(hand_set: dict, tmp_path: Path
     # radar_lead_us = impact_us - radar_us.
     assert _close(row1["radar_lead_us"], hand_set["impact1"] - c1["radar_us"])
     assert row2["radar_lead_us"] == "5000"
-    assert row1["note"] == "" and row2["note"] == ""
+    assert row1["note"] == ""
+    # The value of the analysis is used for record 2: the note tells it (finding D4).
+    assert row2["note"] == comparison.NOTE_MIC_FROM_ANALYSIS
     r1, r2 = _records(folder)
     assert row1["first_flash_us"] == str(_first_flash(r1))
     assert row2["first_flash_us"] == str(_first_flash(r2))
@@ -313,6 +317,7 @@ def test_the_summary_statistics_are_the_numbers_calculated_by_hand(
     for q, (a, b) in by_hand.items():
         for row in (mine[q], every[q]):
             assert (row["shots"], row["with_result"], row["n"]) == ("2", "2", "2")
+            assert row["n_estimated"] == "0"
             lo, hi = sorted((abs(a), abs(b)))
             assert _close(row["mean"], (a + b) / 2)
             assert _close(row["sd"], abs(a - b) / math.sqrt(2))  # sample SD of 2 values
@@ -322,6 +327,86 @@ def test_the_summary_statistics_are_the_numbers_calculated_by_hand(
     row = mine["radar_ball_difference"]
     assert row["n"] == "0"
     assert [row[k] for k in ("mean", "sd", "median", "p95_abs", "min", "max")] == [""] * 6
+
+
+def test_equal_values_give_an_exact_standard_deviation_of_0() -> None:
+    """Finding D7e: no rounding residue (before: 3.47031e-18)."""
+    v = 0.1 + 0.2
+    row = comparison.summary_row("s", 3, 3, "radar_club_difference", [v, v, v])
+    assert (row.n, row.mean, row.sd, row.median, row.min, row.max) == (3, v, 0.0, v, v, v)
+    assert comparison.fmt(row.sd) == "0"
+
+
+def test_the_summary_of_a_speed_difference_uses_only_measured_image_values() -> None:
+    """Finding D5: an "estimated" image value (for example ``ball_depth``, about 4 %) is not in
+    the statistics; ``n_estimated`` counts it. The time quantities have no image status."""
+    rows = [
+        comparison.ShotRow("s", 1, "analysis.json", club_speed_status="measured",
+                           radar_club_difference=0.01, mic_difference_us=10.0),
+        comparison.ShotRow("s", 2, "analysis.json", club_speed_status="estimated",
+                           radar_club_difference=0.30, mic_difference_us=20.0),
+        comparison.ShotRow("s", 3, "analysis.json", club_speed_status="measured",
+                           radar_club_difference=-0.03),
+        comparison.ShotRow("s", 4, "analysis.json", ball_speed_status="estimated",
+                           radar_ball_difference=0.05),
+    ]  # fmt: skip
+    session = comparison.SessionRows("s", False, rows)
+    summary = {(r.session, r.quantity): r for r in comparison.summarise([session])}
+    for name in ("s", "all"):
+        club = summary[(name, "radar_club_difference")]
+        assert (club.n, club.n_estimated, club.min, club.max) == (2, 1, -0.03, 0.01)
+        assert club.mean == pytest.approx(-0.01)
+        ball = summary[(name, "radar_ball_difference")]
+        assert (ball.n, ball.n_estimated, ball.mean) == (0, 1, None)
+        mic = summary[(name, "mic_difference_us")]
+        assert (mic.n, mic.n_estimated, mic.mean) == (2, 0, 15.0)
+    text = comparison.summary_csv(summary.values())
+    assert text.splitlines()[0].split(",")[4:6] == ["n", "n_estimated"]
+    html_text = comparison.report_html([session], list(summary.values()), mic_distance_m=1.0)
+    assert "Estimated, left out" in html_text
+
+
+def test_a_note_of_a_file_that_cannot_be_read_has_no_path(
+    sessions: list[Path], tmp_path: Path
+) -> None:
+    """Finding D1: the note has the file name and the type of the error only. The error text
+    of the reader has the full path (``ValueError: <path>: not a flopshot-analysis file``)."""
+    folder = _copy(sessions[0], tmp_path / "copy")
+    r1, r2 = _records(folder)
+    (r1 / "analysis_2.json").write_text("{not json", encoding="utf-8")
+    (r2 / "analysis_2.json").write_text('{"format": "other"}', encoding="utf-8")
+    out = tmp_path / "out"
+    assert _run([str(folder), "--out", str(out), "--utc", UTC], folder) == EXIT_OK
+    _, (row1, row2) = _read_csv(out / SHOTS_CSV)
+    assert row1["analysis_file"] == row2["analysis_file"] == "analysis.json"
+    assert "analysis_2.json cannot be read (JSONDecodeError)" in row1["note"].split("; ")
+    assert "analysis_2.json cannot be read (ValueError)" in row2["note"].split("; ")
+    for name in (SHOTS_CSV, REPORT_HTML):
+        text = (out / name).read_text(encoding="utf-8-sig")
+        for form in (str(tmp_path), repr(str(tmp_path))[1:-1], tmp_path.as_posix()):
+            assert form not in text
+    assert comparison.unreadable_note(r2 / "analysis_2.json") == (
+        "analysis_2.json cannot be read (ValueError)"
+    )
+
+
+def test_a_session_name_that_the_output_cannot_encode_gives_no_error(
+    sessions: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Finding D2: the output redirected to a file in the code page cp1252 and a session folder
+    name outside it: the command writes an escape, not a traceback."""
+    folder = Path(shutil.copytree(sessions[0], tmp_path / "セッション-ā"))
+    buffer = io.BytesIO()
+    stdout = io.TextIOWrapper(buffer, encoding="cp1252")
+    stderr = io.TextIOWrapper(io.BytesIO(), encoding="cp1252")
+    monkeypatch.setattr("sys.stdout", stdout)
+    monkeypatch.setattr("sys.stderr", stderr)
+    out = tmp_path / "out"
+    assert _run([str(folder), "--out", str(out), "--utc", UTC], folder) == EXIT_OK
+    stdout.flush()
+    assert b"\\u30bb" in buffer.getvalue()
+    _, rows = _read_csv(out / SHOTS_CSV)
+    assert {r["session"] for r in rows} == {folder.name}
 
 
 def test_a_summary_of_one_value_has_no_standard_deviation() -> None:
@@ -452,7 +537,9 @@ def test_two_runs_with_utc_give_the_same_bytes(sessions: list[Path], tmp_path: P
     for name in (SHOTS_CSV, SUMMARY_CSV, REPORT_HTML):
         assert (a / name).read_bytes() == (b / name).read_bytes(), name
         assert str(tmp_path) not in (a / name).read_text(encoding="utf-8")
-    assert "2026-12-12T10:00:00" in (a / REPORT_HTML).read_text(encoding="utf-8")
+    page = (a / REPORT_HTML).read_text(encoding="utf-8")
+    assert "Made 2026-12-12T10:00:00Z (UTC)" in page  # finding D7e: no ".000000"
+    assert ".000000" not in page
 
 
 def test_the_default_report_folder_is_comparison_in_the_current_folder(
@@ -527,10 +614,10 @@ def test_a_session_folder_that_cannot_be_read_gives_exit_3(
 # ---------------------------------------------------------------- the module and the command
 
 
-def test_the_module_imports_no_analysis_code_and_reads_no_truth() -> None:
-    """The report reads files only (contract part D): no import of the analysis, the
-    benchmark or the generator, and no text "truth" in the code (the docstrings tell that it
-    does not read it)."""
+def test_the_module_has_no_import_of_the_analysis_and_no_truth_text() -> None:
+    """The source of the module (finding D3): no import statement of the analysis, the
+    benchmark or the generator, and no text "truth" outside the docstrings. This does not
+    check the process: ``flopshot.dataset`` and ``core.checks`` load the analysis package."""
     source = Path(comparison.__file__).read_text(encoding="utf-8")
     tree = ast.parse(source)
     imported = set()
