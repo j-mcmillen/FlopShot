@@ -1,50 +1,127 @@
 # Instructions for Claude Code in this repository
 
+These instructions are for each Claude Code session that works in this repository, for each
+contributor. They do not depend on one computer, one account or one model.
+
+## Words in this document
+
+- **Your user**: the person who gives the tasks to your session. Each contributor has their own
+  sessions.
+- **The owner**: the owner of the repository on GitHub. The owner decides the design and the rules.
+  Your user can be the owner or another contributor.
+- **The main session**: the session that talks to your user. It uses the most capable model that
+  your user has.
+- **An agent**: a session that the main session starts for one task (a build, a review or a
+  correction). If your session cannot start agents, the main session does the build, and a new
+  session that did not see the build does the review.
+- **Your account**: the GitHub account that your session uses. This is the account of your user.
+
+## Before the work: make sure that nobody does the same work
+
+Two contributors did the same milestone two times because nothing on GitHub showed that the work
+had started. Do these steps before the interview, not after it. They apply to all work on an
+issue, also to work without the feature flow.
+
+1. **Get the current state.** Fetch the remote. Read the issue again on GitHub: do not use a copy
+   from earlier in the session.
+2. **Look for other work.** Another person works on the issue if one of these is true:
+   - it has an assignee;
+   - it has the label `in progress`;
+   - it has a comment that tells that the work starts, and no later comment that tells that it stopped;
+   - an open pull request names the issue in its title or its description. Search for the issue
+     number in the open pull requests: a pull request is shown in the "Development" part of the
+     issue only if its description has a closing word.
+
+   Do this check for each issue of the task, and for the other open issues of the same milestone.
+   A pull request for one issue of a milestone frequently contains parts of the adjacent issues.
+3. **If another person works on it, do not start.** Tell your user who works on it and where (the
+   pull request or the branch). Your user decides with that person. Do not remove the assignee or
+   the label of another person.
+4. **Mark each issue that the work includes**, not only the first one:
+   - set the assignee to your account (with the `gh` tool:
+     `gh issue edit <number> --add-assignee @me`);
+   - add the label `in progress`;
+   - write the comment of the start: the person and the account, the branch, the list of the
+     issues that the work includes and, after the interview, the decisions of the interview.
+5. **Read the issue again after you marked it.** If another account marked it at the same time,
+   the account that marked it later stops and tells its user.
+6. **Open the draft pull request** when the first working part is pushed. Put `Closes #<issue>` in
+   the description for an issue that the pull request completes. Put `Part of #<issue>` for an
+   issue that stays open (for example when a check with the hardware remains).
+7. **If the task becomes larger** during the work and includes one more issue, do steps 1 to 5 for
+   that issue before you do the work.
+8. **At the end**, remove the label `in progress` when the pull request is merged or closed. If the
+   work stops before that, remove the label and the assignee, and write a comment with the reason
+   and with the branch where the work is.
+
+To find the issues that nobody works on, use the filter
+`is:issue is:open no:assignee -label:"in progress"`.
+
+A mark with no activity for 7 days is possibly old. Do not take the issue. Tell your user, who
+asks the person.
+
 ## Development flow for planned feature work
 
 Use this flow for planned features (the tasks of a milestone). The owner gave it on 10 December 2026
 and confirmed it on 11 December 2026. A small correction or a documentation change does not need it.
 
-1. **Interview.** Before the work starts, ask the owner the questions that you need. Usual subjects:
-   the scope, open design decisions, and work of other contributors in the same area.
-2. **Build.** Opus agents build the features. Each feature has its own branch. An agent pushes its
+1. **Interview.** Ask your user the questions that you need. Usual subjects: the scope, open design
+   decisions, and work of other contributors in the same area. If a decision changes the design,
+   it is a decision of the owner.
+2. **Build.** Agents build the features. Each feature has its own branch. An agent pushes its
    branch after each working part, not only at the end. A lost session must not lose more than one part.
 3. **Pull request.** Open one pull request for each feature on GitHub when the first working part
    is pushed, as a draft. Do not wait until the feature is complete. If a feature depends on a
    feature that is not merged, stack the branches and the pull requests. When the build agent is
    done, put its report in the pull request description.
-4. **Review.** A new Opus agent reviews each pull request. The reviewer is never the agent that built
-   the feature. The reviewer runs the code and tries to find faults. Post the findings of the
-   reviewer as a comment on the pull request.
-5. **Check of the review.** The main session (the most capable model, at this time Fable) examines
-   each finding of the review. It does the important findings again itself. It decides which findings
-   get a correction.
-6. **Corrections.** Opus agents make the corrections on the same branch. Post the report of the fix
+4. **Review.** A new agent reviews each pull request. The reviewer is never the agent that built
+   the feature, and it does not get the conclusions of the build agent. The reviewer runs the code
+   and tries to find faults. Post the findings of the reviewer as a comment on the pull request.
+5. **Check of the review.** The main session examines each finding of the review. It does the
+   important findings again itself. It decides which findings get a correction.
+6. **Corrections.** Agents make the corrections on the same branch. Post the report of the fix
    agent as a comment on the pull request: each finding, what was changed, and what was not changed.
 7. **Final check.** The main session runs the tests and the checks of the reviewer on the corrected
-   branch.
+   branch. Before it tells that the pull request is ready, it makes sure that the branch contains
+   the current `main`: a green check can be from an old base.
 8. **Report.** There is one round of corrections. If the final check finds a fault after that round,
-   do not start a second round. Write the fault in the pull request description and tell the owner.
+   do not start a second round. Write the fault in the pull request description and tell your user.
 
 ## Rules that go with the flow
 
 - The pull request on GitHub is the record of the work. Keep the branch and the pull request up to
-  date during the work, not only at the end. The owner must be able to read on GitHub, in this
+  date during the work, not only at the end. A person must be able to read on GitHub, in this
   sequence: the report of the build agent (the description), the findings of the reviewer (a
   comment), the decision of the main session on each finding (a comment), the report of the fix
   agent (a comment), and the result of the final check (a comment).
 - A comment tells who wrote it: the build agent, the reviewer, the fix agent or the main session.
+  All the sessions of one contributor write with the same account, so the account does not tell this.
 - When the final check is done, remove the draft status of the pull request.
-
-- Claude does not merge pull requests. Claude reviews and the author merges. The owner merges the
-  pull requests of Claude.
+- Claude does not merge pull requests. Claude reviews, and a person merges. Your user merges the
+  pull requests of your sessions.
+- A pull request of another contributor: review it only when your user asks. Do not push to its
+  branch. Do not post on it before your user agrees.
 - The pull request description has these parts: what is in the pull request, the checks done with
   their numbers, what is not done, and the decisions for the owner.
 - A report tells which numbers the main session measured itself and which numbers come from an agent.
 - A fault outside the scope of the pull request gets no correction there. Write it in the description.
-- Before work on an issue starts, check the issue assignees. When work on an issue starts, write
-  a comment on the issue and assign the issue to the GitHub account of the person working on it
-  (with an agent, the active GitHub account, `@me`, for example
-  `gh issue edit <number> --add-assignee @me`). If work stops before a pull request opens, remove
-  the assignee (`gh issue edit <number> --remove-assignee @me`).
+- The documents in `software/docs` are the specification. A change of a format or of a behaviour
+  changes the document in the same pull request.
 - Documents and code comments use simplified technical English, like the documents in `software/docs`.
+- Do not write personal data in an issue, a pull request or a commit: no e-mail address and no
+  paths of a user folder.
+
+## Safety rules for sessions and agents
+
+Hardware can be connected to the computer of your user. Give these rules to each agent that you start.
+
+- Do not open a real serial port and do not write firmware to a real controller, unless your user
+  asks for that action in the same conversation. The tests use the simulated controller.
+- Do not change the safety logic of the strobe and of the shot in the firmware as a part of another
+  task.
+- Do not send data to a running OpenGolfSim (port 3111) from a test or an agent.
+- Only one process uses the real cameras at a time. Leave each camera in its stream mode. An agent
+  opens the real cameras only when its task tells it to.
+- A test does not read or write the real settings file of the app.
+- Analysis code does not read `truth.json`.
+- Stop only the programs that your session started.
