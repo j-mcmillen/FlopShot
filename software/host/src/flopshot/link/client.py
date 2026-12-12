@@ -6,7 +6,9 @@ Threads:
   parses them and puts the items on ``LinkClient.items`` (a thread-safe queue). It matches
   ``ack`` records to the waiting requests and finds restarts of the controller. It never
   waits for another thread: it only sets events and puts items on unbounded queues. If the
-  port disappears, it opens it again every ``reconnect_s`` (2 s).
+  port disappears, it opens it again every ``reconnect_s`` (2 s). After ``release_port()``
+  (the firmware update of the capture app, issue #195) it closes the port and does not open
+  it until ``resume_port()``.
 - **Worker** (``link-worker``): the slow jobs that wait for acks: the handshake after each
   connection (``info``, protocol check, clock relation), the retry of a failed handshake,
   and the clock measurements after a restart, at the interval and on request. It cannot be
@@ -242,6 +244,15 @@ class LinkRefused:
 
 
 @dataclass(frozen=True, slots=True)
+class LinkReleased:
+    """``release_port()``: the port is closed. The client does not open it and sends no line
+    until ``resume_port()``, so that another program (esptool) can use the port."""
+
+    t_ns: int
+    port: str
+
+
+@dataclass(frozen=True, slots=True)
 class LinkProblem:
     """A problem that does not stop the link by itself, for example no hello after ``info``.
 
@@ -261,6 +272,7 @@ LinkItem = (
     | ControllerRestart
     | ClockMeasured
     | LinkRefused
+    | LinkReleased
     | LinkProblem
 )
 
@@ -362,6 +374,9 @@ class LinkClient:
         self._connected = False
         self._conn_id = 0
         self._refused = False
+        # release_port(): the port stays closed and no line goes out until resume_port().
+        self._released = False
+        self._release_reported = False
         self._hello: Hello | None = None
         self._hello_conn_id = 0  # the connection of the last hello
         self._boot: int | None = None
@@ -382,6 +397,11 @@ class LinkClient:
     @property
     def refused(self) -> bool:
         return self._refused
+
+    @property
+    def released(self) -> bool:
+        """``release_port()`` was called and ``resume_port()`` was not."""
+        return self._released
 
     @property
     def hello(self) -> Hello | None:
@@ -430,8 +450,37 @@ class LinkClient:
     def reconnect_now(self) -> None:
         """Try to open the port now, not after ``reconnect_s`` (design 12: connect again
         without a restart of the app). Also after a ``LinkRefused`` (as ``retry``). No
-        effect while the port is open."""
+        effect while the port is open, and no effect while the port is released."""
         self.retry()
+
+    def release_port(self) -> None:
+        """Give the port free for another program, for example esptool for the firmware
+        update (capture app design 10.2, issue #195). Does not wait.
+
+        The sequence:
+
+        1. From the return of this call, no line goes to the port: a write that is on its way
+           ends first (the write lock), and each later write raises ``NotConnectedNotSent``.
+        2. An open of the port that the reader does at this time completes (the reader is in
+           it; a good open gives ``LinkConnected``). The handshake after it writes nothing
+           (step 1).
+        3. In its next step the reader closes the port (0.1 s or less after a read; after an
+           open that is in progress, when the open ends). A connection that was open gives
+           ``LinkDisconnected`` first.
+        4. Then the reader puts ``LinkReleased`` on ``items``: the port is closed.
+
+        Until ``resume_port()`` the reader does not open the port, also not for
+        ``reconnect_now()`` or ``retry()``."""
+        with self._write_lock:
+            self._released = True
+            self._release_reported = False
+        self._wake.set()
+
+    def resume_port(self) -> None:
+        """End ``release_port()``: the reader opens the port at once and does the handshake
+        again (a new connection)."""
+        self._released = False
+        self._wake.set()
 
     # --- requests -------------------------------------------------------------------------
 
@@ -513,6 +562,8 @@ class LinkClient:
 
     def _send_line(self, line: str) -> int:
         with self._write_lock:
+            if self._released:
+                raise NotConnectedNotSent("the port is released for another program")
             if not self._connected:
                 raise NotConnectedNotSent("the link is not connected")
             sent_ns = self.clock.now_ns()
@@ -578,6 +629,9 @@ class LinkClient:
     def _read_step(self) -> None:
         """One step of the reader: open the port, or read one line."""
         self._check_link_log()
+        if self._released:
+            self._hold_released()
+            return
         if self._refused:
             self._wake.wait(0.2)
             self._wake.clear()
@@ -605,6 +659,17 @@ class LinkClient:
             self._on_ack(item, t_ns)
         elif isinstance(item, Hello):
             self._on_hello(item, t_ns)
+
+    def _hold_released(self) -> None:
+        """``release_port()``: close the port (once), report it, then wait. Never opens."""
+        if self._connected:
+            self._on_lost("the port is released for another program")
+        if not self._release_reported:
+            self._release_reported = True
+            self.transport.close()  # also a port that was not open: closed is closed
+            self._emit(LinkReleased(self.clock.now_ns(), self.transport.name))
+        self._wake.wait(0.2)
+        self._wake.clear()
 
     def _wait_reconnect(self) -> None:
         """Wait ``reconnect_s`` before the next open. ``stop()`` and ``reconnect_now()`` end

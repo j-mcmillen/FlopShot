@@ -174,6 +174,21 @@ class Reconnect:
 
 
 @dataclass(frozen=True, slots=True)
+class ReleaseController:
+    """The firmware update of the settings window (design 10.2, issue #195).
+
+    ``release`` True: the link client closes the port of the controller and does not open it
+    again, so that esptool can use it. The core refuses while the strobe is armed (or an arm
+    command is on its way) and while a shot record or a dump is open. While the port is
+    released, the arm manager does not arm and ``Reconnect("controller")`` does nothing.
+    ``release`` False: the core takes the port back and connects again (the same path as
+    ``Reconnect("controller")``). The core answers each command with ``ControllerReleased``.
+    """
+
+    release: bool
+
+
+@dataclass(frozen=True, slots=True)
 class EndSession:
     """End the session: stop the capture, close the writer, end the session."""
 
@@ -232,6 +247,7 @@ Command = (
     | ChangeSetting
     | SetCameraControls
     | Reconnect
+    | ReleaseController
     | SetTeeWatch
     | SetOpenGolfSim
     | TestOpenGolfSim

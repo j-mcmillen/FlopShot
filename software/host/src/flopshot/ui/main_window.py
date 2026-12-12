@@ -41,9 +41,10 @@ from PySide6.QtWidgets import (
 
 from flopshot.core import commands as cmd
 from flopshot.storage.session import default_data_root
-from flopshot.ui import browser_window, preview_window, settings_window, style
+from flopshot.ui import browser_window, firmware_view, preview_window, settings_window, style
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
+from flopshot.ui.firmware_panel import FirmwareUpdateControl
 from flopshot.ui.fit import ElidedButton
 from flopshot.ui.history import HistoryStrip, RecordSummary
 from flopshot.ui.keys import Action, ActionMapper, KeyAction, action_for_key
@@ -131,6 +132,10 @@ class MainWindow(QMainWindow):
         # The OpenGolfSim output of this run of the app (issue #61): off until the user pushes
         # Connect in the OpenGolfSim tab of the settings window, or the option --opengolfsim.
         self.opengolfsim = OpenGolfSimControl(proxy, store, self)
+        # The firmware update of the settings window (issue #195). While it runs, the window
+        # does not arm, does not end the session and does not close.
+        self.firmware = FirmwareUpdateControl(proxy, store, self)
+        self.close_after_update: str | None = None
         self._build()
         self._build_menus()
         self._connect_events()
@@ -290,6 +295,8 @@ class MainWindow(QMainWindow):
         )
         self.labels_bar.note_entered.connect(self.on_note_entered)
         self.history.selected.connect(self.show_record)
+        self.firmware.report.connect(lambda level, text: self.messages.add(level, "firmware", text))
+        self.firmware.finished.connect(self.on_firmware_finished)
 
     # ================================================================== keys and buttons
 
@@ -367,6 +374,9 @@ class MainWindow(QMainWindow):
             self.messages.add("error", "app", f"The key did not operate: {exc}")
             return
         if key_action.action is Action.READY:
+            if self.firmware.busy:  # the core refuses it too (the port is released)
+                self.messages.add("warning", "firmware", firmware_view.BUSY_ARM_TEXT)
+                return
             self.status_row.set_arm_not_sent("")  # a new request: the old reason ends
         sent = [self.proxy.command(c) for c in commands]
         if commands and not all(sent):
@@ -453,11 +463,32 @@ class MainWindow(QMainWindow):
     def end_session_from_menu(self) -> None:
         if self.proxy.state != "running":
             return
+        if self._firmware_refuses():
+            return
         if self.confirm("End the session? The app sends stop to the controller."):
             self.end_session()
 
+    def _firmware_refuses(self, text: str = firmware_view.BUSY_CLOSE_TEXT) -> bool:
+        """True (and a message) while a firmware update runs: the session must not end and
+        the app must not close (the update needs the session to take the port back)."""
+        if not self.firmware.busy:
+            return False
+        self.messages.add("warning", "firmware", text)
+        settings_window.open_settings(
+            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware, tab="Firmware"
+        )
+        return True
+
+    def on_firmware_finished(self, _result: Any) -> None:
+        """Ctrl+C in the console during the update: the app closes after it."""
+        why, self.close_after_update = self.close_after_update, None
+        if why is not None:
+            QTimer.singleShot(0, lambda: self.end_and_close(why))
+
     def end_session(self) -> bool:
         if self.proxy.state != "running":
+            return False
+        if self._firmware_refuses():
             return False
         self.send_stop()  # disarm at once; the end of the session also sends stop last
         ok = self.proxy.end_session()
@@ -477,6 +508,10 @@ class MainWindow(QMainWindow):
             self.messages.add("info", "", f"Shot browser: {reason}")
             browser.show()
             browser.raise_()
+            return
+        if self._firmware_refuses():
+            event.ignore()
+            self.close_after_end = False
             return
         state = self.proxy.state
         if state == "none":
@@ -503,6 +538,10 @@ class MainWindow(QMainWindow):
     def end_and_close(self, why: str) -> None:
         """Ctrl+C in the console: stop the strobe, end the session and close. No question."""
         state = self.proxy.state
+        if self.firmware.busy:
+            self.close_after_update = why
+            self.messages.add("warning", "firmware", firmware_view.BUSY_END_TEXT)
+            return
         self.messages.add("warning", "", f"{why}: the app stops the strobe and closes.")
         self.close_after_end = True
         if state == "none":
@@ -558,12 +597,18 @@ class MainWindow(QMainWindow):
     # ================================================================== other windows
 
     def open_settings(self) -> None:
-        settings_window.open_settings(self, self.proxy, opengolfsim=self.opengolfsim)
+        settings_window.open_settings(
+            self, self.proxy, opengolfsim=self.opengolfsim, firmware=self.firmware
+        )
 
     def open_opengolfsim(self) -> None:
         """Menu Connection: the settings window with the OpenGolfSim tab in front."""
         settings_window.open_settings(
-            self, self.proxy, opengolfsim=self.opengolfsim, tab="OpenGolfSim"
+            self,
+            self.proxy,
+            opengolfsim=self.opengolfsim,
+            firmware=self.firmware,
+            tab="OpenGolfSim",
         )
 
     def open_browser(self) -> None:

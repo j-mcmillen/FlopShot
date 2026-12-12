@@ -18,11 +18,34 @@ Level = Literal["info", "warning", "error"]
 
 @dataclass(frozen=True, slots=True)
 class LinkStatus:
+    """The link to the controller. ``hello``: the ``hello`` record of a ready link.
+    ``port``: the name of the port of the link (``COM5``, ``tcp:127.0.0.1:7878``) after it
+    opened one time; it stays while the link is lost. ``released``: the port is released for
+    the firmware update (``ReleaseController``)."""
+
     t_ns: int
     connected: bool
     ready: bool
     text: str
     hello: dict[str, Any] | None = None
+    port: str | None = None
+    released: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class ControllerReleased:
+    """The answer to ``ReleaseController`` (design 10.2, issue #195).
+
+    ``released`` True and ``ok`` True: the link client closed the port and does not open it;
+    esptool can use it now. ``released`` False and ``ok`` True: the core takes the port back
+    (or never released it) and connects again. ``ok`` False: the core refused the command;
+    ``text`` tells why, and the port stays as it was."""
+
+    t_ns: int
+    released: bool
+    ok: bool
+    port: str | None
+    text: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +353,7 @@ class OpenGolfSimStatus:
 CoreEvent = (
     LinkStatus
     | ControllerRestarted
+    | ControllerReleased
     | ArmState
     | CameraStatus
     | ShotStarted
