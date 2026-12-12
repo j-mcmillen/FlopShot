@@ -38,7 +38,8 @@ issue, also to work without the feature flow.
    pull request or the branch). Your user decides with that person. Do not remove the assignee or
    the label of another person.
 4. **Mark each issue that the work includes**, not only the first one:
-   - set the assignee to your account;
+   - set the assignee to your account (with the `gh` tool:
+     `gh issue edit <number> --add-assignee @me`);
    - add the label `in progress`;
    - write the comment of the start: the person and the account, the branch, the list of the
      issues that the work includes and, after the interview, the decisions of the interview.
