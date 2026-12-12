@@ -2,7 +2,7 @@
 
 The program on the capture computer. It records the shots of FlopShot and shows if each capture was successful. Later it becomes the main FlopShot program.
 
-**Status (11 December 2026): the code of milestones 1 to 4 and 6 of the capture app is on the main branch; the tests with the board (milestone 5) are not done.** Some issues of milestones 2 to 4 stay open until a test with the hardware. The link to the controller, the simulated controller, the link check tool, the camera probe, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window (with the OpenGolfSim tab), the setup preview, the arm functions, the tee watcher and the shot browser. The vision tools exist too: synthetic sessions and shot sets, the benchmark, the analysis of a recorded session (`flopshot-analyse`) and the send of a session to OpenGolfSim (`flopshot-opengolfsim-send`). The app does not analyse a shot after the capture yet (Vision 5). No person operated the app with the board or with the real cameras.
+**Status (11 December 2026): the code of milestones 1 to 4 and 6 of the capture app is on the main branch; the tests with the board (milestone 5) are not done.** Some issues of milestones 2 to 4 stay open until a test with the hardware. The link to the controller, the simulated controller, the link check tool, the camera probe, the camera service, the storage of the records and the core of the capture exist. The tool `flopshot-record` records a session without windows. The app `flopshot` has the main window, the settings window (with the OpenGolfSim tab), the setup preview, the arm functions, the tee watcher and the shot browser. The vision tools exist too: synthetic sessions and shot sets, the benchmark, the analysis of a recorded session (`flopshot-analyse`) and the send of a session to OpenGolfSim (`flopshot-opengolfsim-send`). The app analyses each shot after the capture and writes `analysis.json` into the record (the live analysis, issue #90). No person operated the app with the board or with the real cameras.
 
 | Document | Contents |
 | --- | --- |
@@ -166,6 +166,7 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (section "Camera models"). For a camera of a known model (32E4:9281, 0C45:636D) the table applies: the same value is accepted, another value is refused and the camera does not open. |
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
+| `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis"). Without this option each shot record gets its `analysis.json`. |
 | `--env` | Show the versions and the clock resolution, then stop |
 
 The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
@@ -181,7 +182,16 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - "Send estimated values" (on by default: most shots are estimated today) and "When a shot has no spin" ("Do not send", "Send a default spin" with its rpm, "Send 0 rpm") apply at once, also while connected. Select a club in the main window: the club gives the spin of a shot. A shot without a measured direction goes with HLA 0 and the note "direction not measured: sent as 0".
 - The status area shows the connection (OFF, CONNECTING, CONNECTED, DISCONNECTED with the reason; the app tries again), the last sent shot with the values and notes that went (`last_sent_shot` of the status; a later change of a switch does not change them), the result of OpenGolfSim, the last shot that was not sent with its reason, and the last error (it goes when the connection is back). A new session clears it. The window opens no socket and reads no record file.
 - "Send test shot" first says "Test shot queued", then "Test shot sent" with the answer of OpenGolfSim, or "Test shot not sent" with the reason.
-- **Live shots are not sent yet**: the app does not analyse a shot after the capture (Vision 5). Today use "Send test shot" (150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0; only while connected), or `flopshot-opengolfsim-send` for a recorded session. **The test shot is a real shot for OpenGolfSim**: it goes into the OpenGolfSim session. Use the practice range.
+- **Live shots**: the output sends the result of the live analysis of each shot, when its `analysis.json` is on the disk (section "Live analysis"). "Send test shot" sends 150 mph, VLA 12.5 degrees, HLA 0, 2500 rpm, spin axis 0 (only while connected); `flopshot-opengolfsim-send` sends a recorded session. **The test shot is a real shot for OpenGolfSim**: it goes into the OpenGolfSim session. Use the practice range.
+
+## Live analysis (issue #90)
+
+`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk.
+
+- Calibration: the calibration files do not exist yet. A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
+- Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
+- At the session end the app waits at most 10 s for the shots that wait.
+- `--no-live-analysis` switches it off.
 
 ## Camera probe (issue #26)
 
@@ -595,6 +605,7 @@ To end the session, push `q` or Ctrl+C. Then wait until the tool shows the count
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
 | `--seconds S` | End the session after S seconds |
+| `--no-live-analysis` | No analysis of the shots during the session (section "Live analysis") |
 
 The end of the session writes `session.json` with the counts. The last line in the terminal gives the counts too.
 

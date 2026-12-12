@@ -37,8 +37,11 @@ Rules (owner decisions of 11 December 2026):
   it later). The limit is a guard of the memory and of the time at the session end.
 - **The session end.** ``close`` refuses new jobs and waits at most ``timeout`` seconds for the
   jobs in the queue. The writer is still open at this time (the core ends before the writer
-  closes, ``core/app.py``). The jobs that did not end get no live result; ``close`` gives their
-  number. A job that ends after the writer closed gives no file (the writer refuses the task).
+  closes, ``core/app.py``). ``close`` gives the number of jobs that did not end in the wait.
+  The jobs that did not start get no live result. The job in work can still end: if the writer
+  is open then, its file is written; after the writer closed, the writer refuses the task and
+  no file is written. The results that the writer writes after the core ended give no event
+  and no output (the OpenGolfSim output closes at the session end).
 
 This module does not import Qt.
 """
@@ -294,7 +297,9 @@ class LiveAnalysis:
             return 0
         self._thread.join(max(0.0, timeout))
         if self._thread.is_alive():
-            # Drop the jobs that did not start. The job in work can still end.
+            # Drop the jobs that did not start; the stop marker goes back, so that the thread
+            # ends after the job in work. That job can still end: it is counted as not done
+            # (the writer closes after this, so its result gives no file).
             dropped = 0
             while True:
                 try:
@@ -303,9 +308,10 @@ class LiveAnalysis:
                     break
                 if isinstance(item, _Job):
                     dropped += 1
+            self._queue.put(_STOP)
             with self._lock:
                 self._waiting -= dropped
-                return self._waiting
+                return dropped + self._waiting
         return 0
 
     # ------------------------------------------------------------------ analysis thread
@@ -380,22 +386,24 @@ class LiveAnalysis:
         versions = self._versions
         record_dir = job.record_dir
         build: Callable[[int], dict[str, Any]]
+        session: SessionData | None = None
+        record: Any = None
+        error = ""
         try:
-            session: SessionData | None = self._session()
+            session = self._session()
         except Exception as exc:
-            session = None
             error = f"session.json cannot be read: {type(exc).__name__}: {exc}"
-        record = None
-        if session is not None:
+        if not error:
             try:
                 record = read_shot(record_dir)
             except Exception as exc:
                 error = f"The record cannot be read: {type(exc).__name__}: {exc}"
-        if session is None or record is None:
+        if error:
             build = self._failed(job.number, error, versions, None, None)
         elif self._analyse is not None:
-            build = self._analyse(session, record_dir, record)
+            build = self._analyse(session, record_dir, record)  # type: ignore[arg-type]
         else:
+            assert session is not None
             build = self._analysis(session, record_dir, record, versions)
         self._write(job, build)
 

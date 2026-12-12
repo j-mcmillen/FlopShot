@@ -1295,6 +1295,7 @@ def test_runner_cli_gives_an_argument_error_for_a_bad_opengolfsim_endpoint(
     assert "--opengolfsim-host/--opengolfsim-port" in capsys.readouterr().err
 
 
-def test_runner_cli_help_tells_that_the_live_output_sends_nothing_yet() -> None:
+def test_runner_cli_help_tells_that_the_live_output_sends_the_live_analysis_result() -> None:
     text = " ".join(runner_cli.build_parser().format_help().split())
-    assert "the app runs no analysis after a capture yet (Vision 5), so today nothing is" in text
+    assert "It sends the live analysis result of each shot (analysis.json, origin live)" in text
+    assert "With --no-live-analysis nothing is sent" in text

@@ -1841,8 +1841,8 @@ class Core:
             if left:
                 self.warn(
                     "analysis",
-                    f"{left} shot records have no live analysis result: the session ended "
-                    "before their analysis. Use flopshot-analyse on the session.",
+                    f"{left} shot records may have no live analysis result: the session "
+                    "ended before their analysis. Use flopshot-analyse on the session.",
                 )
         if self.opengolfsim is not None:
             # Bounded and short: at most CLOSE_WAIT_S (0.5 s) for the worker thread.
