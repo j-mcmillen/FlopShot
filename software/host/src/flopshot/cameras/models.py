@@ -89,10 +89,18 @@ class FocusMeaning:
 
     def text(self) -> str:
         proven = "" if self.trigger_proven else " (trigger mode not proven with a trigger signal)"
+        source = SOURCE_TEXTS.get(self.source, self.source)
         return (
             f"stream mode = Focus {flag_name(self.stream_flag)}, trigger mode = Focus "
-            f"{flag_name(self.trigger_flag)}, from the {self.source}{proven}"
+            f"{flag_name(self.trigger_flag)}, from {source}{proven}"
         )
+
+
+SOURCE_TEXTS: dict[str, str] = {
+    "model": "the table of the camera models",
+    "setting": "the setting",
+    "measured": "the measurement of the probe",
+}
 
 
 def meaning_from_stream_focus(value: str, source: str = "setting") -> FocusMeaning:
@@ -198,6 +206,7 @@ __all__ = [
     "CAMERA_MODELS",
     "UsbCameraModel",
     "FocusMeaning",
+    "SOURCE_TEXTS",
     "STREAM_FOCUS_VALUES",
     "flag_name",
     "focus_meaning_for",

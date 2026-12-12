@@ -153,6 +153,12 @@ The file name is `cam_<camera>_<frame>.<extension>`, for example `cam_a_0.png` o
 
 Issue #26 (camera probe) finds which format the cameras can send in the trigger mode.
 
+What the camera layer can give at this time (11 December 2026). The default backend on Windows is DirectShow (OpenCV CAP_DSHOW), because Media Foundation (CAP_MSMF) gave no frames from the 0C45:636D cameras:
+
+- DirectShow does not give the data as the camera sends it. It converts each frame (YUY2 or MJPG) to BGR. The camera layer then takes one channel and writes 8-bit grey PNG files. Thus the images of a record made with DirectShow are not the raw data of the camera: for MJPG the JPEG compression is already in the pixels, and the conversion to BGR and back can change a pixel value. `settings.cameras.<x>.pixels` gives the conversion, for example "converted from YUY2 to BGR by DirectShow, green channel". The rule above ("without a change of the pixels") applies only when `pixels` is `"unchanged"`.
+- Media Foundation (only when the user selects it) can give the raw data: YUY2 as 8-bit grey without change, or the JPEG data without change.
+- Rotation: a camera that is mounted upside down has the setting `rotation` 180. The camera layer turns each frame by 180 degrees directly after it made the frame (a flip of both axes; for a grey frame each pixel keeps its value). Thus the files contain the turned images, and all positions in the record (tee zones, image labels, analysis) are on the turned image. A JPEG frame cannot be turned without a decode: with a rotation of 180, the layer decodes it to 8-bit grey and writes a PNG file; `pixels` then says "JPEG decoded to grey by OpenCV for the rotation". A record without the field `rotation` has rotation 0.
+
 Fields of `cameras.a` and `cameras.b`:
 
 | Field | Type | Meaning |
@@ -179,6 +185,17 @@ Fields of each object in `frames`:
 | `error` | text | The reason, if `status` is not `"ok"` |
 
 The camera settings are in `settings.cameras.a` and `settings.cameras.b`: `mode`, `width`, `height`, `format`, `exposure`, `gain`, and the other controls that the camera layer can read. The units are the units of the camera driver. The camera probe (issue #26) gives them.
+
+Optional fields of the camera settings of the OpenCV camera layer (also in `cameras.<x>.settings` of `session.json`, section 6.1). A reader that does not find a field uses the value in brackets:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `backend` | text | The OpenCV backend: `"DSHOW"` or `"MSMF"` |
+| `pixels` | text | How the image was changed before the file, or `"unchanged"` |
+| `rotation` | number | `0` or `180`: the angle by which the camera layer turned each frame (`0`) |
+| `usb_id` | text | The USB VID:PID of the camera, for example `"0C45:636D"`, or `"not known"` (`null`) |
+| `stream_focus` | text | `"auto"` or `"manual"`: the flag of the UVC control Focus that gives the stream mode of this camera (`null`) |
+| `focus_meaning_source` | text | Where `stream_focus` comes from: `"model"` (the table of the camera models), `"setting"` (the option `--camera-stream-focus`) (`null`) |
 
 ### 5.5 Radar data
 
@@ -832,6 +849,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Club head model with a contact phase (issue #166). `truth.json`: `times.impact_us` has a value for a shot with a contact phase, else `null` (section 13.2); the new field `in_contact` of each flash (section 13.2); `at_rest` means "the flash ends before the impact" (before: "before the launch"; the same for a shot without a contact phase, because then the impact is at the launch); new fields of the object `club` and `separation_us` with the moved times of a played record (sections 13.4 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`: a reader of version 1 can read each file, the old meaning of `at_rest` applies without change to all the records without the club head, and only synthetic records with the club head have a contact phase (a reader that knows `in_contact` can tell these flashes apart). |
 | 1 | 2026-12 | Calibration records, designed, not implemented (issues #168 and #133). New optional folder `calibrations` in the session folder with one folder `<number>_calibration` for each session calibration: `calibration.json`, the calibration frames, `fixture.json` and `link.txt` (section 6.5). New event type `calibration` (section 6.2). A reader that does not know the folder reads the session as before. No change of `format_version` (section 10). |
 | 1 | 2026-12 | A halt (`stop`, `disarm`, fault, end of the arm time) during a played shot (issue #167). `truth.json` of a played record: the new optional object `played.halt` (section 13.5). A played shot with a halt before its first flash has no `truth.json` (sections 13.1 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
+| 1 | 2026-12 | The 0C45:636D cameras (issue #26). New optional fields of the camera settings (`settings.cameras.<x>` of `shot.json` and `cameras.<x>.settings` of `session.json`): `rotation`, `usb_id`, `stream_focus`, `focus_meaning_source` (section 5.4). The images of a camera with `rotation` 180 are turned by 180 degrees. Description of the DirectShow conversion (section 5.4). A record without `rotation` has rotation 0. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 

@@ -11,7 +11,7 @@ from typing import Any
 import cv2
 import numpy as np
 
-from flopshot.cameras.models import flag_name
+from flopshot.cameras.models import SOURCE_TEXTS, flag_name
 from flopshot.cameras.probe.measure import MSMF_SELECTION_NOTE
 
 RESULTS_FILE = "results.json"
@@ -219,7 +219,8 @@ def _focus_lines(cam: dict[str, Any]) -> list[str]:
         proven = "" if meaning.get("trigger_proven") else " (trigger mode not proven)"
         lines.append(
             f"  Focus flag: stream mode = {meaning.get('stream')}, trigger mode = "
-            f"{meaning.get('trigger')}, from the {meaning.get('source')}{proven}"
+            f"{meaning.get('trigger')}, from "
+            f"{SOURCE_TEXTS.get(meaning.get('source', ''), meaning.get('source'))}{proven}"
         )
     else:
         lines.append("  Focus flag: meaning not known (the probe did not change the flag)")

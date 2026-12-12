@@ -106,6 +106,7 @@ Without a session, Esc shows "No session: the app cannot send stop." While the s
 The menu "Tools" opens these windows.
 
 - Settings: the controller settings (with their ranges), the camera controls, the arm time and the bench arm. The bench arm is only for the first-power procedure of the timing and strobe board. Read [the safety document](../../docs/safety.md) before you use it. A click on the bench arm button opens a warning. Only a click on "Yes" arms the strobe. The default answer is "No". No key starts the bench arm: Enter, Space, Esc and Y give "No". Without a session, the window shows "No session: not sent." for each change. It reads the controller settings when the next session starts.
+- Settings, tab "Cameras", "Rotation": 0 or 180 degrees for each camera. Use 180 degrees for a camera that is mounted upside down (the 0C45:636D cameras of the owner: set 180 degrees for camera A and camera B one time). The app stores the value at once for this computer (in `capture.ini`, key `cameras/a/rotation` and `cameras/b/rotation`). It applies when the cameras open at the start of the next session. The camera layer turns each frame, thus the preview, the records and the tee watcher get the turned frames. After a change of the rotation, set the tee zones again: a zone that was set on frames with the other rotation is at the wrong position. The default is 0 degrees; the app does not set 180 degrees by the camera model, because the mounting is a property of the enclosure, not of the camera.
 - Setup preview: the live image of each camera, with a centre cross and a focus value. It opens only while a session runs. The app disarms the strobe when the preview opens, and it does not arm while the preview is open. Close the preview before you push R. Turn the lens until the focus value is at its maximum. The "best" value is the best median of 5 frames.
 
 ### Shot browser
@@ -162,11 +163,12 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
+| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, for a camera of an unknown model (section "Camera models"). Not necessary for the 32E4:9281 and the 0C45:636D cameras. |
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--env` | Show the versions and the clock resolution, then stop |
 
-The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a` and `--camera-b` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
+The app shows a warning for an option that it does not use: `--no-cameras`, `--camera-a`, `--camera-b` and `--camera-stream-focus` with `--sim` (the test cameras), `--every` and `--seed` without `--sim`, `--speed` and `--play-calibration` without `--play`, and `--opengolfsim-host` and `--opengolfsim-port` without `--opengolfsim`. The app refuses `--play` without `--sim`.
 
 The app keeps the club list, the players, the last values of the start-session window and the OpenGolfSim settings (host, port and the switches that you set in the tab; never "on", for safety: the app connects only after Connect or `--opengolfsim`) for the next start (on Windows, in the file `%APPDATA%\FlopShot\capture.ini`).
 
@@ -209,7 +211,7 @@ To stop the probe before the end, push Ctrl+C one time, then wait until the prob
 | `--camera N` | Probe camera N of the list only. Repeat the option for more cameras. |
 | `--seconds S` | Measurement time for each mode (default 3 s) |
 | `--out FOLDER` | Output folder (default: `camera-probe_<date>_<time>` in the current folder) |
-| `--backend MSMF` | Probe one OpenCV backend only (`MSMF` or `DSHOW`). Repeat the option for more backends. |
+| `--backend MSMF` | The OpenCV backend to probe (`MSMF` or `DSHOW`). Repeat the option for more backends. Default on Windows: `DSHOW` only (see "Camera models" below). Give `--backend MSMF` only to examine Media Foundation. |
 | `--no-device-access` | Use OpenCV only for the camera controls. Use this option if the probe stops with an error from DirectShow. With this option, the probe cannot set all the camera settings back at the end (see below). |
 | `--msmf-hw-transforms` | Keep the OpenCV setting for the hardware transforms of Media Foundation. The probe sets `OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS=0` because this makes the open faster. |
 
@@ -231,7 +233,7 @@ The folder contains these files:
 
 ### What the probe does
 
-For each camera and for each OpenCV backend (MSMF and DSHOW), the probe:
+For each camera and for each OpenCV backend (default: DSHOW only), the probe:
 
 1. Finds the cameras and their USB identification (DirectShow, Media Foundation and PnP). Two cameras of the same type have the same name. The identification is the USB serial number if the camera has one. If not, it is the USB port.
 2. Makes sure that each OpenCV index opens the correct camera. It changes the brightness of the camera through OpenCV by one step, reads it through the device, and sets it back.
@@ -240,7 +242,11 @@ For each camera and for each OpenCV backend (MSMF and DSHOW), the probe:
 5. Records what OpenCV gives back: the size, the data type and the channels of each frame. It tries to get the raw frame (`CAP_PROP_CONVERT_RGB` 0) and the other output formats (`CAP_PROP_FORMAT` with the FOURCC `GREY` or `YUYV`).
 6. With MSMF, records the format that the camera sends in each mode (MJPG or YUY2). MSMF selects the camera format by the size and the frame rate only. Thus a request for YUY2 can give MJPG. The summary shows the format after `native`.
 7. Reads the camera controls, sets the manual exposure and the gain, and measures the change of the image brightness.
-8. Sets the trigger mode (datasheet section 3.1: the "Auto" box of "Focus" cleared), makes sure that the frames stop, and sets the stream mode again.
+8. Sets the trigger mode (the trigger flag of the "Focus" control, see "Camera models" below), makes sure that the frames stop, and sets the stream mode again.
+
+Before step 2, the probe finds the meaning of the "Focus" flag for the camera: from the table of the camera models, or by a measurement for a camera of an unknown model (see "Camera models"). It sets the flag that stops the frames only in step 8 and in that measurement.
+
+The probe keeps the sample images as the camera sends them. It does not turn them (the rotation setting of the capture app does not apply to the probe). The summary has a note about this.
 
 Then it opens the two cameras at the same time and measures the frame rate of each.
 
@@ -248,8 +254,29 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 
 - The probe records the settings of each camera before it starts. At the end, it sets them again. It does this also after an error or after Ctrl+C.
 - With `--no-device-access`, the probe cannot read the settings before it starts. Thus it cannot set them again. At the end, it sets only the automatic exposure and the stream mode through OpenCV (DSHOW first, then MSMF). The gain stays at the last value of the gain test. If necessary, set the gain again in AMCap.
-- The probe never leaves a camera in trigger mode. At the end, the "Auto" box of "Focus" is set (stream mode).
-- If a camera does not give an image after the probe, disconnect the camera and connect it again. Or open AMCap, select Options, Video Capture Filter, Camera Control, and set the "Auto" box of "Focus".
+- The probe never leaves a camera in trigger mode. At the end, "Focus" has the stream flag of the camera model (stream mode). The summary shows it, for example "Focus Manual stream mode=True" for a 0C45:636D camera.
+- If a camera does not give an image after the probe, disconnect the camera and connect it again. Or open AMCap, select Options, Video Capture Filter, Camera Control, and set the stream flag of "Focus": for a 0C45:636D camera, clear the "Auto" box; for a U20CAM-9281M (32E4:9281), set the "Auto" box. Close AMCap before you start FlopShot or the probe.
+
+### Camera models
+
+The cameras select the stream mode or the trigger mode with the flag (Auto or Manual) of the UVC control "Focus". The meaning of the flag is a property of the camera model. The software keeps it in one table (`flopshot/cameras/models.py`), by the USB VID:PID of the camera:
+
+| VID:PID | Camera | Stream mode | Trigger mode | Source |
+| --- | --- | --- | --- | --- |
+| 32E4:9281 | Innomaker U20CAM-9281M | Focus Auto | Focus Manual | Datasheet, section 3.1. Not measured. |
+| 0C45:636D | "USB Camera" (the cameras of the owner) | Focus Manual | Focus Auto | Measured on 11 December 2026. The trigger mode is not proven with a trigger signal. |
+
+Measured on 11 December 2026 with the two 0C45:636D cameras, OpenCV CAP_DSHOW, 1280 x 800 MJPG at 30 fps:
+
+- Focus Manual: a live picture, approximately 31 frames each second.
+- Focus Auto: no frames. Each read waits 1 s (the read time limit of DirectShow) and then gives an empty frame: all pixels 0. The software does not count an empty frame as a frame.
+- "Focus Auto is the trigger mode" is a conclusion from "no frames". A test with a trigger signal must prove it.
+- CAP_MSMF (Media Foundation) gave no frames from these cameras (error -1072873821). Thus the probe and the capture app use DirectShow by default on Windows. MSMF stays available with `--backend MSMF`.
+
+A camera of an unknown model: the software does not guess.
+
+- The probe measures the meaning. In the first mode of its plan, with DSHOW, it sets Focus Auto, then Focus Manual, and counts the frames for 2 s with each flag. If exactly one flag gives frames, that flag is the stream flag. The summary shows the result ("Focus flag: ... from the measurement of the probe"). If both flags or no flag give frames, there is no result: the probe does not do the trigger check, and at the end it sets the flags that Focus had at the start.
+- The capture app (`flopshot`, `flopshot-record`) does not open the camera. Its message names the VID:PID. Give the stream flag with the option `--camera-stream-focus auto` or `--camera-stream-focus manual` (the result of the probe), or add the model to the table.
 
 ## Data folder
 
@@ -520,9 +547,16 @@ The option `--sim` starts the simulated controller and two test cameras in the s
 
         uv run flopshot-record --port COM5 --club 7i --ball normal --player Justin
 
-The tool uses the cameras in stream mode, with the default camera settings: the Media Foundation backend (MSMF), the raw output of the camera, 1280 x 800 pixels, 10 fps. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode.
+The tool uses the cameras in stream mode, with the default camera settings: the DirectShow backend (DSHOW), YUY2, 1280 x 800 pixels, 10 fps. DirectShow converts each frame to BGR; the camera layer makes 8-bit grey from it and records this in `pixels` of the camera settings. At 10 fps, the frame of a shot can arrive up to 100 ms after the camera trigger. The setting is a first value: the camera probe (issue #26) and milestone 5 give the final mode. (Before 11 December 2026 the default was the Media Foundation backend, MSMF. It gave no frames from the 0C45:636D cameras; see "Camera models".)
 
-Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
+Camera options of `flopshot-record`:
+
+| Option | Function |
+| --- | --- |
+| `--rotation-a 180`, `--rotation-b 180` | Turn the frames of camera A or B by 180 degrees (for a camera that is mounted upside down). Default 0. The records keep the turned frames and the value `rotation`. |
+| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, for a camera of an unknown model (see "Camera models"). Not necessary for the 32E4:9281 and the 0C45:636D cameras. |
+
+Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (a camera of the table of the camera models, by its USB VID:PID, or with the USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
 
 The tool keeps the serial port open during the session. Another program cannot use the port at the same time.
 
