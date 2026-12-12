@@ -26,6 +26,24 @@ def fake_layer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(opencv_layer, "OpenCvCameraLayer", _Layer)
 
 
+class _Store:
+    """A preference store of the test (never the real settings file of the app)."""
+
+    def __init__(self, values: dict[str, Any] | None = None) -> None:
+        self.values = dict(values or {})
+
+    def value(self, key: str, defaultValue: Any = None) -> Any:  # noqa: N803 (Qt name)
+        return self.values.get(key, defaultValue)
+
+
+@pytest.fixture(autouse=True)
+def no_real_store(monkeypatch: pytest.MonkeyPatch) -> _Store:
+    """flopshot-record reads the stored rotation: an empty store of the test."""
+    store = _Store()
+    monkeypatch.setattr(cli, "rotation_store", lambda: store)
+    return store
+
+
 def test_flopshot_option_default_and_trigger(monkeypatch: pytest.MonkeyPatch) -> None:
     assert build_parser().parse_args(["--port", "COM5"]).camera_mode == "stream"
     args = build_parser().parse_args(["--port", "COM5", "--camera-mode", "trigger"])
@@ -97,6 +115,26 @@ def test_flopshot_record_rotation_and_stream_focus_options() -> None:
     assert cameras["a"].layer.config.stream_focus == "manual"
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["--port", "COM5", "--rotation-b", "90"])
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_flopshot_record_uses_the_stored_rotation_as_the_default(
+    no_real_store: _Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review F7: without --rotation-a/-b, the rotation that the capture app stored."""
+    no_real_store.values = {"cameras/a/rotation": "180", "cameras/b/rotation": 180}
+    args = cli.build_parser().parse_args(["--port", "COM5"])
+    assert (args.rotation_a, args.rotation_b) == (None, None)
+    cameras = cli._cameras_real(args)
+    assert (cameras["a"].layer.config.rotation, cameras["b"].layer.config.rotation) == (180, 180)
+    # The option wins over the stored value.
+    args = cli.build_parser().parse_args(["--port", "COM5", "--rotation-b", "0"])
+    assert cli.rotations_of(args) == {"a": 180, "b": 0}
+    # A store that cannot be read: 0.
+    monkeypatch.setattr(cli, "rotation_store", lambda: 1 / 0)
+    assert cli.rotations_of(cli.build_parser().parse_args(["--port", "COM5"])) == {"a": 0, "b": 0}
+    help_text = cli.build_parser().format_help()
+    assert "stored on this computer" in " ".join(help_text.split())
 
 
 def test_the_app_factory_reads_the_rotations_at_each_session_start(

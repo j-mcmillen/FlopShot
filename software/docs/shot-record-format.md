@@ -195,7 +195,9 @@ Optional fields of the camera settings of the OpenCV camera layer (also in `came
 | `rotation` | number | `0` or `180`: the angle by which the camera layer turned each frame (`0`) |
 | `usb_id` | text | The USB VID:PID of the camera, for example `"0C45:636D"`, or `"not known"` (`null`) |
 | `stream_focus` | text | `"auto"` or `"manual"`: the flag of the UVC control Focus that gives the stream mode of this camera (`null`) |
-| `focus_meaning_source` | text | Where `stream_focus` comes from: `"model"` (the table of the camera models), `"setting"` (the option `--camera-stream-focus`) (`null`) |
+| `focus_meaning_source` | text | Where `stream_focus` comes from: `"model"` (the table of the camera models), `"setting"` (the option `--camera-stream-focus`, only for a camera of a model that the app does not know) (`null`) |
+| `focus_flag` | text | `"Auto"` or `"Manual"`: the flag of the UVC control Focus that the layer read back (`null`) |
+| `focus_stream` | true or false | `true`: `focus_flag` is the stream flag of the camera model (stream mode); `false`: the trigger flag (`null`) |
 
 ### 5.5 Radar data
 

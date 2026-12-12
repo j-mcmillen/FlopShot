@@ -78,9 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--camera-stream-focus",
         choices=("auto", "manual"),
-        help="the flag of the UVC control Focus that gives the stream mode, for cameras of a "
-        "model that the app does not know (default: the table of camera models; the camera "
-        "probe measures it)",
+        help="the flag of the UVC control Focus that gives the stream mode, only for a camera "
+        "of a model that the app does not know (the camera probe measures it). A camera of a "
+        "known model uses the table of camera models: another value is refused",
     )
     p.add_argument(
         "--opengolfsim",

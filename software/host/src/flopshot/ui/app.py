@@ -29,14 +29,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from flopshot.core import commands as cmd
 from flopshot.ui import opengolfsim_settings as ogs
 from flopshot.ui.bridge import AppFactory, AppProxy, Listener
 from flopshot.ui.main_window import MainWindow
-from flopshot.ui.preferences import Preferences
+from flopshot.ui.preferences import Preferences, settings_store
 from flopshot.ui.style import apply_dark_style
 
 log = logging.getLogger(__name__)
@@ -59,8 +59,9 @@ class AppOptions:
     start_dialog: bool = True
     #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
     camera_mode: str = "stream"
-    #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model (the
-    #: flag of the UVC control Focus that gives the stream mode), else None (cameras/models.py).
+    #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model only (the
+    #: flag of the UVC control Focus that gives the stream mode), else None. A camera of a known
+    #: model uses the table; another value is refused (cameras/models.py).
     camera_stream_focus: str | None = None
     #: ``--play``: the synthetic session that the simulated controller plays (with ``sim``).
     play: Path | None = None
@@ -194,10 +195,6 @@ def watch_play_end(factory: Any, window: MainWindow, interval_ms: int = 500) -> 
     timer.timeout.connect(check)
     timer.start()
     return timer
-
-
-def settings_store() -> QSettings:
-    return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "FlopShot", "capture")
 
 
 def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:

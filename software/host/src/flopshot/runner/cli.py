@@ -109,17 +109,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--camera-stream-focus",
         choices=("auto", "manual"),
-        help="real mode: the flag of the UVC control Focus that gives the stream mode, for "
-        "cameras of a model that the app does not know (default: the table of camera models)",
+        help="real mode: the flag of the UVC control Focus that gives the stream mode, only "
+        "for a camera of a model that the app does not know. A camera of a known model uses "
+        "the table of camera models: another value is refused",
     )
     for camera in ("a", "b"):
         p.add_argument(
             f"--rotation-{camera}",
             type=int,
             choices=(0, 180),
-            default=0,
+            default=None,
             help=f"real mode: turn the frames of camera {camera.upper()} by 0 or 180 degrees "
-            "(default 0; 180 for a camera that is mounted upside down)",
+            "(180 for a camera that is mounted upside down; default: the rotation that the "
+            "capture app stored on this computer, Cameras tab of the settings window, else 0)",
         )
     p.add_argument("--seconds", type=float, help="end the session after S seconds")
     p.add_argument(
@@ -198,6 +200,37 @@ def print_queued(events: queue.SimpleQueue[Any]) -> None:
         print_event(event)
 
 
+def rotation_store() -> Any:
+    """The preference store of the capture app (ui/preferences.py ``settings_store``): the
+    rotation of each camera that the user set in the Cameras tab (review F7). The tests
+    replace this function: they never read the real file."""
+    from flopshot.ui.preferences import settings_store
+
+    return settings_store()
+
+
+def rotations_of(args: argparse.Namespace) -> dict[str, int]:
+    """The rotation of each camera: the option, else the stored value of the capture app,
+    else 0. A store that cannot be read gives 0 (with a warning in the log)."""
+    from flopshot.cameras.rotation import load_rotation
+
+    out: dict[str, int] = {}
+    store: Any = None
+    for c in ("a", "b"):
+        given = getattr(args, f"rotation_{c}", None)
+        if given is not None:
+            out[c] = int(given)
+            continue
+        if store is None:
+            try:
+                store = rotation_store()
+            except Exception as exc:
+                print(f"WARNING the stored camera rotation cannot be read: {exc}", flush=True)
+                store = False
+        out[c] = load_rotation(store or None, c)
+    return out
+
+
 def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     if args.no_cameras:
         return {}
@@ -208,12 +241,12 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     locators = make_locators(CameraSelection(args.camera_a, args.camera_b))
     mode = getattr(args, "camera_mode", "stream")
     focus = getattr(args, "camera_stream_focus", None)
+    rotations = rotations_of(args)
+    for c in ("a", "b"):
+        print(f"camera {c.upper()}: rotation {rotations[c]} degrees", flush=True)
     return {
         c: CameraSetup(
-            OpenCvCameraLayer(
-                locators[c],
-                OpenCvConfig(stream_focus=focus, rotation=getattr(args, f"rotation_{c}", 0)),
-            ),
+            OpenCvCameraLayer(locators[c], OpenCvConfig(stream_focus=focus, rotation=rotations[c])),
             mode,
         )
         for c in ("a", "b")

@@ -38,7 +38,7 @@ FlopShot has a hardware portion and a software portion.
 
 | Item | Quantity | Function |
 | --- | --- | --- |
-| Camera, Innomaker U20CAM-9281M (OV9281 sensor, global shutter, monochrome, USB) | 2 | Records the images of the ball. Has a trigger input and a strobe output. |
+| Camera, USB, with a trigger input (the cameras in use: USB VID:PID 0C45:636D, USB name "USB Camera", 1280 x 800 pixels; the software also knows the Innomaker U20CAM-9281M, VID:PID 32E4:9281, OV9281 sensor; table of the camera models: `software/host/README.md`, "Camera models") | 2 | Records the images of the ball. The controller triggers each frame through the trigger input. |
 | Lens, M12 mount, 4 mm focal length | 2 | One for each camera. |
 | Band-pass filter, 850 nm | 2 | Lets only the strobe light go into the camera. |
 | Timing and strobe board | 1 | Controls the cameras and the strobe. Holds the trigger sensors. |

@@ -163,7 +163,7 @@ The app writes its log lines in the console window (the terminal) where you star
 | `--data-root FOLDER` | The data root (default `%USERPROFILE%\FlopShot\data`) |
 | `--camera-a TEXT`, `--camera-b TEXT` | The USB serial number or a device path of each camera |
 | `--no-cameras` | Do not open the cameras |
-| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, for a camera of an unknown model (section "Camera models"). Not necessary for the 32E4:9281 and the 0C45:636D cameras. |
+| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (section "Camera models"). For a camera of a known model (32E4:9281, 0C45:636D) the table applies: the same value is accepted, another value is refused and the camera does not open. |
 | `--opengolfsim` | The OpenGolfSim output is on from the start: it connects when the session starts (section "OpenGolfSim in the app"). Without this option the output is off until you push Connect. |
 | `--opengolfsim-host HOST`, `--opengolfsim-port PORT` | With `--opengolfsim`: the OpenGolfSim host and TCP port for this run (the app does not store them). Default: the values of the OpenGolfSim tab (first `127.0.0.1` and `3111`). A bad value gives an argument error. A host that is not this computer gives a warning in the main window. |
 | `--env` | Show the versions and the clock resolution, then stop |
@@ -254,7 +254,7 @@ Then it opens the two cameras at the same time and measures the frame rate of ea
 
 - The probe records the settings of each camera before it starts. At the end, it sets them again. It does this also after an error or after Ctrl+C.
 - With `--no-device-access`, the probe cannot read the settings before it starts. Thus it cannot set them again. At the end, it sets only the automatic exposure and the stream mode through OpenCV (DSHOW first, then MSMF). The gain stays at the last value of the gain test. If necessary, set the gain again in AMCap.
-- The probe never leaves a camera in trigger mode. At the end, "Focus" has the stream flag of the camera model (stream mode). The summary shows it, for example "Focus Manual stream mode=True" for a 0C45:636D camera.
+- At the end, the probe sets the stream flag of the camera model on "Focus" (stream mode), also after an error or Ctrl+C. The summary shows it, for example "Focus Manual stream mode=yes" for a 0C45:636D camera. Without device access it shows "Focus not known (no device access)". If the process is killed, the probe cannot do this: see the next item.
 - If a camera does not give an image after the probe, disconnect the camera and connect it again. Or open AMCap, select Options, Video Capture Filter, Camera Control, and set the stream flag of "Focus": for a 0C45:636D camera, clear the "Auto" box; for a U20CAM-9281M (32E4:9281), set the "Auto" box. Close AMCap before you start FlopShot or the probe.
 
 ### Camera models
@@ -276,7 +276,7 @@ Measured on 11 December 2026 with the two 0C45:636D cameras, OpenCV CAP_DSHOW, 1
 A camera of an unknown model: the software does not guess.
 
 - The probe measures the meaning. In the first mode of its plan, with DSHOW, it sets Focus Auto, then Focus Manual, and counts the frames for 2 s with each flag. If exactly one flag gives frames, that flag is the stream flag. The summary shows the result ("Focus flag: ... from the measurement of the probe"). If both flags or no flag give frames, there is no result: the probe does not do the trigger check, and at the end it sets the flags that Focus had at the start.
-- The capture app (`flopshot`, `flopshot-record`) does not open the camera. Its message names the VID:PID. Give the stream flag with the option `--camera-stream-focus auto` or `--camera-stream-focus manual` (the result of the probe), or add the model to the table.
+- The capture app (`flopshot`, `flopshot-record`) does not open the camera. Its message names the VID:PID. Give the stream flag with the option `--camera-stream-focus auto` or `--camera-stream-focus manual` (the result of the probe), or add the model to the table. The option applies only to a camera of an unknown model: for a camera of the table, a value that differs from the table is refused.
 
 ## Data folder
 
@@ -553,8 +553,8 @@ Camera options of `flopshot-record`:
 
 | Option | Function |
 | --- | --- |
-| `--rotation-a 180`, `--rotation-b 180` | Turn the frames of camera A or B by 180 degrees (for a camera that is mounted upside down). Default 0. The records keep the turned frames and the value `rotation`. |
-| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, for a camera of an unknown model (see "Camera models"). Not necessary for the 32E4:9281 and the 0C45:636D cameras. |
+| `--rotation-a 180`, `--rotation-b 180` | Turn the frames of camera A or B by 180 degrees (for a camera that is mounted upside down). Default: the rotation that the capture app stored on this computer (settings window, tab "Cameras"), else 0. The tool prints the rotation of each camera at the start. The records keep the turned frames and the value `rotation`. |
+| `--camera-stream-focus auto` or `manual` | The flag of "Focus" that gives the stream mode, only for a camera of a model that the app does not know (see "Camera models"). For a camera of a known model the table applies: another value is refused and the camera does not open. |
 
 Without `--camera-a` and `--camera-b`, camera A is the first FlopShot camera (a camera of the table of the camera models, by its USB VID:PID, or with the USB name U20CAM-9281M) and camera B is the second. If the tool finds no FlopShot camera, it uses the first and the second USB camera. The tool tells you when it selected a camera by the order. To select a camera, give its USB serial number or a device path from `uv run flopshot-camera-probe --list`.
 
