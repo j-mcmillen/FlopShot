@@ -57,18 +57,35 @@ Any ChArUco board of OpenCV is accepted: give its numbers (`--cols`, `--rows`, `
 
 ### 3.2 Making the board
 
-`flopshot-calibrate board --out <folder>` writes:
+`flopshot-calibrate board --out <folder>` writes the sheet: the board with its white border, a label strip of 8 mm under the board, and (`--grip-mm W`) a white area of W mm at the left and at the right to hold the board without covering the squares or the border.
 
-- `board.svg`: the board at the exact scale (1 user unit = 1 mm, the size in mm). Use it for the 3D printer (for example as the shape of the black inlay) or for a printer at 100 % scale. The black areas are rectangles: the black squares and the black cells of the markers.
-- `board.png`: an image of the board, 10 pixels for each mm (`--px-per-mm`).
-- `board.json`: the numbers of the board (format `flopshot-charuco-board`, version 1).
+- `board.svg`: the sheet at the exact scale (1 user unit = 1 mm, the size in mm). **Only the SVG has an exact scale.** Use it for the 3D printer (for example as the shape of the black parts) or for a printer at 100 % scale. The black areas are rectangles: the black squares and the black cells of the markers. The label is a text element.
+- `board.png`: an image of the sheet, 10 pixels for each mm (`--px-per-mm`, 1 to 20). The file has the resolution in a `pHYs` chunk, but some programs ignore it and print at another size. Measure the print (below).
+- `board.json`: the numbers of the board (format `flopshot-charuco-board`, version 1), and the sizes of the board and of the sheet.
+
+The label tells the board numbers (squares, square size, marker size, dictionary, legacy flag): a printed board that was found later can be used again. `--no-label`: no label strip.
+
+The command refuses a board that the tool cannot use, with exit status 2:
+
+- fewer inner corners than the detection needs in one picture (8; for example a board of 3 x 3 squares has 4);
+- a marker cell (the marker side divided by its bits and its black border: 13 mm / 6 = 2.17 mm for the default board) smaller than 1.0 mm: a 0.4 mm nozzle cannot print it well. Proposed value (a decision for the owner). A cell smaller than 1.5 mm (2.5 px at 0.8 m) gives a warning: the detection at the far distances is not certain.
+- a PNG resolution that gives less than 3 px for a marker cell.
+
+It gives a warning when the sheet is larger than the print bed (`--bed-mm WIDTH DEPTH`, default 220 x 220 mm, in each orientation).
+
+**A two-colour board with a 3D printer** (one nozzle, a filament change):
+
+1. Make the model from `board.svg`: a white plate of the size of the sheet, 3 mm or more thick, and the black areas of the SVG as a black layer.
+2. Print the board **face down** on a smooth, flat plate (glass or a smooth PEI plate): the face of the board is then the flat, smooth surface of the plate. Print the black parts first: 2 or 3 layers (0.4 to 0.6 mm) of black filament in the shape of the black areas (inlaid black squares). Then change the filament (the filament change by layer of the slicer, at the first white layer) and print the white plate on top. The black and the white are then in one flat surface.
+3. The other method: print the white plate face up, then raised black squares 0.4 mm high with a filament change. The edges of the raised squares make small shadows under a lamp at the side. The inlaid method is better.
+4. Print with 100 % infill near the face, or with a thick plate, so that the board does not bend when it cools.
 
 Rules:
 
-- **Flat.** The board must be flat to 0.2 mm or better. A 3D-printed plate can bend: glue it to a flat, stiff plate (glass, aluminium, a thick acrylic plate).
-- **Matte.** The surface must be matte. A shiny surface reflects the lamp and saturates a part of the picture (the rejection `saturated`).
+- **Flat.** A bent board changes the measured lenses and the scale. Synthetic sessions (the corrections of the review of pull request #201) gave the effect of a bend (sag at the centre) on the speed of the nominal shot: 0.05 mm gives 0.037 %, 0.1 mm gives 0.063 %, 0.2 mm gives 0.114 % (the limit of the calibration is 0.1 %, section 6.1). The target is a board that is **flat to 0.05 mm or better**. A 3D-printed plate can bend: glue or screw it to a flat, stiff backing (float glass, a machined aluminium plate, a thick acrylic plate), and examine it with a straight edge. The calculation also measures the bend of the board from the pictures and gives a quality number and a warning for a bent board (sections 6.1 and 6.2).
+- **Matte.** The surface must be matte. A shiny surface reflects the lamp and saturates a part of the picture (the rejection `saturated`). The face printed on a smooth plate can be shiny: examine it under the lamp.
 - **Contrast at 850 nm.** With the infrared filters, the cameras see only the light near 850 nm. Some black filaments and inks are bright at 850 nm. Examine a sample of the black and the white material with the cameras and the 850 nm lamp before you make the board (task V3-T11, issue #134).
-- **Measure the board.** Measure the length of a full row of squares with a caliper (for example 11 squares: 198 mm). Divide by the number of squares and give the measured square size with `--square-mm` (and the marker size with `--marker-mm`). The scale of the calibration comes only from these numbers (section 6.3).
+- **Measure the board.** Do not use the numbers of the file: a print is never exactly at its scale. Measure the length of a full row of squares with calipers (for example 11 squares: 198 mm), in the two directions. Divide by the number of squares and give the measured square size with `--square-mm`. Measure some markers and give the measured marker size with `--marker-mm`. The scale of the calibration comes only from these numbers (section 6.3).
 
 ## 4. The pictures
 
@@ -102,7 +119,10 @@ The pictures must have:
 
 `flopshot.calibration.guidance` has two pure functions (no camera, no window). The capture command and the calibration window of task V3-T2 use them.
 
-- `guidance(pictures, board)` gives `ready` (the calculation can give a result), `enough` (ready and 20 pairs), the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
+- `guidance(pictures, board)` gives `ready`, `enough`, the state of each camera (pictures, coverage, tilted pictures, distance range) and the list `missing` of instructions, the most important first.
+  - `ready`: the rules of the calculation for the number of pictures and pairs, the coverage and the tilt do not refuse the pictures. This is necessary, not sufficient: the result can still be refused, for example by its uncertainty (section 6.1).
+  - `enough`: ready, 20 pairs, and a trial calculation with the uncertainty (`calibrate` with the jackknife, approximately 2 s for 20 pairs) does not refuse the pictures. Its result is `trial_result`. If the trial calculation refuses, `missing` tells its reasons and asks for pictures at other distances and tilts. Example (review finding U2 of pull request #201): 24 pairs, all at 0.78 m, pass the rules of `ready`, and the calculation refuses them (2 standard deviations of the speed 0.13 % to 0.19 %); the guidance does not say enough.
+  - The instructions count the pictures in words ("1 more picture", "8 more pictures").
 - `check_picture(picture, previous, board)` tells if a new picture is useful: accepted by the detection, not a copy of an earlier picture (the same corners within 25 px), and the number of new cells of the coverage grid.
 
 The guidance estimates the tilt and the distance with the nominal lens (1333.3 px, the principal point at the centre, no distortion). The values are approximate (a few degrees); the calculation measures them again with the calibrated lens.
@@ -124,14 +144,20 @@ Measured on rendered pictures of the synthetic renderer (`flopshot.synth`, full 
 
 The capture uses the stream mode of the camera layer with its default format: **YUY2, 1280 x 800, 10 frames each second**. YUY2 is not compressed: the corners have no JPEG artefacts. MJPG gives 120 frames each second, but the board is still for each picture: the calibration does not need the frame rate.
 
+**Two USB host controllers.** 1280 x 800 YUY2 from the two cameras needs more bandwidth than one USB 2.0 host controller gives. Connect the two cameras to ports of two different USB host controllers (for example one port at the front and one at the back of the computer, or one USB 3 card; examine the controllers in the device manager or with `flopshot-camera-probe`). On one controller, one camera often gives no frames.
+
+**A camera without frames.** When a camera gives no frame for 10 s (`--no-frame-seconds`), the capture stops with exit status 1 and tells the probable causes: another program uses the camera (close the capture app), the two cameras are on one USB host controller, the camera is not connected or the camera option is wrong. Then examine the cameras with `flopshot-camera-probe`.
+
 The camera layer turns the frames of a camera with the rotation 180 ([shot record format](shot-record-format.md), section 5.4). The pictures and the result are for the turned frames. The result records the rotation of each camera, and `camera_calibration()` refuses frames with another rotation (section 8).
 
 ### 5.3 Pairs from free-running cameras
 
 The two cameras have no common trigger in stream mode. Their frames are up to one frame period apart (0.1 s). A pair is correct only if the board did not move between the two frames. Thus `CaptureSession` takes a pair when:
 
-- in each camera that sees the board, the median movement of the corners between the last two frames is 0.4 px or less (the board is still);
-- the two frames are 0.15 s apart or less;
+- in each camera that sees the board, the median movement of the corners between the last two new frames is 0.4 px or less (the board is still). The time from the first to the second of these frames is the still interval of the camera;
+- the still intervals of the two cameras overlap: `max(prev_t_a, prev_t_b) <= min(t_a, t_b)`. Then there is a time at which the two cameras both show the board at rest. Without this rule, a camera that drops frames, or that runs at a lower frame rate, gives a pair with an old position of the board in one camera (review finding U3 of pull request #201; test `test_calibration_review_b.py`);
+- a frame with exactly the same pixels as the frame before it is not a new frame (some modes of the cameras repeat a frame); a real sensor always has some noise;
+- the two latest frames are 0.15 s apart or less;
 - the board moved (more than 15 px, or it left the view of a camera) since the last picture;
 - the picture is not a copy of an earlier picture (`check_picture`).
 
@@ -143,9 +169,13 @@ The capture writes the pictures into a new folder:
         pair_0001_a.png, pair_0001_b.png     one picture: camera A and camera B
         pair_0002_a.png                      a picture of camera A only
         capture.json                         board, rotation, optics, camera settings, times
-        camera_calibration.json              the result (section 8)
+        camera_calibration_<id>.json         the result (section 8); <id> is its calibration_id
 
-The names are `<name>_a.<extension>` and `<name>_b.<extension>` (PNG, JPEG, BMP or TIFF, 8-bit grey). The `solve` command reads any folder with these names. Thus pictures from another program can also be used. Without `capture.json`, give the board and the rotation with the options.
+The names are `<name>_a.<extension>` and `<name>_b.<extension>` (PNG, JPEG, BMP or TIFF, 8-bit grey). The `solve` command reads any folder with these names. Thus pictures from another program can also be used. Without `capture.json`, give the board and the rotation with the options. All the pictures of one camera must have one size; the error names the two files. A 16-bit picture is read as its 8 high bits: a picture with 10 or 12 significant bits is then almost black, and the command gives a hint (convert it to 8-bit with the full range). An empty file or a file that is not an image is an error with the file name.
+
+The result file has the identifier in its name: a second calculation of the same folder (for example with `--exclude`) gives a second file and does not replace the first one. A program that reads the result of a folder (`read_calibration(folder)`) reads the one result file of the folder; with two or more it stops and asks for the file.
+
+The command checks `capture.json`: the rotation of each camera must be 0 or 180, and the board numbers must be complete and valid. Else it stops with exit status 1 and the reason.
 
 ## 6. Limits and quality numbers
 
@@ -252,21 +282,38 @@ Other tests: the default model fits the lens (section 2.1); the refusals (too fe
 
 ## 10. The command
 
-    flopshot-calibrate board [--out FOLDER] [board options]
+    flopshot-calibrate board [--out FOLDER] [--px-per-mm 10] [--grip-mm 0] [--bed-mm 220 220]
+                       [--no-label] [board options]
     flopshot-calibrate capture FOLDER [--rotation-a 0|180] [--rotation-b 0|180] [--camera-a ID]
-                       [--camera-b ID] [optics options] [board options] [--max-pictures N]
-                       [--seconds S] [--no-solve]
-    flopshot-calibrate solve FOLDER [--rotation-a ...] [optics options] [board options]
-                       [--distortion-model radial3|radial2] [--baseline-mm 250] [--exclude NAME]
-                       [--out FILE] [--store [--store-root FOLDER] [--no-activate]]
+                       [--camera-b ID] [--camera-stream-focus auto|manual] [--max-pictures 40]
+                       [--seconds S] [--no-frame-seconds 10] [--continue-after-enough]
+                       [--no-solve] [optics options] [board options] [calculation options]
+    flopshot-calibrate solve FOLDER [--rotation-a 0|180] [--rotation-b 0|180] [optics options]
+                       [board options] [calculation options]
+
+Board options: `--board FILE` (`board.json`), `--cols N`, `--rows N`, `--square-mm MM`, `--marker-mm MM`, `--dictionary NAME`, `--legacy yes|no`, `--margin-mm MM`.
 
 Optics options: `--optics provisional|final`, `--filters-installed`, `--focus-locked`, `--optics-note TEXT`. `--optics final` needs `--filters-installed` and `--focus-locked`; else the command stops with an error. The default is provisional.
 
-`capture` opens the two cameras through the camera layer and the camera service, as the capture app (stream mode). Close the capture app first: a camera can be open in one program only. Without `--rotation-a` and `--rotation-b` it uses the rotation that the capture app stored (as `flopshot-record`). The console shows the state of each camera ("54 corners, still", "moving 3.2 px", "no board"), each picture, and the guidance. The capture stops when the guidance says enough, at `--max-pictures`, at `--seconds` or at Ctrl+C. Then it calculates (not with `--no-solve`).
+Calculation options: `--distortion-model radial3|radial2`, `--baseline-mm 250` (0: no check), `--exclude NAME` (repeat; a name that is not a picture of the folder is an error), `--no-uncertainty`, `--out FILE|FOLDER`, `--store`, `--store-root FOLDER`, `--no-activate`.
+
+`--max-pictures`, `--seconds`, `--no-frame-seconds` and `--px-per-mm` must be more than 0 (`--px-per-mm` 1 to 20).
+
+`capture` opens the two cameras through the camera layer and the camera service, as the capture app (stream mode). Close the capture app first: a camera can be open in one program only. Connect the two cameras to two USB host controllers (section 5.2). Without `--rotation-a` and `--rotation-b` it uses the rotation that the capture app stored (as `flopshot-record`). The console shows the state of each camera ("54 corners, still", "moving 3.2 px", "no board"), each picture, and the guidance. The capture stops when the guidance says enough (`--continue-after-enough`: it does not stop then), at `--max-pictures`, at `--seconds` or at Ctrl+C. Then it calculates (not with `--no-solve`). When a camera gives no frame for `--no-frame-seconds` (default 10 s), the capture stops with exit status 1 and the probable causes (section 5.2).
+
+The result file is `camera_calibration_<calibration_id>.json` in the folder of the pictures (section 5.4), or the file or the folder of `--out`. The console shows each quality number of the result and each reason with its code (for example `REFUSED: ... [uncertain]`).
 
 `--store` (`solve` and `capture`): the command also keeps a result that is not refused in the calibration store of the app (section 10.1) and makes it the active camera calibration. `--no-activate`: keep it, but do not make it active. `--store-root FOLDER`: another store folder (the tests use it). A refused result does not change the store.
 
-Exit status: 0 for `ok` and `warning`, 2 for a refused result, 1 for an error of the input.
+Exit status:
+
+| Status | Meaning |
+| --- | --- |
+| 0 | The result is `ok` or `warning`. |
+| 1 | An error of the input: a file or a folder that is not valid (for example an empty picture, a bad `capture.json`), a camera without frames. |
+| 2 | A bad argument: a value out of its range, `--optics final` without the two flags, a capture folder that is not empty or is a file, an unknown `--exclude` name, a board that the tool cannot use. |
+| 3 | The calculation refused the calibration. The file is written (with the reasons); the analysis does not use it. |
+| 130 | Stopped with Ctrl+C during the calculation. No result file is written. (Ctrl+C during the capture only ends the capture; then the calculation starts.) |
 
 ### 10.1 The calibration store of the app
 
