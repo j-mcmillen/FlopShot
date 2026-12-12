@@ -274,9 +274,13 @@ def _shape_step(
     sum of the squares of the errors (px^2).
     """
     n_in = 9 if DISTORTION_MODELS[model] & cv2.CALIB_FIX_K3 == 0 else 8
-    n_other = sum(n_in + 6 * len(dets) for dets, _ in views)
-    rows_s, rows_o, res = [], [], []
-    col = 0
+    n = 3 + sum(n_in + 6 * len(dets) for dets, _ in views)
+    # The normal equations, filled view by view (each view has only its own pose columns).
+    normal = np.zeros((n, n))
+    grad = np.zeros(n)
+    sse = 0.0
+    rows = 0
+    col = 3
     h = 1e-4
     for dets, lens in views:
         c_in = col
@@ -288,23 +292,32 @@ def _shape_step(
             moved[:, 2] += h
             proj_h, _ = cv2.projectPoints(moved, lens.rvecs[i], lens.tvecs[i], lens.k, lens.dist)
             dz = (proj_h - proj).reshape(-1) / h
-            rows_s.append(dz[:, None] * np.repeat(basis[det.ids], 2, axis=0))
-            jo = np.zeros((2 * det.count, n_other))
-            jo[:, c_in : c_in + n_in] = jac[:, 6 : 6 + n_in]
-            jo[:, col : col + 6] = jac[:, 0:6]
+            local = np.concatenate(
+                [
+                    dz[:, None] * np.repeat(basis[det.ids], 2, axis=0),
+                    jac[:, 6 : 6 + n_in],
+                    jac[:, 0:6],
+                ],
+                axis=1,
+            )
+            idx = np.r_[0:3, c_in : c_in + n_in, col : col + 6]
             col += 6
-            rows_o.append(jo)
-            res.append((proj.reshape(-1, 2) - det.corners_px).reshape(-1))
-    j = np.concatenate([np.concatenate(rows_s), np.concatenate(rows_o)], axis=1)
-    r = np.concatenate(res)
-    norms = np.linalg.norm(j, axis=0)
-    norms[norms == 0] = 1.0
-    jn = j / norms
-    x = np.linalg.lstsq(jn, -r, rcond=None)[0] / norms
-    sse = float(r @ r)
-    dof = max(1, j.shape[0] - j.shape[1])
-    inv = np.linalg.pinv(jn.T @ jn)[:3, :3] / np.outer(norms[:3], norms[:3])
-    return x[:3], inv * (sse / dof), sse
+            r = (proj.reshape(-1, 2) - det.corners_px).reshape(-1)
+            normal[np.ix_(idx, idx)] += local.T @ local
+            grad[idx] += local.T @ r
+            sse += float(r @ r)
+            rows += r.size
+    scale = np.sqrt(np.diag(normal))
+    scale[scale == 0] = 1.0
+    scaled = normal / np.outer(scale, scale)
+    try:
+        inv = np.linalg.inv(scaled)
+    except np.linalg.LinAlgError:
+        inv = np.linalg.pinv(scaled)
+    x = -(inv @ (grad / scale)) / scale
+    dof = max(1, rows - n)
+    cov = inv[:3, :3] / np.outer(scale[:3], scale[:3]) * (sse / dof)
+    return x[:3], cov, sse
 
 
 def _bend(spec: BoardSpec, coef: np.ndarray, cov: np.ndarray | None) -> dict[str, float]:
@@ -356,8 +369,7 @@ def _fit_shape(
             new = coef + step
             pts_new = _shaped_points(spec, new)
             trial = {
-                c: _calibrate_lens(pts_new, accepted[c], sizes[c], model, lenses[c])
-                for c in lenses
+                c: _calibrate_lens(pts_new, accepted[c], sizes[c], model, lenses[c]) for c in lenses
             }
             sse_new = sum(
                 float(trial[c].rms) ** 2 * sum(d.count for d in accepted[c]) for c in trial
@@ -525,7 +537,7 @@ def _edge_mask(pts: np.ndarray, size: tuple[int, int]) -> np.ndarray:
     diagonal from the centre)."""
     w, h = size
     c = np.array([(w - 1) / 2, (h - 1) / 2])
-    r = np.linalg.norm((pts - c) / np.array([w / 2, h / 2]), axis=1) / math.sqrt(2)
+    r = np.linalg.norm(pts - c, axis=1) / math.hypot(w / 2, h / 2)
     return r > 0.6
 
 
@@ -715,9 +727,7 @@ def calibrate(
     pairs = [
         p
         for p in ordered
-        if p.name not in dropped
-        and p.is_pair
-        and all(p.detections[c].accepted for c in CAMERAS)
+        if p.name not in dropped and p.is_pair and all(p.detections[c].accepted for c in CAMERAS)
     ]
     stereo: StereoResult | None = None
     st = None
@@ -1194,8 +1204,7 @@ def _budget_reasons(
                     "refuse",
                     "uncertain",
                     f"the calibration is not certain enough: it can change {what} by "
-                    f"{value:.3f}{unit} (2 standard deviations; limit {limit:g}{unit}). "
-                    + advice,
+                    f"{value:.3f}{unit} (2 standard deviations; limit {limit:g}{unit}). " + advice,
                 )
             )
     return out
