@@ -74,6 +74,9 @@ class AppOptions:
     opengolfsim: bool = False
     opengolfsim_host: str | None = None
     opengolfsim_port: int | None = None
+    #: ``--no-live-analysis`` gives False: no analysis of the shots during the session. Default:
+    #: each shot record that is written gets its ``analysis.json`` (issue #90).
+    live_analysis: bool = True
 
 
 #: The modes of the real cameras (``--camera-mode``).
@@ -139,7 +142,13 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
         def sim_factory(params: Any, listeners: Sequence[Listener]) -> Any:
             transport = TcpTransport("127.0.0.1", sim.server.port)
             if player is None:
-                return CaptureApp(params, transport, sim.cameras, listeners=listeners)
+                return CaptureApp(
+                    params,
+                    transport,
+                    sim.cameras,
+                    listeners=listeners,
+                    live_analysis=options.live_analysis,
+                )
             from flopshot.runner.play import TruthWriter, played_params
 
             writer = TruthWriter(player)
@@ -148,6 +157,7 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
                 transport,
                 sim.cameras,
                 listeners=[*listeners, writer],
+                live_analysis=options.live_analysis,
             )
             writer.bind(app)
             return app
@@ -166,7 +176,9 @@ def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Ca
         from flopshot.cameras.rotation import load_rotations
 
         cameras = real_cameras(options, load_rotations(store))
-        return CaptureApp(params, transport, cameras, listeners=listeners)
+        return CaptureApp(
+            params, transport, cameras, listeners=listeners, live_analysis=options.live_analysis
+        )
 
     return factory, lambda: None
 

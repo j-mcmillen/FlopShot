@@ -95,9 +95,15 @@ class CaptureApp:
         tee_factory: WatcherFactory | None = None,
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
+        live_analysis: bool = False,
     ) -> None:
         """``tee_factory``: makes the detector of the tee watcher (tests: a fake). Default:
-        ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on."""
+        ``flopshot.teewatch.TeeWatcher``, imported when the tee watcher is switched on.
+
+        ``live_analysis``: each shot record that is written gets its analysis in a thread of
+        the core and an ``analysis.json`` with the origin ``"live"`` (issue #90,
+        ``flopshot.core.analysis``). The programs ``flopshot`` and ``flopshot-record`` switch
+        it on (option ``--no-live-analysis``: off)."""
         self.params = params
         self.transport = transport
         self.camera_setups = dict(cameras or {})
@@ -111,6 +117,7 @@ class CaptureApp:
         self._tee_factory = tee_factory
         self._opengolfsim = opengolfsim
         self._shot_analyzer = shot_analyzer
+        self._live_analysis = live_analysis
         self.session: Session | None = None
         self.link_log: LinkLog | None = None
         self.link: LinkClient | None = None
@@ -195,6 +202,7 @@ class CaptureApp:
             tee_factory=self._tee_factory,
             opengolfsim=self._opengolfsim,
             shot_analyzer=self._shot_analyzer,
+            live_analysis=self._live_analysis,
         )
         core_box.append(core)
         for warning in session.warnings:  # for example a data root path that is too long

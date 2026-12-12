@@ -41,6 +41,13 @@ from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
+from flopshot.core.analysis import (
+    LIVE_QUEUE_LIMIT,
+    LiveAnalysis,
+    LiveMessage,
+    LiveWrite,
+    task_number,
+)
 from flopshot.core.arm import (
     GATE_OPEN_TIMEOUT_S,
     GATE_TAGS,
@@ -113,6 +120,10 @@ from flopshot.storage.session import Session
 from flopshot.storage.writer import WriteResult, WriteState
 
 log = logging.getLogger(__name__)
+
+#: The largest number of shot records that wait for the OpenGolfSim output: the records that
+#: wait for their live analysis (``LIVE_QUEUE_LIMIT``) and some more.
+OGS_PENDING_LIMIT = LIVE_QUEUE_LIMIT + 16
 
 Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
@@ -201,6 +212,7 @@ class Core:
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
+        live_analysis: bool | LiveAnalysis = False,
     ) -> None:
         self.session = session
         self.clock = clock
@@ -288,6 +300,21 @@ class Core:
         self.tee.load()  # a session that the app opens again keeps its settings
         self._shot_analyzer = shot_analyzer
         self._ogs_pending: dict[int, ShotRecord] = {}
+        # The live analysis (issue #90, core/analysis.py): True makes it for this session;
+        # the tests can give their own. None: off (the outputs read analysis.json at the
+        # write of the record, as before).
+        self.analysis: LiveAnalysis | None
+        if isinstance(live_analysis, LiveAnalysis):
+            self.analysis = live_analysis
+        elif live_analysis:
+            self.analysis = LiveAnalysis(
+                session.folder,
+                app=self.app,
+                submit_write=writer.submit_task,
+                put=self.put,
+            )
+        else:
+            self.analysis = None
         self.opengolfsim: OpenGolfSimBridge | None = (
             opengolfsim_bridge
             if opengolfsim_bridge is not None
@@ -420,6 +447,8 @@ class Core:
             self._emit_ogs_snapshot(item.snapshot)
         elif isinstance(item, _OgsMessage):
             self.message(item.level, "opengolfsim", item.text)
+        elif isinstance(item, LiveMessage):
+            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -674,7 +703,8 @@ class Core:
         if self.opengolfsim is not None:
             if isinstance(record, ShotRecord):
                 self._ogs_pending[record.number] = record
-                while len(self._ogs_pending) > 64:
+                # The records that wait for their analysis also wait here (issue #90).
+                while len(self._ogs_pending) > OGS_PENDING_LIMIT:
                     oldest = next(iter(self._ogs_pending))
                     self._ogs_pending.pop(oldest, None)
             try:
@@ -1123,6 +1153,9 @@ class Core:
         (the data is safe in the ``.partial`` folder; the writer tries the rename again), then
         ``WRITTEN`` or ``FAILED``. The record counts as written only with ``WRITTEN``."""
         self._show_warnings(result)
+        if result.kind == "task" and task_number(result.name) is not None:
+            self._on_analysis_written(result)
+            return
         if result.kind == "task":
             if not result.ok:  # a message only: an events.jsonl line could fail again
                 self.message("error", "storage", f"not written: {result.error}")
@@ -1154,6 +1187,17 @@ class Core:
         )
         if not result.ok:
             self.message("error", "storage", text)
+        if (
+            self.analysis is not None
+            and result.ok
+            and result.kind == names.SHOT
+            and result.number is not None
+            and result.path is not None
+            and self._live_analysis_started(result.number, result.path)
+        ):
+            # The outputs get the record when its analysis.json is on the disk.
+            self.check_disk()
+            return
         if self.opengolfsim is not None and result.kind == names.SHOT and result.number is not None:
             rec = self._ogs_pending.pop(result.number, None)
             if result.ok and result.path is not None and rec is not None:
@@ -1166,6 +1210,57 @@ class Core:
                         f"OpenGolfSim analysis read failed for record {result.number}: {exc}",
                     )
         self.check_disk()
+
+    # ------------------------------------------------------------------ live analysis
+
+    def _live_analysis_started(self, number: int, record_dir: Path) -> bool:
+        """Give a finished shot record to the live analysis (issue #90). False if the analysis
+        refused it: then the outputs get the record now (they tell that it has no result)."""
+        assert self.analysis is not None
+        accepted, text = self.analysis.submit(number, record_dir)
+        if text is not None:
+            self.warn("analysis", text)
+        return accepted
+
+    def _on_analysis_written(self, result: WriteResult) -> None:
+        """The writer task of a live result is done: the user interface, then the outputs."""
+        number = task_number(result.name)
+        assert number is not None
+        value = result.value
+        now = self.clock.now_ns()
+        if result.ok and isinstance(value, LiveWrite):
+            summary = value.summary
+            text = f"record {number} analysis ({value.path.name}): {summary.text()}"
+            self.emit(
+                out.AnalysisWritten(
+                    now,
+                    number,
+                    True,
+                    summary.result,
+                    value.path.name,
+                    dict(summary.shot),
+                    summary.calibration_id,
+                    summary.duration_ms,
+                    text,
+                )
+            )
+            self.message("info", "analysis", text)
+            record_dir: Path | None = value.record_dir
+        else:
+            text = f"record {number}: the live analysis result was not written: {result.error}"
+            self.emit(out.AnalysisWritten(now, number, False, None, None, {}, None, None, text))
+            self.warn("analysis", text)
+            record_dir = None
+        rec = self._ogs_pending.pop(number, None)
+        if self.opengolfsim is None or rec is None:
+            return
+        if record_dir is None:
+            record_dir = names.record_path(self.session.folder, number, names.SHOT)
+        try:
+            self.opengolfsim.on_analysis_written(rec, record_dir)
+        except Exception as exc:
+            log.exception("core: OpenGolfSim analysis read failed")
+            self.warn("opengolfsim", f"OpenGolfSim analysis read failed for record {number}: {exc}")
 
     def _show_warnings(self, result: WriteResult) -> None:
         """The problems of a record that was written all the same (each one once)."""
@@ -1739,6 +1834,16 @@ class Core:
         self._link_jobs.close(5.0)
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
+        if self.analysis is not None:
+            # The writer is still open (it closes after the core): the jobs in the queue can
+            # write their results. The wait has a limit (core/analysis.py).
+            left = self.analysis.close(self.config.live_analysis_close_s)
+            if left:
+                self.warn(
+                    "analysis",
+                    f"{left} shot records have no live analysis result: the session ended "
+                    "before their analysis. Use flopshot-analyse on the session.",
+                )
         if self.opengolfsim is not None:
             # Bounded and short: at most CLOSE_WAIT_S (0.5 s) for the worker thread.
             self.opengolfsim.close()

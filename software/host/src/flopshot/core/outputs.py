@@ -206,6 +206,28 @@ class RecordWritten:
 
 
 @dataclass(frozen=True, slots=True)
+class AnalysisWritten:
+    """The live analysis of a shot record is done (issue #90; ``flopshot.core.analysis``).
+
+    ``ok``: ``analysis.json`` (or ``analysis_<run>.json``) is on the disk. ``result``:
+    ``"ok"``, ``"partial"`` or ``"failed"`` (None when no file was written). ``file``: the name
+    of the file. ``shot``: the ``shot`` object of the file (each key: ``value``, ``status``,
+    ``method``). ``calibration_id``: None for the nominal calibration. ``duration_ms``: the
+    time of the calculation. ``text``: one line for the user.
+    """
+
+    t_ns: int
+    number: int
+    ok: bool
+    result: str | None
+    file: str | None
+    shot: dict[str, Any]
+    calibration_id: str | None
+    duration_ms: int | None
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class DumpProgress:
     """Missed shot: "receiving data" (design 8.1, step 2)."""
 
@@ -359,6 +381,7 @@ CoreEvent = (
     | ShotStarted
     | RecordCompleted
     | RecordWritten
+    | AnalysisWritten
     | DumpProgress
     | LabelsChanged
     | LabelEditResult
