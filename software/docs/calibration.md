@@ -85,7 +85,7 @@ It gives a warning when the sheet is larger than the print bed (`--bed-mm WIDTH 
 
 Rules:
 
-- **Flat.** A bent board changes the measured lenses and the scale. Synthetic sessions (the corrections of the review of pull request #201) gave the effect of a bend (sag at the centre) on the speed of the nominal shot: 0.05 mm gives 0.037 %, 0.1 mm gives 0.063 %, 0.2 mm gives 0.114 % (the limit of the calibration is 0.1 %, section 6.1). The target is a board that is **flat to 0.05 mm or better**. A 3D-printed plate can bend: glue or screw it to a flat, stiff backing (float glass, a machined aluminium plate, a thick acrylic plate), and examine it with a straight edge. The calculation also measures the bend of the board from the pictures and gives a quality number and a warning for a bent board (sections 6.1 and 6.2).
+- **Flat.** A bent board changes the measured lenses and the scale. Synthetic sessions (the corrections of the review of pull request #201) gave the effect of a bend (sag at the centre) on the speed of the nominal shot: 0.05 mm gives 0.037 %, 0.1 mm gives 0.063 %, 0.2 mm gives 0.114 % (the limit of the calibration is 0.1 %, section 6.1). The board must be **flat to 0.1 mm or better**; 0.05 mm is the target. The calculation corrects a smooth bend (section 6.4), gives a warning from approximately 0.1 mm and refuses approximately 1 mm; a bend that is not smooth (a lifted corner, a wave) is not corrected. A 3D-printed plate can bend: glue or screw it to a flat, stiff backing (float glass, a machined aluminium plate, a thick acrylic plate), and examine it with a straight edge. The calculation also measures the bend of the board from the pictures and gives a quality number and a warning for a bent board (sections 6.1 and 6.2).
 - **Matte.** The surface must be matte. A shiny surface reflects the lamp and saturates a part of the picture (the rejection `saturated`). The face printed on a smooth plate can be shiny: examine it under the lamp.
 - **Contrast at 850 nm.** With the infrared filters, the cameras see only the light near 850 nm. Some black filaments and inks are bright at 850 nm. Examine a sample of the black and the white material with the cameras and the 850 nm lamp before you make the board (task V3-T11, issue #134).
 - **Measure the board.** Do not use the numbers of the file: a print is never exactly at its scale. Measure the length of a full row of squares with calipers (for example 11 squares: 198 mm), in the two directions. Divide by the number of squares and give the measured square size with `--square-mm`. Measure some markers and give the measured marker size with `--marker-mm`. The scale of the calibration comes only from these numbers (section 6.3).
@@ -139,7 +139,7 @@ The guidance estimates the tilt and the distance with the nominal lens (1333.3 p
 - `sharpness`: the median, over the corners, of the largest grey-level slope near the corner divided by the local contrast. A sharp edge gives approximately 0.5; a blur with a standard deviation of `s` px gives approximately `0.4 / s`.
 - `saturated_fraction`: the part of the pixels in the area of the corners that is at 255.
 
-Rejection codes: `no_board`, `few_corners` (fewer than 8), `one_line` (all the corners on one line), `blurred` (sharpness less than 0.25), `saturated` (more than 2 %).
+Rejection codes: `no_board`, `no_corners` (markers but no corner: a mirrored image, wrong board numbers, or a small part of the board), `few_corners` (fewer than 8), `one_line` (all the corners on one line, also a diagonal), `blurred` (sharpness less than 0.25), `saturated` (more than 2 %).
 
 Measured on rendered pictures of the synthetic renderer (`flopshot.synth`, full size 1280 x 800, test `test_calibration_board.py`): corner error RMS 0.09 px to 0.12 px, sharpness approximately 0.5. The detector of OpenCV alone gave 0.45 px; the additional `cornerSubPix` gives the difference.
 
@@ -292,7 +292,7 @@ A first version of this tool took the angles relative to the camera frame of cam
 
 ## 8. The result file
 
-`camera_calibration.json`, format `flopshot-camera-calibration`, version 1. The fields are in the [shot record format](shot-record-format.md), section 6.6. Rules:
+`camera_calibration_<calibration_id>.json` (in the folder of the pictures; `<calibration_id>.json` in the calibration store), format `flopshot-camera-calibration`, version 1. The fields are in the [shot record format](shot-record-format.md), section 6.6. Rules:
 
 - **Identifier.** `calibration_id` is `cam-` and the first 16 hexadecimal digits of the SHA-256 of the canonical JSON of the file without `calibration_id`. The same content gives the same identifier. A program that reads the file calculates it again: `read_calibration` refuses a changed file.
 - **Rotation.** `rotation` gives the rotation of each camera (0 or 180) at the pictures. `camera_calibration(rotations=..., sizes=...)` raises `CalibrationMismatch` for frames with another rotation or another size. For the rotation 180 the lens values are those of the turned image: the principal point is at `(w - 1 - cx, h - 1 - cy)` and `p1`, `p2` change their sign (test `test_a_rotation_of_180_degrees_gives_the_turned_calibration`).

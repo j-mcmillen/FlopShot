@@ -799,9 +799,9 @@ Fields:
 | `stereo` | object or `null` | The position of camera B: `R_unit_cam_b` (3 x 3), `t_unit_cam_b` (m), as in the [vision design](vision-design.md), section 6.5; `baseline_m`, `toe_deg`, `pitch_deg`, `roll_deg`; `rms_px`, `epipolar_rms_px`, `epipolar_max_px`, `pairs`, `corners`, `sigma` (`baseline_mm`, `t_x_mm`, `t_y_mm`, `t_z_mm`, `rotation_deg`). `null` when the pictures give no position of camera B. |
 | `budget_sigma` | object or `null` | One standard deviation of the effect of the calibration on a nominal shot: `speed_pct`, `vla_deg`, `hla_deg` ([camera calibration](calibration.md), section 7) |
 | `baseline_check` | object or `null` | `mechanical_m`, `calibrated_m`, `difference_mm`, `relative` |
-| `pictures` | list | One object for each picture of each camera: `name`, `camera`, `corners`, `rejected` (`null` or the reason), `rms_px`, `distance_m`, `tilt_deg`, `tilt_x_deg`, `tilt_y_deg`, `sharpness` |
+| `pictures` | list | One object for each picture of each camera: `name`, `camera`, `corners`, `rejected` (`null`, a code of the detection, `"excluded"` or `"copy"`: a picture with the same view as an earlier picture is not used), `rms_px`, `distance_m`, `tilt_deg`, `tilt_x_deg`, `tilt_y_deg`, `sharpness` |
 | `settings` | object | The limits and options of the calculation |
-| `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings` |
+| `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings`. `board_shape`: the measured bend of the board (`bend_mm`, `bend_sigma_mm`, `sag_x_mm`, `sag_y_mm`, `twist_mm`, and the effect of the bend on the shot values `effect_speed_pct`, `effect_vla_deg`, `effect_hla_deg`; [calibration](calibration.md), section 6.4). |
 
 `active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration, never a path. The file of that identifier must be in the store. A reader refuses a value that is not an identifier (the form above, nothing more).
 
