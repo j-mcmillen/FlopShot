@@ -1935,6 +1935,33 @@ Implementation (task V2-T5): the package `flopshot.benchmark` and the command `f
 
 The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140 to #145) adds reference data for real shots. Issue #145 adds to this section the rule for the test sessions that the training does not use, and the comparison of the benchmark with the reference data.
 
+#### 12.5.2 Benchmark of Vision 4 (task V4-T7)
+
+The benchmark of the ball speed and the two launch angles: the module `flopshot.benchmark.vision4` (the tables, the check, the report) and the command `flopshot-benchmark-v4` (`software/host/README.md`). It uses the runner and the comparison of section 12.5 without a change. The committed report is [the Vision 4 benchmark](vision-benchmark-vision-4.md), with its data tables in `vision-benchmark-vision-4/`.
+
+- **Sets.** The sets of full swings of the "Complete when" (vision plan, section 5, Vision 4): `full-driver`, `full-woods`, `full-hybrids`, `full-irons`, `full-wedges` and `tee-offset` (full swings with the ball away from the reference point). The difficult sets that name V4-T7 (`difficult-glare`, `difficult-round`, `difficult-out`) are in the report, not in the "Complete when". The sets `club-cover` and `two-images` also name V4-T7; they are not in the run (a decision of the owner).
+- **Profiles and distances.** `study` and `study-7` (the choice of 7 or 8 flashes stays open, issue #190), at 0.5 m and 0.7 m, full size (1280 × 800).
+- **Two readings.** Reading (a): the result comes from the two cameras and the three errors are less than the limits, whatever the status. Reading (b): reading (a), and the three values have the status `measured`. Reading (b) is the rule of the targets of section 12.5 (only a `measured` value from the two cameras counts) and of the "Complete when". The report gives both, because reading (a) is the number of the earlier measurements (section 9.10).
+- **A result from one camera.** `benchmark.interface.two_cameras`: `cameras_used` has the two cameras and the flag `one_camera` (section 10.1) is not set.
+- **The report** (made from the data tables; `flopshot-benchmark-v4 report` makes it again): the versions of the analysis, the settings and the detector, the commit, the profiles, the seeds of each set and session, the times; for each set, profile and distance the counts of two-camera results, one-camera results, no result, reading (a), reading (b) and the result against "95 of 100"; the status counts and the errors of each value; the errors in bins of the true ball speed and of the tee position (set `tee-offset`); the causes of the shots that are not inside by reading (b) (the causes and the flags of the quality step; `sigma_<value>`: the uncertainty is more than the "measured" limit of section 10.2); the list of the shots that are not inside by reading (a).
+- **Two parts** (owner decision of 12 December 2026). Part `ci`: the first 2 shots of each set of full swings, for the two profiles and the two distances (48 shots), in the workflow of each pull request (`.github/workflows/host.yml`). Part `full`: all the shots (100 of each set of full swings, 50 of each difficult set; 3000 shots), in the workflow `.github/workflows/vision-benchmark.yml`, started by hand or once a week. Its report goes to a new branch; a person merges it into this document folder.
+
+The check of the targets (`vision4.check`):
+
+| Rule | Part `ci` (48 shots) | Part `full` |
+| --- | --- | --- |
+| 1 | No `measured` value from the two cameras outside its limit. | The same. |
+| 2 | Reading (a) of all the shots: "95 of 100" of 48, thus 46 or more. | Reading (b) of each set of full swings, each profile and each distance: 95 of 100 or more (the "Complete when"). |
+| 3 | Reading (b) of all the shots: `CI_MEASURED_MIN` or more (the count of the branch of task V4-T7 less a margin). | — |
+
+What a small part can show, and what it cannot show:
+
+- The shots are fixed (fixed seeds, the same images on each run). Thus the check is a test for a change of the analysis on these 48 shots, not a measurement of the rate. 48 shots cannot show the difference between 95 of 100 and 97 of 100: a result with 5 % of the shots outside the limits passes rule 2 with a chance of approximately 57 % (binomial, 2 or fewer of 48 outside).
+- The part finds a clear change. If 15 % of the shots go outside the limits, rule 2 fails with a chance of approximately 98 %. A step that fails (no fit, no association, the wrong pair) fails rule 2 on all the shots.
+- Rule 1 needs only one shot: a `measured` value outside its limit shows a wrong uncertainty or a wrong rule of the status. Earlier measurements had no such value in 400 shots (section 9.10).
+- Rule 3 finds a change of the status (all values `estimated` passes rules 1 and 2). Its limit is a number of this branch: increase it when the analysis gives more `measured` values.
+- Only the full run shows "95 of 100" for each set.
+
 ### 12.6 Tests
 
 - A unit test for each step with a known input and no images. Example: project known 3D positions to the two cameras with the nominal lens, then examine the associate, position and fit steps against the known velocity.

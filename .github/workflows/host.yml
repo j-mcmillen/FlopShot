@@ -33,5 +33,21 @@ jobs:
         run: uv run ruff format --check
       - name: Tests
         run: uv run pytest
+      # The small fixed part of the benchmark of Vision 4 with the check of the targets (task
+      # V4-T7, owner decision of 12 December 2026; vision-design.md section 12.5.2). The full
+      # run is the workflow vision-benchmark.yml.
+      - name: Vision 4 targets (small part)
+        run: >-
+          uv run flopshot-benchmark-v4 run --part ci --jobs 4 --check
+          --work "${{ runner.temp }}/v4-sets"
+          --data "${{ runner.temp }}/v4-report"
+          --doc "${{ runner.temp }}/v4-report/vision-benchmark-vision-4.md"
+      - name: Vision 4 report (small part)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vision-4-benchmark-small-part
+          path: ${{ runner.temp }}/v4-report
+          if-no-files-found: ignore
       - name: Environment
         run: uv run flopshot --env

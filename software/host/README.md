@@ -474,6 +474,37 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
 
+### Benchmark of Vision 4 (flopshot-benchmark-v4)
+
+    uv run flopshot-benchmark-v4 run --work <folder> --data <folder> [--doc <file>]
+                                     [--part ci|full] [--profile study,study-7]
+                                     [--distance 0.5,0.7] [--set <names>] [--count N]
+                                     [--jobs N] [--check]
+    uv run flopshot-benchmark-v4 report --data <folder> --doc <file>
+    uv run flopshot-benchmark-v4 check --data <folder> [--part ci|full]
+
+The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #89). The design, the two parts and the rules of the check are in `../docs/vision-design.md`, section 12.5.2. The committed report of the full run is `../docs/vision-benchmark-vision-4.md`.
+
+`run` makes the sessions of the shot sets of the part (full size, `flopshot.synth.sets`) in the work folder, runs the benchmark on each session (the real analysis, no result files) and writes the data tables into the data folder: `shots.csv` (one row for each shot), `cells.csv` (one row for each set, profile and distance) and `run.json` (the versions, the commit, the seeds, the times). A session that the index of the work folder (`sets.json`) has is not made again: a stopped run continues. `report` makes the Markdown report again from the data tables. `check` is the check of the targets.
+
+| Option | Meaning |
+| --- | --- |
+| `--part` | `ci` (the default): the first 2 shots of each set of full swings, 48 shots, the check of each pull request. `full`: all the shots of the sets of full swings and of the difficult sets (3000 shots for the two profiles and the two distances). |
+| `--profile`, `--distance` | The profiles and the distances. Default: `study,study-7` and `0.5,0.7`. |
+| `--set`, `--count` | Other sets and another number of shots of each set (for a partial run by hand). |
+| `--size` | `full` (the default). `ci` (320 x 200 pixels) is only for the tests of the command: the targets are for the full size. |
+| `--jobs` | The number of processes (1). |
+| `--doc` | Also write the Markdown report. |
+| `--check` | Do the check of the targets after the run. |
+
+Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
+
+To make the committed report again (approximately 1 hour on 4 processes of the development PC, the sets included; the sessions need approximately 5 GB):
+
+    uv run flopshot-benchmark-v4 run --part full --work <empty folder> --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md --jobs 4
+
+The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (started by hand or once a week) and pushes the report to a new branch `benchmark/vision-4-<run number>`. A person opens the pull request.
+
 ### Analysis of a recorded session (flopshot-analyse)
 
     uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]

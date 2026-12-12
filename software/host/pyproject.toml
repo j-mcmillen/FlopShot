@@ -26,6 +26,7 @@ flopshot-opengolfsim-test = "flopshot.output.cli:main"
 flopshot-opengolfsim-send = "flopshot.output.session_send:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
+flopshot-benchmark-v4 = "flopshot.benchmark.vision4_cli:main"
 flopshot-analyse = "flopshot.analysis.cli:main"
 flopshot-firmware-update = "flopshot.firmware.cli:main"
 

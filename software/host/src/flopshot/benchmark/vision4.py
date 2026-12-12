@@ -1,0 +1,1097 @@
+"""The benchmark of Vision 4: the ball speed and the two launch angles of full swings (task V4-T7,
+issue #89; vision-plan.md section 5, Vision 4; vision-design.md section 12.5.2).
+
+This module has no input or output of images and no analysis. It has:
+
+- the plan: the sets, the profiles, the distances and the two parts of the run (``PARTS``:
+  ``ci``, the small fixed part of each pull request; ``full``, the full run);
+- ``Shot``: one row for each shot, with the three values against the truth (made from the
+  rows of ``flopshot.benchmark.compare``), and the CSV file of these rows;
+- the tables of the error report (by set, by ball speed, by tee position, by cause);
+- the check of the targets (``check``) and the Markdown report (``markdown``).
+
+The comparison with the truth is here and in ``compare``, never in the analysis.
+
+Two readings of "inside the targets" (vision-design.md section 12.5.2):
+
+- reading (a): the result comes from the two cameras and the three errors are less than the
+  limits, whatever the status;
+- reading (b): reading (a), and the three values have the status ``measured``. This is the
+  rule of the targets of the benchmark (shot record format, sections 12.4 and 12.8: only a
+  ``measured`` value from the two cameras counts). The "Complete when" uses reading (b).
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import math
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from flopshot.benchmark.compare import RecordOutcome, ShotRow, stats
+from flopshot.benchmark.interface import cameras_used, flag_names, two_cameras
+from flopshot.benchmark.report import LIMIT_TEXT
+from flopshot.benchmark.targets import TARGETS, Target
+
+#: The three values of Vision 4.
+KEYS: tuple[str, ...] = ("ball_speed_mps", "vla_deg", "hla_deg")
+KEY_NAMES: dict[str, str] = {"ball_speed_mps": "speed", "vla_deg": "VLA", "hla_deg": "HLA"}
+#: The profiles of the run: the decided camera arrangement with the two flash patterns that stay
+#: open (owner decision of 12 December 2026, issue #190).
+PROFILES: tuple[str, ...] = ("study", "study-7")
+#: vision-plan.md section 5, Vision 4: "at 0.5 m and at 0.7 m".
+DISTANCES_M: tuple[float, ...] = (0.5, 0.7)
+#: The sets of full swings of the "Complete when" (vision-plan.md section 4.8.1: the sets of
+#: full swings without other objects; ``tee-offset`` is full swings with the ball away from the
+#: reference point).
+MILESTONE_SETS: tuple[str, ...] = (
+    "full-driver",
+    "full-woods",
+    "full-hybrids",
+    "full-irons",
+    "full-wedges",
+    "tee-offset",
+)
+#: The difficult sets that name V4-T7 in vision-plan.md section 4.8.1. The report gives their
+#: results; they are not in the "Complete when".
+DIFFICULT_SETS: tuple[str, ...] = ("difficult-glare", "difficult-round", "difficult-out")
+#: The "measured" limit of the standard uncertainty of each value, vision-design.md section 10.2
+#: (``relative``: a part of the value). The report uses it only to name a cause.
+MEASURED_SIGMA: dict[str, tuple[float, bool]] = {
+    "ball_speed_mps": (0.005, True),
+    "vla_deg": (0.25, False),
+    "hla_deg": (0.25, False),
+}
+#: The group of all the milestone sets of one profile and one distance.
+ALL_FULL = "all full swings"
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """A part of the run: the sets and the number of shots of each set (None: all the shots of
+    the ``full`` size of the set)."""
+
+    name: str
+    sets: tuple[str, ...]
+    count: int | None
+    text: str
+
+
+PARTS: dict[str, Part] = {
+    "ci": Part(
+        "ci",
+        MILESTONE_SETS,
+        2,
+        "The small fixed part of each pull request: the first 2 shots of each set of full "
+        "swings, full size.",
+    ),
+    "full": Part(
+        "full",
+        MILESTONE_SETS + DIFFICULT_SETS,
+        None,
+        "The full run: all the shots of the sets of full swings and of the difficult sets, "
+        "full size.",
+    ),
+}
+
+#: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
+#: the three values ``measured`` and inside the limits (reading (b)) must be this number or
+#: more. It is the count of the branch of task V4-T7 less a margin (vision-design.md section
+#: 12.5.2). Increase it when the analysis gives more ``measured`` values.
+CI_MEASURED_MIN = 0
+
+
+# ---------------------------------------------------------------- one shot
+
+
+@dataclass(frozen=True, slots=True)
+class Value:
+    """One value of one shot against the truth. ``error``: percent for the ball speed, degrees
+    for the angles (the unit of the target)."""
+
+    truth: float | None = None
+    value: float | None = None
+    uncertainty: float | None = None
+    status: str = "none"
+    error: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Shot:
+    """One shot of the run with the three values (see the module text for the readings)."""
+
+    profile: str
+    distance_m: float
+    set_name: str
+    session: str
+    record: int
+    club: str
+    seed: int
+    tee_x_m: float | None
+    tee_y_m: float | None
+    cameras: str
+    two_cameras: bool
+    result: str
+    flags: str
+    causes: str
+    analysis_error: str
+    values: Mapping[str, Value] = field(default_factory=dict)
+
+    def value(self, key: str) -> Value:
+        return self.values.get(key) or Value()
+
+    @property
+    def ball_speed(self) -> float | None:
+        return self.value("ball_speed_mps").truth
+
+    def inside_a(self, key: str) -> bool:
+        """Two cameras and the error less than the limit, whatever the status."""
+        e = self.value(key).error
+        return self.two_cameras and e is not None and abs(e) < TARGETS[key].limit
+
+    def inside_b(self, key: str) -> bool:
+        """Reading (a) and the status ``measured`` (the rule of the targets)."""
+        return self.inside_a(key) and self.value(key).status == "measured"
+
+    def measured_outside(self, key: str) -> bool:
+        """A ``measured`` value from the two cameras outside its limit: its uncertainty is
+        wrong, a fault that one shot can show."""
+        v = self.value(key)
+        return (
+            self.two_cameras
+            and v.status == "measured"
+            and v.error is not None
+            and abs(v.error) >= TARGETS[key].limit
+        )
+
+    @property
+    def all_a(self) -> bool:
+        return all(self.inside_a(k) for k in KEYS)
+
+    @property
+    def all_b(self) -> bool:
+        return all(self.inside_b(k) for k in KEYS)
+
+    def sigma_names(self) -> str:
+        """``sigma_<value>`` for each ``estimated`` value whose uncertainty is more than the
+        "measured" limit of vision-design.md section 10.2 (a cause that is not a flag)."""
+        out = []
+        for k in KEYS:
+            v = self.value(k)
+            if v.status != "estimated" or v.uncertainty is None or v.value is None:
+                continue
+            limit, relative = MEASURED_SIGMA[k]
+            if v.uncertainty > (limit * abs(v.value) if relative else limit):
+                out.append(f"sigma_{KEY_NAMES[k]}")
+        return " ".join(out)
+
+    @property
+    def source(self) -> str:
+        """``two cameras``, ``one camera`` or ``no result``."""
+        if self.two_cameras:
+            return "two cameras"
+        return "one camera" if self.cameras else "no result"
+
+    def cause(self) -> str:
+        """Why the shot is not inside by reading (b) ("" if it is)."""
+        if self.all_b:
+            return ""
+        if self.analysis_error:
+            return "analysis error"
+        if not self.two_cameras:
+            return self.source
+        if self.all_a:
+            names = " ".join(
+                dict.fromkeys((self.causes + " " + self.flags + " " + self.sigma_names()).split())
+            )
+            return f"estimated: {names}" if names else "estimated, no cause given"
+        if any(self.value(k).value is None for k in KEYS):
+            return "no value"
+        return "outside the limit"
+
+
+def _num(v: Any) -> float | None:
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def cause_names(result: Any) -> str:
+    """The names of the rules that limited the status of a value (``quality.causes``, the
+    review of task V4-T4). Task V4-T5 turns them into flags; then they are in the flags."""
+    causes = getattr(getattr(result, "quality", None), "causes", None) or ()
+    return " ".join(dict.fromkeys(str(getattr(c, "name", "")) for c in causes if c))
+
+
+def shot_of(
+    outcome: RecordOutcome,
+    rows: Sequence[ShotRow],
+    *,
+    profile: str,
+    set_name: str,
+    seed: int,
+) -> Shot:
+    """One ``Shot`` from the outcome of a record and its rows of ``compare.compare_record``.
+    ``set_name``: the name of the set in ``flopshot.synth.sets`` (the set name of the session
+    has the profile at the end, for example ``full-driver-study``)."""
+    result = outcome.result
+    mine = {r.key: r for r in rows if r.session == outcome.session and r.record == outcome.record}
+    values = {}
+    for key in KEYS:
+        r = mine.get(key)
+        if r is None:
+            values[key] = Value()
+            continue
+        values[key] = Value(r.truth, r.value, r.uncertainty, r.status, r.target_error)
+    rest = (outcome.truth.get("ball_at_rest") or {}).get("position_fixture_m") or ()
+    tee_x = _num(rest[0]) if len(rest) >= 2 else None
+    tee_y = _num(rest[1]) if len(rest) >= 2 else None
+    return Shot(
+        profile=profile,
+        distance_m=float(outcome.distance_m or 0.0),
+        set_name=set_name,
+        session=outcome.session,
+        record=outcome.record,
+        club=outcome.club_group,
+        seed=seed,
+        tee_x_m=tee_x,
+        tee_y_m=tee_y,
+        cameras="" if result is None else "+".join(cameras_used(result)),
+        two_cameras=result is not None and two_cameras(result),
+        result=str(getattr(getattr(result, "quality", None), "result", "") or ""),
+        flags="" if result is None else " ".join(flag_names(result)),
+        causes="" if result is None else cause_names(result),
+        analysis_error=outcome.error or "",
+        values=values,
+    )
+
+
+# ---------------------------------------------------------------- the CSV file of the shots
+
+_BASE = (
+    "profile",
+    "distance_m",
+    "set",
+    "session",
+    "record",
+    "club",
+    "session_seed",
+    "tee_x_m",
+    "tee_y_m",
+    "cameras_used",
+    "two_cameras",
+    "result",
+    "flags",
+    "causes",
+    "analysis_error",
+)
+_VALUE = ("truth", "value", "uncertainty", "status", "error")
+SHOT_COLUMNS: tuple[str, ...] = (
+    *_BASE,
+    *(f"{k}_{f}" for k in KEYS for f in _VALUE),
+    "inside_a",
+    "inside_b",
+)
+
+
+def _f(v: float | None, digits: int = 7) -> str:
+    if v is None:
+        return ""
+    text = f"{v:.{digits}g}"
+    return "0" if text == "-0" else text
+
+
+def _yes(v: bool) -> str:
+    return "yes" if v else "no"
+
+
+def shot_csv_row(s: Shot) -> list[str]:
+    row = [
+        s.profile,
+        f"{s.distance_m:.2f}",
+        s.set_name,
+        s.session,
+        str(s.record),
+        s.club,
+        str(s.seed),
+        _f(s.tee_x_m, 5),
+        _f(s.tee_y_m, 5),
+        s.cameras,
+        _yes(s.two_cameras),
+        s.result,
+        s.flags,
+        s.causes,
+        s.analysis_error,
+    ]
+    for k in KEYS:
+        v = s.value(k)
+        row += [_f(v.truth), _f(v.value), _f(v.uncertainty, 4), v.status, _f(v.error)]
+    return [*row, _yes(s.all_a), _yes(s.all_b)]
+
+
+def shots_csv(shots: Iterable[Shot]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(SHOT_COLUMNS)
+    for s in shots:
+        w.writerow(shot_csv_row(s))
+    return buf.getvalue()
+
+
+def read_shots_csv(text: str) -> list[Shot]:
+    """The shots of a file of ``shots_csv`` (the report can be made again from the file)."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        values = {
+            k: Value(
+                _num(row[f"{k}_truth"] or None),
+                _num(row[f"{k}_value"] or None),
+                _num(row[f"{k}_uncertainty"] or None),
+                row[f"{k}_status"] or "none",
+                _num(row[f"{k}_error"] or None),
+            )
+            for k in KEYS
+        }
+        out.append(
+            Shot(
+                profile=row["profile"],
+                distance_m=float(row["distance_m"]),
+                set_name=row["set"],
+                session=row["session"],
+                record=int(row["record"]),
+                club=row["club"],
+                seed=int(row["session_seed"]),
+                tee_x_m=_num(row["tee_x_m"] or None),
+                tee_y_m=_num(row["tee_y_m"] or None),
+                cameras=row["cameras_used"],
+                two_cameras=row["two_cameras"] == "yes",
+                result=row["result"],
+                flags=row["flags"],
+                causes=row["causes"],
+                analysis_error=row["analysis_error"],
+                values=values,
+            )
+        )
+    return out
+
+
+def sort_key(s: Shot) -> tuple[Any, ...]:
+    order = {n: i for i, n in enumerate(MILESTONE_SETS + DIFFICULT_SETS)}
+    p = PROFILES.index(s.profile) if s.profile in PROFILES else len(PROFILES)
+    return (p, s.profile, s.distance_m, order.get(s.set_name, 99), s.set_name, s.record)
+
+
+# ---------------------------------------------------------------- tables
+
+
+def cells(shots: Sequence[Shot]) -> list[tuple[str, float]]:
+    """The (profile, distance) of the shots, in the order of the report."""
+    seen = sorted({(s.profile, s.distance_m) for s in shots}, key=lambda c: sort_key_cell(c))
+    return seen
+
+
+def sort_key_cell(c: tuple[str, float]) -> tuple[Any, ...]:
+    p = PROFILES.index(c[0]) if c[0] in PROFILES else len(PROFILES)
+    return (p, c[0], c[1])
+
+
+def set_names(shots: Sequence[Shot]) -> list[str]:
+    order = list(MILESTONE_SETS + DIFFICULT_SETS)
+    names = {s.set_name for s in shots}
+    return [n for n in order if n in names] + sorted(names - set(order))
+
+
+@dataclass(frozen=True, slots=True)
+class CellRow:
+    """The result of one set (or of ``ALL_FULL``) at one profile and one distance."""
+
+    profile: str
+    distance_m: float
+    group: str
+    shots: int
+    two_cameras: int
+    one_camera: int
+    no_result: int
+    inside_a: int
+    inside_b: int
+    inside_b_key: dict[str, int]
+    measured_outside: int
+    required: int
+
+    @property
+    def verdict_a(self) -> str:
+        return verdict(self.inside_a, self.required, self.shots)
+
+    @property
+    def verdict_b(self) -> str:
+        return verdict(self.inside_b, self.required, self.shots)
+
+    @property
+    def milestone(self) -> bool:
+        return self.group in MILESTONE_SETS or self.group == ALL_FULL
+
+
+def verdict(n: int, required: int, shots: int) -> str:
+    if shots == 0:
+        return "no shots"
+    return "pass" if n >= required else "fail"
+
+
+def required_of(shots: int) -> int:
+    """The shots that must be inside, of ``shots``: the rule "95 of 100" of the targets."""
+    return Target("ball_speed_mps", 1.0, "percent", "").required(shots)
+
+
+def cell_row(profile: str, distance: float, group: str, shots: Sequence[Shot]) -> CellRow:
+    return CellRow(
+        profile=profile,
+        distance_m=distance,
+        group=group,
+        shots=len(shots),
+        two_cameras=sum(1 for s in shots if s.two_cameras),
+        one_camera=sum(1 for s in shots if s.source == "one camera"),
+        no_result=sum(1 for s in shots if s.source == "no result"),
+        inside_a=sum(1 for s in shots if s.all_a),
+        inside_b=sum(1 for s in shots if s.all_b),
+        inside_b_key={k: sum(1 for s in shots if s.inside_b(k)) for k in KEYS},
+        measured_outside=sum(1 for s in shots if any(s.measured_outside(k) for k in KEYS)),
+        required=required_of(len(shots)),
+    )
+
+
+def cell_rows(shots: Sequence[Shot]) -> list[CellRow]:
+    """For each profile and distance: each set, then all the milestone sets together."""
+    out = []
+    for profile, d in cells(shots):
+        mine = [s for s in shots if s.profile == profile and s.distance_m == d]
+        for name in set_names(mine):
+            out.append(cell_row(profile, d, name, [s for s in mine if s.set_name == name]))
+        full = [s for s in mine if s.set_name in MILESTONE_SETS]
+        if full:
+            out.append(cell_row(profile, d, ALL_FULL, full))
+    return out
+
+
+CELL_COLUMNS = (
+    "profile",
+    "distance_m",
+    "set",
+    "shots",
+    "two_cameras",
+    "one_camera",
+    "no_result",
+    "inside_a",
+    "inside_b",
+    "inside_b_speed",
+    "inside_b_vla",
+    "inside_b_hla",
+    "measured_outside",
+    "required",
+    "result_a",
+    "result_b",
+    "complete_when",
+)
+
+
+def cells_csv(rows: Sequence[CellRow]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(CELL_COLUMNS)
+    for r in rows:
+        w.writerow(
+            [
+                r.profile,
+                f"{r.distance_m:.2f}",
+                r.group,
+                r.shots,
+                r.two_cameras,
+                r.one_camera,
+                r.no_result,
+                r.inside_a,
+                r.inside_b,
+                *(r.inside_b_key[k] for k in KEYS),
+                r.measured_outside,
+                r.required,
+                r.verdict_a,
+                r.verdict_b,
+                _yes(r.milestone),
+            ]
+        )
+    return buf.getvalue()
+
+
+#: The bins of the true ball speed, m/s (the full swings are 17 m/s to 80 m/s).
+SPEED_BINS_MPS: tuple[float, ...] = (0.0, 30.0, 40.0, 50.0, 60.0, 70.0, math.inf)
+#: The bins of the tee position of the set ``tee-offset`` (fixture frame, m; the ranges of
+#: ``flopshot.synth.sets.plan``: X -0.08 m to +0.10 m, Y -0.05 m to +0.05 m).
+TEE_X_BINS_M: tuple[float, ...] = (-math.inf, -0.04, 0.0, 0.04, 0.07, math.inf)
+TEE_Y_BINS_M: tuple[float, ...] = (-math.inf, -0.025, 0.0, 0.025, math.inf)
+
+
+def bin_text(lo: float, hi: float, unit: str, scale: float = 1.0, digits: int = 0) -> str:
+    def t(v: float) -> str:
+        return f"{v * scale:.{digits}f}"
+
+    if math.isinf(lo):
+        return f"below {t(hi)} {unit}"
+    if math.isinf(hi):
+        return f"{t(lo)} {unit} or more"
+    return f"{t(lo)} to {t(hi)} {unit}"
+
+
+@dataclass(frozen=True, slots=True)
+class BinRow:
+    """The errors of the two-camera values of the shots of one bin, at one profile and one
+    distance. ``p95``: the 95th percentile of the absolute error of each key."""
+
+    profile: str
+    distance_m: float
+    group: str
+    shots: int
+    two_cameras: int
+    inside_a: int
+    inside_b: int
+    p95: dict[str, float | None]
+    max_abs: dict[str, float | None]
+
+
+def bin_rows(
+    shots: Sequence[Shot],
+    edges: Sequence[float],
+    of: Callable[[Shot], float | None],
+    label: Callable[[float, float], str],
+) -> list[BinRow]:
+    out = []
+    for profile, d in cells(shots):
+        mine = [s for s in shots if s.profile == profile and s.distance_m == d]
+        for lo, hi in zip(edges[:-1], edges[1:], strict=True):
+            b = [s for s in mine if (x := of(s)) is not None and lo <= x < hi]
+            if not b:
+                continue
+            p95: dict[str, float | None] = {}
+            mx: dict[str, float | None] = {}
+            for k in KEYS:
+                st = stats([e for s in b if s.two_cameras and (e := s.value(k).error) is not None])
+                p95[k], mx[k] = st.p95_abs, st.max_abs
+            out.append(
+                BinRow(
+                    profile,
+                    d,
+                    label(lo, hi),
+                    len(b),
+                    sum(1 for s in b if s.two_cameras),
+                    sum(1 for s in b if s.all_a),
+                    sum(1 for s in b if s.all_b),
+                    p95,
+                    mx,
+                )
+            )
+    return out
+
+
+def speed_rows(shots: Sequence[Shot]) -> list[BinRow]:
+    return bin_rows(
+        [s for s in shots if s.set_name in MILESTONE_SETS],
+        SPEED_BINS_MPS,
+        lambda s: s.ball_speed,
+        lambda lo, hi: bin_text(lo, hi, "m/s"),
+    )
+
+
+def tee_rows(shots: Sequence[Shot], axis: str) -> list[BinRow]:
+    tee = [s for s in shots if s.set_name == "tee-offset"]
+    if axis == "x":
+        return bin_rows(
+            tee, TEE_X_BINS_M, lambda s: s.tee_x_m, lambda lo, hi: bin_text(lo, hi, "mm", 1000)
+        )
+    return bin_rows(
+        tee, TEE_Y_BINS_M, lambda s: s.tee_y_m, lambda lo, hi: bin_text(lo, hi, "mm", 1000)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class StatusRow:
+    profile: str
+    distance_m: float
+    key: str
+    measured: int
+    estimated: int
+    none: int
+    measured_one_camera: int
+    rms: float | None
+    p95: float | None
+    max_abs: float | None
+    measured_max_abs: float | None
+
+
+def status_rows(shots: Sequence[Shot]) -> list[StatusRow]:
+    """The status counts and the errors of each value, for the milestone sets."""
+    out = []
+    full = [s for s in shots if s.set_name in MILESTONE_SETS]
+    for profile, d in cells(full):
+        mine = [s for s in full if s.profile == profile and s.distance_m == d]
+        for k in KEYS:
+            vs = [s.value(k) for s in mine]
+            two = [s.value(k).error for s in mine if s.two_cameras and s.value(k).error is not None]
+            meas = [
+                s.value(k).error
+                for s in mine
+                if s.two_cameras
+                and s.value(k).status == "measured"
+                and s.value(k).error is not None
+            ]
+            st = stats([e for e in two if e is not None])
+            sm = stats([e for e in meas if e is not None])
+            out.append(
+                StatusRow(
+                    profile,
+                    d,
+                    k,
+                    sum(1 for v in vs if v.status == "measured"),
+                    sum(1 for v in vs if v.status == "estimated"),
+                    sum(1 for v in vs if v.status == "none"),
+                    sum(1 for s in mine if s.value(k).status == "measured" and not s.two_cameras),
+                    st.rms,
+                    st.p95_abs,
+                    st.max_abs,
+                    sm.max_abs,
+                )
+            )
+    return out
+
+
+def cause_rows(shots: Sequence[Shot]) -> list[tuple[str, float, str, int]]:
+    """For each profile and distance, the shots of the milestone sets that are not inside by
+    reading (b), counted by cause (``Shot.cause``)."""
+    out = []
+    full = [s for s in shots if s.set_name in MILESTONE_SETS]
+    for profile, d in cells(full):
+        counts: dict[str, int] = {}
+        for s in full:
+            if s.profile == profile and s.distance_m == d and not s.all_b:
+                c = s.cause()
+                counts[c] = counts.get(c, 0) + 1
+        for c, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+            out.append((profile, d, c, n))
+    return out
+
+
+# ---------------------------------------------------------------- the check of the targets
+
+
+@dataclass(frozen=True, slots=True)
+class CheckLine:
+    rule: str
+    ok: bool
+    text: str
+
+
+def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
+    """The check of the targets of a part (vision-design.md section 12.5.2).
+
+    Both parts: rule 1, no ``measured`` value from the two cameras outside its limit.
+
+    ``ci`` (the small fixed part, 48 shots): rule 2, reading (a) of all the shots together
+    obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all the shots together is
+    ``CI_MEASURED_MIN`` or more.
+
+    ``full``: rule 2, reading (b) of each milestone set at each profile and distance obeys the
+    rule "95 of 100" (the "Complete when" of Vision 4).
+    """
+    if part not in PARTS:
+        raise ValueError(f"unknown part {part!r}")
+    lines: list[CheckLine] = []
+    bad = [
+        f"{s.profile} {s.distance_m:.2f} m {s.set_name} record {s.record} {KEY_NAMES[k]}"
+        for s in shots
+        for k in KEYS
+        if s.measured_outside(k)
+    ]
+    lines.append(
+        CheckLine(
+            "1",
+            not bad and bool(shots),
+            "no shots"
+            if not shots
+            else f"measured values outside the limit: {len(bad)}"
+            + (f" ({'; '.join(bad[:10])})" if bad else ""),
+        )
+    )
+    full = [s for s in shots if s.set_name in MILESTONE_SETS]
+    if part == "ci":
+        n = len(full)
+        a = sum(1 for s in full if s.all_a)
+        b = sum(1 for s in full if s.all_b)
+        req = required_of(n)
+        lines.append(
+            CheckLine(
+                "2",
+                n > 0 and a >= req,
+                f"reading (a): {a} of {n} shots inside the three limits, {req} required",
+            )
+        )
+        lines.append(
+            CheckLine(
+                "3",
+                n > 0 and b >= CI_MEASURED_MIN,
+                f"reading (b): {b} of {n} shots measured and inside the three limits, "
+                f"{CI_MEASURED_MIN} required",
+            )
+        )
+        return lines
+    for r in cell_rows(full):
+        if r.group == ALL_FULL:
+            continue
+        lines.append(
+            CheckLine(
+                "2",
+                r.verdict_b == "pass",
+                f"{r.profile} {r.distance_m:.2f} m {r.group}: reading (b) {r.inside_b} of "
+                f"{r.shots}, {r.required} required (reading (a) {r.inside_a})",
+            )
+        )
+    if not full:
+        lines.append(CheckLine("2", False, "no shots of the sets of full swings"))
+    return lines
+
+
+# ---------------------------------------------------------------- the Markdown report
+
+
+def _md_table(header: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
+    out = ["| " + " | ".join(header) + " |", "| " + " | ".join("---" for _ in header) + " |"]
+    out += ["| " + " | ".join(str(c) for c in row) + " |" for row in rows]
+    return "\n".join(out)
+
+
+def _e(v: float | None, digits: int = 3) -> str:
+    return "" if v is None else f"{v:.{digits}f}"
+
+
+def _err_unit(key: str) -> str:
+    return "%" if key == "ball_speed_mps" else "°"
+
+
+def _limit(key: str) -> str:
+    t = TARGETS[key]
+    return f"{t.limit:g} %" if key == "ball_speed_mps" else f"{t.limit:g}°"
+
+
+def _d(d: float) -> str:
+    return f"{d:.1f} m"
+
+
+#: The heading of the document.
+TITLE = "Vision 4 benchmark: ball speed and launch angles"
+
+
+def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str) -> str:
+    """The report of a run: ``meta`` is ``run.json`` of the data folder (the versions, the
+    commit, the seeds and the times of the run). ``data_folder``: the folder of the data tables,
+    relative to the document."""
+    rows = cell_rows(shots)
+    lines: list[str] = [f"# {TITLE}", ""]
+    lines += [
+        "This document is the error report of task V4-T7 (issue #89). A command makes it: do not "
+        "edit it by hand. To make it again, run the command of section 1 (vision-design.md "
+        "section 12.5.2, `software/host/README.md`). The data tables are in "
+        f"[`{data_folder}/`]({data_folder}/): `shots.csv` (one row for each shot), `cells.csv` "
+        "(the table of section 2) and `run.json` (the run).",
+        "",
+        LIMIT_TEXT,
+        "",
+        "## 1. The run",
+        "",
+    ]
+    versions = meta.get("versions") or []
+    vtext = "; ".join(
+        f"analysis {v.get('analysis_version')}, settings {v.get('settings_version')}, detector "
+        f"{v.get('detector')} {v.get('detector_version')} ({v.get('shots')} shots)"
+        for v in versions
+    )
+    sets = meta.get("sets") or {}
+    seeds = "; ".join(
+        f"`{n}` {d.get('seed')} (sessions {', '.join(str(x) for x in d.get('session_seeds', []))})"
+        for n, d in sets.items()
+    )
+    times = meta.get("time_s") or {}
+    lines.append(
+        _md_table(
+            ("Item", "Value"),
+            [
+                (
+                    "Part",
+                    f"`{meta.get('part')}`: {PARTS[meta['part']].text}"
+                    if meta.get("part") in PARTS
+                    else str(meta.get("part")),
+                ),
+                ("Versions", vtext),
+                ("Commit", f"`{meta.get('commit')}`"),
+                ("Date (UTC)", meta.get("created_utc", "")),
+                ("Profiles", ", ".join(f"`{p}`" for p in meta.get("profiles", []))),
+                ("Distances", ", ".join(_d(d) for d in meta.get("distances_m", []))),
+                ("Image size", meta.get("image_size", "")),
+                ("Shots", str(len(shots))),
+                ("Sets and seeds (set seed, session seeds)", seeds),
+                (
+                    "Time",
+                    f"{times.get('wall', 0):.0f} s on {meta.get('jobs')} processes (render "
+                    f"{times.get('render', 0):.0f} s, analysis {times.get('analysis', 0):.0f} s, "
+                    "the sum of the processes)",
+                ),
+                ("Platform", meta.get("platform", "")),
+                ("Command", f"`{meta.get('command', '')}`"),
+            ],
+        )
+    )
+    lines += [
+        "",
+        "## 2. Result against the targets",
+        "",
+        "The targets (vision-plan.md section 5, Vision 4): ball speed error less than "
+        f"{_limit('ball_speed_mps')}, VLA and HLA errors less than {_limit('vla_deg')}, for 95 "
+        "of 100 shots, at 0.5 m and at 0.7 m. A result from one camera only does not count.",
+        "",
+        "- Reading (a): the result comes from the two cameras and the three errors are less than "
+        "the limits, whatever the status of the values.",
+        "- Reading (b): reading (a), and the three values have the status `measured`. This is "
+        "the rule of the targets of the benchmark (shot record format, sections 12.4 and 12.8) "
+        'and of the "Complete when".',
+        '- Required: the rule "95 of 100" applied to the number of shots of the row.',
+        "- Measured outside: shots with a `measured` value from the two cameras outside its limit "
+        "(must be 0).",
+        '- Complete when: "yes" for the sets of full swings; the difficult sets are reported only.',
+        "",
+    ]
+    lines.append(
+        _md_table(
+            (
+                "Profile",
+                "D",
+                "Set",
+                "Shots",
+                "Two cameras",
+                "One camera",
+                "No result",
+                "(a) all three",
+                "(b) all three",
+                "(b) speed / VLA / HLA",
+                "Measured outside",
+                "Required",
+                "(a)",
+                "(b)",
+                "Complete when",
+            ),
+            [
+                (
+                    f"`{r.profile}`",
+                    _d(r.distance_m),
+                    f"**{r.group}**" if r.group == ALL_FULL else f"`{r.group}`",
+                    r.shots,
+                    r.two_cameras,
+                    r.one_camera,
+                    r.no_result,
+                    r.inside_a,
+                    r.inside_b,
+                    " / ".join(str(r.inside_b_key[k]) for k in KEYS),
+                    r.measured_outside,
+                    r.required,
+                    r.verdict_a,
+                    r.verdict_b,
+                    "yes" if r.milestone else "no",
+                )
+                for r in rows
+            ],
+        )
+    )
+    lines += ["", "## 3. Status and errors of each value", ""]
+    lines += [
+        "The sets of full swings together. The status counts are of all the shots. The errors are "
+        "of the values with a number from the two cameras (any status): speed in percent, VLA "
+        'and HLA in degrees. "Measured, max": the largest error of a `measured` value. '
+        '"Measured, one camera": `measured` values of a result from one camera (they do not '
+        "count).",
+        "",
+    ]
+    lines.append(
+        _md_table(
+            (
+                "Profile",
+                "D",
+                "Value",
+                "Measured",
+                "Estimated",
+                "None",
+                "Measured, one camera",
+                "RMS",
+                "95th percentile",
+                "Max",
+                "Measured, max",
+                "Limit",
+            ),
+            [
+                (
+                    f"`{r.profile}`",
+                    _d(r.distance_m),
+                    KEY_NAMES[r.key],
+                    r.measured,
+                    r.estimated,
+                    r.none,
+                    r.measured_one_camera,
+                    _e(r.rms),
+                    _e(r.p95),
+                    _e(r.max_abs),
+                    _e(r.measured_max_abs),
+                    _limit(r.key),
+                )
+                for r in status_rows(shots)
+            ],
+        )
+    )
+
+    def bins_table(brs: Sequence[BinRow], what: str) -> str:
+        return _md_table(
+            (
+                "Profile",
+                "D",
+                what,
+                "Shots",
+                "Two cameras",
+                "(a)",
+                "(b)",
+                "Speed p95 / max, %",
+                "VLA p95 / max, °",
+                "HLA p95 / max, °",
+            ),
+            [
+                (
+                    f"`{b.profile}`",
+                    _d(b.distance_m),
+                    b.group,
+                    b.shots,
+                    b.two_cameras,
+                    b.inside_a,
+                    b.inside_b,
+                    *(f"{_e(b.p95[k])} / {_e(b.max_abs[k])}" for k in KEYS),
+                )
+                for b in brs
+            ],
+        )
+
+    lines += [
+        "",
+        "## 4. Error against the ball speed",
+        "",
+        "The sets of full swings together, in bins of the true ball speed. p95: the 95th "
+        "percentile of the absolute error of the two-camera values; max: the largest.",
+        "",
+        bins_table(speed_rows(shots), "Ball speed"),
+        "",
+        "## 5. Error against the tee position",
+        "",
+        "The set `tee-offset`, in bins of the position of the ball at rest in the fixture frame "
+        "(X along the target line, Y across it; from `truth.json`).",
+        "",
+        bins_table(tee_rows(shots, "x"), "Tee X"),
+        "",
+        bins_table(tee_rows(shots, "y"), "Tee Y"),
+        "",
+        "## 6. Why shots are not inside",
+        "",
+        "The shots of the sets of full swings that are not inside by reading (b), by cause. "
+        '"estimated: <names>": the three errors are inside the limits, but a value has the '
+        "status `estimated`; the names are the causes and the flags of the quality step. "
+        '"estimated, no cause given": the result gives no cause.',
+        "",
+        _md_table(
+            ("Profile", "D", "Cause", "Shots"),
+            [(f"`{p}`", _d(d), c, n) for p, d, c, n in cause_rows(shots)],
+        ),
+        "",
+        "Shots of the sets of full swings that are not inside by reading (a):",
+        "",
+    ]
+    fails = [s for s in shots if s.set_name in MILESTONE_SETS and not s.all_a]
+    if fails:
+        lines.append(
+            _md_table(
+                (
+                    "Profile",
+                    "D",
+                    "Set",
+                    "Record",
+                    "Club",
+                    "Ball speed, m/s",
+                    "Source",
+                    "Status speed / VLA / HLA",
+                    "Error speed % / VLA ° / HLA °",
+                    "Flags and causes",
+                ),
+                [
+                    (
+                        f"`{s.profile}`",
+                        _d(s.distance_m),
+                        f"`{s.set_name}`",
+                        s.record,
+                        s.club,
+                        _e(s.ball_speed, 1),
+                        s.source,
+                        " / ".join(s.value(k).status for k in KEYS),
+                        " / ".join(_e(s.value(k).error) or "-" for k in KEYS),
+                        " ".join(dict.fromkeys((s.flags + " " + s.causes).split()))
+                        or (s.analysis_error or "-"),
+                    )
+                    for s in fails
+                ],
+            )
+        )
+    else:
+        lines.append("None.")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def write_data(folder: Path, shots: Sequence[Shot]) -> list[Path]:
+    """Write ``shots.csv`` and ``cells.csv`` into ``folder``."""
+    folder.mkdir(parents=True, exist_ok=True)
+    out = []
+    for name, text in (("shots.csv", shots_csv(shots)), ("cells.csv", cells_csv(cell_rows(shots)))):
+        p = folder / name
+        p.write_text(text, encoding="utf-8", newline="\n")
+        out.append(p)
+    return out
+
+
+__all__ = [
+    "ALL_FULL",
+    "CI_MEASURED_MIN",
+    "DIFFICULT_SETS",
+    "DISTANCES_M",
+    "KEYS",
+    "MILESTONE_SETS",
+    "PARTS",
+    "PROFILES",
+    "CellRow",
+    "CheckLine",
+    "Part",
+    "Shot",
+    "Value",
+    "cell_rows",
+    "cells_csv",
+    "check",
+    "markdown",
+    "read_shots_csv",
+    "shot_of",
+    "shots_csv",
+    "speed_rows",
+    "status_rows",
+    "tee_rows",
+    "write_data",
+]
