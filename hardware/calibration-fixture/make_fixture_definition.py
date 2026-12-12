@@ -6,6 +6,8 @@ section 12.2, steps 1 to 7. It reads the measured values from a small JSON
 input file and writes the fixture definition of section 13.
 
 Run:  python3 make_fixture_definition.py INPUT.json -o OUTPUT.json
+      python3 make_fixture_definition.py INPUT.json -o OUTPUT.json --force
+                                                     (replaces OUTPUT.json)
       python3 make_fixture_definition.py INPUT.json          (writes to stdout)
       python3 make_fixture_definition.py --self-test
 Needs: numpy.
@@ -13,11 +15,11 @@ Needs: numpy.
 Input file (all lengths in metres; see measurement-input-example.json):
   fixture_id         text, 1 to 64 characters: letters, digits, ".", "_", "-"
   date               ISO 8601 date of the measurement, for example "2026-12-20"
-  temperature_degc   number, or null
+  temperature_degc   number from -20 to 50, or null
   ball_diameter_m    {"B1": D1, "B2": D2, "B3": D3, "B4": D4}
   ball_top_height_m  {"B1": h1, ...}: top of each ball above the surface plate
   pair_span_m        {"B1-B2": s12, ...}: five or six outside spans
-  aim_offset_deg     optional number, 0.0 if not measured
+  aim_offset_deg     optional number, 0.0 if not measured, -5.0 to 5.0
   notes              optional text
   spirit_level       optional boolean, true if not given (section 10)
 
@@ -25,8 +27,18 @@ The tool applies aim_offset_deg one time: p_fixture = Rz(-theta) . p_measured
 (section 12.2, step 6). It stores the positions in the fixture frame.
 No later step turns the aim.
 
+The input file must not contain the same key two times in one object.
+
+The tool does not replace an output file that exists, unless you give
+--force. It never writes the output over the input file.
+
+Warnings (on stderr; the file is written and the exit status is 0):
+  - fit RMS more than 0.06 mm: one value is probably wrong. Measure again.
+  - five pairs only: the fit has no redundancy. The RMS cannot show a wrong value.
+  - aim_offset_deg more than 2 degrees.
+
 Exit status: 0 = written, 1 = the measurement is not accepted (for example
-fit RMS more than 0.15 mm), 2 = the input is not correct.
+fit RMS more than 0.15 mm), 2 = the input or the command line is not correct.
 """
 
 from __future__ import annotations
@@ -54,13 +66,21 @@ DESIGN_POSITIONS_M = {
     "B4": (0.095, 0.08, 0.115),
 }
 FIT_RMS_LIMIT_M = 0.15e-3        # section 12.2, step 5 (first value)
-FIXTURE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")   # section 13.2
+# A measurement with the usual errors of the tools gives an RMS below
+# approximately 0.06 mm. A larger RMS (up to the limit) gives a warning:
+# one value is probably wrong. The limit of 0.15 mm does not find one wrong
+# span of less than approximately 0.7 mm to 1.8 mm.
+RMS_WARN_M = 0.00006
+FIXTURE_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")    # section 13.2, use with fullmatch
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 # Limits of the input values. They find a wrong unit (millimetres in
 # place of metres) or a typing error. They are not tolerances of the part.
 BALL_D_RANGE_M = (0.040, 0.046)          # golf ball: 42.67 mm minimum (section 8.1)
 TOP_HEIGHT_RANGE_M = (0.040, 0.200)      # design tops 53.3 mm to 136.3 mm
 SPAN_RANGE_M = (0.050, 0.250)            # design spans 107.7 mm to 192.1 mm
+TEMPERATURE_RANGE_DEGC = (-20.0, 50.0)   # a value outside: wrong unit or typing error
 AIM_OFFSET_WARN_DEG = 2.0                # larger value: print a warning
+AIM_OFFSET_MAX_DEG = 5.0                 # larger value: refused (exit status 2)
 GN_MAX_ITER = 50
 GN_STEP_TOL_M = 1e-12
 POSITION_DECIMALS = 7                    # 0.1 micrometre in the output
@@ -81,9 +101,33 @@ class RejectError(Exception):
 # Validation
 # --------------------------------------------------------------------------
 def _number(value, name: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise InputError(f"{name}: must be a finite number, not {value!r}")
-    return float(value)
+    try:
+        v = float(value)
+    except OverflowError:
+        raise InputError(f"{name}: the number is too large") from None
+    if not math.isfinite(v):
+        raise InputError(f"{name}: must be a finite number, not {value!r}")
+    return v
+
+
+def _no_duplicate_keys(pairs):
+    """object_pairs_hook for json: refuse a key that is two times in one object."""
+    out = {}
+    for k, v in pairs:
+        if k in out:
+            raise InputError(f"the key {k!r} is two times in one object of the input file")
+        out[k] = v
+    return out
+
+
+def load_input(text: str):
+    """Read the JSON input text. Raise InputError for a duplicate key or a JSON error."""
+    try:
+        return json.loads(text, object_pairs_hook=_no_duplicate_keys)
+    except json.JSONDecodeError as e:
+        raise InputError(f"not a correct JSON file: {e}") from None
 
 
 def _in_range(value, name: str, rng) -> float:
@@ -95,7 +139,7 @@ def _in_range(value, name: str, rng) -> float:
 
 
 def validate_fixture_id(fid) -> str:
-    if not isinstance(fid, str) or not FIXTURE_ID_RE.match(fid):
+    if not isinstance(fid, str) or not FIXTURE_ID_RE.fullmatch(fid):
         raise InputError(f"fixture_id {fid!r}: must be 1 to 64 characters, only the letters A-Z and a-z, "
                          "the digits 0-9, '.', '_' and '-' (section 13.2)")
     return fid
@@ -117,14 +161,23 @@ def validate(inp: dict) -> dict:
 
     if not isinstance(inp["date"], str):
         raise InputError("date: must be an ISO 8601 date text, for example \"2026-12-20\"")
+    if not DATE_RE.fullmatch(inp["date"]):
+        raise InputError(f"date {inp['date']!r}: must be YYYY-MM-DD, for example \"2026-12-20\"")
     try:
         datetime.date.fromisoformat(inp["date"])
     except ValueError as e:
-        raise InputError(f"date {inp['date']!r}: not an ISO 8601 date (YYYY-MM-DD)") from e
+        raise InputError(f"date {inp['date']!r}: not a real date ({e})") from None
     out["date"] = inp["date"]
 
     t = inp.get("temperature_degc")
-    out["temperature_degc"] = None if t is None else _number(t, "temperature_degc")
+    if t is None:
+        out["temperature_degc"] = None
+    else:
+        tv = _number(t, "temperature_degc")
+        lo, hi = TEMPERATURE_RANGE_DEGC
+        if not lo <= tv <= hi:
+            raise InputError(f"temperature_degc = {tv!r}: must be {lo} to {hi} degrees Celsius, or null")
+        out["temperature_degc"] = tv
 
     for key, rng in (("ball_diameter_m", BALL_D_RANGE_M), ("ball_top_height_m", TOP_HEIGHT_RANGE_M)):
         d = inp[key]
@@ -142,7 +195,11 @@ def validate(inp: dict) -> dict:
         raise InputError(f"pair_span_m: {len(spans)} pairs given. Give five or six pairs (section 12.1).")
     out["pair_span_m"] = {p: _in_range(spans[p], f"pair_span_m.{p}", SPAN_RANGE_M) for p in PAIRS if p in spans}
 
-    out["aim_offset_deg"] = _number(inp.get("aim_offset_deg", 0.0), "aim_offset_deg")
+    aim = _number(inp.get("aim_offset_deg", 0.0), "aim_offset_deg")
+    if abs(aim) > AIM_OFFSET_MAX_DEG:
+        raise InputError(f"aim_offset_deg = {aim!r}: must be from {-AIM_OFFSET_MAX_DEG} to "
+                         f"{AIM_OFFSET_MAX_DEG} degrees. A larger value is a wrong measurement or a wrong unit.")
+    out["aim_offset_deg"] = aim
     notes = inp.get("notes", "")
     if not isinstance(notes, str):
         raise InputError("notes: must be text")
@@ -267,6 +324,23 @@ def make_definition(inp: dict) -> dict:
     }, res
 
 
+def warnings_for(d: dict, res: dict) -> list[str]:
+    """Warnings for an accepted measurement. The file is still written (exit status 0)."""
+    w = []
+    rms = res["rms"]
+    if rms > RMS_WARN_M:
+        w.append(f"fit RMS {rms * 1e3:.3f} mm is more than {RMS_WARN_M * 1e3:.2f} mm. A measurement with the "
+                 f"usual errors of the tools gives an RMS below approximately {RMS_WARN_M * 1e3:.2f} mm. "
+                 "One value is probably wrong. Measure again.")
+    if len(res["residuals"]) == 5:
+        w.append("five pairs only: the fit has no redundancy. The RMS cannot show a wrong value. "
+                 "Examine each value with care, or measure the sixth pair.")
+    if abs(d["aim_offset_deg"]) > AIM_OFFSET_WARN_DEG:
+        w.append(f"aim_offset_deg = {d['aim_offset_deg']} is more than {AIM_OFFSET_WARN_DEG} degrees. "
+                 "Examine the measurement.")
+    return w
+
+
 def design_definition(fixture_id: str = "fixture-design-unmeasured",
                       notes: str = "Design positions only. The part is not measured.") -> dict:
     """Fixture definition with design positions only (section 13.2)."""
@@ -295,7 +369,9 @@ EXAMPLE_MEASURED_M = {
     "B3": (0.035286, 0.080039, 0.089865),
     "B4": (0.095352, 0.079746, 0.115),
 }
-EXAMPLE_FIT_RMS_M = 0.000001
+# Section 13.3 shows the rounded value 0.000001. The tool gives 1.378e-6 m.
+EXAMPLE_FIT_RMS_M = 1.378e-6
+EXAMPLE_FIT_RMS_TOL_M = 0.01e-6
 EXAMPLE_FILE = Path(__file__).resolve().parent / "measurement-input-example.json"
 
 
@@ -315,7 +391,9 @@ def self_test() -> int:
     err = max(abs(d["measured_positions_m"][b][i] - EXAMPLE_MEASURED_M[b][i]) for b in BALLS for i in range(3))
     ok(err <= 2e-6, f"example of section 13.3: largest position difference {err * 1e6:.3f} um (limit 2 um)")
     rms = d["measurement"]["fit_rms_m"]
-    ok(abs(rms - EXAMPLE_FIT_RMS_M) <= 1e-6, f"example: fit_rms_m = {rms:.3e} m (section 13.3: 1e-06, limit +/- 1e-06)")
+    ok(abs(rms - EXAMPLE_FIT_RMS_M) <= EXAMPLE_FIT_RMS_TOL_M,
+       f"example: fit_rms_m = {rms:.4e} m (expected {EXAMPLE_FIT_RMS_M:.3e} +/- {EXAMPLE_FIT_RMS_TOL_M:.0e}; "
+       "section 13.3 shows the rounded value 0.000001)")
     ok(d["measured_positions_m"]["B3"][1] > 0 and d["measured_positions_m"]["B4"][1] > 0, "example: Y of B3 and B4 > 0")
 
     # 2. Five pairs only (each pair removed one time)
@@ -380,6 +458,18 @@ def self_test() -> int:
         ("unknown pair name", "pair_span_m", {"B2-B1": 0.17272, "B1-B3": 0.14756, "B1-B4": 0.19215,
                                               "B2-B3": 0.17949, "B2-B4": 0.16281, "B3-B4": 0.10781}),
         ("aim_offset_deg not a number", "aim_offset_deg", "0.5"),
+        ("fixture_id with a newline at the end", "fixture_id", "fixture-01\n"),
+        ("date without '-' (20261220)", "date", "20261220"),
+        ("date as a week date (2026-W51-7)", "date", "2026-W51-7"),
+        ("date that does not exist (2026-02-30)", "date", "2026-02-30"),
+        ("aim_offset_deg 5.01", "aim_offset_deg", 5.01),
+        ("aim_offset_deg -5.01", "aim_offset_deg", -5.01),
+        ("aim_offset_deg 180", "aim_offset_deg", 180),
+        ("temperature_degc 51", "temperature_degc", 51),
+        ("temperature_degc -21", "temperature_degc", -21),
+        ("temperature_degc 293.15 (kelvin)", "temperature_degc", 293.15),
+        ("temperature_degc too large for a float", "temperature_degc", 10 ** 400),
+        ("aim_offset_deg too large for a float", "aim_offset_deg", 10 ** 400),
     ]
     for label, key, value in bad_cases:
         inp = json.loads(json.dumps(base))
@@ -389,7 +479,52 @@ def self_test() -> int:
             ok(False, f"{label}: accepted, but must be refused")
         except InputError as e:
             ok(True, f"{label}: refused ({e})")
-    ok(FIXTURE_ID_RE.match("fixture-01_A.2026-12-20") is not None, "fixture_id 'fixture-01_A.2026-12-20': accepted")
+    ok(FIXTURE_ID_RE.fullmatch("fixture-01_A.2026-12-20") is not None, "fixture_id 'fixture-01_A.2026-12-20': accepted")
+    good_cases = [
+        ("aim_offset_deg 5.0", "aim_offset_deg", 5.0),
+        ("aim_offset_deg -5.0", "aim_offset_deg", -5.0),
+        ("temperature_degc -20", "temperature_degc", -20),
+        ("temperature_degc 50", "temperature_degc", 50),
+        ("temperature_degc null", "temperature_degc", None),
+    ]
+    for label, key, value in good_cases:
+        inp = json.loads(json.dumps(base))
+        inp[key] = value
+        try:
+            make_definition(inp)
+            ok(True, f"{label}: accepted")
+        except (InputError, RejectError) as e:
+            ok(False, f"{label}: refused ({e}), but must be accepted")
+    try:
+        load_input('{"fixture_id": "a", "fixture_id": "b"}')
+        ok(False, "duplicate key: accepted, but must be refused")
+    except InputError as e:
+        ok(True, f"duplicate key: refused ({e})")
+    try:
+        load_input('{"pair_span_m": {"B1-B2": 0.1, "B1-B2": 0.2}}')
+        ok(False, "duplicate key in an inner object: accepted, but must be refused")
+    except InputError as e:
+        ok(True, f"duplicate key in an inner object: refused ({e})")
+
+    # 6b. Warnings (the file is still written)
+    d, res = make_definition(base)
+    ok(warnings_for(d, res) == [], "example: no warning")
+    inp = json.loads(json.dumps(base))
+    inp["pair_span_m"]["B1-B4"] += 0.0004
+    dw, rw = make_definition(inp)
+    w = warnings_for(dw, rw)
+    ok(RMS_WARN_M < rw["rms"] <= FIT_RMS_LIMIT_M and any("probably wrong" in x for x in w),
+       f"span B1-B4 + 0.4 mm: RMS {rw['rms'] * 1e3:.4f} mm, accepted with the warning: {w}")
+    inp = json.loads(json.dumps(base))
+    inp["pair_span_m"]["B1-B4"] += 0.0002
+    dw, rw = make_definition(inp)
+    ok(rw["rms"] <= RMS_WARN_M and warnings_for(dw, rw) == [],
+       f"span B1-B4 + 0.2 mm: RMS {rw['rms'] * 1e3:.4f} mm, no warning")
+    inp = json.loads(json.dumps(base))
+    del inp["pair_span_m"]["B1-B4"]
+    dw, rw = make_definition(inp)
+    w = warnings_for(dw, rw)
+    ok(any("no redundancy" in x for x in w), f"five pairs: warning: {w}")
 
     # 7. Command line: refused input gives a non-zero exit status and a message
     import subprocess
@@ -404,7 +539,76 @@ def self_test() -> int:
         ok(cp.returncode == 1 and not out.exists() and "not accepted" in cp.stderr,
            f"command line, RMS too large: exit {cp.returncode}, no output file, message: {cp.stderr.strip()}")
         cp = subprocess.run([sys.executable, __file__, str(EXAMPLE_FILE), "-o", str(out)], capture_output=True, text=True)
-        ok(cp.returncode == 0 and out.exists(), f"command line, example: exit {cp.returncode}, output written")
+        ok(cp.returncode == 0 and out.exists() and "WARNING" not in cp.stderr,
+           f"command line, example: exit {cp.returncode}, output written, no warning")
+
+        def run(*args):
+            return subprocess.run([sys.executable, __file__, *map(str, args)], capture_output=True, text=True)
+
+        # output file exists: refused without --force, replaced with --force
+        out.write_text("old\n", encoding="utf-8")
+        cp = run(EXAMPLE_FILE, "-o", out)
+        ok(cp.returncode == 2 and out.read_text(encoding="utf-8") == "old\n" and "--force" in cp.stderr,
+           f"command line, output exists: exit {cp.returncode}, file not changed, message: {cp.stderr.strip()}")
+        cp = run(EXAMPLE_FILE, "-o", out, "--force")
+        ok(cp.returncode == 0 and out.read_text(encoding="utf-8").startswith("{"),
+           f"command line, output exists, --force: exit {cp.returncode}, file replaced")
+        # output = input: always refused
+        same = Path(td) / "same.json"
+        same.write_text(EXAMPLE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+        before = same.read_text(encoding="utf-8")
+        (Path(td) / "sub").mkdir()
+        link = Path(td) / "link.json"
+        link.symlink_to(same)
+        spellings = (("same path", str(same)), ("path with 'sub/..'", f"{td}/sub/../same.json"),
+                     ("symbolic link to the input", str(link)))
+        for label, spelling in spellings:
+            cp = run(same, "-o", spelling, "--force")
+            ok(cp.returncode == 2 and same.read_text(encoding="utf-8") == before and "same file" in cp.stderr,
+               f"command line, output = input ({label}), --force: exit {cp.returncode}, input not changed")
+        # output is a folder, or in a folder that does not exist
+        cp = run(EXAMPLE_FILE, "-o", td, "--force")
+        ok(cp.returncode == 2 and "Traceback" not in cp.stderr,
+           f"command line, output is a folder: exit {cp.returncode}, message: {cp.stderr.strip()}")
+        missing = Path(td) / "no-such-folder" / "out.json"
+        cp = run(EXAMPLE_FILE, "-o", missing)
+        ok(cp.returncode == 2 and "Traceback" not in cp.stderr and not missing.exists(),
+           f"command line, output in a folder that does not exist: exit {cp.returncode}, message: {cp.stderr.strip()}")
+        # number too large for a float, written as a JSON integer
+        big = Path(td) / "big.json"
+        big.write_text(EXAMPLE_FILE.read_text(encoding="utf-8").replace('"temperature_degc": 20.5',
+                                                                        '"temperature_degc": 1' + "0" * 400), encoding="utf-8")
+        out2 = Path(td) / "out2.json"
+        cp = run(big, "-o", out2)
+        ok(cp.returncode == 2 and "Traceback" not in cp.stderr and not out2.exists(),
+           f"command line, temperature_degc = 1 followed by 400 zeros: exit {cp.returncode}, message: {cp.stderr.strip()}")
+        big.write_text(EXAMPLE_FILE.read_text(encoding="utf-8").replace('"B1-B2": 0.17272', '"B1-B2": 1' + "0" * 400),
+                       encoding="utf-8")
+        cp = run(big, "-o", out2)
+        ok(cp.returncode == 2 and "Traceback" not in cp.stderr and not out2.exists(),
+           f"command line, span = 1 followed by 400 zeros: exit {cp.returncode}, message: {cp.stderr.strip()}")
+        # duplicate key
+        dup = Path(td) / "dup.json"
+        dup.write_text(EXAMPLE_FILE.read_text(encoding="utf-8").replace(
+            '"date": "2026-12-20",', '"date": "2026-12-20", "date": "2026-12-21",'), encoding="utf-8")
+        cp = run(dup, "-o", out2)
+        ok(cp.returncode == 2 and not out2.exists() and "two times" in cp.stderr,
+           f"command line, duplicate key: exit {cp.returncode}, message: {cp.stderr.strip()}")
+        # RMS warning: file written, exit status 0
+        inp = json.loads(json.dumps(base))
+        inp["pair_span_m"]["B1-B4"] += 0.0004
+        warn = Path(td) / "warn.json"
+        warn.write_text(json.dumps(inp), encoding="utf-8")
+        cp = run(warn, "-o", out2)
+        ok(cp.returncode == 0 and out2.exists() and "WARNING" in cp.stderr and "probably wrong" in cp.stderr,
+           f"command line, span B1-B4 + 0.4 mm: exit {cp.returncode}, output written, warning on stderr")
+        # five pairs: warning, file written, exit status 0
+        inp = json.loads(json.dumps(base))
+        del inp["pair_span_m"]["B1-B4"]
+        warn.write_text(json.dumps(inp), encoding="utf-8")
+        cp = run(warn, "-o", out2, "--force")
+        ok(cp.returncode == 0 and "no redundancy" in cp.stderr,
+           f"command line, five pairs: exit {cp.returncode}, warning on stderr")
 
     print(f"\n{'SELF-TEST PASSED' if fails == 0 else f'{fails} SELF-TEST CHECK(S) FAILED'}")
     return 1 if fails else 0
@@ -418,18 +622,41 @@ def main(argv=None) -> int:
                                              "(section 12) of the calibration fixture.")
     ap.add_argument("input", nargs="?", help="JSON file with the measured values")
     ap.add_argument("-o", "--output", help="fixture definition file to write (default: standard output)")
+    ap.add_argument("--force", action="store_true", help="replace the output file if it exists "
+                                                          "(never the input file)")
     ap.add_argument("--self-test", action="store_true", help="run the self-test and stop")
     a = ap.parse_args(argv)
     if a.self_test:
         return self_test()
     if not a.input:
         ap.error("give an input file, or --self-test")
+    if a.output:
+        outp = Path(a.output)
+        try:
+            same = outp.resolve() == Path(a.input).resolve() or (outp.exists() and outp.samefile(a.input))
+        except OSError:
+            same = False
+        if same:
+            print(f"ERROR: the output {a.output} is the same file as the input. Give a different output file.",
+                  file=sys.stderr)
+            return 2
+        if outp.is_dir():
+            print(f"ERROR: the output {a.output} is a folder. Give a file name.", file=sys.stderr)
+            return 2
+        if not outp.parent.is_dir():
+            print(f"ERROR: the folder {outp.parent} of the output does not exist.", file=sys.stderr)
+            return 2
+        if outp.exists() and not a.force:
+            print(f"ERROR: the output {a.output} exists. The tool does not replace it. "
+                  "Give a new file name, or give --force to replace it.", file=sys.stderr)
+            return 2
     try:
-        inp = json.loads(Path(a.input).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
+        text_in = Path(a.input).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         print(f"ERROR: cannot read {a.input}: {e}", file=sys.stderr)
         return 2
     try:
+        inp = load_input(text_in)
         d, res = make_definition(inp)
     except InputError as e:
         print(f"ERROR: input not correct: {e}", file=sys.stderr)
@@ -437,17 +664,20 @@ def main(argv=None) -> int:
     except RejectError as e:
         print(f"ERROR: measurement not accepted: {e}", file=sys.stderr)
         return 1
-    if abs(d["aim_offset_deg"]) > AIM_OFFSET_WARN_DEG:
-        print(f"WARNING: aim_offset_deg = {d['aim_offset_deg']} is more than {AIM_OFFSET_WARN_DEG} degrees. "
-              "Examine the measurement.", file=sys.stderr)
     text = json.dumps(d, indent=2) + "\n"
     if a.output:
-        Path(a.output).write_text(text, encoding="utf-8")
+        try:
+            Path(a.output).write_text(text, encoding="utf-8")
+        except OSError as e:
+            print(f"ERROR: cannot write {a.output}: {e}", file=sys.stderr)
+            return 2
         print(f"wrote {a.output}", file=sys.stderr)
     else:
         sys.stdout.write(text)
     print(f"fit RMS {res['rms'] * 1e3:.4f} mm over {len(res['residuals'])} pairs; residuals (mm): "
           + ", ".join(f"{k} {v * 1e3:+.4f}" for k, v in res["residuals"].items()), file=sys.stderr)
+    for w in warnings_for(d, res):
+        print(f"WARNING: {w}", file=sys.stderr)
     return 0
 
 
