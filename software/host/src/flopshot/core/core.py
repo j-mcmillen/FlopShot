@@ -70,6 +70,7 @@ from flopshot.link.client import (
     LinkProblem,
     LinkReady,
     LinkRefused,
+    LinkReleased,
     Reply,
 )
 from flopshot.link.clock import ClockRelation
@@ -128,6 +129,25 @@ PREVIEW_MODE_WAIT_NS = 2_000_000_000
 DISCONNECT_TEXT = (
     "The controller is disconnected. The app tries to connect again each 2 s. If the strobe "
     "was armed, it stays armed until the end of its arm time."
+)
+#: ``ReleaseController`` (design 10.2, issue #195): the texts of the released port.
+RELEASED_TEXT = (
+    "The controller port is released for the firmware update. The app does not use the port "
+    "and does not arm until the update ends."
+)
+RELEASE_ARMED_TEXT = (
+    "The strobe is armed, or an arm command is on its way. Push Stop, then start the firmware "
+    "update again."
+)
+TAKE_BACK_TEXT = "The app connects to the controller again."
+#: A settings command while the port is released: nothing goes to the controller.
+RELEASED_SETTINGS_TEXT = (
+    "Not sent: the controller port is released for the firmware update. Change the settings "
+    "after the update."
+)
+RELEASE_RECORD_TEXT = (
+    "A shot record or a missed-shot dump is open. Wait for its end, then start the firmware "
+    "update again."
 )
 
 
@@ -192,6 +212,13 @@ class Core:
         self._link = SafeLink(link) if link is not None else None
         # Reconnect (design 12): the LinkClient opens the port at once. Only this method.
         self._reconnect_link: Callable[[], None] | None = getattr(link, "reconnect_now", None)
+        # The firmware update (design 10.2, ReleaseController): only these two methods.
+        self._release_link: Callable[[], None] | None = getattr(link, "release_port", None)
+        self._resume_link: Callable[[], None] | None = getattr(link, "resume_port", None)
+        #: The port name of the link (from ``LinkConnected``), or None before the first open.
+        self.link_port: str | None = None
+        #: ``ReleaseController(True)`` is in force: no use of the port and no arm.
+        self.link_released = False
         self._writer = writer
         self._consumers = list(consumers)
         self._listeners = list(listeners)
@@ -368,9 +395,16 @@ class Core:
         elif isinstance(item, ControllerRestart):
             self._on_restart(item)
         elif isinstance(item, LinkConnected):
-            self.emit(out.LinkStatus(item.t_ns, True, False, f"Port {item.port} is open."))
+            self.link_port = item.port
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns, True, False, f"Port {item.port} is open.", None, item.port
+                )
+            )
         elif isinstance(item, LinkDisconnected):
             self._on_disconnect(item)
+        elif isinstance(item, LinkReleased):
+            self._on_released(item)
         elif isinstance(item, LinkRefused):
             self.link_ready = False
             self.error("link", item.message)
@@ -760,7 +794,12 @@ class Core:
         self._jsonl("controller", "connect", self.boot, dict(hello.raw))
         self.emit(
             out.LinkStatus(
-                item.t_ns, True, True, f"Controller ready: firmware {hello.fw}.", dict(hello.raw)
+                item.t_ns,
+                True,
+                True,
+                f"Controller ready: firmware {hello.fw}.",
+                dict(hello.raw),
+                self.link_port,
             )
         )
         if first:
@@ -776,11 +815,85 @@ class Core:
     def _on_disconnect(self, item: LinkDisconnected) -> None:
         self.link_ready = False
         self._jsonl("controller", "disconnect", max(self.boot, 1), None)
-        self.emit(out.LinkStatus(item.t_ns, False, False, f"{DISCONNECT_TEXT} ({item.reason})"))
-        self.warn("link", DISCONNECT_TEXT)
+        if self.link_released:
+            # The app closed the port itself for the firmware update: no reconnect text.
+            self.emit(
+                out.LinkStatus(
+                    item.t_ns, False, False, RELEASED_TEXT, None, self.link_port, released=True
+                )
+            )
+        else:
+            text = f"{DISCONNECT_TEXT} ({item.reason})"
+            self.emit(out.LinkStatus(item.t_ns, False, False, text, None, self.link_port))
+            self.warn("link", DISCONNECT_TEXT)
         self.dumps.finish(f"the link was lost: {item.reason}")
         self.arm.on_link()
         self.tee.on_link()
+
+    # ================================================================== firmware update
+
+    def _release_controller(self, release: bool) -> None:
+        """``ReleaseController`` (design 10.2, issue #195). Each command gets one
+        ``ControllerReleased``."""
+        now = self.clock.now_ns()
+        port = self.link_port
+
+        def answer(released: bool, ok: bool, text: str) -> None:
+            self.emit(out.ControllerReleased(now, released, ok, port, text))
+
+        if not release:
+            if not self.link_released:
+                answer(False, True, "The port is not released. Nothing changed.")
+                return
+            self.link_released = False
+            if self._resume_link is not None:
+                self._resume_link()
+            self.info("link", "The firmware update ended. The app takes the controller port back.")
+            answer(False, True, TAKE_BACK_TEXT)
+            # The status leaves RELEASED now, also if the controller does not come back.
+            self.emit(out.LinkStatus(now, False, False, TAKE_BACK_TEXT, None, port))
+            self.arm.publish()
+            self._reconnect("controller")  # the same path as the menu "Connect ... again"
+            return
+        if self.link_released:
+            answer(True, False, "The port is released already (a firmware update runs).")
+            return
+        reason = ""
+        if self._release_link is None or self._resume_link is None:
+            reason = "This link cannot release its port."
+        elif self.ending:
+            reason = "The session ends."
+        elif self.arm.armed or self.arm.arm_jobs_out:
+            reason = RELEASE_ARMED_TEXT
+        elif self.record_in_progress() or self.dumps.active:
+            reason = RELEASE_RECORD_TEXT
+        if reason:
+            self.warn("link", f"Port not released: {reason}")
+            answer(False, False, reason)
+            return
+        self.link_released = True
+        self._release_link()  # type: ignore[misc]  # checked above
+        self.info("link", RELEASED_TEXT)
+        self.arm.publish()
+        # The answer with ok comes with LinkReleased: the port is closed then.
+
+    def _on_released(self, item: LinkReleased) -> None:
+        """The link client closed the port (``release_port``)."""
+        if not self.link_released:
+            return  # a release that the core took back before the port closed
+        self.link_port = item.port
+        self.emit(
+            out.LinkStatus(item.t_ns, False, False, RELEASED_TEXT, None, item.port, released=True)
+        )
+        self.emit(
+            out.ControllerReleased(
+                item.t_ns,
+                True,
+                True,
+                item.port,
+                f"The port {item.port} is free for the firmware update.",
+            )
+        )
 
     def _on_restart(self, item: ControllerRestart) -> None:
         """Design 7.2, steps 1 to 6."""
@@ -1155,6 +1268,8 @@ class Core:
                 self._write_arm_time()
         elif isinstance(c, cmd.SetPreview):
             self._set_preview(bool(c.open))
+        elif isinstance(c, cmd.ReadSettings | cmd.ChangeSetting) and self.link_released:
+            self.warn("controller", RELEASED_SETTINGS_TEXT)
         elif isinstance(c, cmd.ReadSettings):
             self._link_job("settings_read", "get")
         elif isinstance(c, cmd.ChangeSetting):
@@ -1163,6 +1278,8 @@ class Core:
             self._set_camera_controls(c.camera, c.controls)
         elif isinstance(c, cmd.Reconnect):
             self._reconnect(c.target)
+        elif isinstance(c, cmd.ReleaseController):
+            self._release_controller(bool(c.release))
         elif isinstance(c, cmd.SetTeeWatch):
             self.tee.set_tee_watch(c.enabled, c.config)
         elif isinstance(c, cmd.SetOpenGolfSim):
@@ -1509,6 +1626,13 @@ class Core:
             fn = self._reconnect_link
             if fn is None:
                 self.warn("link", "This link cannot connect again on request.")
+                return
+            if self.link_released:
+                self.info(
+                    "link",
+                    "The controller port is released for the firmware update. The app connects "
+                    "again when the update ends.",
+                )
                 return
             if self.link_ready:
                 self.info("link", "The controller is connected. The app does not connect again.")

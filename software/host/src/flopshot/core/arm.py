@@ -432,6 +432,8 @@ class ArmManager:
             return "No controller link in this session."
         if self.fault_active:
             return "A fault occurred. Close the fault window first."
+        if getattr(host, "link_released", False):  # ReleaseController (design 10.2)
+            return "The controller port is released for the firmware update."
         if not host.link_ready:
             return "The controller is not connected."
         hello = host.hello

@@ -1,6 +1,6 @@
 """Settings window (design 10.2, issue #35).
 
-A non-modal dialog with five tabs:
+A non-modal dialog with six tabs:
 
 - Controller: the controller settings from ``get`` with their ranges (controller-link 7.3).
   Apply sends ``ChangeSetting`` for each value that the user changed. Each
@@ -19,6 +19,9 @@ A non-modal dialog with five tabs:
 - OpenGolfSim (issue #61, only with the control of the main window): connect and disconnect
   the OpenGolfSim output, its host, port and switches, its status and the test shot
   (ui/opengolfsim_panel.py).
+- Firmware (issue #195, only with the control of the main window): the firmware of the
+  controller, the check of a firmware file and the update (ui/firmware_panel.py). While an
+  update runs, the window does not close and the bench arm does not operate.
 
 The window only sends commands to the core through the app proxy. It never sends link
 commands. Esc in this window sends ``Stop()`` (the Stop rule of the main window) and does not
@@ -65,7 +68,9 @@ from PySide6.QtWidgets import (
 from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
 from flopshot.cameras.rotation import ROTATIONS, load_rotation, save_rotation
 from flopshot.core import commands as cmd
+from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
+from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.opengolfsim_panel import OpenGolfSimControl, OpenGolfSimTab
 from flopshot.ui.status import can_be_armed
 
@@ -1054,6 +1059,9 @@ class StrobeTab(QWidget):
     def ask_bench_arm(self) -> None:
         if not self.bench_button.isEnabled():
             return
+        if self.window_.firmware_busy():
+            self.window_.show_message("warning", firmware_view.BUSY_ARM_TEXT)
+            return
         seconds = int(self.seconds.value())
         lo, hi = self.seconds.minimum(), self.seconds.maximum()
         if not lo <= seconds <= hi:  # the spin box prevents this
@@ -1073,6 +1081,9 @@ class StrobeTab(QWidget):
             self.window_.show_message(
                 "warning", "The arm state changed. The bench arm is cancelled. Nothing is sent."
             )
+            return
+        if self.window_.firmware_busy():  # an update started while the box was open
+            self.window_.show_message("warning", firmware_view.BUSY_ARM_TEXT)
             return
         if not self.window_.send(cmd.BenchArm(seconds=seconds, confirmed=True)):
             self.window_.show_message("info", NOT_SENT_TEXT)
@@ -1145,6 +1156,7 @@ class SettingsWindow(QDialog):
         clock: Callable[[], int] | None = None,
         opengolfsim: OpenGolfSimControl | None = None,
         store: Any = None,
+        firmware: FirmwareUpdateControl | None = None,
     ) -> None:
         super().__init__(parent)
         if clock is None:
@@ -1174,6 +1186,12 @@ class SettingsWindow(QDialog):
         if opengolfsim is not None:
             self.opengolfsim_tab = OpenGolfSimTab(opengolfsim, self)
             self.tabs.addTab(self.opengolfsim_tab, "OpenGolfSim")
+        #: The firmware update (issue #195): with the control of the main window only.
+        self.firmware = firmware
+        self.firmware_tab: FirmwareTab | None = None
+        if firmware is not None:
+            self.firmware_tab = FirmwareTab(firmware, self)
+            self.tabs.addTab(self.firmware_tab, "Firmware")
 
         self.message_label = QLabel("", self)
         self.message_label.setObjectName("message_label")
@@ -1294,6 +1312,19 @@ class SettingsWindow(QDialog):
             return
         super().keyPressEvent(event)
 
+    def firmware_busy(self) -> bool:
+        """A firmware update runs (issue #195)."""
+        return self.firmware is not None and self.firmware.busy
+
+    def _refuse_close(self) -> bool:
+        """True (and a message) if the window must stay open: a firmware update runs."""
+        if not self.firmware_busy():
+            return False
+        self.show_message("warning", firmware_view.BUSY_CLOSE_TEXT)
+        if self.firmware_tab is not None:
+            self.tabs.setCurrentWidget(self.firmware_tab)
+        return True
+
     def _disconnect(self) -> None:
         if self._closed:
             return
@@ -1301,6 +1332,8 @@ class SettingsWindow(QDialog):
         self.strobe_tab.countdown.stop()
         if self.opengolfsim_tab is not None:
             self.opengolfsim_tab.detach()
+        if self.firmware_tab is not None:
+            self.firmware_tab.detach()
         for signal, slot in self._connections:
             with contextlib.suppress(RuntimeError, TypeError):
                 signal.disconnect(slot)
@@ -1312,10 +1345,15 @@ class SettingsWindow(QDialog):
         return self._closed
 
     def done(self, result: int) -> None:
+        if self._refuse_close():
+            return
         self._disconnect()
         super().done(result)
 
     def closeEvent(self, event: Any) -> None:  # noqa: N802 (Qt name)
+        if self._refuse_close():
+            event.ignore()
+            return
         self._disconnect()
         super().closeEvent(event)
 
@@ -1338,14 +1376,16 @@ def open_settings(
     app_proxy: SettingsProxy,
     *,
     opengolfsim: OpenGolfSimControl | None = None,
+    firmware: FirmwareUpdateControl | None = None,
     tab: str | None = None,
 ) -> SettingsWindow:
     """Open the settings window, or bring the open one to the front (one window only).
-    ``opengolfsim``: the control of the OpenGolfSim tab (the main window gives it). ``tab``: the
-    title of the tab to show (for example "OpenGolfSim")."""
+    ``opengolfsim`` and ``firmware``: the controls of the OpenGolfSim and Firmware tabs (the
+    main window gives them). ``tab``: the title of the tab to show (for example
+    "OpenGolfSim")."""
     window = find_settings(parent)
     if window is None:
-        window = SettingsWindow(parent, app_proxy, opengolfsim=opengolfsim)
+        window = SettingsWindow(parent, app_proxy, opengolfsim=opengolfsim, firmware=firmware)
         if parent is None:
             _open_windows.add(window)
     if tab is not None:

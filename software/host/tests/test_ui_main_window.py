@@ -609,8 +609,9 @@ def test_settings_and_preview_open_with_the_proxy(
     calls: list[tuple[str, object, object]] = []
 
     def fake_settings(p: object, x: object, **kwargs: object) -> None:
-        # The main window also gives the control of the OpenGolfSim tab (issue #61).
-        assert kwargs == {"opengolfsim": rig.window.opengolfsim}
+        # The main window also gives the controls of the OpenGolfSim tab (issue #61) and of
+        # the Firmware tab (issue #195).
+        assert kwargs == {"opengolfsim": rig.window.opengolfsim, "firmware": rig.window.firmware}
         calls.append(("settings", p, x))
 
     monkeypatch.setattr(settings_window, "open_settings", fake_settings)
