@@ -124,9 +124,20 @@ def test_the_picture_check_finds_a_copy_and_a_rejected_picture(rig) -> None:
 # ---------------------------------------------------------------------------- capture
 
 
-def frame(cam: str, seq: int, t_s: float, image: np.ndarray) -> Frame:
+_NOISE = np.random.default_rng(11)
+
+
+def noisy(image: np.ndarray) -> np.ndarray:
+    """The image with the noise of a real sensor (+-1 grey level): two frames of a still board
+    are not the same pixels. A frame with the same pixels is a repeated frame (not new)."""
+    step = _NOISE.integers(-1, 2, image.shape)
+    return np.clip(image.astype(np.int16) + step, 0, 255).astype(np.uint8)
+
+
+def frame(cam: str, seq: int, t_s: float, image: np.ndarray, *, noise: bool = True) -> Frame:
     h, w = image.shape
-    return Frame(cam, seq, round(t_s * 1e9), image.copy(), "png-gray8", w, h)  # type: ignore[arg-type]
+    pixels = noisy(image) if noise else image.copy()
+    return Frame(cam, seq, round(t_s * 1e9), pixels, "png-gray8", w, h)  # type: ignore[arg-type]
 
 
 def test_the_capture_takes_still_pairs_only_and_no_copies(rendered, tmp_path) -> None:
@@ -178,7 +189,7 @@ def test_the_capture_takes_still_pairs_only_and_no_copies(rendered, tmp_path) ->
     assert info["camera_mode"] == "stream"
     back = read_folder(tmp_path / "pics")
     assert [n for n, _ in back] == ["pair_0001", "pair_0002"]
-    np.testing.assert_array_equal(back[1][1]["b"], im2["b"])
+    assert np.abs(back[1][1]["b"].astype(int) - im2["b"].astype(int)).max() <= 1
 
 
 def test_frames_too_far_apart_in_time_give_no_pair(rendered) -> None:
@@ -257,7 +268,7 @@ def test_the_solve_command_refuses_and_tells_why(rendered, tmp_path, capsys) -> 
     folder = write_pictures(tmp_path / "few", rendered[:5])
     code = cli.main(["solve", str(folder), "--no-uncertainty"])
     out = capsys.readouterr().out
-    assert code == 2
+    assert code == 3
     assert "REFUSED: camera A has 5 usable pictures" in out
     assert read_calibration(folder).refused
 
@@ -340,7 +351,7 @@ class BoardScene:
             if phase > self.hold_s:
                 img = np.roll(img, 20 * (index % 7 + 1), axis=1)
         h, w = img.shape
-        return img.copy(), "png-gray8", w, h
+        return noisy(img), "png-gray8", w, h
 
 
 def test_the_capture_command_with_test_cameras(rendered, tmp_path, capsys) -> None:
@@ -369,7 +380,7 @@ def test_the_capture_command_with_test_cameras(rendered, tmp_path, capsys) -> No
     )
     out = capsys.readouterr().out
     assert time.monotonic() - start < 25
-    assert code == 2, out
+    assert code == 3, out
     assert "capture ended (count): 3 pictures" in out
     assert "same view as pair_0002" in out
     info = json.loads((folder / "capture.json").read_text(encoding="utf-8"))

@@ -7,6 +7,9 @@ and the calibration window of task V3-T2 (issue #76) both use them.
 - ``guidance(pictures, board)`` tells what is missing and when the pictures are enough. The
   rules are those of the calculation (``CalibrationSettings``: number of pictures and pairs,
   coverage of the image, tilt), and the recommended number of pairs (``GuidanceSettings``).
+  When these rules pass, a trial calculation with the uncertainty decides "enough": the rules
+  are necessary, not sufficient (24 pairs all at 0.78 m pass them, and the calculation
+  refuses the result as uncertain).
 - ``check_picture(picture, previous, board)`` tells if a new picture is useful: accepted by the
   detection, not a copy of an earlier picture, what it adds.
 
@@ -21,6 +24,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
 import cv2
 import numpy as np
@@ -32,6 +36,7 @@ from flopshot.calibration.solve import (
     DEFAULT_SETTINGS,
     CalibrationSettings,
     Picture,
+    calibrate,
     coverage_grid,
     empty_regions,
 )
@@ -53,6 +58,9 @@ class GuidanceSettings:
     #: 80 % or more of their corners in common.
     duplicate_px: float = 25.0
     nominal_focal_px: float = NOMINAL_FOCAL_PX
+    #: Before "enough": a trial calculation with the uncertainty (``calibrate`` with the
+    #: jackknife, about 2 s for 20 pairs). "enough" only when it does not refuse the pictures.
+    trial_calculation: bool = True
 
 
 DEFAULT_GUIDANCE = GuidanceSettings()
@@ -113,10 +121,14 @@ class CameraState:
 class Guidance:
     """What the pictures have and what is missing.
 
-    ``ready``: the calculation can give a result (no refusal rule of the pictures applies).
-    ``enough``: ready, and the recommended number of pairs is reached: stop the pictures.
+    ``ready``: the rules of the calculation for the number, the coverage and the tilt of the
+    pictures do not refuse them. The result can still be refused (for example by its
+    uncertainty or by its errors).
+    ``enough``: ready, the recommended number of pairs is reached, and a trial calculation
+    (``trial_result``) does not refuse the pictures: stop the pictures.
     ``missing``: the instructions for the user, the most important first (empty when enough).
     ``advice``: optional improvements (for example more distances).
+    ``trial_result``: the ``CalibrationResult`` of the trial calculation, or None (not done).
     """
 
     ready: bool
@@ -125,6 +137,7 @@ class Guidance:
     cameras: dict[str, CameraState]
     missing: tuple[str, ...]
     advice: tuple[str, ...] = ()
+    trial_result: Any = None
 
     def text(self) -> str:
         lines = [
@@ -202,7 +215,7 @@ def guidance(
                 f"camera {c}: turn the board to the side by {s.tilt_deg:.0f} degrees or more"
             )
         if len(dets) < s.min_views:
-            missing.append(f"camera {c}: {s.min_views - len(dets)} more pictures")
+            missing.append(f"camera {c}: {_more(s.min_views - len(dets))}")
         if drange is not None and drange[1] - drange[0] < s.min_distance_range_m:
             advice.append(
                 f"camera {c}: the board is at {drange[0]:.2f} m to {drange[1]:.2f} m only: "
@@ -211,17 +224,39 @@ def guidance(
     pairs = _pairs(pictures, s.min_pair_corners)
     if pairs < s.min_pairs:
         missing.append(
-            f"{s.min_pairs - pairs} more pictures where both cameras see the board "
+            f"{_more(s.min_pairs - pairs)} where both cameras see the board "
             "(hold it between the cameras)"
         )
     ready = not missing
     if ready and pairs < guide.recommended_pairs:
         missing.append(
-            f"{guide.recommended_pairs - pairs} more pictures where both cameras see the "
+            f"{_more(guide.recommended_pairs - pairs)} where both cameras see the "
             "board, at other positions and tilts (the calculation is possible now, but less "
             "certain)"
         )
-    return Guidance(ready, not missing, pairs, states, tuple(missing), tuple(advice))
+    trial = None
+    if ready and not missing and guide.trial_calculation:
+        # The rules above are necessary, not sufficient: for example 24 pairs all at 0.78 m
+        # pass them, and the calculation refuses the result (uncertain). Thus "enough" comes
+        # only from a calculation that accepts the pictures (review finding U2 of #201).
+        trial = calibrate(pictures, board, settings=s, jackknife=True)
+        if trial.refused:
+            texts = []
+            for r in trial.refusals():
+                if r.text not in texts:
+                    texts.append(r.text)
+            missing.append(
+                "the calculation refuses these pictures now: "
+                + "; ".join(texts)
+                + ". Add pictures at other distances (0.35 m to 0.8 m) and tilts"
+            )
+    return Guidance(
+        ready, not missing, pairs, states, tuple(missing), tuple(advice), trial_result=trial
+    )
+
+
+def _more(n: int) -> str:
+    return "1 more picture" if n == 1 else f"{n} more pictures"
 
 
 @dataclass(frozen=True, slots=True)

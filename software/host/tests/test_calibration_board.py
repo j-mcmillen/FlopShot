@@ -72,7 +72,7 @@ def test_a_board_that_needs_more_markers_than_the_dictionary_has_is_refused() ->
 
 
 def test_the_board_files_give_the_exact_size_and_the_numbers(tmp_path) -> None:
-    paths = write_board(DEFAULT_BOARD, tmp_path, px_per_mm=4.0)
+    paths = write_board(DEFAULT_BOARD, tmp_path, px_per_mm=4.0, label=False)
     text = json.loads(paths["json"].read_text(encoding="utf-8"))
     assert text["board"] == DEFAULT_BOARD.json()
     assert text["outer_size_mm"] == [208.0, 172.0]

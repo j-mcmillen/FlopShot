@@ -5,15 +5,17 @@ Subcommands:
 - ``board``: write the calibration board (PNG, SVG at the exact scale, JSON numbers).
 - ``solve FOLDER``: calculate the calibration from a folder of pictures
   (``<name>_a.png`` / ``<name>_b.png``, ``flopshot.calibration.capture``) and write
-  ``camera_calibration.json``.
+  ``camera_calibration_<calibration_id>.json``.
 - ``capture FOLDER``: take the pictures with the two cameras (stream mode, YUY2, 10 frames each
   second), with the guidance in the console, then calculate.
 
-Exit status: 0 for a result "ok" or "warning", 2 for a refused result, 1 for an error of the
-input. The calibration is "provisional" unless ``--optics final`` with ``--filters-installed``
-and ``--focus-locked``. With ``--store``, ``solve`` and ``capture`` also keep a result that is
-not refused in the calibration store of the app (``flopshot.calibration.store``) and make it the
-active camera calibration (``--no-activate``: not active).
+Exit status: 0 for a result "ok" or "warning", 3 for a refused result, 1 for an error of the
+input (a file, a folder, a camera), 2 for a bad argument (argparse and the checks of the
+arguments), 130 after Ctrl+C (as the other commands of the repo). The calibration is
+"provisional" unless ``--optics final`` with ``--filters-installed`` and ``--focus-locked``.
+With ``--store``, ``solve`` and ``capture`` also keep a result that is not refused in the
+calibration store of the app (``flopshot.calibration.store``) and make it the active camera
+calibration (``--no-activate``: not active).
 
 This module imports no OpenCV code at its start: ``main`` calls ``prepare_environment`` first.
 """
@@ -33,6 +35,49 @@ OPTICS_RULE = (
     "--optics final needs --filters-installed and --focus-locked: a calibration is final only "
     "with the infrared filters installed and the focus locked"
 )
+
+EXIT_OK = 0
+#: An error of the input: a file, a folder or a camera.
+EXIT_ERROR = 1
+#: A bad argument (the value of argparse).
+EXIT_USAGE = 2
+#: The calculation refused the calibration.
+EXIT_REFUSED = 3
+#: Ctrl+C (as ``flopshot-analyse`` and ``flopshot-camera-probe``).
+EXIT_INTERRUPTED = 130
+
+#: The time without a frame from a camera after which the capture stops (``--no-frame-seconds``).
+NO_FRAME_SECONDS = 10.0
+
+
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a whole number") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"{text} is not more than 0")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"{text} is not more than 0")
+    return value
+
+
+def _not_negative_float(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number") from None
+    if not (math.isfinite(value) and value >= 0):
+        raise argparse.ArgumentTypeError(f"{text} is less than 0")
+    return value
 
 
 def _board_options(p: argparse.ArgumentParser) -> None:
@@ -80,7 +125,10 @@ def _solve_options(p: argparse.ArgumentParser) -> None:
         "250; 0: no check)",
     )
     g.add_argument(
-        "--exclude", action="append", default=[], help="a picture name to leave out (repeat)"
+        "--exclude",
+        action="append",
+        default=[],
+        help="a picture name to leave out (repeat); an unknown name is an error",
     )
     g.add_argument(
         "--no-uncertainty",
@@ -90,7 +138,8 @@ def _solve_options(p: argparse.ArgumentParser) -> None:
     g.add_argument(
         "--out",
         type=Path,
-        help="the calibration file (default: camera_calibration.json in the folder)",
+        help="the calibration file, or a folder (default: the folder of the pictures; the file "
+        "name is camera_calibration_<calibration_id>.json)",
     )
     g.add_argument(
         "--store",
@@ -125,13 +174,35 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="flopshot-calibrate",
         description="Camera calibration of FlopShot with a ChArUco board (software/docs/"
-        "calibration.md).",
+        "calibration.md). Exit status: 0 ok or warning, 3 refused, 1 error of the input, "
+        "2 bad argument, 130 Ctrl+C.",
     )
     sub = p.add_subparsers(dest="command", required=True)
 
     b = sub.add_parser("board", help="write the calibration board (PNG, SVG, JSON)")
     b.add_argument("--out", type=Path, default=Path("."), help="folder (default: here)")
-    b.add_argument("--px-per-mm", type=float, default=10.0, help="PNG resolution (default 10)")
+    b.add_argument(
+        "--px-per-mm",
+        type=_positive_float,
+        default=10.0,
+        help="PNG resolution in pixels for each mm (default 10, 1 to 20)",
+    )
+    b.add_argument(
+        "--grip-mm",
+        type=_not_negative_float,
+        default=0.0,
+        help="a white area of this width (mm) at the left and at the right of the board, to "
+        "hold it (default 0)",
+    )
+    b.add_argument(
+        "--bed-mm",
+        type=_positive_float,
+        nargs=2,
+        metavar=("WIDTH", "DEPTH"),
+        default=None,
+        help="the print bed (mm) for the size check (default 220 220)",
+    )
+    b.add_argument("--no-label", action="store_true", help="no label with the board numbers")
     _board_options(b)
 
     s = sub.add_parser("solve", help="calculate the calibration from a folder of pictures")
@@ -152,9 +223,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _rotation_options(c, "default: the stored rotation of the capture app, else 0")
     c.add_argument(
-        "--max-pictures", type=int, default=40, help="stop after N pictures (default 40)"
+        "--max-pictures",
+        type=_positive_int,
+        default=40,
+        help="stop after N pictures (default 40)",
     )
-    c.add_argument("--seconds", type=float, help="stop after S seconds")
+    c.add_argument("--seconds", type=_positive_float, help="stop after S seconds")
+    c.add_argument(
+        "--no-frame-seconds",
+        type=_positive_float,
+        default=NO_FRAME_SECONDS,
+        help=f"stop with an error when a camera gives no frame for S seconds (default "
+        f"{NO_FRAME_SECONDS:g})",
+    )
     c.add_argument(
         "--continue-after-enough",
         action="store_true",
@@ -222,9 +303,99 @@ def _num(value: float, fmt: str) -> str:
     return "-" if value is None or not math.isfinite(value) else format(value, fmt)
 
 
+#: The fields of the result file that ``report_text`` shows in its own lines. Any other field
+#: with numbers (for example a quality number that a later version adds) is shown by
+#: ``_extra_lines``, without a change of this module.
+_TOP_SHOWN = {
+    "format",
+    "format_version",
+    "tool",
+    "created_utc",
+    "status",
+    "reasons",
+    "optics",
+    "rotation",
+    "board",
+    "distortion_model",
+    "cameras",
+    "stereo",
+    "budget_sigma",
+    "pictures",
+    "settings",
+    "capture",
+}
+_LENS_SHOWN = {
+    "fx_px",
+    "fy_px",
+    "cx_px",
+    "cy_px",
+    "dist",
+    "width_px",
+    "height_px",
+    "rms_px",
+    "max_px",
+    "rms_inner_px",
+    "rms_outer_px",
+    "sigma",
+    "views",
+    "coverage",
+    "coverage_fraction",
+}
+_STEREO_SHOWN = {
+    "R_unit_cam_b",
+    "t_unit_cam_b",
+    "baseline_m",
+    "toe_deg",
+    "pitch_deg",
+    "roll_deg",
+    "rms_px",
+    "epipolar_rms_px",
+    "epipolar_max_px",
+    "pairs",
+    "sigma",
+}
+_BUDGET_SHOWN = {"speed_pct", "vla_deg", "hla_deg"}
+
+
+def _value_text(value: Any) -> str | None:
+    """A short text of a number, a text, a list of a few numbers or an object of such values;
+    None for other values."""
+    if isinstance(value, bool) or value is None:
+        return None if value is None else str(value).lower()
+    if isinstance(value, int | float):
+        return _num(float(value), ".4g")
+    if isinstance(value, str):
+        return value if len(value) <= 80 else None
+    if isinstance(value, list | tuple):
+        if 0 < len(value) <= 6 and all(isinstance(v, int | float) for v in value):
+            return "[" + ", ".join(_num(float(v), ".4g") for v in value) + "]"
+        return None
+    if isinstance(value, Mapping):
+        parts = []
+        for k, v in value.items():
+            text = _value_text(v)
+            if text is not None and not isinstance(v, Mapping):
+                parts.append(f"{k} {text}")
+        return ", ".join(parts) if parts else None
+    return None
+
+
+def _extra_lines(prefix: str, doc: Mapping[str, Any], shown: set[str]) -> list[str]:
+    lines = []
+    for key in sorted(doc):
+        if key in shown:
+            continue
+        text = _value_text(doc[key])
+        if text is not None:
+            lines.append(f"{prefix}{key.replace('_', ' ')}: {text}")
+    return lines
+
+
 def report_text(result: Any) -> str:
-    """The result in plain text for the console."""
-    lines = [f"calibration {result.calibration_id}: {result.status.upper()}"]
+    """The result in plain text for the console. Each reason with its code; each quality
+    number of the result file, also the numbers that this module does not know by name."""
+    doc = result.json()
+    lines = [f"calibration {doc['calibration_id']}: {result.status.upper()}"]
     lines.append(
         f"board {result.board.cols} x {result.board.rows} squares of "
         f"{result.board.square_m * 1000:g} mm, {result.board.dictionary}; distortion model "
@@ -247,6 +418,8 @@ def report_text(result: Any) -> str:
             f"{_num(lens.rms_inner_px, '.3f')}, edge {_num(lens.rms_outer_px, '.3f')}); "
             f"{lens.views} pictures, coverage {lens.coverage_fraction * 100:.0f} %"
         )
+        lens_doc = doc.get("cameras", {}).get(cam, {})
+        lines += _extra_lines("          ", lens_doc, _LENS_SHOWN)
     st = result.stereo
     if st is not None:
         a = st.angles_deg
@@ -261,34 +434,88 @@ def report_text(result: Any) -> str:
             f"          stereo RMS {st.rms_px:.3f} px, epipolar RMS {st.epipolar_rms_px:.3f} px, "
             f"max {st.epipolar_max_px:.3f} px"
         )
+        lines += _extra_lines("          ", doc.get("stereo") or {}, _STEREO_SHOWN)
     if result.budget_sigma:
         b = result.budget_sigma
         lines.append(
             "effect on the shots (2 standard deviations): speed "
-            f"{_num(2 * b['speed_pct'], '.3f')} %, VLA {_num(2 * b['vla_deg'], '.3f')} deg, "
-            f"HLA {_num(2 * b['hla_deg'], '.3f')} deg"
+            f"{_num(2 * b.get('speed_pct', math.nan), '.3f')} %, VLA "
+            f"{_num(2 * b.get('vla_deg', math.nan), '.3f')} deg, HLA "
+            f"{_num(2 * b.get('hla_deg', math.nan), '.3f')} deg"
         )
+        lines += _extra_lines("          (one standard deviation) ", b, _BUDGET_SHOWN)
+    lines += _extra_lines("", doc, _TOP_SHOWN | {"calibration_id"})
     for r in result.reasons:
-        lines.append(f"{'REFUSED' if r.level == 'refuse' else 'warning'}: {r.text}")
+        where = f", picture {r.picture}" if r.picture else ""
+        where += f", camera {r.camera.upper()}" if r.camera else ""
+        lines.append(
+            f"{'REFUSED' if r.level == 'refuse' else 'warning'}: {r.text} [{r.code}{where}]"
+        )
     return "\n".join(lines)
+
+
+def _error(text: str) -> None:
+    print(f"ERROR {text}", file=sys.stderr, flush=True)
+
+
+def no_frames_text(cameras: list[str], seconds: float | None) -> str:
+    """The probable causes when a camera gives no frames (review finding U7 of #201)."""
+    names = " and ".join(f"camera {c.upper()}" for c in cameras) or "the cameras"
+    when = f"for {seconds:g} s" if seconds is not None else "during the capture"
+    return "\n".join(
+        [
+            f"{names} gave no frames {when}. Probable causes:",
+            "- another program uses the camera: close the capture app (flopshot-record, the "
+            "app) and any other camera program;",
+            "- the two cameras are on one USB host controller: 1280 x 800 uncompressed (YUY2) "
+            "on the two cameras needs two USB host controllers; connect the cameras to ports "
+            "of two different controllers;",
+            "- the camera is not connected, or --camera-a / --camera-b is wrong.",
+            "Run flopshot-camera-probe to examine the cameras.",
+        ]
+    )
 
 
 # ---------------------------------------------------------------------------- commands
 
 
-def cmd_board(args: argparse.Namespace) -> int:
-    from flopshot.calibration.board import board_text_line, write_board
+def cmd_board(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    from flopshot.calibration.board import (
+        DEFAULT_BED_MM,
+        board_problems,
+        board_text_line,
+        write_board,
+    )
 
     spec = board_from_args(args)
-    paths = write_board(spec, args.out, px_per_mm=args.px_per_mm)
+    bed = tuple(args.bed_mm) if args.bed_mm else DEFAULT_BED_MM
+    errors, warnings = board_problems(
+        spec,
+        grip_m=args.grip_mm / 1000.0,
+        label=not args.no_label,
+        bed_mm=bed,  # type: ignore[arg-type]
+        px_per_mm=args.px_per_mm,
+    )
+    if errors:
+        parser.error("the tool cannot use this board: " + "; ".join(errors))
+    if args.out.exists() and not args.out.is_dir():
+        parser.error(f"{args.out} is a file: give a folder")
+    paths = write_board(
+        spec, args.out, px_per_mm=args.px_per_mm, grip_mm=args.grip_mm, label=not args.no_label
+    )
     print(board_text_line(spec))
+    for w in warnings:
+        print(f"warning: {w}")
     for kind, path in paths.items():
         print(f"{kind}: {path}")
     print(
-        "Print the SVG (or the PDF of it) at 100 % scale, then measure a row of squares and give "
-        "the measured square size to the solve command."
+        "Only the SVG has an exact scale (1 unit = 1 mm). Print the SVG (or the PDF of it) at "
+        "100 % scale, or use it as the shape of the black parts for the 3D printer. The PNG has "
+        f"its resolution ({args.px_per_mm:g} pixels for each mm) in the file, but some programs "
+        "ignore it. Then measure a row of squares with calipers and give the measured square "
+        "size (--square-mm, --marker-mm) to the solve command."
     )
-    return 0
+    return EXIT_OK
 
 
 def _solve_and_write(
@@ -305,8 +532,17 @@ def _solve_and_write(
     from flopshot.calibration.solve import calibrate_images
 
     if not images:
-        print("ERROR no pictures (file names <name>_a.png and <name>_b.png)", file=sys.stderr)
-        return 1
+        _error("no pictures (file names <name>_a.png and <name>_b.png)")
+        return EXIT_ERROR
+    names = {name for name, _ in images}
+    unknown = sorted(set(args.exclude) - names)
+    if unknown:
+        _error(
+            "--exclude: no picture with the name "
+            + ", ".join(unknown)
+            + f" (the names are like {sorted(names)[0]})"
+        )
+        return EXIT_USAGE
     result = calibrate_images(
         images,
         spec,
@@ -317,14 +553,14 @@ def _solve_and_write(
         capture=capture,
         jackknife=not args.no_uncertainty,
     )
-    path = write_calibration(result, out)
-    print(report_text(result))
+    path = write_calibration(result, out, name_by_identifier=True)
+    print(report_text(result.with_identifier()))
     print(f"file: {path}")
     if result.refused:
         print("The calibration is REFUSED: the analysis does not use it.")
         if args.store:
             print("The calibration store is not changed.")
-        return 2
+        return EXIT_REFUSED
     if args.store:
         from flopshot.calibration.store import save_camera_calibration
 
@@ -333,33 +569,40 @@ def _solve_and_write(
             f"store: {stored}"
             + ("" if args.no_activate else " (the active camera calibration of the app)")
         )
-    return 0
+    return EXIT_OK
+
+
+def _read_pictures(folder: Path) -> list[Any]:
+    from flopshot.calibration.capture import read_folder
+
+    notes: list[str] = []
+    images = read_folder(folder, notes=notes)
+    for note in notes:
+        print(f"note: {note}", flush=True)
+    return images
 
 
 def cmd_solve(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     from flopshot.calibration.board import BoardSpec
-    from flopshot.calibration.capture import read_capture_info, read_folder
+    from flopshot.calibration.capture import read_capture_info
 
     folder: Path = args.folder
     if not folder.is_dir():
         parser.error(f"{folder} is not a folder")
-    try:
-        info = read_capture_info(folder)
-    except ValueError as exc:
-        print(f"ERROR {exc}", file=sys.stderr)
-        return 1
+    info = read_capture_info(folder)  # ValueError: exit 1 with the text (main)
     base = BoardSpec.from_json(info["board"]) if "board" in info else None
     spec = board_from_args(args, base)
+    stored_rotation = info.get("rotation", {})
     rotation = {
         c: int(
             getattr(args, f"rotation_{c}")
             if getattr(args, f"rotation_{c}") is not None
-            else info.get("rotation", {}).get(c, 0)
+            else stored_rotation.get(c, 0)
         )
         for c in CAMS
     }
     optics = optics_from_args(args, parser)
-    images = read_folder(folder)
+    images = _read_pictures(folder)
     capture = {
         k: info[k] for k in ("camera_mode", "camera_settings", "note", "created_utc") if k in info
     }
@@ -415,11 +658,14 @@ def cmd_capture(
         CaptureSession,
         PictureFolder,
         capture_info,
+        read_capture_info,
         run_capture,
     )
     from flopshot.cameras.service import CameraService, ServiceConfig
 
     folder: Path = args.folder
+    if folder.exists() and not folder.is_dir():
+        parser.error(f"{folder} is a file: give a new folder")
     if folder.exists() and any(folder.iterdir()):
         parser.error(f"{folder} is not empty: give a new folder")
     spec = board_from_args(args)
@@ -444,6 +690,7 @@ def cmd_capture(
     }
     for svc in services.values():
         svc.start()
+    silent: list[str] = []
     try:
         session = CaptureSession(spec, None, settings=settings_from_args(args))
         last = {"line": ""}
@@ -503,6 +750,8 @@ def cmd_capture(
                 stop_when_enough=not args.continue_after_enough,
                 on_step=on_step,
                 should_stop=(stop.is_set if stop is not None else None),
+                no_frame_s=args.no_frame_seconds,
+                silent=silent,
             )
         except KeyboardInterrupt:
             end = "stopped"
@@ -510,17 +759,19 @@ def cmd_capture(
         for svc in services.values():
             svc.stop()
     print(f"capture ended ({end}): {len(session.pictures)} pictures in {folder}", flush=True)
+    if end == "no_frames":
+        _error(no_frames_text(silent, args.no_frame_seconds))
+        return EXIT_ERROR
     if "f" not in folder_holder:
-        print("ERROR no frames from the cameras", file=sys.stderr)
-        return 1
+        no_frame = [c for c in CAMS if services[c].latest() is None]
+        _error(no_frames_text(no_frame, None))
+        return EXIT_ERROR
     if args.no_solve:
-        return 0
-    from flopshot.calibration.capture import read_capture_info, read_folder
-
+        return EXIT_OK
     info = read_capture_info(folder)
     capture = {k: info[k] for k in ("camera_mode", "camera_settings", "created_utc") if k in info}
     return _solve_and_write(
-        read_folder(folder),
+        _read_pictures(folder),
         spec,
         rotation=rotations,
         optics=optics,
@@ -545,13 +796,21 @@ def main(
     args = parser.parse_args(argv)
     try:
         if args.command == "board":
-            return cmd_board(args)
+            return cmd_board(args, parser)
         if args.command == "solve":
             return cmd_solve(args, parser)
         return cmd_capture(args, parser, layers, stop)
-    except ValueError as exc:
-        print(f"ERROR {exc}", file=sys.stderr)
-        return 1
+    except KeyboardInterrupt:
+        # The result file is written only after the calculation (atomic): no partial file.
+        print(
+            "flopshot-calibrate: stopped (Ctrl+C). No calibration file is written.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return EXIT_INTERRUPTED
+    except (ValueError, OSError) as exc:
+        _error(str(exc))
+        return EXIT_ERROR
 
 
 if __name__ == "__main__":  # pragma: no cover
