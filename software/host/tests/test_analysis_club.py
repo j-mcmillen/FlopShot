@@ -573,6 +573,18 @@ def test_an_after_impact_head_with_its_centroid_behind_the_margin_is_not_selecte
     assert [p.flash for p in res.positions] == [0, 1]
 
 
+def test_a_head_part_around_the_ball_at_rest_is_not_selected() -> None:
+    # Review of the integration, J6: with detector 1.4.0 a head part can go round the ball at
+    # rest of step 11, with its club point inside the circle and a confidence of 0.6. Its
+    # leading edge is ahead of the back of the ball: the step does not select it.
+    around = REST + np.array([-0.005, 0.0, 0.0])
+    extra = {cam: [_head_box(cam, around, 0.06, 0.03)] for cam in ("a", "b")}
+    res = _run(_association(extra=extra))
+    assert res.method == "stereo"
+    assert res.club_speed_mps == pytest.approx(SPEED, rel=1e-9)
+    assert [p.flash for p in res.positions] == [0, 1]
+
+
 @pytest.mark.parametrize("missing", ["a", "b"])
 def test_a_camera_that_misses_the_last_image_gives_no_wrong_stereo_pair(missing: str) -> None:
     # Review finding B2: 3 flashes before the impact; one camera misses the image of the last

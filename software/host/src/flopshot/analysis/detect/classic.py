@@ -73,13 +73,24 @@ Steps (all thresholds are first values):
    pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
    head exposures on it are one region: a piece of step 3a out of the area limits (it keeps the
    label of the large region, so no ball is searched in it), or a ``merged`` region in which
-   step 10 finds no circle. Only for these regions, and only after the balls of all the regions
-   are known: the region pixels at ``SATURATED_CORE_LEVEL`` (250) or more; each connected part
+   step 10 finds no circle. Only in a frame with a club observation of
+   ``SATURATED_CORE_CLUB_CONFIDENCE`` (0.3, the floor of the club step) or more, thus after
+   step 9 (review of the integration, J1 and J2: without this limit, saturated round objects
+   at glare patches, mat stripes and shoes gave false static balls, and a ball at rest found
+   as ``merged`` made an association ambiguous on a set without a club). Only for these
+   regions: the region pixels at ``SATURATED_CORE_LEVEL`` (250) or more; each connected part
    of ``SATURATED_CORE_MIN_AREA`` to ``SATURATED_CORE_MAX_AREA`` x pi x ``ball_r_max_px``^2
    that is round is a candidate region, and steps 4 to 8 run on it with their gates. The circle
    must contain the centre of its core and must not be inside a ball found before. Each
-   observation has ``merged`` true and the merged part of the uncertainty. The observations of
-   steps 1 to 10 do not change (they come first, in the same order).
+   observation has ``merged`` true and ``SATURATED_CORE_SIGMA_FRACTION`` (0.07) x ``r`` in its
+   uncertainty (the head on the edge pulls the circle, review J3). The observations of steps 1
+   to 10 do not change (they come first, in the same order). With a new ball, step 9 runs
+   again, so that the club pixels do not contain it.
+
+``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
+ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
+associate step uses these boxes, not the club observations, as the explanation of a missing
+ball image (section 8.2 step 5): thus the ball values do not depend on the club head detector.
 
 A region that is ``merged`` (step 3) can still give one observation, with ``merged`` true
 (section 7.3, "Cases that fail").
@@ -111,7 +122,8 @@ from flopshot.analysis.types import BallObservation, ClubObservation, FrameDetec
 DETECTOR_NAME = "classic"
 #: 1.3.0: the club head detector of section 7.3.2 (task V6-T1). The ball observations are the
 #: same as in 1.2.0. 1.4.0: step 11, a ball in the saturated core of a region that is lost (the
-#: ball at rest with a club in the frame); the observations of 1.3.0 do not change.
+#: ball at rest with a club in the frame, only in a frame with a club observation of 0.3 or
+#: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0.
 DETECTOR_VERSION = "1.4.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -187,6 +199,16 @@ MERGED_SIGMA_FRACTION = 0.02
 SATURATED_CORE_LEVEL = 250
 SATURATED_CORE_MIN_AREA = 0.25
 SATURATED_CORE_MAX_AREA = 1.6
+#: Step 11: it runs only in a frame with a club observation of this confidence or more (the
+#: setting ``club_confidence_min`` of the club step; review of the integration, J1 and J2).
+SATURATED_CORE_CLUB_CONFIDENCE = 0.3
+#: Step 11: the part of the uncertainty of the centre and the radius, relative to ``r`` (the
+#: head on the edge pulls the circle: error up to 0.13 r on full-size frames, review J3).
+SATURATED_CORE_SIGMA_FRACTION = 0.07
+#: The boxes for the associate step (``occluder``): the rule of the club head of detector
+#: 1.2.0, 2 ball images or more, confidence 0.5.
+OCCLUDER_MIN_BALL_AREAS = 2.0
+OCCLUDER_CONFIDENCE = 0.5
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -817,8 +839,31 @@ def balls_in_saturated_core(
         # The circle must contain the core that gave it (not a circle beside it).
         if math.hypot(obs.x - region.x, obs.y - region.y) > obs.r:
             continue
-        out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
+        out.append(_merged(obs, SATURATED_CORE_SIGMA_FRACTION * obs.r))
     return tuple(out)
+
+
+def occluder(region: Region, context: DetectContext) -> ClubObservation | None:
+    """The box of a region that gave no ball, by the rule of detector 1.2.0 (the club head of
+    version 1.2.0): an area of ``OCCLUDER_MIN_BALL_AREAS`` ball images or more (``r`` the
+    middle of the radius range), the centre and the box of the region, confidence 0.5.
+    ``FrameDetections.occluders``: the associate step uses these boxes as the explanation of a
+    missing ball image (section 8.2 step 5), so that the ball values do not depend on the club
+    head detector of section 7.3.2."""
+    r_mid = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
+    if region.area_px < OCCLUDER_MIN_BALL_AREAS * math.pi * r_mid * r_mid:
+        return None
+    return ClubObservation(
+        camera=context.camera,
+        frame=context.frame,
+        x=region.x,
+        y=region.y,
+        box_x_min=region.box_x_min,
+        box_y_min=region.box_y_min,
+        box_x_max=region.box_x_max,
+        box_y_max=region.box_y_max,
+        confidence=OCCLUDER_CONFIDENCE,
+    )
 
 
 def _valid_image(image: object) -> bool:
@@ -840,35 +885,40 @@ class ClassicDetector:
         if not _valid_image(image):
             return self._result(context, "no_image", (), (), 0.0)
         search: RegionSearch = find_regions(image, context)
-        if not search.regions and (search.labels is None or not self._has_core(image, search)):
+        if not search.regions:
             return self._result(context, "dark", (), (), search.background_level)
         balls: list[BallObservation] = []
         without_ball: list[Region] = []
+        occluders: list[ClubObservation] = []
         for region in search.regions:
             found = balls_in_region(image, region, context, search)
             if found:
                 balls.extend(found)
-            else:
-                without_ball.append(region)
-        # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost.
-        if search.threshold < SATURATED_CORE_LEVEL:
-            for mask, label in _lost_masks(image, search, without_ball):
-                for obs in balls_in_saturated_core(image, mask, label, context, search):
-                    if all(math.hypot(obs.x - b.x, obs.y - b.y) >= b.r for b in balls):
-                        balls.append(obs)
-        if not search.regions and not balls:
-            # As before step 11: no kept region and no ball in a saturated core.
-            return self._result(context, "dark", (), (), search.background_level)
-        # Step 9 (section 7.3.2): the club heads, after all the balls of the frame are known.
+                continue
+            without_ball.append(region)
+            if not region.piece:
+                box = occluder(region, context)
+                if box is not None:
+                    occluders.append(box)
+        # Step 9 (section 7.3.2): the club heads, after the balls of all the regions are known.
         candidates = [r for r in search.regions if not r.piece]
         clubs = find_clubs(image, search, context, balls, candidates)
-        return self._result(context, "ok", tuple(balls), clubs, search.background_level)
-
-    @staticmethod
-    def _has_core(image: np.ndarray, search: RegionSearch) -> bool:
-        """True if a lost region has saturated pixels (step 11 can find a ball)."""
-        return search.threshold < SATURATED_CORE_LEVEL and bool(
-            np.any((search.labels > 0) & (image >= SATURATED_CORE_LEVEL))
+        # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost,
+        # only in a frame with a club head that the club step can use.
+        if search.threshold < SATURATED_CORE_LEVEL and any(
+            c.confidence >= SATURATED_CORE_CLUB_CONFIDENCE for c in clubs
+        ):
+            added: list[BallObservation] = []
+            for mask, label in _lost_masks(image, search, without_ball):
+                for obs in balls_in_saturated_core(image, mask, label, context, search):
+                    if all(math.hypot(obs.x - b.x, obs.y - b.y) >= b.r for b in balls + added):
+                        added.append(obs)
+            if added:
+                balls.extend(added)
+                # The club pixels must not contain the new ball (step 3 of section 7.3.2).
+                clubs = find_clubs(image, search, context, balls, candidates)
+        return self._result(
+            context, "ok", tuple(balls), clubs, search.background_level, tuple(occluders)
         )
 
     def _result(
@@ -878,6 +928,7 @@ class ClassicDetector:
         balls: tuple[BallObservation, ...],
         clubs: tuple[ClubObservation, ...],
         background: float,
+        occluders: tuple[ClubObservation, ...] | None = (),
     ) -> FrameDetections:
         return FrameDetections(
             camera=context.camera,
@@ -888,4 +939,5 @@ class ClassicDetector:
             background_level=background,
             detector=self.name,
             detector_version=self.version,
+            occluders=occluders,
         )

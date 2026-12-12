@@ -6,8 +6,9 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 1. Detect (section 8.1): each frame of each camera with the detector (default: the first
    detector ``classic``). The radius range comes from the calibrations (section 11.2).
 2. Associate (section 8.2), with the hints of the input: the tee zones, the impact time of the
-   microphone and the radar ball speed. It gets only the club observations with a confidence
-   of ``club_confidence_min`` or more (``_usable_clubs``).
+   microphone and the radar ball speed. As the boxes that can hide a ball image it gets the
+   ``occluders`` of the detector (the rule of detector 1.2.0, ``_associate_input``); its club
+   images are the club observations of ``club_confidence_min`` or more (``_with_club_images``).
 3. Position (section 8.3).
 4. Fit (section 8.4), with gravity along the level of the session calibration.
 5. Reference (section 8.5).
@@ -57,6 +58,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.analysis.associate import _club_images as club_images
 from flopshot.analysis.associate import associate, impact_from_microphone, record_flashes
 from flopshot.analysis.calibration import (
     CalibrationProvider,
@@ -86,7 +88,9 @@ from flopshot.analysis.types import (
     BallPositions,
     Camera,
     Circle,
+    ClubImage,
     ClubResult,
+    Flash,
     FrameDetections,
     Quality,
     RadarValues,
@@ -303,24 +307,51 @@ def _zones(inp: AnalysisInput) -> dict[Camera, Circle]:
     return {cam: c for cam, c in out.items() if c is not None}
 
 
-def _usable_clubs(
-    detections: list[FrameDetections], settings: AnalysisSettings
-) -> list[FrameDetections]:
-    """The detections that the associate step gets: only the club observations with a
-    confidence of ``club_confidence_min`` or more (section 7.3.2 step 6, section 8.6).
+def _associate_input(detections: list[FrameDetections]) -> list[FrameDetections]:
+    """The detections that the associate step gets: in ``clubs`` the boxes that can hide a
+    ball image (``FrameDetections.occluders``; section 8.2 step 5), not the club observations.
 
-    The club step does not use an observation below that value (a head without a shaft, a head
-    at the frame edge, heads that overlap; detector 1.3.0 gives them also on frames without a
-    club). The associate step uses the box of each club observation as the explanation of a
-    missing ball image (section 8.2 step 5): with the boxes of those observations it gave wrong
-    ball values on frames without a club (integration of Vision 6). The result keeps all the
-    detections."""
-    floor = settings.club_confidence_min
+    The first detector gives the boxes of the regions without a ball by the rule of detector
+    1.2.0, independent of the club head detector (section 7.3.2). Thus the ball values do not
+    depend on the club observations: with the club observations of detector 1.3.0 the associate
+    step gave other ball values on frames without a club (a leg of the player: a box of
+    confidence 0.25) and wrong ball values on frames with a club (integration of Vision 6,
+    review J4). A detector without ``occluders`` gives its club observations, as before. The
+    club images of the association come from ``_with_club_images``."""
     out: list[FrameDetections] = []
     for d in detections:
-        keep = tuple(c for c in d.clubs if _finite_number(c.confidence) and c.confidence >= floor)
-        out.append(d if len(keep) == len(d.clubs) else replace(d, clubs=keep))
+        boxes = d.occluders
+        out.append(d if boxes is None or boxes == d.clubs else replace(d, clubs=tuple(boxes)))
     return out
+
+
+def _with_club_images(
+    association: Association,
+    detections: list[FrameDetections],
+    flashes: tuple[Flash, ...],
+    settings: AnalysisSettings,
+) -> Association:
+    """The association with its club images (section 8.2 step 8) made from the club
+    observations of the detector with a confidence of ``club_confidence_min`` or more (the
+    club step uses no other; section 7.3.2 step 6), in the sequence of the associate step:
+    the frames with flashes in their sequence, camera A then camera B."""
+    floor = settings.club_confidence_min
+    by_frame: dict[int, list[Flash]] = {}
+    for f in sorted(flashes, key=lambda f: (f.frame, f.flash)):
+        by_frame.setdefault(f.frame, []).append(f)
+    dets = {(d.camera, d.frame): d for d in detections}
+    club: dict[Camera, list[ClubImage]] = {c: [] for c in CAMERAS}
+    for frame_no in sorted({f for _, f in dets} | set(by_frame)):
+        frame_flashes = by_frame.get(frame_no, [])
+        if not frame_flashes:
+            continue
+        for cam in CAMERAS:
+            det = dets.get((cam, frame_no))
+            if det is None or det.status != "ok":
+                continue
+            clubs = [c for c in det.clubs if _finite_number(c.confidence) and c.confidence >= floor]
+            club[cam].extend(club_images(clubs, frame_flashes))
+    return replace(association, club={c: tuple(club[c]) for c in CAMERAS})
 
 
 def _radar(inp: AnalysisInput) -> RadarValues | None:
@@ -547,7 +578,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
-        _usable_clubs(detections, settings),
+        _associate_input(detections),
         flashes,
         camera_cal,
         tee_zones=_zones(inp),
@@ -558,6 +589,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         radar_ball_speed_sigma_mps=radar_sigma,
         session_calibration=session_cal,
     )
+    association = _with_club_images(association, detections, flashes, settings)
     positions = position(association, camera_cal, session_cal, image_sizes=sizes, settings=settings)
     level = None if session_cal is None else session_cal.R_unit_fixture[:, 2]
     # Without a session calibration: the designed mounting of the unit from the pose of camera

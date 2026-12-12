@@ -396,14 +396,25 @@ def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None
     assert club.confidence == 0.25
 
 
-def _ball_and_head(head_level: int) -> np.ndarray:
+def _ball_and_head(head_level: int, club: bool = True) -> np.ndarray:
     """A saturated ball (r 40 px) and a bright head band (100 px high, 300 px long) that touches
     it: one region larger than the area limit. The band is narrower than the square of step 3a,
-    thus it stays in the piece of the ball: the piece is out of the area limits."""
+    thus it stays in the piece of the ball: the piece is out of the area limits. ``club``: also
+    a club head with its shaft away from the ball (an observation of confidence 0.6)."""
     img = disc_image([(420.0, 200.0, 40.0)], level=255.0, background=20.0)
     band = np.zeros_like(img)
     band[150:250, 90:390] = head_level
-    return np.maximum(img, band)
+    img = np.maximum(img, band)
+    if club:
+        img[300:370, 500:590] = 160
+        cv2.line(img, (545, 300), (585, 0), 90, 12)
+    return img
+
+
+def _loop(img: np.ndarray, ctx: DetectContext) -> tuple:
+    """The balls of steps 1 to 10 (the ball loop of detector 1.3.0)."""
+    search = find_regions(img, ctx)
+    return tuple(b for r in search.regions for b in classic.balls_in_region(img, r, ctx, search))
 
 
 def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region() -> None:
@@ -411,16 +422,18 @@ def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region() -> None
     # ball loop of steps 1 to 10 finds no ball in the region.
     img = _ball_and_head(200)
     ctx = context(36.0, 44.0)
-    search = find_regions(img, ctx)
-    assert not any(classic.balls_in_region(img, r, ctx, search) for r in search.regions)
+    assert _loop(img, ctx) == ()
     out = ClassicDetector().detect(img, ctx)
+    assert any(c.confidence >= classic.SATURATED_CORE_CLUB_CONFIDENCE for c in out.clubs)
     assert len(out.balls) == 1
     ball = out.balls[0]
     # The edge toward the head (255 to 200) is weaker than the free edge: 0.37 px toward the
-    # head, inside the uncertainty of a merged ball.
+    # head, inside the uncertainty of a ball of step 11.
     assert (ball.x, ball.y, ball.r) == pytest.approx((420.0, 200.0, 40.0), abs=0.5)
     assert ball.merged
-    assert ball.centre_sigma_px >= classic.MERGED_SIGMA_FRACTION * ball.r
+    # Review J3: the part 0.07 r of step 11 in the uncertainty.
+    assert ball.centre_sigma_px >= classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
+    assert ball.r_sigma_px >= classic.SATURATED_CORE_SIGMA_FRACTION * ball.r
     assert math.hypot(ball.x - 420.0, ball.y - 200.0) < ball.centre_sigma_px
 
 
@@ -429,9 +442,50 @@ def test_step_11_gives_nothing_without_a_saturated_core() -> None:
     img = _ball_and_head(200)
     img[img == 255] = 230
     ctx = context(36.0, 44.0)
-    search = find_regions(img, ctx)
-    loop = tuple(b for r in search.regions for b in classic.balls_in_region(img, r, ctx, search))
-    assert ClassicDetector().detect(img, ctx).balls == loop
+    assert ClassicDetector().detect(img, ctx).balls == _loop(img, ctx)
+
+
+def test_step_11_does_not_run_in_a_frame_without_a_club_head() -> None:
+    # Review J1 and J2: step 11 runs only in a frame with a club observation of 0.3 or more.
+    img = _ball_and_head(200, club=False)
+    ctx = context(36.0, 44.0)
+    out = ClassicDetector().detect(img, ctx)
+    assert not any(c.confidence >= classic.SATURATED_CORE_CLUB_CONFIDENCE for c in out.clubs)
+    assert out.balls == _loop(img, ctx) == ()
+
+
+FULL_H, FULL_W = 800, 1280
+
+
+def _drawn_without_club(kind: str) -> np.ndarray:
+    """The drawn conditions of the review of the integration (J1), full size, no club: a
+    saturated round object of 0.9 ball radius (r 60 px at 0.5 m: 54 px) inside a glare patch
+    of 230 grey levels, or touching a bright stripe of the mat (200), or touching a bright
+    shoe-like blob (235)."""
+    img = np.full((FULL_H, FULL_W), 20, np.uint8)
+    x, y, r = 640, 420, 54
+    if kind == "glare":
+        cv2.ellipse(img, (x, y), (300, 85), 0, 0, 360, 230, -1)
+    elif kind == "stripe":
+        img[y + r - 2 : y + r + 88, :] = 200
+    else:  # a shoe-like blob
+        cv2.ellipse(img, (x + r + 255, y + 10), (260, 75), 5, 0, 360, 235, -1)
+    disc = disc_image(
+        [(float(x), float(y), float(r))], level=255.0, background=0.0, shape=(FULL_H, FULL_W)
+    )
+    return np.maximum(img, disc)
+
+
+@pytest.mark.parametrize("kind", ["glare", "stripe", "shoe"])
+def test_a_saturated_round_object_at_a_bright_object_without_a_club_gives_no_added_ball(
+    kind: str,
+) -> None:
+    # Review J1: version 1.4.0 as first built gave false static balls of confidence 1.0 on
+    # such frames. Now step 11 does not run without a club head: the balls of the ball loop.
+    img = _drawn_without_club(kind)
+    ctx = context(50.0, 70.0)
+    out = ClassicDetector().detect(img, ctx)
+    assert out.balls == _loop(img, ctx)
 
 
 def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:

@@ -37,6 +37,7 @@ import cv2
 import numpy as np
 import pytest
 
+from flopshot.analysis import club as club_step
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import applicable_session_calibration, ball_radius_range_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext
@@ -51,7 +52,8 @@ from flopshot.analysis.detect.club import (
 )
 from flopshot.analysis.detect.regions import find_regions
 from flopshot.analysis.pipeline import record_input
-from flopshot.analysis.types import IMAGE_WIDTH_PX
+from flopshot.analysis.settings import AnalysisSettings
+from flopshot.analysis.types import IMAGE_WIDTH_PX, Association, BallImage, ClubImage
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.sets.build import jobs, write_job
@@ -249,6 +251,29 @@ def ball_loop(img: np.ndarray, ctx: DetectContext) -> tuple:
     return tuple(balls)
 
 
+def not_selected(c, ball, size: tuple[int, int]) -> bool:
+    """True if the selection of the club step (``analysis.club._candidates``, section 8.6
+    step 3) does not take the club observation ``c`` as an image before the impact when
+    ``ball`` is the ball at rest, for every direction of the movement in the image."""
+    cam = c.camera
+    association = Association(
+        flashes=(),
+        at_rest={cam: BallImage(ball, True, None, None)},
+        flashes_at_rest=None,
+        moving={},
+        pairs=(),
+        club={cam: (ClubImage(c, None, None),)},
+        rejected=(),
+        ambiguous=False,
+    )
+    for a in np.linspace(0.0, 2.0 * math.pi, 16, endpoint=False):
+        u = np.array([math.cos(a), math.sin(a)])
+        cands, _ = club_step._candidates(association, cam, c.frame, u, size, AnalysisSettings())
+        if cands:
+            return False
+    return True
+
+
 def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
     for f in frames:
         d = f["detections"]
@@ -264,6 +289,10 @@ def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
             if inside:
                 loop = ball_loop(f["image"], f["context"])
                 assert all(b.merged and b not in loop for b in inside)
+                # Review J6: such a club observation is below the floor of the club step, or
+                # the club step does not select it with that ball as the ball at rest.
+                for b in inside:
+                    assert c.confidence < CONFIDENCE_USED or not_selected(c, b, (w, h))
             assert -0.5 <= c.box_x_min < c.x < c.box_x_max <= w - 0.5
             assert -0.5 <= c.box_y_min < c.y < c.box_y_max <= h - 0.5
 

@@ -145,6 +145,11 @@ class FrameDetections:
     background_level: float
     detector: str
     detector_version: str
+    #: The boxes that can hide a ball image, for the associate step (section 8.2 step 5). The
+    #: first detector gives the boxes of the regions without a ball by the rule of detector
+    #: 1.2.0 (``classic.occluder``), independent of its club observations. ``None``: the
+    #: detector gives none, and the associate step uses ``clubs``.
+    occluders: tuple[ClubObservation, ...] | None = None
 
 
 # --- The flashes and the analysis input (sections 6.3 and 6.4) ----------------------------------
