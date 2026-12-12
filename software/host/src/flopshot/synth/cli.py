@@ -32,6 +32,8 @@ from flopshot.synth.camera import CameraModel, stereo_rig
 from flopshot.synth.constants import (
     DISTANCE_MAX_M,
     DISTANCE_MIN_M,
+    FLASH_PERIOD_MAX_US,
+    FLASH_PERIOD_MIN_US,
     FOCAL_NOMINAL_PX,
     IMAGE_HEIGHT_PX,
     IMAGE_WIDTH_PX,
@@ -194,6 +196,19 @@ def _distance(text: str) -> float:
     return value
 
 
+def _flash_period(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a whole number of microseconds: {text}") from exc
+    if not FLASH_PERIOD_MIN_US <= value <= FLASH_PERIOD_MAX_US:
+        raise argparse.ArgumentTypeError(
+            f"the time between two flashes must be {FLASH_PERIOD_MIN_US} us to "
+            f"{FLASH_PERIOD_MAX_US} us (the firmware range of flash_period_us)"
+        )
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flopshot-synth",
@@ -224,7 +239,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--flashes-before", type=int, default=2, help="flashes before the launch (2)")
     s.add_argument("--flashes-after", type=int, default=6, help="flashes after the launch (6)")
     s.add_argument(
-        "--flash-period", type=int, default=1750, help="time between two flashes, us (1750)"
+        "--flash-period",
+        type=_flash_period,
+        default=1750,
+        help="time between two flashes, 401 us to 100000 us (1750)",
     )
     s.add_argument("--interval", type=float, default=15.0, help="seconds between shots (15)")
     s.add_argument("--name", default="synthetic", help="the session name (synthetic)")
