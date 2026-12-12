@@ -34,6 +34,7 @@ from flopshot.calibration.store import (
     ACTIVE_FILE,
     CAMERA_CAL_FORMAT,
     RealCalibrationProvider,
+    check_camera_id,
     get_active_calibration_result,
     get_active_camera_calibration,
     link_session_camera_calibration,
@@ -43,7 +44,9 @@ from flopshot.calibration.store import (
     record_frames,
     save_camera_calibration,
     save_session_calibration,
+    scan_camera_calibrations,
     set_active_camera_calibration,
+    update_session_calibration_info,
 )
 from flopshot.link.clock import format_utc_us
 from flopshot.storage.model import (
@@ -64,6 +67,17 @@ from flopshot.synth.camera import stereo_rig
 from flopshot.synth.geometry import place_unit
 
 T0 = datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC)
+
+
+class FakeStore:
+    """The part of the preference store (``QSettings``) that the rotation needs: the stored
+    rotation of each camera. The tests never read the real settings file of the app."""
+
+    def __init__(self, rotations: dict[str, str]) -> None:
+        self.values = {f"cameras/{c}/rotation": v for c, v in rotations.items()}
+
+    def value(self, key: str, defaultValue: object = None) -> object:  # noqa: N803 (Qt name)
+        return self.values.get(key, defaultValue)
 
 
 def _exact(created: str = "2026-12-20T10:00:00.000000Z", rotation=None):
@@ -278,8 +292,20 @@ def test_the_provider_refuses_frames_of_another_rotation(tmp_path: Path) -> None
 # ---------------------------------------------------------------------------- core
 
 
+@pytest.fixture
+def home_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temporary folder in place of the calibration store of the user home: the core of
+    ``core_rig`` reads ``default_calibration_root()`` (review F9 of #202). No test reads or
+    writes the real store."""
+    from flopshot.calibration import store
+
+    root = tmp_path / "home_store"
+    monkeypatch.setattr(store, "default_calibration_root", lambda: root)
+    return root
+
+
 def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_rotation(
-    tmp_path: Path,
+    tmp_path: Path, home_store: Path
 ) -> None:
     import core_rig
 
@@ -401,12 +427,19 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
 
     root = tmp_path / "store"
     rig = UiRig(tmp_path / "ui")
-    win = CalibrationWindow(rig.proxy, calibration_root=root)
+    # The stored rotation of the cameras (a fake of the preference store, never the real file).
+    win = CalibrationWindow(
+        rig.proxy, calibration_root=root, store=FakeStore({"a": "180", "b": "180"})
+    )
     try:
         assert "No camera calibration exists" in win.cam_active_label.text()
         win.uncertainty_check.setChecked(False)
 
         win.pair_dir_edit.setText(str(_write_pictures(tmp_path / "pics", rendered)))
+        # capture.json of the folder gives the rotation: no confirmation is necessary.
+        assert win.rotations() == {"a": 180, "b": 180}
+        assert not win.rotation_needs_confirmation()
+        assert win.rotation_source_label.text() == "From capture.json of the folder."
         win.run_camera_calibration_from_dir()
         assert not win.run_cam_btn.isEnabled()  # the job runs in the worker
         assert win.jobs.wait_idle(120.0)
@@ -420,6 +453,8 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
         assert "camera B: baseline" in report and "error RMS" in report
         assert "Provisional" in win.cam_active_label.text()
         assert win.cam_list.count() == 1 and "[ACTIVE]" in win.cam_list.item(0).text()
+        # The result file in the folder has the identifier in its name (review U8).
+        assert (tmp_path / "pics" / f"camera_calibration_{active.calibration_id}.json").is_file()
 
         # 4 pairs without a board (the case of review F8 of #202): refused, with the reasons.
         blank = tmp_path / "blank"
@@ -429,6 +464,15 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
             for c in ("a", "b"):
                 cv2.imwrite(str(blank / f"pair_{k:04d}_{c}.png"), grey)
         win.pair_dir_edit.setText(str(blank))
+        # Review I6: no capture.json, so the stored rotation of the cameras, and the user must
+        # confirm it: never a silent calculation at 0.
+        assert win.rotations() == {"a": 180, "b": 180}
+        assert win.rotation_needs_confirmation()
+        assert "no rotation information" in win.rotation_source_label.text()
+        win.run_camera_calibration_from_dir()
+        assert win.cam_result_label.text().startswith("Check the rotation of each camera")
+        assert not win.jobs.busy()
+        win.rotation_confirm_check.setChecked(True)
         win.run_camera_calibration_from_dir()
         assert win.jobs.wait_idle(60.0)
         assert win.cam_result_label.text().startswith("REFUSED")
@@ -449,6 +493,7 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
         bad_board = tmp_path / "board.json"
         bad_board.write_text("{}", encoding="utf-8")
         win.board_edit.setText(str(bad_board))
+        win.rotation_confirm_check.setChecked(True)
         win.run_camera_calibration_from_dir()
         assert win.jobs.wait_idle(60.0)
         assert win.cam_result_label.text().startswith("The calculation stopped:")
@@ -456,4 +501,288 @@ def test_the_window_calculates_in_a_worker_and_shows_the_result(rendered, tmp_pa
     finally:
         win.jobs.close()
         win.close()
+        rig.close()
+
+
+# ---------------------------------------------------------------------------- review of #201
+
+
+def test_the_identifier_check_refuses_paths_line_ends_upper_case_and_wrong_lengths(
+    tmp_path: Path,
+) -> None:
+    """Review I5: one check for identifiers (``fullmatch``); the store reads only identifiers."""
+    assert check_camera_id("cam-0123456789abcdef") == "cam-0123456789abcdef"
+    outside = tmp_path / "outside" / "cam-0123456789abcdef.json"
+    for bad in (
+        "cam-0123456789abcdef\n",
+        "cam-0123456789ABCDEF",
+        "cam-0123456789abcde",
+        "cam-0123456789abcdef0",
+        "../cam-0123456789abcdef",
+        str(outside),
+        outside,
+        None,
+        12,
+    ):
+        with pytest.raises(CalibrationFileError, match="not the identifier"):
+            check_camera_id(bad)
+        with pytest.raises(CalibrationFileError):
+            load_calibration_result(bad, tmp_path / "cals")  # type: ignore[arg-type]
+
+    # An active.json that names an absolute path outside the store is refused: the valid
+    # file at that path is not read.
+    root = tmp_path / "cals"
+    res = _exact()
+    save_camera_calibration(res, root)
+    outside.parent.mkdir(parents=True)
+    outside.write_bytes((root / f"{res.calibration_id}.json").read_bytes())
+    for value in (str(outside), res.calibration_id + "\n", res.calibration_id.upper()):
+        (root / ACTIVE_FILE).write_text(json.dumps({"calibration_id": value}), encoding="utf-8")
+        with pytest.raises(CalibrationFileError, match="active.json of the store is not valid"):
+            get_active_calibration_result(root)
+
+
+def test_the_provider_refuses_an_identifier_of_session_json_that_is_not_valid(
+    tmp_path: Path,
+) -> None:
+    """Review I5: the identifier of session.json goes through the same check: the analysis of
+    the record stops with the message; it never reads a file outside the store."""
+    root = tmp_path / "cals"
+    res = _exact()
+    save_camera_calibration(res, root)
+    sess = Session.create(tmp_path / "sessions", "real-session")
+    update_session_calibration_info(sess, str(root / f"{res.calibration_id}.json"))
+    sess.end()
+    sdata = read_session(sess.folder)
+    with pytest.raises(CalibrationFileError, match="not the identifier"):
+        RealCalibrationProvider(root).calibration(sdata, tmp_path, _shot(1, 2))
+
+
+def test_the_store_names_a_changed_newest_file_that_it_does_not_use(tmp_path: Path) -> None:
+    """Review I7: without active.json the newest valid calibration (by created_utc in the
+    file) is active; a changed newest file is not used, and the caller gets a text for it."""
+    root = tmp_path / "cals"
+    old, new = _exact(), _exact("2026-12-20T11:00:00.000000Z")
+    save_camera_calibration(old, root, active=False)
+    p_new = save_camera_calibration(new, root, active=False)
+    assert get_active_calibration_result(root).calibration_id == new.calibration_id
+    data = json.loads(p_new.read_text(encoding="utf-8"))
+    data["optics"]["note"] = "changed by hand"
+    p_new.write_text(json.dumps(data), encoding="utf-8")
+    skipped: list[str] = []
+    assert get_active_calibration_result(root, skipped=skipped).calibration_id == (
+        old.calibration_id
+    )
+    assert len(skipped) == 1 and p_new.name in skipped[0] and "changed" in skipped[0]
+    assert scan_camera_calibrations(root)[1] == skipped
+
+
+def _connect(rig, camera: str, settings: dict | None) -> None:
+    """The connect event of the camera service with these settings (None: no settings)."""
+    from flopshot.cameras.service import CameraEvent
+
+    detail = {"device": {"name": camera, "path": camera, "serial": None}, "settings": settings}
+    rig.core.handle(CameraEvent(camera, "connected", 5, f"Camera {camera} is connected.", detail))
+
+
+def _session_json(rig) -> dict:
+    rig.writer.flush()
+    return json.loads((rig.session.folder / "session.json").read_text(encoding="utf-8"))
+
+
+def test_the_core_checks_the_rotation_at_the_connect_and_links_only_a_calibration_that_applies(
+    tmp_path: Path, home_store: Path
+) -> None:
+    """Review I1 and I8: the rotation of the active calibration is compared with the rotation
+    that each camera reports at the connect. A mismatch gives the warning with the text of
+    the analysis, the status event shows it, and session.json is not linked. A camera without
+    settings counts as rotation 0."""
+    import core_rig
+
+    from flopshot.core import outputs as out
+
+    save_camera_calibration(_exact(rotation={"a": 180, "b": 180}), home_store)
+    rig = core_rig.Rig(tmp_path / "rig")
+    manager = rig.core.calibration
+    assert manager.camera_result is not None and manager.camera_problem is None
+    assert "calibration_id" not in _session_json(rig)  # no camera reported yet
+
+    _connect(rig, "a", None)  # no settings: rotation 0, the calibration has 180
+    warnings = [m for m in rig.messages("warning") if "does not apply" in m]
+    assert len(warnings) == 1
+    assert (
+        "the calibration was made with the rotation 180 degrees, the frames have the "
+        in (warnings[0])
+    )
+    assert "the session is not linked to it" in warnings[0]
+    assert manager.camera_calibration is None
+    event = rig.of(out.CalibrationStatusEvent)[-1]
+    assert "does not apply" in event.camera_problem and event.camera_optics == "provisional"
+    assert "calibration_id" not in _session_json(rig)
+
+    # The same settings again: no second warning.
+    rig.core._write_session_cameras()
+    assert len([m for m in rig.messages("warning") if "does not apply" in m]) == 1
+
+
+def test_the_core_links_the_calibration_when_the_rotation_agrees(
+    tmp_path: Path, home_store: Path
+) -> None:
+    import core_rig
+
+    res = _exact(rotation={"a": 180, "b": 180})
+    save_camera_calibration(res, home_store)
+    rig = core_rig.Rig(tmp_path / "rig")
+    _connect(rig, "a", {**(rig.frames.settings("a") or {}), "rotation": 180})
+    assert rig.core.calibration.camera_calibration.calibration_id == res.calibration_id
+    assert _session_json(rig)["calibration_id"] == res.calibration_id
+    assert not [m for m in rig.messages("warning") if "calibration" in m.lower()]
+
+    # Camera B connects later with another rotation: the warning says that the link stays
+    # and that the analysis refuses the records of the other rotation.
+    _connect(rig, "b", {**(rig.frames.settings("b") or {}), "rotation": 0})
+    (warning,) = [m for m in rig.messages("warning") if "does not apply" in m]
+    assert "camera B" in warning and "the link stays" in warning
+
+
+def test_the_core_gives_the_reason_when_the_active_calibration_cannot_be_read(
+    tmp_path: Path, home_store: Path
+) -> None:
+    """Review I2: an active calibration that cannot be read is not "No camera calibration
+    stored": the start warning and the status event keep the reason."""
+    import core_rig
+
+    from flopshot.core import outputs as out
+
+    res = _exact()
+    path = save_camera_calibration(res, home_store)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["cameras"]["a"]["fx_px"] += 1.0
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    rig = core_rig.Rig(tmp_path / "rig")
+    manager = rig.core.calibration
+    manager.warn_at_start()
+    manager.publish()
+    warnings = rig.messages("warning")
+    assert any(m.startswith("The active camera calibration cannot be read: ") for m in warnings)
+    assert any("changed" in m for m in warnings)
+    assert not any("No camera calibration stored" in m for m in warnings)
+    assert "cannot be read" in rig.of(out.CalibrationStatusEvent)[-1].camera_problem
+
+    # The session calibration gives the same reason.
+    from flopshot.core import commands as cmd
+
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    assert rig.messages("warning")[-1].startswith("The active camera calibration cannot be read")
+
+
+def test_a_rotation_mismatch_does_not_lock_the_ball_gate(tmp_path: Path, home_store: Path) -> None:
+    """Review I3: the rotation check runs before the ball gate is locked."""
+    import core_rig
+
+    from flopshot.core import commands as cmd
+
+    save_camera_calibration(_exact(), home_store)  # rotation 0
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    for c in ("a", "b"):
+        _connect(rig, c, {**(rig.frames.settings(c) or {}), "rotation": 180})
+    rig.run_jobs()
+    before = rig.core.tee_may_open()
+    sent_before = list(rig.link.commands)
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+    assert rig.core.tee_may_open() == before
+    assert rig.link.commands == sent_before
+    assert rig.messages("warning")[-1].startswith("Session calibration not started.")
+
+
+def test_the_reload_from_the_window_checks_the_rotation(tmp_path: Path, home_store: Path) -> None:
+    """Review I1: a calibration that becomes active in the window (ReloadCameraCalibration)
+    is checked against the cameras before the session is linked to it."""
+    import core_rig
+
+    from flopshot.core import commands as cmd
+
+    upright = _exact()
+    turned = _exact("2026-12-20T11:00:00.000000Z", rotation={"a": 180, "b": 180})
+    save_camera_calibration(upright, home_store)
+    rig = core_rig.Rig(tmp_path / "rig")
+    for c in ("a", "b"):
+        _connect(rig, c, {**(rig.frames.settings(c) or {}), "rotation": 0})
+    assert _session_json(rig)["calibration_id"] == upright.calibration_id
+
+    save_camera_calibration(turned, home_store)  # active now, as the window does
+    rig.core.handle(cmd.ReloadCameraCalibration(turned.calibration_id))
+    assert "does not apply" in rig.messages("warning")[-1]
+    assert _session_json(rig)["calibration_id"] == upright.calibration_id
+    assert rig.core.calibration.camera_calibration is None
+
+
+def test_the_badge_shows_the_optics_state_and_a_problem() -> None:
+    """Review I4: a provisional camera calibration is used, and the badge says so."""
+    from flopshot.core.outputs import CalibrationStatusEvent
+    from flopshot.ui.status import calibration_text
+
+    base = {
+        "t_ns": 1,
+        "camera_calibration_id": "cam-0123456789abcdef",
+        "session_cal_active": False,
+        "session_calibration_id": "sc-1",
+        "status": "ok",
+        "distance_m": 0.60,
+    }
+    text, _, tip = calibration_text(CalibrationStatusEvent(**base, camera_optics="provisional"))
+    assert text == "Cal ok 0.60 m (provisional)" and "analysis uses it" in tip
+    assert calibration_text(CalibrationStatusEvent(**base, camera_optics="final"))[0] == (
+        "Cal ok 0.60 m"
+    )
+    no_sc = {**base, "session_calibration_id": None, "camera_optics": "provisional"}
+    assert calibration_text(CalibrationStatusEvent(**no_sc))[0] == "No sess cal (provisional)"
+    text, _, tip = calibration_text(
+        CalibrationStatusEvent(**base, camera_problem="The camera calibration x does not apply")
+    )
+    assert text == "Cam cal problem" and "does not apply" in tip
+
+
+def test_a_second_window_does_not_start_a_second_calculation(rendered, tmp_path: Path) -> None:
+    """Review I6: one camera calculation at a time in the app. A window that is closed during
+    its calculation is shown again by open_calibration."""
+    from ui_rig import UiRig
+
+    from flopshot.ui import calibration_window as cw
+
+    root = tmp_path / "store"
+    folder = _write_pictures(tmp_path / "pics", rendered[:8])
+    rig = UiRig(tmp_path / "ui")
+    first = cw.CalibrationWindow(rig.proxy, calibration_root=root, store=FakeStore({}))
+    second = cw.CalibrationWindow(rig.proxy, calibration_root=root, store=FakeStore({}))
+    old_dialog = cw._DIALOG
+    try:
+        first.uncertainty_check.setChecked(False)
+        first.pair_dir_edit.setText(str(folder))
+        first.run_camera_calibration_from_dir()
+        assert first.camera_job_running
+        second.pair_dir_edit.setText(str(folder))
+        second.run_camera_calibration_from_dir()
+        assert "is being calculated" in second.cam_result_label.text()
+        assert not second.jobs.busy()
+
+        # The window is closed during the job: open_calibration shows the same window.
+        cw._DIALOG = first
+        first.close()
+        assert cw.open_calibration(None, rig.proxy) is first
+
+        assert first.jobs.wait_idle(120.0)
+        assert not first.camera_job_running
+        second.run_camera_calibration_from_dir()
+        assert second.camera_job_running
+        assert second.jobs.wait_idle(120.0)
+    finally:
+        cw._DIALOG = old_dialog
+        for win in (first, second):
+            win.jobs.close()
+            win.close()
         rig.close()
