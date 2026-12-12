@@ -164,7 +164,7 @@ def test_controller_settings_fill_the_editors_with_ranges(
     assert set(editors) == set(default_settings())
     count = editors["flash_count"].widget
     assert isinstance(count, QSpinBox)
-    assert (count.minimum(), count.maximum(), count.value()) == (1, 16, 3)
+    assert (count.minimum(), count.maximum(), count.value()) == (1, 16, 8)
     threshold = editors["radar_threshold"].widget
     assert isinstance(threshold, QDoubleSpinBox)
     assert (threshold.minimum(), threshold.maximum(), threshold.value()) == (1.5, 1000.0, 6.0)

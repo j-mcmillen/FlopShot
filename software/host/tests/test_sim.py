@@ -202,9 +202,10 @@ def test_manual_shot_record(sim: SimServer, make_client: ClientFactory) -> None:
     assert shot.radar_us is None and shot.mic_us is None
     assert shot.settings is not None and shot.settings["flash_count"] == 4
     flash = shot.raw["flash"]
-    assert flash == {"count": 4, "width_us": 12, "period_us": 1500, "delay_us": 200}
+    # The default period of firmware 0.6.1 (controller link 9.5): 1750 us.
+    assert flash == {"count": 4, "width_us": 12, "period_us": 1750, "delay_us": 200}
     fl = shot.flash_us
-    assert len(fl) == 4 and all(b - a == 1500 for a, b in zip(fl, fl[1:], strict=False))
+    assert len(fl) == 4 and all(b - a == 1750 for a, b in zip(fl, fl[1:], strict=False))
     open_b = shot.raw["shutter_b"]["open_us"]
     assert fl[0] >= max(shot.raw["shutter_a"]["open_us"], open_b) + 200
     assert shot.flags["flashes_in_exposure"] is True and shot.flags["aborted"] is False
@@ -396,7 +397,7 @@ def test_restart_resets_the_controller(sim: SimServer, make_client: ClientFactor
     sim.restart()
     assert sim.controller.boot != boot and sim.controller.seq == "idle"
     assert sim.controller.clock.now_us() < 1_000_000
-    assert sim.controller.settings["flash_count"] == 3
+    assert sim.controller.settings["flash_count"] == 8  # the default of firmware 0.6.1
 
 
 def test_console_commands_without_number(sim: SimServer, make_client: ClientFactory) -> None:

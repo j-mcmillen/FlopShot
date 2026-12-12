@@ -1,7 +1,8 @@
 """The command ``flopshot-synth sets``: make the fixed shot sets of the benchmark.
 
     flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
-                        [--profile default|study|all] [--size full|ci] [--scale S] [--count N]
+                        [--profile study|study-7|default|all] [--size full|ci]
+                        [--scale S] [--count N]
     flopshot-synth sets <output folder> --verify
     flopshot-synth sets --list
 

@@ -5,7 +5,10 @@ controller-link.md section 7.4 (``auto_limit_s``). The settings for more than on
 (section 7.7, issue #42) are not simulated. Protocol 3 (firmware 0.5.0, issues #53 and #54)
 adds the five watch and gate settings (``WATCH_SPECS``); the simulator of protocol 2 does
 not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us``
-(``MIC_BLANK_SPECS``, controller-link.md section 9.1).
+(``MIC_BLANK_SPECS``, controller-link.md section 9.1). Firmware 0.6.1 (protocol 4, section
+9.5) adds ``mic_blank`` and changes three defaults: 8 flashes, 1750 us apart, and
+``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
+firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``).
 """
 
 from __future__ import annotations
@@ -109,8 +112,16 @@ def specs(proto: int = 4) -> tuple[SettingSpec, ...]:
 SPEC_BY_NAME = {s.name: s for s in specs(4)}
 
 
+#: The default flash pattern of firmware 0.5.0 and 0.4.0 (and 0.6.0): the simulators of
+#: protocol 3 and 2 use it. The synthetic sessions (protocol 3) thus keep their records.
+OLD_PATTERN: dict[str, int] = {"flash_count": 3, "flash_period_us": 1500}
+
+
 def default_settings(proto: int = 4) -> dict[str, Any]:
-    return {s.name: s.default for s in specs(proto)}
+    values = {s.name: s.default for s in specs(proto)}
+    if proto < 4:
+        values.update(OLD_PATTERN)
+    return values
 
 
 def ranges(proto: int = 4) -> dict[str, list[Any]]:
