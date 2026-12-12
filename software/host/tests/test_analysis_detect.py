@@ -391,7 +391,9 @@ def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None
         179.5,
     )
     assert (club.x, club.y) == pytest.approx((309.5, 139.5))
-    assert club.confidence == 0.5
+    # Detector 1.3.0 (section 7.3.2): a head without a shaft has a confidence below 0.3, the
+    # smallest confidence that the club step uses (1.2.0 gave 0.5).
+    assert club.confidence == 0.25
 
 
 def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:

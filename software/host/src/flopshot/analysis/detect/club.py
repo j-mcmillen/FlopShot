@@ -31,7 +31,10 @@ Steps (all values are first values, section 7.3.2):
    dark face can cut an iron head into parts). The observations:
 
    - A head with one shaft: confidence ``CLUB_CONFIDENCE_SINGLE`` (0.6).
-   - A head without a shaft: confidence ``CLUB_CONFIDENCE_NO_SHAFT`` (0.5).
+   - A head without a shaft: confidence ``CLUB_CONFIDENCE_NO_SHAFT`` (0.25, below the 0.3 that
+     the club step uses: a frame without a club must give no club speed). It is not given if
+     its area is less than ``CLUB_NO_SHAFT_MIN_BALL_AREAS`` ball images, or if it is one round
+     part of the size of a ball (a ball that the ball stage did not find).
    - A head part that touches the lower ends of two shafts or more (within
      ``CLUB_SHAFT_TOUCH_RADII x r``): two head images or more that touch or overlap (the driver
      heads of the long flash sequence). The detector does not separate them: one observation
@@ -87,9 +90,21 @@ CLUB_SHAFT_GAP_RADII = 3.5
 #: Step 6: a part that touches the lower ends of two shafts or more (within this distance,
 #: relative to ``r``) holds two head images or more.
 CLUB_SHAFT_TOUCH_RADII = 0.35
-#: Step 6: the confidences.
+#: Step 6: a head without a shaft has an area of this many ball images or more; else it is not
+#: given (on frames without a club, small parts without a shaft are pieces of balls, of tees and
+#: of round objects).
+CLUB_NO_SHAFT_MIN_BALL_AREAS = 1.0
+#: Step 6: a head without a shaft that is round (smaller / larger second moment this or more)
+#: and not larger than this many ball images (of ``ball_r_max_px``) is a ball that the ball
+#: stage did not find: it is not given. (With a shaft the rule is not used: the lit part of an
+#: iron head can be round, and on the club sets the rule lost 4 to 8 of 30 pairs.)
+CLUB_BALL_ROUND_RATIO = 0.8
+CLUB_BALL_MAX_AREAS = 1.6
+#: Step 6: the confidences. A head without a shaft is below 0.3, the smallest confidence that
+#: the club step uses (``AnalysisSettings.club_confidence_min``): a frame without a club must
+#: not give a club speed.
 CLUB_CONFIDENCE_SINGLE = 0.6
-CLUB_CONFIDENCE_NO_SHAFT = 0.5
+CLUB_CONFIDENCE_NO_SHAFT = 0.25
 CLUB_CONFIDENCE_EDGE = 0.2
 CLUB_CONFIDENCE_MERGED = 0.1
 
@@ -181,6 +196,17 @@ def _shaft_ends(thin: np.ndarray, r: float) -> list[tuple[float, float]]:
     return ends
 
 
+def _round(labels: np.ndarray, stats: np.ndarray, k: int) -> bool:
+    """True if the part ``k`` is round: smaller / larger eigenvalue of its second moments of
+    ``CLUB_BALL_ROUND_RATIO`` or more (a ball image)."""
+    x0, y0 = int(stats[k, cv2.CC_STAT_LEFT]), int(stats[k, cv2.CC_STAT_TOP])
+    w, h = int(stats[k, cv2.CC_STAT_WIDTH]), int(stats[k, cv2.CC_STAT_HEIGHT])
+    m = cv2.moments((labels[y0 : y0 + h, x0 : x0 + w] == k).astype(np.uint8), True)
+    a, b, c = m["mu20"], m["mu11"], m["mu02"]
+    mean, spread = 0.5 * (a + c), math.hypot(0.5 * (a - c), b)
+    return mean + spread > 0.0 and (mean - spread) / (mean + spread) >= CLUB_BALL_ROUND_RATIO
+
+
 def find_clubs(
     image: np.ndarray,
     search: RegionSearch,
@@ -206,6 +232,7 @@ def find_clubs(
     opened = cv2.morphologyEx(pixels, cv2.MORPH_OPEN, _disc(CLUB_OPEN_BALL_RADII * r))
     n, heads, stats, _ = cv2.connectedComponentsWithStats(opened, connectivity=8)
     h, w = image.shape
+    big_ball = CLUB_BALL_MAX_AREAS * math.pi * context.ball_r_max_px**2
     keep = [k for k in range(1, n) if stats[k, cv2.CC_STAT_AREA] >= CLUB_MIN_BALL_AREAS * ball_area]
     if not keep:
         return ()
@@ -243,6 +270,15 @@ def find_clubs(
         edge = x_min == 0 or y_min == 0 or x_max == w - 1 or y_max == h - 1
         if edge and not shafts:
             continue  # the mat, or a piece of a head that is mostly outside the frame
+        if not shafts and xs.size < CLUB_NO_SHAFT_MIN_BALL_AREAS * ball_area:
+            continue  # a piece of a ball, a tee or a round object
+        if (
+            not shafts
+            and len(parts) == 1
+            and xs.size <= big_ball
+            and _round(heads, stats, parts[0])
+        ):
+            continue  # a ball that the ball stage did not find
         if len(shafts) >= 2 or any(touching[k] >= 2 for k in parts):
             confidence = CLUB_CONFIDENCE_MERGED
         elif edge:

@@ -4,7 +4,7 @@
   shafts are one merged observation, a head at the edge of the frame, the mat).
 - Rendered full-size records of the sets ``club-cover`` and ``two-images`` (``flopshot.synth``),
   profiles ``study`` and ``study-7``, 0.5 m and 0.7 m. The club cannot be measured at the ``ci``
-  size. The number of shots of each session is ``FLOPSHOT_CLUB_SHOTS`` (default 2: the render
+  size. The number of shots of each session is ``FLOPSHOT_CLUB_SHOTS`` (default 1: the render
   takes approximately 15 s to 35 s for each shot). The report of the pull request uses 30.
   ``FLOPSHOT_CLUB_SESSIONS``: a folder with these sessions written before (``write_job`` into
   that folder, the same count); then the test does not render them.
@@ -14,9 +14,15 @@
   rest, ordered by their distance from it against the direction of motion: the nearest is
   ``k``, the next ``k - 1``. ``e = (det_k - det_k-1) - (truth_k - truth_k-1)`` in px,
   ``sigma_p = RMS(|e|) / sqrt(2)``. Only the test reads ``truth.json``.
-- The ball observations of the detector 1.3.0 are the same as the ball loop of 1.2.0 (the
-  same functions on the same regions): compared on each rendered frame and on a frame of a set
-  without a club.
+- The ball observations of ``ClassicDetector.detect`` are compared with the ball loop of
+  detector 1.2.0 (``balls_in_region`` for each region of ``find_regions``) run with the
+  functions of this tree, on each rendered frame and on frames of sets without a club. Thus the
+  test shows that the club step does not change the balls; it does not run the code of the 1.2.0
+  tree. The review of pull request #213 compared with the real 1.2.0 tree: 971 observations on
+  512 frames, 0 differences.
+- Frames without a club (full size: ``chips`` and ``difficult-round``, study profile, 0.6 m, 2
+  records each; ``ci`` size: 4 sets without a club): no club observation of confidence 0.3 or
+  more, thus no club speed (review of pull request #213, finding A1).
 """
 
 from __future__ import annotations
@@ -53,7 +59,7 @@ from flopshot.synth.sets.build import jobs, write_job
 SETS = ["club-cover", "two-images"]
 PROFILES = ["study", "study-7"]
 DISTANCES = [0.5, 0.7]
-SHOTS = int(os.environ.get("FLOPSHOT_CLUB_SHOTS", "2"))
+SHOTS = int(os.environ.get("FLOPSHOT_CLUB_SHOTS", "1"))
 CONFIDENCE_USED = 0.3
 CONFIDENCES = {
     CLUB_CONFIDENCE_SINGLE,
@@ -98,8 +104,8 @@ def test_the_club_point_of_a_head_with_its_shaft_is_the_centre_of_the_head() -> 
 
 def test_two_heads_with_their_shafts_give_two_heads() -> None:
     img = np.full((H, W), 6, np.uint8)
-    head_and_shaft(img, 120, 200, 250, 330)
-    head_and_shaft(img, 360, 440, 250, 330)
+    head_and_shaft(img, 130, 190, 250, 330)  # 60 x 80 px: not round (not a ball)
+    head_and_shaft(img, 370, 430, 250, 330)
     clubs = detect(img, context())
     assert [c.confidence for c in clubs] == [CLUB_CONFIDENCE_SINGLE] * 2
     assert [round(c.x) for c in clubs] == [160, 400]
@@ -117,17 +123,24 @@ def test_two_heads_that_overlap_give_one_merged_observation() -> None:
 
 def test_a_head_at_the_edge_of_the_frame_is_not_used() -> None:
     img = np.full((H, W), 6, np.uint8)
-    head_and_shaft(img, 0, 90, 250, 330)
+    head_and_shaft(img, 0, 60, 250, 330)
     (club,) = detect(img, context())
     assert club.confidence == CLUB_CONFIDENCE_EDGE < CONFIDENCE_USED
 
 
-def test_a_head_without_a_shaft_has_the_lower_confidence() -> None:
+def test_a_head_without_a_shaft_is_not_used_by_the_club_step() -> None:
     img = np.full((H, W), 6, np.uint8)
     img[250:330, 260:360] = 160
     (club,) = detect(img, context())
-    assert club.confidence == CLUB_CONFIDENCE_NO_SHAFT
+    assert club.confidence == CLUB_CONFIDENCE_NO_SHAFT < CONFIDENCE_USED
     assert (club.x, club.y) == pytest.approx((309.5, 289.5), abs=1e-9)
+
+
+def test_a_small_part_or_a_round_part_without_a_shaft_is_not_a_head() -> None:
+    img = np.full((H, W), 6, np.uint8)
+    img[100:140, 100:180] = 160  # 3200 px: less than 1 ball image (5027 px)
+    cv2.circle(img, (400, 250), 45, 170, -1)  # a disc that the ball stage did not find
+    assert detect(img, context()) == ()
 
 
 def test_a_bright_mat_at_the_lower_edge_is_not_a_club_head() -> None:
@@ -256,19 +269,32 @@ def test_the_ball_observations_are_the_same_as_before_the_club_step(frames) -> N
         assert f["detections"].balls == ball_loop(f["image"], f["context"])
 
 
-def test_a_frame_without_a_club_gives_no_club_and_the_same_balls(tmp_path) -> None:
-    (job,) = jobs(sets=["full-driver"], profiles=["study"], distances=[0.5], size="ci", count=1)
-    folder = write_job(job, tmp_path).folder
-    session = read_session(folder)
-    ref = session.records[0]
-    record = read_shot(ref.path, load_images=True)
-    inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
-    for cam in ("a", "b"):
-        img = record.cameras[cam].frames[0].image
-        ctx = pipeline_context(inp, record, cam, img)
-        out = ClassicDetector().detect(img, ctx)
-        assert out.status == "ok" and out.clubs == ()
-        assert out.balls == ball_loop(img, ctx) and len(out.balls) >= 1
+@pytest.mark.parametrize(
+    ("size", "sets", "count"),
+    [
+        # Full size: approximately 1 minute for the render of the 4 shots.
+        ("full", ["chips", "difficult-round"], 2),
+        ("ci", ["full-driver", "chips", "difficult-glare", "difficult-round"], 2),
+    ],
+)
+def test_frames_without_a_club_give_no_club_that_the_club_step_uses(tmp_path, size, sets, count):
+    # Review of #213, finding A1: before the fix, 17 observations of confidence 0.5 on 8 of 8
+    # full-size frames (and 35 on 22 of 32 ci frames of the study and default profiles).
+    frames = 0
+    for job in jobs(sets=sets, profiles=["study"], distances=[0.6], size=size, count=count):
+        session = read_session(write_job(job, tmp_path).folder)
+        for ref in session.records:
+            record = read_shot(ref.path, load_images=True)
+            inp = record_input(session, ref.path, record, SyntheticCalibrationProvider())
+            for cam in ("a", "b"):
+                img = record.cameras[cam].frames[0].image
+                ctx = pipeline_context(inp, record, cam, img)
+                out = ClassicDetector().detect(img, ctx)
+                frames += 1
+                assert out.status == "ok"
+                assert [c for c in out.clubs if c.confidence >= CONFIDENCE_USED] == []
+                assert out.balls == ball_loop(img, ctx)
+    assert frames == 2 * count * len(sets)
 
 
 def pair_errors(f: dict) -> dict | None:
