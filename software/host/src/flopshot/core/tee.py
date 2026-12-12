@@ -301,6 +301,8 @@ class FeedResult:
     epoch: int = 0
     #: (camera, frame time ns, zone mean) of each frame (the index test).
     means: tuple[tuple[CameraId, int, float | None], ...] = ()
+    #: Latest decoded image per camera when watch illumination was active.
+    lit_images: tuple[tuple[CameraId, int, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1352,18 +1354,22 @@ class TeeManager:
         def job() -> FeedResult:
             views: list[TeeView] = []
             means: list[tuple[CameraId, int, float | None]] = []
+            lit_imgs: list[tuple[CameraId, int, Any]] = []
             t_last = 0.0
             for it in items:
                 image = frame_image(it.frame)
                 if image is None:
                     continue
                 t = it.frame.t_ns / 1e9
-                views.append(watcher.feed(it.camera, t, image, it.lit))
+                view = watcher.feed(it.camera, t, image, it.lit)
+                views.append(view)
                 if it.lit is not None:
                     means.append((it.camera, it.frame.t_ns, zone_mean(image, zones.get(it.camera))))
+                if it.lit is True or view.flash_seen is True:
+                    lit_imgs.append((it.camera, it.frame.t_ns, image))
                 t_last = max(t_last, t)
             status = watcher.status(t_last) if views else None
-            return FeedResult(tuple(views), status, run_id, epoch, tuple(means))
+            return FeedResult(tuple(views), status, run_id, epoch, tuple(means), tuple(lit_imgs))
 
         self._submit(TAG_FEED, job)
 
@@ -1413,6 +1419,8 @@ class TeeManager:
         if run is not None:
             self._keep_means(run, result.means)
             self._check_flash(run, result.views)
+        if result.lit_images and hasattr(self.core, "on_lit_watch_images"):
+            self.core.on_lit_watch_images(result.lit_images)
         self._gate_decision()
         self.publish()
 

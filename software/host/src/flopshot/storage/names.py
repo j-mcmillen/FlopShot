@@ -26,6 +26,8 @@ EVENTS_JSONL = "events.jsonl"
 LINK_LOG = "link.log"
 RECORDS_DIR = "records"
 ORPHANS_DIR = "orphans"
+CALIBRATIONS_DIR = "calibrations"
+CALIBRATION_KIND = "calibration"
 
 SHOT_JSON = "shot.json"
 MISSED_JSON = "missed.json"
@@ -36,6 +38,8 @@ DETECTOR_NPY = "detector.npy"
 TRUTH_JSON = "truth.json"
 """The truth of a synthetic record (shot record format, section 13). Only the generator
 (``flopshot.synth``) writes it; the analysis never reads it."""
+CALIBRATION_JSON = "calibration.json"
+FIXTURE_JSON = "fixture.json"
 ANALYSIS_JSON = "analysis.json"
 """The first analysis result of a shot record (shot record format, section 12.1). A newer
 result is ``analysis_<n>.json`` (section 12.2, ``flopshot.storage.results``)."""
@@ -46,6 +50,7 @@ ENCODINGS = (PNG_GRAY8, JPEG)
 CAMERAS = ("a", "b")
 
 _RECORD_RE = re.compile(r"^(\d{4,})_(shot|missed)(\.partial)?$")
+_CALIBRATION_RE = re.compile(r"^(\d{4,})_calibration(\.partial)?$")
 
 
 def sanitise_name(name: str) -> str:
@@ -100,6 +105,31 @@ def parse_record_folder(name: str) -> RecordName | None:
 
 def record_path(session_folder: Path, number: int, kind: str, partial: bool = False) -> Path:
     return Path(session_folder) / RECORDS_DIR / record_folder_name(number, kind, partial)
+
+
+def calibration_folder_name(number: int, partial: bool = False) -> str:
+    """``0001_calibration``; 4 digits, more digits after 9999 (section 6.5)."""
+    if number < 1:
+        raise ValueError(f"bad calibration number {number}")
+    return f"{number:04d}_{CALIBRATION_KIND}" + (PARTIAL_SUFFIX if partial else "")
+
+
+@dataclass(frozen=True, slots=True)
+class CalibrationName:
+    number: int
+    partial: bool
+
+
+def parse_calibration_folder(name: str) -> CalibrationName | None:
+    """The parts of a calibration record folder name, or None."""
+    m = _CALIBRATION_RE.match(name)
+    if m is None:
+        return None
+    return CalibrationName(int(m.group(1)), m.group(2) is not None)
+
+
+def calibration_path(session_folder: Path, number: int, partial: bool = False) -> Path:
+    return Path(session_folder) / CALIBRATIONS_DIR / calibration_folder_name(number, partial)
 
 
 def image_extension(encoding: str) -> str:

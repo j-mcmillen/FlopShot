@@ -44,6 +44,7 @@ SHOTS_CSV = "shots.csv"
 SUMMARY_CSV = "summary.csv"
 CENTRES_CSV = "centres.csv"
 CENTRE_CHECK_CSV = "centre_check.csv"
+CALIBRATION_CSV = "calibration.csv"
 REPORT_HTML = "report.html"
 
 #: vision-plan.md section 7, "No second source for a real ball that moves": each report
@@ -556,6 +557,7 @@ def report_html(
     summary: Sequence[SummaryRow],
     checks: Sequence[CentreCheck],
     created_utc: str | None = None,
+    calibration_rows: Sequence[Any] | None = None,
 ) -> str:
     total = sum(s.records for s in run.sessions)
     out = [
@@ -606,6 +608,16 @@ def report_html(
             out.append(_target_table(rows))
             out.append(_error_table(rows))
     out.append(_centre_section(run, checks))
+    if calibration_rows:
+        out.append("<h2>Vision 3 calibration first targets</h2>")
+        out.append("<table><tr><th>Case</th><th>Kind</th><th>Pass</th><th>Detail</th></tr>")
+        for r in calibration_rows:
+            verdict = "yes" if getattr(r, "passed", False) else "no"
+            out.append(
+                f"<tr><td>{_e(str(r.case))}</td><td>{_e(str(r.kind))}</td>"
+                f"<td>{verdict}</td><td>{_e(str(r.detail or r.movement_got or ''))}</td></tr>"
+            )
+        out.append("</table>")
     out += [
         "<h2>Files</h2>",
         "<ul>",
@@ -622,7 +634,13 @@ def report_html(
     return "\n".join(out)
 
 
-def write_report(run: BenchmarkRun, out: Path, *, created_utc: str | None = None) -> list[Path]:
+def write_report(
+    run: BenchmarkRun,
+    out: Path,
+    *,
+    created_utc: str | None = None,
+    calibration_rows: Sequence[Any] | None = None,
+) -> list[Path]:
     """Write the report files into ``out`` (made if necessary). Returns the paths."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
@@ -633,8 +651,12 @@ def write_report(run: BenchmarkRun, out: Path, *, created_utc: str | None = None
         SUMMARY_CSV: summary_csv(summary),
         CENTRES_CSV: centres_csv(run),
         CENTRE_CHECK_CSV: centre_check_csv(checks),
-        REPORT_HTML: report_html(run, summary, checks, created_utc),
+        REPORT_HTML: report_html(run, summary, checks, created_utc, calibration_rows),
     }
+    if calibration_rows is not None:
+        from flopshot.calibration.benchmark import calibration_csv
+
+        files[CALIBRATION_CSV] = calibration_csv(calibration_rows)
     paths = []
     for name, text in files.items():
         path = out / name

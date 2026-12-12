@@ -41,7 +41,14 @@ from PySide6.QtWidgets import (
 
 from flopshot.core import commands as cmd
 from flopshot.storage.session import default_data_root
-from flopshot.ui import browser_window, firmware_view, preview_window, settings_window, style
+from flopshot.ui import (
+    browser_window,
+    calibration_window,
+    firmware_view,
+    preview_window,
+    settings_window,
+    style,
+)
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.fault_window import FaultWindow
 from flopshot.ui.firmware_panel import FirmwareUpdateControl
@@ -249,9 +256,12 @@ class MainWindow(QMainWindow):
         # The shot browser opens also without a session and while a session records.
         self.browser_action = QAction("Shot browser...", self)
         self.browser_action.triggered.connect(self.open_browser)
+        self.calibration_action = QAction("Calibration...", self)
+        self.calibration_action.triggered.connect(self.open_calibration)
         tools.addAction(self.settings_action)
         tools.addAction(self.preview_action)
         tools.addAction(self.browser_action)
+        tools.addAction(self.calibration_action)
         connection = bar.addMenu("&Connection")
         for target, text in (
             ("controller", "Connect the controller again"),
@@ -288,7 +298,9 @@ class MainWindow(QMainWindow):
         ev.app_ended.connect(self.on_app_ended)
         ev.tee_event.connect(self.status_row.set_tee)
         ev.tee_watch_sent.connect(self.on_tee_watch_sent)
+        ev.calibration_status.connect(self.on_calibration_status)
         self.status_row.reconnect.connect(self.reconnect)
+        self.status_row.calibration_clicked.connect(self.open_calibration)
         self.labels_bar.current_changed.connect(self.on_current_selected)
         self.labels_bar.apply_requested.connect(
             lambda: self.on_button(Action.APPLY)  # same as key L
@@ -625,6 +637,12 @@ class MainWindow(QMainWindow):
             return
         if preview_window.open_preview(self, self.proxy) is None:
             self.messages.add("info", "", "No session: the setup preview did not open.")
+
+    def open_calibration(self) -> None:
+        calibration_window.open_calibration(self, self.proxy)
+
+    def on_calibration_status(self, event: Any) -> None:
+        self.status_row.set_calibration(event)
 
     # ================================================================== core events
 

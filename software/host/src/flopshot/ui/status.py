@@ -323,6 +323,51 @@ def disk_min_text(status: Any | None) -> str:
     return disk_amount(status.free_gb).split()[0]
 
 
+def calibration_text(cal: Any | None) -> tuple[str, str, str]:
+    """Return ``(badge_text, colour, tooltip)`` for calibration and movement state."""
+    if cal is None:
+        return "Calibration", style.NEUTRAL, "Open camera and session calibration."
+    if getattr(cal, "movement", "") == "moved":
+        return (
+            "UNIT MOVED",
+            style.FAIL,
+            "Unit moved after session calibration. Click to run session calibration again.",
+        )
+    if getattr(cal, "session_cal_active", False):
+        return (
+            "Calibrating...",
+            style.WARNING,
+            "Session calibration active: ball gate locked until fixture removed.",
+        )
+    cid = getattr(cal, "camera_calibration_id", None)
+    if not cid:
+        return (
+            "No cam cal",
+            style.WARNING,
+            "No camera calibration exists. Click Tools -> Calibration to calibrate.",
+        )
+    sc_id = getattr(cal, "session_calibration_id", None)
+    status = getattr(cal, "status", None)
+    dist = getattr(cal, "distance_m", None)
+    if not sc_id:
+        return (
+            "No sess cal",
+            style.NEUTRAL,
+            f"Camera calibration {cid} active; no session calibration.",
+        )
+    dist_txt = f" {dist:.2f} m" if isinstance(dist, (int, float)) else ""
+    if status == "ok":
+        return (
+            f"Cal ok{dist_txt}",
+            style.OK,
+            getattr(cal, "text", "") or f"Session calibration {sc_id}",
+        )
+    if status == "warning":
+        reasons = ", ".join(getattr(cal, "reasons", ()) or ())
+        return f"Cal warn{dist_txt}", style.WARNING, reasons or f"Session calibration {sc_id}"
+    return "Cal fail", style.FAIL, getattr(cal, "text", "") or "Session calibration failed"
+
+
 # ---------------------------------------------------------------- widgets
 
 
@@ -372,6 +417,7 @@ class StatusRow(QFrame):
     row gives the time for automatic extensions.)"""
 
     reconnect = Signal(str)  # "controller", "a" or "b"
+    calibration_clicked = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -381,6 +427,7 @@ class StatusRow(QFrame):
         self.maybe_armed_until_s: float | None = None
         self.tee: Any | None = None
         self.disk: Any | None = None
+        self.cal_status: Any | None = None
         #: The core message of an arm request that did not arm, after the last ``ArmState``
         #: (review note N13), or "".
         self.arm_not_sent = ""
@@ -402,6 +449,9 @@ class StatusRow(QFrame):
         self.tee_label = TeeBadge()
         self.arm_label = ArmBadge()
         self.disk_label = cast(ElidedLabel, _badge(12))
+        self.cal_button = ElidedButton("Calibration", min_text="Cal")
+        self.cal_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cal_button.clicked.connect(self.calibration_clicked.emit)
         self.reconnect_buttons: dict[str, ElidedButton] = {}
         for column, (target, label) in enumerate(
             (
@@ -420,6 +470,7 @@ class StatusRow(QFrame):
             layout.addWidget(button, 1, column)
         layout.setColumnStretch(3, 1)  # the free space is between the connections and the arm
         layout.addWidget(self.disk_label, 0, 3, Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self.cal_button, 1, 3, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.tee_label, 0, 4, 2, 1)
         layout.addWidget(self.arm_label, 0, 5, 2, 1)
         self.refresh()
@@ -458,10 +509,21 @@ class StatusRow(QFrame):
         self.tee = event
         self._refresh_arm()
 
+    def set_calibration(self, event: Any) -> None:
+        """Update the calibration and movement indicator."""
+        self.cal_status = event
+        self._refresh_cal()
+
     def clear(self, maybe_armed_until_s: float | None = None) -> None:
         """No session. ``maybe_armed_until_s``: the arm of the last session that can still
         be on (``AppProxy.maybe_armed_until_s``)."""
-        self.link_status, self.arm, self.tee, self.disk = None, None, None, None
+        self.link_status, self.arm, self.tee, self.disk, self.cal_status = (
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
         self.arm_not_sent = ""
         self.maybe_armed_until_s = maybe_armed_until_s
         self.cameras = {"a": None, "b": None}
@@ -480,7 +542,14 @@ class StatusRow(QFrame):
             text, colour = camera_text(camera, status)
             _set_badge(label, text, colour, "" if status is None else status.text)
         self._refresh_disk()
+        self._refresh_cal()
         self._refresh_arm()
+
+    def _refresh_cal(self) -> None:
+        text, colour, tip = calibration_text(self.cal_status)
+        self.cal_button.setText(text)
+        self.cal_button.setToolTip(tip)
+        self.cal_button.setStyleSheet(style.button_css(colour))
 
     def _refresh_disk(self) -> None:
         text, colour = disk_text(self.disk)

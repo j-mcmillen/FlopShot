@@ -133,6 +133,7 @@ class UiEvents(QObject):
     opengolfsim_status = Signal(object)
     # The firmware update (issue #195): the answer of the core to ReleaseController.
     controller_released = Signal(object)
+    calibration_status = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -162,6 +163,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "TeeEvent": "tee_event",
     "OpenGolfSimStatus": "opengolfsim_status",
     "ControllerReleased": "controller_released",
+    "CalibrationStatusEvent": "calibration_status",
 }
 
 
@@ -191,6 +193,7 @@ class AppProxy(QObject):
         self._camera_status: dict[str, Any] = {}
         self._tee_event: Any = None
         self._tee_watch: Any = None
+        self._calibration_status: Any = None
         #: The last ``SetTeeWatch`` that this proxy sent and the app clock time until which a
         #: ``TeeEvent`` with other settings is taken as older than it.
         self._tee_watch_sent: tuple[Any, int] | None = None
@@ -245,6 +248,11 @@ class AppProxy(QObject):
         return self._tee_event
 
     @property
+    def calibration_status(self) -> Any:
+        """The last ``CalibrationStatusEvent`` of the session, or None."""
+        return self._calibration_status
+
+    @property
     def tee_watch(self) -> Any:
         """The tee watcher settings of this session, or None (the core default: the tee
         watcher is off): the last ``SetTeeWatch`` that the proxy sent to the core, or the
@@ -289,6 +297,7 @@ class AppProxy(QObject):
         self._tee_event = None
         self._tee_watch = None
         self._tee_watch_sent = None
+        self._calibration_status = None
         self._state = "starting"
         try:
             app = self._factory(params, [self.queue.put])
@@ -425,6 +434,8 @@ class AppProxy(QObject):
         elif type(item).__name__ == "TeeEvent":
             self._tee_event = item
             self._take_tee_watch(item)
+        elif type(item).__name__ == "CalibrationStatusEvent":
+            self._calibration_status = item
         elif type(item).__name__ == "CameraStatus":
             camera = getattr(item, "camera", None)
             if isinstance(camera, str):
@@ -460,6 +471,7 @@ class AppProxy(QObject):
         self._tee_event = None
         self._tee_watch = None
         self._tee_watch_sent = None
+        self._calibration_status = None
 
     def dispatch(self, item: object) -> None:
         name = SIGNAL_FOR_TYPE.get(type(item).__name__)
