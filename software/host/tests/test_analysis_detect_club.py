@@ -256,8 +256,14 @@ def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
         h, w = f["image"].shape
         for c in d.clubs:
             assert c.confidence in CONFIDENCES
-            # Step 3: the ball pixels are not club pixels, thus no club point is in a ball.
-            assert all(math.hypot(c.x - b.x, c.y - b.y) > b.r for b in d.balls)
+            # Step 3: the ball pixels are not club pixels, thus no club point is in a ball of
+            # the ball loop. A ball at rest of step 11 (version 1.4.0) is in a region with
+            # head exposures: a head part around it can have its centroid inside the circle
+            # (3 of the 480 frames of the 30-shot sessions, integration of Vision 6).
+            inside = [b for b in d.balls if math.hypot(c.x - b.x, c.y - b.y) <= b.r]
+            if inside:
+                loop = ball_loop(f["image"], f["context"])
+                assert all(b.merged and b not in loop for b in inside)
             assert -0.5 <= c.box_x_min < c.x < c.box_x_max <= w - 0.5
             assert -0.5 <= c.box_y_min < c.y < c.box_y_max <= h - 0.5
 
