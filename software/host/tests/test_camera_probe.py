@@ -8,12 +8,19 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from fake_camera import FakeControls, FakeDevice, FakeWorld
+from fake_camera import (  # fast_empty_reads: an autouse fixture
+    REAL_EMPTY_READ_MIN_S,
+    FakeControls,
+    FakeDevice,
+    FakeWorld,
+    fast_empty_reads,  # noqa: F401
+)
 
 from flopshot.cameras.devices import CameraDevice
+from flopshot.cameras.models import CAMERA_MODELS, FocusMeaning, flag_name
 from flopshot.cameras.opencv_capture import fourcc_code, fourcc_text
 from flopshot.cameras.probe import controls as ctl
-from flopshot.cameras.probe import measure, report, runner, trigger
+from flopshot.cameras.probe import focus, measure, report, runner, trigger
 from flopshot.cameras.probe.frames import analyse, jpeg_components, mean_level
 from flopshot.cameras.probe.measure import OpenCamera, apply_mode, measure_mode
 from flopshot.cameras.probe.modes import (
@@ -39,6 +46,20 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trigger, "WATCH_S", 0.4)
     monkeypatch.setattr(trigger, "QUIET_S", 0.15)
     monkeypatch.setattr(trigger, "RESUME_S", 2.0)
+
+
+# The two camera models of models.py. Each fake camera gives frames only with the stream flag
+# of its model: the old code (stream mode = Focus Auto for each camera) fails the 0C45:636D
+# cases.
+MODELS = ["32E4:9281", "0C45:636D"]
+
+
+def fake_of(model: str, **kwargs: object) -> tuple[FakeDevice, FocusMeaning]:
+    vid, pid = model.split(":")
+    meaning = CAMERA_MODELS[(vid, pid)].meaning()
+    if model == "0C45:636D":
+        return FakeDevice.model_0c45(**kwargs), meaning  # type: ignore[arg-type]
+    return FakeDevice("a", **kwargs), meaning  # type: ignore[arg-type]
 
 
 # ----- statistics --------------------------------------------------------------------------
@@ -309,60 +330,78 @@ def test_exposure_and_gain_change_the_brightness(fast: None) -> None:
     assert result["exposure_check"]["verdict"] == "no change"
 
 
-def test_restore_device_sets_changed_controls_back_and_focus_to_auto() -> None:
-    device = FakeDevice("a")
+@pytest.mark.parametrize("model", MODELS)
+def test_restore_device_sets_changed_controls_back_and_focus_to_the_stream_flag(
+    model: str,
+) -> None:
+    device, meaning = fake_of(model)
     controls = FakeControls(device)
-    device.controls["focus"][1] = FLAG_MANUAL  # the camera starts in trigger mode
+    device.controls["focus"][1] = meaning.trigger_flag  # the camera starts in trigger mode
     before = controls.read_all()
     controls.set("exposure", -11, FLAG_MANUAL)
     controls.set("gain", 90, FLAG_MANUAL)
-    actions = ctl.restore_device(controls, before)
+    actions = ctl.restore_device(controls, before, meaning)
     assert {a["control"] for a in actions} == {"exposure", "gain", "focus"}
     assert all(a["ok"] for a in actions)
-    assert device.state()["exposure"] == (-6, FLAG_AUTO)
+    assert device.state()["exposure"] == (-6, FLAG_AUTO)  # the exposure flag keeps its meaning
     assert device.state()["gain"] == (10, FLAG_MANUAL)
-    assert device.state()["focus"] == (1, FLAG_AUTO)
+    assert device.state()["focus"] == (1, meaning.stream_flag)
+    assert not device.trigger_mode
     assert device.state()["low_light_compensation"] == (1, FLAG_MANUAL)  # never set
-    assert ctl.restore_device(controls, before) == []
+    assert ctl.restore_device(controls, before, meaning) == []
 
 
-def test_restore_device_sets_focus_to_auto_if_its_first_reading_failed() -> None:
+def test_restore_device_of_an_unknown_model_gives_focus_its_first_flags() -> None:
+    device = FakeDevice.model_0c45()
+    controls = FakeControls(device)
+    before = controls.read_all()  # Focus Manual: the stream mode of this camera
+    device.controls["focus"][1] = FLAG_AUTO
+    actions = ctl.restore_device(controls, before, None)
+    assert actions == [{"control": "focus", "value": 1, "flags": FLAG_MANUAL, "ok": True}]
+    assert not device.trigger_mode
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_restore_device_sets_the_stream_flag_if_the_first_reading_failed(model: str) -> None:
     from flopshot.cameras.windows.dshow import ControlState
 
-    device = FakeDevice("a")
+    device, meaning = fake_of(model)
+    stream, trigger_flag = meaning.stream_flag, meaning.trigger_flag
     controls = FakeControls(device)
     before = controls.read_all()
     before["focus"] = ControlState("focus", "fake", default=1, error="Get failed")
-    device.controls["focus"][1] = FLAG_MANUAL  # trigger mode
-    actions = ctl.restore_device(controls, before)
-    assert actions == [{"control": "focus", "value": 1, "flags": FLAG_AUTO, "ok": True}]
+    device.controls["focus"][1] = trigger_flag  # trigger mode
+    actions = ctl.restore_device(controls, before, meaning)
+    assert actions == [{"control": "focus", "value": 1, "flags": stream, "ok": True}]
     assert not device.trigger_mode
-    assert ctl.restore_device(controls, before) == []  # focus is in auto now
+    assert ctl.restore_device(controls, before, meaning) == []  # stream mode now
 
     # Also if the reading now fails: the default of the recorded state gives the value.
     class NoReadAll(FakeControls):
         def read_all(self) -> dict:
             raise OSError("read failed")
 
-    device.controls["focus"][1] = FLAG_MANUAL
-    actions = ctl.restore_device(NoReadAll(device), before)
+    device.controls["focus"][1] = trigger_flag
+    actions = ctl.restore_device(NoReadAll(device), before, meaning)
     assert actions[-1]["control"] == "focus" and actions[-1]["ok"] is True
     assert not device.trigger_mode
     # No recorded focus at all: the value comes from Get.
-    device.controls["focus"][1] = FLAG_MANUAL
+    device.controls["focus"][1] = trigger_flag
     del before["focus"]
-    actions = ctl.restore_device(NoReadAll(device), before)
-    assert actions[-1] == {"control": "focus", "value": 1, "flags": FLAG_AUTO, "ok": True}
+    actions = ctl.restore_device(NoReadAll(device), before, meaning)
+    assert actions[-1] == {"control": "focus", "value": 1, "flags": stream, "ok": True}
     assert not device.trigger_mode
 
 
-def test_ensure_stream_mode() -> None:
-    device = FakeDevice("a")
+@pytest.mark.parametrize("model", MODELS)
+def test_ensure_stream_mode(model: str) -> None:
+    device, meaning = fake_of(model)
     controls = FakeControls(device)
-    assert ctl.ensure_stream_mode(controls) is None
-    device.controls["focus"][1] = FLAG_MANUAL
-    assert ctl.ensure_stream_mode(controls) is not None
+    assert ctl.ensure_stream_mode(controls, meaning) is None
+    device.controls["focus"][1] = meaning.trigger_flag
+    assert ctl.ensure_stream_mode(controls, meaning) is not None
     assert not device.trigger_mode
+    assert device.controls["focus"][1] == meaning.stream_flag
 
 
 def test_mapping_check_finds_the_device_of_the_index() -> None:
@@ -379,49 +418,116 @@ def test_mapping_check_finds_the_device_of_the_index() -> None:
 # ----- trigger mode ------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize("backend", ["DSHOW", "MSMF"])
-def test_trigger_check_frames_stop_and_come_back(fast: None, backend: str) -> None:
-    device = FakeDevice("a")
+@pytest.mark.parametrize("with_controls", [True, False])
+def test_trigger_check_frames_stop_and_come_back(
+    fast: None, backend: str, model: str, with_controls: bool
+) -> None:
+    # The 0C45:636D fake gives an empty frame each 0.1 s in trigger mode (CAP_DSHOW): such a
+    # frame is not a frame of the camera.
+    device, meaning = fake_of(model, trigger_wait_s=0.1)
     world = FakeWorld({backend: {0: device}})
-    controls = FakeControls(device)
+    controls = FakeControls(device) if with_controls else None
     with OpenCamera(world.open, 0, backend) as cam:
         apply_mode(cam.cap, backend, Mode("MJPG", 64, 40, 60, "test"))
-        result = trigger.trigger_check(cam, backend, controls)
-    assert result["trigger_mode_confirmed"] is True
-    assert result["frames_stopped_with"] == [f"OpenCV {backend}"]
-    assert result["attempts"][0]["focus_after_set"]["device"]["auto"] is False
+        result = trigger.trigger_check(cam, backend, controls, meaning)
+    assert result["frames_stopped"] is True
+    assert "trigger_mode_confirmed" not in result  # only the stop of the frames is measured
+    assert result["frames_stopped_note"] == trigger.FRAMES_STOPPED_NOTE
+    # The device call first (it stopped the frames of the real cameras), else OpenCV.
+    method = result["attempts"][0]["method"]
+    assert method.startswith("device") if with_controls else method == f"OpenCV {backend}"
+    assert result["frames_stopped_with"] == [method] and len(result["attempts"]) == 1
+    if with_controls:
+        after_set = result["attempts"][0]["focus_after_set"]["device"]
+        assert after_set["stream"] is False and after_set["flags"] == meaning.trigger_flag
+    if model == "0C45:636D" and backend == "DSHOW":
+        assert result["attempts"][0]["watch"]["empty_frames"] >= 2
     assert result["stream_resumed"] is True
-    assert device.state()["focus"] == (1, FLAG_AUTO)
+    assert device.state()["focus"] == (1, meaning.stream_flag)
 
 
-def test_trigger_check_uses_device_method_if_opencv_fails(fast: None) -> None:
-    device = FakeDevice("a")
+def test_trigger_check_of_an_unknown_model_is_not_done(fast: None) -> None:
+    device = FakeDevice.model_0c45()
     world = FakeWorld({"DSHOW": {0: device}})
     with OpenCamera(world.open, 0, "DSHOW") as cam:
-        cam.cap._set = lambda prop, value: False  # type: ignore[attr-defined]
-        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
-    assert [a["method"] for a in result["attempts"]][1].startswith("device")
-    assert result["frames_stopped_with"] == [result["attempts"][1]["method"]]
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device), None)
+    assert "not known" in result["error"] and "attempts" not in result
+    assert device.state()["focus"] == (1, FLAG_MANUAL) and not device.trigger_mode
+
+
+class IgnoredFocusControls(FakeControls):
+    """The device call of Focus changes nothing (the frames go on)."""
+
+    def set(self, name: str, value: int, flags: int) -> None:
+        if name != "focus":
+            super().set(name, value, flags)
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_trigger_check_uses_opencv_if_the_device_call_does_not_stop_the_frames(
+    fast: None, model: str
+) -> None:
+    device, meaning = fake_of(model)
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        result = trigger.trigger_check(cam, "DSHOW", IgnoredFocusControls(device), meaning)
+    methods = [a["method"] for a in result["attempts"]]
+    assert methods[0].startswith("device") and methods[1] == "OpenCV DSHOW"
+    assert result["attempts"][0]["watch"]["stopped"] is False
+    assert result["frames_stopped_with"] == ["OpenCV DSHOW"] and result["frames_stopped"]
     assert not device.trigger_mode and result["stream_resumed"] is True
 
 
-def test_trigger_check_restores_stream_mode_after_an_error(fast: None) -> None:
-    device = FakeDevice("a")
+@pytest.mark.parametrize("model", MODELS)
+def test_trigger_check_reports_frames_that_do_not_stop(fast: None, model: str) -> None:
+    """As the 0C45:636D cameras in MJPG 1280x800 at 120 fps: Focus reads back the trigger
+    flag, but the frames go on."""
+    device, meaning = fake_of(model)
+    device.streams_in_trigger = True
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device), meaning)
+    assert result["frames_stopped"] is False and result["frames_stopped_with"] == []
+    assert len(result["attempts"]) == 2
+    assert all(a["focus_after_set"]["device"]["stream"] is False for a in result["attempts"])
+    assert device.state()["focus"] == (1, meaning.stream_flag)
+    text = "\n".join(report._backend_lines("DSHOW", {"index": 0, "trigger": result}))
+    assert "frames stopped with the trigger flag: no" in text
+    assert trigger.FRAMES_STOPPED_NOTE in text
+
+
+class FocusFailsOnce(FakeControls):
+    """The first Set of Focus changes the flag, then raises (a driver error)."""
+
+    failed = False
+
+    def set(self, name: str, value: int, flags: int) -> None:
+        super().set(name, value, flags)
+        if name == "focus" and not self.failed:
+            self.failed = True
+            raise RuntimeError("driver error")
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_trigger_check_restores_stream_mode_after_an_error(fast: None, model: str) -> None:
+    device, meaning = fake_of(model)
     world = FakeWorld({"DSHOW": {0: device}})
     with OpenCamera(world.open, 0, "DSHOW") as cam:
         # The switch happens, then the call fails.
-        cam.cap.fail_on[cv2.CAP_PROP_AUTOFOCUS] = RuntimeError("driver error")  # type: ignore[attr-defined]
-        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
+        result = trigger.trigger_check(cam, "DSHOW", FocusFailsOnce(device), meaning)
     assert "driver error" in result["error"]
     assert not device.trigger_mode
-    assert device.state()["focus"] == (1, FLAG_AUTO)
+    assert device.state()["focus"] == (1, meaning.stream_flag)
 
 
+@pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize("with_controls", [True, False])
 def test_trigger_check_restores_stream_mode_on_interrupt(
-    fast: None, monkeypatch: pytest.MonkeyPatch, with_controls: bool
+    fast: None, monkeypatch: pytest.MonkeyPatch, with_controls: bool, model: str
 ) -> None:
-    device = FakeDevice("a")
+    device, meaning = fake_of(model)
     world = FakeWorld({"MSMF": {0: device}})
     real_watch = trigger.watch
     calls = []
@@ -435,30 +541,226 @@ def test_trigger_check_restores_stream_mode_on_interrupt(
     monkeypatch.setattr(trigger, "watch", watch_then_stop)
     controls = FakeControls(device) if with_controls else None
     with OpenCamera(world.open, 0, "MSMF") as cam, pytest.raises(KeyboardInterrupt):
-        trigger.trigger_check(cam, "MSMF", controls)
+        trigger.trigger_check(cam, "MSMF", controls, meaning)
     assert calls == [False, True]
     assert not device.trigger_mode
 
 
-def test_trigger_check_needs_frames_first(fast: None) -> None:
-    device = FakeDevice("a")
-    device.controls["focus"][1] = FLAG_MANUAL  # no frames
+@pytest.mark.parametrize("model", MODELS)
+def test_trigger_check_needs_frames_first(fast: None, model: str) -> None:
+    device, meaning = fake_of(model)
+    device.controls["focus"][1] = meaning.trigger_flag  # no frames
     world = FakeWorld({"DSHOW": {0: device}})
     with OpenCamera(world.open, 0, "DSHOW") as cam:
-        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device))
-        device.controls["focus"][1] = FLAG_AUTO  # let the waiting read finish
+        result = trigger.trigger_check(cam, "DSHOW", FakeControls(device), meaning)
+        device.controls["focus"][1] = meaning.stream_flag  # let the waiting read finish
     assert "check not done" in result["error"]
     assert "attempts" not in result
+
+
+# ----- the meaning of the Focus flag by measurement (unknown camera model) -----------------
+
+
+@pytest.mark.parametrize("model", MODELS)
+def test_focus_measurement_finds_the_stream_flag(fast: None, model: str) -> None:
+    device, expected = fake_of(model, trigger_wait_s=0.1)
+    world = FakeWorld({"DSHOW": {0: device}})
+    meaning, result = focus.measure_focus_meaning(
+        world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), FakeControls(device), 0.5, 0.05
+    )
+    assert meaning is not None and meaning.source == "measured"
+    assert (meaning.stream_flag, meaning.trigger_flag) == (
+        expected.stream_flag,
+        expected.trigger_flag,
+    )
+    assert meaning.trigger_proven is False
+    assert "only Focus" in result["reason"]
+    # The camera ends in the stream mode that the measurement found.
+    assert device.state()["focus"] == (1, expected.stream_flag) and not device.trigger_mode
+    flags = {step["flag"]: step["watch"] for step in result["flags"]}
+    assert flags[flag_name(expected.trigger_flag)]["frames"] < focus.MIN_FRAMES
+
+
+def test_focus_measurement_without_device_access(fast: None) -> None:
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1)
+    world = FakeWorld({"DSHOW": {0: device}})
+    meaning, _ = focus.measure_focus_meaning(
+        world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), None, 0.5, 0.05
+    )
+    assert meaning is not None and meaning.stream_flag == FLAG_MANUAL
+    assert not device.trigger_mode
+
+
+@pytest.mark.parametrize("first", [FLAG_AUTO, FLAG_MANUAL])
+def test_focus_measurement_without_device_access_puts_the_first_flag_back_after_ctrl_c(
+    fast: None, monkeypatch: pytest.MonkeyPatch, first: int
+) -> None:
+    """Before the review fix (F3): without device access the first flag was not known, and
+    an interrupt in the Auto step left a 0C45:636D-like camera in Focus Auto (no frames)."""
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1)
+    device.controls["focus"][1] = first
+    world = FakeWorld({"DSHOW": {0: device}})
+    real_watch = focus.watch
+    calls: list[int] = []
+
+    def watch_then_stop(*args: object, **kwargs: object) -> dict:
+        calls.append(device.controls["focus"][1])
+        if len(calls) == 2:  # the measurement of the Auto step (after its settle time)
+            raise KeyboardInterrupt
+        return real_watch(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(focus, "watch", watch_then_stop)
+    with pytest.raises(KeyboardInterrupt):
+        focus.measure_focus_meaning(
+            world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), None, 0.3, 0.05
+        )
+    assert calls[-1] == FLAG_AUTO  # interrupted in the Auto step
+    assert device.controls["focus"][1] == first
+
+
+def test_focus_measurement_without_device_access_and_without_the_flag_is_not_done(
+    fast: None,
+) -> None:
+    """CAP_MSMF get() gives the default, not the flag: the probe could not put it back."""
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1)
+    world = FakeWorld({"MSMF": {0: device}})
+    meaning, result = focus.measure_focus_meaning(
+        world.open, 0, "MSMF", Mode("MJPG", 64, 40, 60, "test"), None, 0.3, 0.05
+    )
+    assert meaning is None and "cannot be read" in result["error"]
+    assert "flags" not in result  # no flag was changed
+    assert device.controls["focus"][1] == FLAG_MANUAL
+
+
+def test_focus_measurement_of_a_dark_camera_finds_the_stream_flag(fast: None) -> None:
+    """Before the review fix (F1): dark frames (all pixels 0, fast) counted as empty frames,
+    and the measurement gave "no flag gives frames"."""
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1, dark=True)
+    world = FakeWorld({"DSHOW": {0: device}})
+    meaning, result = focus.measure_focus_meaning(
+        world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), FakeControls(device), 0.4, 0.05
+    )
+    assert meaning is not None and meaning.stream_flag == FLAG_MANUAL, result
+
+
+def test_focus_measurement_without_a_result_restores_the_first_flags(fast: None) -> None:
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1)
+    device.stream_flag = FLAG_AUTO | FLAG_MANUAL  # frames with both flags: no trigger mode
+    world = FakeWorld({"DSHOW": {0: device}})
+    meaning, result = focus.measure_focus_meaning(
+        world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), FakeControls(device), 0.4, 0.05
+    )
+    assert meaning is None and "both flags give frames" in result["reason"]
+    assert device.state()["focus"] == (1, FLAG_MANUAL)  # the first flag
+
+
+# ----- empty reads and dark frames in the mode measurement (review of PR #200, F1 and F4) --
+
+
+def test_the_mode_measurement_does_not_count_empty_frames(fast: None) -> None:
+    """Before the fix: "slow, 4.9 fps, level 0" for a camera that sent nothing."""
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1)
+    device.controls["focus"][1] = FLAG_AUTO  # no frames, empty reads only
+    world = FakeWorld({"DSHOW": {0: device}})
+    result, _ = measure_mode(world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), 0.3)
+    device.controls["focus"][1] = FLAG_MANUAL
+    assert result["verdict"] == "no-frames"
+    assert result["empty_frames"] >= measure.MAX_CONSECUTIVE_FAILURES
+    assert result["read_failures"] == 0 and result["stalled"] is True
+    line = report._mode_line(result)
+    assert "no-frames" in line and f"empty frames {result['empty_frames']}" in line
+
+
+def test_the_mode_measurement_counts_dark_frames(fast: None) -> None:
+    device = FakeDevice.model_0c45(trigger_wait_s=0.1, dark=True)
+    world = FakeWorld({"DSHOW": {0: device}})
+    result, grey = measure_mode(world.open, 0, "DSHOW", Mode("MJPG", 64, 40, 60, "test"), 0.3)
+    assert result["verdict"] == "ok" and result["empty_frames"] == 0
+    assert result["mean_level"] == 0.0 and grey is not None
+
+
+def test_the_empty_read_rule_needs_all_pixels_0_and_a_long_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flopshot.cameras.probe import reader as reader_module
+    from flopshot.cameras.probe.reader import FrameEvent, is_empty_read
+
+    monkeypatch.setattr(reader_module, "EMPTY_READ_MIN_S", REAL_EMPTY_READ_MIN_S)
+    zero = np.zeros((4, 4, 3), dtype=np.uint8)
+    seconds = REAL_EMPTY_READ_MIN_S
+    slow = int(1.0 * 1e9)  # the read time limit of DirectShow: 999.3 to 1001.2 ms measured
+    fast_read = int(0.1 * 1e9)  # a real frame at 10 fps
+    assert is_empty_read(FrameEvent(True, zero, 0, None, read_ns=slow))
+    assert not is_empty_read(FrameEvent(True, zero, 0, None, read_ns=fast_read))  # dark frame
+    assert not is_empty_read(FrameEvent(True, zero + 1, 0, None, read_ns=slow))
+    assert not is_empty_read(FrameEvent(True, zero, 0, None, read_ns=None))
+    assert not is_empty_read(FrameEvent(False, None, 0, None, read_ns=slow))
+    assert 0.6 < seconds < 0.999  # longest real read about 0.6 s, shortest empty read 0.999 s
+
+
+def test_the_reader_measures_the_duration_of_each_read() -> None:
+    device = FakeDevice.model_0c45(trigger_wait_s=0.15)
+    device.controls["focus"][1] = FLAG_AUTO
+    world = FakeWorld({"DSHOW": {0: device}})
+    with OpenCamera(world.open, 0, "DSHOW") as cam:
+        assert cam.reader is not None
+        event = cam.reader.read(2.0)
+        device.controls["focus"][1] = FLAG_MANUAL
+    assert event is not None and event.read_ns is not None
+    assert event.read_ns >= 0.15e9
+
+
+# ----- two cameras: the largest mode together (full probe run 3, G1) -----------------------
+
+
+def _dual_result(mode: Mode, fps: dict[str, float | None]) -> dict:
+    cameras = {
+        label: ({"stats": {"fps": f}} if f else {"error": "the camera did not open"})
+        for label, f in fps.items()
+    }
+    values = list(fps.values())
+    return {
+        "backend": "DSHOW",
+        "mode": mode.to_dict(),
+        "cameras": cameras,
+        "total_fps": sum(f for f in values if f),
+        "all_give_frames": all(values),
+    }
+
+
+def test_the_largest_mode_with_frames_from_both_cameras() -> None:
+    """As measured on one USB controller: only MJPG 640x400 gives frames from both."""
+    from flopshot.cameras.probe import dual
+
+    results = [
+        _dual_result(m, {"camera0": 120.0, "camera1": None})
+        for m in runner.DUAL_MODES
+        if (m.width, m.height, m.fourcc) != (640, 400, "MJPG")
+    ]
+    results.append(
+        _dual_result(Mode("MJPG", 640, 400, 120, "dual"), {"camera0": 121.5, "camera1": 120.9})
+    )
+    largest = dual.largest_together(results, "DSHOW")
+    assert largest is not None and largest["mode"] == "640x400 MJPG 120 fps"
+    assert largest["fps"] == {"camera0": 121.5, "camera1": 120.9}
+    same = {"camera0": "PCIROOT(0)#USBROOT(0)", "camera1": "PCIROOT(0)#USBROOT(0)"}
+    text = " ".join(dual.together_text(results, "DSHOW", same))
+    assert "largest mode with frames from both cameras: 640x400 MJPG 120 fps" in text
+    assert "camera0 121.5 fps, camera1 120.9 fps" in text
+    assert "1280x800 is not possible with both cameras at the same time" in text
+    assert "Both cameras are on the same USB host controller" in text
+    assert "separate USB host controllers" in text
+    assert dual.largest_together(results[:-1], "DSHOW") is None
 
 
 # ----- the whole probe and its files -------------------------------------------------------
 
 
-def _camera(number: int, msmf: int, dshow: int) -> CameraDevice:
+def _camera(number: int, msmf: int, dshow: int, usb: str = "32E4&PID_9281") -> CameraDevice:
     return CameraDevice(
         number=number,
         name="USB Camera",
-        instance_id=f"USB\\VID_0C45&PID_6366&MI_00\\7&{number}&0&0000",
+        instance_id=f"USB\\VID_{usb}&MI_00\\7&{number}&0&0000",
         msmf_index=msmf,
         dshow_index=dshow,
     )
@@ -473,8 +775,10 @@ NATIVE = [
 ]
 
 
-def _config(tmp_path: Path, world: FakeWorld, devices: dict[str, FakeDevice]) -> runner.ProbeConfig:
-    cams = [_camera(0, msmf=1, dshow=0), _camera(1, msmf=0, dshow=1)]
+def _config(
+    tmp_path: Path, world: FakeWorld, devices: dict[str, FakeDevice], usb: str = "32E4&PID_9281"
+) -> runner.ProbeConfig:
+    cams = [_camera(0, msmf=1, dshow=0, usb=usb), _camera(1, msmf=0, dshow=1, usb=usb)]
     return runner.ProbeConfig(
         out_dir=tmp_path / "out",
         devices=cams,
@@ -507,19 +811,29 @@ def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
             assert b_res["modes"][0]["verdict"] == "ok"
             assert b_res["control_test_mode"] == PRIORITY_MODES[0].label
             assert b_res["exposure_gain"]["exposure_check"]["verdict"] == "works"
-            assert b_res["trigger"]["trigger_mode_confirmed"] is True
+            assert b_res["trigger"]["frames_stopped"] is True
             assert b_res["trigger"]["stream_resumed"] is True
             assert len(b_res["formats"]) == 10
-    assert len(results["dual"]) == 6
+    assert len(results["dual"]) == 2 * len(runner.DUAL_MODES)
     for dual in results["dual"]:
         assert set(dual["cameras"]) == {"camera0", "camera1"}
         assert all(c["stats"]["fps"] for c in dual["cameras"].values())
+        assert dual["all_give_frames"] is True
+    # The fakes have no USB bandwidth limit: the largest mode is the first 1280x800 mode.
+    for backend in ("MSMF", "DSHOW"):
+        largest = results["dual_largest"][backend]
+        assert (largest["width"], largest["height"]) == (1280, 800)
+        assert set(largest["fps"]) == {"camera0", "camera1"}
 
     out = tmp_path / "out"
     saved = json.loads((out / RESULTS_FILE).read_text(encoding="utf-8"))
     assert saved["format"] == "flopshot-camera-probe" and saved["status"] == "complete"
+    assert saved["format_version"] == 3
     summary = (out / SUMMARY_FILE).read_text(encoding="utf-8")
-    assert "camera0" in summary and "Trigger mode: confirmed=True" in summary
+    assert "camera0" in summary
+    assert "frames stopped with the trigger flag: yes" in summary
+    assert "largest mode with frames from both cameras: 1280x800" in summary
+    assert "1280x800 is not possible" not in summary
     # CAP_MSMF: every mode records the native format; the fake sends MJPG for each size.
     for cam in results["cameras"]:
         assert {m["native_kind"] for m in cam["backends"]["MSMF"]["modes"]} == {"jpeg"}
@@ -545,6 +859,56 @@ def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
     assert len(pngs) == 2 * len(PRIORITY_MODES) == len(results["files"])
     image = cv2.imread(str(pngs[0]), cv2.IMREAD_UNCHANGED)
     assert image is not None and image.ndim == 2 and image.dtype == np.uint8
+
+
+@pytest.mark.parametrize(
+    ("usb", "source"), [("0C45&PID_636D", "model"), ("1234&PID_5678", "measured")]
+)
+def test_probe_with_cameras_that_stream_with_focus_manual(
+    fast: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, usb: str, source: str
+) -> None:
+    """Cameras like the 0C45:636D: frames only with Focus Manual, empty frames with Auto.
+
+    The old probe set Focus Auto at its start: it measured no frames and no trigger mode.
+    """
+    a = FakeDevice.model_0c45(speedup=10, trigger_wait_s=0.1)
+    b = FakeDevice.model_0c45(speedup=10, trigger_wait_s=0.1)
+    world = FakeWorld({"DSHOW": {0: a, 1: b}})
+    monkeypatch.setattr(runner, "plan_modes", lambda _native: [PRIORITY_MODES[0]])
+    monkeypatch.setattr(runner, "FORMAT_TEST_MODES", ())
+    monkeypatch.setattr(runner, "DUAL_MODES", ())
+    monkeypatch.setattr(focus, "FLAG_WATCH_S", 0.5)
+    monkeypatch.setattr(focus, "SETTLE_S", 0.05)
+    start = {"a": a.state(), "b": b.state()}
+    config = _config(tmp_path, world, {"camera0": a, "camera1": b}, usb=usb)
+    config.backends = ["DSHOW"]
+    results = runner.run_probe(config)
+
+    assert results["status"] == "complete", results["errors"]
+    assert a.state() == start["a"] and b.state() == start["b"]
+    assert not a.trigger_mode and not b.trigger_mode
+    for cam in results["cameras"]:
+        assert cam["focus_meaning"]["stream"] == "Manual"
+        assert cam["focus_meaning"]["trigger"] == "Auto"
+        assert cam["focus_meaning"]["source"] == source
+        assert cam["focus_meaning"]["trigger_proven"] is False
+        assert ("focus_measurement" in cam) is (source == "measured")
+        dshow = cam["backends"]["DSHOW"]
+        assert dshow["errors"] == []
+        assert dshow["modes"][0]["verdict"] == "ok"
+        assert dshow["trigger"]["frames_stopped"] is True
+        assert dshow["trigger"]["stream_resumed"] is True
+        assert cam["controls_after"]["focus"]["flags"] == FLAG_MANUAL
+    for label in ("camera0", "camera1"):
+        assert results["final_restore"][label]["focus_stream"] is True
+        assert results["final_restore"][label]["focus_flag"] == "Manual"
+    summary = (tmp_path / "out" / SUMMARY_FILE).read_text(encoding="utf-8")
+    assert "Focus flag: stream mode = Manual, trigger mode = Auto" in summary
+    assert "frames stopped with the trigger flag: yes" in summary
+    assert "from the measured" not in summary
+    expected_source = "the table of the camera models" if source == "model" else "the measurement"
+    assert f"(stream flag: Focus Manual, from {expected_source}" in summary
+    assert runner.ROTATION_NOTE in summary
 
 
 def test_probe_restores_controls_after_a_failure(
@@ -613,8 +977,8 @@ def test_probe_interrupted_sets_the_cameras_back_and_keeps_the_results(
     out = tmp_path / "out"
     saved = json.loads((out / RESULTS_FILE).read_text(encoding="utf-8"))
     assert saved["status"] == "interrupted"
-    assert saved["final_restore"]["camera0"]["focus_auto"] is True
-    assert saved["final_restore"]["camera1"]["focus_auto"] is True
+    assert saved["final_restore"]["camera0"]["focus_stream"] is True
+    assert saved["final_restore"]["camera1"]["focus_stream"] is True
     assert "Result: interrupted" in (out / SUMMARY_FILE).read_text(encoding="utf-8")
 
 
@@ -657,6 +1021,7 @@ def test_final_restore_goes_on_after_a_second_ctrl_c(
     probe = runner.Probe(config)
     for device in config.devices:
         probe.controls[device.label] = config.controls_for(device)
+        probe.meanings[device.label] = CAMERA_MODELS[("32E4", "9281")].meaning()
     probe.before = {"camera0": FakeControls(a).read_all(), "camera1": FakeControls(b).read_all()}
     b.set("focus", 1, FLAG_MANUAL)
     real_restore = runner.Probe.restore_camera
@@ -669,7 +1034,7 @@ def test_final_restore_goes_on_after_a_second_ctrl_c(
     monkeypatch.setattr(runner.Probe, "restore_camera", restore)
     out = probe.final_restore(config.devices)
     assert out["camera0"] == {"error": "KeyboardInterrupt: "}
-    assert out["camera1"]["focus_auto"] is True and not b.trigger_mode
+    assert out["camera1"]["focus_stream"] is True and not b.trigger_mode
 
 
 def test_opencv_only_restore_uses_dshow_first_then_the_next_backend(
@@ -679,6 +1044,7 @@ def test_opencv_only_restore_uses_dshow_first_then_the_next_backend(
     world = FakeWorld({"MSMF": {1: a}, "DSHOW": {0: a}})
     config = _config(tmp_path, world, {"camera0": a})
     probe = runner.Probe(config)  # no device controls: OpenCV only
+    probe.meanings["camera0"] = CAMERA_MODELS[("32E4", "9281")].meaning()
     camera = config.devices[0]
 
     def trigger_mode_and_manual_exposure() -> None:
@@ -738,6 +1104,20 @@ def test_cli_selection_and_arguments() -> None:
     assert args.camera == [0, 1] and args.seconds == 2.0 and args.backend == ["DSHOW"]
     with pytest.raises(SystemExit):
         cli.parse_args(["--seconds", "0"])
+
+
+def test_the_default_backend_is_dshow_on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner decision (11 December 2026): DirectShow only by default; MSMF stays selectable."""
+    from flopshot.cameras import opencv_capture
+    from flopshot.cameras.probe import cli
+
+    monkeypatch.setattr(opencv_capture.sys, "platform", "win32")
+    assert opencv_capture.default_backends() == ["DSHOW"]
+    assert opencv_capture.default_backend() == "DSHOW"
+    assert cli.parse_args([]).backend is None  # the probe then uses default_backends()
+    assert cli.parse_args(["--backend", "MSMF"]).backend == ["MSMF"]
+    monkeypatch.setattr(opencv_capture.sys, "platform", "linux")
+    assert opencv_capture.default_backends() == ["ANY"]
 
 
 def test_camera_packages_do_not_import_qt() -> None:

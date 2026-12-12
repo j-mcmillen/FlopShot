@@ -766,3 +766,77 @@ def test_close_disconnects_and_session_end_closes(
     fill(None, proxy)  # type: ignore[arg-type]
     proxy.events.message.emit(Message(6, "info", "core", "late"))
     assert sw.find_settings(parent) is None
+
+
+# ----- rotation of the cameras (Cameras tab) -----------------------------------------------
+
+
+def store_at(path: Path) -> Any:
+    """An isolated preference store of the test (never the real settings file)."""
+    from PySide6.QtCore import QSettings
+
+    return QSettings(str(path / "ui.ini"), QSettings.Format.IniFormat)
+
+
+def test_the_rotation_control_stores_the_rotation_at_once(
+    parent: QWidget, proxy: FakeProxy, tmp_path: Path
+) -> None:
+    from flopshot.cameras.rotation import load_rotations
+
+    store = store_at(tmp_path)
+    parent.store = store  # type: ignore[attr-defined]  # as the main window
+    window = open_window(parent, proxy)
+    assert window.store is store
+    combo = window.findChild(QComboBox, "camera_a_rotation")
+    other = window.findChild(QComboBox, "camera_b_rotation")
+    assert combo is not None and other is not None and combo.isEnabled()
+    assert (combo.currentData(), other.currentData()) == (0, 0)
+    assert [combo.itemData(i) for i in range(combo.count())] == [0, 180]
+    combo.setCurrentIndex(1)
+    assert load_rotations(store_at(tmp_path)) == {"a": 180, "b": 0}  # in the file at once
+    assert "next session" in window.cameras_tab.boxes["a"].status.text()
+    window.close()
+    # A new window shows the stored value.
+    again = open_window(parent, proxy)
+    combo = again.findChild(QComboBox, "camera_a_rotation")
+    assert combo is not None and combo.currentData() == 180
+
+
+def test_the_cameras_tab_warns_when_the_rotations_of_a_and_b_differ(
+    parent: QWidget, proxy: FakeProxy, tmp_path: Path
+) -> None:
+    """Review F6."""
+    parent.store = store_at(tmp_path)  # type: ignore[attr-defined]
+    window = open_window(parent, proxy)
+    warning = window.cameras_tab.rotation_warning
+    assert warning.text() == "" and warning.isHidden()
+    combo = window.findChild(QComboBox, "camera_a_rotation")
+    assert combo is not None
+    combo.setCurrentIndex(1)
+    assert "Camera A turns its frames by 180 degrees and camera B by 0 degrees" in warning.text()
+    assert not warning.isHidden()
+    other = window.findChild(QComboBox, "camera_b_rotation")
+    assert other is not None
+    other.setCurrentIndex(1)
+    assert warning.text() == "" and warning.isHidden()
+    window.close()
+
+
+def test_the_rotation_control_without_a_store_is_disabled(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    window = open_window(parent, proxy)
+    assert window.store is None
+    combo = window.findChild(QComboBox, "camera_a_rotation")
+    assert combo is not None and not combo.isEnabled() and combo.currentData() == 0
+
+
+def test_the_camera_info_shows_the_rotation_and_the_stream_focus(
+    parent: QWidget, proxy: FakeProxy
+) -> None:
+    proxy.cameras["a"] |= {"rotation": 180, "stream_focus": "manual"}
+    window = open_window(parent, proxy)
+    box = window.cameras_tab.boxes["a"]
+    assert box.info["rotation"].text() == "180"
+    assert box.info["stream_focus"].text() == "manual"
+    assert window.cameras_tab.boxes["b"].info["rotation"].text() == "not known"

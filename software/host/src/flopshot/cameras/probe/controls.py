@@ -13,10 +13,10 @@ from __future__ import annotations
 import time
 from typing import Any, Protocol
 
+from flopshot.cameras.models import FocusMeaning, flag_name
 from flopshot.cameras.opencv_capture import (
     CONTROL_PROPERTIES,
     PROP_AUTO_EXPOSURE,
-    PROP_AUTOFOCUS,
     PROP_BRIGHTNESS,
     PROP_EXPOSURE,
     PROP_GAIN,
@@ -86,22 +86,28 @@ def states_to_dict(states: dict[str, ControlState] | None) -> dict[str, Any] | N
     return None if states is None else {name: s.to_dict() for name, s in states.items()}
 
 
-def target_flags(name: str, before: ControlState) -> int:
-    """The flags to restore. Focus always goes back to auto: that is the stream mode."""
+def target_flags(name: str, before: ControlState, meaning: FocusMeaning | None) -> int:
+    """The flags to restore. Focus goes to the stream flag of the camera model (models.py).
+
+    An unknown model (meaning None): Focus goes back to its recorded flags.
+    """
     flags = int(before.flags or 0)
-    if name == "focus":
-        return FLAG_AUTO
+    if name == "focus" and meaning is not None:
+        return meaning.stream_flag
     return flags
 
 
 def restore_device(
-    controls: DeviceControls, before: dict[str, ControlState]
+    controls: DeviceControls,
+    before: dict[str, ControlState],
+    meaning: FocusMeaning | None,
 ) -> list[dict[str, Any]]:
     """Set each control back to its recorded value and flags if it changed.
 
-    Focus is an exception: it always ends in auto (stream mode), also if it was in manual
-    (trigger mode) before, and also if its first reading failed. Thus the probe never
-    leaves a camera in trigger mode.
+    Focus is an exception: it always ends with the stream flag of the camera model (stream
+    mode), also if it had the trigger flag before, and also if its first reading failed.
+    Thus the probe never leaves a camera in trigger mode. For a camera model with an
+    unknown meaning, Focus gets its recorded value and flags (if they are known).
     """
     actions: list[dict[str, Any]] = []
     try:
@@ -115,14 +121,14 @@ def restore_device(
         b = before[name]
         if name in READ_ONLY or b.value is None or b.flags is None:
             continue
-        flags = target_flags(name, b)
+        flags = target_flags(name, b, meaning)
         focus_done = focus_done or name == "focus"
         n = now.get(name)
         if n is not None and n.value == b.value and n.flags == flags:
             continue
         actions.append(_set_action(controls, name, b.value, flags))
-    if not focus_done:
-        action = _focus_to_auto(controls, before.get("focus"), now.get("focus"))
+    if not focus_done and meaning is not None:
+        action = _focus_to_stream(controls, before.get("focus"), now.get("focus"), meaning)
         if action is not None:
             actions.append(action)
     return actions
@@ -139,12 +145,16 @@ def _set_action(controls: DeviceControls, name: str, value: int, flags: int) -> 
     return action
 
 
-def _focus_to_auto(
-    controls: DeviceControls, before: ControlState | None, now: ControlState | None
+def _focus_to_stream(
+    controls: DeviceControls,
+    before: ControlState | None,
+    now: ControlState | None,
+    meaning: FocusMeaning,
 ) -> dict[str, Any] | None:
-    """Focus to auto when its first reading failed. None if it is in auto now."""
-    if now is not None and now.flags is not None and now.flags & FLAG_AUTO:
+    """Focus to the stream flag when its first reading failed. None if it is in stream now."""
+    if now is not None and meaning.is_stream(now.flags):
         return None
+    flag = meaning.stream_flag
     states = [s for s in (before, now) if s is not None]
     # The recorded value, else the value now, else the default of the control.
     candidates = [s.value for s in states] + [s.default for s in states]
@@ -155,30 +165,54 @@ def _focus_to_auto(
         except Exception as exc:
             return {
                 "control": "focus",
-                "flags": FLAG_AUTO,
+                "flags": flag,
                 "ok": False,
                 "error": f"no value: {exc}",
             }
-    return _set_action(controls, "focus", value, FLAG_AUTO)
+    return _set_action(controls, "focus", value, flag)
 
 
-def ensure_stream_mode(controls: DeviceControls) -> dict[str, Any] | None:
-    """If focus is in manual (trigger mode), set it to auto (stream mode)."""
+def ensure_stream_mode(controls: DeviceControls, meaning: FocusMeaning) -> dict[str, Any] | None:
+    """If Focus does not have the stream flag of the model, set it (stream mode)."""
     value, flags = controls.get("focus")
-    if flags & FLAG_AUTO:
+    if meaning.is_stream(flags):
         return None
-    controls.set("focus", value, FLAG_AUTO)
-    return {"control": "focus", "value": value, "flags_before": flags, "flags": FLAG_AUTO}
+    controls.set("focus", value, meaning.stream_flag)
+    return {
+        "control": "focus",
+        "value": value,
+        "flags_before": flags,
+        "flags": meaning.stream_flag,
+        "flag": flag_name(meaning.stream_flag),
+    }
 
 
-def restore_opencv_defaults(cap: VideoCaptureLike) -> list[dict[str, Any]]:
-    """Without device access: automatic exposure (camera default) and stream mode."""
-    actions = []
-    for name, prop in (("auto_exposure", PROP_AUTO_EXPOSURE), ("autofocus", PROP_AUTOFOCUS)):
-        try:
-            actions.append({"property": name, "value": 1, "ok": bool(cap.set(prop, 1.0))})
-        except Exception as exc:
-            actions.append({"property": name, "value": 1, "ok": False, "error": str(exc)})
+def restore_opencv_defaults(
+    cap: VideoCaptureLike, meaning: FocusMeaning | None, backend: str = "DSHOW"
+) -> list[dict[str, Any]]:
+    """Without device access: automatic exposure (camera default) and stream mode.
+
+    The stream mode is the stream flag of the camera model. For an unknown model (meaning
+    None) the Focus flag does not change.
+    """
+    from flopshot.cameras.probe.trigger import set_focus_flag_opencv
+
+    actions: list[dict[str, Any]] = []
+    try:
+        ok = bool(cap.set(PROP_AUTO_EXPOSURE, 1.0))
+        actions.append({"property": "auto_exposure", "value": 1, "ok": ok})
+    except Exception as exc:
+        actions.append({"property": "auto_exposure", "value": 1, "ok": False, "error": str(exc)})
+    if meaning is None:
+        actions.append(
+            {"property": "autofocus", "ok": True, "note": "Focus meaning not known: not changed"}
+        )
+        return actions
+    try:
+        action = set_focus_flag_opencv(cap, backend, meaning.stream_flag, None)
+        actions.append({"property": "autofocus", **action})
+    except Exception as exc:
+        actions.append({"property": "autofocus", "ok": False, "error": str(exc)})
     return actions
 
 
@@ -238,7 +272,12 @@ def _measure_level(
     col = collect(cam.reader, measure_s, warmup_s=settle_s, with_levels=True, size=size)
     stats = interval_stats(col.times_ns)
     level = round(sum(col.levels) / len(col.levels), 3) if col.levels else None
-    return {"level": level, "fps": stats.get("fps"), "frames": stats.get("frames")}
+    return {
+        "level": level,
+        "fps": stats.get("fps"),
+        "frames": stats.get("frames"),
+        "empty_frames": col.empty_frames,
+    }
 
 
 def opencv_meaningful(backend: str) -> bool:

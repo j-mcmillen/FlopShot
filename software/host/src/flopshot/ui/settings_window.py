@@ -7,6 +7,8 @@ A non-modal dialog with six tabs:
   ``ControllerSettings`` from the core sets the editors to the controller values again.
 - Cameras: exposure, gain and the other numeric controls of camera A and camera B. Apply
   sends ``SetCameraControls`` with the changed controls. The image format is read-only.
+  The rotation of each camera (0 or 180 degrees, cameras/rotation.py) is stored in the
+  preference store at once; it applies when the cameras open at the next session start.
 - Session: the arm time (10 s to 600 s; the value of the core from ``ArmState.arm_time_s``),
   the tee watcher (on/off, watch flashes, still time; ``SetTeeWatch``, issues #53 and #54)
   and the data root (read-only).
@@ -64,6 +66,12 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.cameras.opencv_layer import SETTABLE_CONTROLS
+from flopshot.cameras.rotation import (
+    ROTATIONS,
+    load_rotation,
+    rotations_differ_text,
+    save_rotation,
+)
 from flopshot.core import commands as cmd
 from flopshot.ui import firmware_view
 from flopshot.ui import tee_settings as tee
@@ -119,6 +127,15 @@ CAMERA_INFO_FIELDS: tuple[tuple[str, str], ...] = (
     ("exposure_auto", "Exposure automatic"),
     ("backend", "Backend"),
     ("controls_source", "Controls read from"),
+    ("rotation", "Rotation of the open camera"),
+    ("stream_focus", "Focus flag of the stream mode"),
+)
+ROTATION_TEXT = "Stored for this computer. It applies at the start of the next session."
+NO_STORE_TEXT = "No preference store: the rotation cannot be changed here."
+ROTATION_TOOLTIP = (
+    "Turn the frames of this camera by 180 degrees if the camera is mounted upside down. "
+    "The preview, the records and the analysis get the turned frames. Set the tee zones "
+    "again after a change."
 )
 # The controls in this order first. Exposure and gain are always shown.
 FIRST_CONTROLS: tuple[str, ...] = ("exposure", "gain")
@@ -521,6 +538,22 @@ class CameraBox(QGroupBox):
         self.info_form = QFormLayout()
         self.status = QLabel("", self)
         self.status.setWordWrap(True)
+        # The rotation of the frames (cameras/rotation.py): a stored setting of the app. It
+        # applies when the cameras open (the next session start), not to an open camera.
+        self.rotation = QComboBox(self)
+        self.rotation.setObjectName(f"camera_{camera}_rotation")
+        for value in ROTATIONS:
+            self.rotation.addItem(f"{value} degrees", value)
+        self.rotation.setToolTip(ROTATION_TOOLTIP)
+        store = window.store
+        self.rotation.setCurrentIndex(ROTATIONS.index(load_rotation(store, camera)))
+        self.rotation.setEnabled(store is not None)
+        self.rotation.currentIndexChanged.connect(self._rotation_changed)
+        rotation_row = QHBoxLayout()
+        rotation_row.addWidget(self.rotation)
+        rotation_note = QLabel(ROTATION_TEXT if store is not None else NO_STORE_TEXT, self)
+        rotation_note.setWordWrap(True)
+        rotation_row.addWidget(rotation_note, 1)
         self.read_button = QPushButton("Read again", self)
         self.read_button.clicked.connect(self.refresh)
         self.apply_button = QPushButton("Apply", self)
@@ -532,10 +565,26 @@ class CameraBox(QGroupBox):
         layout = QVBoxLayout(self)
         layout.addLayout(self.form)
         layout.addWidget(QLabel("<b>Image</b>", self))
+        rotation_form = QFormLayout()
+        rotation_form.addRow("Rotation", rotation_row)
+        layout.addLayout(rotation_form)
         layout.addLayout(self.info_form)
         layout.addStretch(1)
         layout.addWidget(self.status)
         layout.addLayout(buttons)
+
+    def _rotation_changed(self, _index: int) -> None:
+        """Store the rotation at once. It applies at the next start of a session."""
+        value = int(self.rotation.currentData())
+        try:
+            save_rotation(self.window_.store, self.camera, value)
+        except Exception as exc:
+            self.status.setText(f"The rotation was not stored: {exc}")
+            return
+        self.status.setText(
+            f"Rotation {value} degrees stored. It applies when the cameras open at the start of "
+            "the next session."
+        )
 
     def refresh(self) -> None:
         """Read camera_settings() and show the values. The shown values become the baseline."""
@@ -656,9 +705,25 @@ class CamerasTab(QWidget):
     def __init__(self, window: SettingsWindow) -> None:
         super().__init__(window)
         self.boxes = {c: CameraBox(window, c, self) for c in CAMERAS}
-        layout = QHBoxLayout(self)
+        boxes = QHBoxLayout()
         for c in CAMERAS:
-            layout.addWidget(self.boxes[c], 1)
+            boxes.addWidget(self.boxes[c], 1)
+            self.boxes[c].rotation.currentIndexChanged.connect(self.check_rotations)
+        # Review F6: a warning when the stored rotations of camera A and camera B differ.
+        self.rotation_warning = QLabel("", self)
+        self.rotation_warning.setObjectName("rotation_warning")
+        self.rotation_warning.setWordWrap(True)
+        self.rotation_warning.setStyleSheet("font-weight: bold; color: #b06000;")
+        layout = QVBoxLayout(self)
+        layout.addLayout(boxes, 1)
+        layout.addWidget(self.rotation_warning)
+        self.check_rotations()
+
+    def check_rotations(self, _index: int = 0) -> None:
+        a = int(self.boxes["a"].rotation.currentData())
+        b = int(self.boxes["b"].rotation.currentData())
+        self.rotation_warning.setText("" if a == b else rotations_differ_text(a, b))
+        self.rotation_warning.setVisible(a != b)
 
 
 TEE_FLASH_TEXT = (
@@ -1111,12 +1176,16 @@ class SettingsWindow(QDialog):
         *,
         clock: Callable[[], int] | None = None,
         opengolfsim: OpenGolfSimControl | None = None,
+        store: Any = None,
         firmware: FirmwareUpdateControl | None = None,
     ) -> None:
         super().__init__(parent)
         if clock is None:
             clock = getattr(proxy, "now_ns", None) or time.perf_counter_ns
         self.proxy = proxy
+        #: The preference store (QSettings) for the rotation of the cameras: the argument,
+        #: else the store of the parent (the main window), else None (no rotation control).
+        self.store = store if store is not None else getattr(parent, "store", None)
         self._closed = False
         self._read_at_next_arm_state = False
         self.setWindowTitle("FlopShot: settings")

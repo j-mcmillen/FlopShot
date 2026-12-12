@@ -15,6 +15,12 @@ from PySide6.QtCore import QSettings
 from flopshot.ui.keys import BALL_TYPES, DEFAULT_CLUBS
 
 
+def settings_store() -> QSettings:
+    """The preference store of the capture app. flopshot-record reads the camera rotation
+    from it too (runner/cli.py)."""
+    return QSettings(QSettings.Format.IniFormat, QSettings.Scope.UserScope, "FlopShot", "capture")
+
+
 def split_list(text: str) -> list[str]:
     """Items of a comma-separated text, without spaces and empty items, no duplicates."""
     out: list[str] = []

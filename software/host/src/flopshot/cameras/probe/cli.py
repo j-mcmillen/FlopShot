@@ -34,7 +34,10 @@ def parse_args(argv: list[str] | None) -> argparse.Namespace:
         "--backend",
         action="append",
         choices=["MSMF", "DSHOW", "ANY"],
-        help="OpenCV backend to probe (repeat for more; default MSMF and DSHOW on Windows)",
+        help=(
+            "OpenCV backend to probe (repeat for more; default DSHOW on Windows, ANY on other "
+            "systems; MSMF only if you give it)"
+        ),
     )
     parser.add_argument(
         "--msmf-hw-transforms",

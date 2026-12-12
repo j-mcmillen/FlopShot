@@ -5,11 +5,14 @@ format section 6.1; issues #53 and #54). Pure conversion, and one writer functio
                   "zones": {"a": {"cx": 640.0, "cy": 520.0, "r": 60.0}},
                   "ball_r_min_px": 6.0, "ball_r_max_px": 60.0, "still_s": 1.0,
                   "still_px": 2.0, "stale_s": 0.5, "lit": true, "flash_min_delta": 8.0,
-                  "ball_r_ref_px": {"a": 21.5}, "image_sizes": {"a": [1280, 720]}}
+                  "ball_r_ref_px": {"a": 21.5}, "image_sizes": {"a": [1280, 720]},
+                  "rotations": {"a": 180}}
 
 A value that is not there or not correct gets the default of ``TeeWatchConfig`` (the reader
 gives a text for each one). Without ``tee_watch`` the tee watcher is off. Files of the first
-tee watcher build have no ``ball_r_ref_px`` and no ``image_sizes``: empty.
+tee watcher build have no ``ball_r_ref_px`` and no ``image_sizes``: empty. Files from before
+the camera rotation have no ``rotations`` (the rotation of each camera when its zone was
+saved): empty, and the core does not compare the rotation of these zones.
 
 The camera delay of the watch frames (frame time minus camera trigger, measured with the shot
 records) is a separate key, ``settings.tee_watch_camera_delay_ms`` (``{"a": 30.2}``), so that
@@ -34,7 +37,7 @@ from typing import Any
 
 from flopshot.storage import names
 from flopshot.storage.model import SessionInfo, synthetic_mark
-from flopshot.teewatch.limits import STILL_S_MAX, STILL_S_MIN
+from flopshot.teewatch.limits import STILL_S_MAX, STILL_S_MIN, checked_rotation
 from flopshot.teewatch.types import CameraId, TeeWatchConfig, TeeZone
 
 #: The key in session.json ``settings``.
@@ -74,6 +77,7 @@ def tee_settings_to_json(enabled: bool, config: TeeWatchConfig) -> dict[str, Any
     out["image_sizes"] = {
         camera: [int(w), int(h)] for camera, (w, h) in sorted(config.image_sizes.items())
     }
+    out["rotations"] = {camera: int(r) for camera, r in sorted(config.rotations.items())}
     return out
 
 
@@ -137,6 +141,7 @@ def tee_settings_from_json(d: Any) -> tuple[bool, TeeWatchConfig, list[str]]:
             problems.append(f"{TEE_SETTINGS_KEY}.lit is not true or false")
     changes["ball_r_ref_px"] = _radii(d.get("ball_r_ref_px"), problems)
     changes["image_sizes"] = _sizes(d.get("image_sizes"), problems)
+    changes["rotations"] = _rotations(d.get("rotations"), problems)
     config = dataclasses.replace(default, **changes)
     if config.ball_r_min_px >= config.ball_r_max_px:
         problems.append(f"{TEE_SETTINGS_KEY}: ball_r_min_px is not less than ball_r_max_px")
@@ -182,6 +187,17 @@ def _sizes(value: Any, problems: list[str]) -> dict[CameraId, tuple[int, int]]:
             problems.append(f"{TEE_SETTINGS_KEY}.image_sizes.{camera} is not [width, height]")
             continue
         out["a" if camera == "a" else "b"] = (int(size[0]), int(size[1]))
+    return out
+
+
+def _rotations(value: Any, problems: list[str]) -> dict[CameraId, int]:
+    out: dict[CameraId, int] = {}
+    for camera, rotation in _camera_map(value, "rotations", problems).items():
+        good = checked_rotation(rotation)
+        if camera not in CAMERAS or good is None:
+            problems.append(f"{TEE_SETTINGS_KEY}.rotations.{camera} is not 0 or 180")
+            continue
+        out["a" if camera == "a" else "b"] = good
     return out
 
 

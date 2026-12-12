@@ -76,6 +76,13 @@ def build_parser() -> argparse.ArgumentParser:
         "the cameras (watch frames and watch flashes of the tee watcher; stream mode has none)",
     )
     p.add_argument(
+        "--camera-stream-focus",
+        choices=("auto", "manual"),
+        help="the flag of the UVC control Focus that gives the stream mode, only for a camera "
+        "of a model that the app does not know (the camera probe measures it). A camera of a "
+        "known model uses the table of camera models: another value is refused",
+    )
+    p.add_argument(
         "--opengolfsim",
         action="store_true",
         help="turn on the OpenGolfSim output at the start (without it: off until Connect in "
@@ -116,6 +123,7 @@ def ignored_options(args: argparse.Namespace) -> list[str]:
                 ("--camera-a", args.camera_a is not None),
                 ("--camera-b", args.camera_b is not None),
                 ("--camera-mode", args.camera_mode != "stream"),
+                ("--camera-stream-focus", getattr(args, "camera_stream_focus", None) is not None),
             )
             if given
         ]
@@ -210,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
         every=DEFAULT_EVERY_S if args.every is None else args.every,
         seed=args.seed,
         camera_mode=args.camera_mode,
+        camera_stream_focus=args.camera_stream_focus,
         play=args.play,
         play_every=args.every,
         speed=args.speed,

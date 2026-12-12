@@ -15,8 +15,18 @@ import numpy as np
 BACKENDS: dict[str, int] = {"MSMF": cv2.CAP_MSMF, "DSHOW": cv2.CAP_DSHOW, "ANY": cv2.CAP_ANY}
 
 
+def default_backend() -> str:
+    """The default backend: DirectShow on Windows (owner decision, 11 December 2026).
+
+    CAP_MSMF gave no frames from the cameras of the owner (0C45:636D) in two probe runs
+    (error -1072873821 in each mode). It stays available as an explicit choice.
+    """
+    return "DSHOW" if sys.platform == "win32" else "ANY"
+
+
 def default_backends() -> list[str]:
-    return ["MSMF", "DSHOW"] if sys.platform == "win32" else ["ANY"]
+    """The backends of the camera probe without --backend: the default backend only."""
+    return [default_backend()]
 
 
 # The camera controls that the probe reads through OpenCV.

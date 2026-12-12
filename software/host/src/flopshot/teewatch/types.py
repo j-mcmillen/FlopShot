@@ -71,6 +71,10 @@ class TeeWatchConfig:
     #: The image size (width, height) of each camera when the user saved its zone. A frame of
     #: another size makes that camera's view "dark" with a reason (review finding m3).
     image_sizes: dict[CameraId, tuple[int, int]] = field(default_factory=dict)
+    #: The rotation (0 or 180 degrees, cameras/rotation.py) of each camera when the user saved
+    #: its zone. With another rotation the zone is at the wrong place in the image: the core
+    #: does not use the zone and tells the user to set it again (core/tee.py).
+    rotations: dict[CameraId, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

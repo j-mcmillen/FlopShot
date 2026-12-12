@@ -69,13 +69,14 @@ import math
 import statistics
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 from flopshot.cameras.interface import CAMERA_IDS, CameraId, CameraMode, Frame
+from flopshot.cameras.rotation import zone_rotation_text
 from flopshot.core import outputs as out
 from flopshot.core.arm import NOT_SENT_ERRORS, TAG_GATE_CLOSE, TAG_GATE_OPEN, ArmNotSent
 from flopshot.core.jobs import JobDone, JobRunner, Jobs
@@ -111,6 +112,7 @@ from flopshot.storage.tee import (
     with_camera_delays,
     with_tee_settings,
 )
+from flopshot.teewatch.limits import checked_rotation
 from flopshot.teewatch.types import (
     GoneResult,
     TeeStatus,
@@ -332,7 +334,11 @@ class TeeManager:
         self._factory = factory or make_tee_watcher
         self._jobs: Jobs | None = jobs
         self.enabled = False  # the session setting
+        #: The settings as the user saved them (session.json). ``config``: the settings in
+        #: use, without a zone that was saved with another camera rotation (``_usable``).
+        self.saved_config = TeeWatchConfig()
         self.config = TeeWatchConfig()
+        self._rotation_warned: set[tuple[CameraId, int, int]] = set()
         self.watcher: TeeWatcherLike | None = None
         self.unavailable = ""  # the reason if the detector is not there
         self._configured: TeeWatchConfig | None = None
@@ -544,7 +550,7 @@ class TeeManager:
         self._set(bool(enabled), config)
         self._config_known = True
         session = self.core.session
-        enabled_now, config_now = self.enabled, self.config
+        enabled_now, config_now = self.enabled, self.saved_config
 
         def write() -> None:
             session.update(extra=with_tee_settings(session.info.extra, enabled_now, config_now))
@@ -559,8 +565,49 @@ class TeeManager:
         self._idle_key = None  # send the firmware settings again in IDLE
         self.publish(force=True)
 
+    def _rotation(self, camera: CameraId) -> int | None:
+        """The rotation of the frames of an open camera (its settings), or None."""
+        try:
+            settings = self.core.frames.settings(camera)
+        except Exception:
+            return None
+        if not isinstance(settings, Mapping):
+            return None
+        return checked_rotation(settings.get("rotation"))
+
+    def _usable(self, config: TeeWatchConfig) -> TeeWatchConfig:
+        """The config without the zone of a camera that now turns its frames by another
+        rotation than when the user saved the zone: the zone is at the wrong place in the
+        image (review F6). A zone without a saved rotation (an older file) or of a camera
+        that is not open stays."""
+        drop: list[CameraId] = []
+        for camera in self.zone_cameras(config):
+            saved = config.rotations.get(camera)
+            now = self._rotation(camera)
+            if saved is None or now is None or saved == now:
+                continue
+            drop.append(camera)
+            key = (camera, saved, now)
+            if key not in self._rotation_warned:
+                self._rotation_warned.add(key)
+                self.core.warn("tee", zone_rotation_text(camera, saved, now))
+        if not drop:
+            return config
+
+        def without(values: Mapping[CameraId, Any]) -> dict[CameraId, Any]:
+            return {c: v for c, v in values.items() if c not in drop}
+
+        return dataclasses.replace(
+            config,
+            zones=without(config.zones),
+            ball_r_ref_px=without(config.ball_r_ref_px),
+            image_sizes=without(config.image_sizes),
+            rotations=without(config.rotations),
+        )
+
     def _set(self, enabled: bool, config: TeeWatchConfig) -> None:
-        self.enabled, self.config = enabled, config
+        self.enabled, self.saved_config = enabled, config
+        self.config = self._usable(config)
         if enabled and self.watcher is None and not self.unavailable:
             try:
                 self.watcher = self._factory()
@@ -1036,6 +1083,13 @@ class TeeManager:
             self._saved.pop(camera, None)  # review N7: a reconnect forgets the saved delay
         self._connected_once.add(camera)
         self._match_saved(camera)
+        # The rotation of the camera is known now: a zone of another rotation is not used.
+        usable = self._usable(self.saved_config)
+        if usable != self.config:
+            self.config = usable
+            self._trigger_rate()
+            self._configure()
+            self.publish(force=True)
 
     # ================================================================== watch runs
 
