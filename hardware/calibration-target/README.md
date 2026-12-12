@@ -10,7 +10,8 @@ This target is not the calibration fixture. The calibration fixture holds golf b
 
 ## Status
 
-No person printed the target at this time.
+The owner printed the bottom variant in white and black filament on 12 December 2026. Some small black cells of the first layer did not attach well to the print bed. In a photo of the print (a phone camera, visible light), OpenCV found the 31 markers and the 48 corners. Two corners (identifiers 0 and 40) were approximately 0.7 mm to 0.8 mm from their positions, each adjacent to a defect of the print. The calibration tool must reject such corners.
+No person printed the top variant at this time. No person measured the scale or the flatness of a print.
 The owner selected the ChArUco pattern on 11 December 2026 (task V3-T1, issue #75: "select a flat target that the user can print").
 The camera calibration tool does not exist at this time.
 The generator of synthetic images (`flopshot.synth.objects.target`) has a chessboard and a circle grid only. It does not have this ChArUco board at this time.
