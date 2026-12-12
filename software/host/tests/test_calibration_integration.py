@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import json
 from pathlib import Path
 
 import core_rig
 import numpy as np
+import pytest
 from core_rig import S, make_hello
 
 from flopshot.calibration.store import save_camera_calibration
@@ -60,7 +62,7 @@ def test_calibration_record_storage_and_recovery(tmp_path: Path) -> None:
         session_id=sess.session_id,
         start_utc="2026-12-20T12:00:00.000000Z",
         created_utc="2026-12-20T12:00:01.000000Z",
-        calibration_id="cam-2026-12-20-1",
+        calibration_id="cam-0123456789abcdef",
         fixture_id="fixture-01-2026-12-20",
         level_reference="spirit_level_adjusted",
         cameras={
@@ -101,7 +103,14 @@ def test_calibration_record_storage_and_recovery(tmp_path: Path) -> None:
     assert cal_json["level_reference"] == "spirit_level_adjusted"
 
 
-def test_core_session_calibration_gate_and_movement_warning(tmp_path: Path) -> None:
+def test_core_session_calibration_gate_and_movement_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # core_rig does not give a calibration root (review F9 of #202): a temporary folder in
+    # place of the store of the user home, so that the test never reads the real store.
+    from flopshot.calibration import store
+
+    monkeypatch.setattr(store, "default_calibration_root", lambda: tmp_path / "home_store")
     arr = Arrangement(0.25, "toed")
     p = place(arr, 0.60)
     fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
@@ -225,5 +234,11 @@ def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
     assert "No camera calibration exists" in win.cam_active_label.text()
     win.on_calibration_status(mv_evt)
     assert win.sess_movement_label.text() == "moved"
+    # The session tab shows the state of the camera calibration (review I2, I4 of #201).
+    win.on_calibration_status(dataclasses.replace(mv_evt, camera_optics="provisional"))
+    assert "cam-1, optics provisional: the analysis uses it" in win.sess_camera_label.text()
+    problem = "The active camera calibration cannot be read: the file was changed"
+    win.on_calibration_status(dataclasses.replace(mv_evt, camera_problem=problem))
+    assert win.sess_camera_label.text() == problem
     win.close()
     rig.close()

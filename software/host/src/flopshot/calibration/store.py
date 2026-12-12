@@ -7,6 +7,11 @@ and ``active.json`` names the active identifier. A file is read with its identif
 (``read_calibration``). The store does not keep a refused calibration. The values for the
 analysis come from ``CalibrationResult.camera_calibration(rotations, sizes)``: it refuses frames
 of another rotation or another image size (``CalibrationMismatch``).
+
+The store reads a calibration only by its identifier. ``check_camera_id`` is the one check of
+an identifier: the provider of the analysis, ``active.json`` and ``session.json`` give their
+identifiers to it before the store makes a file name (review I5 of pull request #201). A file
+at another path is read with ``flopshot.calibration.result.read_calibration``.
 """
 
 from __future__ import annotations
@@ -57,8 +62,9 @@ SESSION_CAL_FORMAT = "flopshot-session-calibration"
 SESSION_CAL_VERSION = 1
 ACTIVE_FILE = "active.json"
 MOVEMENT_FILE_NAME = "movement.json"
-#: The identifier of a camera calibration: "cam-" and 16 hexadecimal digits (result.py).
-_CAM_ID_RE = re.compile(r"^cam-[0-9a-f]{16}$")
+#: The identifier of a camera calibration: "cam-" and 16 hexadecimal digits in lower case
+#: (result.py). Used only with ``fullmatch``: no other character, also no line end.
+_CAM_ID_RE = re.compile(r"cam-[0-9a-f]{16}")
 _SC_ID_RE = re.compile(r"^sc-(\d{4}-\d{2}-\d{2})-(\d+)$")
 
 
@@ -86,16 +92,16 @@ def default_fixture_file() -> Path:
     return default_calibration_root() / FIXTURE_JSON
 
 
-def _check_camera_id(calibration_id: str) -> str:
-    """The identifier, if it has the form of result.py (``cam-`` and 16 hexadecimal digits).
-    The store uses it as a file name: another text is refused (ValueError)."""
-    text = str(calibration_id)
-    if not _CAM_ID_RE.match(text):
+def check_camera_id(calibration_id: object) -> str:
+    """The identifier, if it has the form of result.py: a text, ``cam-`` and 16 hexadecimal
+    digits in lower case, and nothing more (no path, no line end, no upper case). The store
+    uses it as a file name: another value raises ``CalibrationFileError``."""
+    if not isinstance(calibration_id, str) or _CAM_ID_RE.fullmatch(calibration_id) is None:
         raise CalibrationFileError(
-            f"{text!r} is not the identifier of a camera calibration (cam- and 16 hexadecimal "
-            "digits)"
+            f"{calibration_id!r} is not the identifier of a camera calibration (cam- and 16 "
+            "hexadecimal digits in lower case)"
         )
-    return text
+    return calibration_id
 
 
 def save_camera_calibration(
@@ -119,7 +125,7 @@ def save_camera_calibration(
     result = result.with_identifier()
     base = Path(root) if root is not None else default_calibration_root()
     base.mkdir(parents=True, exist_ok=True)
-    path = write_calibration(result, base / f"{_check_camera_id(result.calibration_id)}.json")
+    path = write_calibration(result, base / f"{check_camera_id(result.calibration_id)}.json")
     if active:
         set_active_camera_calibration(result.calibration_id, base)
     return path
@@ -129,86 +135,117 @@ def set_active_camera_calibration(calibration_id: str, root: Path | None = None)
     """Mark ``calibration_id`` as the active camera calibration (``active.json``). The file of
     the calibration must be in the store and valid."""
     base = Path(root) if root is not None else default_calibration_root()
-    load_calibration_result(_check_camera_id(calibration_id), base)
+    cid = check_camera_id(calibration_id)
+    load_calibration_result(cid, base)
     base.mkdir(parents=True, exist_ok=True)
     path = base / ACTIVE_FILE
-    write_json_atomic(path, {"calibration_id": calibration_id})
+    write_json_atomic(path, {"calibration_id": cid})
     return path
 
 
-def load_calibration_result(path_or_id: Path | str, root: Path | None = None) -> CalibrationResult:
-    """Read a camera calibration of the store by its identifier, or a file by its path.
-
-    Raises ``CalibrationFileError`` for a file that is not valid, that was changed, or whose
-    identifier is not its file name, and ``OSError`` for a file that is not there.
-    """
-    if isinstance(path_or_id, Path) or str(path_or_id).endswith(".json"):
-        return read_calibration(Path(path_or_id))
-    cid = _check_camera_id(str(path_or_id))
+def camera_calibration_file(calibration_id: object, root: Path | None = None) -> Path:
+    """The path of the file of a calibration in the store (the identifier is checked first)."""
     base = Path(root) if root is not None else default_calibration_root()
-    result = read_calibration(base / f"{cid}.json")
-    if result.calibration_id != cid:
+    return base / f"{check_camera_id(calibration_id)}.json"
+
+
+def load_calibration_result(calibration_id: str, root: Path | None = None) -> CalibrationResult:
+    """Read a camera calibration of the store by its identifier (only an identifier: a path is
+    refused; use ``read_calibration`` for a file at a path).
+
+    Raises ``CalibrationFileError`` for an identifier that is not valid, a file that is not in
+    the store, a file that is not valid or was changed, or a file whose identifier is not its
+    file name. A file that cannot be read gives ``OSError``.
+    """
+    path = camera_calibration_file(calibration_id, root)
+    if not path.is_file():
+        raise CalibrationFileError(f"the camera calibration {calibration_id} is not in the store")
+    result = read_calibration(path)
+    if result.calibration_id != calibration_id:
         raise CalibrationFileError(
-            f"the file {cid}.json has the identifier {result.calibration_id}"
+            f"the file {path.name} has the identifier {result.calibration_id}"
         )
     return result
 
 
 def load_camera_calibration(
-    path_or_id: Path | str,
+    calibration_id: str,
     root: Path | None = None,
     *,
     rotations: Mapping[str, int] | None = None,
     sizes: Mapping[str, tuple[int, int]] | None = None,
 ) -> CameraCalibration:
-    """The ``CameraCalibration`` of the analysis of a stored camera calibration.
+    """The ``CameraCalibration`` of the analysis of a stored camera calibration (by its
+    identifier).
 
     ``rotations`` and ``sizes`` (width, height) are those of the frames that the calibration is
     for (None: not checked). Raises ``CalibrationMismatch`` for another rotation, another size
     or a refused calibration (``CalibrationResult.camera_calibration``).
     """
-    return load_calibration_result(path_or_id, root).camera_calibration(rotations, sizes)
+    return load_calibration_result(calibration_id, root).camera_calibration(rotations, sizes)
 
 
-def list_camera_calibrations(root: Path | None = None) -> list[CalibrationResult]:
-    """The camera calibrations of the store, newest first. A file that is not valid is not in
-    the list (a warning in the log)."""
+def scan_camera_calibrations(
+    root: Path | None = None,
+) -> tuple[list[CalibrationResult], list[str]]:
+    """The camera calibrations of the store, newest first (by ``created_utc`` in the file),
+    and one text for each file ``cam-*.json`` that is not used (not valid, changed, or a name
+    that is not an identifier). The texts are for the user (review I7 of pull request #201)."""
     base = Path(root) if root is not None else default_calibration_root()
     if not base.is_dir():
-        return []
+        return [], []
     items: list[CalibrationResult] = []
+    skipped: list[str] = []
     for p in sorted(base.glob("cam-*.json")):
-        if not _CAM_ID_RE.match(p.stem):
-            continue
         try:
             items.append(load_calibration_result(p.stem, base))
         except (OSError, ValueError, KeyError, TypeError) as exc:
             log.warning("the camera calibration file %s is not used: %s", p.name, exc)
+            skipped.append(f"The camera calibration file {p.name} of the store is not used: {exc}")
     items.sort(key=lambda r: (r.created_utc, r.calibration_id), reverse=True)
-    return items
+    return items, skipped
+
+
+def list_camera_calibrations(root: Path | None = None) -> list[CalibrationResult]:
+    """The camera calibrations of the store, newest first. A file that is not valid is not in
+    the list (``scan_camera_calibrations`` gives the texts of these files)."""
+    return scan_camera_calibrations(root)[0]
 
 
 def active_camera_calibration_id(root: Path | None = None) -> str | None:
-    """The identifier that ``active.json`` names, or None if there is no ``active.json``."""
+    """The identifier that ``active.json`` names, or None if there is no ``active.json``.
+    An ``active.json`` that is not valid, or that names a text that is not an identifier (for
+    example a path), raises ``CalibrationFileError``."""
     base = Path(root) if root is not None else default_calibration_root()
     active_path = base / ACTIVE_FILE
     if not active_path.is_file():
         return None
     try:
-        return str(json.loads(active_path.read_text(encoding="utf-8"))["calibration_id"])
+        value = json.loads(active_path.read_text(encoding="utf-8"))["calibration_id"]
     except (OSError, ValueError, KeyError, TypeError) as exc:
-        raise CalibrationFileError(f"{active_path} is not valid: {exc}") from exc
+        raise CalibrationFileError(f"{ACTIVE_FILE} of the store is not valid: {exc}") from exc
+    try:
+        return check_camera_id(value)
+    except CalibrationFileError as exc:
+        raise CalibrationFileError(f"{ACTIVE_FILE} of the store is not valid: {exc}") from exc
 
 
-def get_active_calibration_result(root: Path | None = None) -> CalibrationResult | None:
+def get_active_calibration_result(
+    root: Path | None = None, *, skipped: list[str] | None = None
+) -> CalibrationResult | None:
     """The active camera calibration: the one that ``active.json`` names, else the newest one
-    of the store, else None. An active calibration that cannot be read raises an error (the
-    app does not use another calibration in its place)."""
+    of the store (by ``created_utc`` in the file), else None. An active calibration that cannot
+    be read raises an error (the app does not use another calibration in its place).
+
+    ``skipped``: without ``active.json``, the texts of the files that are not used are added
+    to this list (a changed newest file is not used; the user must see that)."""
     base = Path(root) if root is not None else default_calibration_root()
     cid = active_camera_calibration_id(base)
     if cid is not None:
         return load_calibration_result(cid, base)
-    results = list_camera_calibrations(base)
+    results, texts = scan_camera_calibrations(base)
+    if skipped is not None:
+        skipped.extend(texts)
     return results[0] if results else None
 
 
@@ -455,7 +492,9 @@ def update_session_calibration_info(
 
 
 def read_session_calibration_id(session_info_extra: Mapping[str, Any]) -> str | None:
-    """Return ``calibration_id`` from ``SessionInfo.extra`` if present."""
+    """Return ``calibration_id`` from ``SessionInfo.extra`` if present. The text is not
+    checked here: the provider gives it to ``check_camera_id`` before it reads the store, so
+    a text that is not an identifier stops the analysis of the record with a message."""
     cid = session_info_extra.get("calibration_id")
     return str(cid) if isinstance(cid, str) and cid else None
 
@@ -519,19 +558,19 @@ class RealCalibrationProvider:
 
     def _camera_result(self, calibration_id: str | None) -> CalibrationResult | None:
         """The stored camera calibration, or None if its file is not there (a warning in the
-        log). A file that is not valid or was changed raises ``CalibrationFileError``: the
-        analysis of the record then fails with this message."""
+        log). An identifier that is not valid (``check_camera_id``: from ``session.json`` or
+        from a session calibration file), a file that is not valid or a changed file raises
+        ``CalibrationFileError``: the analysis of the record then fails with this message."""
         if not calibration_id:
             return None
         if calibration_id not in self._cam_cache:
-            try:
+            path = camera_calibration_file(calibration_id, self.calibration_root)
+            if path.is_file():
                 self._cam_cache[calibration_id] = load_calibration_result(
                     calibration_id, self.calibration_root
                 )
-            except OSError as exc:
-                log.warning(
-                    "the camera calibration %s is not in the store: %s", calibration_id, exc
-                )
+            else:
+                log.warning("the camera calibration %s is not in the store", calibration_id)
                 self._cam_cache[calibration_id] = None
         return self._cam_cache[calibration_id]
 

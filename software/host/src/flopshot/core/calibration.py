@@ -88,10 +88,25 @@ class CalibrationManager:
     def __init__(self, core: Core, *, calibration_root: Path | None = None) -> None:
         self.core = core
         self.calibration_root = calibration_root
-        #: The stored camera calibration (task V3-T1) and its values for the analysis (not
-        #: yet checked against the frames: ``checked_camera_calibration`` does that).
+        #: The active camera calibration of the store (task V3-T1), or None.
         self.camera_result: CalibrationResult | None = None
+        #: Its values for the analysis, checked against the rotation of each camera that the
+        #: camera layer reported (``check_cameras``). None: no calibration, or it does not
+        #: apply (``camera_problem``). The image size is checked where the frames are.
         self.camera_calibration: CameraCalibration | None = None
+        #: The text when the active camera calibration cannot be read (review I2 of #201).
+        self.camera_error: str | None = None
+        #: The text when the active camera calibration does not apply to the rotation of the
+        #: cameras (review I1, I8 of #201), else None.
+        self.camera_problem: str | None = None
+        #: The texts of the store files that are not used when the store has no
+        #: ``active.json`` (review I7 of #201).
+        self.skipped_files: list[str] = []
+        # The values without the rotation check, for the presence check of the fixture
+        # (unchanged behaviour of the ball gate).
+        self._camera_values: CameraCalibration | None = None
+        # The calibration that this run wrote into session.json (None: none yet).
+        self._linked_id: str | None = None
         self.session_cal_active = False
         self.solve_result: FixtureSolveResult | None = None
         self.session_calibration: SessionCalibration | None = None
@@ -107,26 +122,39 @@ class CalibrationManager:
         self._load_initial_camera_calibration()
 
     def _load_initial_camera_calibration(self) -> None:
+        """The active camera calibration at the start. The warnings come with
+        ``warn_at_start`` (``Core.start``)."""
+        skipped: list[str] = []
+        result: CalibrationResult | None = None
         try:
-            self._set_camera_result(get_active_calibration_result(self.calibration_root))
-        except Exception:
+            result = get_active_calibration_result(self.calibration_root, skipped=skipped)
+        except Exception as exc:
             log.debug(
                 "calibration: failed to load initial active camera calibration", exc_info=True
             )
-            self._set_camera_result(None)
-        if self.camera_calibration is not None:
-            cid = self.camera_calibration.calibration_id
-            session = self.core.session
-            self.core.write_task(
-                "session.json calibration_id",
-                lambda: update_session_calibration_info(session, cid),
+            self.camera_error = f"The active camera calibration cannot be read: {exc}"
+        self.skipped_files = skipped
+        self._set_camera_result(result)
+        self._link_if_checked()
+
+    def warn_at_start(self) -> None:
+        """The warnings about the camera calibration at the start of the session."""
+        for text in self.skipped_files:
+            self.core.warn("calibration", text)
+        if self.camera_error:
+            self.core.warn("calibration", self.camera_error)
+        elif self.camera_result is None:
+            self.core.warn(
+                "calibration",
+                "No camera calibration stored. Use Tools -> Calibration to calibrate.",
             )
+        elif self.camera_problem:
+            self.core.warn("calibration", self._problem_warning())
 
     def publish(self, text: str = "") -> None:
         sc = self.session_calibration
-        cid = (
-            self.camera_calibration.calibration_id if self.camera_calibration is not None else None
-        )
+        result = self.camera_result
+        cid = None if result is None else result.calibration_id
         self.core.emit(
             out.CalibrationStatusEvent(
                 t_ns=self.core.clock.now_ns(),
@@ -142,6 +170,8 @@ class CalibrationManager:
                 reasons=() if sc is None else sc.reasons,
                 movement=self.movement_status.movement,
                 text=text,
+                camera_optics=None if result is None else result.optics.state,
+                camera_problem=self.camera_error or self.camera_problem or "",
             )
         )
 
@@ -158,19 +188,85 @@ class CalibrationManager:
         )
 
     def _set_camera_result(self, result: CalibrationResult | None) -> None:
-        """Keep the stored camera calibration and its values (a refused one raises
-        ``CalibrationMismatch``; the store does not keep a refused one)."""
-        cal = None if result is None else result.camera_calibration()
+        """Keep the stored camera calibration and check it against the cameras."""
         self.camera_result = result
-        self.camera_calibration = cal
+        self._camera_values = None
+        if result is not None:
+            try:
+                self._camera_values = result.camera_calibration()
+            except CalibrationMismatch:
+                self._camera_values = None  # refused or no camera B: check_cameras says it
+        self.check_cameras()
+
+    def check_cameras(self) -> None:
+        """Compare the rotation of the active camera calibration with the rotation of each
+        camera that reported its settings (review I1 of #201). Sets ``camera_calibration`` and
+        ``camera_problem``; gives no warning (the callers do)."""
+        self.camera_calibration = None
+        self.camera_problem = None
+        result = self.camera_result
+        if result is None:
+            return
+        try:
+            self.camera_calibration = result.camera_calibration(self.frame_rotations())
+        except CalibrationMismatch as exc:
+            # The text of the analysis (CalibrationResult.check_frames), review I1.
+            self.camera_problem = (
+                f"The camera calibration {result.calibration_id} does not apply to the "
+                f"cameras: {exc}"
+            )
+
+    def _problem_warning(self) -> str:
+        """The warning of ``camera_problem``, with what the app does."""
+        result = self.camera_result
+        if result is not None and self._linked_id == result.calibration_id:
+            what = (
+                "The session was linked to this calibration before: the link stays, and the "
+                "analysis refuses each record of another rotation."
+            )
+        else:
+            what = "The app does not use it, and the session is not linked to it."
+        return f"{self.camera_problem} {what}"
+
+    def on_camera_settings(self) -> None:
+        """A camera connected or its settings changed (``Core._write_session_cameras``): the
+        rotation check again. A new problem gives a warning; the session is linked to the
+        calibration when the check passes."""
+        before = self.camera_problem
+        self.check_cameras()
+        if self.camera_problem and self.camera_problem != before:
+            self.core.warn("calibration", self._problem_warning())
+            self.publish(self.camera_problem)
+        elif before and not self.camera_problem and self.camera_result is not None:
+            self.publish(
+                f"The camera calibration {self.camera_result.calibration_id} applies to the "
+                "cameras."
+            )
+        self._link_if_checked()
+
+    def _link_if_checked(self) -> None:
+        """Write the calibration into session.json (``calibration_id``) when at least one
+        camera reported its rotation and the calibration applies (review I1 of #201)."""
+        cal = self.camera_calibration
+        if cal is None or not self.frame_rotations() or self._linked_id == cal.calibration_id:
+            return
+        cid = cal.calibration_id
+        self._linked_id = cid
+        session = self.core.session
+        self.core.write_task(
+            "session.json calibration_id",
+            lambda: update_session_calibration_info(session, cid),
+        )
 
     def frame_rotations(self) -> dict[str, int]:
         """The rotation of each camera that the camera layer reported (shot-record-format.md
-        section 5.4; settings without the field: 0). A camera without settings is not here."""
+        section 5.4). Settings without the field, and a camera that connected without
+        settings, give 0, as the analysis does (review I8 of #201). A camera that did not
+        connect is not here."""
         return {
-            c: int(s.get("rotation") or 0)
+            c: int((s or {}).get("rotation") or 0)
             for c, s in self.core._camera_settings.items()
-            if isinstance(s, Mapping)
+            if s is None or isinstance(s, Mapping)
         }
 
     def checked_camera_calibration(
@@ -184,38 +280,60 @@ class CalibrationManager:
         return self.camera_result.camera_calibration(self.frame_rotations(), sizes)
 
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
+        """Read the camera calibration again (``calibration_id``, else the active one), for
+        example after the calibration window made one active. The rotation check runs; the
+        session is linked to the calibration only if it applies (review I1 of #201)."""
+        skipped: list[str] = []
         try:
             if calibration_id:
                 result = load_calibration_result(calibration_id, self.calibration_root)
             else:
-                result = get_active_calibration_result(self.calibration_root)
-            self._set_camera_result(result)
+                result = get_active_calibration_result(self.calibration_root, skipped=skipped)
         except Exception as exc:
-            self.core.warn("calibration", f"Camera calibration could not be read: {exc}")
+            if calibration_id:
+                # The calibration that was in use stays in use.
+                text = f"The camera calibration {calibration_id} cannot be read: {exc}"
+            else:
+                text = f"The active camera calibration cannot be read: {exc}"
+                self.camera_error = text
+                self._set_camera_result(None)
+            self.core.warn("calibration", text)
+            self.publish(text)
             return
-        cal = self.camera_calibration
-        if cal is not None:
-            session = self.core.session
-            cid = cal.calibration_id
-            self.core.write_task(
-                "session.json calibration_id",
-                lambda: update_session_calibration_info(session, cid),
-            )
-            self.publish(f"Camera calibration {cid} selected.")
-        else:
+        for text in skipped:
+            self.core.warn("calibration", text)
+        self.camera_error = None
+        self._set_camera_result(result)
+        if result is None:
             self.publish("No camera calibration stored.")
+            return
+        if self.camera_problem:
+            self.core.warn("calibration", self._problem_warning())
+            self.publish(self.camera_problem)
+            return
+        self._link_if_checked()
+        self.publish(f"Camera calibration {result.calibration_id} selected.")
 
     def run_session_calibration(self, command: cmd.RunSessionCalibration) -> None:
-        self.set_state(True)
         if command.camera_calibration_id:
             self.reload_camera_calibration(command.camera_calibration_id)
+        # Review I3 of #201: the rotation check before the ball gate is locked, so that a
+        # rotation mismatch does not lock the gate. The image size is checked below, with the
+        # frames.
+        self.check_cameras()
+        if self.camera_problem:
+            text = f"Session calibration not started. {self._problem_warning()}"
+            self.core.warn("calibration", text)
+            self.publish(text)
+            return
+        self.set_state(True)
         cam_cal = self.camera_calibration
         if cam_cal is None:
             self.core.warn(
                 "calibration",
-                "No camera calibration exists. Do camera calibration first.",
+                self.camera_error or "No camera calibration exists. Do camera calibration first.",
             )
-            self.publish("No camera calibration exists.")
+            self.publish(self.camera_error or "No camera calibration exists.")
             return
 
         now_ns = self.core.clock.now_ns()
@@ -359,7 +477,7 @@ class CalibrationManager:
                 fa_use = list(fa[-PRESENCE_MIN_FRAMES:])
                 fb_use = list(fb[-PRESENCE_MIN_FRAMES:])
                 last_scal = self.session_calibration
-                cam_cal = self.camera_calibration
+                cam_cal = self._camera_values
                 self.core._disk_jobs.submit(
                     TAG_CAL_PRESENCE,
                     lambda: fixture_presence(

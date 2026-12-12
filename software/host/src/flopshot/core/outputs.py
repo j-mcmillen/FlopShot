@@ -367,6 +367,12 @@ class CalibrationStatusEvent:
     reasons: tuple[str, ...] = ()
     movement: str = "not_run"
     text: str = ""
+    #: The optics state of the active camera calibration (``"final"`` or ``"provisional"``),
+    #: or None without a camera calibration (review I4 of pull request #201).
+    camera_optics: str | None = None
+    #: Why the active camera calibration is not used: it cannot be read, or it does not apply
+    #: to the rotation of the cameras (review I1, I2). Empty: no problem.
+    camera_problem: str = ""
 
 
 CoreEvent = (

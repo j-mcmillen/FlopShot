@@ -776,9 +776,9 @@ A reader of an older program: the folder `calibrations` is a new optional folder
 
 **Status: implemented by the camera calibration tool (task V3-T1, issue #75, [camera calibration](calibration.md)).** The file is not in a session folder. The command `flopshot-calibrate` writes it into the folder of the calibration pictures, or to the path that the user gives. The calibration store of the app keeps a copy of each calibration that is not refused, as `<calibration_id>.json`, and `active.json` names the active calibration ([camera calibration](calibration.md), section 10.1). Task V3-T2 (issue #76) adds `calibration_id` to the sessions and the records.
 
-One file keeps one camera calibration: `camera_calibration.json`, one JSON object, UTF-8. It has its own `format_version`. The program writes it with a temporary name, then a rename (section 3). It does not change a file: a new calibration is a new file.
+One file keeps one camera calibration: `camera_calibration_<calibration_id>.json`, one JSON object, UTF-8. The file name has the identifier: a second calculation of the same pictures with another result writes another file and does not replace the first file. A calculation that gives the same content gives the same identifier, thus the same name and the same content. It has its own `format_version`. The program writes it with a temporary name, then a rename (section 3). It does not change the content of a file after it wrote it.
 
-The identifier: `calibration_id` is `"cam-"` and the first 16 hexadecimal digits of the SHA-256 of the canonical JSON text of the file without the field `calibration_id`. The canonical text has the keys sorted, no spaces, ASCII characters only (`\uXXXX` for the others) and `null` for the numbers that are not finite. A reader calculates the identifier again and refuses a file where it does not agree: the file was changed. Thus the identifier also tells the content: two files with the same identifier have the same calibration.
+The identifier: `calibration_id` is `"cam-"` and the first 16 hexadecimal digits (in lower case) of the SHA-256 of the canonical JSON text of the file without the field `calibration_id`. The canonical text has the keys sorted, no spaces, ASCII characters only (`\uXXXX` for the others) and `null` for the numbers that are not finite. The numbers are written as Python 3 `json.dumps` writes them (`repr` of the float: the shortest text that gives the same value). Thus `-0.0` and `0.0` are different texts, and `0` and `0.0` are different texts. A reader in another language must use the same rule for the numbers to calculate the identifier again, or it must trust the stored identifier. A reader calculates the identifier again and refuses a file where it does not agree: the file was changed. Thus the identifier also tells the content: two files with the same identifier have the same calibration.
 
 Fields:
 
@@ -792,7 +792,7 @@ Fields:
 | `status` | text | `"ok"`, `"warning"` or `"refused"`. The analysis does not use a refused calibration. |
 | `reasons` | list | The reasons of the status. Each: `level` (`"refuse"` or `"warning"`), `code`, `text` (plain words), `picture` and `camera` (or `null`). |
 | `optics` | object | `state`: `"final"` (infrared filters installed and focus locked) or `"provisional"`; `note`: a text |
-| `rotation` | object | `a` and `b`: the rotation of the camera layer (`0` or `180`) of the pictures (section 5.4). The calibration is valid only for frames with the same rotation. |
+| `rotation` | object | `a` and `b`: the rotation of the camera layer of the pictures (section 5.4). The value is `0` or `180`; a reader refuses a file with another value. The calibration is valid only for frames with the same rotation. |
 | `board` | object | The board: `kind` (`"charuco"`), `cols`, `rows`, `square_m`, `marker_m`, `dictionary`, `legacy`, `margin_m` |
 | `distortion_model` | text | `"radial3"` (k1, k2, p1, p2, k3) or `"radial2"` (k3 = 0) |
 | `cameras` | object | `a` and `b`: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist` (5 values: k1, k2, p1, p2, k3), `width_px`, `height_px` (the values of `CameraModel`, [vision design](vision-design.md), section 6.5); the quality numbers `rms_px`, `max_px`, `rms_inner_px`, `rms_outer_px`, `sigma` (standard deviations of the lens values), `views`, `corners`, `coverage` (corners in each cell of a grid over the image, top row first), `coverage_fraction` |
@@ -803,7 +803,7 @@ Fields:
 | `settings` | object | The limits and options of the calculation |
 | `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings` |
 
-`active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration. The file of that identifier must be in the store.
+`active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration, never a path. The file of that identifier must be in the store. A reader refuses a value that is not an identifier (the form above, nothing more).
 
 A program that uses the calibration for frames compares `rotation` and `width_px`, `height_px` with the rotation (section 5.4) and the size of the frames, and does not use the calibration when they are different.
 
@@ -889,7 +889,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Calibration records, designed, not implemented (issues #168 and #133). New optional folder `calibrations` in the session folder with one folder `<number>_calibration` for each session calibration: `calibration.json`, the calibration frames, `fixture.json` and `link.txt` (section 6.5). New event type `calibration` (section 6.2). A reader that does not know the folder reads the session as before. No change of `format_version` (section 10). |
 | 1 | 2026-12 | A halt (`stop`, `disarm`, fault, end of the arm time) during a played shot (issue #167). `truth.json` of a played record: the new optional object `played.halt` (section 13.5). A played shot with a halt before its first flash has no `truth.json` (sections 13.1 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 | 1 | 2026-12 | The 0C45:636D cameras (issue #26). New optional fields of the camera settings (`settings.cameras.<x>` of `shot.json` and `cameras.<x>.settings` of `session.json`): `rotation`, `usb_id`, `stream_focus`, `focus_meaning_source` (section 5.4). The images of a camera with `rotation` 180 are turned by 180 degrees. Description of the DirectShow conversion (section 5.4). A record without `rotation` has rotation 0. New optional field `rotations` in `settings.tee_watch` (section 6.1). The camera settings of the calibration record design include `rotation` (section 6.5). No change of `format_version` (section 10). |
-| 1 | 2026-12 | The camera calibration file (issue #75): new section 6.6, `camera_calibration.json` with its own `format_version` and the form of `calibration_id`. The sessions and the records do not change. No change of `format_version` (section 10). |
+| 1 | 2026-12 | The camera calibration file (issue #75): new section 6.6, `camera_calibration_<calibration_id>.json` with its own `format_version` and the form of `calibration_id`. The sessions and the records do not change. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -1182,7 +1182,7 @@ Reasons:
 
 ### 12.11 Examples
 
-The values of these examples are invented. No analysis program made them. They do not come from the images or the radar data of the example session. The unit is 0.6 m from the ball, in the range of 0.5 m to 0.7 m. The confidences obey the vision design (the limits of the uncertainty and the factors of the flags). The identifiers `cam-2026-12-14-1` and `sess-2026-12-20-1` are invented: tasks V3-T2 and V3-T5 give the real form. The example session has no session calibration record at this time.
+The values of these examples are invented. No analysis program made them. They do not come from the images or the radar data of the example session. The unit is 0.6 m from the ball, in the range of 0.5 m to 0.7 m. The confidences obey the vision design (the limits of the uncertainty and the factors of the flags). The identifiers `cam-5f1c2e7a9b3d4c60` and `sess-2026-12-20-1` are invented. `cam-5f1c2e7a9b3d4c60` has the form of section 6.6, but no calibration file has this identifier. The example session has no session calibration record at this time.
 
 #### Result from two cameras
 
@@ -1202,7 +1202,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
   "settings_version": "0.1.0",
   "detector": "classic",
   "detector_version": "0.1.0",
-  "calibration_id": "cam-2026-12-14-1",
+  "calibration_id": "cam-5f1c2e7a9b3d4c60",
   "session_calibration_id": "sess-2026-12-20-1",
   "level_reference": "mat",
   "pointing_sigma_deg": 0.4,
@@ -1282,7 +1282,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   "settings_version": "0.1.0",
   "detector": "classic",
   "detector_version": "0.1.0",
-  "calibration_id": "cam-2026-12-14-1",
+  "calibration_id": "cam-5f1c2e7a9b3d4c60",
   "session_calibration_id": "sess-2026-12-20-1",
   "level_reference": "mat",
   "pointing_sigma_deg": 0.4,
