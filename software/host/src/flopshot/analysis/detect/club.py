@@ -74,14 +74,16 @@ CLUB_REST_MARGIN_PX = 2.0
 #: Step 4: the diameter of the opening that removes the shaft and the hosel, relative to ``r``;
 #: the smallest area of a head candidate, in ball images (``pi x r^2``).
 CLUB_OPEN_BALL_RADII = 0.8
-CLUB_MIN_BALL_AREAS = 0.25
+CLUB_MIN_BALL_AREAS = 0.1
 #: Step 5: a shaft is this long (relative to ``r``) and this elongated (length / width, from
 #: the second moments); its lower end is the mean of its lowest rows; a head part belongs to a
-#: shaft if a pixel of the part is within this distance of its lower end (relative to ``r``).
+#: shaft if a pixel of the part is within this distance of its lower end (relative to ``r``;
+#: 3.5 r = 75 mm: the hosel of an iron is 68 mm to 72 mm long and can be too dark to be a club
+#: pixel, thus the visible end of the shaft can be that far from the head).
 CLUB_SHAFT_MIN_RADII = 2.0
 CLUB_SHAFT_ELONGATION = 3.0
 CLUB_SHAFT_END_ROWS = 4
-CLUB_SHAFT_GAP_RADII = 1.5
+CLUB_SHAFT_GAP_RADII = 3.5
 #: Step 6: a part that touches the lower ends of two shafts or more (within this distance,
 #: relative to ``r``) holds two head images or more.
 CLUB_SHAFT_TOUCH_RADII = 0.35
