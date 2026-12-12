@@ -79,7 +79,7 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # t
         "--profile",
         choices=[*PROFILES, "all"],
         default=DEFAULT_PROFILE,
-        help="the camera arrangement and the flash pattern (default)",
+        help="the camera arrangement and the flash pattern (study)",
     )
     s.add_argument(
         "--size",

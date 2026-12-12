@@ -7,7 +7,7 @@ Read [the hardware interface document](../docs/hardware-interface.md) before you
 
 ## Status
 
-The firmware is version 0.6.0. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
+The firmware is version 0.6.1. Version 0.6.1 adds the setting `mic_blank` and changes three defaults ([controller link](../docs/controller-link.md), section 9.5); the other texts of this file about 0.6.0 apply to it. It operates the strobe, the cameras, the microphone trigger and the radar for one shot. It sends the record of each shot to the computer. It has protocol version 4 of [the controller link](../docs/controller-link.md) (section 9).
 
 **Nobody has run this version on hardware.** CI builds version 0.6.0 with ESP-IDF 5.5.6: the build has no errors and no compiler warnings (section "Builds from CI"). The build of version 0.5.0 also had no errors and no compiler warnings. The unit tests of the logic pass on a computer (section "Tests on a computer"). No person did a test of the strobe functions, the camera functions, the radar or the link on a board.
 
@@ -164,9 +164,9 @@ Values with "first value" are estimates. Measure them on the first board, then c
 
 | Name | Default | Range | Unit | Function |
 | --- | --- | --- | --- | --- |
-| `flash_count` | 3 | 1 to 16 | - | Flashes for each shot |
+| `flash_count` | 8 | 1 to 16 | - | Flashes for each shot. The default pattern (8 flashes, 1750 us apart) is the pattern of the first tests (owner decision of 12 December 2026). [The safety document](../../docs/safety.md), section 2.4, gives its exposure calculation. |
 | `flash_width_us` | 12 | 1 to 40 | us | Time of each flash |
-| `flash_period_us` | 1500 | 401 to 100000 | us | Start of one flash to the start of the next flash. It must be the width plus 400 us or more. (count - 1) x period + width must be 500000 us or less. |
+| `flash_period_us` | 1750 | 401 to 100000 | us | Start of one flash to the start of the next flash. It must be the width plus 400 us or more. (count - 1) x period + width must be 500000 us or less. |
 | `flash_delay_us` | 200 (first value) | 0 to 20000 | us | From "the two shutters are open" to the first flash (`camera_sync strobe`) |
 | `camera_sync` | `strobe` | `strobe` or `delay` | - | `strobe`: wait for the shutter signals. `delay`: wait `camera_delay_us` after the camera trigger. Do not wait for the shutter signals. |
 | `camera_delay_us` | 2000 (first value) | 0 to 100000 | us | From the camera trigger to the first flash (`camera_sync delay`) |
@@ -187,7 +187,8 @@ Values with "first value" are estimates. Measure them on the first board, then c
 | `watch_flash_width_us` | 12 | 1 to 40 | us | 0.5.0. Time of one watch flash |
 | `ball_gate` | 0 | 0 or 1 | - | 0.5.0. 1: in a normal arm, a trigger starts a shot only while the ball gate is open |
 | `ball_hold_s` | 120 | 10 to 600 | s | 0.5.0. The ball gate closes after this time if no shot starts |
-| `mic_blank_after_us` | 1500 (first value) | 0 to 20000 | us | 0.6.0. After each flash, the firmware ignores the microphone for this time. It does not change the radar. It changes at any time. |
+| `mic_blank_after_us` | 0 (0.6.0: 1500) | 0 to 20000 | us | 0.6.0. After each flash, the firmware ignores the microphone for this time. It has an effect only with `mic_blank` 1. It does not change the radar. It changes at any time. |
+| `mic_blank` | 0 | 0 or 1 | - | 0.6.1. 1: the firmware ignores the microphone near each flash. 0: the firmware does not ignore the microphone (owner decision of 12 December 2026: measure on the first board if a flash disturbs the microphone). It does not change the radar. It changes at any time. |
 
 The five settings of 0.5.0 change only while the sequencer is IDLE and the strobe is disarmed. They apply from the next arm. If `watch_hz` and `watch_flash_div` are both more than 0, `watch_flash_div` x `period_us` (`period_us` = 1000000 / `watch_hz`) must be 101000 us or more. Thus the lit frames are more than 100 ms apart. Exactly 10 watch flashes per second (for example `watch_hz` 20 and `watch_flash_div` 2) is refused. The app uses `watch_hz` 19 and `watch_flash_div` 2 (9.5 watch flashes per second). The firmware refuses a `set` that breaks this rule with the current value of the other setting. Lower the rate first. After `stop`, a `set` of a watch setting waits up to 2.5 s until the sequencer is IDLE (the sequencer sends its last records first). Thus the `ack` of such a `set` can come up to 2.5 s after the command. The console does not read commands during this wait. Nothing can arm in this time. The default values switch the functions off. Firmware 0.5.0 with the default values operates as firmware 0.4.0.
 
@@ -292,7 +293,7 @@ The file `main/dump.c` has the command `dump [seconds]` ([controller link](../do
 - The dump stops with `complete` `false` if: the strobe monitor finds a fault; new radar data overwrites data that the dump did not send; one line takes more than 500 ms to write (first value), or no computer is connected; the link lock stays busy for 2 s.
 - The other records (`fault`, `state`, the shot records, `ack`) wait a maximum of 600 ms for the link lock. This is longer than one line of the dump can hold the lock (500 ms). Thus a slow line of the dump does not cause the firmware to drop them. A static assert in `main/dump.c` keeps the two values in this order. A line of the dump that stalls does not cause the next record to drop.
 - The lists in the `dump` record have limits, so that the line has less than 4000 characters: `mic_us` 64 (all events of the ring), `ignored` 32 (the newest in the window), `shots` 24 (the newest in the window). The worst line is 3979 characters (host test; 3846 in 0.4.0: the settings of 0.5.0 make it longer).
-- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test).
+- 0.6.0: `mic_us` and `mic_blank_us` together have a maximum of 64 entries (one ring). `ignored` has a maximum of 31 entries, because the new setting makes the line longer. The worst line is 3987 characters (host test). 0.6.1: `ignored` has a maximum of 30 entries, because of the setting `mic_blank`.
 - A window that starts before the start-up of the controller starts at the first sample.
 
 PSRAM use: ring buffer 3200 blocks of 1944 bytes (6 220 800 bytes), two window buffers (579 840 bytes), dump detector buffers (24 012 bytes). Total 6 824 652 bytes, approximately 6.5 MiB of the 8 MiB. Firmware 0.5.0 does not change the PSRAM use. It uses approximately 3.9 kB more internal RAM (static data: the ring of the gated triggers, the gated triggers of the dump, the receive buffers of the console).

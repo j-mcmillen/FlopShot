@@ -51,8 +51,9 @@
 #define BLANK_GUARD_US            20
 /* Latest start of the first flash after lo_us that the per-flash form permits during the sequence. First value. */
 #define BLANK_SLACK_US            200
-/* The setting mic_blank_after_us: default (the value of 0.5.0) and range. First value, measure it. */
-#define BLANK_MIC_AFTER_DEFAULT_US 1500u
+/* The setting mic_blank_after_us: default and range. 0.6.1: the default is 0 (0.6.0: 1500, the value of 0.5.0).
+ * First value, measure it. */
+#define BLANK_MIC_AFTER_DEFAULT_US 0u
 #define BLANK_MIC_AFTER_MAX_US     20000u
 
 /* Results of blank_mic_check(): not blanked, or the interval that blanks the time. */

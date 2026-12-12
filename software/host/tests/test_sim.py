@@ -422,11 +422,23 @@ def test_synthetic_radar_is_repeatable() -> None:
 
 def test_settings_table() -> None:
     assert set(cfg.ranges()) == set(cfg.default_settings())
-    # Protocol 4 adds mic_blank_after_us (controller link 9.1); protocol 3 does not have it.
-    assert cfg.default_settings()["mic_blank_after_us"] == 1500
+    # Protocol 4 adds mic_blank_after_us (controller link 9.1) and, with firmware 0.6.1,
+    # mic_blank (9.5); protocol 3 does not have them. The defaults: no blank of the microphone.
+    assert cfg.default_settings()["mic_blank_after_us"] == 0
     assert cfg.ranges()["mic_blank_after_us"] == [0, 20_000]
+    assert cfg.default_settings()["mic_blank"] == 0 and cfg.ranges()["mic_blank"] == [0, 1]
     assert "mic_blank_after_us" not in cfg.default_settings(3)
-    assert set(cfg.default_settings(4)) - set(cfg.default_settings(3)) == {"mic_blank_after_us"}
+    assert set(cfg.default_settings(4)) - set(cfg.default_settings(3)) == {
+        "mic_blank_after_us",
+        "mic_blank",
+    }
+    # The defaults of the flash pattern: 8 flashes, 1750 us apart (12 December 2026).
+    assert cfg.default_settings()["flash_count"] == 8
+    assert cfg.default_settings()["flash_period_us"] == 1750
+    s = cfg.default_settings()
+    assert cfg.apply_setting(s, "mic_blank", "1") == 1
+    with pytest.raises(ValueError):
+        cfg.apply_setting(s, "mic_blank", "2")
     s = cfg.default_settings(3)
     with pytest.raises(ValueError):
         cfg.apply_setting(s, "mic_blank_after_us", "300")

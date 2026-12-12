@@ -120,8 +120,9 @@ def full_swing_session(
     height_m: float = 0.10,
     baseline_m: float = 0.10,
     clubs: Sequence[str] = ("DR", "7i", "PW"),
-    flashes_before: int = 1,
-    flashes_after: int = 2,
+    flashes_before: int = 2,
+    flashes_after: int = 6,
+    flash_period_us: int = 1750,
     interval_s: float = 15.0,
     name: str = "synthetic",
     start_utc: datetime = DEFAULT_START_UTC,
@@ -149,7 +150,9 @@ def full_swing_session(
         club = CLUBS[clubs[k % len(clubs)]]
         launch = DEFAULT_CONTROLLER_START_US + round((FIRST_SHOT_AFTER_S + k * interval_s) * 1e6)
         shot = random_full_swing(rng, club, float(launch))
-        pattern = pattern_around_launch(shot.launch_us, before=flashes_before, after=flashes_after)
+        pattern = pattern_around_launch(
+            shot.launch_us, before=flashes_before, after=flashes_after, period_us=flash_period_us
+        )
         items.append(
             record_spec(
                 shot,
@@ -218,8 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--clubs", default="DR,7i,PW", help="the clubs in turn, from DR, 7i, PW (DR,7i,PW)"
     )
-    s.add_argument("--flashes-before", type=int, default=1, help="flashes before the launch (1)")
-    s.add_argument("--flashes-after", type=int, default=2, help="flashes after the launch (2)")
+    s.add_argument("--flashes-before", type=int, default=2, help="flashes before the launch (2)")
+    s.add_argument("--flashes-after", type=int, default=6, help="flashes after the launch (6)")
+    s.add_argument(
+        "--flash-period", type=int, default=1750, help="time between two flashes, us (1750)"
+    )
     s.add_argument("--interval", type=float, default=15.0, help="seconds between shots (15)")
     s.add_argument("--name", default="synthetic", help="the session name (synthetic)")
     s.add_argument(
@@ -299,6 +305,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             clubs=[c.strip() for c in args.clubs.split(",") if c.strip()],
             flashes_before=args.flashes_before,
             flashes_after=args.flashes_after,
+            flash_period_us=args.flash_period,
             interval_s=args.interval,
             name=args.name,
             start_utc=args.start,

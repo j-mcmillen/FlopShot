@@ -14,7 +14,10 @@
 - ``study-7``: the same arrangement and the alternative pattern of the study: 7 flashes,
   2000 us apart, 2 before the impact and 5 after it.
 
-The owner has not accepted a flash pattern yet. Thus ``default`` is the default profile. The two
+The owner tests the pattern of 8 flashes first (12 December 2026). Thus ``study`` is the default
+profile (``DEFAULT_PROFILE``). The set names and the session names of the profile ``default``
+have no profile text (``PLAIN_NAME_PROFILE``): the names of the sessions of the manifest
+stay. The two
 study patterns are in the range of the exposure calculation of docs/safety.md section 2.4
 (8 flashes or fewer, 1500 us or more apart). ``SAFETY_FLASHES_MAX`` and ``SAFETY_PERIOD_MIN_US``
 are the limits of that range: a set must not make a pattern outside it.
@@ -113,7 +116,10 @@ PROFILES: dict[str, Profile] = {
         note="The alternative pattern of camera-geometry-study.md section 7.4. " + _STUDY_NOTE,
     ),
 }
-DEFAULT_PROFILE = "default"
+#: The profile that ``flopshot-synth sets`` and ``jobs`` use if no profile is given.
+DEFAULT_PROFILE = "study"
+#: The profile whose set names and session names have no ``-<profile>`` at the end.
+PLAIN_NAME_PROFILE = "default"
 
 
 def unit(

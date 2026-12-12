@@ -44,7 +44,8 @@ PIXEL_PITCH_NOMINAL_UM = 3.0
 FLASH_COUNT_MAX = 16
 FLASH_GAP_MIN_US = 400
 FLASH_SEQUENCE_MAX_US = 500_000
-#: Firmware defaults of the flash pattern (controller link, sim settings).
+#: The pattern of the profile ``default`` of the shot sets: the firmware defaults until
+#: 12 December 2026 (now 8 flashes, 1750 us apart). The width is the firmware default.
 FLASH_COUNT_DEFAULT = 3
 FLASH_PERIOD_DEFAULT_US = 1500
 FLASH_WIDTH_DEFAULT_US = 12

@@ -1,6 +1,6 @@
 # FlopShot controller link, protocol versions 1, 2, 3 and 4
 
-Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8) and controller firmware 0.6.0 (protocol version 4, sections 2 to 9).
+Applies to: controller firmware 0.3.0 (protocol version 1, sections 2 to 6), controller firmware 0.4.0 (protocol version 2, sections 2 to 7), controller firmware 0.5.0 (protocol version 3, sections 2 to 8) and controller firmware 0.6.0 and 0.6.1 (protocol version 4, sections 2 to 9; section 9.5 gives the changes of 0.6.1).
 
 ## 1. About this document
 
@@ -280,7 +280,7 @@ Command `get` with a request number. The `ack` record has two more fields:
 
 | Field | Unit | Meaning |
 | --- | --- | --- |
-| `settings` | - | An object with all settings and their values, for example `{"flash_count":3,"flash_width_us":12,...}` |
+| `settings` | - | An object with all settings and their values, for example `{"flash_count":8,"flash_width_us":12,...}` |
 | `ranges` | - | An object with the limits of each setting: `[minimum, maximum]` for a number, or the list of the permitted values, for example `{"flash_count":[1,16],"camera_sync":["strobe","delay"],...}` |
 
 The names and the units are the names and the units of the firmware README, section "Settings".
@@ -724,7 +724,7 @@ Why a new version number: section 2 says that a later version can add fields, an
 
 | Name | Default | Range | Unit | Function |
 | --- | --- | --- | --- | --- |
-| `mic_blank_after_us` | 1500 (first value) | 0 to 20000 | us | The time after each flash in which the firmware ignores the microphone |
+| `mic_blank_after_us` | 1500 (first value); firmware 0.6.1: 0 | 0 to 20000 | us | The time after each flash in which the firmware ignores the microphone |
 
 - The setting changes at any time. It applies from the next shot, the next watch flash and the next command `flash`, `flashtest` or `hold`.
 - The setting does not change the radar detector.
@@ -789,7 +789,30 @@ The app accepts the versions 2, 3 and 4. A record of version 3 has no field `mic
 
 ### 9.4 Items that are open
 
+- Firmware 0.6.1 (section 9.5) is not compiled and its host tests are not run at the time of this text: the computer of the change has no C compiler. The CI build does them.
+
 - Nobody ran firmware 0.6.0 on a board. Nobody built it with ESP-IDF yet.
 - The delay from T to the start of the first flash is not measured. Measure it on the first board: a logic analyser on GPIO8, and the count of the command `radar`. If the delay is often more than 200 us, increase the margin in the firmware.
 - `mic_blank_after_us` (1500 us), the margin before each flash (20 us) and the margin for the delay (200 us) are first values.
 - The simulated controller of the app has no strobe. It never ignores an edge: its records have `null`, 0 and empty lists.
+
+### 9.5 Firmware 0.6.1: the microphone blank is a setting, and new defaults
+
+**Status: implemented in firmware 0.6.1, not compiled, not run on hardware.** The owner decided on 12 December 2026: start with the assumption that a flash does not disturb the microphone, and measure it on the first board. Then the microphone gives data for all of the shot.
+
+Firmware 0.6.1 keeps protocol version 4: `hello` has `fw` `"0.6.1"` and `proto` `4`. It has one more setting and three different defaults.
+
+| Name | Default | Range | Unit | Function |
+| --- | --- | --- | --- | --- |
+| `mic_blank` | 0 | 0 or 1 | - | 1: the firmware ignores the microphone near each flash (sections 9.1 and 9.2). 0: the firmware does not ignore the microphone. |
+| `mic_blank_after_us` | 0 (0.6.0: 1500) | 0 to 20000 | us | As section 9.1. It has an effect only with `mic_blank` 1. |
+| `flash_count` | 8 (0.6.0: 3) | 1 to 16 | - | The pattern that the owner tests first |
+| `flash_period_us` | 1750 (0.6.0: 1500) | 401 to 100000 | us | The pattern that the owner tests first |
+
+- `mic_blank` changes at any time. It applies from the next shot, the next watch flash and the next command `flash`, `flashtest` or `hold`.
+- With `mic_blank` 0, the firmware accepts each edge of the microphone during the flashes of a shot, a watch flash and a test flash. `mic_blank_us` is `null`, `mic_blanked` is 0, and the `dump` record has no blanked marks from these flashes. A blank that started with `mic_blank` 1 stays until its end.
+- With `mic_blank` 0, a flash that disturbs the microphone gives a false edge. During a shot from the radar this edge can be the microphone time of the record: it is then a short time after a time of `flash_us`. While the firmware waits for a trigger with `mic_enable` 1, a false edge from a watch flash starts a shot. If the measurement on the first board shows such edges, set `mic_blank` to 1 and set `mic_blank_after_us`.
+- With `mic_blank` 1 and `mic_blank_after_us` 0, the firmware ignores the microphone from 20 us before each flash to 200 us plus `flash_width_us` after its planned start: 232 us of each 1750 us with the default pattern.
+- The radar detector does not change: it ignores the radar data during the flashes as in section 8 and section 9. The firmware records the radar samples of all of the shot in each version.
+- The `settings` objects have the new setting, after `mic_blank_after_us`. The list `ignored` of the `dump` record has a maximum of 30 entries (0.6.0: 31), so that the line has less than 4000 characters: the bound of the worst line is 3969 characters without the line ends.
+- The simulated controller of the app has the same settings and defaults (`fw` `"0.6.1-sim"`). It has no microphone blank.

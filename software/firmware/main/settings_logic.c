@@ -66,15 +66,17 @@ static const sdesc_t DESC[] = {
     U32(ball_hold_s, WATCH_HOLD_MIN_S, WATCH_HOLD_MAX_S, "s", "the ball gate closes after this time"),
     /* 0.6.0, controller-link.md section 9.1 (issue #162): the microphone blank after each flash. First value. */
     U32(mic_blank_after_us, 0, BLANK_MIC_AFTER_MAX_US, "us", "microphone ignored after each flash (first value)"),
+    /* 0.6.1, controller-link.md section 9.5: the microphone blank on or off. */
+    U32(mic_blank, 0, 1, "", "1: the microphone is ignored near each flash; 0: not ignored"),
 };
 #define N_DESC (sizeof(DESC) / sizeof(DESC[0]))
 
 void settings_defaults(settings_t *s)
 {
     *s = (settings_t){
-        .flash_count = 3,
+        .flash_count = 8,                /* owner decision of 12 December 2026: the pattern of the first tests */
         .flash_width_us = 12,
-        .flash_period_us = 1500,
+        .flash_period_us = 1750,         /* docs/safety.md section 2.4 has the exposure calculation of this pattern */
         .flash_delay_us = 200,           /* first value */
         .camera_sync = CAMERA_SYNC_STROBE,
         .camera_delay_us = 2000,         /* first value: the camera trigger delay is not known */
@@ -95,7 +97,9 @@ void settings_defaults(settings_t *s)
         .watch_flash_width_us = 12,
         .ball_gate = 0,
         .ball_hold_s = 120,
-        .mic_blank_after_us = BLANK_MIC_AFTER_DEFAULT_US,   /* 0.6.0: 1500 us, the value of 0.5.0 (first value) */
+        .mic_blank_after_us = BLANK_MIC_AFTER_DEFAULT_US,   /* 0.6.1: 0 (0.6.0: 1500 us, the value of 0.5.0) */
+        .mic_blank = 0,                  /* 0.6.1, owner decision of 12 December 2026: off until a measurement on
+                                            the board shows that a flash disturbs the microphone */
     };
 }
 

@@ -59,9 +59,9 @@ class SettingSpec:
 
 
 SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("flash_count", 3, int, (1, 16)),
+    SettingSpec("flash_count", 8, int, (1, 16)),
     SettingSpec("flash_width_us", 12, int, (1, 40)),
-    SettingSpec("flash_period_us", 1500, int, (401, 100_000)),
+    SettingSpec("flash_period_us", 1750, int, (401, 100_000)),
     SettingSpec("flash_delay_us", 200, int, (0, 20_000)),
     SettingSpec("camera_sync", "strobe", str, choices=("strobe", "delay")),
     SettingSpec("camera_delay_us", 2000, int, (0, 100_000)),
@@ -87,9 +87,12 @@ WATCH_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec("ball_hold_s", 120, int, (10, 600)),
 )
 WATCH_NAMES = frozenset(s.name for s in WATCH_SPECS)
-#: Protocol 4: the time after each flash in which the microphone is blanked (first value).
+#: Protocol 4: the microphone blank near each flash (first values).
+#: Firmware 0.6.1 adds ``mic_blank`` (0: the microphone is not blanked, the default) and
+#: changes the default of ``mic_blank_after_us`` from 1500 to 0 (controller link 9.5).
 MIC_BLANK_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("mic_blank_after_us", 1500, int, (0, 20_000)),
+    SettingSpec("mic_blank_after_us", 0, int, (0, 20_000)),
+    SettingSpec("mic_blank", 0, int, (0, 1)),
 )
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.

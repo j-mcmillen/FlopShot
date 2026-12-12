@@ -284,8 +284,15 @@ static void test_settings(void)
     CHECK(settings_apply(&s, "auto_limit_s", "3600") == NULL && s.auto_limit_s == 3600);
     CHECK(settings_apply(&s, "auto_limit_s", "3601") != NULL && s.auto_limit_s == 3600);
     CHECK(settings_index("auto_limit_s") >= 0 && settings_index("nothing") < 0);
-    /* 0.6.0: mic_blank_after_us, default 1500 (the value of 0.5.0), 0 to 20000, at any time. */
-    CHECK(s.mic_blank_after_us == 1500);
+    /* 0.6.0: mic_blank_after_us, 0 to 20000, at any time. 0.6.1: default 0 (0.6.0: 1500, the value of 0.5.0). */
+    CHECK(s.mic_blank_after_us == 0);
+    /* 0.6.1: mic_blank, default 0 (the microphone is not blanked), 0 or 1, at any time. */
+    CHECK(s.mic_blank == 0);
+    CHECK(settings_apply(&s, "mic_blank", "1") == NULL && s.mic_blank == 1);
+    CHECK(settings_apply(&s, "mic_blank", "2") != NULL && s.mic_blank == 1);
+    CHECK(settings_apply(&s, "mic_blank", "0") == NULL && s.mic_blank == 0);
+    CHECK(settings_check_when("mic_blank", false, true) == NULL);   /* not a watch setting */
+    CHECK(settings_index("mic_blank") == settings_index("mic_blank_after_us") + 1);
     CHECK(settings_apply(&s, "mic_blank_after_us", "0") == NULL && s.mic_blank_after_us == 0);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20000") == NULL && s.mic_blank_after_us == 20000);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20001") != NULL && s.mic_blank_after_us == 20000);
@@ -294,18 +301,19 @@ static void test_settings(void)
     char line[200];
     CHECK(settings_line(&s, (size_t)settings_index("mic_blank_after_us"), line, sizeof(line)) &&
           strstr(line, "(0 to 20000)") != NULL);
-    /* The JSON of the defaults is the same text as the example session (controller-link.md 7.3, 7.7). */
+    /* The JSON of the defaults. The example session (controller-link.md 7.3, 7.7) has the settings of 0.6.0:
+     * 3 flashes, 1500 us apart, mic_blank_after_us 1500 and no mic_blank. */
     settings_defaults(&s);
     jsonw_t w;
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_json(&w, &s);
-    CHECK_STR(s_buf, "{\"flash_count\":3,\"flash_width_us\":12,\"flash_period_us\":1500,\"flash_delay_us\":200,"
+    CHECK_STR(s_buf, "{\"flash_count\":8,\"flash_width_us\":12,\"flash_period_us\":1750,\"flash_delay_us\":200,"
                      "\"camera_sync\":\"strobe\",\"camera_delay_us\":2000,\"shutter_timeout_us\":20000,"
                      "\"shutter_open_level\":0,\"trigger_high_us\":1000,\"radar_enable\":1,\"radar_threshold\":6.0,"
                      "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":50,\"radar_pre_ms\":50,"
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
                      "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
-                     "\"mic_blank_after_us\":1500}");
+                     "\"mic_blank_after_us\":0,\"mic_blank\":0}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -314,7 +322,7 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"auto_limit_s\":[0,3600]") != NULL);
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
-    CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000]}") != NULL);   /* 0.6.0 */
+    CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1]}") != NULL);   /* 0.6.1 */
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
@@ -666,6 +674,8 @@ static void test_lines(void)
     /* A realistic shot record (the example session) has the version 1 fields and the new fields. */
     memset(&r, 0, sizeof(r));
     settings_defaults(&r.set);
+    r.set.flash_count = 3;          /* the example session has the pattern of 3 flashes, 1500 us apart */
+    r.set.flash_period_us = 1500;
     r.id = 1;
     r.trigger = TRIG_RADAR;
     r.t_trigger_us = r.t_radar_us = 41203311;
