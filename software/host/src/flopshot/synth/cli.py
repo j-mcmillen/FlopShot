@@ -166,7 +166,7 @@ def unit_notes(unit: str, distance_m: float, seed: int) -> SessionNotes | None:
     notes = default_notes(distance_m, seed)
     text = f"{notes.text}. Camera unit {unit}"
     if unit == "measured":
-        text += f" (values: {MEASURED_SOURCE})"
+        text += f" (source: {MEASURED_SOURCE})"
     else:
         text += " (the nominal lens in the arrangement of the shot set profile study)"
     return replace(notes, setup=f"{notes.setup}, camera unit {unit}", text=text)
