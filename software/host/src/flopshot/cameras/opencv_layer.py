@@ -2,35 +2,52 @@
 
 It uses the helpers of the camera probe (issue #26):
 - devices.py and assignment.py find the device and its OpenCV index;
+- models.py gives the meaning of the Focus flag for the camera model (USB VID:PID): which
+  flag (Auto or Manual) is the stream mode and which is the trigger mode. A camera of an
+  unknown model does not open, unless the setting `stream_focus` gives the meaning;
 - probe/measure.py `apply_mode` requests the mode in the order that each backend needs;
 - probe/reader.py `TimedReader` reads in its own thread, with a time limit, and takes the
   time (time.perf_counter_ns) as soon as read() returns;
-- probe/trigger.py sets the trigger mode: the UVC control Focus with Auto cleared (camera
-  datasheet section 3.1) and sets the stream mode again (Focus Auto);
+- probe/trigger.py sets the trigger flag and the stream flag of the model;
 - windows/dshow.py `DirectShowControls` reads and sets the controls on the device itself.
   CAP_MSMF get() of a control gives its default, not its value (probe/controls.py).
 
-Frames are kept as the camera sends them (shot-record-format.md section 5.4). Only CAP_MSMF
-gives that data (OpenCV 5.1.0, also 4.x):
-- CAP_MSMF with CAP_PROP_CONVERT_RGB 0 (the default: backend "MSMF", output "raw") gives
-  the native data as one row of bytes: the JPEG bytes for MJPG, the packed bytes for YUY2
-  (the layer keeps the Y plane: the camera is monochrome). CAP_MSMF cannot select the
-  native FOURCC: it takes the native media type nearest in size, then nearest in frame
-  rate, and the first type of the camera on a tie (cap_msmf.cpp). The layer finds the
-  format from the data and records it in the settings ("format").
-- CAP_DSHOW does not give raw YUY2 or MJPG data. Its sample grabber asks DirectShow for
-  RGB24 for each format except Y800, Y8, GREY, Y16 and NV12 (cap_dshow.cpp); NV12 OpenCV
-  converts itself. CAP_PROP_CONVERT_RGB 0 acts on Y16 only, but set() returns True. The
-  YUV to RGB conversion changes the pixels (BT.601: Y 0 to 16 gives 0, 235 to 255 gives
-  255). Thus use CAP_DSHOW with output "default": the layer makes 8-bit grey from the BGR
-  image and records the change in the settings ("pixels").
+The backend is CAP_DSHOW on Windows (owner decision, 11 December 2026): CAP_MSMF gave no
+frames from the cameras of the owner (0C45:636D). CAP_MSMF stays available with an explicit
+config (backend "MSMF").
+
+What each backend gives (OpenCV 5.1.0, also 4.x):
+- CAP_DSHOW does not give the data as the camera sends it. Its sample grabber asks
+  DirectShow for RGB24 for each format except Y800, Y8, GREY, Y16 and NV12 (cap_dshow.cpp);
+  NV12 OpenCV converts itself. Thus an MJPG frame is decoded and a YUY2 frame is converted
+  to BGR before the layer gets it. CAP_PROP_CONVERT_RGB 0 acts on Y16 only, but set()
+  returns True. The YUV to RGB conversion changes the pixels (BT.601: Y 0 to 16 gives 0,
+  235 to 255 gives 255), and an MJPG frame has the losses of its JPEG compression. The
+  layer makes 8-bit grey from the BGR image (the green channel if the three channels are
+  equal, else BGR to grey) and records the change in the settings ("pixels"). Use CAP_DSHOW
+  with output "default".
+- CAP_DSHOW does not wait for ever when no frame comes: after its read time limit (1 s,
+  measured on the 0C45:636D cameras in trigger mode) read() gives True and an empty frame
+  (all pixels 0). The layer does not give such a frame: it counts as a failed read.
+- CAP_MSMF with CAP_PROP_CONVERT_RGB 0 (backend "MSMF", output "raw") gives the native data
+  as one row of bytes: the JPEG bytes for MJPG, the packed bytes for YUY2 (the layer keeps
+  the Y plane: the camera is monochrome). CAP_MSMF cannot select the native FOURCC: it takes
+  the native media type nearest in size, then nearest in frame rate, and the first type of
+  the camera on a tie (cap_msmf.cpp). The layer finds the format from the data and records
+  it in the settings ("format").
 - The layer checks the first frame after each open. If output "raw" was requested and the
   pixels were changed, the settings have "output_ok" False, and the camera service sends
   one error event.
 
-Close: the layer sets the stream mode again whenever Focus is not confirmed Auto (also
-after a failed change to the stream mode). If the program ends without close(), an atexit
-hook sets Focus Auto on each open camera through DirectShowControls.
+Rotation: the setting `rotation` (0 or 180 degrees) turns each frame directly after the
+layer made it (rotation.py). Thus the preview, the records, the tee watcher and the
+analysis get the same frame. A turn by 180 degrees of a grey frame is lossless. The
+settings record the rotation ("rotation").
+
+Close: the layer sets the stream mode again whenever Focus does not have the confirmed
+stream flag of the model (also after a failed change to the stream mode). If the program
+ends without close(), an atexit hook sets the stream flag on each open camera through
+DirectShowControls.
 """
 
 from __future__ import annotations
@@ -40,7 +57,7 @@ import os
 import time
 import weakref
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from flopshot.cameras import HW_TRANSFORMS_VARIABLE
@@ -53,6 +70,14 @@ from flopshot.cameras.interface import (
     DeviceIdentity,
     RawFrame,
 )
+from flopshot.cameras.models import (
+    FocusMeaning,
+    flag_name,
+    focus_meaning_for,
+    meaning_from_stream_focus,
+    unknown_model_text,
+    usb_id_text,
+)
 from flopshot.cameras.opencv_capture import (
     BACKENDS,
     CONTROL_PROPERTIES,
@@ -60,6 +85,7 @@ from flopshot.cameras.opencv_capture import (
     PROP_CONVERT_RGB,
     Opener,
     VideoCaptureLike,
+    default_backend,
     fourcc_code,
     open_capture,
 )
@@ -68,8 +94,11 @@ from flopshot.cameras.probe.controls import DeviceControls, read_opencv_controls
 from flopshot.cameras.probe.measure import apply_mode, readback
 from flopshot.cameras.probe.modes import Mode
 from flopshot.cameras.probe.reader import TimedReader
-from flopshot.cameras.probe.trigger import enter_trigger_opencv, restore_stream
+from flopshot.cameras.probe.trigger import enter_trigger_opencv, is_empty_frame, restore_stream
+from flopshot.cameras.rotation import check_rotation, rotate_converted
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, ControlState
+
+EMPTY_FRAME_TEXT = "an empty frame (all pixels 0): the read time limit of DirectShow"
 
 # The controls that set_controls accepts: OpenCV name -> DirectShow control name.
 SETTABLE_CONTROLS: dict[str, str] = {
@@ -114,9 +143,10 @@ Clock = Callable[[], int]
 class OpenCvConfig:
     """The mode to request. The camera probe (issue #26) gives the final values.
 
-    backend: "MSMF" (default) gives the data as the camera sends it, with output "raw".
-    "DSHOW" converts YUY2 and MJPG frames to BGR (see the module text): use it with output
-    "default" only.
+    backend: default "DSHOW" on Windows ("ANY" on other systems). "DSHOW" converts YUY2 and
+    MJPG frames to BGR (see the module text): use it with output "default". "MSMF" gives
+    the data as the camera sends it, with output "raw"; give it only explicitly (it gave no
+    frames from the 0C45:636D cameras).
 
     fourcc: the native format to request. CAP_DSHOW selects it. CAP_MSMF cannot: it takes
     the native media type nearest in size, then in frame rate (on a tie the first type of
@@ -124,25 +154,36 @@ class OpenCvConfig:
 
     output: "raw" sets CAP_PROP_CONVERT_RGB 0 (the data as the camera sends it, CAP_MSMF
     only); "default" changes nothing (BGR, the layer makes grey from it and records the
-    change). None: "default" for DSHOW, else "raw".
+    change). None: "raw" for MSMF, else "default".
+
+    stream_focus: "auto" or "manual", the flag of the UVC control Focus that gives the
+    stream mode. None: the table of the camera models (models.py). A camera of an unknown
+    model needs it.
+
+    rotation: 0 or 180. The layer turns each frame by this angle (rotation.py).
     """
 
-    backend: str = "MSMF"
+    backend: str = field(default_factory=default_backend)
     fourcc: str = "YUY2"
     width: int = 1280
     height: int = 800
     fps: float = 10.0
     output: Output | None = None
     restore_stream_on_close: bool = True
+    stream_focus: str | None = None
+    rotation: int = 0
 
     def __post_init__(self) -> None:
         if self.backend not in BACKENDS:
             raise ValueError(f"unknown backend {self.backend!r}")
         if self.output is None:
-            object.__setattr__(self, "output", "default" if self.backend == "DSHOW" else "raw")
+            object.__setattr__(self, "output", "raw" if self.backend == "MSMF" else "default")
         if self.output not in ("raw", "default"):
             raise ValueError(f"unknown output {self.output!r}")
         fourcc_code(self.fourcc)  # raises for a bad FOURCC
+        if self.stream_focus is not None:
+            meaning_from_stream_focus(self.stream_focus)  # raises for a bad value
+        object.__setattr__(self, "rotation", check_rotation(self.rotation))
 
     @property
     def mode(self) -> Mode:
@@ -163,14 +204,14 @@ _open_layers: weakref.WeakSet[OpenCvCameraLayer] = weakref.WeakSet()
 
 
 def restore_open_layers() -> int:
-    """Set Focus Auto (stream mode) on each camera that is still open. Returns the count.
+    """Set the stream flag of the model (stream mode) on each camera that is still open.
 
-    For the end of the program without close() (atexit). It uses the device controls
-    (DirectShowControls) only, not OpenCV. It does not close the captures.
+    Returns the count. For the end of the program without close() (atexit). It uses the
+    device controls (DirectShowControls) only, not OpenCV. It does not close the captures.
     """
     count = 0
     for layer in list(_open_layers):
-        if layer.restore_focus_auto():
+        if layer.restore_stream_flag():
             count += 1
     return count
 
@@ -206,6 +247,10 @@ class OpenCvCameraLayer:
         self._mode: CameraMode = "stream"
         self._trigger_verified: bool | None = None
         self._focus_before: tuple[int, int] | None = None
+        # The meaning of the Focus flag of the open camera (models.py). Kept after close().
+        self._meaning: FocusMeaning | None = None
+        self._usb_id: str | None = None
+        self.empty_frames = 0  # empty frames of the DirectShow read time limit (module text)
         self._readback: dict[str, Any] = {}
         self._output_set: bool | None = None
         self._output_ok: bool | None = None
@@ -232,6 +277,11 @@ class OpenCvCameraLayer:
         source = getattr(self._locate, "source", None)
         if device is None:
             raise CameraError("the camera is not connected (no device agrees with the setting)")
+        meaning = focus_meaning_for(device.vid_pid, self.config.stream_focus)
+        if meaning is None:
+            # Do not guess the meaning of the Focus flag: a wrong guess sets the trigger
+            # mode, and the camera gives no frames (models.py).
+            raise CameraError(unknown_model_text(device.vid_pid, device.name))
         index = device.index_for(backend) if backend != "ANY" else device.dshow_index
         if index is None:
             raise CameraError(f"the camera {device.name!r} has no {backend} index")
@@ -264,11 +314,12 @@ class OpenCvCameraLayer:
             controls = None
             self._note(f"no device controls: {type(exc).__name__}: {exc}")
         self._cap, self._controls, self._readback = cap, controls, values
+        self._meaning, self._usb_id = meaning, usb_id_text(device.vid_pid)
         self._identity = identity_of(device)
         self._reader = TimedReader(cap, self._clock, read_device_time=False)
         self._failures = 0
         self._last = None
-        self._mode = "trigger" if self._focus_manual() else "stream"
+        self._mode = "trigger" if self._focus_in_trigger() else "stream"
         self._read_values()
         _open_layers.add(self)
 
@@ -289,14 +340,19 @@ class OpenCvCameraLayer:
         _open_layers.discard(self)
         try:
             if self.config.restore_stream_on_close and (
-                self._mode == "trigger" or self._focus_manual() is not False
+                self._mode == "trigger" or self._focus_in_trigger() is not False
             ):
                 # Never leave a camera in trigger mode (as the probe): then other programs
-                # see an image. This also lets a waiting read() end. Done whenever Focus is
-                # not confirmed Auto, also after a failed change to the stream mode.
+                # see an image. This also lets a waiting read() end. Done whenever Focus does
+                # not have the confirmed stream flag, also after a failed change to the
+                # stream mode.
                 result = self.set_mode("stream")
                 if result["verified"] is not True:
-                    why = "no device access" if result["verified"] is None else "Focus is manual"
+                    why = (
+                        "no device access"
+                        if result["verified"] is None
+                        else "Focus does not have the stream flag"
+                    )
                     self._note(f"the stream mode at close is not confirmed ({why})")
         except Exception as exc:
             self._note(f"stream mode not set at close: {exc}")
@@ -313,23 +369,26 @@ class OpenCvCameraLayer:
             self._mode = "stream"
             self._trigger_verified = None
 
-    def restore_focus_auto(self) -> bool:
-        """Set Focus Auto through the device controls only, if Focus is manual.
+    def restore_stream_flag(self) -> bool:
+        """Set the stream flag of the model through the device controls only, if Focus does
+        not have it.
 
-        For the atexit hook. True if it set Focus Auto.
+        For the atexit hook. True if it set the stream flag.
         """
         controls = self._controls
-        if controls is None or not self.config.restore_stream_on_close:
+        meaning = self._meaning
+        if controls is None or meaning is None or not self.config.restore_stream_on_close:
             return False
         try:
             value, flags = controls.get("focus")
-            if flags & FLAG_AUTO:
+            if meaning.is_stream(flags):
                 return False
             if self._focus_before is not None:
                 value = self._focus_before[0]
-            controls.set("focus", value, FLAG_AUTO)
+            controls.set("focus", value, meaning.stream_flag)
         except Exception as exc:
-            self._note(f"Focus Auto not set at exit: {type(exc).__name__}: {exc}")
+            flag = flag_name(meaning.stream_flag)
+            self._note(f"Focus {flag} (stream mode) not set at exit: {type(exc).__name__}: {exc}")
             return False
         return True
 
@@ -340,6 +399,9 @@ class OpenCvCameraLayer:
             raise ValueError(f"unknown mode {mode!r}")
         cap = self._require_open()
         controls = self._controls
+        meaning = self._meaning
+        assert meaning is not None  # open() sets it
+        backend = self.config.backend
         actions: list[dict[str, Any]] = []
         if mode == "trigger":
             focus = self._device_get("focus")
@@ -347,18 +409,18 @@ class OpenCvCameraLayer:
                 self._focus_before = focus
             value = focus[0] if focus is not None else None
             try:
-                actions.append(enter_trigger_opencv(cap, self.config.backend, value))
+                actions.append(enter_trigger_opencv(cap, backend, value, meaning))
             except Exception as exc:
                 actions.append({"call": "OpenCV trigger mode", "ok": False, "error": str(exc)})
             if controls is not None and value is not None:
-                actions.append(self._device_set("focus", value, FLAG_MANUAL))
-            manual = self._focus_manual()
-            verified = manual
-            self._trigger_verified = manual
+                actions.append(self._device_set("focus", value, meaning.trigger_flag))
+            in_trigger = self._focus_in_trigger()
+            verified = in_trigger
+            self._trigger_verified = in_trigger
         else:
-            actions = restore_stream(cap, controls, self._focus_before)
-            manual = self._focus_manual()
-            verified = None if manual is None else not manual
+            actions = restore_stream(cap, controls, self._focus_before, meaning, backend)
+            in_trigger = self._focus_in_trigger()
+            verified = None if in_trigger is None else not in_trigger
             if verified is not False:
                 self._trigger_verified = None
         if verified is not False:
@@ -424,13 +486,20 @@ class OpenCvCameraLayer:
         event = reader.read(timeout_s)
         if event is None:
             return None
-        if event.ok and event.frame is not None:
+        error = event.error
+        if event.ok and self.config.backend == "DSHOW" and is_empty_frame(event.frame):
+            # Not a frame of the camera: the read time limit of DirectShow (module text).
+            self.empty_frames += 1
+            error = EMPTY_FRAME_TEXT
+        elif event.ok and event.frame is not None:
             self._failures = 0
             width, height = self._size()
             converter = "DirectShow" if self.config.backend == "DSHOW" else "OpenCV"
             converted = from_opencv(event.frame, width, height, self._native_fourcc(), converter)
             if self._last is None:
                 self._check_output(converted)
+            # The one place of the rotation: directly after the frame is made.
+            converted = rotate_converted(converted, self.config.rotation)
             self._last = converted
             return RawFrame(
                 event.t_ns,
@@ -440,7 +509,7 @@ class OpenCvCameraLayer:
                 converted.height,
             )
         fast = (event.t_ns - self._issued_ns) / 1e9 < FAST_FAIL_S
-        self._failed_read(cap, fast, event.error)
+        self._failed_read(cap, fast, error)
         if fast:
             # A read that fails at once must not make the camera thread loop without a
             # pause. After a slow failure the time limit is used up already.
@@ -516,6 +585,11 @@ class OpenCvCameraLayer:
             "trigger_verified": self._trigger_verified,
             "controls_source": self._values_source,
             "device_source": self._device_source,
+            # The frames of the records are turned by this angle (shot-record-format 5.4).
+            "rotation": self.config.rotation,
+            "usb_id": self._usb_id,
+            "stream_focus": None if self._meaning is None else self._meaning.stream_focus,
+            "focus_meaning_source": None if self._meaning is None else self._meaning.source,
         }
         for name, value in self._values.items():
             settings[name] = value
@@ -528,7 +602,7 @@ class OpenCvCameraLayer:
         """Ask the device for its Focus control (DirectShow). None if there is no access.
 
         False when the device is not found (DirectShowControls raises LookupError), and
-        when a camera in verified trigger mode is back in stream mode (Focus Auto): the
+        when a camera in verified trigger mode is back in stream mode (the stream flag): the
         camera was reset, for example by a USB reset. The service then opens it again and
         sets the mode again. Another error of the check (for example "device in use") gives
         None and a note: it does not show that the camera is gone.
@@ -547,7 +621,13 @@ class OpenCvCameraLayer:
         except Exception as exc:
             self._note(f"liveness check: {type(exc).__name__}: {exc}")
             return None
-        if self._mode == "trigger" and self._trigger_verified and flags & FLAG_AUTO:
+        meaning = self._meaning
+        if (
+            self._mode == "trigger"
+            and self._trigger_verified
+            and meaning is not None
+            and meaning.is_stream(flags)
+        ):
             self._note("the camera left the trigger mode by itself")
             return False
         return True
@@ -579,9 +659,12 @@ class OpenCvCameraLayer:
             action["error"] = str(exc)
         return action
 
-    def _focus_manual(self) -> bool | None:
+    def _focus_in_trigger(self) -> bool | None:
+        """True if Focus does not have the stream flag of the model. None if not known."""
         focus = self._device_get("focus")
-        return None if focus is None else not focus[1] & FLAG_AUTO
+        if focus is None or self._meaning is None:
+            return None
+        return not self._meaning.is_stream(focus[1])
 
     def _read_values(self) -> None:
         """Read the controls for settings(): from the device, else from OpenCV (not MSMF)."""

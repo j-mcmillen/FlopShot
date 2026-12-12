@@ -59,6 +59,9 @@ class AppOptions:
     start_dialog: bool = True
     #: The mode of the real cameras: "stream" (default) or "trigger" (watch frames).
     camera_mode: str = "stream"
+    #: ``--camera-stream-focus``: "auto" or "manual" for a camera of an unknown model (the
+    #: flag of the UVC control Focus that gives the stream mode), else None (cameras/models.py).
+    camera_stream_focus: str | None = None
     #: ``--play``: the synthetic session that the simulated controller plays (with ``sim``).
     play: Path | None = None
     #: ``--every`` with ``--play``: the time between two shots (None: as in the session).
@@ -76,24 +79,40 @@ class AppOptions:
 CAMERA_MODES = ("stream", "trigger")
 
 
-def real_cameras(options: AppOptions) -> dict[str, Any]:
+def real_cameras(options: AppOptions, rotations: dict[str, int] | None = None) -> dict[str, Any]:
     """The OpenCV cameras in the mode of ``camera_mode`` (default stream, as
-    ``flopshot-record``), or none."""
+    ``flopshot-record``), or none. ``rotations``: the rotation of each camera (0 or 180,
+    the Cameras tab of the settings window; default 0)."""
     if options.no_cameras:
         return {}
     if options.camera_mode not in CAMERA_MODES:
         raise ValueError(f"camera mode must be stream or trigger, not {options.camera_mode!r}")
     from flopshot.cameras.assignment import CameraSelection, make_locators
-    from flopshot.cameras.opencv_layer import OpenCvCameraLayer
+    from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(options.camera_a, options.camera_b))
     mode = options.camera_mode
-    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), mode) for c in ("a", "b")}
+    rotations = rotations or {}
+    return {
+        c: CameraSetup(
+            OpenCvCameraLayer(
+                locators[c],
+                OpenCvConfig(
+                    stream_focus=options.camera_stream_focus, rotation=rotations.get(c, 0)
+                ),
+            ),
+            mode,
+        )
+        for c in ("a", "b")
+    }
 
 
-def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
-    """The factory of the ``CaptureApp`` of each session, and a function for the app end."""
+def make_factory(options: AppOptions, store: Any = None) -> tuple[AppFactory, Callable[[], None]]:
+    """The factory of the ``CaptureApp`` of each session, and a function for the app end.
+
+    ``store``: the preference store. The factory reads the rotation of each camera from it at
+    the start of each session (cameras/rotation.py)."""
     from flopshot.core.app import CaptureApp
     from flopshot.link.transport import SerialTransport, TcpTransport
 
@@ -143,7 +162,10 @@ def make_factory(options: AppOptions) -> tuple[AppFactory, Callable[[], None]]:
         else:
             assert options.port is not None
             transport = SerialTransport(options.port)
-        return CaptureApp(params, transport, real_cameras(options), listeners=listeners)
+        from flopshot.cameras.rotation import load_rotations
+
+        cameras = real_cameras(options, load_rotations(store))
+        return CaptureApp(params, transport, cameras, listeners=listeners)
 
     return factory, lambda: None
 
@@ -187,9 +209,9 @@ def run_app(options: AppOptions, qt_args: Sequence[str] | None = None) -> int:
     assert isinstance(app, QApplication)
     app.setApplicationName("FlopShot capture")
     apply_dark_style(app)
-    factory, cleanup = make_factory(options)
-    proxy = AppProxy(factory)
     store = settings_store()
+    factory, cleanup = make_factory(options, store)
+    proxy = AppProxy(factory)
     window = MainWindow(proxy, Preferences.load(store), store=store, data_root=options.data_root)
     window.showMaximized()  # the window fits a 1366 x 768 screen too
     play_timer = None

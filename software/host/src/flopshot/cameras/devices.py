@@ -13,12 +13,16 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from flopshot.cameras.models import CAMERA_MODELS
+
 _VID_PID = re.compile(r"VID_([0-9A-F]{4})&PID_([0-9A-F]{4})", re.IGNORECASE)
 
-# The cameras of FlopShot: Innomaker U20CAM-9281M (datasheet revision 1.0). The VID:PID is
-# the one that the device paths of these cameras show (see instance_id_from_interface_path);
-# the camera probe (--list) shows it for the real cameras.
-FLOPSHOT_CAMERA_VID_PIDS: frozenset[tuple[str, str]] = frozenset({("32E4", "9281")})
+# The cameras of FlopShot: the camera models of models.py (the VID:PID that the device paths
+# show, see instance_id_from_interface_path; the camera probe --list shows it). 32E4:9281 is
+# the Innomaker U20CAM-9281M of the datasheet; 0C45:636D is the camera of the owner (USB name
+# "USB Camera", measured 11 December 2026). 0C45 is the vendor ID of a chip maker that many
+# webcams use: a webcam with the same VID:PID counts as a FlopShot camera too.
+FLOPSHOT_CAMERA_VID_PIDS: frozenset[tuple[str, str]] = frozenset(CAMERA_MODELS)
 FLOPSHOT_CAMERA_NAMES: tuple[str, ...] = ("U20CAM-9281M",)
 _USB_ROOT = re.compile(r"^(.*?#USBROOT\(\d+\))", re.IGNORECASE)
 
@@ -115,6 +119,11 @@ class CameraDevice:
         if self.instance_id:
             return "instance-path", self.instance_id
         return "opencv-index", f"dshow={self.dshow_index} msmf={self.msmf_index}"
+
+    @property
+    def vid_pid(self) -> tuple[str, str] | None:
+        """The USB VID:PID of the instance path: the camera model (models.py)."""
+        return vid_pid(self.instance_id)
 
     @property
     def is_flopshot_camera(self) -> bool:

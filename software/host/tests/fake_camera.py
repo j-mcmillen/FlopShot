@@ -2,7 +2,11 @@
 
 One FakeDevice holds the state of one camera. Its captures (FakeCapture) and its device
 controls (FakeControls) share that state, like a real camera with two ways to its controls.
-Trigger mode is the focus flag "manual", as on the U20CAM-9281M: then read() gives no frame.
+The camera gives frames only with the stream flag of its model (`stream_flag`): Focus Auto
+for the U20CAM-9281M (32E4:9281, the default), Focus Manual for the 0C45:636D cameras
+(`FakeDevice.model_0c45`). With the other flag (trigger mode) read() gives no frame; with
+`empty_frames` it gives an empty frame (all pixels 0) after the wait, as CAP_DSHOW does at
+its read time limit (measured on the 0C45:636D cameras, 11 December 2026).
 
 A capture opened with CAP_MSMF behaves like OpenCV 5.1.0 CAP_MSMF (cap_msmf.cpp), a capture
 opened with another backend like CAP_DSHOW. See FakeCapture.
@@ -62,18 +66,32 @@ class FakeDevice:
         speedup: float = 10.0,
         yuy2_full_fps: float = 10.0,
         native: list[tuple[str, int, int, float]] | None = None,
+        stream_flag: int = FLAG_AUTO,
+        empty_frames: bool = False,
+        trigger_wait_s: float = 1.0,
     ) -> None:
         self.name = name
         self.speedup = speedup
         self.yuy2_full_fps = yuy2_full_fps
         self.native = list(DATASHEET_NATIVE if native is None else native)
         self.controls = {k: list(v) for k, v in DEFAULT_CONTROLS.items()}
+        self.stream_flag = stream_flag
+        self.controls["focus"][1] = stream_flag  # the camera starts in stream mode
+        self.empty_frames = empty_frames
+        self.trigger_wait_s = trigger_wait_s
         self.exposure_works = True
         self.lock = threading.Lock()
 
+    @classmethod
+    def model_0c45(cls, name: str = "USB Camera", **kwargs: Any) -> FakeDevice:
+        """A 0C45:636D camera: stream mode = Focus Manual; Focus Auto gives empty frames."""
+        kwargs.setdefault("empty_frames", True)
+        return cls(name, stream_flag=FLAG_MANUAL, **kwargs)
+
     @property
     def trigger_mode(self) -> bool:
-        return not self.controls["focus"][1] & FLAG_AUTO
+        """True when the Focus flag is not the stream flag: the camera gives no frames."""
+        return not self.controls["focus"][1] & self.stream_flag
 
     def set(self, name: str, value: int, flags: int) -> None:
         with self.lock:
@@ -206,7 +224,9 @@ class FakeCapture:
             return False, None
         waited = time.perf_counter()
         while self.device.trigger_mode:
-            if time.perf_counter() - waited > 1.0:
+            if time.perf_counter() - waited > self.device.trigger_wait_s:
+                if self.device.empty_frames and not self.msmf:
+                    return True, np.zeros((self.height, self.width, 3), dtype=np.uint8)
                 return False, None
             time.sleep(0.005)
         period_ns = int(1e9 / self.effective_fps())
@@ -216,7 +236,7 @@ class FakeCapture:
             time.sleep((due - now) / 1e9)
         self.last_ns = max(due, now)
         level = int(self.device.level())
-        marker = (self.last_ns // 1000) % 251  # frames differ
+        marker = 1 + (self.last_ns // 1000) % 251  # frames differ; never an empty frame
         if self.msmf:
             return True, self._msmf_frame(level, marker)
         frame = np.full((self.height, self.width, 3), level, dtype=np.uint8)

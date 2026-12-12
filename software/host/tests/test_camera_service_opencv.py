@@ -37,17 +37,24 @@ LOCATION_0 = "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(1)"
 LOCATION_1 = "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(2)"
 
 
-def usb_device(number: int, serial: str | None = None, location: str | None = None) -> CameraDevice:
+def usb_device(
+    number: int,
+    serial: str | None = None,
+    location: str | None = None,
+    usb: tuple[str, str] = ("32E4", "9281"),
+) -> CameraDevice:
     last = serial or f"5&2C0B1E8B&0&{number + 1}"
-    instance = rf"USB\VID_32E4&PID_9281\{last}"
+    vid, pid = usb
+    instance = rf"USB\VID_{vid}&PID_{pid}\{last}"
+    low = f"vid_{vid}&pid_{pid}".lower()
     return CameraDevice(
         number=number,
-        name="U20CAM-9281M",
+        name="U20CAM-9281M" if usb == ("32E4", "9281") else "USB Camera",
         instance_id=instance,
         dshow_index=number,
-        dshow_path=rf"\\?\usb#vid_32e4&pid_9281#{last.lower()}#{{65e8773d}}\global",
+        dshow_path=rf"\\?\usb#{low}#{last.lower()}#{{65e8773d}}\global",
         msmf_index=number,
-        msmf_link=rf"\\?\usb#vid_32e4&pid_9281#{last.lower()}#{{e5323777}}\global",
+        msmf_link=rf"\\?\usb#{low}#{last.lower()}#{{e5323777}}\global",
         usb_parent=instance,
         usb_location_path=location,
         serial=serial,
@@ -59,10 +66,11 @@ def make_layer(
     device: FakeDevice,
     controls: bool = True,
     opener: Any = None,
+    usb: tuple[str, str] = ("32E4", "9281"),
     **config: Any,
 ) -> tuple[OpenCvCameraLayer, FakeWorld]:
     world = FakeWorld({backend: {0: device}})
-    entry = usb_device(0, "SN0001", LOCATION_0)
+    entry = usb_device(0, "SN0001", LOCATION_0, usb)
     layer = OpenCvCameraLayer(
         lambda: entry,
         OpenCvConfig(backend=backend, **config),
@@ -70,6 +78,14 @@ def make_layer(
         controls_for=(lambda _d: FakeControls(device)) if controls else (lambda _d: None),
     )
     return layer, world
+
+
+def model_fake(model: str) -> tuple[FakeDevice, tuple[str, str]]:
+    """A fake camera of a model of models.py and its USB VID:PID."""
+    vid, pid = model.split(":")
+    if model == "0C45:636D":
+        return FakeDevice.model_0c45(trigger_wait_s=0.2), (vid, pid)
+    return FakeDevice("cam", trigger_wait_s=0.2), (vid, pid)
 
 
 def read_frame(layer: OpenCvCameraLayer, seconds: float = 3.0) -> Any:
@@ -153,9 +169,16 @@ def test_dshow_with_raw_output_is_found_out_at_the_first_frame() -> None:
     layer.close()
 
 
-def test_default_config_is_msmf_raw_1280x800_10fps() -> None:
+def test_the_default_config_is_dshow_1280x800_10fps_on_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Owner decision (11 December 2026): DirectShow by default. CAP_MSMF gave no frames of
+    the 0C45:636D cameras; it stays selectable (with output raw by default)."""
+    monkeypatch.setattr(sys, "platform", "win32")
     config = OpenCvConfig()
-    assert (config.backend, config.output) == ("MSMF", "raw")
+    assert (config.backend, config.output) == ("DSHOW", "default")
+    assert (config.stream_focus, config.rotation) == (None, 0)
+    assert OpenCvConfig(backend="MSMF").output == "raw"
     assert (config.width, config.height, config.fps) == (1280, 800, 10.0)
     assert OpenCvConfig(backend="DSHOW").output == "default"
     assert OpenCvConfig(backend="DSHOW", output="raw").output == "raw"
@@ -247,7 +270,8 @@ def test_open_errors() -> None:
     layer = OpenCvCameraLayer(lambda: None, OpenCvConfig())
     with pytest.raises(CameraError, match="not connected"):
         layer.open()
-    entry = CameraDevice(number=0, name="cam")  # no OpenCV index
+    no_index = r"USB\VID_32E4&PID_9281\X"
+    entry = CameraDevice(number=0, name="cam", instance_id=no_index)  # no OpenCV index
     with pytest.raises(CameraError, match="index"):
         OpenCvCameraLayer(lambda: entry, OpenCvConfig()).open()
     world = FakeWorld({"DSHOW": {}})  # the index does not open
@@ -497,7 +521,7 @@ def test_close_notes_a_restore_that_is_not_confirmed() -> None:
     layer.set_mode("trigger")
     layer.close()
     assert device.trigger_mode
-    assert any("not confirmed (Focus is manual)" in n for n in layer.notes)
+    assert any("not confirmed (Focus does not have the stream flag)" in n for n in layer.notes)
 
 
 def test_close_restores_a_camera_found_in_trigger_mode_without_a_mode_change() -> None:
@@ -537,9 +561,10 @@ def test_a_trigger_mode_that_is_not_confirmed_does_not_change_the_layer_mode() -
     layer.close()
 
 
-def test_the_atexit_hook_sets_focus_auto_on_open_cameras() -> None:
-    device = FakeDevice("cam")
-    layer, world = make_layer("DSHOW", device)
+@pytest.mark.parametrize("model", ["32E4:9281", "0C45:636D"])
+def test_the_atexit_hook_sets_the_stream_flag_on_open_cameras(model: str) -> None:
+    device, usb = model_fake(model)
+    layer, world = make_layer("DSHOW", device, usb=usb)
     layer.open()
     layer.set_mode("trigger")
     assert device.trigger_mode
@@ -547,7 +572,8 @@ def test_the_atexit_hook_sets_focus_auto_on_open_cameras() -> None:
     assert opencv_layer.restore_open_layers() >= 1
     assert not device.trigger_mode
     assert world.captures[0].opened  # the hook does not close the capture
-    assert layer.restore_focus_auto() is False  # Focus is Auto already
+    assert layer.restore_stream_flag() is False  # Focus has the stream flag already
+    assert device.controls["focus"][1] == device.stream_flag
     layer.close()
     assert layer not in opencv_layer._open_layers
 
@@ -848,3 +874,149 @@ def test_opencv_layer_modules_do_not_import_qt() -> None:
         "sys.exit(1 if [m for m in sys.modules if m.split('.')[0] in qt] else 0)"
     )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+# ----- camera models: the meaning of the Focus flag (models.py) ----------------------------
+
+
+@pytest.mark.parametrize("model", ["32E4:9281", "0C45:636D"])
+def test_the_layer_uses_the_focus_flags_of_the_camera_model(model: str) -> None:
+    """The 0C45:636D cameras give frames only with Focus Manual: the old layer (Focus Auto =
+    stream mode for each camera) stopped their frames when it set the stream mode."""
+    device, usb = model_fake(model)
+    layer, world = make_layer("DSHOW", device, usb=usb)
+    layer.open()
+    settings = layer.settings()
+    assert settings["mode"] == "stream" and settings["usb_id"] == model
+    assert settings["focus_meaning_source"] == "model"
+    assert settings["stream_focus"] == ("manual" if model == "0C45:636D" else "auto")
+    assert layer.set_mode("stream")["verified"] is True and not device.trigger_mode
+    read_frame(layer)
+    result = layer.set_mode("trigger")
+    assert result["verified"] is True and device.trigger_mode
+    assert device.controls["focus"][1] != device.stream_flag
+    assert layer.is_alive() is True
+    assert layer.set_mode("stream")["verified"] is True and not device.trigger_mode
+    read_frame(layer)
+    layer.set_mode("trigger")
+    layer.close()
+    assert not device.trigger_mode and device.controls["focus"][1] == device.stream_flag
+    assert not world.captures[0].opened
+
+
+def test_empty_frames_in_trigger_mode_are_no_frames_and_no_disconnect() -> None:
+    """CAP_DSHOW gives an empty frame (all pixels 0) at its read time limit (measured with
+    the 0C45:636D cameras in Focus Auto, 11 December 2026)."""
+    device, usb = model_fake("0C45:636D")
+    layer, _ = make_layer("DSHOW", device, usb=usb)
+    layer.open()
+    layer.set_mode("trigger")
+    deadline = time.monotonic() + 1.2
+    while time.monotonic() < deadline:
+        assert layer.read(0.3) is None  # never an empty frame as a frame
+    assert layer.empty_frames >= 3
+    assert layer.is_open
+    layer.close()
+    assert not device.trigger_mode
+
+
+def test_empty_frames_in_stream_mode_are_failed_reads() -> None:
+    device, usb = model_fake("0C45:636D")
+    layer, _ = make_layer("DSHOW", device, usb=usb, controls=False)
+    layer.open()
+    read_frame(layer)
+    device.controls["focus"][1] = FLAG_AUTO  # the camera stops its frames by itself
+    with pytest.raises(CameraDisconnected, match="empty frame"):
+        for _ in range(20):
+            layer.read(0.5)
+    assert layer.empty_frames == opencv_layer.STREAM_FAILURES
+    layer.close()  # no device access: OpenCV sets Focus Manual again
+    assert not device.trigger_mode
+
+
+def test_an_unknown_camera_model_does_not_open() -> None:
+    device = FakeDevice.model_0c45()
+    layer, world = make_layer("DSHOW", device, usb=("1234", "5678"))
+    with pytest.raises(CameraError, match="1234:5678") as info:
+        layer.open()
+    assert "--camera-stream-focus" in str(info.value)
+    assert world.captures == []  # refused before the capture opened
+    assert device.controls["focus"][1] == FLAG_MANUAL  # not changed
+
+
+def test_an_unknown_camera_model_opens_with_the_stream_focus_setting() -> None:
+    device = FakeDevice.model_0c45(trigger_wait_s=0.2)
+    layer, _ = make_layer("DSHOW", device, usb=("1234", "5678"), stream_focus="manual")
+    layer.open()
+    settings = layer.settings()
+    assert settings["stream_focus"] == "manual"
+    assert settings["focus_meaning_source"] == "setting"
+    assert layer.set_mode("trigger")["verified"] is True and device.trigger_mode
+    layer.close()
+    assert not device.trigger_mode
+    with pytest.raises(ValueError):
+        OpenCvConfig(stream_focus="on")
+
+
+def test_the_stream_focus_setting_has_priority_over_the_table() -> None:
+    device = FakeDevice("cam")  # this fake gives frames with Focus Auto
+    layer, _ = make_layer("DSHOW", device, usb=("0C45", "636D"), stream_focus="auto")
+    layer.open()
+    assert layer.settings()["stream_focus"] == "auto"
+    assert layer.settings()["focus_meaning_source"] == "setting"
+    assert layer.set_mode("stream")["verified"] is True and not device.trigger_mode
+    read_frame(layer)
+    layer.close()
+
+
+@pytest.mark.parametrize("with_controls", [True, False])
+def test_close_after_an_interrupt_leaves_a_0c45_camera_in_stream_mode(with_controls: bool) -> None:
+    device, usb = model_fake("0C45:636D")
+    layer, _ = make_layer("DSHOW", device, usb=usb, controls=with_controls)
+    layer.open()
+    layer.set_mode("trigger")
+    assert device.trigger_mode
+    try:
+        raise KeyboardInterrupt  # Ctrl+C in the program that has the layer
+    except KeyboardInterrupt:
+        pass
+    finally:
+        layer.close()
+    assert not device.trigger_mode and device.controls["focus"][1] == FLAG_MANUAL
+
+
+# ----- rotation --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("rotation", [0, 180])
+def test_the_layer_turns_the_grey_frames_by_the_rotation(rotation: int) -> None:
+    device, usb = model_fake("0C45:636D")
+    layer, _ = make_layer("DSHOW", device, usb=usb, rotation=rotation)
+    layer.open()
+    raw = read_frame(layer)
+    marker_at = (0, 0) if rotation == 0 else (raw.height - 1, raw.width - 1)
+    level = int(device.level())
+    assert int(raw.payload[marker_at]) != level  # the marker pixel of the fake camera
+    assert int(raw.payload[400, 600]) == level
+    assert raw.payload.flags["C_CONTIGUOUS"]
+    assert layer.settings()["rotation"] == rotation
+    layer.close()
+
+
+def test_the_layer_turns_msmf_jpeg_frames_to_grey() -> None:
+    device = FakeDevice("cam")
+    layer, _ = make_layer(
+        "MSMF", device, fourcc="MJPG", width=1280, height=800, fps=120, rotation=180
+    )
+    layer.open()
+    raw = read_frame(layer)
+    assert raw.encoding == "png-gray8" and raw.payload.shape == (800, 1280)
+    settings = layer.settings()
+    assert "JPEG decoded to grey" in settings["pixels"]
+    assert settings["rotation"] == 180
+    layer.close()
+
+
+def test_a_bad_rotation_is_refused() -> None:
+    with pytest.raises(ValueError):
+        OpenCvConfig(rotation=90)

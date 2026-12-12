@@ -1,14 +1,20 @@
-"""Trigger mode check without trigger wiring.
+"""Trigger mode check without trigger wiring, and the change of the Focus flag.
 
-The datasheet of the camera (Innomaker U20CAM-9281M, revision 1.0, section 3.1) enables the
-trigger mode with the UVC control "Focus": in AMCap, Camera Control, clear the "Auto" box of
-Focus. The default is Auto set (stream mode). Thus:
-- trigger mode = focus flag manual,
-- stream mode = focus flag auto.
+The cameras select the trigger mode with the flag of the UVC control "Focus". Which flag
+gives which mode is a property of the camera model (cameras/models.py, `FocusMeaning`):
+- 32E4:9281 (Innomaker U20CAM-9281M, datasheet revision 1.0, section 3.1): stream mode =
+  Focus Auto (the default), trigger mode = Focus Manual ("clear the Auto box").
+- 0C45:636D (the cameras of the owner, measured 11 December 2026): the opposite. Stream
+  mode = Focus Manual, and Focus Auto gives no frames (trigger mode, not proven with a
+  trigger signal).
 
 Without a trigger signal the camera sends no frames in trigger mode. The check switches to
 trigger mode, makes sure that the frames stop, and switches back. The switch back is in a
 `finally` block: the probe never leaves a camera in trigger mode, also after an error.
+
+CAP_DSHOW does not wait for ever when no frame comes: after its read time limit (1 s,
+measured) read() gives True and an empty frame (all pixels 0). `watch` does not count such
+a frame as a frame.
 """
 
 from __future__ import annotations
@@ -17,16 +23,15 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+import numpy as np
+
+from flopshot.cameras.models import FocusMeaning, flag_name
 from flopshot.cameras.opencv_capture import PROP_AUTOFOCUS, PROP_FOCUS, VideoCaptureLike
 from flopshot.cameras.probe.controls import DeviceControls, opencv_meaningful
 from flopshot.cameras.probe.measure import OpenCamera
 from flopshot.cameras.probe.reader import TimedReader
-from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL
+from flopshot.cameras.windows.dshow import FLAG_AUTO
 
-DOCUMENTED_METHOD = (
-    "Datasheet section 3.1: UVC control Focus, clear Auto (manual) = trigger mode; "
-    "Auto = stream mode (default). The focus value stays (AMCap shows 1)."
-)
 BEFORE_S = 1.0
 WATCH_S = 3.0
 QUIET_S = 1.5
@@ -35,11 +40,21 @@ RESUME_S = 5.0
 Clock = Callable[[], int]
 
 
+def is_empty_frame(frame: np.ndarray | None) -> bool:
+    """True for a frame with all pixels 0: CAP_DSHOW gives it at its read time limit."""
+    return frame is not None and frame.size > 0 and not frame.any()
+
+
 def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_ns) -> dict:
-    """Count the frames that arrive in `seconds`. 'stopped': none in the last QUIET_S."""
+    """Count the frames that arrive in `seconds`. 'stopped': none in the last QUIET_S.
+
+    An empty frame (all pixels 0, see the module text) is not a frame: it is counted in
+    "empty_frames".
+    """
     start = clock()
     arrivals: list[float] = []
     failures = 0
+    empty = 0
     while True:
         remaining = seconds - (clock() - start) / 1e9
         if remaining <= 0:
@@ -47,7 +62,9 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
         event = reader.read(min(0.5, remaining))
         if event is None:
             continue
-        if event.ok:
+        if event.ok and is_empty_frame(event.frame):
+            empty += 1
+        elif event.ok:
             arrivals.append((event.t_ns - start) / 1e6)
         else:
             failures += 1
@@ -55,6 +72,7 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
     return {
         "seconds": seconds,
         "frames": len(arrivals),
+        "empty_frames": empty,
         "read_failures": failures,
         "last_frame_ms": round(arrivals[-1], 1) if arrivals else None,
         "stopped": not any(t >= quiet_from for t in arrivals),
@@ -62,7 +80,10 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
 
 
 def _focus_state(
-    cap: VideoCaptureLike, controls: DeviceControls | None, backend: str
+    cap: VideoCaptureLike,
+    controls: DeviceControls | None,
+    backend: str,
+    meaning: FocusMeaning | None = None,
 ) -> dict[str, Any]:
     """Focus through OpenCV and through the device. CAP_MSMF gives the default only."""
     state: dict[str, Any] = {}
@@ -75,50 +96,91 @@ def _focus_state(
     if controls is not None:
         try:
             value, flags = controls.get("focus")
-            state["device"] = {"value": value, "flags": flags, "auto": bool(flags & FLAG_AUTO)}
+            device: dict[str, Any] = {
+                "value": value,
+                "flags": flags,
+                "flag": flag_name(flags),
+                "auto": bool(flags & FLAG_AUTO),
+            }
+            if meaning is not None:
+                device["stream"] = meaning.is_stream(flags)
+            state["device"] = device
         except Exception as exc:
             state["device_error"] = str(exc)
     return state
 
 
-def enter_trigger_opencv(cap: VideoCaptureLike, backend: str, focus_value: int | None) -> dict:
-    """Switch to trigger mode through OpenCV.
+def set_focus_flag_opencv(
+    cap: VideoCaptureLike, backend: str, flag: int, focus_value: float | None
+) -> dict[str, Any]:
+    """Set the flag of Focus through OpenCV.
 
-    CAP_DSHOW: set(AUTOFOCUS, 0) sends Set(Focus, current value, manual).
-    CAP_MSMF: set(AUTOFOCUS, 0) would also write the value 0. set(FOCUS, v) sends
-    Set(Focus, v, manual) and keeps the value (cap_msmf.cpp, setProperty).
+    CAP_DSHOW: set(AUTOFOCUS, 1) sends Set(Focus, current value, auto), set(AUTOFOCUS, 0)
+    sends Set(Focus, current value, manual); get(AUTOFOCUS) gives the flags (1 or 2).
+    CAP_MSMF: set(AUTOFOCUS, v) also writes the value v. Thus Manual is set(FOCUS, v): it
+    sends Set(Focus, v, manual) and keeps the value; Auto is set(AUTOFOCUS, 1)
+    (cap_msmf.cpp, setProperty).
     """
-    if backend == "DSHOW":
-        return {"call": "set(CAP_PROP_AUTOFOCUS, 0)", "ok": bool(cap.set(PROP_AUTOFOCUS, 0.0))}
-    value = focus_value if focus_value is not None else float(cap.get(PROP_FOCUS))
+    if backend == "MSMF" and flag != FLAG_AUTO:
+        value = focus_value if focus_value is not None else float(cap.get(PROP_FOCUS))
+        return {
+            "call": f"set(CAP_PROP_FOCUS, {value:g})",
+            "flag": flag_name(flag),
+            "ok": bool(cap.set(PROP_FOCUS, float(value))),
+        }
+    number = 1 if flag == FLAG_AUTO else 0
     return {
-        "call": f"set(CAP_PROP_FOCUS, {value:g})",
-        "ok": bool(cap.set(PROP_FOCUS, float(value))),
+        "call": f"set(CAP_PROP_AUTOFOCUS, {number})",
+        "flag": flag_name(flag),
+        "ok": bool(cap.set(PROP_AUTOFOCUS, float(number))),
     }
 
 
+def enter_trigger_opencv(
+    cap: VideoCaptureLike, backend: str, focus_value: int | None, meaning: FocusMeaning
+) -> dict:
+    """Switch to trigger mode through OpenCV: the trigger flag of the camera model."""
+    return set_focus_flag_opencv(
+        cap, backend, meaning.trigger_flag, None if focus_value is None else float(focus_value)
+    )
+
+
 def restore_stream(
-    cap: VideoCaptureLike, controls: DeviceControls | None, focus_before: tuple[int, int] | None
+    cap: VideoCaptureLike,
+    controls: DeviceControls | None,
+    focus_before: tuple[int, int] | None,
+    meaning: FocusMeaning,
+    backend: str = "DSHOW",
 ) -> list[dict[str, Any]]:
-    """Back to stream mode. Never raises. OpenCV first, then the device (exact value)."""
+    """Back to stream mode (the stream flag of the model). Never raises.
+
+    OpenCV first, then the device (exact value).
+    """
     actions: list[dict[str, Any]] = []
+    flag = meaning.stream_flag
     try:
-        actions.append(
-            {"call": "set(CAP_PROP_AUTOFOCUS, 1)", "ok": bool(cap.set(PROP_AUTOFOCUS, 1.0))}
-        )
+        value = None if focus_before is None else float(focus_before[0])
+        actions.append(set_focus_flag_opencv(cap, backend, flag, value))
     except Exception as exc:
-        actions.append({"call": "set(CAP_PROP_AUTOFOCUS, 1)", "ok": False, "error": str(exc)})
+        actions.append({"call": "OpenCV stream mode", "ok": False, "error": str(exc)})
     if controls is not None:
         try:
             value = focus_before[0] if focus_before else controls.get("focus")[0]
-            controls.set("focus", value, FLAG_AUTO)
-            actions.append({"call": f"device Set(Focus, {value}, auto)", "ok": True})
+            controls.set("focus", value, flag)
+            actions.append({"call": f"device Set(Focus, {value}, {flag_name(flag)})", "ok": True})
         except Exception as exc:
-            actions.append({"call": "device Set(Focus, auto)", "ok": False, "error": str(exc)})
+            actions.append(
+                {"call": f"device Set(Focus, {flag_name(flag)})", "ok": False, "error": str(exc)}
+            )
         try:
             value, flags = controls.get("focus")
             actions.append(
-                {"device_focus_after": value, "flags": flags, "auto": bool(flags & FLAG_AUTO)}
+                {
+                    "device_focus_after": value,
+                    "flags": flags,
+                    "flag": flag_name(flags),
+                    "stream": meaning.is_stream(flags),
+                }
             )
         except Exception as exc:
             actions.append({"device_focus_after": None, "error": str(exc)})
@@ -126,6 +188,7 @@ def restore_stream(
 
 
 def wait_resume(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_ns) -> dict:
+    """Wait for the first real frame (not an empty frame) after the switch back."""
     start = clock()
     while True:
         remaining = seconds - (clock() - start) / 1e9
@@ -134,7 +197,7 @@ def wait_resume(reader: TimedReader, seconds: float, clock: Clock = time.perf_co
         event = reader.read(remaining)
         if event is None:
             return {"resumed": False, "waited_s": seconds}
-        if event.ok:
+        if event.ok and not is_empty_frame(event.frame):
             return {"resumed": True, "first_frame_ms": round((event.t_ns - start) / 1e6, 1)}
 
 
@@ -142,6 +205,7 @@ def trigger_check(
     cam: OpenCamera,
     backend: str,
     controls: DeviceControls | None,
+    meaning: FocusMeaning | None,
     watch_s: float | None = None,
     resume_s: float | None = None,
     clock: Clock = time.perf_counter_ns,
@@ -149,7 +213,13 @@ def trigger_check(
     """Switch to trigger mode, check that the frames stop, switch back to stream mode."""
     watch_s = WATCH_S if watch_s is None else watch_s
     resume_s = RESUME_S if resume_s is None else resume_s
-    result: dict[str, Any] = {"backend": backend, "documented_method": DOCUMENTED_METHOD}
+    result: dict[str, Any] = {"backend": backend}
+    if meaning is None:
+        result["error"] = (
+            "the meaning of the Focus flag is not known for this camera model: check not done"
+        )
+        return result
+    result["focus_meaning"] = meaning.to_dict()
     if cam.reader is None:
         result["error"] = "the camera is not open"
         return result
@@ -164,7 +234,7 @@ def trigger_check(
             focus_before = controls.get("focus")
         except Exception as exc:
             result["device_error"] = str(exc)
-    result["focus_before"] = _focus_state(cam.cap, controls, backend)
+    result["focus_before"] = _focus_state(cam.cap, controls, backend, meaning)
     attempts: list[dict[str, Any]] = []
     result["attempts"] = attempts
     try:
@@ -172,26 +242,29 @@ def trigger_check(
         attempts.append(attempt)
         t0 = clock()
         attempt.update(
-            enter_trigger_opencv(cam.cap, backend, focus_before[0] if focus_before else None)
+            enter_trigger_opencv(
+                cam.cap, backend, focus_before[0] if focus_before else None, meaning
+            )
         )
         attempt["set_ms"] = round((clock() - t0) / 1e6, 1)
-        attempt["focus_after_set"] = _focus_state(cam.cap, controls, backend)
+        attempt["focus_after_set"] = _focus_state(cam.cap, controls, backend, meaning)
         attempt["watch"] = watch(reader, watch_s, clock)
         if not attempt["watch"]["stopped"] and controls is not None and focus_before is not None:
+            flag = flag_name(meaning.trigger_flag)
             second: dict[str, Any] = {
-                "method": "device: IAMCameraControl Set(Focus, value, manual)"
+                "method": f"device: IAMCameraControl Set(Focus, value, {flag})"
             }
             attempts.append(second)
             t0 = clock()
-            controls.set("focus", focus_before[0], FLAG_MANUAL)
+            controls.set("focus", focus_before[0], meaning.trigger_flag)
             second["ok"] = True
             second["set_ms"] = round((clock() - t0) / 1e6, 1)
-            second["focus_after_set"] = _focus_state(cam.cap, controls, backend)
+            second["focus_after_set"] = _focus_state(cam.cap, controls, backend, meaning)
             second["watch"] = watch(reader, watch_s, clock)
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        result["restore"] = restore_stream(cam.cap, controls, focus_before)
+        result["restore"] = restore_stream(cam.cap, controls, focus_before, meaning, backend)
         result["resume"] = wait_resume(reader, resume_s, clock)
     stopped = [a["method"] for a in attempts if a.get("watch", {}).get("stopped")]
     result["frames_stopped_with"] = stopped

@@ -14,8 +14,9 @@ from flopshot.runner import cli
 
 
 class _Layer:
-    def __init__(self, locator: Any) -> None:
+    def __init__(self, locator: Any, config: Any = None) -> None:
         self.locator = locator
+        self.config = config
 
 
 @pytest.fixture
@@ -57,3 +58,42 @@ def test_flopshot_record_option() -> None:
     assert {s.mode for s in cli._cameras_real(args).values()} == {"stream"}
     args = cli.build_parser().parse_args(["--port", "COM5", "--camera-mode", "trigger"])
     assert {s.mode for s in cli._cameras_real(args).values()} == {"trigger"}
+
+
+def test_flopshot_option_camera_stream_focus(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert build_parser().parse_args(["--port", "COM5"]).camera_stream_focus is None
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--port", "COM5", "--camera-stream-focus", "on"])
+    got: list[ui_app.AppOptions] = []
+    monkeypatch.setattr(ui_app, "run_app", lambda options: got.append(options) or 0)
+    assert main(["--port", "COM5", "--camera-stream-focus", "manual"]) == 0
+    assert got[-1].camera_stream_focus == "manual"
+    sim = build_parser().parse_args(["--sim", "--camera-stream-focus", "auto"])
+    assert any("--camera-stream-focus" in text for text in ignored_options(sim))
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_real_cameras_get_the_stream_focus_and_the_rotation() -> None:
+    options = ui_app.AppOptions(port="COM5", camera_stream_focus="manual")
+    cameras = ui_app.real_cameras(options, {"a": 180})
+    assert cameras["a"].layer.config.rotation == 180
+    assert cameras["b"].layer.config.rotation == 0
+    assert {c.layer.config.stream_focus for c in cameras.values()} == {"manual"}
+    default = ui_app.real_cameras(ui_app.AppOptions(port="COM5"))
+    assert {c.layer.config.rotation for c in default.values()} == {0}
+    assert {c.layer.config.stream_focus for c in default.values()} == {None}
+
+
+@pytest.mark.usefixtures("fake_layer")
+def test_flopshot_record_rotation_and_stream_focus_options() -> None:
+    args = cli.build_parser().parse_args(["--port", "COM5"])
+    cameras = cli._cameras_real(args)
+    assert {c.layer.config.rotation for c in cameras.values()} == {0}
+    args = cli.build_parser().parse_args(
+        ["--port", "COM5", "--rotation-a", "180", "--camera-stream-focus", "manual"]
+    )
+    cameras = cli._cameras_real(args)
+    assert (cameras["a"].layer.config.rotation, cameras["b"].layer.config.rotation) == (180, 0)
+    assert cameras["a"].layer.config.stream_focus == "manual"
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["--port", "COM5", "--rotation-b", "90"])

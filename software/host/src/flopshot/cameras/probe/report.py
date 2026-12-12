@@ -11,6 +11,7 @@ from typing import Any
 import cv2
 import numpy as np
 
+from flopshot.cameras.models import flag_name
 from flopshot.cameras.probe.measure import MSMF_SELECTION_NOTE
 
 RESULTS_FILE = "results.json"
@@ -180,13 +181,19 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             f"    Trigger mode: confirmed={trig.get('trigger_mode_confirmed')}"
             f" stream resumed={trig.get('stream_resumed')} {trig.get('error', '')}".rstrip()
         )
+        meaning = trig.get("focus_meaning")
+        if meaning:
+            lines.append(
+                f"      trigger flag: Focus {meaning.get('trigger')}"
+                f" (stream flag: Focus {meaning.get('stream')}, from the {meaning.get('source')})"
+            )
         for a in trig.get("attempts", []):
             w = a.get("watch", {})
             lines.append(
                 f"      {a.get('method')}: {a.get('call', '')} ok={a.get('ok')}"
                 f" set {_fmt(a.get('set_ms'), 1, ' ms')}"
                 f" frames after {w.get('frames')} last at {_fmt(w.get('last_frame_ms'), 0, ' ms')}"
-                f" stopped={w.get('stopped')}"
+                f" empty frames {w.get('empty_frames', 0)} stopped={w.get('stopped')}"
             )
         resume = trig.get("resume", {})
         lines.append(
@@ -197,6 +204,33 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
             lines.append(f"      reopen: {trig['reopen'].get('verdict')}")
     for err in b.get("errors", []):
         lines.append(f"    ERROR: {err}")
+    return lines
+
+
+def _flag_text(flags: Any) -> str:
+    return flag_name(flags) if isinstance(flags, int) else "-"
+
+
+def _focus_lines(cam: dict[str, Any]) -> list[str]:
+    """The meaning of the Focus flag of the camera: from the table, measured, or not known."""
+    meaning = cam.get("focus_meaning")
+    lines = []
+    if meaning:
+        proven = "" if meaning.get("trigger_proven") else " (trigger mode not proven)"
+        lines.append(
+            f"  Focus flag: stream mode = {meaning.get('stream')}, trigger mode = "
+            f"{meaning.get('trigger')}, from the {meaning.get('source')}{proven}"
+        )
+    else:
+        lines.append("  Focus flag: meaning not known (the probe did not change the flag)")
+    measured = cam.get("focus_measurement")
+    if measured:
+        for step in measured.get("flags", []):
+            w = step.get("watch", {})
+            lines.append(
+                f"    measured: Focus {step.get('flag')}: frames {w.get('frames')}"
+                f" empty frames {w.get('empty_frames', 0)} in {w.get('seconds')} s"
+            )
     return lines
 
 
@@ -227,12 +261,16 @@ def summary_text(results: dict[str, Any]) -> str:
                     lines.append(f"  {key.replace('_', ' ')}: {'; '.join(items)}")
         for note in cam.get("notes", []):
             lines.append(f"  note: {note}")
+        lines.extend(_focus_lines(cam))
         for name, b in cam.get("backends", {}).items():
             lines.extend(_backend_lines(name, b))
         lines.append(f"  Restore at the end: {cam.get('restore')}")
         final = (cam.get("controls_after") or {}).get("focus")
         if final:
-            lines.append(f"  Focus at the end: value {final.get('value')} auto={final.get('auto')}")
+            lines.append(
+                f"  Focus at the end: value {final.get('value')}"
+                f" flag {_flag_text(final.get('flags'))}"
+            )
         for err in cam.get("errors", []):
             lines.append(f"  ERROR: {err}")
     if results.get("dual"):
@@ -249,16 +287,18 @@ def summary_text(results: dict[str, Any]) -> str:
             )
     if results.get("final_restore"):
         lines.append("")
-        lines.append("Final restore (stream mode = focus auto)")
+        lines.append("Final restore (stream mode = the stream flag of the camera model)")
         for label, r in results["final_restore"].items():
             changed = [a.get("control", a.get("property")) for a in r.get("actions", [])]
             lines.append(
-                f"  {label}: focus auto={r.get('focus_auto')} changed={changed}"
-                f" {r.get('error', '')}".rstrip()
+                f"  {label}: Focus {r.get('focus_flag')} stream mode={r.get('focus_stream')}"
+                f" changed={changed} {r.get('error', '')}".rstrip()
             )
     if results.get("files"):
         lines.append("")
         lines.append("Sample frames: " + ", ".join(results["files"]))
+    if results.get("frame_note"):
+        lines.append(f"Note: {results['frame_note']}")
     for err in results.get("errors", []):
         lines.append(f"ERROR: {err}")
     return "\n".join(lines)

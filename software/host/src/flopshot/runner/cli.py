@@ -106,6 +106,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="real mode: the mode of the cameras (default stream; trigger needs the hardware "
         "trigger of the controller)",
     )
+    p.add_argument(
+        "--camera-stream-focus",
+        choices=("auto", "manual"),
+        help="real mode: the flag of the UVC control Focus that gives the stream mode, for "
+        "cameras of a model that the app does not know (default: the table of camera models)",
+    )
+    for camera in ("a", "b"):
+        p.add_argument(
+            f"--rotation-{camera}",
+            type=int,
+            choices=(0, 180),
+            default=0,
+            help=f"real mode: turn the frames of camera {camera.upper()} by 0 or 180 degrees "
+            "(default 0; 180 for a camera that is mounted upside down)",
+        )
     p.add_argument("--seconds", type=float, help="end the session after S seconds")
     p.add_argument(
         "--opengolfsim",
@@ -187,12 +202,22 @@ def _cameras_real(args: argparse.Namespace) -> dict[str, Any]:
     if args.no_cameras:
         return {}
     from flopshot.cameras.assignment import CameraSelection, make_locators
-    from flopshot.cameras.opencv_layer import OpenCvCameraLayer
+    from flopshot.cameras.opencv_layer import OpenCvCameraLayer, OpenCvConfig
     from flopshot.core.app import CameraSetup
 
     locators = make_locators(CameraSelection(args.camera_a, args.camera_b))
     mode = getattr(args, "camera_mode", "stream")
-    return {c: CameraSetup(OpenCvCameraLayer(locators[c]), mode) for c in ("a", "b")}
+    focus = getattr(args, "camera_stream_focus", None)
+    return {
+        c: CameraSetup(
+            OpenCvCameraLayer(
+                locators[c],
+                OpenCvConfig(stream_focus=focus, rotation=getattr(args, f"rotation_{c}", 0)),
+            ),
+            mode,
+        )
+        for c in ("a", "b")
+    }
 
 
 def main(argv: list[str] | None = None, keys: Any = None) -> int:

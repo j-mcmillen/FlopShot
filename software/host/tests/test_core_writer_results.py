@@ -148,6 +148,23 @@ def test_shot_json_has_the_camera_pixels_format_and_note(tmp_path: Path) -> None
         assert "frame_note" in rec.camera_settings[c]
 
 
+def test_shot_json_records_the_rotation_of_the_cameras(tmp_path: Path) -> None:
+    """The OpenCV layer gives "rotation" in its settings (shot-record-format 5.4): the
+    record keeps it in shot.json settings.cameras."""
+    import json
+
+    rig = Rig(tmp_path)
+    rig.frames.controls["a"] = {**rig.frames.controls["a"], "rotation": 180, "usb_id": "0C45:636D"}
+    rig.frames.controls["b"] = {**rig.frames.controls["b"], "rotation": 0}
+    rig.ready()
+    shot(rig, 1, 5.0)
+    rig.written()
+    shot_json = rig.session.records_dir / "0001_shot" / "shot.json"
+    cameras = json.loads(shot_json.read_text(encoding="utf-8"))["settings"]["cameras"]
+    assert cameras["a"]["rotation"] == 180 and cameras["a"]["usb_id"] == "0C45:636D"
+    assert cameras["b"]["rotation"] == 0
+
+
 def test_session_warnings_are_shown(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, sim_setup: Any
 ) -> None:
