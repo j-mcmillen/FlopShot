@@ -24,7 +24,13 @@ import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import ANALYSIS_VERSION, AnalysisResult, analyse_record, record_input
 from flopshot.analysis.calibration import CalibrationProvider
 from flopshot.analysis.settings import SETTINGS_VERSION, AnalysisSettings
-from flopshot.analysis.types import SHOT_KEYS, AnalysisInput, Circle, RadarValues
+from flopshot.analysis.types import (
+    SHOT_KEYS,
+    AnalysisInput,
+    Circle,
+    ClubObservation,
+    RadarValues,
+)
 from flopshot.benchmark.interface import cameras_used, resolve_analysis, two_cameras
 from flopshot.benchmark.runner import run_benchmark
 from flopshot.storage import names
@@ -84,7 +90,9 @@ def test_the_provider_satisfies_the_interface_and_gives_the_calibrations(results
     _, inp, _, _ = results[0]
     assert inp.camera_calibration is not None and inp.session_calibration is not None
     assert inp.movement.movement == "not_run"
-    assert inp.radar is None and inp.sound_delay_us is None
+    # The toy radar signal of the simulated controller gives no value (section 8.10): a
+    # RadarValues with every value None, not None.
+    assert inp.radar == RadarValues() and inp.sound_delay_us is None
     # The synthetic sessions have no settings.tee_watch (no tee zones).
     assert inp.tee_zones == {}
 
@@ -177,6 +185,43 @@ def test_the_benchmark_runs_the_real_analysis_and_writes_its_result_files(sessio
 
 
 # ---------------------------------------------------------------- carried evidence
+
+
+def test_the_associate_step_gets_only_the_club_observations_that_the_club_step_uses(
+    results, monkeypatch
+):
+    # Integration of Vision 6: detector 1.3.0 gives club observations below
+    # club_confidence_min (no shaft, frame edge, overlapping heads), also on frames without a
+    # club. The associate step uses a club box as the explanation of a missing ball image; with
+    # these boxes it gave wrong ball values on the ci sets (chips, club-cover). The result keeps
+    # all the detections.
+    _, inp, _, _ = results[0]
+    seen: list = []
+    real = pipeline.associate
+
+    def spy(detections, *args, **kwargs):
+        seen.append(detections)
+        return real(detections, *args, **kwargs)
+
+    class WithClubs(pipeline.ClassicDetector):
+        def detect(self, image, context):
+            d = super().detect(image, context)
+            clubs = tuple(
+                ClubObservation(context.camera, context.frame, 50.0, 40.0, 30, 20, 70, 60, c)
+                for c in (0.1, 0.25, 0.3, 0.6)
+            )
+            return replace(d, clubs=clubs)
+
+    monkeypatch.setattr(pipeline, "associate", spy)
+    res = analyse_record(inp, WithClubs())
+    assert len(seen) == 1
+    floor = AnalysisSettings().club_confidence_min
+    for d in seen[0]:
+        if d.status == "ok":
+            assert [c.confidence for c in d.clubs] == [0.3, 0.6]
+            assert all(c.confidence >= floor for c in d.clubs)
+    kept = [c.confidence for d in res.detections if d.status == "ok" for c in d.clubs]
+    assert kept and set(kept) == {0.1, 0.25, 0.3, 0.6}
 
 
 def test_an_ambiguous_association_is_carried_to_the_result(results, monkeypatch):

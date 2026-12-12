@@ -14,6 +14,9 @@ of the benchmark for the club speed.
    2 s for each record.
 4. ``benchmark.compare``: a shot without ``objects.club`` in ``truth.json`` is not in M for the
    club speed.
+5. The radar call of ``record_input`` (integration, contract section 5 B test 3): an oracle
+   record with the radar data of the test generator ``radar_signal.py`` gives ``radar.*``
+   measured and finite comparison values.
 """
 
 from __future__ import annotations
@@ -28,9 +31,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+import radar_signal as gen
 
 import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import analyse_record, record_input
+from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.club import club, club_differences, epipolar_limit_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext
@@ -55,7 +60,7 @@ from flopshot.analysis.types import (
     RadarValues,
 )
 from flopshot.benchmark.compare import RecordOutcome, compare_record
-from flopshot.storage.model import AppInfo
+from flopshot.storage.model import AppInfo, RadarInfo
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import check_analysis_object
 from flopshot.synth.calibration import (
@@ -834,6 +839,94 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         # The synthetic records have no sound delay (task V5-T1): no microphone difference.
         assert obj["times"]["mic_difference_us"] is None
         assert obj["times"]["impact_us"] is not None
+
+
+def _physical_radar(record, truth: dict[str, Any], distance_m: float) -> RadarInfo:
+    """Radar data of the test generator (``radar_signal.py``, section 8.10) for the swing of the
+    truth: the club on an arc that ends at the ball at the impact of the truth, the ball from
+    the launch of the truth, the flash artefacts at the flashes of the record. The simulated
+    controller gives a toy signal (no value); this replaces it."""
+    impact = float(truth["objects"]["club"]["contact_us"])
+    launch = float(truth["times"]["launch_us"])
+    shot = truth["shot"]
+    cs = float(truth["objects"]["club"]["club_speed_mps"])
+    bs = float(shot["ball_speed_mps"])
+    head_kg = 0.2
+    club_path = gen.club_arc(
+        impact_us=impact,
+        ball_m=gen.BALL_AT_REST_M,
+        speed_mps=cs,
+        speed_after_mps=cs - bs * gen.BALL_MASS_KG / head_kg,
+        radius_m=1.7,
+        plane_deg=55.0,
+    )
+    ball_path = gen.ball_line(
+        launch_us=launch,
+        ball_m=gen.BALL_AT_REST_M,
+        speed_mps=bs,
+        vla_deg=float(shot["vla_deg"]),
+        hla_deg=float(shot["hla_deg"]),
+    )
+    first_us = int(impact - 60_000.0)
+    starts = [float(f.start_us) for f in record_flashes(record)]
+    samples = gen.radar_signal(
+        first_us=first_us,
+        n=7200,
+        paths=[
+            gen.Path(impact - 45_000.0, impact + 30_000.0, club_path, 60_000.0),
+            gen.Path(launch, launch + 75_000.0, ball_path, 90_000.0),
+        ],
+        radar_pos=gen.radar_placement(distance_m),
+        flash_starts_us=starts,
+        seed=2061,
+    )
+    return RadarInfo("ok", fs=48000, first_us=first_us, n=7200, missing=0, samples=samples)
+
+
+def test_radar_data_of_a_record_give_the_radar_values_and_the_comparison(oracle) -> None:
+    # Contract section 5, B test 3 (phase 2): record_input calls radar_input; the radar values
+    # go to radar.* of analysis.json and give the comparison values.
+    provider = SyntheticCalibrationProvider()
+    profile, distance, path, _res, truth = oracle[0]
+    session = read_session(path.parent.parent)
+    record = read_shot(path, load_images=True)
+    # The simulated controller gives the toy signal: no radar value.
+    assert record_input(session, path, record, provider).radar == RadarValues()
+    record.radar = _physical_radar(record, truth, distance)
+    inp = record_input(session, path, record, provider)
+    radar = inp.radar
+    cs = truth["objects"]["club"]["club_speed_mps"]
+    bs = truth["shot"]["ball_speed_mps"]
+    assert radar is not None
+    assert radar.club_speed_mps == pytest.approx(cs, rel=0.06)
+    assert radar.ball_speed_mps == pytest.approx(bs, rel=0.02)
+    res = analyse_record(inp, _TruthImages(truth))
+    assert res.club is not None and res.club.method == "stereo", (profile, path)
+    obj = to_json(
+        res,
+        1,
+        "replay",
+        record_number=record.number,
+        session_id=record.session_id,
+        created_utc=UTC,
+        app=APP,
+        clock=record.clock,
+        radar=inp.radar,
+    )
+    assert check_analysis_object(obj) == [], path
+    for key in ("club_speed_mps", "ball_speed_mps"):
+        assert obj["radar"][key]["status"] == "measured"
+        assert obj["radar"][key]["method"] == "radar"
+    comparison = obj["comparison"]
+    for key in ("radar_club_difference", "radar_ball_difference"):
+        assert comparison[key] is not None and math.isfinite(comparison[key]), key
+    image_cs = obj["shot"]["club_speed_mps"]["value"]
+    assert comparison["radar_club_difference"] == pytest.approx(
+        (image_cs - radar.club_speed_mps) / radar.club_speed_mps
+    )
+    # Both are near the truth: the difference is small.
+    assert abs(comparison["radar_club_difference"]) < 0.07
+    assert abs(comparison["radar_ball_difference"]) < 0.03
 
 
 # ---------------------------------------------------------------- planned records, no render

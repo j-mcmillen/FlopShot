@@ -6,7 +6,8 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 1. Detect (section 8.1): each frame of each camera with the detector (default: the first
    detector ``classic``). The radius range comes from the calibrations (section 11.2).
 2. Associate (section 8.2), with the hints of the input: the tee zones, the impact time of the
-   microphone and the radar ball speed.
+   microphone and the radar ball speed. It gets only the club observations with a confidence
+   of ``club_confidence_min`` or more (``_usable_clubs``).
 3. Position (section 8.3).
 4. Fit (section 8.4), with gravity along the level of the session calibration.
 5. Reference (section 8.5).
@@ -71,6 +72,7 @@ from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
 from flopshot.analysis.quality import club_cause_applies, quality, with_club, with_spin
+from flopshot.analysis.radar import radar_input
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spinmodel import model_spin, select_spin
@@ -155,8 +157,13 @@ def record_input(
 
     ``calibration``: the provider of the calibration values. ``None``: no camera calibration,
     no session calibration and the movement status ``"not_run"`` (the analysis then uses the
-    nominal lens and one camera, section 11.4). The radar values and the sound delay are not
-    known yet (tasks V6-T3 and V5-T1): ``None``.
+    nominal lens and one camera, section 11.4).
+
+    The radar values come from the radar samples of the record (``radar_input``, section 8.10,
+    task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
+    rows, no samples), else a ``RadarValues`` whose rejected values are ``None``. The toy
+    signal of the simulated controller gives ``RadarValues()`` (all ``None``). The sound delay
+    is not known yet (task V5-T1): ``None``.
     """
     cal = RecordCalibration()
     if calibration is not None and record_dir is not None:
@@ -170,6 +177,7 @@ def record_input(
         movement=cal.movement,
         tee_zones=_tee_zones(session),
         settings=settings or AnalysisSettings(),
+        radar=radar_input(record),
     )
 
 
@@ -293,6 +301,26 @@ def _zones(inp: AnalysisInput) -> dict[Camera, Circle]:
     zones = inp.tee_zones if isinstance(inp.tee_zones, Mapping) else {}
     out = {cam: _circle(zones.get(cam)) for cam in CAMERAS}
     return {cam: c for cam, c in out.items() if c is not None}
+
+
+def _usable_clubs(
+    detections: list[FrameDetections], settings: AnalysisSettings
+) -> list[FrameDetections]:
+    """The detections that the associate step gets: only the club observations with a
+    confidence of ``club_confidence_min`` or more (section 7.3.2 step 6, section 8.6).
+
+    The club step does not use an observation below that value (a head without a shaft, a head
+    at the frame edge, heads that overlap; detector 1.3.0 gives them also on frames without a
+    club). The associate step uses the box of each club observation as the explanation of a
+    missing ball image (section 8.2 step 5): with the boxes of those observations it gave wrong
+    ball values on frames without a club (integration of Vision 6). The result keeps all the
+    detections."""
+    floor = settings.club_confidence_min
+    out: list[FrameDetections] = []
+    for d in detections:
+        keep = tuple(c for c in d.clubs if _finite_number(c.confidence) and c.confidence >= floor)
+        out.append(d if len(keep) == len(d.clubs) else replace(d, clubs=keep))
+    return out
 
 
 def _radar(inp: AnalysisInput) -> RadarValues | None:
@@ -519,7 +547,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
-        detections,
+        _usable_clubs(detections, settings),
         flashes,
         camera_cal,
         tee_zones=_zones(inp),
