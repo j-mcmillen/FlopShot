@@ -95,9 +95,10 @@ PROG = "flopshot-analyse"
 ORIGIN = ORIGIN_REPLAY
 
 CALIBRATION_AUTO = "auto"
+CALIBRATION_REAL = "real"
 CALIBRATION_SYNTHETIC = "synthetic"
 CALIBRATION_NONE = "none"
-CALIBRATIONS = (CALIBRATION_AUTO, CALIBRATION_SYNTHETIC, CALIBRATION_NONE)
+CALIBRATIONS = (CALIBRATION_AUTO, CALIBRATION_REAL, CALIBRATION_SYNTHETIC, CALIBRATION_NONE)
 
 DETECTORS: dict[str, Callable[[], Detector]] = {"classic": ClassicDetector}
 """The detectors that the command can use (vision-design.md section 12.4)."""
@@ -206,7 +207,24 @@ def select_calibration(choice: str, session: SessionData) -> CalibrationChoice:
         raise ValueError(f"unknown calibration {choice!r}: give {', '.join(CALIBRATIONS)}")
     synthetic = session.info.synthetic is not None
     if choice == CALIBRATION_AUTO:
-        choice = CALIBRATION_SYNTHETIC if synthetic else CALIBRATION_NONE
+        cal_mod = importlib.import_module("flopshot.calibration.store")
+        has_real = bool(
+            cal_mod.read_session_calibration_id(session.info.extra)
+            or cal_mod.load_session_calibrations(session.folder)
+        )
+        if synthetic and not has_real:
+            choice = CALIBRATION_SYNTHETIC
+        elif has_real:
+            choice = CALIBRATION_REAL
+        else:
+            choice = CALIBRATION_NONE
+    if choice == CALIBRATION_REAL:
+        cal_mod = importlib.import_module("flopshot.calibration.store")
+        return CalibrationChoice(
+            CALIBRATION_REAL,
+            cal_mod.RealCalibrationProvider(),
+            "Calibration: real. Host camera calibration and session fixture calibration.",
+        )
     if choice == CALIBRATION_NONE:
         return CalibrationChoice(
             CALIBRATION_NONE,
@@ -574,7 +592,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--calibration",
         choices=CALIBRATIONS,
         default=CALIBRATION_AUTO,
-        help="auto: synthetic for a synthetic session, else none; synthetic: the perfect "
+        help="auto: synthetic for a synthetic session or real when calibrated on disk, else none; "
+        "real: host camera and session calibrations; synthetic: the perfect "
         "calibration of a synthetic session from truth.json (rig and geometry only); none: "
         "no calibration, the nominal lens (auto)",
     )

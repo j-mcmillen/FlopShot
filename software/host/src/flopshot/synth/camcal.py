@@ -15,6 +15,8 @@ tool (task V3-T1, issue #75; software/docs/calibration.md section 9).
   (``flopshot.synth.objects.target.Charuco``) as 8-bit grey pictures, for the detection.
 - ``turn_180``: a picture and its truth turned by 180 degrees, as the camera layer turns the
   frames of a camera that is mounted upside down (shot-record-format.md section 5.4).
+- ``exact_result``: a calibration file with the exact values of a synthetic rig (for the
+  tests of the calibration store, the core and the analysis).
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import functools
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
@@ -406,6 +409,66 @@ def turned_rig(rig: StereoRig) -> StereoRig:
     )
 
 
+def exact_result(
+    calibration: Any,
+    *,
+    rotation: dict[str, int] | None = None,
+    created_utc: str = "2026-12-12T00:00:00.000000Z",
+) -> Any:
+    """A camera calibration file (``CalibrationResult``, status "ok", provisional optics) with
+    the exact values of a ``CameraCalibration`` (for example
+    ``flopshot.synth.calibration.synthetic_camera_calibration``), for the tests of the store,
+    the core and the analysis. The quality numbers are 0; ``settings.source`` tells that the
+    values are synthetic. The identifier is that of its content (``with_identifier``)."""
+    from flopshot.calibration.result import CalibrationResult, LensResult, Optics, StereoResult
+
+    cams = {
+        cam: LensResult(
+            camera=cam,
+            fx_px=float(m.fx_px),
+            fy_px=float(m.fy_px),
+            cx_px=float(m.cx_px),
+            cy_px=float(m.cy_px),
+            dist=tuple(float(v) for v in m.dist),  # type: ignore[arg-type]
+            width_px=int(m.width_px),
+            height_px=int(m.height_px),
+            rms_px=0.0,
+            max_px=0.0,
+            rms_inner_px=0.0,
+            rms_outer_px=0.0,
+            sigma={},
+            views=0,
+            corners=0,
+            coverage=(),
+            coverage_fraction=1.0,
+        )
+        for cam, m in sorted(calibration.cameras.items())
+    }
+    return CalibrationResult(
+        status="ok",
+        reasons=(),
+        board=DEFAULT_BOARD,
+        distortion_model="radial3",
+        optics=Optics("provisional", "synthetic exact calibration"),
+        rotation=dict(rotation or {"a": 0, "b": 0}),
+        cameras=cams,
+        stereo=StereoResult(
+            R_unit_cam_b=calibration.R_unit_cam_b,
+            t_unit_cam_b=calibration.t_unit_cam_b,
+            rms_px=0.0,
+            epipolar_rms_px=0.0,
+            epipolar_max_px=0.0,
+            pairs=0,
+            corners=0,
+        ),
+        pictures=(),
+        budget_sigma=None,
+        baseline_check=None,
+        settings={"source": f"synthetic exact values of {calibration.calibration_id}"},
+        created_utc=created_utc,
+    ).with_identifier()
+
+
 __all__ = [
     "CALIBRATION_STROBE",
     "LENS_A",
@@ -415,6 +478,7 @@ __all__ = [
     "board_poses",
     "calibration_rig",
     "corner_truth",
+    "exact_result",
     "pose_matrix",
     "rendered_pictures",
     "scaled_lens",

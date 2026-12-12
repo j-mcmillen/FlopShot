@@ -774,7 +774,7 @@ A reader of an older program: the folder `calibrations` is a new optional folder
 
 ### 6.6 Camera calibration file
 
-**Status: implemented by the camera calibration tool (task V3-T1, issue #75, [camera calibration](calibration.md)).** Task V3-T2 (issue #76) decides where the app keeps the file and adds `calibration_id` to the sessions and the records. The file is not in a session folder in this version: the command `flopshot-calibrate` writes it into the folder of the calibration pictures, or to the path that the user gives.
+**Status: implemented by the camera calibration tool (task V3-T1, issue #75, [camera calibration](calibration.md)).** The file is not in a session folder. The command `flopshot-calibrate` writes it into the folder of the calibration pictures, or to the path that the user gives. The calibration store of the app keeps a copy of each calibration that is not refused, as `<calibration_id>.json`, and `active.json` names the active calibration ([camera calibration](calibration.md), section 10.1). Task V3-T2 (issue #76) adds `calibration_id` to the sessions and the records.
 
 One file keeps one camera calibration: `camera_calibration.json`, one JSON object, UTF-8. It has its own `format_version`. The program writes it with a temporary name, then a rename (section 3). It does not change a file: a new calibration is a new file.
 
@@ -803,7 +803,9 @@ Fields:
 | `settings` | object | The limits and options of the calculation |
 | `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings` |
 
-The camera calibration does not change any file of a session in this version.
+`active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration. The file of that identifier must be in the store.
+
+A program that uses the calibration for frames compares `rotation` and `width_px`, `height_px` with the rotation (section 5.4) and the size of the frames, and does not use the calibration when they are different.
 
 ## 7. Club names
 

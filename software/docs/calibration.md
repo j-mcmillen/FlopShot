@@ -2,7 +2,7 @@
 
 ## 1. About this document
 
-This document describes the camera calibration tool of task V3-T1 (issue #75): the board, the pictures, the calculation, the limits, the result file and the command `flopshot-calibrate`. The code is in the package `flopshot.calibration`. The analysis uses the result through `CalibrationResult.camera_calibration()` ([vision design](vision-design.md), section 6.5). Task V3-T2 (issue #76) adds the calibration identifier to the sessions and the records, and the calibration window of the app.
+This document describes the camera calibration tool of task V3-T1 (issue #75): the board, the pictures, the calculation, the limits, the result file and the command `flopshot-calibrate`. The code is in the package `flopshot.calibration`. The analysis uses the result through `CalibrationResult.camera_calibration()` ([vision design](vision-design.md), section 6.5). The calibration store of the app, the link to the sessions and the calibration window come from pull request #202 (tasks V3-T2 and others); section 10.1 tells how they use the result of this tool.
 
 Owner decisions of 11 December 2026 for this task:
 
@@ -258,13 +258,31 @@ Other tests: the default model fits the lens (section 2.1); the refusals (too fe
                        [--seconds S] [--no-solve]
     flopshot-calibrate solve FOLDER [--rotation-a ...] [optics options] [board options]
                        [--distortion-model radial3|radial2] [--baseline-mm 250] [--exclude NAME]
-                       [--out FILE]
+                       [--out FILE] [--store [--store-root FOLDER] [--no-activate]]
 
 Optics options: `--optics provisional|final`, `--filters-installed`, `--focus-locked`, `--optics-note TEXT`. `--optics final` needs `--filters-installed` and `--focus-locked`; else the command stops with an error. The default is provisional.
 
 `capture` opens the two cameras through the camera layer and the camera service, as the capture app (stream mode). Close the capture app first: a camera can be open in one program only. Without `--rotation-a` and `--rotation-b` it uses the rotation that the capture app stored (as `flopshot-record`). The console shows the state of each camera ("54 corners, still", "moving 3.2 px", "no board"), each picture, and the guidance. The capture stops when the guidance says enough, at `--max-pictures`, at `--seconds` or at Ctrl+C. Then it calculates (not with `--no-solve`).
 
+`--store` (`solve` and `capture`): the command also keeps a result that is not refused in the calibration store of the app (section 10.1) and makes it the active camera calibration. `--no-activate`: keep it, but do not make it active. `--store-root FOLDER`: another store folder (the tests use it). A refused result does not change the store.
+
 Exit status: 0 for `ok` and `warning`, 2 for a refused result, 1 for an error of the input.
+
+### 10.1 The calibration store of the app
+
+The app keeps the camera calibrations in one folder, the calibration store (`flopshot.calibration.store`). At this time the store is the folder `FlopShot/calibrations` next to the data folder of the app (`default_calibration_root()`). The store does not use the data folder setting of the app (review of pull request #202, finding F9).
+
+- Each calibration is one file `<calibration_id>.json` with the content of section 8 (`camera_calibration.json`). The file name is the identifier. The store reads a file with the identifier check: a changed file, or a file whose identifier is not its name, is not used.
+- `active.json` has one field, `calibration_id`: the active camera calibration. Without `active.json` the newest calibration of the store is active. If `active.json` names a calibration that cannot be read, the app uses no camera calibration (it does not use another one in its place). The calibration window shows the error.
+- The store does not keep a refused result.
+- An identifier must be `cam-` and 16 hexadecimal digits. The store refuses other text before it makes a file name.
+
+The calibration window of the app (Tools, Calibration, tab "Camera calibration") calculates a calibration from a folder of pictures (the folder of `flopshot-calibrate capture`), as `flopshot-calibrate solve FOLDER --store`. The calculation runs in a worker thread. The window shows the quality numbers, the reasons, the optics state and the identifier, and it writes `camera_calibration.json` into the folder. The window can make another stored calibration active. The live capture with the guidance in the window is not done yet (issue #76).
+
+**The rotation and the image size at the use.** The values for the analysis come from `CalibrationResult.camera_calibration(rotations, sizes)`. It raises `CalibrationMismatch` when the rotation or the image size of a camera is not that of the calibration.
+
+- The analysis (`RealCalibrationProvider`, `flopshot-analyse --calibration real` or `auto`): the rotation of each camera comes from the record, `settings.cameras.<x>.rotation` ([shot record format](shot-record-format.md), section 5.4; a record without the field has the rotation 0). The image size comes from the first frame of the camera in the record. On a mismatch, the analysis of the record stops with the message, and the result of the record is a failed result. The analysis never uses a calibration of another rotation. A changed calibration file also stops the analysis of the record. A calibration file that is not in the store gives no camera calibration (the nominal lens), with a warning in the log.
+- The core (session calibration with the fixture): the rotation of each camera comes from the settings that the camera layer reports at the connect; the image size comes from the fixture frames. On a mismatch the core does not do the session calibration and gives a warning with the message.
 
 ## 11. Light and safety
 
@@ -287,4 +305,5 @@ Exit status: 0 for `ok` and `warning`, 2 for a refused result, 1 for an error of
 | 3 | The rule for `rms_px` in the position step of the analysis ([vision design](vision-design.md), open item 7) stays open. |
 | 4 | A lens that the 5-coefficient model does not fit (the warning `edge_error`) needs a change of the analysis (a model with more coefficients). |
 | 5 | The 850 nm lamp and the contrast of the board materials at 850 nm (issue #134). |
-| 6 | Where the app keeps the calibration file, and the calibration identifier in the sessions and the records (task V3-T2, issue #76). |
+| 6 | The store of section 10.1 comes from pull request #202. The location of the store (not the data folder setting) and the calibration identifier in each record stay open (task V3-T2, issue #76). |
+| 7 | When a record has a rotation that is not the rotation of the camera calibration, the analysis of the record fails (section 10.1). The other choice is an analysis with the nominal lens and a flag. Decision for the owner. |

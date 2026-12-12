@@ -1,0 +1,229 @@
+"""Tests for V3-T5/T7/T10 calibration records, core ball gate, movement warnings, UI, no-Qt."""
+
+from __future__ import annotations
+
+import ast
+import json
+from pathlib import Path
+
+import core_rig
+import numpy as np
+from core_rig import S, make_hello
+
+from flopshot.calibration.store import save_camera_calibration
+from flopshot.core import commands as cmd
+from flopshot.core.calibration import CalibrationManager
+from flopshot.storage import names
+from flopshot.storage.model import CalibrationRecord, CameraDevice, CameraRecord, FrameRecord
+from flopshot.storage.reader import read_session
+from flopshot.storage.session import Session
+from flopshot.storage.writer import StorageWriter
+from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.camcal import exact_result
+from flopshot.synth.flash import FlashPattern
+from flopshot.synth.flight import ShotSpec
+from flopshot.synth.objects import (
+    BackgroundOptions,
+    make_background,
+    make_fixture,
+    render_calibration_frames,
+)
+from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.sets.build import moved_geometry
+from flopshot.synth.shot import build_scene, render_frames
+from flopshot.synth.study.arrangement import Arrangement, place
+
+
+def test_calibration_package_does_not_import_qt() -> None:
+    cal_dir = Path(__file__).resolve().parents[1] / "src" / "flopshot" / "calibration"
+    for py_file in cal_dir.glob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert not alias.name.startswith(("PySide", "PyQt")), py_file
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(("PySide", "PyQt")), py_file
+
+
+def test_calibration_record_storage_and_recovery(tmp_path: Path) -> None:
+    sess = Session.create(tmp_path, "cal-rec-test")
+    n = sess.allocate_calibration()
+    assert n == 1
+    assert (sess.folder / "calibrations" / "0001_calibration.partial").is_dir()
+
+    writer = StorageWriter(sess.folder, sess.events).start()
+    img = np.full((64, 64), 120, dtype=np.uint8)
+    rec = CalibrationRecord(
+        number=n,
+        session_calibration_id="sc-2026-12-20-1",
+        session_id=sess.session_id,
+        start_utc="2026-12-20T12:00:00.000000Z",
+        created_utc="2026-12-20T12:00:01.000000Z",
+        calibration_id="cam-2026-12-20-1",
+        fixture_id="fixture-01-2026-12-20",
+        level_reference="spirit_level_adjusted",
+        cameras={
+            "a": CameraRecord(
+                "ok",
+                CameraDevice("a", None, None),
+                [FrameRecord(0, "ok", names.PNG_GRAY8, 64, 64, image=img)],
+            ),
+            "b": CameraRecord(
+                "ok",
+                CameraDevice("b", None, None),
+                [FrameRecord(0, "ok", names.PNG_GRAY8, 64, 64, image=img)],
+            ),
+        },
+        fixture_data=DEFAULT_FIXTURE_DEFINITION,
+        link_lines=["cal_info test"],
+    )
+    writer.submit(rec)
+    assert writer.wait_idle(5.0)
+    writer.close(5.0)
+
+    final_dir = sess.folder / "calibrations" / "0001_calibration"
+    assert (final_dir / "calibration.json").is_file()
+    assert (final_dir / "fixture.json").is_file()
+    assert (final_dir / "link.txt").is_file()
+    assert (final_dir / "cam_a_0.png").is_file()
+    assert (final_dir / "cam_b_0.png").is_file()
+    sess.end()
+
+    # Older reader ignores calibrations folder & calibration events cleanly.
+    sdata = read_session(sess.folder)
+    assert len(sdata.records) == 0
+    assert any(ev.get("type") == "calibration" for ev in sdata.events)
+
+    cal_json = json.loads((final_dir / "calibration.json").read_text(encoding="utf-8"))
+    assert cal_json["format"] == "flopshot-calibration"
+    assert cal_json["calibration_number"] == 1
+    assert cal_json["level_reference"] == "spirit_level_adjusted"
+
+
+def test_core_session_calibration_gate_and_movement_warning(tmp_path: Path) -> None:
+    arr = Arrangement(0.25, "toed")
+    p = place(arr, 0.60)
+    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+    # The camera calibration file of task V3-T1 with the exact values of the rig.
+    cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
+    cal_root = tmp_path / "cal_root"
+    save_camera_calibration(cam_cal, cal_root, active=True)
+
+    bg0 = make_background(p.geometry, BackgroundOptions())
+    fix0 = make_fixture(p.geometry, fdef)
+    fix_fr = render_calibration_frames(
+        fix0, p.rig, first_us=1_000_000, frames=1, count=1, width_us=16, seed=10, extra=(bg0,)
+    )[0]
+    pat = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    shot_obj = ShotSpec(ball_speed_mps=45.0, vla_deg=15.0, hla_deg=0.0, launch_us=1_000_000.0)
+    shot_absent = render_frames(
+        build_scene(shot_obj, p.geometry, extra=(bg0,)), p.rig, pat, seed=12
+    )
+
+    g_turn = moved_geometry(p.geometry, "turn", 1.0)
+    bg_turn = make_background(g_turn, BackgroundOptions())
+    shot_moved = render_frames(build_scene(shot_obj, g_turn, extra=(bg_turn,)), p.rig, pat, seed=13)
+
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.core.calibration = CalibrationManager(rig.core, calibration_root=cal_root)
+    rig.core.handle(
+        core_rig.LinkReady(rig.clock.now_ns(), make_hello(proto=3), core_rig.relation())
+    )
+    rig.run_jobs()
+
+    # 1. Start session calibration -> ball gate stays locked.
+    rig.core.handle(
+        cmd.RunSessionCalibration(
+            level_reference="spirit_level_adjusted",
+            frames_a=(fix_fr.images["a"],),
+            frames_b=(fix_fr.images["b"],),
+        )
+    )
+    rig.run_jobs()
+    rig.writer.flush()
+
+    assert rig.core.calibration.session_calibration is not None
+    assert rig.core.calibration.session_calibration.status != "fail"
+    assert rig.core.calibration.session_cal_active is True
+    assert rig.core.tee_may_open() != ""
+
+    # 2. Fewer than 10 lit frames (short burst) does NOT clear session_cal_active.
+    t0 = rig.clock.now_ns()
+    rig.core.on_lit_watch_images(
+        (("a", t0, shot_absent.images["a"]), ("b", t0, shot_absent.images["b"]))
+    )
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is True
+
+    # 3. 10 lit watch frames without fixture within 2s -> fixture_presence gives "absent".
+    for k in range(10):
+        tk = t0 + k * (S // 20)
+        rig.core.on_lit_watch_images(
+            (("a", tk, shot_absent.images["a"]), ("b", tk, shot_absent.images["b"]))
+        )
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+    # 4. Feed a turned watch frame -> background movement check flags "moved".
+    t_mv = t0 + 2 * S
+    rig.core.on_lit_watch_images(
+        (("a", t_mv, shot_moved.images["a"]), ("b", t_mv, shot_moved.images["b"]))
+    )
+    rig.run_jobs()
+    assert rig.core.calibration.movement_status.movement == "moved"
+
+    # 5. Re-running session calibration mid-session clears movement warning without new session.
+    prev_sc = rig.core.calibration.session_calibration.session_calibration_id
+    rig.core.handle(
+        cmd.RunSessionCalibration(
+            level_reference="mat",
+            frames_a=(fix_fr.images["a"],),
+            frames_b=(fix_fr.images["b"],),
+        )
+    )
+    rig.run_jobs()
+    rig.writer.flush()
+
+    assert rig.core.calibration.session_calibration.session_calibration_id != prev_sc
+    assert rig.core.calibration.movement_status.movement == "not_moved"
+    assert (rig.session.folder / "calibrations" / "0001_calibration" / "calibration.json").is_file()
+    assert (rig.session.folder / "calibrations" / "0002_calibration" / "calibration.json").is_file()
+    sess_json = json.loads((rig.session.folder / names.SESSION_JSON).read_text(encoding="utf-8"))
+    assert sess_json["calibration_id"] == cam_cal.calibration_id
+    assert len(sess_json["session_calibrations"]) == 2
+    rig.session.end()
+
+
+def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
+    from ui_rig import UiRig, qt_objects_end_in_the_ui_thread  # noqa: F401
+
+    from flopshot.core.outputs import CalibrationStatusEvent
+    from flopshot.ui.calibration_window import CalibrationWindow
+    from flopshot.ui.status import StatusRow, calibration_text
+
+    text, _, _ = calibration_text(None)
+    assert text == "Calibration"
+    mv_evt = CalibrationStatusEvent(
+        t_ns=1,
+        camera_calibration_id="cam-1",
+        session_cal_active=False,
+        session_calibration_id="sc-1",
+        status="ok",
+        distance_m=0.60,
+        movement="moved",
+    )
+    txt_mv, _, _ = calibration_text(mv_evt)
+    assert "MOVED" in txt_mv
+
+    rig = UiRig(tmp_path)
+    row = StatusRow()
+    row.set_calibration(mv_evt)
+    assert "MOVED" in row.cal_button.text()
+
+    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "empty_cals")
+    assert "No camera calibration exists" in win.cam_active_label.text()
+    win.on_calibration_status(mv_evt)
+    assert win.sess_movement_label.text() == "moved"
+    win.close()
+    rig.close()

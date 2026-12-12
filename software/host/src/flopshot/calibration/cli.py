@@ -11,7 +11,9 @@ Subcommands:
 
 Exit status: 0 for a result "ok" or "warning", 2 for a refused result, 1 for an error of the
 input. The calibration is "provisional" unless ``--optics final`` with ``--filters-installed``
-and ``--focus-locked``.
+and ``--focus-locked``. With ``--store``, ``solve`` and ``capture`` also keep a result that is
+not refused in the calibration store of the app (``flopshot.calibration.store``) and make it the
+active camera calibration (``--no-activate``: not active).
 
 This module imports no OpenCV code at its start: ``main`` calls ``prepare_environment`` first.
 """
@@ -89,6 +91,22 @@ def _solve_options(p: argparse.ArgumentParser) -> None:
         "--out",
         type=Path,
         help="the calibration file (default: camera_calibration.json in the folder)",
+    )
+    g.add_argument(
+        "--store",
+        action="store_true",
+        help="also keep the result in the calibration store of the app and make it the active "
+        "camera calibration (not a refused result)",
+    )
+    g.add_argument(
+        "--store-root",
+        type=Path,
+        help="the folder of the calibration store (default: the store of the app)",
+    )
+    g.add_argument(
+        "--no-activate",
+        action="store_true",
+        help="with --store: keep the result in the store, but do not make it active",
     )
 
 
@@ -304,7 +322,17 @@ def _solve_and_write(
     print(f"file: {path}")
     if result.refused:
         print("The calibration is REFUSED: the analysis does not use it.")
+        if args.store:
+            print("The calibration store is not changed.")
         return 2
+    if args.store:
+        from flopshot.calibration.store import save_camera_calibration
+
+        stored = save_camera_calibration(result, args.store_root, active=not args.no_activate)
+        print(
+            f"store: {stored}"
+            + ("" if args.no_activate else " (the active camera calibration of the app)")
+        )
     return 0
 
 

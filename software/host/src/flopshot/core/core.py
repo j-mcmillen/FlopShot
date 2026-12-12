@@ -50,6 +50,7 @@ from flopshot.core.arm import (
 )
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
+from flopshot.core.calibration import CAL_TAGS, CalibrationManager
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.counts import SessionCounter
@@ -201,6 +202,7 @@ class Core:
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
+        calibration_root: Path | None = None,
     ) -> None:
         self.session = session
         self.clock = clock
@@ -286,6 +288,7 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        self.calibration = CalibrationManager(self, calibration_root=calibration_root)
         self._shot_analyzer = shot_analyzer
         self._ogs_pending: dict[int, ShotRecord] = {}
         self.opengolfsim: OpenGolfSimBridge | None = (
@@ -313,6 +316,12 @@ class Core:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        self.calibration.publish()
+        if self.calibration.camera_calibration is None:
+            self.warn(
+                "calibration",
+                "No camera calibration stored. Use Tools -> Calibration to calibrate.",
+            )
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -595,6 +604,7 @@ class Core:
             if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
         )
         self._deliver(record)  # design 16: the writer first
+        self.calibration.on_shot_record(record)
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -632,6 +642,7 @@ class Core:
                 f"missed record {record.number} ({record.status}): " + "; ".join(problems) + ".",
             )
         self._deliver(record)  # design 16: the writer first
+        self.calibration.on_shot_record(record)
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -691,7 +702,12 @@ class Core:
 
     def tee_may_open(self) -> str:
         """For the arm manager (any thread): why ``ball present`` must not go now."""
+        if self.calibration.session_cal_active:
+            return "Session calibration is active: remove the fixture."
         return self.tee.may_open()
+
+    def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
+        self.calibration.on_lit_watch_images(lit_images)
 
     def tee_arm_prep(self) -> ArmPrep | None:
         return self.tee.arm_prep_fn()
@@ -938,6 +954,8 @@ class Core:
             self.tee.on_job(done)
         elif tag == TAG_SETTINGS:
             self.tee.on_settings_job(done)
+        elif tag in CAL_TAGS:
+            self.calibration.on_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -1131,6 +1149,13 @@ class Core:
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
+        if result.kind == names.CALIBRATION_KIND:
+            if not result.ok:
+                self.message(
+                    "error", "storage", f"calibration {result.number} NOT written: {result.error}"
+                )
+            self.check_disk()
+            return
         if result.state is WriteState.RENAME_PENDING:
             if not result.warnings:
                 self.warn(
@@ -1306,6 +1331,12 @@ class Core:
                 self.warn("opengolfsim", "OpenGolfSim output is off.")
             else:
                 self.opengolfsim.send_test_shot(c.shot)
+        elif isinstance(c, cmd.SetSessionCalibrationState):
+            self.calibration.set_state(c.active)
+        elif isinstance(c, cmd.RunSessionCalibration):
+            self.calibration.run_session_calibration(c)
+        elif isinstance(c, cmd.ReloadCameraCalibration):
+            self.calibration.reload_camera_calibration(c.calibration_id)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()

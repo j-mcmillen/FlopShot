@@ -295,7 +295,8 @@ The result is `camera_calibration.json` in the folder (shot record format, secti
 - The calibration is provisional unless `--optics final --filters-installed --focus-locked`. Do the calibration again when the infrared filters are installed and the focus is locked.
 - The calibration is valid only for the rotation of each camera at the pictures. Without `--rotation-a` and `--rotation-b`, `capture` uses the rotation that the capture app stored.
 - Disconnect the USB-C power supply of the strobe board during the camera calibration. The command does not talk to the controller.
-- The app does not use the calibration yet: task V3-T2 (issue #76).
+- `--store` (with `solve` or `capture`) also keeps a result that is not refused in the calibration store of the app and makes it the active camera calibration. The calibration window of the app (Tools, Calibration, tab "Camera calibration") does the same from a folder of pictures. The store and the rules for its use: [camera calibration](../docs/calibration.md), section 10.1.
+- The analysis (`--calibration real`) and the session calibration do not use a camera calibration for frames of another rotation or another image size: the analysis of such a record fails with the reason.
 
 ## Data folder
 
