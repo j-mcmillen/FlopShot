@@ -19,6 +19,7 @@ from flopshot.storage.reader import read_session
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter
 from flopshot.synth.calibration import synthetic_camera_calibration
+from flopshot.synth.camcal import exact_result
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.objects import (
@@ -104,7 +105,8 @@ def test_core_session_calibration_gate_and_movement_warning(tmp_path: Path) -> N
     arr = Arrangement(0.25, "toed")
     p = place(arr, 0.60)
     fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
-    cam_cal = synthetic_camera_calibration(p.rig, calibration_id="cam-2026-12-20-1")
+    # The camera calibration file of task V3-T1 with the exact values of the rig.
+    cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
     cal_root = tmp_path / "cal_root"
     save_camera_calibration(cam_cal, cal_root, active=True)
 

@@ -1,10 +1,19 @@
-"""Camera and session calibration dialog (V3-T1, V3-T2, V3-T5, V3-T7, V3-T10)."""
+"""Camera and session calibration dialog (V3-T1, V3-T2, V3-T5, V3-T7, V3-T10).
+
+The camera calibration tab uses the ChArUco tool of task V3-T1 (issue #75;
+software/docs/calibration.md): it calculates the calibration from a folder of picture pairs
+(``flopshot-calibrate capture`` makes such a folder) in a worker thread, shows the result
+(quality numbers, reasons, optics state, identifier), and keeps a result that is not refused in
+the calibration store as the active camera calibration.
+"""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -18,23 +27,15 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QPushButton,
-    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from flopshot.calibration.camera import (
-    ChessboardTarget,
-    CircleGridTarget,
-    TargetSpec,
-    calibrate_stereo_cameras,
-)
-from flopshot.calibration.cli import _load_pairs_from_dir
 from flopshot.calibration.store import (
-    allocate_calibration_id,
-    get_active_camera_calibration,
+    get_active_calibration_result,
     list_camera_calibrations,
     save_camera_calibration,
     set_active_camera_calibration,
@@ -42,8 +43,97 @@ from flopshot.calibration.store import (
 from flopshot.core import commands as cmd
 from flopshot.ui import style
 from flopshot.ui.bridge import AppProxy
+from flopshot.ui.browser_jobs import JobRunner
 
 _DIALOG: CalibrationWindow | None = None
+
+#: The job lane of the camera calibration (one job at a time).
+CAMERA_LANE = "files"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FolderSolve:
+    """The result of ``solve_picture_folder``: the calibration, the file in the folder, and
+    the file in the store (None: not kept, because the calibration is refused)."""
+
+    result: Any
+    file: Path
+    stored: Path | None
+
+
+def solve_picture_folder(
+    folder: Path,
+    *,
+    board_file: Path | None = None,
+    square_mm: float = 0.0,
+    marker_mm: float = 0.0,
+    optics: Any = None,
+    jackknife: bool = True,
+    calibration_root: Path | None = None,
+) -> FolderSolve:
+    """The camera calibration of a folder of pictures, as ``flopshot-calibrate solve FOLDER
+    --store`` (a plain function for a worker thread: no Qt).
+
+    The board: ``board_file``, else the board of ``capture.json`` of the folder, else the board
+    of the tool; ``square_mm`` and ``marker_mm`` (when > 0) replace its sizes (the measured
+    sizes of the printed board). The rotation of each camera: ``capture.json``, else 0. Writes
+    ``camera_calibration.json`` into the folder, and keeps a result that is not refused in the
+    store as the active camera calibration. Raises ValueError for a folder that is not valid.
+    """
+    from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
+    from flopshot.calibration.capture import read_capture_info, read_folder
+    from flopshot.calibration.result import Optics, write_calibration
+    from flopshot.calibration.solve import calibrate_images
+
+    folder = Path(folder)
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    info = read_capture_info(folder)
+    if board_file is not None:
+        spec = read_board(board_file)
+    elif "board" in info:
+        spec = BoardSpec.from_json(info["board"])
+    else:
+        spec = DEFAULT_BOARD
+    changes: dict[str, float] = {}
+    if square_mm > 0:
+        changes["square_m"] = square_mm / 1000.0
+    if marker_mm > 0:
+        changes["marker_m"] = marker_mm / 1000.0
+    if changes:
+        spec = dataclasses.replace(spec, **changes)
+    rotation = {c: int(dict(info.get("rotation") or {}).get(c, 0)) for c in ("a", "b")}
+    images = read_folder(folder)
+    if not images:
+        raise ValueError(f"no pictures in {folder} (file names <name>_a.png and <name>_b.png)")
+    capture = {
+        k: info[k] for k in ("camera_mode", "camera_settings", "note", "created_utc") if k in info
+    }
+    capture["folder_pictures"] = len(images)
+    result = calibrate_images(
+        images,
+        spec,
+        rotation=rotation,
+        optics=optics if optics is not None else Optics(),
+        capture=capture,
+        jackknife=jackknife,
+    )
+    file = write_calibration(result, folder)
+    stored = None if result.refused else save_camera_calibration(result, calibration_root)
+    return FolderSolve(result.with_identifier(), file, stored)
+
+
+def calibration_line(result: Any, active_id: str | None) -> str:
+    """One line of the list of the stored camera calibrations."""
+    st = result.stereo
+    base = "-" if st is None else f"{st.baseline_m * 1000:.2f} mm"
+    rms = ", ".join(f"{lens.rms_px:.3f}" for _, lens in sorted(result.cameras.items()))
+    mark = " [ACTIVE]" if result.calibration_id == active_id else ""
+    rot = "/".join(str(v) for _, v in sorted(result.rotation.items()))
+    return (
+        f"{result.calibration_id}{mark} | {result.status} | optics {result.optics.state} | "
+        f"rotation {rot} | baseline {base} | rms ({rms}) px | {result.created_utc}"
+    )
 
 
 class CalibrationWindow(QDialog):
@@ -59,6 +149,7 @@ class CalibrationWindow(QDialog):
         super().__init__(parent)
         self.proxy = proxy
         self.calibration_root = calibration_root
+        self.jobs = JobRunner(self)
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
 
@@ -107,42 +198,60 @@ class CalibrationWindow(QDialog):
         bl.addLayout(row_btn)
         layout.addWidget(box_list)
 
-        box_run = QGroupBox("Calibrate from stereo target image pairs")
+        box_run = QGroupBox("Calculate from a folder of ChArUco picture pairs")
         form = QFormLayout(box_run)
         dir_row = QHBoxLayout()
         self.pair_dir_edit = QLineEdit()
+        self.pair_dir_edit.setPlaceholderText("folder of flopshot-calibrate capture")
         browse_btn = QPushButton("Browse...")
         browse_btn.clicked.connect(self._browse_pair_dir)
         dir_row.addWidget(self.pair_dir_edit, 1)
         dir_row.addWidget(browse_btn)
-        form.addRow("Pairs folder:", dir_row)
+        form.addRow("Pictures folder:", dir_row)
 
-        self.target_combo = QComboBox()
-        self.target_combo.addItems(["chessboard", "circle_grid"])
-        form.addRow("Target type:", self.target_combo)
+        board_row = QHBoxLayout()
+        self.board_edit = QLineEdit()
+        self.board_edit.setPlaceholderText("board.json (empty: the board of the folder)")
+        board_btn = QPushButton("Browse...")
+        board_btn.clicked.connect(self._browse_board)
+        board_row.addWidget(self.board_edit, 1)
+        board_row.addWidget(board_btn)
+        form.addRow("Board:", board_row)
 
-        self.cols_spin = QSpinBox()
-        self.cols_spin.setRange(3, 30)
-        self.cols_spin.setValue(8)
-        self.rows_spin = QSpinBox()
-        self.rows_spin.setRange(3, 30)
-        self.rows_spin.setValue(5)
-        self.size_spin = QDoubleSpinBox()
-        self.size_spin.setRange(5.0, 200.0)
-        self.size_spin.setValue(25.0)
-        self.asym_check = QCheckBox("Asymmetric circle grid")
-        form.addRow("Inner cols:", self.cols_spin)
-        form.addRow("Inner rows:", self.rows_spin)
-        form.addRow("Spacing (mm):", self.size_spin)
-        form.addRow("", self.asym_check)
+        self.square_spin = QDoubleSpinBox()
+        self.square_spin.setRange(0.0, 200.0)
+        self.square_spin.setDecimals(3)
+        self.square_spin.setSpecialValueText("as the board")
+        self.marker_spin = QDoubleSpinBox()
+        self.marker_spin.setRange(0.0, 200.0)
+        self.marker_spin.setDecimals(3)
+        self.marker_spin.setSpecialValueText("as the board")
+        form.addRow("Measured square (mm):", self.square_spin)
+        form.addRow("Measured marker (mm):", self.marker_spin)
 
-        self.run_cam_btn = QPushButton("Calibrate and save")
+        self.optics_combo = QComboBox()
+        self.optics_combo.addItem("Provisional (no IR filters or focus not locked)", "provisional")
+        self.optics_combo.addItem("Final (IR filters installed, focus locked)", "final")
+        self.filters_check = QCheckBox("IR filters installed")
+        self.focus_check = QCheckBox("Focus locked")
+        form.addRow("Optics:", self.optics_combo)
+        form.addRow("", self.filters_check)
+        form.addRow("", self.focus_check)
+        self.uncertainty_check = QCheckBox("Calculate the uncertainty (slower)")
+        self.uncertainty_check.setChecked(True)
+        form.addRow("", self.uncertainty_check)
+
+        self.run_cam_btn = QPushButton("Calculate and keep")
         self.run_cam_btn.clicked.connect(self.run_camera_calibration_from_dir)
         form.addRow(self.run_cam_btn)
 
         self.cam_result_label = QLabel()
         self.cam_result_label.setWordWrap(True)
         form.addRow("Result:", self.cam_result_label)
+        self.cam_report = QPlainTextEdit()
+        self.cam_report.setReadOnly(True)
+        self.cam_report.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        form.addRow(self.cam_report)
         layout.addWidget(box_run)
         return tab
 
@@ -206,28 +315,30 @@ class CalibrationWindow(QDialog):
 
     def refresh_camera_list(self) -> None:
         self.cam_list.clear()
-        active = get_active_camera_calibration(self.calibration_root)
-        cals = list_camera_calibrations(self.calibration_root)
-        if active is None:
-            self.cam_active_label.setText(
-                "No camera calibration exists. Calibrate from target image pairs below."
-            )
-            self.cam_active_label.setStyleSheet(f"color: {style.WARNING}; font-weight: bold;")
+        try:
+            active = get_active_calibration_result(self.calibration_root)
+        except (OSError, ValueError) as exc:
+            active = None
+            self.cam_active_label.setText(f"The active camera calibration cannot be read: {exc}")
+            self.cam_active_label.setStyleSheet(f"color: {style.FAIL}; font-weight: bold;")
         else:
-            b = float(sum(x * x for x in active.t_unit_cam_b) ** 0.5)
-            self.cam_active_label.setText(
-                f"Active camera calibration: {active.calibration_id} (baseline {b:.4f} m)"
-            )
-            self.cam_active_label.setStyleSheet(f"color: {style.OK}; font-weight: bold;")
-        for cal in cals:
-            b = float(sum(x * x for x in cal.t_unit_cam_b) ** 0.5)
-            ra = cal.rms_px.get("a", 0.0)
-            rb = cal.rms_px.get("b", 0.0)
-            mark = " [ACTIVE]" if active and cal.calibration_id == active.calibration_id else ""
-            item = QListWidgetItem(
-                f"{cal.calibration_id}{mark} | baseline={b:.4f} m | rms=({ra:.3f}, {rb:.3f}) px"
-            )
-            item.setData(1000, cal.calibration_id)
+            if active is None:
+                self.cam_active_label.setText(
+                    "No camera calibration exists. Calculate one from a folder of pictures below."
+                )
+                self.cam_active_label.setStyleSheet(f"color: {style.WARNING}; font-weight: bold;")
+            else:
+                text = f"Active camera calibration: {active.calibration_id} ({active.status}, "
+                text += f"optics {active.optics.state})"
+                if active.optics.state == "provisional":
+                    text += ". Provisional: calibrate again with the IR filters and locked focus."
+                self.cam_active_label.setText(text)
+                color = style.OK if active.optics.state == "final" else style.WARNING
+                self.cam_active_label.setStyleSheet(f"color: {color}; font-weight: bold;")
+        active_id = None if active is None else active.calibration_id
+        for result in list_camera_calibrations(self.calibration_root):
+            item = QListWidgetItem(calibration_line(result, active_id))
+            item.setData(1000, result.calibration_id)
             self.cam_list.addItem(item)
 
     def activate_selected_camera_calibration(self) -> None:
@@ -235,68 +346,99 @@ class CalibrationWindow(QDialog):
         if item is None:
             return
         cid = str(item.data(1000))
-        set_active_camera_calibration(cid, self.calibration_root)
+        try:
+            set_active_camera_calibration(cid, self.calibration_root)
+        except (OSError, ValueError) as exc:
+            self.cam_result_label.setText(f"{cid} cannot be made active: {exc}")
+            return
         self.refresh_camera_list()
         if self.proxy.running:
             self.proxy.command(cmd.ReloadCameraCalibration(cid))
 
     def _browse_pair_dir(self) -> None:
-        picked = QFileDialog.getExistingDirectory(self, "Select stereo calibration pairs folder")
+        picked = QFileDialog.getExistingDirectory(self, "Select the folder of the pictures")
         if picked:
             self.pair_dir_edit.setText(picked)
 
+    def _browse_board(self) -> None:
+        picked, _ = QFileDialog.getOpenFileName(
+            self, "Select board.json", "", "Board (board.json *.json)"
+        )
+        if picked:
+            self.board_edit.setText(picked)
+
     def run_camera_calibration_from_dir(self) -> None:
+        """Start the calculation in the worker (the GUI thread does not wait)."""
+        from flopshot.calibration.result import Optics
+
         folder_text = self.pair_dir_edit.text().strip()
         if not folder_text:
-            self.cam_result_label.setText("Select a folder with cam_a_* and cam_b_* image pairs.")
+            self.cam_result_label.setText("Select the folder of the pictures.")
             return
         folder = Path(folder_text)
         if not folder.is_dir():
             self.cam_result_label.setText(f"Folder not found: {folder}")
             return
-        pairs = _load_pairs_from_dir(folder)
-        if len(pairs) < 3:
+        state = str(self.optics_combo.currentData())
+        filters, focus = self.filters_check.isChecked(), self.focus_check.isChecked()
+        if state == "final" and not (filters and focus):
             self.cam_result_label.setText(
-                f"Found only {len(pairs)} matched stereo pairs; need at least 3."
+                "A final calibration needs the IR filters installed and the focus locked."
             )
             return
-
-        target: TargetSpec
-        if self.target_combo.currentText() == "chessboard":
-            target = ChessboardTarget(
-                cols=int(self.cols_spin.value()),
-                rows=int(self.rows_spin.value()),
-                square_m=float(self.size_spin.value()) / 1000.0,
-            )
-        else:
-            target = CircleGridTarget(
-                cols=int(self.cols_spin.value()),
-                rows=int(self.rows_spin.value()),
-                spacing_m=float(self.size_spin.value()) / 1000.0,
-                asymmetric=bool(self.asym_check.isChecked()),
-            )
-        cal_id = allocate_calibration_id(self.calibration_root)
-        res = calibrate_stereo_cameras(pairs, target, calibration_id=cal_id)
-        if not res.quality_ok:
-            self.cam_result_label.setText(
-                f"Refused insufficient calibration ({', '.join(res.quality_reasons)}): "
-                f"rms_a={res.calibration.rms_px['a']:.3f} px, "
-                f"rms_b={res.calibration.rms_px['b']:.3f} px, "
-                f"stereo_rms={res.stereo_rms_px:.3f} px."
-            )
-            return
-        save_camera_calibration(
-            res.calibration, self.calibration_root, active=True, created_utc=res.created_utc
+        note = ", ".join(
+            [
+                "filters installed" if filters else "no IR filters",
+                "focus locked" if focus else "focus not locked",
+            ]
         )
+        board_text = self.board_edit.text().strip()
+        kwargs: dict[str, Any] = {
+            "board_file": Path(board_text) if board_text else None,
+            "square_mm": float(self.square_spin.value()),
+            "marker_mm": float(self.marker_spin.value()),
+            "optics": Optics(state, note),
+            "jackknife": self.uncertainty_check.isChecked(),
+            "calibration_root": self.calibration_root,
+        }
+        self.run_cam_btn.setEnabled(False)
+        self.cam_result_label.setText("Calculating...")
+        self.cam_report.setPlainText("")
+        self.jobs.submit(
+            CAMERA_LANE,
+            lambda: solve_picture_folder(folder, **kwargs),
+            self._camera_calibration_done,
+            self._camera_calibration_failed,
+        )
+
+    def _camera_calibration_done(self, done: FolderSolve) -> None:
+        from flopshot.calibration.cli import report_text
+
+        self.run_cam_btn.setEnabled(True)
+        result = done.result
+        self.cam_report.setPlainText(report_text(result) + f"\nfile: {done.file}")
+        if done.stored is None:
+            self.cam_result_label.setText(
+                f"REFUSED: {result.calibration_id} is not kept and not used. "
+                + "; ".join(r.text for r in result.refusals())
+            )
+            self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
+            return
         self.cam_result_label.setText(
-            f"Saved & activated {res.calibration.calibration_id}: "
-            f"pairs={res.pairs_used}/{res.pairs_total}, "
-            f"rms=({res.calibration.rms_px['a']:.3f}, {res.calibration.rms_px['b']:.3f}) px, "
-            f"epi={res.epipolar_rms_px:.3f} px, baseline={res.baseline_m:.4f} m."
+            f"{result.status.upper()}: {result.calibration_id} (optics {result.optics.state}) "
+            "is kept and is the active camera calibration."
+        )
+        self.cam_result_label.setStyleSheet(
+            f"color: {style.OK if result.status == 'ok' else style.WARNING};"
         )
         self.refresh_camera_list()
         if self.proxy.running:
-            self.proxy.command(cmd.ReloadCameraCalibration(res.calibration.calibration_id))
+            self.proxy.command(cmd.ReloadCameraCalibration(result.calibration_id))
+
+    def _camera_calibration_failed(self, exc: BaseException) -> None:
+        self.run_cam_btn.setEnabled(True)
+        self.cam_result_label.setText(f"The calculation stopped: {exc}")
+        self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
 
     def run_session_calibration(self) -> None:
         if not self.proxy.running:

@@ -23,10 +23,11 @@ from flopshot.calibration.fixture_solver import (
     solve_fixture,
 )
 from flopshot.calibration.movement import check_movement
+from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
     allocate_session_calibration_id,
-    get_active_camera_calibration,
-    load_camera_calibration,
+    get_active_calibration_result,
+    load_calibration_result,
     load_fixture_definition,
     save_record_movement,
     save_session_calibration,
@@ -87,6 +88,9 @@ class CalibrationManager:
     def __init__(self, core: Core, *, calibration_root: Path | None = None) -> None:
         self.core = core
         self.calibration_root = calibration_root
+        #: The stored camera calibration (task V3-T1) and its values for the analysis (not
+        #: yet checked against the frames: ``checked_camera_calibration`` does that).
+        self.camera_result: CalibrationResult | None = None
         self.camera_calibration: CameraCalibration | None = None
         self.session_cal_active = False
         self.solve_result: FixtureSolveResult | None = None
@@ -104,12 +108,12 @@ class CalibrationManager:
 
     def _load_initial_camera_calibration(self) -> None:
         try:
-            self.camera_calibration = get_active_camera_calibration(self.calibration_root)
+            self._set_camera_result(get_active_calibration_result(self.calibration_root))
         except Exception:
             log.debug(
                 "calibration: failed to load initial active camera calibration", exc_info=True
             )
-            self.camera_calibration = None
+            self._set_camera_result(None)
         if self.camera_calibration is not None:
             cid = self.camera_calibration.calibration_id
             session = self.core.session
@@ -153,16 +157,43 @@ class CalibrationManager:
             else "Session calibration idle."
         )
 
+    def _set_camera_result(self, result: CalibrationResult | None) -> None:
+        """Keep the stored camera calibration and its values (a refused one raises
+        ``CalibrationMismatch``; the store does not keep a refused one)."""
+        cal = None if result is None else result.camera_calibration()
+        self.camera_result = result
+        self.camera_calibration = cal
+
+    def frame_rotations(self) -> dict[str, int]:
+        """The rotation of each camera that the camera layer reported (shot-record-format.md
+        section 5.4; settings without the field: 0). A camera without settings is not here."""
+        return {
+            c: int(s.get("rotation") or 0)
+            for c, s in self.core._camera_settings.items()
+            if isinstance(s, Mapping)
+        }
+
+    def checked_camera_calibration(
+        self, sizes: Mapping[str, tuple[int, int]]
+    ) -> CameraCalibration | None:
+        """The camera calibration for frames of these sizes ``(width, height)`` and of the
+        present rotation of each camera. Raises ``CalibrationMismatch`` if the calibration was
+        made with another rotation or image size."""
+        if self.camera_result is None:
+            return None
+        return self.camera_result.camera_calibration(self.frame_rotations(), sizes)
+
     def reload_camera_calibration(self, calibration_id: str | None = None) -> None:
         try:
             if calibration_id:
-                cal = load_camera_calibration(calibration_id, self.calibration_root)
+                result = load_calibration_result(calibration_id, self.calibration_root)
             else:
-                cal = get_active_camera_calibration(self.calibration_root)
+                result = get_active_calibration_result(self.calibration_root)
+            self._set_camera_result(result)
         except Exception as exc:
             self.core.warn("calibration", f"Camera calibration could not be read: {exc}")
             return
-        self.camera_calibration = cal
+        cal = self.camera_calibration
         if cal is not None:
             session = self.core.session
             cid = cal.calibration_id
@@ -211,6 +242,18 @@ class CalibrationManager:
                 "Wait for lit frames with the fixture on the mat.",
             )
             self.publish("Waiting for lit fixture frames.")
+            return
+
+        try:
+            sizes = {"a": fa[0].shape[1::-1], "b": fb[0].shape[1::-1]}
+            cam_cal = self.checked_camera_calibration(sizes) or cam_cal
+        except CalibrationMismatch as exc:
+            text = (
+                f"The camera calibration {cam_cal.calibration_id} does not apply to these "
+                f"frames: {exc}"
+            )
+            self.core.warn("calibration", text)
+            self.publish(text)
             return
 
         fixture_path = Path(command.fixture_path) if command.fixture_path else None

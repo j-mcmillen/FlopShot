@@ -1,0 +1,304 @@
+"""Guidance during the pictures of the calibration (task V3-T1, issue #75;
+software/docs/calibration.md section 4).
+
+Pure functions, no camera and no window: the capture command (``flopshot.calibration.capture``)
+and the calibration window of task V3-T2 (issue #76) both use them.
+
+- ``guidance(pictures, board)`` tells what is missing and when the pictures are enough. The
+  rules are those of the calculation (``CalibrationSettings``: number of pictures and pairs,
+  coverage of the image, tilt), and the recommended number of pairs (``GuidanceSettings``).
+- ``check_picture(picture, previous, board)`` tells if a new picture is useful: accepted by the
+  detection, not a copy of an earlier picture, what it adds.
+
+The tilt and the distance of the board come from a rough pose (``rough_pose``): the nominal
+focal length of the design, the principal point at the image centre and no distortion. The
+values are approximate (some degrees, some percent); they are only for the guidance. The
+calculation measures them again with the calibrated lens.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from flopshot.calibration.board import BoardSpec
+from flopshot.calibration.detect import Detection
+from flopshot.calibration.result import CAMERAS
+from flopshot.calibration.solve import (
+    DEFAULT_SETTINGS,
+    CalibrationSettings,
+    Picture,
+    coverage_grid,
+    empty_regions,
+)
+
+#: The nominal focal length of the design (4 mm lens, 3 micrometre pixels), for the rough pose.
+NOMINAL_FOCAL_PX = 1333.3
+
+
+@dataclass(frozen=True, slots=True)
+class GuidanceSettings:
+    """The options of the guidance (first values; software/docs/calibration.md section 4)."""
+
+    #: The number of pairs that the guidance asks for. The synthetic sessions of 20 pairs gave
+    #: 2 standard deviations of 0.03 % to 0.08 % of the speed and 0.02 to 0.05 degrees of the
+    #: angles (limit 0.1 % and 0.1 degrees); 12 pairs gave up to 0.09 degrees.
+    recommended_pairs: int = 20
+    #: A picture is a copy of an earlier picture when, in each camera that sees the board, the
+    #: median distance of the common corners is less than this (px) and the two pictures have
+    #: 80 % or more of their corners in common.
+    duplicate_px: float = 25.0
+    nominal_focal_px: float = NOMINAL_FOCAL_PX
+
+
+DEFAULT_GUIDANCE = GuidanceSettings()
+
+
+@dataclass(frozen=True, slots=True)
+class RoughPose:
+    distance_m: float
+    tilt_deg: float
+    tilt_x_deg: float
+    tilt_y_deg: float
+
+
+def rough_pose(
+    det: Detection, board: BoardSpec, focal_px: float = NOMINAL_FOCAL_PX
+) -> RoughPose | None:
+    """The approximate distance and tilt of the board (module text), or None."""
+    if det.count < 4:
+        return None
+    obj = board.corner_points_m()[det.ids]
+    k = np.array(
+        [
+            [focal_px, 0.0, (det.width_px - 1) / 2.0],
+            [0.0, focal_px, (det.height_px - 1) / 2.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    ok, rvec, tvec = cv2.solvePnP(obj, det.corners_px, k, None, flags=cv2.SOLVEPNP_IPPE)
+    if not ok:
+        return None
+    r = cv2.Rodrigues(rvec)[0]
+    w, h = board.size_m
+    centre = r @ np.array([w / 2, h / 2, 0.0]) + tvec.reshape(3)
+    n = r[:, 2] if r[2, 2] >= 0 else -r[:, 2]
+    return RoughPose(
+        float(np.linalg.norm(centre)),
+        math.degrees(math.acos(min(1.0, abs(float(n[2]))))),
+        math.degrees(math.atan2(float(n[1]), float(n[2]))),
+        math.degrees(math.atan2(float(n[0]), float(n[2]))),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class CameraState:
+    """The state of the pictures of one camera."""
+
+    views: int
+    coverage_fraction: float
+    corners_covered: bool
+    empty: tuple[str, ...]
+    tilted: int
+    max_tilt_x_deg: float
+    max_tilt_y_deg: float
+    distance_range_m: tuple[float, float] | None
+
+
+@dataclass(frozen=True, slots=True)
+class Guidance:
+    """What the pictures have and what is missing.
+
+    ``ready``: the calculation can give a result (no refusal rule of the pictures applies).
+    ``enough``: ready, and the recommended number of pairs is reached: stop the pictures.
+    ``missing``: the instructions for the user, the most important first (empty when enough).
+    ``advice``: optional improvements (for example more distances).
+    """
+
+    ready: bool
+    enough: bool
+    pairs: int
+    cameras: dict[str, CameraState]
+    missing: tuple[str, ...]
+    advice: tuple[str, ...] = ()
+
+    def text(self) -> str:
+        lines = [
+            f"pairs {self.pairs}; "
+            + "; ".join(
+                f"camera {c.upper()}: {s.views} pictures, coverage "
+                f"{s.coverage_fraction * 100:.0f} %, {s.tilted} tilted"
+                for c, s in sorted(self.cameras.items())
+            )
+        ]
+        if self.enough:
+            lines.append("the pictures are enough: stop and calculate")
+        lines += [f"- {m}" for m in self.missing]
+        lines += [f"  ({a})" for a in self.advice]
+        return "\n".join(lines)
+
+
+def _accepted(pictures: Sequence[Picture], cam: str) -> list[Detection]:
+    return [
+        p.detections[cam] for p in pictures if cam in p.detections and p.detections[cam].accepted
+    ]
+
+
+def _pairs(pictures: Sequence[Picture], min_common: int) -> int:
+    n = 0
+    for p in pictures:
+        if not p.is_pair or not all(p.detections[c].accepted for c in CAMERAS):
+            continue
+        common = np.intersect1d(p.detections["a"].ids, p.detections["b"].ids)
+        if common.size >= min_common:
+            n += 1
+    return n
+
+
+def guidance(
+    pictures: Sequence[Picture],
+    board: BoardSpec,
+    *,
+    settings: CalibrationSettings = DEFAULT_SETTINGS,
+    guide: GuidanceSettings = DEFAULT_GUIDANCE,
+) -> Guidance:
+    """What is missing and when the pictures are enough (module text)."""
+    s = settings
+    missing: list[str] = []
+    advice: list[str] = []
+    states: dict[str, CameraState] = {}
+    for cam in CAMERAS:
+        dets = _accepted(pictures, cam)
+        c = cam.upper()
+        if dets:
+            size = (dets[0].width_px, dets[0].height_px)
+            cover = coverage_grid(dets, size, s.grid)
+            fraction = float(np.count_nonzero(cover)) / cover.size
+            corners = min(cover[0, 0], cover[0, -1], cover[-1, 0], cover[-1, -1]) > 0
+            empty = tuple(empty_regions(cover))
+        else:
+            fraction, corners, empty = 0.0, False, ("top left", "top right", "bottom left")
+        poses = [rough_pose(d, board, guide.nominal_focal_px) for d in dets]
+        poses = [p for p in poses if p is not None]
+        tilted = sum(1 for p in poses if p.tilt_deg >= s.tilt_deg)
+        tx = max((abs(p.tilt_x_deg) for p in poses), default=0.0)
+        ty = max((abs(p.tilt_y_deg) for p in poses), default=0.0)
+        dists = [p.distance_m for p in poses]
+        drange = (min(dists), max(dists)) if dists else None
+        states[cam] = CameraState(len(dets), fraction, corners, empty, tilted, tx, ty, drange)
+        if fraction < s.min_coverage or not corners:
+            where = ", ".join(empty[:3]) if empty else "corners"
+            missing.append(f"camera {c}: show the board in the {where} of the image")
+        if tilted < s.min_tilted_views or tx < s.min_axis_tilt_deg:
+            missing.append(
+                f"camera {c}: tilt the board up or down by {s.tilt_deg:.0f} degrees or more"
+            )
+        elif ty < s.min_axis_tilt_deg:
+            missing.append(
+                f"camera {c}: turn the board to the side by {s.tilt_deg:.0f} degrees or more"
+            )
+        if len(dets) < s.min_views:
+            missing.append(f"camera {c}: {s.min_views - len(dets)} more pictures")
+        if drange is not None and drange[1] - drange[0] < s.min_distance_range_m:
+            advice.append(
+                f"camera {c}: the board is at {drange[0]:.2f} m to {drange[1]:.2f} m only: "
+                "show it nearer and farther too"
+            )
+    pairs = _pairs(pictures, s.min_pair_corners)
+    if pairs < s.min_pairs:
+        missing.append(
+            f"{s.min_pairs - pairs} more pictures where both cameras see the board "
+            "(hold it between the cameras)"
+        )
+    ready = not missing
+    if ready and pairs < guide.recommended_pairs:
+        missing.append(
+            f"{guide.recommended_pairs - pairs} more pictures where both cameras see the "
+            "board, at other positions and tilts (the calculation is possible now, but less "
+            "certain)"
+        )
+    return Guidance(ready, not missing, pairs, states, tuple(missing), tuple(advice))
+
+
+@dataclass(frozen=True, slots=True)
+class PictureCheck:
+    """The check of one new picture. ``useful``: accepted by the detection in a camera at
+    least, and not a copy of an earlier picture."""
+
+    name: str
+    useful: bool
+    duplicate_of: str | None
+    messages: tuple[str, ...]
+    new_cells: dict[str, int] = field(default_factory=dict)
+    poses: dict[str, RoughPose] = field(default_factory=dict)
+
+
+def _same_view(a: Detection, b: Detection, limit_px: float) -> bool:
+    common, ia, ib = np.intersect1d(a.ids, b.ids, return_indices=True)
+    if common.size < 0.8 * max(a.count, b.count) or common.size == 0:
+        return False
+    d = np.linalg.norm(a.corners_px[ia] - b.corners_px[ib], axis=1)
+    return float(np.median(d)) < limit_px
+
+
+def check_picture(
+    picture: Picture,
+    previous: Sequence[Picture],
+    board: BoardSpec,
+    *,
+    settings: CalibrationSettings = DEFAULT_SETTINGS,
+    guide: GuidanceSettings = DEFAULT_GUIDANCE,
+) -> PictureCheck:
+    """Check a new picture against the earlier pictures (module text)."""
+    messages: list[str] = []
+    accepted = {c: d for c, d in picture.detections.items() if d.accepted}
+    for cam, det in sorted(picture.detections.items()):
+        if not det.accepted:
+            messages.append(f"camera {cam.upper()}: {det.reason_text}")
+    if not accepted:
+        return PictureCheck(picture.name, False, None, tuple(messages) or ("no board",))
+    duplicate = None
+    for prev in reversed(previous):
+        prev_ok = {c: d for c, d in prev.detections.items() if d.accepted}
+        if set(prev_ok) != set(accepted):
+            continue
+        if all(_same_view(accepted[c], prev_ok[c], guide.duplicate_px) for c in accepted):
+            duplicate = prev.name
+            break
+    new_cells: dict[str, int] = {}
+    poses: dict[str, RoughPose] = {}
+    for cam, det in accepted.items():
+        size = (det.width_px, det.height_px)
+        before = coverage_grid(_accepted(previous, cam), size, settings.grid) > 0
+        after = coverage_grid([det], size, settings.grid) > 0
+        new_cells[cam] = int(np.count_nonzero(after & ~before))
+        pose = rough_pose(det, board, guide.nominal_focal_px)
+        if pose is not None:
+            poses[cam] = pose
+    if duplicate is not None:
+        messages.append(f"the same view as {duplicate}: move or tilt the board")
+    if len(accepted) == 1:
+        (cam,) = accepted
+        other = "B" if cam == "a" else "A"
+        messages.append(f"only camera {cam.upper()} sees the board (camera {other} does not)")
+    return PictureCheck(
+        picture.name, duplicate is None, duplicate, tuple(messages), new_cells, poses
+    )
+
+
+__all__ = [
+    "DEFAULT_GUIDANCE",
+    "NOMINAL_FOCAL_PX",
+    "CameraState",
+    "Guidance",
+    "GuidanceSettings",
+    "PictureCheck",
+    "RoughPose",
+    "check_picture",
+    "guidance",
+    "rough_pose",
+]

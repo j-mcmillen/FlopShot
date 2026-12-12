@@ -740,7 +740,7 @@ Rules:
 - **The images** have the format of section 5.4 (PNG 8 bits grey, or the JPEG data without change) and the names `cam_<camera>_<frame>.<extension>`. `<frame>` is the index of the calibration frame in the record, from 0. Each calibration frame is one camera trigger of the calibration command (issue #132).
 - **`link.txt`** has the controller lines of the calibration frames (the records of the calibration command, issue #132), with the rules of section 3.
 - **`fixture.json`** is a copy, without change, of the fixture definition data that the app gave to the fixture solver ([calibration fixture specification](calibration-fixture-spec.md), section 13). The user can measure the printed part again and change the definition later. The copy keeps the definition of this calibration.
-- **The camera calibration is not copied in this design.** The record keeps only its identifier `calibration_id`. Open point for Vision 3 (tasks V3-T2 and V3-T10): copy the file of the camera calibration into the record, as `fixture.json`, if the app can replace or delete that file later. Task V3-T2 (issue #76) defines the file.
+- **The camera calibration is not copied in this design.** The record keeps only its identifier `calibration_id`. Open point for Vision 3 (tasks V3-T2 and V3-T10): copy the file of the camera calibration into the record, as `fixture.json`, if the app can replace or delete that file later. Section 6.6 gives the file (task V3-T1, issue #75).
 - **The identifier.** When the app starts a session calibration, it makes its `session_calibration_id` ([vision design](vision-design.md), section 6.6) and writes it into `calibration.json`. The result of the fixture solver in `session.json` (task V3-T5) and `session_calibration_id` of each analysis result (section 12) use the same value. Thus the identifier of a result gives its calibration record, and the folder number gives the identifier.
 - **The result.** The calibration record does not contain the result of the fixture solver. The result that the app used goes into `session.json` with the `session_calibration_id` and the `calibration_number` of the calibration record (task V3-T5, issue #79; its fields are the result of the [calibration fixture specification](calibration-fixture-spec.md), section 14.5). A later run of the fixture solver does not change the calibration record. It can add a result file to the folder with the rule of section 3 (a new file with a temporary name, then a rename). Task V3-T4 gives its name and its fields.
 
@@ -758,7 +758,7 @@ Fields of `calibration.json`:
 | `app` | object | `version`, `commit`, as in `shot.json` |
 | `controller` | object | The `hello` record of the controller at that time (firmware version and protocol version), or `null` |
 | `clock` | object | The relation of the controller clock and the computer clock, as in `shot.json` (section 5.3), or `null` if the app had none |
-| `calibration_id` | text or `null` | The identifier of the camera calibration that the app had for the session (task V3-T2, issue #76), the same name as in the [vision design](vision-design.md), section 6.6, and in the analysis result. The fixture solver uses it. `null` if none. |
+| `calibration_id` | text or `null` | The identifier of the camera calibration that the app had for the session (task V3-T2, issue #76; the file and the form of the identifier: section 6.6), the same name as in the [vision design](vision-design.md), section 6.6, and in the analysis result. The fixture solver uses it. `null` if none. |
 | `fixture_id` | text | The `fixture_id` of the fixture definition, as in `fixture.json` |
 | `level_reference` | text or `null` | The answer of the user about the spirit level of the fixture (issue #79): `"mat"` (the mat was not made level) or `"spirit_level_adjusted"` (the user made the mat level with the spirit level). The same values as `level_reference` of the [vision design](vision-design.md), section 6.6. The app asks the question before the calibration frames. `null`: no answer. |
 | `cameras` | object | `a` and `b`, with the fields of section 5.4: `status`, `device`, `frames`, `error`. Each object in `frames` has the fields of section 5.4: `frame`, `status`, `file`, `width`, `height`, `encoding`, `trigger_us`, `trigger_utc`, `flash_us`, `frame_utc`, `frame_delay_ms`, `error`. `flash_us` gives the times of the calibration flashes in the exposure of the frame. |
@@ -771,6 +771,41 @@ Fields of `calibration.json`:
 Event: when the app completes a calibration record, it adds the event `calibration` to `events.jsonl` (section 6.2), with the fields `calibration_number` and `status`. The field `recovered` (`true`) tells that the app completed a `.partial` folder when it opened or ended the session, as for the event `record` (section 3).
 
 A reader of an older program: the folder `calibrations` is a new optional folder of the session. A reader that does not know it reads only `records` and `orphans` (section 4) and ignores the folder. The storage package of this time does this: it lists only `records\`. Thus the records and the counts of `session.json` (section 6.1) do not change. The data set export ([data set export](dataset-export.md)) copies only record folders: an exported data set has no calibration records. It also ignores the event type `calibration` (the counts use only the types of section 6.2). A calibration record of a synthetic session has no truth file in this design: the generator gives the truth of the fixture through its Python interface only (section 13.1). Open point for task V3-T8 (issue #82): a truth file for a synthetic calibration record. A session without the folder `calibrations` has no calibration record: a session of an older app, or a session without a session calibration. A reader must accept it. No change of `format_version` (section 10).
+
+### 6.6 Camera calibration file
+
+**Status: implemented by the camera calibration tool (task V3-T1, issue #75, [camera calibration](calibration.md)).** The file is not in a session folder. The command `flopshot-calibrate` writes it into the folder of the calibration pictures, or to the path that the user gives. The calibration store of the app keeps a copy of each calibration that is not refused, as `<calibration_id>.json`, and `active.json` names the active calibration ([camera calibration](calibration.md), section 10.1). Task V3-T2 (issue #76) adds `calibration_id` to the sessions and the records.
+
+One file keeps one camera calibration: `camera_calibration.json`, one JSON object, UTF-8. It has its own `format_version`. The program writes it with a temporary name, then a rename (section 3). It does not change a file: a new calibration is a new file.
+
+The identifier: `calibration_id` is `"cam-"` and the first 16 hexadecimal digits of the SHA-256 of the canonical JSON text of the file without the field `calibration_id`. The canonical text has the keys sorted, no spaces, ASCII characters only (`\uXXXX` for the others) and `null` for the numbers that are not finite. A reader calculates the identifier again and refuses a file where it does not agree: the file was changed. Thus the identifier also tells the content: two files with the same identifier have the same calibration.
+
+Fields:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `calibration_id` | text | The identifier (above), for example `"cam-b54f608b4428cf85"` |
+| `format` | text | `"flopshot-camera-calibration"` |
+| `format_version` | number | `1` |
+| `tool` | object | `name` (`"flopshot-calibrate"`) and `version` of the tool |
+| `created_utc` | time | When the tool calculated the calibration |
+| `status` | text | `"ok"`, `"warning"` or `"refused"`. The analysis does not use a refused calibration. |
+| `reasons` | list | The reasons of the status. Each: `level` (`"refuse"` or `"warning"`), `code`, `text` (plain words), `picture` and `camera` (or `null`). |
+| `optics` | object | `state`: `"final"` (infrared filters installed and focus locked) or `"provisional"`; `note`: a text |
+| `rotation` | object | `a` and `b`: the rotation of the camera layer (`0` or `180`) of the pictures (section 5.4). The calibration is valid only for frames with the same rotation. |
+| `board` | object | The board: `kind` (`"charuco"`), `cols`, `rows`, `square_m`, `marker_m`, `dictionary`, `legacy`, `margin_m` |
+| `distortion_model` | text | `"radial3"` (k1, k2, p1, p2, k3) or `"radial2"` (k3 = 0) |
+| `cameras` | object | `a` and `b`: `fx_px`, `fy_px`, `cx_px`, `cy_px`, `dist` (5 values: k1, k2, p1, p2, k3), `width_px`, `height_px` (the values of `CameraModel`, [vision design](vision-design.md), section 6.5); the quality numbers `rms_px`, `max_px`, `rms_inner_px`, `rms_outer_px`, `sigma` (standard deviations of the lens values), `views`, `corners`, `coverage` (corners in each cell of a grid over the image, top row first), `coverage_fraction` |
+| `stereo` | object or `null` | The position of camera B: `R_unit_cam_b` (3 x 3), `t_unit_cam_b` (m), as in the [vision design](vision-design.md), section 6.5; `baseline_m`, `toe_deg`, `pitch_deg`, `roll_deg`; `rms_px`, `epipolar_rms_px`, `epipolar_max_px`, `pairs`, `corners`, `sigma` (`baseline_mm`, `t_x_mm`, `t_y_mm`, `t_z_mm`, `rotation_deg`). `null` when the pictures give no position of camera B. |
+| `budget_sigma` | object or `null` | One standard deviation of the effect of the calibration on a nominal shot: `speed_pct`, `vla_deg`, `hla_deg` ([camera calibration](calibration.md), section 7) |
+| `baseline_check` | object or `null` | `mechanical_m`, `calibrated_m`, `difference_mm`, `relative` |
+| `pictures` | list | One object for each picture of each camera: `name`, `camera`, `corners`, `rejected` (`null` or the reason), `rms_px`, `distance_m`, `tilt_deg`, `tilt_x_deg`, `tilt_y_deg`, `sharpness` |
+| `settings` | object | The limits and options of the calculation |
+| `capture` | object | Information on the pictures, for example `camera_mode` and `camera_settings` |
+
+`active.json` of the calibration store: one JSON object with one field, `calibration_id` (text): the identifier of the active camera calibration. The file of that identifier must be in the store.
+
+A program that uses the calibration for frames compares `rotation` and `width_px`, `height_px` with the rotation (section 5.4) and the size of the frames, and does not use the calibration when they are different.
 
 ## 7. Club names
 
@@ -854,6 +889,7 @@ These limits use the unit that Windows Explorer shows as GB: 1 GB = 1024 x 1024 
 | 1 | 2026-12 | Calibration records, designed, not implemented (issues #168 and #133). New optional folder `calibrations` in the session folder with one folder `<number>_calibration` for each session calibration: `calibration.json`, the calibration frames, `fixture.json` and `link.txt` (section 6.5). New event type `calibration` (section 6.2). A reader that does not know the folder reads the session as before. No change of `format_version` (section 10). |
 | 1 | 2026-12 | A halt (`stop`, `disarm`, fault, end of the arm time) during a played shot (issue #167). `truth.json` of a played record: the new optional object `played.halt` (section 13.5). A played shot with a halt before its first flash has no `truth.json` (sections 13.1 and 13.5). No change of `format_version` (section 10) or of the `format_version` of `truth.json`. |
 | 1 | 2026-12 | The 0C45:636D cameras (issue #26). New optional fields of the camera settings (`settings.cameras.<x>` of `shot.json` and `cameras.<x>.settings` of `session.json`): `rotation`, `usb_id`, `stream_focus`, `focus_meaning_source` (section 5.4). The images of a camera with `rotation` 180 are turned by 180 degrees. Description of the DirectShow conversion (section 5.4). A record without `rotation` has rotation 0. New optional field `rotations` in `settings.tee_watch` (section 6.1). The camera settings of the calibration record design include `rotation` (section 6.5). No change of `format_version` (section 10). |
+| 1 | 2026-12 | The camera calibration file (issue #75): new section 6.6, `camera_calibration.json` with its own `format_version` and the form of `calibration_id`. The sessions and the records do not change. No change of `format_version` (section 10). |
 
 ## 12. Analysis result (`analysis.json`)
 
@@ -932,7 +968,7 @@ A reader that cannot read the `format_version` of a file uses the file with the 
 | `settings_version` | text | The version of the settings of the analysis: the thresholds and the limits (vision design) |
 | `detector` | text | The name of the detector that found the ball images, for example `"classic"` for the first detector (task V4-T1) |
 | `detector_version` | text | The version of that detector |
-| `calibration_id` | text | The identifier of the camera calibration that the analysis used. `null` if the analysis had no camera calibration. Task V3-T2 (#76) defines the calibration file and the form of the identifier. |
+| `calibration_id` | text | The identifier of the camera calibration that the analysis used. `null` if the analysis had no camera calibration. Section 6.6 gives the calibration file and the form of the identifier (task V3-T1, #75). |
 | `session_calibration_id` | text | The identifier of the session calibration that applies to this record. `null` if no session calibration applies. The vision design gives the rule: the last session calibration of the session before the record. A session calibration after the record does not apply. Tasks V3-T5 (#79) and V3-T10 (#133) define the calibration record and the form of the identifier. |
 | `level_reference` | text | A copy from the session calibration that applies: `"mat"` (the fixture was on the mat as it is) or `"spirit_level_adjusted"` (the user made the mat level with the spirit level of the fixture). `null` if not known, or if no session calibration applies. |
 | `pointing_sigma_deg` | number | A copy from the session calibration that applies: the standard uncertainty of the direction in which the user pointed the fixture, in degrees. `null` if no session calibration applies. It is an offset that is the same for all the shots of the session. The uncertainty of `hla_deg` does not include it. |

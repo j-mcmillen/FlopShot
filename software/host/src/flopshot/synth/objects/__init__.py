@@ -25,8 +25,8 @@ Modules
     5, 7, 8, 13), and the calibration frames with calibration flashes (vision-plan.md section
     4.4, issue #132).
 ``target``
-    The flat target of the camera calibration (a chessboard or a circle grid, issue #75), with
-    the truth image points.
+    The flat target of the camera calibration (a ChArUco board, a chessboard or a circle grid,
+    issue #75), with the truth image points.
 ``background``
     A wall or a net, edges, round bright objects and glare patches; or no background.
 ``watch``
@@ -108,6 +108,7 @@ from flopshot.synth.objects.options import (
 from flopshot.synth.objects.player import PlayerOptions, make_player, player_truth
 from flopshot.synth.objects.shapes import Composite
 from flopshot.synth.objects.target import (
+    Charuco,
     Chessboard,
     CircleGrid,
     FlatTarget,
@@ -136,6 +137,7 @@ __all__ = [
     "BallPattern",
     "CalibrationFixture",
     "CalibrationFrame",
+    "Charuco",
     "Chessboard",
     "CircleGrid",
     "ClubHead",
