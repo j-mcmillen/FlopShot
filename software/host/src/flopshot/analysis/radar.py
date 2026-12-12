@@ -7,8 +7,8 @@ column 1 = I, 24-bit values, 48 kHz, row k at ``first_us + k x 1e6 / fs``.
 
 The method (section 8.10):
 
-1. ``z = (Q + jI) / 2^23``. The method uses ``|f|``: the sign convention of the module is not
-   documented.
+1. ``z = (Q + jI) / 2^23``, minus one DC value for the record (the mean of the usable samples).
+   The method uses ``|f|``: the sign convention of the module is not documented.
 2. The samples near each flash are not used: from ``blank_before_flash_us`` before the start to
    ``blank_after_flash_us`` after the end (hardware interface, section 6). Samples that are 0 in
    the two channels (missing data, shot record format section 5.5) are not used either.
@@ -18,7 +18,7 @@ The method (section 8.10):
    (the noise floor), at ``|f| >= frequency_min_hz``, refined by a parabola on the log power. Of
    the peaks that are at most ``rival_level_db`` below the strongest peak, the point of the track
    is the one with the largest ``|f|``: the fastest strong reflector (after the impact the ball is
-   faster than the club, smash factor > 1.1; before it the club head is faster than the hands).
+   faster than the club; before it the club head is faster than the hands).
 5. The club track has the windows from ``T - club_track_us`` to the hint, with T the start of the
    blanked interval of the impact (if the hint is in one; else the hint). The ball track has the
    windows from the hint to ``hint + ball_track_us``. Without a hint, the split is the middle of
@@ -33,17 +33,20 @@ The method (section 8.10):
    A grid gives the start; a Levenberg-Marquardt fit gives ``V``, ``t0`` and ``d``. One round
    removes the points with a residual of more than ``outlier_mad_factor`` x the robust spread.
    ``V`` is the full speed: this is the correction for the direction of the radar (issue #96).
-   It needs no mounting position of the radar.
+   It needs no mounting position of the radar. The ball is then fitted again with the drag of the
+   flight model (``drag_k_per_m``) from the hint on: its ``V`` is the speed at the launch.
+   ``RadarTrack.time_us`` is the mean time of the data.
 7. A track is rejected (the speed is ``None``, with a reason) for: fewer than ``track_points_min``
    points; a relative change of ``|f|`` (10th to 90th percentile) less than
    ``track_change_min``; a fit that is not finite; ``d`` outside the distance range; ``t0`` more
    than ``t0_window_us`` from the hint; a residual RMS more than ``residual_max_hz``. A ball
-   speed less than ``ball_club_ratio_min`` x the club speed is the club after the impact: it is
-   rejected (``slower_than_club``).
+   speed less than ``ball_club_ratio_min`` x the club speed (``slower_than_club``), or a ball
+   track on the pass-by line of the club (``club_line``), is the club after the impact (a
+   practice swing, or the ball out of the beam).
 8. ``sigma_V``: the fit covariance x the residual variance x ``window_samples / hop_samples``
    (the windows overlap, thus the residuals are correlated), combined in quadrature with
    ``speed_floor_fraction`` x ``V`` and, for the club, ``club_model_fraction`` x ``V`` (the
-   arc of the club head is not a straight line).
+   arc of the club head is not a straight line: the radar club speed is a sanity check).
 
 ``radar_input(record)`` makes the ``RadarValues`` of a record (section 6.4). It never raises on
 bad data. It is a pure function of the record: no file, no clock (section 12.1).
@@ -60,6 +63,7 @@ from typing import TYPE_CHECKING, Literal
 import numpy as np
 
 from flopshot.analysis.associate import record_flashes
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import RadarValues
 
 if TYPE_CHECKING:
@@ -87,7 +91,12 @@ RejectReason = Literal[
     "t0",
     "non_finite",
     "slower_than_club",
+    "club_line",
 ]
+
+#: The drag constant of the analysis (``AnalysisSettings.drag_k_per_m``, the flight model of
+#: ``flopshot.synth.flight``).
+_DRAG_K_PER_M = AnalysisSettings().drag_k_per_m
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +124,11 @@ class RadarSettings:
     #: 0.23 m ahead of the ball along the target line (section 8.10): a ball at 30 m/s passes it
     #: 6 ms to 8 ms after the impact, a club track extrapolates to a similar time.
     t0_window_us: float = 12000.0
-    sound_delay_hint_us: float = 2915.0  # 1.0 m / 343 m/s
+    #: 1.0 m / 343 m/s: the microphone distance of the synthetic sets (core.config
+    #: MIC_DISTANCE_M). The microphone on the board is about 0.5 m to 0.7 m from the ball (1.5 ms
+    #: to 2.0 ms): the hint is then up to 1.4 ms early. This is small against t0_window_us, and
+    #: the club track counts back from the blanked flashes (section 8.10).
+    sound_delay_hint_us: float = 2915.0
     club_track_us: float = 20000.0  # club track: hint - this .. hint
     ball_track_us: float = 40000.0  # ball track: hint .. hint + this
     speed_floor_fraction: float = 0.01
@@ -134,13 +147,25 @@ class RadarSettings:
     #: 75 m/s and 0.5 m, even at t0.
     track_jump_hz: float = 1000.0
     #: The uncertainty of the straight-line model for the club head on its arc, as a fraction of
-    #: the speed (section 8.10, "Results": the RMS error of the club over the 600 cases of the
-    #: physical signal is 2.3 %; without the 1 % floor, 2.0 %). Combined in quadrature with the
-    #: fit and the floor.
-    club_model_fraction: float = 0.020
-    #: A ball track slower than this x the club speed of the radar is the club after the impact,
-    #: not the ball (the smash factor of a hit is more than 1.0).
-    ball_club_ratio_min: float = 1.0
+    #: the speed. Decision of the main session (review of pull request #212): the radar club
+    #: speed is a sanity check. The bias of the straight-line model depends on the swing (-6.8 %
+    #: to +2.5 % for the swing models of the review, section 8.10). Combined in quadrature with
+    #: the fit and the floor.
+    club_model_fraction: float = 0.05
+    #: A ball track slower than this x the club speed of the radar is the club after the impact
+    #: (a practice swing without a ball, or the ball out of the beam), not the ball.
+    ball_club_ratio_min: float = 1.1
+    #: A ball track on the pass-by line of the club is the club after the impact: t0 within
+    #: ``club_line_t0_us``, d within ``club_line_distance_m`` and the speed within
+    #: ``club_line_speed_fraction`` of the club track.
+    club_line_t0_us: float = 1000.0
+    club_line_distance_m: float = 0.05
+    club_line_speed_fraction: float = 0.15
+    #: The drag constant of the ball (``a = -k |v| v``, 1/m): the value of the flight model of
+    #: the repo (``AnalysisSettings.drag_k_per_m``). The ball fit has this drag from the hint
+    #: on, thus the ball speed is the speed at the launch. 0 removes the drag (the ball speed is
+    #: then a mean speed over the track).
+    drag_k_per_m: float = _DRAG_K_PER_M
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,6 +181,11 @@ class RadarTrack:
     change: float | None
     residual_hz: float | None
     reason: RejectReason | None
+    #: The mean time (controller us) of the track points of the fit: the data of the value. For
+    #: the ball, ``speed_mps`` is the speed at the hint (the launch, from the drag model) and
+    #: ``measured_speed_mps`` the speed at ``time_us``. For the club the two are equal (no drag).
+    time_us: float | None = None
+    measured_speed_mps: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +261,6 @@ def _track_points(
     if starts.size == 0:
         return empty
     seg = z[starts[:, None] + np.arange(w)[None, :]]
-    seg = seg - seg.mean(axis=1, keepdims=True)
     spec = np.fft.fft(seg * _taper(w)[None, :], n=nfft, axis=1)
     power = spec.real**2 + spec.imag**2
     freqs = np.fft.fftfreq(nfft, d=1.0 / fs)
@@ -283,8 +312,25 @@ def _longest_run(t_us: np.ndarray, f: np.ndarray, jump_hz: float) -> tuple[np.nd
 # ---------------------------------------------------------------- the pass-by fit
 
 
-def _model(params: np.ndarray, t_s: np.ndarray, k: float) -> tuple[np.ndarray, np.ndarray]:
-    """|f| of the pass-by model and its Jacobian against (V, t0, d). ``k`` = 2 / lambda."""
+def _model(
+    params: np.ndarray, t_s: np.ndarray, k: float, drag: float = 0.0
+) -> tuple[np.ndarray, np.ndarray]:
+    """|f| of the pass-by model and its Jacobian against (V, t0, d). ``k`` = 2 / lambda.
+
+    With ``drag`` (1/m) > 0, the point slows down by ``dv/dt = -drag v^2`` from the time 0 (the
+    hint, at the launch): V is the speed at the time 0, the path length is
+    ``ln(1 + drag V t) / drag`` and the speed ``V / (1 + drag V t)``. The Jacobian is then
+    numeric (central differences)."""
+    if drag > 0.0:
+        g = _drag_model(params, t_s, k, drag)
+        jac = np.empty((t_s.size, 3))
+        for j, h in enumerate((1e-5 * max(abs(params[0]), 1.0), 1e-7, 1e-6)):
+            dp = np.zeros(3)
+            dp[j] = h
+            jac[:, j] = (
+                _drag_model(params + dp, t_s, k, drag) - _drag_model(params - dp, t_s, k, drag)
+            ) / (2.0 * h)
+        return g, jac
     v, t0, d = params
     tau = t_s - t0
     den = np.sqrt(d * d + v * v * tau * tau)
@@ -295,6 +341,20 @@ def _model(params: np.ndarray, t_s: np.ndarray, k: float) -> tuple[np.ndarray, n
     jac[:, 1] = -k * v * v * np.sign(tau) * d * d / den3
     jac[:, 2] = -k * v * v * np.abs(tau) * d / den3
     return g, jac
+
+
+def _drag_model(params: np.ndarray, t_s: np.ndarray, k: float, drag: float) -> np.ndarray:
+    """|f| of the pass-by model with drag (see ``_model``)."""
+    v, t0, d = params
+
+    def path(t: np.ndarray) -> np.ndarray:
+        t = np.asarray(t, dtype=float)
+        pos = np.maximum(t, 0.0)
+        return np.log1p(drag * v * pos) / drag + v * np.minimum(t, 0.0)
+
+    x = path(t_s) - path(np.array([t0]))[0]
+    speed = v / (1.0 + drag * v * np.maximum(t_s, 0.0))
+    return k * speed * np.abs(x) / np.sqrt(d * d + x * x)
 
 
 def _start(t_s: np.ndarray, f: np.ndarray, k: float, s: RadarSettings) -> np.ndarray:
@@ -316,11 +376,11 @@ def _start(t_s: np.ndarray, f: np.ndarray, k: float, s: RadarSettings) -> np.nda
     return np.array([vv[i, 0], tt[i, 0], dd[i, 0]])
 
 
-def _levenberg(params: np.ndarray, t_s: np.ndarray, f: np.ndarray, k: float):
+def _levenberg(params: np.ndarray, t_s: np.ndarray, f: np.ndarray, k: float, drag: float = 0.0):
     """Levenberg-Marquardt with the Marquardt scaling. Returns the parameters, the residuals and
     the Jacobian at the end."""
     p = params.astype(float).copy()
-    g, jac = _model(p, t_s, k)
+    g, jac = _model(p, t_s, k, drag)
     r = f - g
     cost = float(r @ r)
     lam = 1e-3
@@ -340,7 +400,7 @@ def _levenberg(params: np.ndarray, t_s: np.ndarray, f: np.ndarray, k: float):
             if not (q[0] < 1000.0 and 1e-3 < q[2] < 10.0 and abs(q[1]) < 1.0):
                 lam *= 10.0  # outside every physical case: a shorter step
                 continue
-            g2, jac2 = _model(q, t_s, k)
+            g2, jac2 = _model(q, t_s, k, drag)
             r2 = f - g2
             cost2 = float(r2 @ r2)
             if np.isfinite(cost2) and cost2 < cost:
@@ -375,6 +435,7 @@ def _fit_track(
         return RadarTrack(kind, None, None, None, None, n, change, None, "no_change")
     k = 2.0 / s.wavelength_m
     t_s = (t_us - hint_us) * 1e-6
+    drag = max(s.drag_k_per_m, 0.0) if kind == "ball" else 0.0
     try:
         p, r, jac = _levenberg(_start(t_s, f, k, s), t_s, f, k)
         mad = float(np.median(np.abs(r - np.median(r))))
@@ -382,6 +443,10 @@ def _fit_track(
         if not keep.all() and int(keep.sum()) >= s.track_points_min:
             t_s, f = t_s[keep], f[keep]
             p, r, jac = _levenberg(p, t_s, f, k)
+        if drag > 0.0:
+            # The ball: the same fit with the drag of the flight model; V is then the speed
+            # at the hint (the launch), not a mean speed over the track.
+            p, r, jac = _levenberg(p, t_s, f, k, drag)
         m = int(t_s.size)
         dof = max(m - 3, 1)
         res_var = float(r @ r) / dof
@@ -395,9 +460,13 @@ def _fit_track(
     t0_us = hint_us + t0 * 1e6
     if not all(math.isfinite(x) for x in values) or v <= 0.0:
         return RadarTrack(kind, None, None, None, None, m, change, None, "non_finite")
+    t_mean = float(np.mean(t_s))
+    time_us = hint_us + t_mean * 1e6
+    # The speed at the mean time of the points (with drag: slower than V at the launch).
+    measured = v / (1.0 + drag * v * max(t_mean, 0.0))
     model = s.club_model_fraction if kind == "club" else 0.0
     sigma = math.sqrt(sigma_fit**2 + (s.speed_floor_fraction * v) ** 2 + (model * v) ** 2)
-    out = RadarTrack(kind, v, sigma, t0_us, d, m, change, residual, None)
+    out = RadarTrack(kind, v, sigma, t0_us, d, m, change, residual, None, time_us, measured)
     if not s.distance_min_m <= d <= s.distance_max_m:
         return replace(out, speed_mps=None, speed_sigma_mps=None, reason="distance")
     if abs(t0_us - hint_us) > s.t0_window_us:
@@ -405,6 +474,29 @@ def _fit_track(
     if residual > s.residual_max_hz:
         return replace(out, speed_mps=None, speed_sigma_mps=None, reason="residual")
     return out
+
+
+def _not_the_club(ball: RadarTrack, club: RadarTrack, s: RadarSettings) -> RadarTrack:
+    """The ball track, or no ball value if the track is the club after the impact (a practice
+    swing without a ball, or a ball out of the beam). The ratio test uses the ball speed at the
+    launch; the line test uses the speeds of the data (``measured_speed_mps``)."""
+    vb, vc = ball.measured_speed_mps, club.measured_speed_mps
+    if ball.speed_mps is None or club.speed_mps is None or vb is None or vc is None:
+        return ball
+    if ball.speed_mps < s.ball_club_ratio_min * club.speed_mps:
+        return replace(ball, speed_mps=None, speed_sigma_mps=None, reason="slower_than_club")
+    same_line = (
+        ball.t0_us is not None
+        and club.t0_us is not None
+        and ball.distance_m is not None
+        and club.distance_m is not None
+        and abs(ball.t0_us - club.t0_us) <= s.club_line_t0_us
+        and abs(ball.distance_m - club.distance_m) <= s.club_line_distance_m
+        and abs(vb / vc - 1.0) <= s.club_line_speed_fraction
+    )
+    if same_line:
+        return replace(ball, speed_mps=None, speed_sigma_mps=None, reason="club_line")
+    return ball
 
 
 def _split(
@@ -496,6 +588,11 @@ def radar_speeds(
         return _no_result("no_data", None if hint is None else hint)
     z = (data[:, 0] + 1j * data[:, 1]) / FULL_SCALE
     ok = _usable(data, fs, first_us, blanks, s)
+    if ok.any():
+        # One DC value for the record (the offsets of the converter and the static
+        # reflectors). The mean of each 2 ms window would also remove part of a slow Doppler
+        # tone: it moved the peaks below about 1.2 kHz (review of pull request #212).
+        z = z - z[ok].mean()
     if hint is None:
         window_us = s.window_samples * 1e6 / fs
         gaps = _gaps(ok, fs, first_us, s.window_samples)
@@ -520,13 +617,7 @@ def radar_speeds(
     tb, fb, _ = _track_points(z, ok, fs, first_us, hint, hint + s.ball_track_us, s)
     club = _fit_track("club", tc, fc, hint, s)
     ball = _fit_track("ball", tb, fb, hint, s)
-    if (
-        ball.speed_mps is not None
-        and club.speed_mps is not None
-        and ball.speed_mps < s.ball_club_ratio_min * club.speed_mps
-    ):
-        # The ball is not in the beam and the club after the impact is the fastest reflector.
-        ball = replace(ball, speed_mps=None, speed_sigma_mps=None, reason="slower_than_club")
+    ball = _not_the_club(ball, club, s)
     values = RadarValues(
         club_speed_mps=club.speed_mps,
         club_speed_sigma_mps=club.speed_sigma_mps,

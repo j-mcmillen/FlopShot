@@ -35,8 +35,6 @@ S24_MAX = 2**23 - 1
 WAVELENGTH_M = 299_792_458.0 / 24.125e9
 BALL_RADIUS_M = 0.021335
 BALL_MASS_KG = 0.04593
-AIR_DENSITY = 1.2
-DRAG_COEFFICIENT = 0.25
 GRAVITY_MPS2 = 9.81
 
 PositionFn = Callable[[np.ndarray], np.ndarray]
@@ -181,6 +179,13 @@ def club_arc(
     return position
 
 
+def drag_k_per_m() -> float:
+    """The drag constant of the flight model of the repo (0.005623 per metre)."""
+    from flopshot.synth.flight import DragModel
+
+    return float(DragModel().k_per_m)
+
+
 def ball_line(
     *,
     launch_us: float,
@@ -190,13 +195,14 @@ def ball_line(
     hla_deg: float,
     duration_s: float = 0.08,
 ) -> PositionFn:
-    """The ball from the launch: gravity and a constant drag coefficient (no lift), integrated
-    on a 50 us grid (RK4) and interpolated. The ball is at rest before the launch."""
+    """The ball from the launch: gravity and the quadratic drag of the flight model of the repo
+    (``flopshot.synth.flight.DragModel``, ``a = -k |v| v``; no lift), integrated on a 50 us
+    grid (RK4) and interpolated. The ball is at rest before the launch."""
     va, ha = math.radians(vla_deg), math.radians(hla_deg)
     v0 = speed_mps * np.array(
         [math.cos(va) * math.cos(ha), math.cos(va) * math.sin(ha), math.sin(va)]
     )
-    k = 0.5 * AIR_DENSITY * DRAG_COEFFICIENT * math.pi * BALL_RADIUS_M**2 / BALL_MASS_KG
+    k = drag_k_per_m()
     g = np.array([0.0, 0.0, -GRAVITY_MPS2])
 
     def acc(v: np.ndarray) -> np.ndarray:
@@ -270,6 +276,10 @@ def acceptance_case(
     *,
     artefacts: bool = True,
     artefact_hz: float = 0.0,
+    club_speed_mps: float | None = None,
+    smash: float | None = None,
+    ball: bool = True,
+    after_fraction: float | None = None,
 ) -> Case:
     """One seeded case of the acceptance of section 8.10.
 
@@ -280,6 +290,10 @@ def acceptance_case(
     0.21 kg. The flashes are the flash pattern of the synth profile (``study`` or ``study-7``)
     with the first image after the impact 100 us to (period - 100) us after it, as the synthetic
     sets. The hint is the impact +/- 300 us. The radar window is 150 ms at 48 kHz.
+
+    Overrides (the random draws stay the same): ``club_speed_mps``, ``smash`` (the ball speed is
+    smash x club speed), ``ball`` False (a practice swing: no ball), ``after_fraction`` (the club
+    speed after the impact is this x the club speed).
     """
     from flopshot.synth.sets.profiles import PROFILES, pattern
 
@@ -287,9 +301,13 @@ def acceptance_case(
     prof = PROFILES[profile]
     impact = 1_000_000.0
     v = float(rng.uniform(25.0, 50.0))
-    bs = v * float(rng.uniform(1.2, 1.5))
+    smash_drawn = float(rng.uniform(1.2, 1.5))
+    v = v if club_speed_mps is None else float(club_speed_mps)
+    bs = v * (smash_drawn if smash is None else float(smash))
     head_kg = float(rng.uniform(0.19, 0.21))
-    v_after = v - bs * BALL_MASS_KG / head_kg
+    v_after = v - bs * BALL_MASS_KG / head_kg if ball else v
+    if after_fraction is not None:
+        v_after = float(after_fraction) * v
     radius = float(rng.uniform(1.5, 1.9))
     club = club_arc(
         impact_us=impact,
@@ -302,7 +320,7 @@ def acceptance_case(
         path_deg=float(rng.uniform(-4.0, 4.0)),
     )
     launch = impact + float(rng.uniform(400.0, 500.0))
-    ball = ball_line(
+    ball_path = ball_line(
         launch_us=launch,
         ball_m=BALL_AT_REST_M,
         speed_mps=bs,
@@ -321,7 +339,7 @@ def acceptance_case(
         n=7200,
         paths=[
             Path(impact - 45_000.0, impact + 30_000.0, club, 60_000.0),
-            Path(launch, launch + 75_000.0, ball, 90_000.0),
+            *([Path(launch, launch + 75_000.0, ball_path, 90_000.0)] if ball else []),
         ],
         radar_pos=radar_placement(distance_m),
         flash_starts_us=starts if artefacts else (),
@@ -329,4 +347,4 @@ def acceptance_case(
         seed=int(rng.integers(0, 2**31)),
     )
     hint = impact + float(rng.uniform(-300.0, 300.0))
-    return Case(samples, fs, first_us, flashes, hint, impact, v, bs, radius)
+    return Case(samples, fs, first_us, flashes, hint, impact, v, bs if ball else 0.0, radius)
