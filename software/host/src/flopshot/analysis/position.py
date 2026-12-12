@@ -512,4 +512,21 @@ def position(
     )
 
 
-__all__ = ["centre_sigma_px", "position", "radius_sigma_px"]
+def camera_lenses(
+    calibration: CameraCalibration | None,
+    session_calibration: SessionCalibration | None = None,
+    image_sizes: Mapping[Camera, tuple[int, int]] | None = None,
+) -> dict[Camera, tuple[CameraModel, Pose]]:
+    """The lens and the pose of each camera that the position step uses, with the same rules
+    as ``position`` (the nominal lens for a camera without a calibration of its image size).
+    A camera without a pose (camera B without stereo) is not in the result. The quality step
+    uses it for the flag ``club_overlap`` (section 10.1, task V4-T5)."""
+    lenses = _Lenses(calibration, session_calibration, image_sizes)
+    return {
+        cam: (lenses.models[cam], lenses.poses[cam])
+        for cam in CAMERAS
+        if cam in lenses.models and cam in lenses.poses
+    }
+
+
+__all__ = ["camera_lenses", "centre_sigma_px", "position", "radius_sigma_px"]
