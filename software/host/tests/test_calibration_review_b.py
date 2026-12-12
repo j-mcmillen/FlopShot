@@ -420,11 +420,19 @@ def test_u10_boards_that_the_tool_cannot_use_are_refused(tmp_path, capsys) -> No
 
 
 def test_u10_a_board_larger_than_the_print_bed_gives_a_warning(tmp_path, capsys) -> None:
-    assert cli.main(["board", "--out", str(tmp_path), "--px-per-mm", "2", "--cols", "12", "--rows", "8"]) == 0
+    assert (
+        cli.main(
+            ["board", "--out", str(tmp_path), "--px-per-mm", "2", "--cols", "12", "--rows", "8"]
+        )
+        == 0
+    )
     out = capsys.readouterr().out
     assert "warning: the sheet is 226 mm x 162 mm: larger than the print bed" in out
     assert "Only the SVG has an exact scale" in out
-    assert cli.main(["board", "--out", str(tmp_path), "--px-per-mm", "2", "--bed-mm", "250", "210"]) == 0
+    assert (
+        cli.main(["board", "--out", str(tmp_path), "--px-per-mm", "2", "--bed-mm", "250", "210"])
+        == 0
+    )
     assert "warning" not in capsys.readouterr().out
 
 
