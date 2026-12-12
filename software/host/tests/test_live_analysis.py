@@ -20,6 +20,7 @@ from flopshot.core import analysis as live
 from flopshot.core import outputs as out
 from flopshot.core.analysis import (
     LiveAnalysis,
+    LiveFailed,
     LiveMessage,
     LiveSummary,
     LiveWrite,
@@ -33,7 +34,7 @@ from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session
 from flopshot.storage.results import check_analysis_object
 from flopshot.storage.session import Session
-from flopshot.storage.writer import WriteResult, WriteState
+from flopshot.storage.writer import StorageWriter, WriteResult, WriteState
 from flopshot.synth.cli import main as synth_main
 
 APP = AppInfo.current()
@@ -129,7 +130,9 @@ def test_the_summary_line_gives_each_value_with_its_status() -> None:
     )
 
 
-def test_submit_never_waits_and_the_records_go_in_sequence(tmp_path: Path) -> None:
+def test_submit_never_waits_and_the_records_go_in_sequence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     collect = Collect()
     order: list[int] = []
 
@@ -140,9 +143,8 @@ def test_submit_never_waits_and_the_records_go_in_sequence(tmp_path: Path) -> No
 
     analysis = _analysis(tmp_path, collect, analyse=slow)
     analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
-    live_read = live.read_shot
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
     try:
-        live.read_shot = lambda _d: object()  # type: ignore[assignment]
         start = time.perf_counter()
         for n in (1, 2, 3):
             accepted, text = analysis.submit(n, tmp_path / f"{n:04d}_shot")
@@ -150,13 +152,14 @@ def test_submit_never_waits_and_the_records_go_in_sequence(tmp_path: Path) -> No
         assert time.perf_counter() - start < 0.1  # the core never waits
         collect.wait_tasks(3)
     finally:
-        live.read_shot = live_read  # type: ignore[assignment]
         assert analysis.close(5.0) == 0
     assert order == [1, 2, 3]
     assert [name for name, _ in collect.tasks] == [task_name(n) for n in (1, 2, 3)]
 
 
-def test_a_long_queue_gives_one_warning_and_the_limit_refuses_a_record(tmp_path: Path) -> None:
+def test_a_long_queue_gives_one_warning_and_the_limit_refuses_a_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     collect = Collect()
     gate = threading.Event()
 
@@ -166,9 +169,8 @@ def test_a_long_queue_gives_one_warning_and_the_limit_refuses_a_record(tmp_path:
 
     analysis = _analysis(tmp_path, collect, analyse=blocked, max_queue=3, warn_at=2)
     analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
-    live_read = live.read_shot
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
     try:
-        live.read_shot = lambda _d: object()  # type: ignore[assignment]
         assert analysis.submit(1, tmp_path / "0001_shot") == (True, None)
         accepted, text = analysis.submit(2, tmp_path / "0002_shot")
         assert accepted and text is not None and "2 shot records wait" in text
@@ -181,13 +183,12 @@ def test_a_long_queue_gives_one_warning_and_the_limit_refuses_a_record(tmp_path:
         collect.wait_tasks(3)
     finally:
         gate.set()
-        live.read_shot = live_read  # type: ignore[assignment]
         assert analysis.close(5.0) == 0
     assert analysis.waiting == 0
 
 
 def test_close_waits_at_most_its_time_and_gives_the_records_that_did_not_end(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     collect = Collect()
     gate = threading.Event()
@@ -198,9 +199,8 @@ def test_close_waits_at_most_its_time_and_gives_the_records_that_did_not_end(
 
     analysis = _analysis(tmp_path, collect, analyse=blocked)
     analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
-    live_read = live.read_shot
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
     try:
-        live.read_shot = lambda _d: object()  # type: ignore[assignment]
         for n in (1, 2, 3):
             analysis.submit(n, tmp_path / f"{n:04d}_shot")
         start = time.perf_counter()
@@ -213,11 +213,11 @@ def test_close_waits_at_most_its_time_and_gives_the_records_that_did_not_end(
         # The writer closes; the job in work ends later and gives no file and no exception.
         collect.closed = True
         gate.set()
-        time.sleep(0.2)
+        analysis._thread.join(5.0)
+        assert not analysis._thread.is_alive()  # the stop marker went back: the thread ends
         assert collect.tasks == []
     finally:
         gate.set()
-        live.read_shot = live_read  # type: ignore[assignment]
 
 
 def test_close_without_a_job_does_not_wait(tmp_path: Path) -> None:
@@ -288,6 +288,9 @@ class FakeBridge:
 
     def on_tee_gate(self, _gate: Any) -> None:
         pass
+
+    def flush(self, _timeout_s: float = 2.0) -> bool:
+        return True
 
     def close(self) -> None:
         pass
@@ -429,7 +432,123 @@ def test_the_session_end_waits_a_short_time_and_tells_the_records_without_a_resu
     finally:
         gate.set()
     texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
-    assert any("1 shot records may have no live analysis result" in t for t in texts)
+    assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
+
+
+def test_the_pending_record_of_the_output_has_no_images(tmp_path: Path) -> None:
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    try:
+        _one_shot(rig)
+        (full,) = rig.writer.records
+        assert full.cameras  # the record that the writer got keeps its images
+        kept = rig.core._ogs_pending[1]
+        assert kept.cameras == {} and kept.link_lines == [] and kept.radar.status == "none"
+        assert kept.checks == full.checks and kept.labels is full.labels
+        assert kept.trigger == full.trigger
+    finally:
+        rig.core.end_session()
+
+
+def test_an_error_outside_the_analysis_is_told_and_the_output_gets_the_record(
+    tmp_path: Path,
+) -> None:
+    def broken() -> Any:
+        raise RuntimeError("no detector")
+
+    rig = Rig(tmp_path)
+    rig.core.analysis = LiveAnalysis(
+        rig.session.folder,
+        app=APP,
+        submit_write=rig.writer.submit_task,
+        put=rig.core.put,
+        detector_factory=broken,
+    )
+    bridge = FakeBridge()
+    rig.core.opengolfsim = bridge  # type: ignore[assignment]
+    try:
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        item = rig.core.inbox.get(timeout=10.0)
+        assert isinstance(item, LiveFailed) and item.number == 1 and "no detector" in item.text
+        rig.core.handle(item)
+        (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+        assert not event.ok and "no detector" in event.text
+        assert bridge.written == [(1, False)]
+        assert rig.core._live_open == set()
+    finally:
+        rig.core.end_session()
+
+
+def _real_writer_rig(tmp_path: Path, analyse: Any, limit_s: float = 10.0) -> Rig:
+    """A core rig with the real storage writer: its results go into the inbox of the core."""
+    rig = Rig(tmp_path, config=CoreConfig(live_analysis_close_s=limit_s))
+    writer = StorageWriter(rig.session.folder, rig.session.events, on_result=rig.core.put)
+    writer.start()
+    rig.core._writer = writer
+    rig.core.analysis = LiveAnalysis(
+        rig.session.folder,
+        app=APP,
+        session_id=rig.session.session_id,
+        submit_write=writer.submit_task,
+        put=rig.core.put,
+        detector_factory=lambda: None,
+        analyse=analyse,
+    )
+    rig.core.opengolfsim = FakeBridge()  # type: ignore[assignment]
+    rig.real_writer = writer  # type: ignore[attr-defined]
+    return rig
+
+
+def test_the_last_shot_of_a_session_gets_its_result_and_its_output_at_the_end(
+    tmp_path: Path,
+) -> None:
+    """Review R1 and R2: the core ends before the writer gives the result of the last record
+    (no link: no grace time). The record still gets its analysis, the event, the message and
+    the output, before the core ends."""
+
+    def slow(_s: Any, d: Path, _r: Any) -> Any:
+        time.sleep(0.5)  # the result ends during the wait of the session end
+        return _build_from_example(int(d.name[:4]))
+
+    rig = _real_writer_rig(tmp_path, slow)
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    try:
+        _one_shot(rig)
+        rig.core._link = None  # no grace time at the end
+        rig.core.end_session()  # the WRITTEN of record 1 is still in the inbox (or to come)
+    finally:
+        rig.real_writer.close(10.0)  # type: ignore[attr-defined]
+    assert (rig.session.records_dir / "0001_shot" / "analysis.json").is_file()
+    (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+    assert event.ok and event.number == 1
+    assert bridge.written == [(1, True)]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert event.text in texts
+    assert not any("have no live analysis result" in t for t in texts)
+
+
+def test_the_session_end_names_the_records_that_its_wait_did_not_cover(
+    tmp_path: Path,
+) -> None:
+    gate = threading.Event()
+
+    def blocked(_s: Any, d: Path, _r: Any) -> Any:
+        gate.wait(10.0)
+        return _build_from_example(int(d.name[:4]))
+
+    rig = _real_writer_rig(tmp_path, blocked, limit_s=0.3)
+    try:
+        _one_shot(rig)
+        rig.core._link = None
+        start = time.perf_counter()
+        rig.core.end_session()
+        assert time.perf_counter() - start < 3.0
+    finally:
+        gate.set()
+        rig.real_writer.close(10.0)  # type: ignore[attr-defined]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
 
 
 # ---------------------------------------------------------------- the app (played shots)

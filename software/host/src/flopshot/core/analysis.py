@@ -35,13 +35,13 @@ Rules (owner decisions of 11 December 2026):
   time until the queue is short again). The queue has a limit (``max_queue``): a job above the
   limit is refused with a message, and the record keeps no live result (the replay tool can do
   it later). The limit is a guard of the memory and of the time at the session end.
-- **The session end.** ``close`` refuses new jobs and waits at most ``timeout`` seconds for the
-  jobs in the queue. The writer is still open at this time (the core ends before the writer
-  closes, ``core/app.py``). ``close`` gives the number of jobs that did not end in the wait.
-  The jobs that did not start get no live result. The job in work can still end: if the writer
-  is open then, its file is written; after the writer closed, the writer refuses the task and
-  no file is written. The results that the writer writes after the core ended give no event
-  and no output (the OpenGolfSim output closes at the session end).
+- **The session end.** The core handles the last results itself until the writer is idle and
+  no job waits, with a time limit (``Core._finish_live_analysis``). Then ``close`` refuses new
+  jobs and drops the jobs that did not start. The job in work can still end: if the writer is
+  open then, its file is written; after the writer closed, the writer refuses the task and no
+  file is written.
+- **An error outside the analysis** (the detector cannot be made, the writer refuses the task)
+  gives ``LiveFailed`` to the core: the core tells it and gives the record to the outputs.
 
 This module does not import Qt.
 """
@@ -57,7 +57,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from flopshot.storage import names
 from flopshot.storage.events import utc_now
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import SessionData, list_records, read_session_info, read_shot
@@ -169,6 +168,16 @@ class LiveMessage:
 
 
 @dataclass(frozen=True, slots=True)
+class LiveFailed:
+    """The analysis thread could not give a result to the writer for record ``number`` (an
+    error outside the analysis itself). The core tells it and gives the record to the outputs,
+    which tell that it has no live result."""
+
+    number: int
+    text: str
+
+
+@dataclass(frozen=True, slots=True)
 class _Job:
     number: int
     record_dir: Path
@@ -197,6 +206,8 @@ class LiveAnalysis:
     """The analysis thread of one session (see the module text).
 
     ``session_folder``: the folder of the session. ``app``: the ``app`` of the result files.
+    ``session_id``: the identifier of the session (for a failed result of a record that cannot
+    be read).
     ``submit_write(fn, name=...)``: the ``submit_task`` of the storage writer. ``put``: gives a
     ``LiveMessage`` to the core (any thread). ``detector_factory``: makes the detector (the
     tests can give a fake); default ``flopshot.analysis.detect.ClassicDetector``.
@@ -210,6 +221,7 @@ class LiveAnalysis:
         session_folder: Path,
         *,
         app: AppInfo,
+        session_id: str = "",
         submit_write: SubmitWrite,
         put: Put,
         detector_factory: Callable[[], Any] | None = None,
@@ -224,6 +236,7 @@ class LiveAnalysis:
             raise ValueError("max_queue and warn_at must be 1 or more")
         self.session_folder = Path(session_folder)
         self._app = app
+        self._session_id = session_id
         self._submit_write = submit_write
         self._put = put
         self._detector_factory = detector_factory
@@ -326,13 +339,7 @@ class LiveAnalysis:
                 self._one(item)
             except Exception as exc:  # never stop the thread
                 log.exception("live analysis: record %s", item.number)
-                self._put(
-                    LiveMessage(
-                        "warning",
-                        f"record {item.number}: no live analysis result: "
-                        f"{type(exc).__name__}: {exc}",
-                    )
-                )
+                self._put(LiveFailed(item.number, f"{type(exc).__name__}: {exc}"))
             finally:
                 with self._lock:
                     self._waiting -= 1
@@ -461,10 +468,7 @@ class LiveAnalysis:
         when = utc_now()
         app = self._app
         if session_id is None:
-            try:
-                session_id = read_session_info(self.session_folder).session_id
-            except Exception:
-                session_id = ""
+            session_id = self._session_id
 
         def build(run: int) -> dict[str, Any]:
             return failed_json(
@@ -493,8 +497,4 @@ class LiveAnalysis:
             self._submit_write(write, name=task_name(job.number))
         except Exception as exc:  # the writer is closed (the session ended)
             log.info("live analysis: record %s not written: %s", job.number, exc)
-
-
-def is_shot_written(kind: str, ok: bool, path: Path | None, final: bool) -> bool:
-    """True for the ``WriteResult`` of a shot record that is finished on the disk."""
-    return kind == names.SHOT and ok and final and path is not None
+            self._put(LiveFailed(job.number, f"the storage writer refused the result: {exc}"))

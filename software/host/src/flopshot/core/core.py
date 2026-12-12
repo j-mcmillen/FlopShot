@@ -25,6 +25,7 @@ that arms the strobe: it has its own ``ArmLink`` and its own job runner, which a
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import queue
@@ -44,6 +45,7 @@ from flopshot.core import outputs as out
 from flopshot.core.analysis import (
     LIVE_QUEUE_LIMIT,
     LiveAnalysis,
+    LiveFailed,
     LiveMessage,
     LiveWrite,
     task_number,
@@ -113,6 +115,7 @@ from flopshot.storage.model import (
     CameraDevice,
     Labels,
     MissedRecord,
+    RadarInfo,
     SessionInfo,
     ShotRecord,
 )
@@ -124,6 +127,9 @@ log = logging.getLogger(__name__)
 #: The largest number of shot records that wait for the OpenGolfSim output: the records that
 #: wait for their live analysis (``LIVE_QUEUE_LIMIT``) and some more.
 OGS_PENDING_LIMIT = LIVE_QUEUE_LIMIT + 16
+
+#: The longest wait at the session end for the OpenGolfSim shots of the last live results.
+OGS_END_FLUSH_S = 1.0
 
 Record = ShotRecord | MissedRecord
 RecordConsumer = Callable[[Record], None]
@@ -310,11 +316,15 @@ class Core:
             self.analysis = LiveAnalysis(
                 session.folder,
                 app=self.app,
+                session_id=session.session_id,
                 submit_write=writer.submit_task,
                 put=self.put,
             )
         else:
             self.analysis = None
+        # The shot records that went to the writer and have no live result yet (the warning of
+        # the session end names them).
+        self._live_open: set[int] = set()
         self.opengolfsim: OpenGolfSimBridge | None = (
             opengolfsim_bridge
             if opengolfsim_bridge is not None
@@ -449,6 +459,8 @@ class Core:
             self.message(item.level, "opengolfsim", item.text)
         elif isinstance(item, LiveMessage):
             self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+        elif isinstance(item, LiveFailed):
+            self._live_not_written(item.number, f"no live analysis result: {item.text}")
         else:
             log.warning("core: unknown input %r", type(item).__name__)
 
@@ -700,9 +712,15 @@ class Core:
             except Exception as exc:
                 log.exception("core: a record consumer failed")
                 self.warn("core", f"a record consumer failed with record {record.number}: {exc}")
+        if self.analysis is not None and isinstance(record, ShotRecord):
+            self._live_open.add(record.number)
         if self.opengolfsim is not None:
             if isinstance(record, ShotRecord):
-                self._ogs_pending[record.number] = record
+                # A copy without the images, the radar data and the link lines: the output reads
+                # only the checks, the labels and the trigger (review R5 of pull request #203).
+                self._ogs_pending[record.number] = dataclasses.replace(
+                    record, cameras={}, link_lines=[], radar=RadarInfo("none")
+                )
                 # The records that wait for their analysis also wait here (issue #90).
                 while len(self._ogs_pending) > OGS_PENDING_LIMIT:
                     oldest = next(iter(self._ogs_pending))
@@ -1187,6 +1205,8 @@ class Core:
         )
         if not result.ok:
             self.message("error", "storage", text)
+        if self.analysis is not None and result.kind == names.SHOT and not result.ok:
+            self._live_open.discard(result.number or -1)  # no record: no analysis
         if (
             self.analysis is not None
             and result.ok
@@ -1220,6 +1240,8 @@ class Core:
         accepted, text = self.analysis.submit(number, record_dir)
         if text is not None:
             self.warn("analysis", text)
+        if not accepted:
+            self._live_open.discard(number)
         return accepted
 
     def _on_analysis_written(self, result: WriteResult) -> None:
@@ -1245,17 +1267,29 @@ class Core:
                 )
             )
             self.message("info", "analysis", text)
-            record_dir: Path | None = value.record_dir
+            self._live_to_output(number, value.record_dir)
         else:
-            text = f"record {number}: the live analysis result was not written: {result.error}"
-            self.emit(out.AnalysisWritten(now, number, False, None, None, {}, None, None, text))
-            self.warn("analysis", text)
-            record_dir = None
+            self._live_not_written(
+                number, f"the live analysis result was not written: {result.error}"
+            )
+
+    def _live_not_written(self, number: int, reason: str) -> None:
+        """No live result for record ``number``: tell it, then the outputs get the record (they
+        read no live result and tell it)."""
+        text = f"record {number}: {reason}"
+        self.emit(
+            out.AnalysisWritten(
+                self.clock.now_ns(), number, False, None, None, {}, None, None, text
+            )
+        )
+        self.warn("analysis", text)
+        self._live_to_output(number, names.record_path(self.session.folder, number, names.SHOT))
+
+    def _live_to_output(self, number: int, record_dir: Path) -> None:
+        self._live_open.discard(number)
         rec = self._ogs_pending.pop(number, None)
         if self.opengolfsim is None or rec is None:
             return
-        if record_dir is None:
-            record_dir = names.record_path(self.session.folder, number, names.SHOT)
         try:
             self.opengolfsim.on_analysis_written(rec, record_dir)
         except Exception as exc:
@@ -1827,6 +1861,8 @@ class Core:
                 self._on_expired(item.frame)
             elif isinstance(item, cmd.EditRecordLabels):
                 self._edit_record_labels(item)  # the writer is still open
+            elif self.analysis is not None:
+                self._end_item(item)
         for frame in leftovers:  # the frames that the core took are not in the rings
             if not self.tee.is_watch_frame(frame):
                 self._submit_orphan(frame)
@@ -1835,20 +1871,69 @@ class Core:
         self.arm.close_jobs(5.0)
         self.tee.close(5.0)
         if self.analysis is not None:
-            # The writer is still open (it closes after the core): the jobs in the queue can
-            # write their results. The wait has a limit (core/analysis.py).
-            left = self.analysis.close(self.config.live_analysis_close_s)
-            if left:
-                self.warn(
-                    "analysis",
-                    f"{left} shot records may have no live analysis result: the session "
-                    "ended before their analysis. Use flopshot-analyse on the session.",
-                )
+            self._finish_live_analysis(self.config.live_analysis_close_s)
+            if self.opengolfsim is not None:
+                # The shots of the last results go before the output closes (bounded).
+                self.opengolfsim.flush(OGS_END_FLUSH_S)
         if self.opengolfsim is not None:
             # Bounded and short: at most CLOSE_WAIT_S (0.5 s) for the worker thread.
             self.opengolfsim.close()
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
+
+    def _end_item(self, item: object) -> None:
+        """An input at the session end with the live analysis on: the results of the writer
+        and of the analysis. The other inputs are dropped, as without the live analysis."""
+        if isinstance(item, WriteResult):
+            self._on_written(item)
+        elif isinstance(item, LiveMessage):
+            self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
+        elif isinstance(item, LiveFailed):
+            self._live_not_written(item.number, f"no live analysis result: {item.text}")
+
+    def _finish_live_analysis(self, limit_s: float) -> None:
+        """The session end with the live analysis on (review R1 and R2 of pull request #203).
+
+        The writer is still open: it closes after the core. The core handles the results of
+        the writer (the last records, also those of ``close_all``) and of the analysis tasks,
+        until the writer is idle, no job waits and the inbox is empty, or until ``limit_s``.
+        The storage writer gives each result before it decreases ``pending``: thus "idle" with
+        an empty inbox means that no result can come. The shot records without a result are
+        named in one warning.
+        """
+        assert self.analysis is not None
+        deadline = time.monotonic() + max(0.0, limit_s)
+        has_pending = hasattr(self._writer, "pending")
+        while True:
+            try:
+                item = self.inbox.get(timeout=0.02)
+            except queue.Empty:
+                idle = self.analysis.waiting == 0 and (
+                    not has_pending or self._writer.pending == 0  # type: ignore[attr-defined]
+                )
+                if idle and self.inbox.empty():
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                continue
+            if isinstance(item, FrameExpired):
+                self._on_expired(item.frame)
+            elif isinstance(item, cmd.EditRecordLabels):
+                self._edit_record_labels(item)
+            else:
+                self._end_item(item)
+            if time.monotonic() >= deadline:
+                break
+        self.analysis.close(0.0)
+        if self._live_open:
+            numbers = sorted(self._live_open)
+            shown = ", ".join(str(n) for n in numbers[:10]) + (", ..." if len(numbers) > 10 else "")
+            self.warn(
+                "analysis",
+                f"{len(numbers)} shot records have no live analysis result (records {shown}): "
+                f"the session end waits at most {limit_s:g} s. Use flopshot-analyse on the "
+                "session.",
+            )
 
     def _session_stop(self) -> bool:
         """``stop`` of the session end. True if the controller confirmed it."""
