@@ -19,6 +19,7 @@ tool (task V3-T1, issue #75; software/docs/calibration.md section 9).
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -255,6 +256,125 @@ def rendered_pictures(
     return out
 
 
+@functools.lru_cache(maxsize=4)
+def _board_texture(spec: BoardSpec, px_per_mm: float) -> np.ndarray:
+    from flopshot.calibration.board import board_image
+
+    out = board_image(spec, px_per_mm).astype(np.float32) / 255.0
+    out.flags.writeable = False
+    return out
+
+
+class FastBoardRenderer:
+    """A fast picture of the board (for the tests of the capture and of the command): each
+    pixel of the image (``supersample`` x ``supersample`` samples) looks along its ray of the
+    truth lens (with the distortion) to the plane of the board and takes the value of the board
+    image there. Light: a white of ``white``, a black of ``black``, Gaussian noise of ``noise``
+    (grey levels) and an optional Gaussian blur (``blur_px``, sigma in image pixels). No strobe
+    and no shading: for the accuracy of the detection the tests use ``rendered_pictures``."""
+
+    def __init__(
+        self,
+        rig: StereoRig,
+        spec: BoardSpec = DEFAULT_BOARD,
+        *,
+        supersample: int = 2,
+        px_per_mm: float = 8.0,
+        white: float = 190.0,
+        black: float = 25.0,
+        noise: float = 1.5,
+    ) -> None:
+        self.rig, self.spec, self.ss = rig, spec, int(supersample)
+        self.white, self.black, self.noise = white, black, noise
+        self.px_per_mm = px_per_mm
+        self.board = _board_texture(spec, px_per_mm)
+        self._rays: dict[str, np.ndarray] = {}
+
+    def _rays_cam(self, cam: str) -> np.ndarray:
+        """The ray directions of the samples in the camera frame, shape (H*ss, W*ss, 3)."""
+        if cam not in self._rays:
+            import cv2
+
+            m = self.rig.model(cam)  # type: ignore[arg-type]
+            s = self.ss
+            nx, ny = m.width_px * s, m.height_px * s
+            # The undistortion on a coarse grid of samples (each k-th sample), then a bilinear
+            # interpolation in float64: the distortion is smooth (interpolation error about
+            # 0.001 px), and this is much faster than the undistortion of each sample.
+            k = 4
+            cx = np.arange(0, nx + k, k)
+            cy = np.arange(0, ny + k, k)
+            gx, gy = np.meshgrid((cx + 0.5) / s - 0.5, (cy + 0.5) / s - 0.5)
+            pts = np.stack([gx.ravel(), gy.ravel()], axis=1).reshape(-1, 1, 2)
+            crit = (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 40, 1e-12)
+            coarse = cv2.undistortPoints(pts, m.camera_matrix(), np.array(m.dist), criteria=crit)
+            coarse = coarse.reshape(gx.shape + (2,))
+            iy, fy = np.divmod(np.arange(ny), k)
+            ix, fx = np.divmod(np.arange(nx), k)
+            wy = (fy / k)[:, None, None]
+            wx = (fx / k)[None, :, None]
+            c00 = coarse[iy][:, ix]
+            c01 = coarse[iy][:, ix + 1]
+            c10 = coarse[iy + 1][:, ix]
+            c11 = coarse[iy + 1][:, ix + 1]
+            n = (1 - wy) * ((1 - wx) * c00 + wx * c01) + wy * ((1 - wx) * c10 + wx * c11)
+            self._rays[cam] = np.concatenate([n, np.ones((ny, nx, 1))], axis=2)
+        return self._rays[cam]
+
+    def image(self, cam: str, pose: BoardPose, *, seed: int = 0, blur_px: float = 0.0):
+        import cv2
+
+        r_t, t_t = pose_matrix(self.rig, pose, self.spec)
+        r_c, t_c = self.rig.pose(cam)  # type: ignore[arg-type]
+        # The board plane in the camera frame: origin o, axes ex, ey (board x and y).
+        r = r_c.T @ r_t
+        o = r_c.T @ (t_t - t_c)
+        ex, ey, nz = r[:, 0], r[:, 1], r[:, 2]
+        rays = self._rays_cam(cam)
+        denom = rays @ nz
+        with np.errstate(divide="ignore", invalid="ignore"):
+            lam = float(o @ nz) / denom
+        p = rays * lam[..., None] - o
+        bx = (p @ ex).astype(np.float32)
+        by = (p @ ey).astype(np.float32)
+        step = 1.0 / (self.px_per_mm * 1000.0)
+        mx = (bx + self.spec.margin_m) / step - 0.5
+        my = (by + self.spec.margin_m) / step - 0.5
+        bad = ~np.isfinite(lam) | (lam <= 0)
+        mx[bad] = -10.0
+        my[bad] = -10.0
+        value = cv2.remap(
+            self.board,
+            mx.astype(np.float32),
+            my.astype(np.float32),
+            cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_CONSTANT,
+            borderValue=0.35,
+        )
+        m = self.rig.model(cam)  # type: ignore[arg-type]
+        value = cv2.resize(value, (m.width_px, m.height_px), interpolation=cv2.INTER_AREA)
+        grey = self.black + (self.white - self.black) * value
+        if blur_px > 0:
+            grey = cv2.GaussianBlur(grey, (0, 0), blur_px)
+        rng = np.random.default_rng(seed)
+        grey = grey + rng.normal(0.0, self.noise, grey.shape)
+        return np.clip(np.rint(grey), 0, 255).astype(np.uint8)
+
+    def pictures(
+        self, poses: Sequence[BoardPose], *, seed: int = 0, blur_px: float = 0.0
+    ) -> list[tuple[str, dict[str, np.ndarray]]]:
+        return [
+            (
+                pose.name,
+                {
+                    c: self.image(c, pose, seed=seed + 2 * k + i, blur_px=blur_px)
+                    for i, c in enumerate(CAMERAS)
+                },
+            )
+            for k, pose in enumerate(poses)
+        ]
+
+
 def turn_180(image: np.ndarray) -> np.ndarray:
     """The picture turned by 180 degrees (the camera layer, ``rotation`` 180)."""
     return np.ascontiguousarray(np.asarray(image)[::-1, ::-1])
@@ -291,6 +411,7 @@ __all__ = [
     "LENS_A",
     "LENS_B",
     "BoardPose",
+    "FastBoardRenderer",
     "board_poses",
     "calibration_rig",
     "corner_truth",

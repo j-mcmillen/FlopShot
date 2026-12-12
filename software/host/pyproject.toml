@@ -28,6 +28,7 @@ flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
 flopshot-analyse = "flopshot.analysis.cli:main"
 flopshot-firmware-update = "flopshot.firmware.cli:main"
+flopshot-calibrate = "flopshot.calibration.cli:main"
 
 [dependency-groups]
 dev = [
