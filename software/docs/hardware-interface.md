@@ -128,7 +128,7 @@ No person measured these values on a board.
 - To trigger the two cameras at the same time, set the two pins with one write to the output register.
 - Keep the two pins low when the cameras are idle.
 - The camera uses the external trigger only in its trigger mode. The software on the computer sets this mode with the flag (Auto or Manual) of the UVC control "Focus". The meaning of the flag depends on the camera model (host software, `flopshot/cameras/models.py`): for the U20CAM-9281M (USB 32E4:9281) the trigger mode is Focus Manual (camera datasheet, section 3.1); for the 0C45:636D cameras it is Focus Auto (measured on 11 December 2026: Focus Auto stops the frames; not yet proven with a trigger signal).
-- Set the exposure of the camera manually.
+- Set the exposure of the camera manually. It must contain all the flashes of a shot: `flash_delay_us` + (`flash_count` - 1) x `flash_period_us` + `flash_width_us` or more, plus a margin for the delay of the first flash (estimate 20 us to 100 us). With the defaults of firmware 0.6.1 (8 flashes, 1750 us apart, 12 us, `flash_delay_us` 200 us) this is 12 462 us or more ([the controller link](controller-link.md), section 9.5).
 - The delay between the trigger and the exposure of the camera is not known at this time. Measure it on the first board before you write the camera timing.
 - GPIO15 and GPIO16 are the strobe signals of camera A and camera B. Each signal is low while the shutter of that camera is open.
 - The signal is high when the shutter is closed and when no camera is connected. The board has the pull-up resistors. Do not use the internal pull-up or pull-down of the pins.

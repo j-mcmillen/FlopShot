@@ -354,7 +354,7 @@ Do this test only on a controller board without the timing and strobe board. Do 
 6. Type `@5 set mic_blank_after_us 0` (the default value of 0.6.1).
 7. 0.6.1: type `@6 set mic_blank 2`. Result: `"ok":false`. Type `@7 set mic_blank 1`, then `@8 set mic_blank 0` (the default value). Result: `"ok":true` for each.
 
-On the first board with the timing and strobe board, measure the false edges that a flash causes on GPIO18. If a flash causes false edges, set `mic_blank` to 1 and set `mic_blank_after_us` ([the hardware interface document](../docs/hardware-interface.md), section 7). After many shots, type `radar`. The number of sequences with a late start must be 0. If it is not 0, increase the margin of 200 us in `main/blank_logic.h`.
+On the first board with the timing and strobe board, set the exposure of the cameras to 12 462 us or more (plus a margin of 100 us) for the default pattern of 0.6.1: `flash_delay_us` 200 us + 7 x 1750 us + `flash_width_us` 12 us ([the controller link](../docs/controller-link.md), section 9.5). Each `shot` record must have `flashes_in_exposure` `true`. Measure the false edges that a flash causes on GPIO18. If a flash causes false edges, set `mic_blank` to 1 and set `mic_blank_after_us` ([the hardware interface document](../docs/hardware-interface.md), section 7). After many shots, type `radar`. The number of sequences with a late start must be 0. If it is not 0, increase the margin of 200 us in `main/blank_logic.h`.
 
 ## Known limits
 
