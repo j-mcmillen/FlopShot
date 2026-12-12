@@ -1,0 +1,657 @@
+"""Tests of the live analysis of the capture app (task V5-T1, issue #90; core/analysis.py)."""
+
+from __future__ import annotations
+
+import copy
+import glob
+import json
+import shutil
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import EXAMPLE
+from core_rig import Rig, ball_image
+
+from flopshot.analysis import cli as analyse_cli
+from flopshot.core import analysis as live
+from flopshot.core import outputs as out
+from flopshot.core.analysis import (
+    LiveAnalysis,
+    LiveFailed,
+    LiveMessage,
+    LiveSummary,
+    LiveWrite,
+    summary_of,
+    task_name,
+    task_number,
+)
+from flopshot.core.config import CoreConfig
+from flopshot.runner import cli
+from flopshot.storage.model import AppInfo
+from flopshot.storage.reader import read_session
+from flopshot.storage.results import check_analysis_object
+from flopshot.storage.session import Session
+from flopshot.storage.writer import StorageWriter, WriteResult, WriteState
+from flopshot.synth.cli import main as synth_main
+
+APP = AppInfo.current()
+
+
+def _example() -> dict[str, Any]:
+    """The example ``analysis.json`` with the origin ``"live"``."""
+    obj = json.loads(
+        (EXAMPLE / "records" / "0001_shot" / "analysis.json").read_text(encoding="utf-8")
+    )
+    obj["origin"] = "live"
+    return obj
+
+
+def _build_from_example(number: int) -> Any:
+    def build(run: int) -> dict[str, Any]:
+        obj = copy.deepcopy(_example())
+        obj["run"] = run
+        obj["record"] = number
+        return obj
+
+    return build
+
+
+class Collect:
+    """A ``submit_write`` that keeps the tasks and a ``put`` that keeps the messages."""
+
+    def __init__(self, run_tasks: bool = False) -> None:
+        self.tasks: list[tuple[str, Any]] = []
+        self.messages: list[LiveMessage] = []
+        self.values: list[Any] = []
+        self.run_tasks = run_tasks
+        self.closed = False
+        self._lock = threading.Lock()
+
+    def submit_write(self, fn: Any, *, name: str) -> None:
+        if self.closed:
+            raise RuntimeError("the storage writer is closed")
+        with self._lock:
+            self.tasks.append((name, fn))
+        if self.run_tasks:
+            self.values.append(fn())
+
+    def put(self, item: object) -> None:
+        if isinstance(item, LiveMessage):
+            self.messages.append(item)
+
+    def wait_tasks(self, n: int, timeout: float = 10.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                if len(self.tasks) >= n:
+                    return
+            time.sleep(0.01)
+        pytest.fail(f"{n} writer tasks did not come in {timeout} s")
+
+
+def _analysis(tmp_path: Path, collect: Collect, **kwargs: Any) -> LiveAnalysis:
+    return LiveAnalysis(
+        tmp_path,
+        app=APP,
+        submit_write=collect.submit_write,
+        put=collect.put,
+        detector_factory=lambda: None,
+        **kwargs,
+    )
+
+
+# ---------------------------------------------------------------- the parts
+
+
+def test_the_task_name_gives_the_record_number_and_other_names_give_none() -> None:
+    assert task_number(task_name(17)) == 17
+    assert task_number("labels.json of record 17") is None
+    assert task_number(None) is None
+    assert task_number("analysis.json of record x") is None
+
+
+def test_the_summary_line_gives_each_value_with_its_status() -> None:
+    summary = summary_of(_example())
+    assert summary.result in ("ok", "partial")
+    text = summary.text()
+    assert text.startswith(f"{summary.result}: ball ")
+    failed = LiveSummary("failed", {}, "no ball", None, None)
+    assert failed.text() == "failed: no ball"
+    shot = {
+        "ball_speed_mps": {"value": 60.0, "status": "measured", "method": "stereo"},
+        "vla_deg": {"value": 12.0, "status": "estimated", "method": "radius"},
+        "hla_deg": {"value": None, "status": "none", "method": None},
+    }
+    assert LiveSummary("partial", shot, None, 5, None).text() == (
+        "partial: ball 60.0 m/s, VLA 12.0 deg (estimated)"
+    )
+
+
+def test_submit_never_waits_and_the_records_go_in_sequence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    collect = Collect()
+    order: list[int] = []
+
+    def slow(_session: Any, record_dir: Path, _record: Any) -> Any:
+        time.sleep(0.2)
+        order.append(int(record_dir.name[:4]))
+        return _build_from_example(order[-1])
+
+    analysis = _analysis(tmp_path, collect, analyse=slow)
+    analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
+    try:
+        start = time.perf_counter()
+        for n in (1, 2, 3):
+            accepted, text = analysis.submit(n, tmp_path / f"{n:04d}_shot")
+            assert accepted and text is None
+        assert time.perf_counter() - start < 0.1  # the core never waits
+        collect.wait_tasks(3)
+    finally:
+        assert analysis.close(5.0) == 0
+    assert order == [1, 2, 3]
+    assert [name for name, _ in collect.tasks] == [task_name(n) for n in (1, 2, 3)]
+
+
+def test_a_long_queue_gives_one_warning_and_the_limit_refuses_a_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    collect = Collect()
+    gate = threading.Event()
+
+    def blocked(_session: Any, record_dir: Path, _record: Any) -> Any:
+        gate.wait(10.0)
+        return _build_from_example(int(record_dir.name[:4]))
+
+    analysis = _analysis(tmp_path, collect, analyse=blocked, max_queue=3, warn_at=2)
+    analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
+    try:
+        assert analysis.submit(1, tmp_path / "0001_shot") == (True, None)
+        accepted, text = analysis.submit(2, tmp_path / "0002_shot")
+        assert accepted and text is not None and "2 shot records wait" in text
+        assert analysis.submit(3, tmp_path / "0003_shot") == (True, None)  # one warning only
+        accepted, text = analysis.submit(4, tmp_path / "0004_shot")
+        assert not accepted and text is not None
+        assert "record 4: no live analysis" in text and "limit 3" in text
+        assert "flopshot-analyse" in text
+        gate.set()
+        collect.wait_tasks(3)
+    finally:
+        gate.set()
+        assert analysis.close(5.0) == 0
+    assert analysis.waiting == 0
+
+
+def test_close_waits_at_most_its_time_and_gives_the_records_that_did_not_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    collect = Collect()
+    gate = threading.Event()
+
+    def blocked(_session: Any, record_dir: Path, _record: Any) -> Any:
+        gate.wait(10.0)
+        return _build_from_example(int(record_dir.name[:4]))
+
+    analysis = _analysis(tmp_path, collect, analyse=blocked)
+    analysis._session = lambda: object()  # type: ignore[method-assign,assignment,return-value]
+    monkeypatch.setattr(live, "read_shot", lambda _d: object())
+    try:
+        for n in (1, 2, 3):
+            analysis.submit(n, tmp_path / f"{n:04d}_shot")
+        start = time.perf_counter()
+        left = analysis.close(0.2)
+        assert time.perf_counter() - start < 1.0
+        assert left == 3  # one in work, two in the queue
+        # After close: no new job.
+        accepted, text = analysis.submit(4, tmp_path / "0004_shot")
+        assert not accepted and text is not None and "the session ends" in text
+        # The writer closes; the job in work ends later and gives no file and no exception.
+        collect.closed = True
+        gate.set()
+        analysis._thread.join(5.0)
+        assert not analysis._thread.is_alive()  # the stop marker went back: the thread ends
+        assert collect.tasks == []
+    finally:
+        gate.set()
+
+
+def test_close_without_a_job_does_not_wait(tmp_path: Path) -> None:
+    analysis = _analysis(tmp_path, Collect())
+    start = time.perf_counter()
+    assert analysis.close(5.0) == 0
+    assert time.perf_counter() - start < 0.1
+
+
+def test_a_record_that_cannot_be_read_gets_a_failed_live_result(tmp_path: Path) -> None:
+    session = Session.create(tmp_path, "broken", now=lambda: "2026-12-11T20:00:00.000Z")
+    try:
+        record_dir = session.records_dir / "0001_shot"
+        record_dir.mkdir(parents=True)
+        (record_dir / "shot.json").write_text("{ not json", encoding="utf-8")
+        collect = Collect(run_tasks=True)
+        analysis = LiveAnalysis(
+            session.folder, app=APP, submit_write=collect.submit_write, put=collect.put
+        )
+        assert analysis.submit(1, record_dir)[0]
+        collect.wait_tasks(1)
+        assert analysis.close(10.0) == 0
+    finally:
+        session.close()
+    (value,) = collect.values
+    assert isinstance(value, LiveWrite) and value.run == 1
+    assert value.path == record_dir / "analysis.json"
+    obj = json.loads(value.path.read_text(encoding="utf-8"))
+    assert check_analysis_object(obj) == []
+    assert obj["origin"] == "live" and obj["result"] == "failed"
+    assert "cannot be read" in obj["error"]
+    assert value.summary.result == "failed"
+
+
+def test_the_nominal_calibration_is_told_one_time(tmp_path: Path) -> None:
+    session = Session.create(tmp_path, "real", now=lambda: "2026-12-11T20:00:00.000Z")
+    try:
+        collect = Collect()
+        analysis = LiveAnalysis(
+            session.folder, app=APP, submit_write=collect.submit_write, put=collect.put
+        )
+        data = analysis._session()
+        assert analysis._calibration(data) is None
+        assert analysis._calibration(data) is None
+    finally:
+        session.close()
+    assert [m.text for m in collect.messages] == [live.NOMINAL_TEXT]
+    assert "estimated" in live.NOMINAL_TEXT
+
+
+# ---------------------------------------------------------------- the core
+
+
+class FakeBridge:
+    """The calls of the core to the OpenGolfSim output. ``on_analysis_written`` notes if
+    ``analysis.json`` was on the disk at the call (the owner decision)."""
+
+    def __init__(self) -> None:
+        self.records: list[int] = []
+        self.written: list[tuple[int, bool]] = []
+
+    def __call__(self, record: Any) -> None:
+        self.records.append(record.number)
+
+    def on_analysis_written(self, record: Any, record_dir: Path) -> bool:
+        self.written.append((record.number, (Path(record_dir) / "analysis.json").is_file()))
+        return True
+
+    def on_tee_gate(self, _gate: Any) -> None:
+        pass
+
+    def flush(self, _timeout_s: float = 2.0) -> bool:
+        return True
+
+    def close(self) -> None:
+        pass
+
+
+def _shot_written(rig: Rig) -> WriteResult:
+    (result,) = [r for r in rig.writer.flush() if r.kind == "shot"]
+    assert result.ok and result.state is WriteState.WRITTEN
+    return result
+
+
+def _wait_queue(rig: Rig, n: int, timeout: float = 10.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if sum(1 for i in rig.writer.queue if isinstance(i, tuple)) >= n:
+            return
+        time.sleep(0.01)
+    pytest.fail("the live analysis gave no writer task")
+
+
+def _live_rig(tmp_path: Path, analyse: Any, config: CoreConfig | None = None) -> Rig:
+    rig = Rig(tmp_path, config=config or CoreConfig())
+    rig.core.analysis = LiveAnalysis(
+        rig.session.folder,
+        app=APP,
+        submit_write=rig.writer.submit_task,
+        put=rig.core.put,
+        detector_factory=lambda: None,
+        analyse=analyse,
+    )
+    rig.core.opengolfsim = FakeBridge()  # type: ignore[assignment]
+    return rig
+
+
+def _one_shot(rig: Rig) -> None:
+    rig.ready()
+    rig.frame("a", 5.0 + 0.035, image=ball_image())
+    rig.frame("b", 5.0 + 0.035, image=ball_image())
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+
+
+def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
+    tmp_path: Path,
+) -> None:
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    try:
+        _one_shot(rig)
+        assert bridge.records == [1]
+        rig.core.handle(_shot_written(rig))
+        # The record is written, the analysis runs: the output has no result yet.
+        assert bridge.written == []
+        _wait_queue(rig, 1)
+        assert bridge.written == []
+        for result in rig.writer.flush():
+            rig.core.handle(result)
+        assert bridge.written == [(1, True)]
+        (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+        assert event.number == 1 and event.ok and event.file == "analysis.json"
+        assert event.result == _example()["result"]
+        assert event.shot == _example()["shot"]
+        assert event.text.startswith("record 1 analysis (analysis.json): ")
+        messages = [e for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+        assert [m.text for m in messages] == [event.text]
+        obj = json.loads(
+            (rig.session.records_dir / "0001_shot" / "analysis.json").read_text("utf-8")
+        )
+        assert obj["origin"] == "live" and obj["run"] == 1
+    finally:
+        rig.core.end_session()
+
+
+def test_a_result_that_cannot_be_written_is_told_and_the_output_tells_no_result(
+    tmp_path: Path,
+) -> None:
+    def bad_build(_s: Any, _d: Path, _r: Any) -> Any:
+        def build(run: int) -> dict[str, Any]:
+            obj = _build_from_example(1)(run)
+            obj["shot"]["ball_speed_mps"]["status"] = "great"  # the check refuses it
+            return obj
+
+        return build
+
+    rig = _live_rig(tmp_path, bad_build)
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    try:
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        _wait_queue(rig, 1)
+        for result in rig.writer.flush():
+            rig.core.handle(result)
+        (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+        assert not event.ok and event.file is None
+        assert "the live analysis result was not written" in event.text
+        assert any(
+            isinstance(e, out.Message) and e.level == "warning" and e.source == "analysis"
+            for e in rig.events
+        )
+        # The output gets the record: it reads no analysis.json and tells the reason.
+        assert bridge.written == [(1, False)]
+    finally:
+        rig.core.end_session()
+
+
+def test_without_the_live_analysis_the_output_gets_the_record_at_its_write(
+    tmp_path: Path,
+) -> None:
+    rig = Rig(tmp_path)
+    bridge = FakeBridge()
+    rig.core.opengolfsim = bridge  # type: ignore[assignment]
+    assert rig.core.analysis is None
+    try:
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        assert bridge.written == [(1, False)]
+        assert not [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+    finally:
+        rig.core.end_session()
+
+
+def test_the_session_end_waits_a_short_time_and_tells_the_records_without_a_result(
+    tmp_path: Path,
+) -> None:
+    gate = threading.Event()
+
+    def blocked(_s: Any, d: Path, _r: Any) -> Any:
+        gate.wait(10.0)
+        return _build_from_example(int(d.name[:4]))
+
+    rig = _live_rig(tmp_path, blocked, CoreConfig(live_analysis_close_s=0.2))
+    try:
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        start = time.perf_counter()
+        rig.core.end_session()
+        assert time.perf_counter() - start < 5.0
+    finally:
+        gate.set()
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
+
+
+def test_the_pending_record_of_the_output_has_no_images(tmp_path: Path) -> None:
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    try:
+        _one_shot(rig)
+        (full,) = rig.writer.records
+        assert full.cameras  # the record that the writer got keeps its images
+        kept = rig.core._ogs_pending[1]
+        assert kept.cameras == {} and kept.link_lines == [] and kept.radar.status == "none"
+        assert kept.checks == full.checks and kept.labels is full.labels
+        assert kept.trigger == full.trigger
+    finally:
+        rig.core.end_session()
+
+
+def test_an_error_outside_the_analysis_is_told_and_the_output_gets_the_record(
+    tmp_path: Path,
+) -> None:
+    def broken() -> Any:
+        raise RuntimeError("no detector")
+
+    rig = Rig(tmp_path)
+    rig.core.analysis = LiveAnalysis(
+        rig.session.folder,
+        app=APP,
+        submit_write=rig.writer.submit_task,
+        put=rig.core.put,
+        detector_factory=broken,
+    )
+    bridge = FakeBridge()
+    rig.core.opengolfsim = bridge  # type: ignore[assignment]
+    try:
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        item = rig.core.inbox.get(timeout=10.0)
+        assert isinstance(item, LiveFailed) and item.number == 1 and "no detector" in item.text
+        rig.core.handle(item)
+        (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+        assert not event.ok and "no detector" in event.text
+        assert bridge.written == [(1, False)]
+        assert rig.core._live_open == set()
+    finally:
+        rig.core.end_session()
+
+
+def _real_writer_rig(tmp_path: Path, analyse: Any, limit_s: float = 10.0) -> Rig:
+    """A core rig with the real storage writer: its results go into the inbox of the core."""
+    rig = Rig(tmp_path, config=CoreConfig(live_analysis_close_s=limit_s))
+    writer = StorageWriter(rig.session.folder, rig.session.events, on_result=rig.core.put)
+    writer.start()
+    rig.core._writer = writer
+    rig.core.analysis = LiveAnalysis(
+        rig.session.folder,
+        app=APP,
+        session_id=rig.session.session_id,
+        submit_write=writer.submit_task,
+        put=rig.core.put,
+        detector_factory=lambda: None,
+        analyse=analyse,
+    )
+    rig.core.opengolfsim = FakeBridge()  # type: ignore[assignment]
+    rig.real_writer = writer  # type: ignore[attr-defined]
+    return rig
+
+
+def test_the_last_shot_of_a_session_gets_its_result_and_its_output_at_the_end(
+    tmp_path: Path,
+) -> None:
+    """Review R1 and R2: the core ends before the writer gives the result of the last record
+    (no link: no grace time). The record still gets its analysis, the event, the message and
+    the output, before the core ends."""
+
+    def slow(_s: Any, d: Path, _r: Any) -> Any:
+        time.sleep(0.5)  # the result ends during the wait of the session end
+        return _build_from_example(int(d.name[:4]))
+
+    rig = _real_writer_rig(tmp_path, slow)
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge)
+    try:
+        _one_shot(rig)
+        rig.core._link = None  # no grace time at the end
+        rig.core.end_session()  # the WRITTEN of record 1 is still in the inbox (or to come)
+    finally:
+        rig.real_writer.close(10.0)  # type: ignore[attr-defined]
+    assert (rig.session.records_dir / "0001_shot" / "analysis.json").is_file()
+    (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+    assert event.ok and event.number == 1
+    assert bridge.written == [(1, True)]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert event.text in texts
+    assert not any("have no live analysis result" in t for t in texts)
+
+
+def test_the_session_end_names_the_records_that_its_wait_did_not_cover(
+    tmp_path: Path,
+) -> None:
+    gate = threading.Event()
+
+    def blocked(_s: Any, d: Path, _r: Any) -> Any:
+        gate.wait(10.0)
+        return _build_from_example(int(d.name[:4]))
+
+    rig = _real_writer_rig(tmp_path, blocked, limit_s=0.3)
+    try:
+        _one_shot(rig)
+        rig.core._link = None
+        start = time.perf_counter()
+        rig.core.end_session()
+        assert time.perf_counter() - start < 3.0
+    finally:
+        gate.set()
+        rig.real_writer.close(10.0)  # type: ignore[attr-defined]
+    texts = [e.text for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
+    assert any("1 shot records have no live analysis result (records 1)" in t for t in texts)
+
+
+# ---------------------------------------------------------------- the app (played shots)
+
+
+class NoKeys:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def get(self, timeout: float) -> str | None:
+        time.sleep(min(timeout, 0.05))
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``ci`` session of the set full-driver at 0.6 m (two shots)."""
+    out_dir = tmp_path_factory.mktemp("sets")
+    args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
+    assert synth_main(args) == 0
+    (folder,) = (out_dir / "default" / "full-driver" / "0.60m").iterdir()
+    return folder
+
+
+def _played(tmp_path: Path) -> Path:
+    (folder,) = [p for p in tmp_path.iterdir() if p.is_dir() and p.name != "replay"]
+    return folder
+
+
+def test_a_played_shot_gets_the_live_result_of_the_replay_tool(
+    source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data_root = tmp_path / "data"
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(data_root)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    text = capsys.readouterr().out
+    folder = _played(data_root)
+    data = read_session(folder)
+    shots = [ref for ref in data.records if ref.kind == "shot"]
+    assert len(shots) == 2
+    live_objs = {}
+    for ref in shots:
+        files = sorted(p.name for p in ref.path.glob("analysis*.json"))
+        assert files == ["analysis.json"]  # one live result for each record
+        obj = json.loads((ref.path / "analysis.json").read_text("utf-8"))
+        assert check_analysis_object(obj) == []
+        assert obj["origin"] == "live" and obj["run"] == 1 and obj["record"] == ref.number
+        # The played session has the synthetic mark: the synthetic calibration (auto).
+        assert obj["calibration_id"] == "synthetic"
+        live_objs[ref.number] = obj
+        assert f"record {ref.number} analysis (analysis.json): " in text
+    # The same analysis as the replay tool on the same records.
+    copy_dir = tmp_path / "replay"
+    shutil.copytree(folder, copy_dir)
+    for f in glob.glob(str(copy_dir / "records" / "*" / "analysis*.json")):
+        Path(f).unlink()
+    summary = analyse_cli.run_replay(copy_dir)
+    assert summary.errors == 0
+    for number, obj in live_objs.items():
+        (rec_dir,) = (copy_dir / "records").glob(f"{number:04d}_shot")
+        replay = json.loads((rec_dir / "analysis.json").read_text("utf-8"))
+        assert replay["origin"] == "replay"
+        assert replay["result"] == obj["result"]
+        assert replay["shot"] == obj["shot"]
+        assert replay["cameras_used"] == obj["cameras_used"]
+
+
+def test_no_live_analysis_writes_no_result(
+    source: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(tmp_path)]
+    assert cli.main([*args, "--no-live-analysis"], keys=NoKeys()) == 0
+    capsys.readouterr()
+    folder = _played(tmp_path)
+    assert not list(folder.glob("records/*/analysis*.json"))
+
+
+def test_a_slow_analysis_does_not_delay_the_next_shot(
+    source: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real = LiveAnalysis._analysis
+    done: list[tuple[int, float]] = []
+
+    def slow(self: LiveAnalysis, session: Any, record_dir: Path, record: Any, versions: Any) -> Any:
+        time.sleep(2.5)  # longer than the time between the two played shots
+        done.append((record.number, time.time()))
+        return real(self, session, record_dir, record, versions)
+
+    monkeypatch.setattr(LiveAnalysis, "_analysis", slow)
+    args = ["--sim", "--play", str(source), "--every", "1", "--data-root", str(tmp_path)]
+    assert cli.main(args, keys=NoKeys()) == 0
+    capsys.readouterr()
+    folder = _played(tmp_path)
+    # Record 2 was on the disk before the analysis of record 1 ended: the capture did not
+    # wait for the analysis.
+    (rec2,) = folder.glob("records/0002_shot")
+    assert (rec2 / "shot.json").stat().st_mtime < done[0][1]
+    # Each record still got its result, in sequence (the session end waits for them).
+    assert [n for n, _ in done] == [1, 2]
+    assert len(list(folder.glob("records/*/analysis.json"))) == 2

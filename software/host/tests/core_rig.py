@@ -226,10 +226,14 @@ class FakeWriter:
                     if isinstance(value, WriteResult):  # submit_labels gives its own result
                         results.append(value)
                         continue
-                    results.append(WriteResult("task", None, True, None, None, 0.0, name=name))
-                except Exception as exc:
                     results.append(
-                        WriteResult("task", None, False, None, f"task {name}: {exc}", 0.0)
+                        WriteResult("task", None, True, None, None, 0.0, name=name, value=value)
+                    )
+                except Exception as exc:  # as the real writer: the name of the failed task
+                    results.append(
+                        WriteResult(
+                            "task", None, False, None, f"task {name}: {exc}", 0.0, name=name
+                        )
                     )
             else:
                 results.append(self.real.write_now(item))

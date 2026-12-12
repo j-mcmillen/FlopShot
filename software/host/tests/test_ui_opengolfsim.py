@@ -122,9 +122,8 @@ def test_the_tab_starts_off_with_the_defaults_and_the_app_connects_by_itself_nev
     assert tab.spin.currentText() == "Do not send"
     assert not tab.spin_rpm.isEnabled()
     assert not tab.test_button.isEnabled()
-    live = tab.findChild(type(tab.badge), "ogs_live_note")
-    assert live is not None and live.text() == ogs.LIVE_NOT_SENT_YET_TEXT
-    assert "flopshot-opengolfsim-send" in live.text()
+    # The app analyses each shot (issue #90): the note "live shots are not sent yet" is gone.
+    assert tab.findChild(type(tab.badge), "ogs_live_note") is None
     assert "Select a club" in tab.findChild(type(tab.badge), "ogs_spin_hint").text()
 
 

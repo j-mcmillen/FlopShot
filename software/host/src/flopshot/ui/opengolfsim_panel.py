@@ -266,11 +266,6 @@ class OpenGolfSimTab(QWidget):
         self.control = control
         s = control.settings
 
-        live = QLabel(ogs.LIVE_NOT_SENT_YET_TEXT, self)
-        live.setObjectName("ogs_live_note")
-        live.setWordWrap(True)
-        live.setStyleSheet(f"color: {style.WARNING};")
-
         # ----- connection
         self.host = QLineEdit(s.host, self)
         self.host.setObjectName("ogs_host")
@@ -382,7 +377,6 @@ class OpenGolfSimTab(QWidget):
         self.notice.setWordWrap(True)
 
         layout = QVBoxLayout(self)
-        layout.addWidget(live)
         layout.addWidget(connection)
         layout.addWidget(values)
         layout.addWidget(status)
