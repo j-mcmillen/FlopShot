@@ -40,10 +40,10 @@ Steps (all thresholds are first values):
    RMS of the circle fit (step 5 circle), or ``0.5 px x max(0, q - 1)`` (refined circle: the
    edge points of a ball lit from the side are not on a circle, the fit of the refinement
    tells more). The contrast is ``brightness`` minus the background level.
-9. Club head: a region that gives no ball and that has an area of 2 ball images or more
-   (``pi x r^2`` with ``r`` the middle of the radius range of the context). The first version
-   gives the centre of the region and its box, with ``confidence`` 0.5. Task V6-T1 gives the
-   club head detector. A piece of step 3a is never a club head (it is the mat).
+9. Club head (version 1.3.0, task V6-T1): ``club.find_clubs`` after the balls of all the
+   regions are known (section 7.3.2). Version 1.2.0 and before gave the centre and the box of
+   each region that gave no ball and had an area of 2 ball images or more, with
+   ``confidence`` 0.5.
 10. A region with more than one ball image (``balls_in_region``, version 1.2.0). The region
    can have more than one image if it is ``merged`` (step 3), if steps 4 to 6 give no circle,
    or if more than 0.08 x the area of the circle of step 5 is region pixels more than 2 px
@@ -85,12 +85,15 @@ import numpy as np
 
 from flopshot.analysis.detect import shading
 from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, fit_circle
+from flopshot.analysis.detect.club import find_clubs
 from flopshot.analysis.detect.interface import DetectContext
 from flopshot.analysis.detect.regions import Region, RegionSearch, find_regions
 from flopshot.analysis.types import BallObservation, ClubObservation, FrameDetections
 
 DETECTOR_NAME = "classic"
-DETECTOR_VERSION = "1.2.0"
+#: 1.3.0: the club head detector of section 7.3.2 (task V6-T1). The ball observations are the
+#: same as in 1.2.0.
+DETECTOR_VERSION = "1.3.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -130,9 +133,6 @@ EDGE_BIAS_FRACTION = 0.02
 #: Step 8: the scales of the confidence.
 CONFIDENCE_RMS_PX = 0.5
 CONFIDENCE_CONTRAST = 80.0
-#: Step 9: a club head has an area of this many ball images or more, and this confidence.
-CLUB_MIN_BALL_AREAS = 2.0
-CLUB_CONFIDENCE = 0.5
 #: Step 10, a region with more than one ball image: the region pixels more than
 #: ``MERGED_OUTSIDE_PX`` outside the circle, relative to the area of the circle, above which
 #: the region has more than the ball image of the circle (a tee: 0.02 to 0.03; a second ball
@@ -716,23 +716,6 @@ def balls_in_region(
     return (single,)
 
 
-def _club(region: Region, context: DetectContext) -> ClubObservation | None:
-    r_mid = 0.5 * (context.ball_r_min_px + context.ball_r_max_px)
-    if region.area_px < CLUB_MIN_BALL_AREAS * math.pi * r_mid * r_mid:
-        return None
-    return ClubObservation(
-        camera=context.camera,
-        frame=context.frame,
-        x=region.x,
-        y=region.y,
-        box_x_min=region.box_x_min,
-        box_y_min=region.box_y_min,
-        box_x_max=region.box_x_max,
-        box_y_max=region.box_y_max,
-        confidence=CLUB_CONFIDENCE,
-    )
-
-
 def _valid_image(image: object) -> bool:
     return (
         isinstance(image, np.ndarray)
@@ -755,18 +738,14 @@ class ClassicDetector:
         if not search.regions:
             return self._result(context, "dark", (), (), search.background_level)
         balls: list[BallObservation] = []
-        clubs: list[ClubObservation] = []
         for region in search.regions:
             found = balls_in_region(image, region, context, search)
             if found:
                 balls.extend(found)
-                continue
-            if region.piece:
-                continue  # a piece of step 3a that is not a ball: the mat, not a club head
-            club = _club(region, context)
-            if club is not None:
-                clubs.append(club)
-        return self._result(context, "ok", tuple(balls), tuple(clubs), search.background_level)
+        # Step 9 (section 7.3.2): the club heads, after all the balls of the frame are known.
+        candidates = [r for r in search.regions if not r.piece]
+        clubs = find_clubs(image, search, context, balls, candidates)
+        return self._result(context, "ok", tuple(balls), clubs, search.background_level)
 
     def _result(
         self,

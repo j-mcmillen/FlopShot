@@ -64,11 +64,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.2.0")
+    assert (det.name, det.version) == ("classic", "1.3.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.2.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.3.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -391,7 +391,9 @@ def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None
         179.5,
     )
     assert (club.x, club.y) == pytest.approx((309.5, 139.5))
-    assert club.confidence == 0.5
+    # Detector 1.3.0 (section 7.3.2): a head without a shaft has a confidence below 0.3, the
+    # smallest confidence that the club step uses (1.2.0 gave 0.5).
+    assert club.confidence == 0.25
 
 
 def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:
