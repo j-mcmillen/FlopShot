@@ -278,6 +278,25 @@ A camera of an unknown model: the software does not guess.
 - The probe measures the meaning. In the first mode of its plan, with DSHOW, it sets Focus Auto, then Focus Manual, and counts the frames for 2 s with each flag. If exactly one flag gives frames, that flag is the stream flag. The summary shows the result ("Focus flag: ... from the measurement of the probe"). If both flags or no flag give frames, there is no result: the probe does not do the trigger check, and at the end it sets the flags that Focus had at the start.
 - The capture app (`flopshot`, `flopshot-record`) does not open the camera. Its message names the VID:PID. Give the stream flag with the option `--camera-stream-focus auto` or `--camera-stream-focus manual` (the result of the probe), or add the model to the table. The option applies only to a camera of an unknown model: for a camera of the table, a value that differs from the table is refused.
 
+## Camera calibration (flopshot-calibrate)
+
+The command `flopshot-calibrate` calibrates the two cameras with a ChArUco board (issue #75). [Camera calibration](../docs/calibration.md) gives the method, the board, the pictures, the limits and the safety rules.
+
+    uv run flopshot-calibrate board --out board
+    uv run flopshot-calibrate capture <new folder> [--rotation-a 180] [--rotation-b 180] [--square-mm 17.95]
+    uv run flopshot-calibrate solve <folder> [--exclude pair_0007]
+
+1. `board` writes `board.svg` (the exact scale, 1 unit = 1 mm), `board.png` and `board.json`. Make the board, then measure a row of squares and give the measured square size (`--square-mm`, `--marker-mm`) to `capture` and `solve`.
+2. `capture` opens the two cameras in stream mode (YUY2, 10 frames each second). Close the capture app first. Hold the board still for each picture and move it between the pictures. The console tells the state of each camera and what is missing. The capture stops when the pictures are enough (approximately 20 pairs), then it calculates.
+3. `solve` calculates again from a folder of pictures (`<name>_a.png`, `<name>_b.png`), for example without a bad picture (`--exclude`).
+
+The result is `camera_calibration.json` in the folder (shot record format, section 6.6). Its status is `ok`, `warning` or `refused`, with the reasons. The exit status is 2 for a refused calibration.
+
+- The calibration is provisional unless `--optics final --filters-installed --focus-locked`. Do the calibration again when the infrared filters are installed and the focus is locked.
+- The calibration is valid only for the rotation of each camera at the pictures. Without `--rotation-a` and `--rotation-b`, `capture` uses the rotation that the capture app stored.
+- Disconnect the USB-C power supply of the strobe board during the camera calibration. The command does not talk to the controller.
+- The app does not use the calibration yet: task V3-T2 (issue #76).
+
 ## Data folder
 
 The app keeps the sessions in the data root. The default data root is `%USERPROFILE%\FlopShot\data`. The settings can give a different folder. [The shot record format](../docs/shot-record-format.md) gives the folders and the files.
