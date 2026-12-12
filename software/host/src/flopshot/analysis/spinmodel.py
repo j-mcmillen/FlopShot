@@ -65,8 +65,9 @@ The source of the table values
 Owner decision of 12 December 2026 (issue #194): the model uses amateur numbers, not tour
 numbers. A row uses amateur data where a usable public source exists. The other rows keep the
 tour value, scaled with the ball speed. The field ``ClubSpin.source`` tells the kind of each
-row, and ``SOURCES`` gives the citation and the date of each kind. vision-design.md section
-8.7.2 has the source report (the sources that were examined and why they were used or not).
+row, and ``SOURCES`` gives the citation and the date of each kind. The source report (the
+sources that were examined and why they were used or not) is in
+``software/docs/spin-model-sources.md``; vision-design.md section 8.7.2 has the summary.
 
 A usable amateur source is a public table of a launch monitor maker or of a research body that
 gives, for one club and one described group of amateur players (handicap or speed), the mean
