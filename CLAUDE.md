@@ -43,4 +43,17 @@ and confirmed it on 11 December 2026. A small correction or a documentation chan
 - A report tells which numbers the main session measured itself and which numbers come from an agent.
 - A fault outside the scope of the pull request gets no correction there. Write it in the description.
 - Write a comment on the issue when the work on it starts.
+- Mark an issue as taken before the work starts, so that no other person starts the same work:
+  1. Look at the issue first. If it has an assignee, the label `in progress` or a linked pull
+     request that is open, another person works on it: do not start. Tell the owner.
+  2. Set the assignee (the account that does the work; for the work of Claude, the owner).
+  3. Add the label `in progress`.
+  4. Write the comment of the start (the rule above): who works on it, the branch, and the
+     decisions of the interview.
+  5. Open the draft pull request with `Closes #<issue>` in the description. GitHub then shows
+     the pull request in the "Development" part of the issue.
+- Remove the label `in progress` when the pull request is merged or closed, or when the work
+  stops. If the work stops, also remove the assignee and write a comment with the reason.
+- To find the issues that nobody works on, use the filter
+  `is:issue is:open no:assignee -label:"in progress"`.
 - Documents and code comments use simplified technical English, like the documents in `software/docs`.
