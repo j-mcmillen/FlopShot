@@ -252,7 +252,7 @@ def ball_loop(img: np.ndarray, ctx: DetectContext) -> tuple:
 def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
     for f in frames:
         d = f["detections"]
-        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.3.0"
+        assert d.status == "ok" and d.detector_version == DETECTOR_VERSION == "1.4.0"
         h, w = f["image"].shape
         for c in d.clubs:
             assert c.confidence in CONFIDENCES
@@ -262,11 +262,20 @@ def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
             assert -0.5 <= c.box_y_min < c.y < c.box_y_max <= h - 0.5
 
 
+def same_balls_and_step_11(balls: tuple, loop: tuple) -> None:
+    """Detector 1.2.0 gave the balls of balls_in_region for each region of find_regions, in
+    the order of the regions. Version 1.3.0 gave the same tuple (byte for byte). Version 1.4.0
+    gives the same tuple and then the balls of step 11 (the saturated core of a lost region):
+    each is ``merged`` and not inside a ball of the loop."""
+    assert balls[: len(loop)] == loop
+    for extra in balls[len(loop) :]:
+        assert extra.merged
+        assert all(math.hypot(extra.x - b.x, extra.y - b.y) >= b.r for b in loop)
+
+
 def test_the_ball_observations_are_the_same_as_before_the_club_step(frames) -> None:
-    # Detector 1.2.0 gave the balls of balls_in_region for each region of find_regions, in the
-    # order of the regions. Version 1.3.0 must give the same tuple (byte for byte).
     for f in frames:
-        assert f["detections"].balls == ball_loop(f["image"], f["context"])
+        same_balls_and_step_11(f["detections"].balls, ball_loop(f["image"], f["context"]))
 
 
 @pytest.mark.parametrize(
@@ -293,7 +302,7 @@ def test_frames_without_a_club_give_no_club_that_the_club_step_uses(tmp_path, si
                 frames += 1
                 assert out.status == "ok"
                 assert [c for c in out.clubs if c.confidence >= CONFIDENCE_USED] == []
-                assert out.balls == ball_loop(img, ctx)
+                same_balls_and_step_11(out.balls, ball_loop(img, ctx))
     assert frames == 2 * count * len(sets)
 
 

@@ -69,6 +69,18 @@ Steps (all thresholds are first values):
    - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
      0.08 of its area is outside it.
 
+11. The saturated core of a lost region (version 1.4.0, integration of Vision 6; review of
+   pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
+   head exposures on it are one region: a piece of step 3a out of the area limits (it keeps the
+   label of the large region, so no ball is searched in it), or a ``merged`` region in which
+   step 10 finds no circle. Only for these regions, and only after the balls of all the regions
+   are known: the region pixels at ``SATURATED_CORE_LEVEL`` (250) or more; each connected part
+   of ``SATURATED_CORE_MIN_AREA`` to ``SATURATED_CORE_MAX_AREA`` x pi x ``ball_r_max_px``^2
+   that is round is a candidate region, and steps 4 to 8 run on it with their gates. The circle
+   must contain the centre of its core and must not be inside a ball found before. Each
+   observation has ``merged`` true and the merged part of the uncertainty. The observations of
+   steps 1 to 10 do not change (they come first, in the same order).
+
 A region that is ``merged`` (step 3) can still give one observation, with ``merged`` true
 (section 7.3, "Cases that fail").
 
@@ -87,13 +99,20 @@ from flopshot.analysis.detect import shading
 from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, fit_circle
 from flopshot.analysis.detect.club import find_clubs
 from flopshot.analysis.detect.interface import DetectContext
-from flopshot.analysis.detect.regions import Region, RegionSearch, find_regions
+from flopshot.analysis.detect.regions import (
+    ROUND_MIN_MOMENT_RATIO,
+    Region,
+    RegionSearch,
+    find_regions,
+    moment_ratio,
+)
 from flopshot.analysis.types import BallObservation, ClubObservation, FrameDetections
 
 DETECTOR_NAME = "classic"
 #: 1.3.0: the club head detector of section 7.3.2 (task V6-T1). The ball observations are the
-#: same as in 1.2.0.
-DETECTOR_VERSION = "1.3.0"
+#: same as in 1.2.0. 1.4.0: step 11, a ball in the saturated core of a region that is lost (the
+#: ball at rest with a club in the frame); the observations of 1.3.0 do not change.
+DETECTOR_VERSION = "1.4.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -163,6 +182,11 @@ MERGED_SEPARATION_FRACTION = 0.2
 MERGED_MASK_MARGIN_PX = 2.0
 #: Step 10: the part of the uncertainty of a ball image in a merged region, relative to ``r``.
 MERGED_SIGMA_FRACTION = 0.02
+#: Step 11 (version 1.4.0): the grey level of the saturated core of a lost region, and the
+#: area limits of a core part relative to pi x ``ball_r_max_px``^2.
+SATURATED_CORE_LEVEL = 250
+SATURATED_CORE_MIN_AREA = 0.25
+SATURATED_CORE_MAX_AREA = 1.6
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -716,6 +740,87 @@ def balls_in_region(
     return (single,)
 
 
+# --- Step 11: the saturated core of a lost region ------------------------------------------
+
+
+def _lost_masks(
+    image: np.ndarray, search: RegionSearch, without_ball: list[Region]
+) -> list[tuple[np.ndarray, int]]:
+    """Step 11: the pixels of each region that is lost today and has saturated pixels, with
+    its label.
+
+    - The pixels that keep the label of a region larger than the area limit after step 3a (the
+      pieces out of the area limits: no ball is searched in them).
+    - Each ``merged`` region of step 3 that gave no ball image (``balls_in_region`` found no
+      circle in it)."""
+    labels = search.labels
+    assert labels is not None
+    saturated = np.unique(labels[image >= SATURATED_CORE_LEVEL])
+    kept = {r.label for r in search.regions}
+    lost = {r.label for r in without_ball if r.merged}
+    out: list[tuple[np.ndarray, int]] = []
+    for value in saturated:
+        label = int(value)
+        if label == 0 or (label in kept and label not in lost):
+            continue
+        out.append((labels == label, label))
+    return out
+
+
+def balls_in_saturated_core(
+    image: np.ndarray,
+    mask: np.ndarray,
+    label: int,
+    context: DetectContext,
+    search: RegionSearch,
+) -> tuple[BallObservation, ...]:
+    """Step 11 for one lost region (``mask``, its ``label``): a ball image in its saturated
+    core. The core is the region pixels at ``SATURATED_CORE_LEVEL`` or more; each connected
+    part of the core with an area of ``SATURATED_CORE_MIN_AREA`` to ``SATURATED_CORE_MAX_AREA``
+    x pi ``ball_r_max_px``^2 and round (``ROUND_MIN_MOMENT_RATIO``) is a candidate region.
+    Then steps 4 to 8 with their gates, as for a region of step 3. An observation has
+    ``merged`` true and the merged part of the uncertainty (step 10)."""
+    core = (mask & (image >= SATURATED_CORE_LEVEL)).astype(np.uint8)
+    if not core.any():
+        return ()
+    n, parts, stats, centroids = cv2.connectedComponentsWithStats(core, connectivity=8)
+    ball_area = math.pi * context.ball_r_max_px**2
+    out: list[BallObservation] = []
+    for k in range(1, n):
+        area = int(stats[k, cv2.CC_STAT_AREA])
+        if not SATURATED_CORE_MIN_AREA * ball_area <= area <= SATURATED_CORE_MAX_AREA * ball_area:
+            continue
+        ratio = moment_ratio(parts, stats[k], k)
+        if ratio < ROUND_MIN_MOMENT_RATIO:
+            continue
+        x0, y0 = int(stats[k, cv2.CC_STAT_LEFT]), int(stats[k, cv2.CC_STAT_TOP])
+        w, h = int(stats[k, cv2.CC_STAT_WIDTH]), int(stats[k, cv2.CC_STAT_HEIGHT])
+        region = Region(
+            x=float(centroids[k][0]),
+            y=float(centroids[k][1]),
+            area_px=area,
+            box_x_min=x0 - 0.5,
+            box_y_min=y0 - 0.5,
+            box_x_max=x0 + w - 0.5,
+            box_y_max=y0 + h - 0.5,
+            moment_ratio=ratio,
+            merged=True,
+            label=label,
+            piece=True,
+        )
+        step5 = _edge_circle(image, region, context, search)
+        if step5 is None:
+            continue
+        obs = _observe(image, region, context, search, *step5)
+        if obs is None:
+            continue
+        # The circle must contain the core that gave it (not a circle beside it).
+        if math.hypot(obs.x - region.x, obs.y - region.y) > obs.r:
+            continue
+        out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
+    return tuple(out)
+
+
 def _valid_image(image: object) -> bool:
     return (
         isinstance(image, np.ndarray)
@@ -735,17 +840,36 @@ class ClassicDetector:
         if not _valid_image(image):
             return self._result(context, "no_image", (), (), 0.0)
         search: RegionSearch = find_regions(image, context)
-        if not search.regions:
+        if not search.regions and (search.labels is None or not self._has_core(image, search)):
             return self._result(context, "dark", (), (), search.background_level)
         balls: list[BallObservation] = []
+        without_ball: list[Region] = []
         for region in search.regions:
             found = balls_in_region(image, region, context, search)
             if found:
                 balls.extend(found)
+            else:
+                without_ball.append(region)
+        # Step 11 (version 1.4.0): a ball image in the saturated core of a region that is lost.
+        if search.threshold < SATURATED_CORE_LEVEL:
+            for mask, label in _lost_masks(image, search, without_ball):
+                for obs in balls_in_saturated_core(image, mask, label, context, search):
+                    if all(math.hypot(obs.x - b.x, obs.y - b.y) >= b.r for b in balls):
+                        balls.append(obs)
+        if not search.regions and not balls:
+            # As before step 11: no kept region and no ball in a saturated core.
+            return self._result(context, "dark", (), (), search.background_level)
         # Step 9 (section 7.3.2): the club heads, after all the balls of the frame are known.
         candidates = [r for r in search.regions if not r.piece]
         clubs = find_clubs(image, search, context, balls, candidates)
         return self._result(context, "ok", tuple(balls), clubs, search.background_level)
+
+    @staticmethod
+    def _has_core(image: np.ndarray, search: RegionSearch) -> bool:
+        """True if a lost region has saturated pixels (step 11 can find a ball)."""
+        return search.threshold < SATURATED_CORE_LEVEL and bool(
+            np.any((search.labels > 0) & (image >= SATURATED_CORE_LEVEL))
+        )
 
     def _result(
         self,

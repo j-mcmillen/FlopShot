@@ -64,11 +64,11 @@ def context(r_min: float = 30.0, r_max: float = 74.0, camera: str = "a") -> Dete
 def test_the_classic_detector_obeys_the_detector_interface() -> None:
     det = ClassicDetector()
     assert isinstance(det, Detector)
-    assert (det.name, det.version) == ("classic", "1.3.0")
+    assert (det.name, det.version) == ("classic", "1.4.0")
     out = det.detect(disc_image([(200.0, 150.0, 45.0)]), context(camera="b"))
     assert isinstance(out, FrameDetections)
     assert (out.camera, out.frame, out.status) == ("b", 0, "ok")
-    assert (out.detector, out.detector_version) == ("classic", "1.3.0")
+    assert (out.detector, out.detector_version) == ("classic", "1.4.0")
     assert all(isinstance(b, BallObservation) for b in out.balls)
 
 
@@ -394,6 +394,44 @@ def test_a_large_region_that_is_not_a_ball_is_a_club_head_with_its_box() -> None
     # Detector 1.3.0 (section 7.3.2): a head without a shaft has a confidence below 0.3, the
     # smallest confidence that the club step uses (1.2.0 gave 0.5).
     assert club.confidence == 0.25
+
+
+def _ball_and_head(head_level: int) -> np.ndarray:
+    """A saturated ball (r 40 px) and a bright head band (100 px high, 300 px long) that touches
+    it: one region larger than the area limit. The band is narrower than the square of step 3a,
+    thus it stays in the piece of the ball: the piece is out of the area limits."""
+    img = disc_image([(420.0, 200.0, 40.0)], level=255.0, background=20.0)
+    band = np.zeros_like(img)
+    band[150:250, 90:390] = head_level
+    return np.maximum(img, band)
+
+
+def test_step_11_finds_the_ball_in_the_saturated_core_of_a_lost_region() -> None:
+    # Section 7.3 step 11 (version 1.4.0): the ball at rest with the club head on it. The
+    # ball loop of steps 1 to 10 finds no ball in the region.
+    img = _ball_and_head(200)
+    ctx = context(36.0, 44.0)
+    search = find_regions(img, ctx)
+    assert not any(classic.balls_in_region(img, r, ctx, search) for r in search.regions)
+    out = ClassicDetector().detect(img, ctx)
+    assert len(out.balls) == 1
+    ball = out.balls[0]
+    # The edge toward the head (255 to 200) is weaker than the free edge: 0.37 px toward the
+    # head, inside the uncertainty of a merged ball.
+    assert (ball.x, ball.y, ball.r) == pytest.approx((420.0, 200.0, 40.0), abs=0.5)
+    assert ball.merged
+    assert ball.centre_sigma_px >= classic.MERGED_SIGMA_FRACTION * ball.r
+    assert math.hypot(ball.x - 420.0, ball.y - 200.0) < ball.centre_sigma_px
+
+
+def test_step_11_gives_nothing_without_a_saturated_core() -> None:
+    # A head band and a ball that is not saturated (level 230): no core, no ball (as 1.3.0).
+    img = _ball_and_head(200)
+    img[img == 255] = 230
+    ctx = context(36.0, 44.0)
+    search = find_regions(img, ctx)
+    loop = tuple(b for r in search.regions for b in classic.balls_in_region(img, r, ctx, search))
+    assert ClassicDetector().detect(img, ctx).balls == loop
 
 
 def test_a_drawn_disc_that_is_not_a_lit_sphere_keeps_the_circle_of_the_edge_fit() -> None:
