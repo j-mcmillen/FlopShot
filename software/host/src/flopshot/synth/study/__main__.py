@@ -1,4 +1,7 @@
-"""``python -m flopshot.synth.study``: run the camera geometry study (task V2-T6, #74)."""
+"""``python -m flopshot.synth.study``: run the camera geometry study (task V2-T6, #74).
+
+``--detector``: measure the first detector of ``flopshot.analysis`` on the images of three
+steps of the study (issue #188, ``detector``) in place of the full study."""
 
 from __future__ import annotations
 
@@ -29,7 +32,34 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="keep each stage in this folder; a new run continues from it (same files)",
     )
+    ap.add_argument(
+        "--detector",
+        action="store_true",
+        help="the first detector on the images of the study (issue #188): writes the "
+        "detector_* tables only (default --out: ./camera-geometry-study-detector)",
+    )
+    ap.add_argument(
+        "--strobe",
+        action="append",
+        choices=("centre", "enclosure"),
+        help="with --detector: measure only this strobe position (repeat for more)",
+    )
     args = ap.parse_args(argv)
+    if args.detector:
+        from flopshot.synth.study.detector import run_detector_study
+
+        out = args.out
+        if "--out" not in (argv if argv is not None else sys.argv[1:]):
+            out = Path("camera-geometry-study-detector")
+        run_detector_study(
+            out,
+            quick=args.quick,
+            strobes=tuple(args.strobe) if args.strobe else None,
+            log=lambda s: print(s, flush=True),
+            cache_dir=args.cache,
+        )
+        print(f"tables: {out / 'results.md'}")
+        return 0
     result = run_study(
         args.out, quick=args.quick, log=lambda s: print(s, flush=True), cache_dir=args.cache
     )
