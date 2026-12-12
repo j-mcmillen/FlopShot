@@ -435,7 +435,7 @@ Firmware settings (firmware README, settings; controller link 7.7, strobe rules)
 | `flash_width_us` | 12 (default) | 12 (default) | 1 to 40 (firmware); safety section 2.4 calculated to 52 |
 | (count − 1) × period + width | 12 262 µs | 12 012 µs | 500 000 µs or less |
 
-The number of flashes before the impact is not a firmware setting. It comes from the time of the trigger: the lead of section 7.4.3. The firmware keeps its default (3 flashes, 1500 µs) until the owner accepts the exposure calculation of safety section 2.4 for the pattern ([critical path](../../docs/critical-path.md)).
+The number of flashes before the impact is not a firmware setting. It comes from the time of the trigger: the lead of section 7.4.3. On 12 December 2026 the owner decided to test the selected pattern first: firmware 0.6.1 has the default of 8 flashes, 1750 µs apart (before it: 3 flashes, 1500 µs). The choice between 8 and 7 flashes, and the acceptance of the exposure calculation of safety section 2.4 for the pattern, stay open ([critical path](../../docs/critical-path.md)).
 
 #### 7.4.7 What is calculated and what must be measured
 

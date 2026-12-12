@@ -313,7 +313,7 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
     uv run flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
 
-The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+The command writes one new session folder of full swings with random shot data, in the shot record format. Each shot has 8 flashes, 1750 µs apart, 2 before the launch and 6 after it (`--flashes-before`, `--flashes-after`, `--flash-period`). `--flash-period` must be in the firmware range of `flash_period_us`, 401 µs to 100 000 µs; the pattern must also obey the strobe rules of the firmware (16 flashes or less, a gap of 400 µs or more after each flash, all flashes in 500 ms). The cameras are the rig of the model (camera B parallel to camera A, `--baseline` 0.10 m), not the decided arrangement: the shot sets with the profile `study` have the decided arrangement. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
 
 ### Make the shot sets (flopshot-synth sets)
 
@@ -327,10 +327,10 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 
 | Option | Meaning |
 | --- | --- |
-| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
+| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/study/chips/0.50m/`. |
 | `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
 | `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
-| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern (3 flashes, 1500 µs apart). `study`: the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
+| `--profile` | The camera arrangement and the flash pattern. `default`: the rig of the model and the pattern of 3 flashes, 1500 µs apart (the firmware default until 12 December 2026). The name stays, but this profile is not the default. `study` (the default; the owner tests this pattern first): the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
 | `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
 | `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
 | `--verify` | Check the sessions of the output folder. Make no sessions. |
@@ -600,7 +600,7 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.0, the microphone blank of issue #162), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 

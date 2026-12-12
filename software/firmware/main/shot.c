@@ -623,7 +623,7 @@ static void watch_frame(int64_t idx, int64_t due_us)
             if (watch_wait_until(flash_at)) {
                 strobe_record_t sr;
                 /* the microphone and the radar ignore the watch flash too (whole form, blank.h) */
-                blank_begin(s.mic_blank_after_us, false);
+                blank_begin(s.mic_blank != 0, s.mic_blank_after_us, false);
                 const char *why = strobe_watch_flash(s_sess.watch_flash_width_us, &sr);   /* R11: H1 */
                 blank_end_after_strobe();
                 portENTER_CRITICAL(&s_wc_mux);
@@ -842,7 +842,7 @@ static void run_shot(uint32_t src_bit, bool gate_open)
         if (wait_until_us(flash_at)) {
             strobe_record_t sr;
             /* 0.6.0 (issue #162): the microphone is blanked only near each flash (blank_logic.h). */
-            blank_begin(s->mic_blank_after_us, true);
+            blank_begin(s->mic_blank != 0, s->mic_blank_after_us, true);
             const char *why = strobe_flash(s->flash_count, s->flash_width_us, s->flash_period_us, &sr);
             blank_end_after_strobe();
             if (why != NULL) {
