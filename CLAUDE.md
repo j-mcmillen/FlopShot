@@ -42,5 +42,9 @@ and confirmed it on 11 December 2026. A small correction or a documentation chan
   their numbers, what is not done, and the decisions for the owner.
 - A report tells which numbers the main session measured itself and which numbers come from an agent.
 - A fault outside the scope of the pull request gets no correction there. Write it in the description.
-- Write a comment on the issue when the work on it starts.
+- Before work on an issue starts, check the issue assignees. When work on an issue starts, write
+  a comment on the issue and assign the issue to the GitHub account of the person working on it
+  (with an agent, the active GitHub account, `@me`, for example
+  `gh issue edit <number> --add-assignee @me`). If work stops before a pull request opens, remove
+  the assignee (`gh issue edit <number> --remove-assignee @me`).
 - Documents and code comments use simplified technical English, like the documents in `software/docs`.
