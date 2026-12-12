@@ -8,7 +8,8 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 
 ## Status
 
-No person printed the parts at this time. No person measured the board or the cameras.
+No person measured the board.
+The owner printed the camera bar of revision 2 and installed the two cameras in it. A camera calibration measured the arrangement of these cameras on 12 December 2026 (section "Measured arrangement").
 The dimensions of the board come from the KiCad files of revision N.
 The dimensions of the camera come from the drawing in the manual of the Innomaker U20CAM-9281M.
 The positions of the cameras come from [the camera geometry study](../../software/docs/camera-geometry-study.md), section 13 (requirements E1 to E4 and E10). The camera bar is revision 2. Revision 1 had a baseline of 200 mm and is not in this folder.
@@ -47,6 +48,22 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 - The study gives a height of 100 mm above the mat (E4). The bar holds the optical centres 130 mm above the ground. This is 100 mm above a mat that is 30 mm thick, when the unit is on the floor.
 - If the unit is at the level of the top of the mat, the height is 130 mm. The study gives a pass at 100 mm and a fail at 200 mm for the view of the calibration fixture at 0.5 m. No calculation exists for 130 mm. To change the height, change `LENS_HEIGHT` and the bar.
 - The strobe is approximately 100 mm below the baseline. The study used a strobe 50 mm above it (E6, first value).
+
+### Measured arrangement
+
+Two camera calibrations of the printed camera bar of revision 2 gave these values on 12 December 2026 (issue #75; each: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper). The first was in room light without the 850 nm filters. The second was with the 850 nm filters and a continuous infrared lamp, after the owner set the focus of the two lenses; issue #219 has its values with all digits. The table gives the second calibration. The standard deviation is in brackets.
+
+| Parameter | Measured | Design |
+| --- | --- | --- |
+| Baseline | 245.4 mm (0.03); room light: 245.6 mm (0.3) | 250 mm |
+| Turn of each camera toward the centre | 11.7 degrees (camera A) and 10.7 degrees (camera B); room light: 12.0 and 10.8 degrees | 11.77 degrees |
+| The two optical axes cross | 0.62 m in front of the baseline | 0.60 m |
+| Tilt of each camera | 0.1 degree down and 0.0 degree (one view of the target on its holder, room light) | 0 degrees |
+| Height of the optical centres above the ground | 123 mm and 127 mm (the same view) | 130 mm |
+
+- The baseline is 4.6 mm less than the design. A possible cause is the value `OPTICAL_CENTRE_DEPTH` (10 mm, first value): with a turn of 11.77 degrees, an optical centre that is 11.3 mm farther to the front gives 4.6 mm less baseline. This is a calculation. No person measured the position of the optical centre.
+- The arrangement did not change between the two calibrations: the baseline agrees to 0.2 mm and the turns to 0.3 degrees.
+- The analysis must use the measured values of the camera calibration, not the design values.
 
 ## Hardware
 

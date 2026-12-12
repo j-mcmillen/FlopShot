@@ -209,7 +209,7 @@ This is a requirement for Vision 6 (task V6-T2) and for Vision 7 (task V7-T1, is
 | Name | Value | Source |
 | --- | --- | --- |
 | `BALL_RADIUS_M` | 0.021335 m (diameter 42.67 mm) | Rules of golf, interface note |
-| `FOCAL_NOMINAL_PX` | 1333.3 pixels (4 mm lens, 3 micrometre pixels) | Interface note. The camera calibration gives the real value. |
+| `FOCAL_NOMINAL_PX` | 1333.3 pixels (4 mm lens, 3 micrometre pixels) | Interface note. The camera calibration gives the real value. First measurement of the two cameras of the owner (12 December 2026, with the 850 nm filters and the focus set, issue #75 and issue #219): 1372.5 and 1371.6 pixels, the image centre 50 to 64 pixels from the centre of the sensor in x, and a distortion of 73 to 138 pixels at the corners of the image. In room light without the filters, before the focus was set: 1369 and 1375 pixels. |
 | `IMAGE_WIDTH_PX`, `IMAGE_HEIGHT_PX` | 1280, 800 | Interface note |
 | `GRAVITY_MPS2` | 9.81 m/s² | - |
 | `BALL_RADIUS_PX` at 0.5 m, 0.6 m and 0.7 m | Approximately 57, 47 and 41 pixels | `FOCAL_NOMINAL_PX` × `BALL_RADIUS_M` / distance |
@@ -1627,7 +1627,7 @@ A session can have no session calibration, for example an early test session. Th
 
 ### 11.4 Session without a camera calibration
 
-The analysis uses the nominal lens (section 6.5) without distortion, and the radius method of one camera. It sets `no_camera_calibration` and `one_camera`. All ball values get the best status `estimated`.
+The analysis uses the nominal lens (section 6.5) without distortion, and the radius method of one camera. It sets `no_camera_calibration` and `one_camera`. All ball values get the best status `estimated`. The real lenses have a large distortion (73 to 138 pixels at the corners of the image, first measurement, issue #75): without a camera calibration, the error of a direction is large away from the centre of the image.
 
 ## 12. Package `flopshot.analysis`
 

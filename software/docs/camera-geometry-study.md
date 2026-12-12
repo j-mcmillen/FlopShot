@@ -41,6 +41,8 @@ This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). The fir
 
 This document does not change the Vision 1 documents. Section 15 lists the numbers and statements of the Vision 1 documents that this study does not agree with.
 
+**Measured state (12 December 2026).** A first camera calibration of the cameras of the owner, in the printed camera bar of revision 2, with the 850 nm filters and the focus set, gave: a focal length of 1372.5 and 1371.6 pixels, an image centre that is 50 to 64 pixels from the centre of the sensor in x, a lens distortion of 73 to 138 pixels at the corners of the image, a baseline of 245.4 mm, and a turn of 11.7 and 10.7 degrees (issue #75; issue #219 has the values with all digits; [enclosure README](../../hardware/enclosure/README.md), section "Measured arrangement"). The values are from a rough tool (`software/tools/bench`), not from the camera calibration of the app. This study uses a lens without distortion, a focal length of 1333.3 pixels and a baseline of 0.25 m. Its calculations were not done again with the measured values. Issue #218 is the task to do them again.
+
 ## 3. Summary
 
 ### 3.1 Arrangement and flash pattern
