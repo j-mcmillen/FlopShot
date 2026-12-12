@@ -37,8 +37,12 @@ from flopshot.calibration.budget import StereoModel
 
 FORMAT = "flopshot-camera-calibration"
 FORMAT_VERSION = 1
-#: The default file name of one result.
+#: The file name of one result in a folder before review finding U8 of pull request #201. The
+#: tool now writes ``camera_calibration_<calibration_id>.json`` (``calibration_file_name``);
+#: ``read_calibration`` of a folder still reads a file with this name.
 FILE_NAME = "camera_calibration.json"
+#: The start of the file name of a result in a folder: ``camera_calibration_<calibration_id>.json``.
+FILE_PREFIX = "camera_calibration_"
 TOOL_NAME = "flopshot-calibrate"
 TOOL_VERSION = "1.0.0"
 
@@ -54,7 +58,13 @@ class CalibrationMismatch(ValueError):
 
 
 class CalibrationFileError(ValueError):
-    """The file is not a valid calibration file (format, version, identifier)."""
+    """The file is not a valid calibration file (format, version, identifier, content), or it
+    cannot be read."""
+
+
+class CalibrationFileMissing(CalibrationFileError, FileNotFoundError):
+    """The calibration file is not there. It is also a ``FileNotFoundError`` (an ``OSError``):
+    a caller that catches ``OSError`` for a missing file still gets it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -459,27 +469,62 @@ class CalibrationResult:
             raise CalibrationFileError(
                 "the identifier does not agree with the content: the file was changed"
             )
-        stereo = data.get("stereo")
-        return cls(
-            status=data["status"],
-            reasons=tuple(
-                Reason(r["level"], r["code"], r["text"], r.get("picture"), r.get("camera"))
-                for r in data.get("reasons", [])
-            ),
-            board=BoardSpec.from_json(data["board"]),
-            distortion_model=str(data["distortion_model"]),
-            optics=Optics(**data["optics"]),
-            rotation={str(k): int(v) for k, v in data["rotation"].items()},
-            cameras={str(c): LensResult.from_json(str(c), v) for c, v in data["cameras"].items()},
-            stereo=None if stereo is None else StereoResult.from_json(stereo),
-            pictures=tuple(PictureQuality.from_json(p) for p in data.get("pictures", [])),
-            budget_sigma=data.get("budget_sigma"),
-            baseline_check=data.get("baseline_check"),
-            settings=dict(data.get("settings") or {}),
-            created_utc=str(data["created_utc"]),
-            capture=dict(data.get("capture") or {}),
-            calibration_id=cal_id,
-        )
+        try:
+            if data.get("status") not in STATUSES:
+                raise CalibrationFileError(
+                    f"status {data.get('status')!r} is not one of {', '.join(STATUSES)}"
+                )
+            stereo = data.get("stereo")
+            return cls(
+                status=data["status"],
+                reasons=tuple(
+                    Reason(r["level"], r["code"], r["text"], r.get("picture"), r.get("camera"))
+                    for r in data.get("reasons", [])
+                ),
+                board=BoardSpec.from_json(data["board"]),
+                distortion_model=str(data["distortion_model"]),
+                optics=Optics(**data["optics"]),
+                rotation=rotation_from_json(data["rotation"]),
+                cameras={
+                    str(c): LensResult.from_json(str(c), v) for c, v in data["cameras"].items()
+                },
+                stereo=None if stereo is None else StereoResult.from_json(stereo),
+                pictures=tuple(PictureQuality.from_json(p) for p in data.get("pictures", [])),
+                budget_sigma=data.get("budget_sigma"),
+                baseline_check=data.get("baseline_check"),
+                settings=dict(data.get("settings") or {}),
+                created_utc=str(data["created_utc"]),
+                capture=dict(data.get("capture") or {}),
+                calibration_id=cal_id,
+            )
+        except CalibrationFileError:
+            raise
+        except KeyError as exc:
+            raise CalibrationFileError(f"the field {exc.args[0]!r} is missing") from exc
+        except (TypeError, ValueError, AttributeError, IndexError) as exc:
+            raise CalibrationFileError(f"a value is not valid: {exc}") from exc
+
+
+#: The rotations of the camera layer (degrees, shot-record-format.md section 5.4).
+ROTATIONS: tuple[int, int] = (0, 180)
+
+
+def rotation_from_json(data: Any) -> dict[str, int]:
+    """The rotation of each camera from a file (``capture.json`` or the result file). Raises
+    ``ValueError`` unless it is an object with the cameras "a" and "b" (or fewer) and the
+    values 0 or 180 (whole numbers, not text)."""
+    if not isinstance(data, Mapping):
+        raise ValueError(f"rotation must be an object such as {{'a': 0, 'b': 180}}, not {data!r}")
+    out: dict[str, int] = {}
+    for cam, value in data.items():
+        if cam not in CAMERAS:
+            raise ValueError(f"rotation: unknown camera {cam!r} (the cameras are a and b)")
+        if isinstance(value, bool) or not isinstance(value, int) or value not in ROTATIONS:
+            raise ValueError(
+                f"rotation of camera {str(cam).upper()} is {value!r}: it must be 0 or 180"
+            )
+        out[str(cam)] = int(value)
+    return out
 
 
 def _f(value: Any) -> float:
@@ -506,30 +551,78 @@ def identifier(doc: Mapping[str, Any]) -> str:
     return "cam-" + digest[:16]
 
 
-def write_calibration(result: CalibrationResult, path: Path) -> Path:
-    """Write the result as one JSON file (atomic: a temporary file, then a rename). A folder
-    gives ``<folder>/camera_calibration.json``. Returns the path."""
+def calibration_file_name(result: CalibrationResult) -> str:
+    """The file name of a result in a folder: ``camera_calibration_<calibration_id>.json``. A
+    second calculation of the same folder with another result gives another file: it does not
+    replace the first one (review finding U8 of pull request #201)."""
+    return f"{FILE_PREFIX}{result.with_identifier().calibration_id}.json"
+
+
+def write_calibration(
+    result: CalibrationResult, path: Path, *, name_by_identifier: bool = False
+) -> Path:
+    """Write the result as one JSON file (atomic: a temporary file, then a rename). Returns the
+    path.
+
+    ``path`` is a file, or a folder. A folder gives ``<folder>/camera_calibration.json``, or
+    with ``name_by_identifier`` ``<folder>/camera_calibration_<calibration_id>.json``
+    (``calibration_file_name``; the command ``flopshot-calibrate`` uses this form)."""
     from flopshot.storage.fileio import write_json_atomic
 
     path = Path(path)
     if path.is_dir():
-        path = path / FILE_NAME
+        path = path / (calibration_file_name(result) if name_by_identifier else FILE_NAME)
     path.parent.mkdir(parents=True, exist_ok=True)
     data = result.with_identifier().json()
     write_json_atomic(path, data)
     return path
 
 
+def folder_calibration_files(folder: Path) -> list[Path]:
+    """The result files in a folder: ``camera_calibration.json`` and
+    ``camera_calibration_<calibration_id>.json``, sorted by name."""
+    folder = Path(folder)
+    files = sorted(folder.glob(f"{FILE_PREFIX}cam-*.json"))
+    if (folder / FILE_NAME).is_file():
+        files.insert(0, folder / FILE_NAME)
+    return [f for f in files if f.is_file()]
+
+
 def read_calibration(path: Path, *, verify: bool = True) -> CalibrationResult:
-    """Read a file of ``write_calibration`` (a folder: ``camera_calibration.json`` in it).
-    Raises ``CalibrationFileError`` for a file that is not valid or was changed."""
+    """Read a file of ``write_calibration``.
+
+    A folder: the one result file of the folder (``folder_calibration_files``). A folder with
+    two or more result files is an error: give the file.
+
+    Raises ``CalibrationFileError`` for a file that is not valid, was changed or cannot be
+    read, and ``CalibrationFileMissing`` (a ``CalibrationFileError`` and a
+    ``FileNotFoundError``) for a file that is not there."""
     path = Path(path)
     if path.is_dir():
-        path = path / FILE_NAME
+        files = folder_calibration_files(path)
+        if not files:
+            raise CalibrationFileMissing(f"{path} has no camera calibration file")
+        if len(files) > 1:
+            names = ", ".join(f.name for f in files)
+            raise CalibrationFileError(
+                f"{path} has {len(files)} camera calibration files ({names}): give the file"
+            )
+        path = files[0]
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        text = path.read_bytes().decode("utf-8")
+    except FileNotFoundError as exc:
+        raise CalibrationFileMissing(f"{path} is not there") from exc
+    except UnicodeDecodeError as exc:
+        raise CalibrationFileError(f"{path} is not a text file in UTF-8") from exc
+    except OSError as exc:
+        raise CalibrationFileError(f"{path} cannot be read: {exc}") from exc
+    try:
+        data = json.loads(text)
     except json.JSONDecodeError as exc:
         raise CalibrationFileError(f"{path} is not JSON: {exc}") from exc
     if not isinstance(data, dict):
         raise CalibrationFileError(f"{path} is not a calibration file")
-    return CalibrationResult.from_json(data, verify=verify)
+    try:
+        return CalibrationResult.from_json(data, verify=verify)
+    except CalibrationFileError as exc:
+        raise type(exc)(f"{path}: {exc}") from exc

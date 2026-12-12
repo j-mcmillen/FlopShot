@@ -11,10 +11,17 @@ folder records it, and the calibration belongs to that rotation.
 **Pairs without a trigger.** The two cameras run free: their frames are not taken at the same
 time (up to one frame period apart, 0.1 s). A pair is correct only if the board did not move
 between the two frames. ``CaptureSession`` takes a pair when, in each camera that sees the
-board, the corners of the last two frames are at the same positions (median movement at most
-``still_px``), and the two frames are at most ``max_skew_s`` apart. After a pair, it takes the
-next pair only after the board moved (``move_px``) and when the guidance does not find it a
-copy of an earlier picture (``flopshot.calibration.guidance.check_picture``).
+board, the corners of the last two new frames are at the same positions (median movement at
+most ``still_px``); the time from the first to the second of these two frames is the still
+interval of the camera. The still intervals of the two cameras must overlap
+(``max(prev_t_a, prev_t_b) <= min(t_a, t_b)``): then there is a time at which the two cameras
+both show the board at rest at the place of the pair. Without this rule, a camera that drops
+frames or runs at a lower frame rate can give an old position of the board (review finding U3
+of pull request #201). A frame with exactly the same pixels as the frame before it is not a
+new frame (some camera modes repeat a frame). The two latest frames must also be at most
+``max_skew_s`` apart. After a pair, it takes the next pair only after the board moved
+(``move_px``) and when the guidance does not find it a copy of an earlier picture
+(``flopshot.calibration.guidance.check_picture``).
 
 **The folder.** ``<name>_a.png`` and ``<name>_b.png`` for each picture (8-bit grey PNG, the
 frames as the camera layer gave them, after the rotation); the capture command uses the names
@@ -48,7 +55,7 @@ from flopshot.calibration.guidance import (
     check_picture,
     guidance,
 )
-from flopshot.calibration.result import CAMERAS, Optics
+from flopshot.calibration.result import CAMERAS, Optics, rotation_from_json
 from flopshot.calibration.solve import DEFAULT_SETTINGS, CalibrationSettings, Picture
 
 CAPTURE_FILE = "capture.json"
@@ -98,12 +105,17 @@ def motion_px(previous: Detection, current: Detection) -> float | None:
 
 @dataclass(slots=True)
 class _CameraTrack:
+    #: The sequence number of the last frame that was examined (also a repeated frame).
     sequence: int | None = None
+    #: The time of the last new frame and of the new frame before it (the still interval).
     t_ns: int = 0
+    prev_t_ns: int | None = None
     image: np.ndarray | None = None
     detection: Detection | None = None
     still: bool = False
     motion: float | None = None
+    #: Frames with exactly the same pixels as the frame before them (not new frames).
+    repeated: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +160,13 @@ class CaptureSession:
         track = self._tracks[cam]
         if frame is None or frame.sequence == track.sequence:
             return False
+        track.sequence = frame.sequence
         image = frame_image(frame)
+        if track.image is not None and np.array_equal(image, track.image):
+            # The same pixels as the frame before: the camera repeated a frame (some modes do).
+            # It is not a new frame: it does not show that the board is still now.
+            track.repeated += 1
+            return False
         det = detect_board(image, self.board, camera=cam, settings=self.detect)
         move = None
         if track.detection is not None and det.count and track.detection.count:
@@ -156,13 +174,18 @@ class CaptureSession:
         both_empty = det.count == 0 and track.detection is not None and track.detection.count == 0
         track.still = both_empty or (move is not None and move <= self.capture.still_px)
         track.motion = move
-        track.sequence, track.t_ns, track.image, track.detection = (
-            frame.sequence,
-            frame.t_ns,
-            image,
-            det,
-        )
+        track.prev_t_ns = track.t_ns if track.image is not None else None
+        track.t_ns, track.image, track.detection = frame.t_ns, image, det
         return True
+
+    def _still_together(self) -> bool:
+        """The still intervals of the two cameras overlap: there is a time at which the two
+        cameras both show the still board (module text). ``max(prev_a, prev_b) <= min(t_a,
+        t_b)``."""
+        a, b = self._tracks["a"], self._tracks["b"]
+        if a.prev_t_ns is None or b.prev_t_ns is None:
+            return False
+        return max(a.prev_t_ns, b.prev_t_ns) <= min(a.t_ns, b.t_ns)
 
     def _moved_since_taken(self) -> bool:
         if self._last_taken is None:
@@ -198,6 +221,8 @@ class CaptureSession:
         if not all(t.still for t in tracks.values()):
             return CaptureStep(None, None, None, state)
         if abs(tracks["a"].t_ns - tracks["b"].t_ns) > self.capture.max_skew_s * 1e9:
+            return CaptureStep(None, None, None, state)
+        if not self._still_together():
             return CaptureStep(None, None, None, state)
         seen = {c: t.detection for c, t in tracks.items() if t.detection and t.detection.accepted}
         if not seen:
@@ -286,18 +311,44 @@ class PictureFolder:
 
 
 def read_capture_info(folder: Path) -> dict[str, Any]:
-    """The content of ``capture.json`` of a folder, or an empty dict."""
+    """The content of ``capture.json`` of a folder, or an empty dict. Raises ``ValueError``
+    with a clear text for a file that is not valid: not JSON, another format, a rotation that
+    is not 0 or 180, or board numbers that are missing or not valid."""
     path = Path(folder) / CAPTURE_FILE
     if not path.is_file():
         return {}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path} cannot be read: {exc}") from exc
     if not isinstance(data, dict) or data.get("format") != CAPTURE_FORMAT:
         raise ValueError(f"{path} is not a file of the calibration pictures")
+    if "rotation" in data:
+        try:
+            data["rotation"] = rotation_from_json(data["rotation"])
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
+    if "board" in data:
+        try:
+            BoardSpec.from_json(data["board"])
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
     return data
 
 
-def read_folder(folder: Path) -> list[tuple[str, dict[str, np.ndarray]]]:
-    """The pictures of a folder (file names: module text), sorted by name."""
+#: A 16-bit picture whose largest value is less than this is read as almost black: the hint
+#: of ``read_folder`` (10-bit or 12-bit values in a 16-bit file).
+_DARK_16_BIT = 4096
+
+
+def read_folder(
+    folder: Path, *, notes: list[str] | None = None
+) -> list[tuple[str, dict[str, np.ndarray]]]:
+    """The pictures of a folder (file names: module text), sorted by name.
+
+    Raises ``ValueError`` with the file name for a file that is empty or not an image, and for
+    pictures of one camera with different sizes. ``notes``: a list that gets the hints for the
+    user (a 16-bit picture with 10 or 12 significant bits is read as almost black)."""
     found: dict[str, dict[str, Path]] = {}
     for path in sorted(Path(folder).iterdir()):
         m = FILE_PATTERN.match(path.name)
@@ -309,15 +360,48 @@ def read_folder(folder: Path) -> list[tuple[str, dict[str, np.ndarray]]]:
             raise ValueError(f"two files for the picture {m.group('name')} of camera {cam}")
         cams[cam] = path
     out = []
+    first: dict[str, tuple[str, tuple[int, int]]] = {}
+    dark: list[str] = []
     for name in sorted(found):
         images = {}
         for cam, path in sorted(found[name].items()):
-            data = np.frombuffer(path.read_bytes(), dtype=np.uint8)
-            grey = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
-            if grey is None:
+            raw = path.read_bytes()
+            if not raw:
+                raise ValueError(f"{path.name} is empty (0 bytes)")
+            data = np.frombuffer(raw, dtype=np.uint8)
+            try:
+                deep = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE | cv2.IMREAD_ANYDEPTH)
+            except cv2.error:
+                deep = None
+            if deep is None:
                 raise ValueError(f"{path.name} is not an image")
+            if deep.dtype == np.uint16:
+                if int(deep.max()) < _DARK_16_BIT:
+                    dark.append(path.name)
+                # The conversion of IMREAD_GRAYSCALE: the value divided by 256, rounded.
+                grey = np.clip(np.rint(deep / 256.0), 0, 255).astype(np.uint8)
+            elif deep.dtype == np.uint8:
+                grey = deep
+            else:
+                grey = cv2.imdecode(data, cv2.IMREAD_GRAYSCALE)
+                if grey is None:
+                    raise ValueError(f"{path.name} is not an image")
+            size = (int(grey.shape[1]), int(grey.shape[0]))
+            if cam in first and first[cam][1] != size:
+                other, osize = first[cam]
+                raise ValueError(
+                    f"{path.name} is {size[0]} x {size[1]} px, {other} is {osize[0]} x "
+                    f"{osize[1]} px: the pictures of camera {cam.upper()} must have one size"
+                )
+            first.setdefault(cam, (path.name, size))
             images[cam] = grey
         out.append((name, images))
+    if dark and notes is not None:
+        notes.append(
+            f"{len(dark)} pictures are 16-bit with values below {_DARK_16_BIT} (for example "
+            f"{dark[0]}): they are read as almost black (the 8 high bits). Convert them to "
+            "8-bit with the full range of grey levels."
+        )
     return out
 
 
@@ -332,21 +416,43 @@ def run_capture(
     on_step: Callable[[CaptureStep], None] | None = None,
     should_stop: Callable[[], bool] | None = None,
     clock: Callable[[], float] = time.monotonic,
+    no_frame_s: float | None = None,
+    silent: list[str] | None = None,
 ) -> str:
     """Give the latest frames to the session until the guidance says enough, the number of
     pictures is reached, the time is over or ``should_stop`` is True. ``latest``: for each
-    camera a function that gives its latest frame (``CameraService.latest``). Returns the
-    reason of the end: "enough", "count", "time" or "stopped"."""
+    camera a function that gives its latest frame (``CameraService.latest``).
+
+    ``no_frame_s``: the capture also ends when a camera gives no new frame (a new sequence
+    number) for this time; ``silent`` then gets the names of these cameras.
+
+    Returns the reason of the end: "enough", "count", "time", "stopped" or "no_frames"."""
     start = clock()
+    last_new = {c: start for c in latest}
+    last_seq: dict[str, Any] = {c: None for c in latest}
     while True:
-        step = session.offer({c: f() for c, f in latest.items()})
+        frames = {c: f() for c, f in latest.items()}
+        now = clock()
+        for c, fr in frames.items():
+            seq = None if fr is None else fr.sequence
+            if seq is not None and seq != last_seq[c]:
+                last_seq[c] = seq
+                last_new[c] = now
+        step = session.offer(frames)
         if on_step is not None:
             on_step(step)
         if stop_when_enough and session.guidance.enough:
             return "enough"
         if len(session.pictures) >= max_pictures:
             return "count"
-        if timeout_s is not None and clock() - start >= timeout_s:
+        now = clock()
+        if no_frame_s is not None:
+            quiet = [c for c in sorted(latest) if now - last_new[c] >= no_frame_s]
+            if quiet:
+                if silent is not None:
+                    silent.extend(quiet)
+                return "no_frames"
+        if timeout_s is not None and now - start >= timeout_s:
             return "time"
         if should_stop is not None and should_stop():
             return "stopped"

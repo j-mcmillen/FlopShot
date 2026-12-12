@@ -126,17 +126,35 @@ class BoardSpec:
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> BoardSpec:
+        """The board from its numbers. Raises ``ValueError`` (with the name of the field) for
+        numbers that are missing or not valid."""
+        if not isinstance(data, dict):
+            raise ValueError(f"the board must be an object with its numbers, not {data!r}")
         if data.get("kind", "charuco") != "charuco":
             raise ValueError(f"not a ChArUco board: {data.get('kind')!r}")
-        return cls(
-            cols=int(data["cols"]),
-            rows=int(data["rows"]),
-            square_m=float(data["square_m"]),
-            marker_m=float(data["marker_m"]),
-            dictionary=str(data["dictionary"]),
-            legacy=bool(data.get("legacy", False)),
-            margin_m=float(data.get("margin_m", 0.0)),
-        )
+        missing = [
+            k for k in ("cols", "rows", "square_m", "marker_m", "dictionary") if k not in data
+        ]
+        if missing:
+            raise ValueError("the board has no " + ", ".join(missing))
+        try:
+            return cls(
+                cols=_whole(data["cols"], "cols"),
+                rows=_whole(data["rows"], "rows"),
+                square_m=float(data["square_m"]),
+                marker_m=float(data["marker_m"]),
+                dictionary=str(data["dictionary"]),
+                legacy=bool(data.get("legacy", False)),
+                margin_m=float(data.get("margin_m", 0.0)),
+            )
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"the board numbers are not valid: {exc}") from exc
+
+
+def _whole(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value != int(value):
+        raise ValueError(f"{name} must be a whole number, not {value!r}")
+    return int(value)
 
 
 #: The default board (first value, a decision for the owner): 11 x 9 squares of 18 mm, markers
@@ -265,24 +283,148 @@ def board_image(spec: BoardSpec, px_per_mm: float = 10.0) -> np.ndarray:
     return np.clip(np.rint(out / (ss * ss)), 0, 255).astype(np.uint8)
 
 
-def board_svg(spec: BoardSpec) -> str:
+#: The height of the label strip under the board (the text of the board numbers), metres.
+LABEL_M = 0.008
+#: A marker cell (the marker side divided by its bits and its border) smaller than this cannot
+#: be printed well with a 0.4 mm nozzle (2.5 lines): the board command refuses it. Proposed
+#: value (decision for the owner).
+MIN_PRINT_CELL_M = 0.001
+#: A marker cell smaller than this is less than 2.5 px at 0.8 m with the nominal lens (1333 px):
+#: the detection of the markers at the far distances is not certain. The board command gives a
+#: warning. Proposed value (decision for the owner).
+WARN_CELL_M = 0.0015
+#: The print bed of the board command when ``--bed-mm`` is not given (a usual 3D printer).
+DEFAULT_BED_MM: tuple[float, float] = (220.0, 220.0)
+#: The PNG resolution limits of the board command (pixels for each mm). Below 1: a marker cell
+#: is less than 3 px for the default board; above 20 the image needs too much memory.
+MIN_PX_PER_MM = 1.0
+MAX_PX_PER_MM = 20.0
+
+
+def marker_cell_m(spec: BoardSpec) -> float:
+    """The side of one cell of a marker (its bits and its black border), metres."""
+    n = int(cv_dictionary(spec).markerSize) + 2
+    return spec.marker_m / n
+
+
+def sheet_size_m(
+    spec: BoardSpec, *, grip_m: float = 0.0, label: bool = True
+) -> tuple[float, float]:
+    """The size of the printed sheet: the board with its border, a white grip area of
+    ``grip_m`` at the left and at the right (where the hands hold the board), and the label
+    strip under the board."""
+    w, h = spec.outer_size_m
+    return w + 2 * grip_m, h + (LABEL_M if label else 0.0)
+
+
+def board_problems(
+    spec: BoardSpec,
+    *,
+    grip_m: float = 0.0,
+    label: bool = True,
+    bed_mm: tuple[float, float] | None = DEFAULT_BED_MM,
+    px_per_mm: float | None = None,
+) -> tuple[list[str], list[str]]:
+    """The problems of a board for the tool: ``(errors, warnings)``. An error: the tool cannot
+    use the board (fewer corners than the detection needs, a marker that cannot be printed, a
+    PNG resolution out of the limits). A warning: the board is larger than the print bed, or
+    the markers are small for the far distances."""
+    from flopshot.calibration.detect import DEFAULT_DETECT
+
+    errors: list[str] = []
+    warnings: list[str] = []
+    need = DEFAULT_DETECT.min_corners
+    if spec.corners_count < need:
+        errors.append(
+            f"the board has {spec.corners_count} inner corners: the detection needs {need} or "
+            "more in each picture (use more squares)"
+        )
+    cell = marker_cell_m(spec)
+    if cell < MIN_PRINT_CELL_M:
+        errors.append(
+            f"a marker cell is {cell * 1000:.2f} mm: less than {MIN_PRINT_CELL_M * 1000:g} mm "
+            "cannot be printed well (use larger markers or a dictionary with fewer bits)"
+        )
+    elif cell < WARN_CELL_M:
+        px = 1333.3 * cell / 0.8
+        warnings.append(
+            f"a marker cell is {cell * 1000:.2f} mm ({px:.1f} px at 0.8 m): the detection at "
+            "the far distances is not certain"
+        )
+    if px_per_mm is not None:
+        if not (math.isfinite(px_per_mm) and MIN_PX_PER_MM <= px_per_mm <= MAX_PX_PER_MM):
+            errors.append(
+                f"--px-per-mm {px_per_mm:g}: it must be {MIN_PX_PER_MM:g} to {MAX_PX_PER_MM:g}"
+            )
+        elif cell * 1000 * px_per_mm < 3.0:
+            errors.append(
+                f"--px-per-mm {px_per_mm:g} gives {cell * 1000 * px_per_mm:.1f} px for a marker "
+                f"cell: it must be 3 px or more ({3.0 / (cell * 1000):.2f} or more)"
+            )
+    if bed_mm is not None:
+        w, h = (v * 1000 for v in sheet_size_m(spec, grip_m=grip_m, label=label))
+        bw, bh = bed_mm
+        if not ((w <= bw and h <= bh) or (w <= bh and h <= bw)):
+            warnings.append(
+                f"the sheet is {w:g} mm x {h:g} mm: larger than the print bed of {bw:g} mm x "
+                f"{bh:g} mm"
+            )
+    return errors, warnings
+
+
+def board_label(spec: BoardSpec) -> str:
+    """The text of the label under the board: the numbers that the solve command needs."""
+    return (
+        f"FlopShot ChArUco {spec.cols} x {spec.rows}, square {spec.square_m * 1000:g} mm, "
+        f"marker {spec.marker_m * 1000:g} mm, {spec.dictionary}, legacy "
+        f"{'yes' if spec.legacy else 'no'}"
+    )
+
+
+def sheet_image(
+    spec: BoardSpec, px_per_mm: float = 10.0, *, grip_m: float = 0.0, label: bool = True
+) -> np.ndarray:
+    """The printed sheet as an 8-bit grey image: ``board_image`` with the grip areas at the
+    left and at the right and the label strip under it (``sheet_size_m``)."""
+    board = board_image(spec, px_per_mm)
+    grip = round(grip_m * 1000 * px_per_mm)
+    strip = round(LABEL_M * 1000 * px_per_mm) if label else 0
+    h, w = board.shape
+    out = np.full((h + strip, w + 2 * grip), 255, dtype=np.uint8)
+    out[:h, grip : grip + w] = board
+    if label:
+        text = board_label(spec)
+        font = cv2.FONT_HERSHEY_SIMPLEX
+        (tw, th), _ = cv2.getTextSize(text, font, 1.0, 1)
+        scale = min(3.0 * px_per_mm / th, 0.95 * out.shape[1] / tw)
+        thick = max(1, round(0.25 * px_per_mm))
+        (tw, th), _ = cv2.getTextSize(text, font, scale, thick)
+        x = max(0, (out.shape[1] - tw) // 2)
+        y = h + (strip + th) // 2
+        cv2.putText(out, text, (x, y), font, scale, 0, thick, cv2.LINE_AA)
+    return out
+
+
+def board_svg(spec: BoardSpec, *, grip_m: float = 0.0, label: bool = False) -> str:
     """The board as an SVG document at the exact scale: 1 user unit = 1 mm (``width`` and
     ``height`` in mm). The black areas are rectangles: the black squares and the black cells of
-    each marker."""
+    each marker. ``grip_m`` and ``label``: the sheet of ``sheet_size_m`` (the label is a text
+    element under the board)."""
     pattern = board_pattern(spec)
-    w_m, h_m = spec.outer_size_m
+    w_m, h_m = sheet_size_m(spec, grip_m=grip_m, label=label)
     mm = 1000.0
 
     def f(v: float) -> str:
         return f"{v:.4f}".rstrip("0").rstrip(".")
 
     rects: list[str] = []
+    off_x = grip_m + spec.margin_m
     off = spec.margin_m
     for row in range(spec.rows):
         for col in range(spec.cols):
             if pattern.square_marker[row, col] < 0:
                 rects.append(
-                    f'<rect x="{f((off + col * spec.square_m) * mm)}" '
+                    f'<rect x="{f((off_x + col * spec.square_m) * mm)}" '
                     f'y="{f((off + row * spec.square_m) * mm)}" '
                     f'width="{f(spec.square_m * mm)}" height="{f(spec.square_m * mm)}"/>'
                 )
@@ -294,11 +436,20 @@ def board_svg(spec: BoardSpec) -> str:
             for u in range(n):
                 if pattern.marker_cells[k, v, u] == 0:
                     rects.append(
-                        f'<rect x="{f((off + x0 + u * cell) * mm)}" '
+                        f'<rect x="{f((off_x + x0 + u * cell) * mm)}" '
                         f'y="{f((off + y0 + v * cell) * mm)}" '
                         f'width="{f(cell * mm)}" height="{f(cell * mm)}"/>'
                     )
     body = "\n".join(rects)
+    text = ""
+    if label:
+        words = board_label(spec)
+        size = min(3.0, 0.95 * w_m * mm / (0.55 * len(words)))
+        y = spec.outer_size_m[1] * mm + (LABEL_M * mm + 0.7 * size) / 2
+        text = (
+            f'<text x="{f(w_m * mm / 2)}" y="{f(y)}" font-family="sans-serif" '
+            f'font-size="{f(size)}" text-anchor="middle" fill="black">{words}</text>\n'
+        )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{f(w_m * mm)}mm" '
@@ -306,7 +457,7 @@ def board_svg(spec: BoardSpec) -> str:
         'shape-rendering="crispEdges">\n'
         f"<desc>FlopShot ChArUco board: {board_text_line(spec)}</desc>\n"
         f'<rect x="0" y="0" width="{f(w_m * mm)}" height="{f(h_m * mm)}" fill="white"/>\n'
-        f'<g fill="black" stroke="none">\n{body}\n</g>\n</svg>\n'
+        f'<g fill="black" stroke="none">\n{body}\n</g>\n{text}</svg>\n'
     )
 
 
@@ -320,25 +471,58 @@ def board_text_line(spec: BoardSpec) -> str:
     )
 
 
-def write_board(spec: BoardSpec, folder: Path, *, px_per_mm: float = 10.0) -> dict[str, Path]:
+def png_with_resolution(data: bytes, px_per_mm: float) -> bytes:
+    """The PNG file ``data`` with a ``pHYs`` chunk: the resolution in pixels for each metre.
+    A program that reads the chunk prints the image at its size."""
+    import struct
+    import zlib
+
+    if data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError("not a PNG file")
+    end = 8 + 8 + struct.unpack(">I", data[8:12])[0] + 4
+    ppm = round(px_per_mm * 1000.0)
+    body = b"pHYs" + struct.pack(">IIB", ppm, ppm, 1)
+    chunk = struct.pack(">I", 9) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+    return data[:end] + chunk + data[end:]
+
+
+def write_board(
+    spec: BoardSpec,
+    folder: Path,
+    *,
+    px_per_mm: float = 10.0,
+    grip_mm: float = 0.0,
+    label: bool = True,
+) -> dict[str, Path]:
     """Write ``board.png``, ``board.svg`` and ``board.json`` into ``folder``. Returns the paths.
 
-    The PNG has ``px_per_mm`` pixels for each millimetre and the same value as its resolution
-    (``dpi`` in the text of ``board.json``). The SVG has the exact size in millimetres.
+    The files are the sheet of ``sheet_size_m``: the board with its border, a white grip area
+    of ``grip_mm`` at the left and at the right, and (``label``) a strip under the board with
+    the board numbers. The SVG has the exact size in millimetres. The PNG has ``px_per_mm``
+    pixels for each millimetre and the same value in its resolution chunk (``pHYs``); a
+    program that ignores the chunk prints it at another size. Raises ``ValueError`` for a
+    board that the tool cannot use (``board_problems``).
     """
-    from flopshot.storage.fileio import json_text, write_text_durable
+    from flopshot.storage.fileio import json_text, write_bytes_durable, write_text_durable
 
+    grip_m = grip_mm / 1000.0
+    if not (math.isfinite(grip_m) and grip_m >= 0):
+        raise ValueError("the grip width must be 0 mm or more")
+    errors, _ = board_problems(spec, grip_m=grip_m, label=label, bed_mm=None, px_per_mm=px_per_mm)
+    if errors:
+        raise ValueError("; ".join(errors))
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     png = folder / "board.png"
-    ok, data = cv2.imencode(".png", board_image(spec, px_per_mm))
+    ok, data = cv2.imencode(".png", sheet_image(spec, px_per_mm, grip_m=grip_m, label=label))
     if not ok:
         raise OSError("the board image could not be encoded")
-    png.write_bytes(data.tobytes())
+    write_bytes_durable(png, png_with_resolution(data.tobytes(), px_per_mm))
     svg = folder / "board.svg"
-    write_text_durable(svg, board_svg(spec))
+    write_text_durable(svg, board_svg(spec, grip_m=grip_m, label=label))
     text = folder / "board.json"
     w, h = spec.outer_size_m
+    sw, sh = sheet_size_m(spec, grip_m=grip_m, label=label)
     write_text_durable(
         text,
         json_text(
@@ -348,13 +532,18 @@ def write_board(spec: BoardSpec, folder: Path, *, px_per_mm: float = 10.0) -> di
                 "board": spec.json(),
                 "corners": spec.corners_count,
                 "markers": (spec.cols * spec.rows) // 2,
+                "marker_cell_mm": round(marker_cell_m(spec) * 1000, 4),
                 "outer_size_mm": [round(w * 1000, 4), round(h * 1000, 4)],
+                "grip_mm": grip_mm,
+                "label": label,
+                "sheet_size_mm": [round(sw * 1000, 4), round(sh * 1000, 4)],
                 "png_px_per_mm": px_per_mm,
                 "png_dpi": round(px_per_mm * 25.4, 3),
                 "description": board_text_line(spec),
                 "note": (
                     "The board frame of OpenCV: origin at the outer corner of the squares at "
-                    "the top left (inside the border), x to the right, y down. Measure the "
+                    "the top left (inside the border), x to the right, y down. Only the SVG "
+                    "has an exact scale; the PNG has its resolution in a pHYs chunk. Measure the "
                     "printed board and give the measured square size and marker size to the "
                     "calibration (the scale of the calibration comes only from these numbers)."
                 ),
@@ -365,8 +554,17 @@ def write_board(spec: BoardSpec, folder: Path, *, px_per_mm: float = 10.0) -> di
 
 
 def read_board(path: Path) -> BoardSpec:
-    """A board from ``board.json`` (``write_board``) or from a file with only the numbers."""
+    """A board from ``board.json`` (``write_board``) or from a file with only the numbers.
+    Raises ``ValueError`` for a file that is not valid."""
     import json
 
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    return BoardSpec.from_json(data.get("board", data))
+    try:
+        data = json.loads(Path(path).read_bytes().decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{path} cannot be read as a board file: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a board file")
+    try:
+        return BoardSpec.from_json(data.get("board", data))
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
