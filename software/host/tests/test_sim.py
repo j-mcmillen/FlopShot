@@ -202,9 +202,10 @@ def test_manual_shot_record(sim: SimServer, make_client: ClientFactory) -> None:
     assert shot.radar_us is None and shot.mic_us is None
     assert shot.settings is not None and shot.settings["flash_count"] == 4
     flash = shot.raw["flash"]
-    assert flash == {"count": 4, "width_us": 12, "period_us": 1500, "delay_us": 200}
+    # The default period of firmware 0.6.1 (controller link 9.5): 1750 us.
+    assert flash == {"count": 4, "width_us": 12, "period_us": 1750, "delay_us": 200}
     fl = shot.flash_us
-    assert len(fl) == 4 and all(b - a == 1500 for a, b in zip(fl, fl[1:], strict=False))
+    assert len(fl) == 4 and all(b - a == 1750 for a, b in zip(fl, fl[1:], strict=False))
     open_b = shot.raw["shutter_b"]["open_us"]
     assert fl[0] >= max(shot.raw["shutter_a"]["open_us"], open_b) + 200
     assert shot.flags["flashes_in_exposure"] is True and shot.flags["aborted"] is False
@@ -396,7 +397,7 @@ def test_restart_resets_the_controller(sim: SimServer, make_client: ClientFactor
     sim.restart()
     assert sim.controller.boot != boot and sim.controller.seq == "idle"
     assert sim.controller.clock.now_us() < 1_000_000
-    assert sim.controller.settings["flash_count"] == 3
+    assert sim.controller.settings["flash_count"] == 8  # the default of firmware 0.6.1
 
 
 def test_console_commands_without_number(sim: SimServer, make_client: ClientFactory) -> None:
@@ -422,11 +423,23 @@ def test_synthetic_radar_is_repeatable() -> None:
 
 def test_settings_table() -> None:
     assert set(cfg.ranges()) == set(cfg.default_settings())
-    # Protocol 4 adds mic_blank_after_us (controller link 9.1); protocol 3 does not have it.
-    assert cfg.default_settings()["mic_blank_after_us"] == 1500
+    # Protocol 4 adds mic_blank_after_us (controller link 9.1) and, with firmware 0.6.1,
+    # mic_blank (9.5); protocol 3 does not have them. The defaults: no blank of the microphone.
+    assert cfg.default_settings()["mic_blank_after_us"] == 0
     assert cfg.ranges()["mic_blank_after_us"] == [0, 20_000]
+    assert cfg.default_settings()["mic_blank"] == 0 and cfg.ranges()["mic_blank"] == [0, 1]
     assert "mic_blank_after_us" not in cfg.default_settings(3)
-    assert set(cfg.default_settings(4)) - set(cfg.default_settings(3)) == {"mic_blank_after_us"}
+    assert set(cfg.default_settings(4)) - set(cfg.default_settings(3)) == {
+        "mic_blank_after_us",
+        "mic_blank",
+    }
+    # The defaults of the flash pattern: 8 flashes, 1750 us apart (12 December 2026).
+    assert cfg.default_settings()["flash_count"] == 8
+    assert cfg.default_settings()["flash_period_us"] == 1750
+    s = cfg.default_settings()
+    assert cfg.apply_setting(s, "mic_blank", "1") == 1
+    with pytest.raises(ValueError):
+        cfg.apply_setting(s, "mic_blank", "2")
     s = cfg.default_settings(3)
     with pytest.raises(ValueError):
         cfg.apply_setting(s, "mic_blank_after_us", "300")

@@ -44,10 +44,11 @@ from flopshot.synth.sets.build import (
     write_sets,
 )
 from flopshot.synth.sets.plan import DISTANCES_M, SCALES, SETS, SIZES, plan_set
-from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PROFILES, Profile
+from flopshot.synth.sets.profiles import DEFAULT_PROFILE, PLAIN_NAME_PROFILE, PROFILES, Profile
 
 __all__ = [
     "DEFAULT_PROFILE",
+    "PLAIN_NAME_PROFILE",
     "DISTANCES_M",
     "PROFILES",
     "SCALES",

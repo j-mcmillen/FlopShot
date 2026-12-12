@@ -315,13 +315,13 @@ def test_flash_count_pass() -> None:
 
 
 def test_flash_count_wrong_number() -> None:
-    record = sim_record()
+    record = sim_record()  # the default of firmware 0.6.1: 8 flashes
     record["flash_us"] = record["flash_us"][:2]
     r = one(make_input(record), "flash_count")
-    assert not r["pass"] and r["value"] == 2 and r["text"] == "2 flashes of 3."
+    assert not r["pass"] and r["value"] == 2 and r["text"] == "2 flashes of 8."
     record["flash_us"] = record["flash_us"][:1]
     r = one(make_input(record), "flash_count")
-    assert not r["pass"] and r["value"] == 1 and r["text"] == "1 flash of 3."
+    assert not r["pass"] and r["value"] == 1 and r["text"] == "1 flash of 8."
     r = one(make_input(sim_record(flash_count=1)), "flash_count")
     assert r["pass"] and r["text"] == "1 flash of 1."
 
@@ -331,7 +331,7 @@ def test_flash_count_with_firmware_error() -> None:
     assert record["flash_error"]
     r = one(make_input(record), "flash_count")
     assert not r["pass"] and r["value"] == 0
-    assert r["text"].startswith("0 flashes of 3. Firmware: ")
+    assert r["text"].startswith("0 flashes of 8. Firmware: ")  # the default: 8 flashes
     # flash_error set but the count is right: still a fail.
     record = sim_record()
     record["flash_error"] = "test"
@@ -350,7 +350,7 @@ def test_flash_count_for_more_camera_triggers() -> None:
     assert not one(make_input(record), "flash_count")["pass"]
     record["flash_us"] = record["flash_us"] * 2
     r = one(make_input(record), "flash_count")
-    assert r["pass"] and r["text"] == "6 flashes of 6."
+    assert r["pass"] and r["text"] == "16 flashes of 16."  # 2 triggers x 8 flashes (the default)
 
 
 def test_flash_count_without_data() -> None:

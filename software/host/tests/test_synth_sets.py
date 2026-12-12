@@ -26,7 +26,7 @@ from flopshot.synth.cli import main as synth_main
 from flopshot.synth.geometry import place_unit
 from flopshot.synth.sets import DISTANCES_M, PROFILES, SETS, jobs, plan_set
 from flopshot.synth.sets import plan as plans
-from flopshot.synth.sets.build import INDEX_FILE, moved_geometry, session_spec, write_job
+from flopshot.synth.sets.build import INDEX_FILE, moved_geometry, session_spec, set_label, write_job
 from flopshot.synth.sets.clubs import CLUB_DATA, CLUB_GROUPS
 from flopshot.synth.sets.manifest import (
     environment,
@@ -37,6 +37,7 @@ from flopshot.synth.sets.manifest import (
     read_json,
 )
 from flopshot.synth.sets.profiles import (
+    DEFAULT_PROFILE,
     SAFETY_FLASHES_MAX,
     SAFETY_PERIOD_MIN_US,
     Profile,
@@ -64,9 +65,20 @@ ISSUE_SETS = {
 
 @pytest.fixture(scope="module")
 def ci_out(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The ``ci`` size of all the sets, default profile, three distances, from the command."""
+    """The ``ci`` size of all the sets, the profile of the command without ``--profile``
+    (``study``), three distances, from the command."""
     out = tmp_path_factory.mktemp("sets") / "out"
     assert synth_main(["sets", str(out), "--size", "ci"]) == 0
+    return out
+
+
+@pytest.fixture(scope="module")
+def ci_default_out(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``ci`` size of one set of the profile ``default`` (3 flashes, 1500 us apart), three
+    distances, from the command: the suite still checks this profile against the manifest."""
+    out = tmp_path_factory.mktemp("sets-default") / "out"
+    args = ["sets", str(out), "--size", "ci", "--profile", "default", "--set", "difficult-out"]
+    assert synth_main(args) == 0
     return out
 
 
@@ -192,11 +204,14 @@ def test_each_ci_set_twice_gives_the_same_bytes(ci_out: Path, tmp_path: Path) ->
                 assert (session.folder / p.relative_to(first)).read_bytes() == p.read_bytes()
 
 
-def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> None:
+def _hashes_agree_with_the_manifest(out: Path) -> int:
+    """Checks the spec hash of each session of ``out`` against the manifest, and the pixel and
+    file hashes if the manifest has them for this platform. Returns the number of sessions
+    with pixel hashes."""
     manifest = load_manifest()
     key = platform_key()
     found = 0
-    for k, e in _index(ci_out).items():
+    for k, e in _index(out).items():
         m = manifest["sessions"][k]
         assert e["spec"] == m["spec"]
         if key in (m.get("pixels") or {}):
@@ -205,31 +220,52 @@ def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> No
             env = manifest["platforms"][key]
             if env["generator_version"] == environment()["generator_version"]:
                 assert e["files"] == m["files"][key], k
-    if not found:
-        pytest.skip(f"the manifest has no pixel hashes for {key}")
+    return found
+
+
+def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> None:
+    if not _hashes_agree_with_the_manifest(ci_out):
+        pytest.skip(f"the manifest has no pixel hashes for {platform_key()}")
+
+
+def test_a_ci_set_of_the_profile_default_agrees_with_the_manifest(ci_default_out: Path) -> None:
+    """The profile ``default`` keeps the names without a profile text (the manifest keys, the
+    session names and the set of the synthetic mark), and its spec hashes are in the manifest."""
+    index = _index(ci_default_out)
+    assert {e["profile"] for e in index.values()} == {"default"}
+    assert sorted(index) == [
+        f"ci/default/difficult-out/{d:.2f}m/difficult-out-{d:.2f}m" for d in DISTANCES_M
+    ]
+    for e in index.values():
+        assert e["name"] == f"difficult-out-{e['distance_m']:.2f}m"
+        (session_json,) = (ci_default_out / e["folder"]).glob("session.json")
+        mark = json.loads(session_json.read_text(encoding="utf-8"))["synthetic"]
+        assert mark["set"] == "difficult-out" == set_label("difficult-out", "default")
+    # The spec hashes always; the pixel and file hashes on a platform of the manifest (CI).
+    _hashes_agree_with_the_manifest(ci_default_out)
 
 
 def test_verify_passes_and_finds_a_changed_file(ci_out: Path, tmp_path: Path, capsys) -> None:
     out = tmp_path / "copy"
-    shutil.copytree(ci_out / "default" / "chips", out / "default" / "chips")
+    shutil.copytree(ci_out / "study" / "chips", out / "study" / "chips")
     index = read_json(ci_out / INDEX_FILE)
     index["sessions"] = {k: v for k, v in index["sessions"].items() if v["set"] == "chips"}
     (out / INDEX_FILE).write_text(json.dumps(index), encoding="utf-8")
     assert synth_main(["sets", str(out), "--verify"]) == 0
     assert "3 of 3 sessions pass." in capsys.readouterr().out
-    truth = next((out / "default" / "chips" / "0.60m").rglob("truth.json"))
+    truth = next((out / "study" / "chips" / "0.60m").rglob("truth.json"))
     truth.write_bytes(truth.read_bytes().replace(b'"record": 1', b'"record": 1 '))
     assert synth_main(["sets", str(out), "--verify"]) == 1
     text = capsys.readouterr().out
-    assert "FAIL ci/default/chips/0.60m/chips-0.60m" in text
+    assert "FAIL ci/study/chips/0.60m/chips-0.60m-study" in text
     assert "the files changed after the run" in text
 
 
 def test_a_second_run_does_not_write_the_sessions_again(ci_out: Path, capsys) -> None:
-    before = sorted(p.name for p in (ci_out / "default" / "chips" / "0.50m").iterdir())
+    before = sorted(p.name for p in (ci_out / "study" / "chips" / "0.50m").iterdir())
     assert synth_main(["sets", str(ci_out), "--size", "ci", "--set", "chips"]) == 0
     assert "in the index, not written again" in capsys.readouterr().out
-    assert sorted(p.name for p in (ci_out / "default" / "chips" / "0.50m").iterdir()) == before
+    assert sorted(p.name for p in (ci_out / "study" / "chips" / "0.50m").iterdir()) == before
 
 
 def test_bad_arguments(tmp_path: Path) -> None:
@@ -245,7 +281,7 @@ def test_the_set_name_is_in_the_synthetic_mark(ci_out: Path) -> None:
     for e in _index(ci_out).values():
         (session_json,) = (ci_out / e["folder"]).glob("session.json")
         mark = json.loads(session_json.read_text(encoding="utf-8"))["synthetic"]
-        assert mark["set"] == e["set"]
+        assert mark["set"] == set_label(e["set"], e["profile"])
         assert mark["generator"] == "flopshot-synth"
 
 
@@ -290,14 +326,32 @@ def test_the_patterns_are_in_the_range_of_the_safety_calculation() -> None:
             assert min(np.diff(offsets), default=SAFETY_PERIOD_MIN_US) >= SAFETY_PERIOD_MIN_US
 
 
-def test_the_default_profile_is_the_firmware_default_pattern(ci_out: Path) -> None:
+def test_the_default_profile_is_the_pattern_of_8_flashes(ci_out: Path) -> None:
+    """``flopshot-synth sets`` without ``--profile``: the profile ``study`` (8 flashes, 1750 us
+    apart, 2 before the impact and 6 after it, the decided arrangement)."""
+    assert DEFAULT_PROFILE == "study"
     for e in _entries(ci_out, "full-driver"):
+        assert e["profile"] == "study"
         for t in _truths(ci_out, e):
             starts = t["times"]["flash_us"]
-            assert len(starts) == 3 and np.diff(starts).tolist() == [1500, 1500]
-            assert [f["width_us"] for f in t["flashes"]] == [12, 12, 12]
-            assert [f["at_rest"] for f in t["flashes"]] == [True, False, False]
-            assert t["rig"]["baseline_m"] == pytest.approx(0.10)
+            assert len(starts) == 8 and np.diff(starts).tolist() == [1750] * 7
+            assert [f["width_us"] for f in t["flashes"]] == [12] * 8
+            assert [f["at_rest"] for f in t["flashes"]] == [True, True, *[False] * 6]
+            assert t["rig"]["baseline_m"] == pytest.approx(0.25)
+
+
+def test_the_profile_default_is_the_firmware_default_pattern() -> None:
+    """The profile with the name ``default`` stays: the model rig and 3 flashes, 1500 us apart,
+    1 before the impact. Its set names have no profile text."""
+    job = jobs(sets=["full-driver"], profiles=["default"], size="ci", distances=[0.6])[0]
+    spec = job.spec()
+    assert spec.set_name == "full-driver"
+    for item in spec.items:
+        assert item.pattern.count == 3 and item.pattern.period_us == 1500
+        rest = [f for f in item.pattern.flashes() if f.end_us <= item.shot.impact_us]
+        assert len(rest) == 1
+    rig, _ = unit(PROFILES["default"], 0.6)
+    assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.10)
 
 
 def test_club_cover_reaches_the_ball_image(ci_out: Path) -> None:
@@ -374,14 +428,26 @@ def _inside(img: dict[str, Any], w: int, h: int) -> bool:
     )
 
 
-def test_a_ball_goes_out_of_the_frame(ci_out: Path) -> None:
-    for e in _entries(ci_out, "difficult-out"):
-        for t in _truths(ci_out, e):
+@pytest.mark.parametrize("profile", ["study", "default"])
+def test_a_ball_goes_out_of_the_frame(profile: str, ci_out: Path, ci_default_out: Path) -> None:
+    out = ci_out if profile == "study" else ci_default_out
+    entries = _entries(out, "difficult-out")
+    assert {e["profile"] for e in entries} == {profile} and len(entries) == len(DISTANCES_M)
+    for e in entries:
+        for t in _truths(out, e):
             w, h = t["rig"]["cameras"]["a"]["width_px"], t["rig"]["cameras"]["a"]["height_px"]
             moving = [f for f in t["flashes"] if not f["at_rest"]]
             assert len(moving) > 2
             assert not all(_inside(moving[-1]["cameras"][c], w, h) for c in "ab")
-            assert all(_inside(f["cameras"][c], w, h) for f in moving[:-1] for c in "ab")
+            # The profile study has 6 flashes after the impact: a fast ball can go out before
+            # the last flash. In each camera the first ball image after the impact is inside,
+            # and after the first image that is not fully inside, no later image is inside
+            # (once out, the ball stays out).
+            for c in "ab":
+                inside = [_inside(f["cameras"][c], w, h) for f in moving]
+                assert inside[0], (e["name"], c)
+                first_out = inside.index(False) if False in inside else len(inside)
+                assert not any(inside[first_out:]), (e["name"], c, inside)
 
 
 def test_tee_positions_are_away_from_the_centre_and_in_view(ci_out: Path) -> None:
@@ -451,7 +517,7 @@ def test_the_ci_sets_run_through_the_benchmark(ci_out: Path, tmp_path: Path) -> 
     with (report / "summary.csv").open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     groups = {(r["group_kind"], r["group"]) for r in rows}
-    assert {g for k, g in groups if k == "set"} == ISSUE_SETS
+    assert {g for k, g in groups if k == "set"} == {f"{s}-study" for s in ISSUE_SETS}
     assert {g for k, g in groups if k == "distance"} == {"0.50 m", "0.60 m", "0.70 m"}
     shots = sum(len(_truths(ci_out, e)) for e in _index(ci_out).values())
     total = [r for r in rows if r["group_kind"] == "all" and r["key"] == "ball_speed_mps"]

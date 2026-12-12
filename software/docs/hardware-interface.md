@@ -14,7 +14,7 @@ If this document and the hardware specifications are different, the hardware spe
 
 ## 2. Status
 
-The controller firmware exists at version 0.6.0 (11 December 2026). The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
+The controller firmware exists at version 0.6.1 (12 December 2026). The file [the firmware README](../firmware/README.md) gives its status. No person operated the strobe, the camera or the radar functions on hardware at this time.
 No board exists at this time. The first boards of revision N are ordered (6 December 2026).
 No person made a test of the rules in this document.
 
@@ -117,7 +117,7 @@ No person measured these values on a board.
 - The microphone gets the sound after a delay. Sound moves 343 metres in one second.
 - The firmware sends the time of the first edge without a correction. The computer software subtracts the sound delay, because it has the distance between the ball and the microphone.
 - With a start from the radar, the sound of the impact can come during a flash or in the 1.5 milliseconds after it. The firmware ignores the pin during this time. The time of the microphone in the record is then late, or the record has no time. Measure on the first board if a flash causes false edges. If it does not, decrease this time.
-- Firmware 0.6.0 ignores the pin only near each flash of a shot: from 20 microseconds before the planned start of each flash to 200 microseconds plus the flash width plus the setting `mic_blank_after_us` after it. Between the flashes, the firmware accepts the edges. The default of `mic_blank_after_us` is 1500 microseconds. The shot record shows the first ignored edge (`mic_blank_us`). Thus the computer knows when the time of the microphone is possibly late. The [controller link document](controller-link.md), section 9, gives the rules. These values are first values. No person measured them.
+- Firmware 0.6.0 ignores the pin only near each flash of a shot: from 20 microseconds before the planned start of each flash to 200 microseconds plus the flash width plus the setting `mic_blank_after_us` after it. Between the flashes, the firmware accepts the edges. The default of `mic_blank_after_us` is 1500 microseconds. Firmware 0.6.1 has the setting `mic_blank`: its default is 0, and then the firmware does not ignore the pin (owner decision of 12 December 2026: measure on the first board if a flash disturbs the microphone; controller link, section 9.5). With `mic_blank` 1 the rule above applies, and the default of `mic_blank_after_us` is 0. The shot record shows the first ignored edge (`mic_blank_us`). Thus the computer knows when the time of the microphone is possibly late. The [controller link document](controller-link.md), section 9, gives the rules. These values are first values. No person measured them.
 
 ### 5.2 Cameras (GPIO17, GPIO11, GPIO15, GPIO16)
 
@@ -128,7 +128,7 @@ No person measured these values on a board.
 - To trigger the two cameras at the same time, set the two pins with one write to the output register.
 - Keep the two pins low when the cameras are idle.
 - The camera uses the external trigger only in its trigger mode. The software on the computer sets this mode with the flag (Auto or Manual) of the UVC control "Focus". The meaning of the flag depends on the camera model (host software, `flopshot/cameras/models.py`): for the U20CAM-9281M (USB 32E4:9281) the trigger mode is Focus Manual (camera datasheet, section 3.1); for the 0C45:636D cameras it is Focus Auto (measured on 11 December 2026: Focus Auto stops the frames; not yet proven with a trigger signal).
-- Set the exposure of the camera manually.
+- Set the exposure of the camera manually. It must contain all the flashes of a shot: `flash_delay_us` + (`flash_count` - 1) x `flash_period_us` + `flash_width_us` or more, plus a margin for the delay of the first flash (estimate 20 us to 100 us). With the defaults of firmware 0.6.1 (8 flashes, 1750 us apart, 12 us, `flash_delay_us` 200 us) this is 12 462 us or more ([the controller link](controller-link.md), section 9.5).
 - The delay between the trigger and the exposure of the camera is not known at this time. Measure it on the first board before you write the camera timing.
 - GPIO15 and GPIO16 are the strobe signals of camera A and camera B. Each signal is low while the shutter of that camera is open.
 - The signal is high when the shutter is closed and when no camera is connected. The board has the pull-up resistors. Do not use the internal pull-up or pull-down of the pins.
@@ -186,6 +186,6 @@ These rules come from the design review of revision M:
   - Version with a CP2102 bridge: the two sockets are in the opposite positions.
 - The pin sequence in section 3 agrees with the pin sheet of the seller. Before you install a controller board on the timing and strobe board, read its pin labels again.
 - Measure the camera trigger delay on the first board.
-- Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6. For the microphone, set the firmware setting `mic_blank_after_us` (firmware 0.6.0). Also measure the time from the command to the start of the first flash of a shot (the firmware uses a margin of 200 microseconds).
+- Measure the false signals that a flash causes in the microphone trigger and in the radar data. Then set the times in section 5.1 and section 6. For the microphone: if a flash causes false edges, set the firmware setting `mic_blank` to 1 (firmware 0.6.1) and set `mic_blank_after_us` (firmware 0.6.0). Also measure the time from the command to the start of the first flash of a shot (the firmware uses a margin of 200 microseconds).
 - Find the level of the camera strobe signal that shows an open shutter.
-- The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 4 with firmware 0.6.0). The capture app in `software/host` uses them. It was tested with the simulated controller only: no person connected it to a board at this time.
+- The messages between the controller firmware and the computer software are in [the controller link document](controller-link.md) (protocol version 4 with firmware 0.6.0 and 0.6.1). The capture app in `software/host` uses them. It was tested with the simulated controller only: no person connected it to a board at this time.
