@@ -106,7 +106,9 @@ class CalibrationSettings:
     min_tilted_views: int = 3
     min_axis_tilt_deg: float = 15.0
     #: The board distances must cover this range (m) for each camera; else a warning.
-    min_distance_range_m: float = 0.15
+    #: 0.25 m: a plan with all the boards at 0.6 m from the camera that they face gives 0.18 m
+    #: (the other camera sees them nearer or farther); the plan of section 4.1 gives 0.4 m.
+    min_distance_range_m: float = 0.25
     #: Reprojection error of each camera (px): warning above the first, refusal above the second.
     rms_warning_px: float = 0.3
     rms_limit_px: float = 0.5
