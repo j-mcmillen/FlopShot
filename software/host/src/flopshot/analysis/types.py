@@ -9,8 +9,9 @@ step (section 8.2). Task V4-T3 (issue #85) adds the output types of the position
 Task V4-T4 (issue #86) adds the output of the fit (``BallFit``, ``FitResidual``, ``FitChecks``,
 section 8.4), of the reference step (``LaunchAngles``, section 8.5), the value types of the
 quality step (``ShotValue``, ``QualityFlag``, ``Quality``, section 8.8) and ``AnalysisResult``
-(section 12.2). Task V4-T8 (issue #150) adds ``SpinResult`` (section 8.7). The later tasks of
-Vision 4 add the other types of section 8 here (section 12.1).
+(section 12.2). Task V4-T8 (issue #150) adds ``SpinResult`` (section 8.7). Task V6-T2 (issue
+#95) adds the output of the club step (``ClubMethod``, ``ClubReason``, ``ClubPosition``,
+``ClubResult``, section 8.6).
 
 Conventions (section 6.1): each type is a frozen data class with slots. The image coordinates
 are pixels: ``x`` to the right, ``y`` down, (0, 0) at the centre of the top-left pixel
@@ -696,6 +697,70 @@ class SpinResult:
     model_club: str | None = None
 
 
+# --- The output of the club step (section 8.6) --------------------------------------------------
+
+#: The method of the club speed (section 8.6; task V6-T2). ``"stereo"``: the club points from
+#: the two cameras. ``"ball_depth"``: the club points from one camera, at the depth of the ball
+#: at rest (assumption A8). ``"none"``: no club speed. ``"stereo"`` and ``"ball_depth"`` are also
+#: the values of ``method`` in ``analysis.json``.
+ClubMethod = Literal["stereo", "ball_depth", "none"]
+
+#: Why the club step gives no club speed (section 8.6, cases that fail). ``no_ball_at_rest``: no
+#: association or no ball at rest. ``no_launch``: not used as a failure by this version (without
+#: a launch time the step selects the club images by position only). ``few_club_images``: fewer
+#: than 2 usable club images before the impact in each camera. ``no_lens``, ``no_pose``,
+#: ``parallel``, ``behind_camera``: as ``PositionFailureReason``. ``epipolar``: a stereo club
+#: point fails the epipolar check. ``non_finite``: a value is not a finite number.
+ClubReason = Literal[
+    "no_ball_at_rest",
+    "no_launch",
+    "few_club_images",
+    "no_lens",
+    "no_pose",
+    "parallel",
+    "behind_camera",
+    "epipolar",
+    "non_finite",
+]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ClubPosition:
+    """One club point in the unit frame (section 8.6 step 2)."""
+
+    flash: int
+    t_us: float
+    #: The club point (x, y) in px in each camera that gave it.
+    image_points: Mapping[Camera, tuple[float, float]]
+    p_unit_m: np.ndarray
+    p_unit_cov: np.ndarray | None
+    method: Literal["stereo", "ball_depth"]
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class ClubResult:
+    """The output of step 6 (section 8.6)."""
+
+    club_speed_mps: float | None = None
+    club_speed_sigma_mps: float | None = None
+    method: ClubMethod = "none"
+    impact_us: float | None = None
+    mic_impact_us: float | None = None
+    mic_difference_us: float | None = None
+    radar_club_difference: float | None = None
+    radar_ball_difference: float | None = None
+    # Additions (not in analysis.json):
+    impact_sigma_us: float | None = None
+    #: The camera of ``"ball_depth"``.
+    camera: Camera | None = None
+    v_unit_mps: np.ndarray | None = None
+    positions: tuple[ClubPosition, ...] = ()
+    #: The club images before the impact that the step selected in each camera.
+    images_before: Mapping[Camera, int] = field(default_factory=dict)
+    reason: ClubReason | None = None
+    text: str = ""
+
+
 # --- The output of the quality step (section 8.8) -----------------------------------------------
 
 #: The shot data keys, in the sequence of shot record format section 12.5.
@@ -800,8 +865,9 @@ class AnalysisResult:
     positions: BallPositions | None
     fit: BallFit | None
     angles: LaunchAngles | None
-    #: The club step (task V6-T1) does not exist yet: None.
-    club: object | None = None
+    #: Step 6 (section 8.6, task V6-T2): the club speed and the impact time. ``None`` if no
+    #: club step ran.
+    club: ClubResult | None = None
     #: Step 7 (section 8.7): the spin model (task V4-T8) until Vision 8 measures the spin.
     #: ``None`` if no spin step ran (no ball speed or no VLA).
     spin: SpinResult | None = None
