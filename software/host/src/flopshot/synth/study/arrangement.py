@@ -22,6 +22,7 @@ user puts the unit so that the tee is ``tee_margin_m`` from the left edge of the
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -160,14 +161,96 @@ def place(
     """
     if view_centre_x_m is not None:
         return _place(arr, distance_m, view_centre_x_m, sensor)
+
+    def build(x_c: float) -> tuple[StereoRig, SessionGeometry]:
+        p = _place(arr, distance_m, x_c)
+        return p.rig, p.geometry
+
+    return _place(arr, distance_m, _fit_view_centre(build, tee_margin_m), sensor)
+
+
+def _fit_view_centre(
+    build: Callable[[float], tuple[StereoRig, SessionGeometry]], tee_margin_m: float
+) -> float:
+    """The centre of the baseline along the target line (fixture X) that puts the left edge of
+    the common view ``tee_margin_m`` behind the tee (fixed-point iterations; the common view
+    moves with the unit). ``build(x_c)`` gives the rig and the geometry for a centre ``x_c``."""
     x_c = 0.15
     for _ in range(8):
-        p = _place(arr, distance_m, x_c)
-        lo, _hi = common_view_x(p.rig, p.geometry)
+        lo, _hi = common_view_x(*build(x_c))
         if not math.isfinite(lo):
-            return p
+            return x_c
         step = -tee_margin_m - lo
         x_c += step
         if abs(step) < 1e-5:
             break
-    return _place(arr, distance_m, x_c, sensor)
+    return x_c
+
+
+#: The rig frame in the fixture frame (columns): rig x along fixture +X (toward the target for
+#: a right-handed player), rig y down (fixture -Z), rig z toward the target line (fixture +Y).
+_R_FIXTURE_RIG = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+
+
+def rig_frame(rig: StereoRig) -> np.ndarray:
+    """``R_rig_unit`` (3 x 3): the rows are the axes of the rig frame in the unit frame.
+
+    Rig x: along the baseline, from camera A to camera B. Rig z: the mean direction of the two
+    optical axes, made perpendicular to the baseline. Rig y = z x x (down for upright cameras).
+    For the arrangements of this module (``_place``) the rig frame is the frame of ``_place``:
+    the baseline along the target line and the two optical axes symmetric about rig z. For a
+    measured rig the two cameras are not symmetric; this frame is then the mean of the two.
+    """
+    t = np.asarray(rig.t_unit_cam_b, dtype=np.float64)
+    b = float(np.linalg.norm(t))
+    if b <= 0.0:
+        raise ValueError("camera B must not be at the position of camera A")
+    x = t / b
+    z = np.array([0.0, 0.0, 1.0]) + rig.R_unit_cam_b[:, 2]
+    z = z - float(z @ x) * x
+    nz = float(np.linalg.norm(z))
+    if nz < 1e-6:
+        raise ValueError("the optical axes are along the baseline")
+    z /= nz
+    y = np.cross(z, x)
+    return np.stack([x, y, z])
+
+
+def _place_rig(
+    rig: StereoRig, r_rig_unit: np.ndarray, distance_m: float, x_c: float, height_m: float
+) -> SessionGeometry:
+    b = float(np.linalg.norm(rig.t_unit_cam_b))
+    x_a = x_c - b / 2.0
+    lat2 = distance_m**2 - x_a**2 - height_m**2
+    if lat2 <= 0:
+        raise ValueError("the distance is too small for this placement")
+    a = np.array([x_a, -math.sqrt(lat2), height_m])
+    r_unit_fixture = (_R_FIXTURE_RIG @ r_rig_unit).T
+    return SessionGeometry(r_unit_fixture, -r_unit_fixture @ a)
+
+
+def place_rig(
+    rig: StereoRig,
+    distance_m: float,
+    *,
+    height_m: float = HEIGHT_M,
+    tee_margin_m: float = TEE_MARGIN_M,
+    view_centre_x_m: float | None = None,
+) -> SessionGeometry:
+    """The session geometry of a given rig (for example a measured rig) at ``distance_m``.
+
+    The placement of ``place`` for a rig that is not an ``Arrangement``: the rig frame
+    (``rig_frame``) is level, the baseline is along the target line with camera B toward the
+    target, rig z goes horizontally toward the target line, and the centre of the baseline is
+    ``height_m`` above the mat. Without ``view_centre_x_m``, the unit moves along the target
+    line so that the left edge of the common view is ``tee_margin_m`` behind the tee. The rig
+    must have the full image size (1280 x 800; ``common_view_x``). For the rig of an
+    arrangement this gives the geometry of ``place``.
+    """
+    r_rig_unit = rig_frame(rig)
+    if view_centre_x_m is None:
+        view_centre_x_m = _fit_view_centre(
+            lambda x_c: (rig, _place_rig(rig, r_rig_unit, distance_m, x_c, height_m)),
+            tee_margin_m,
+        )
+    return _place_rig(rig, r_rig_unit, distance_m, view_centre_x_m, height_m)
