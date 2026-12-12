@@ -11,11 +11,14 @@ module.
 - The unit frame is camera frame A: ``p_unit = R_unit_cam_b @ p_cam_b + t_unit_cam_b`` (the
   convention of ``StereoRig``). Baseline 245.6 mm. The size of the target square (23.90 mm) is
   in ``t_unit_cam_b``. Fit RMS 0.23 px for each camera, 0.31 px for the stereo fit, 20 pairs.
-- The source gives the rotation with 10 digits. ``MEASURED_R_UNIT_CAM_B`` is the nearest exact
-  rotation (SVD): ``StereoRig`` checks the orthogonality to 1e-9.
+- The source gives the rotation with 10 digits. ``measured_R_unit_cam_b`` gives the nearest
+  exact rotation (SVD): ``StereoRig`` checks the orthogonality to 1e-9.
 
-The synthetic images of a measured unit have the distortion of the real lenses (approximately
-130 px at the corners of the image). The session geometry comes from
+The synthetic images of a measured unit have the distortion of the real lenses (70 px to 140 px
+between the distorted and the pinhole position at the corners of the image). In the image the
+undistorted radius (``r`` of the normalised coordinates) is 0.72 or less; the radial function
+of each lens increases monotonically far beyond this (tested to ``r`` = 3). The session
+geometry comes from
 ``flopshot.synth.study.arrangement.place_rig``: the placement of the study for this rig.
 """
 

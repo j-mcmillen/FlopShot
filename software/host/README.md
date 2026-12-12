@@ -315,6 +315,16 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
 The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
 
+The option `--unit` selects the cameras. The same seed gives the same shot data for each unit.
+
+| `--unit` | The cameras |
+| --- | --- |
+| `nominal` (the default) | The rig of the model: the nominal lens (f = 1333.3 px, the image centre in the middle, no distortion), camera B parallel to camera A, `--baseline` (0.10 m) toward the target, the unit placed with `place_unit`. |
+| `study` | The nominal lens in the arrangement of the shot set profile `study` (0.25 m between the cameras, each camera turned 11.8 degrees toward the other), placed as the study places it. |
+| `measured` | The measured unit of the owner (`flopshot.synth.measured`): the lens of each camera with its distortion (70 px to 140 px at the corners of the image) and the measured position of camera B (baseline 245.6 mm, the cameras turned 12.0 and 10.8 degrees). The values are FIRST values: the first stereo calibration, in room light without the 850 nm filters (issue #75, comment of 12 December 2026). A later measurement replaces them in `flopshot/synth/measured.py` only. The unit is placed as the study places a rig (`place_rig`): the baseline level and along the target line, the mean direction of the two optical axes level, the left edge of the common view 0.08 m behind the tee. |
+
+`--baseline` is only for `--unit nominal`. With `--scale`, the measured lenses scale with the image (the same view; the distortion coefficients do not change). `truth.json` keeps the rig with the lens of each camera (shot record format, section 13): `flopshot-analyse --calibration synthetic` and the benchmark then give the measured lens with its distortion to the analysis. `--unit` does not change the shot sets of `flopshot-synth sets`.
+
 ### Make the shot sets (flopshot-synth sets)
 
     uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
