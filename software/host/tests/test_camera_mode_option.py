@@ -97,3 +97,30 @@ def test_flopshot_record_rotation_and_stream_focus_options() -> None:
     assert cameras["a"].layer.config.stream_focus == "manual"
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["--port", "COM5", "--rotation-b", "90"])
+
+
+def test_the_app_factory_reads_the_rotations_at_each_session_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import flopshot.core.app as core_app
+    import flopshot.link.transport as transport
+
+    class Store:
+        def __init__(self) -> None:
+            self.values: dict[str, Any] = {"cameras/a/rotation": "180"}
+
+        def value(self, key: str, defaultValue: Any = None) -> Any:  # noqa: N803 (Qt name)
+            return self.values.get(key, defaultValue)
+
+    got: list[dict[str, int] | None] = []
+    monkeypatch.setattr(
+        ui_app, "real_cameras", lambda options, rotations=None: got.append(rotations)
+    )
+    monkeypatch.setattr(transport, "TcpTransport", lambda host, port: None)
+    monkeypatch.setattr(core_app, "CaptureApp", lambda *args, **kwargs: None)
+    store = Store()
+    factory, _ = ui_app.make_factory(ui_app.AppOptions(tcp="127.0.0.1:7878"), store)
+    factory(None, [])
+    store.values["cameras/b/rotation"] = 180  # changed in the Cameras tab during the session
+    factory(None, [])
+    assert got == [{"a": 180, "b": 0}, {"a": 180, "b": 180}]

@@ -138,8 +138,9 @@ def test_run_app_with_the_simulator(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     closed: list[bool] = []
     real_factory = ui_app.make_factory
 
-    def factory(options: ui_app.AppOptions) -> Any:
-        make, cleanup = real_factory(options)
+    def factory(options: ui_app.AppOptions, given_store: Any = None) -> Any:
+        assert given_store is store  # run_app gives its preference store (camera rotations)
+        make, cleanup = real_factory(options, given_store)
         return make, lambda: (cleanup(), closed.append(True))
 
     monkeypatch.setattr(ui_app, "make_factory", factory)
