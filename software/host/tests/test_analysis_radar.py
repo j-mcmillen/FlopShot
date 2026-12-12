@@ -183,14 +183,14 @@ def test_the_ball_speed_that_is_found_is_inside_2_percent(results, profile, dist
 @pytest.mark.parametrize("distance", DISTANCES)
 def test_the_club_speed_has_the_measured_arc_bias(results, profile, distance):
     # The 3 % target of section 8.10 is NOT met: the arc of the club head is not the straight
-    # line of the pass-by model (section 8.10, "Results": with 100 cases, 55 to 88 inside 3 %,
-    # the 95th percentile of |error| 3.4 % to 5.5 %, the bias +1.2 % to +2.4 %). This test keeps
-    # the measured state with fewer cases: the club is found, the bias is positive and less
-    # than 4 %, and 80 % of the cases are inside 6 %.
+    # line of the pass-by model (section 8.10, "Results": with 100 cases, 66 to 91 inside 3 %,
+    # the 95th percentile of |error| 3.1 % to 5.1 %, the bias +0.5 % to +1.6 %). This test keeps
+    # the measured state with fewer cases: the club is found, the bias is less than 3 %, and
+    # 80 % of the cases are inside 6 %.
     rows = results[0][(profile, distance)]
     e = _errors(rows, "club")
     assert len(e) >= math.ceil(0.95 * len(rows))
-    assert 0.0 < float(np.mean(e[:, 0])) < 0.04
+    assert abs(float(np.mean(e[:, 0]))) < 0.03
     assert int((np.abs(e[:, 0]) < 0.06).sum()) >= math.floor(0.8 * len(rows))
 
 
@@ -331,7 +331,8 @@ def test_noise_only_gives_no_values():
 
 def test_a_short_track_gives_the_reason_few_points():
     c = gen.acceptance_case("study", 0.5, 2)
-    r = _speeds(c, club_track_us=4500.0)
+    # 1.5 ms before the start of the blanked flashes: 2 or 3 windows.
+    r = _speeds(c, club_track_us=1500.0)
     assert r.values.club_speed_mps is None
     assert r.club.reason in {"few_points", "no_data"}
 

@@ -19,12 +19,14 @@ The method (section 8.10):
    the peaks that are at most ``rival_level_db`` below the strongest peak, the point of the track
    is the one with the largest ``|f|``: the fastest strong reflector (after the impact the ball is
    faster than the club, smash factor > 1.1; before it the club head is faster than the hands).
-5. The club track has the windows from ``impact_hint - club_track_us`` to the hint. The ball track
-   has the windows from the hint to ``hint + ball_track_us``. Without a hint, the split is the
-   middle of the longest blanked interval inside the data (the flash sequence is around the
-   impact), and the club track counts back from the start of that interval; without such an
-   interval, the time of the smallest ``|f|`` near the strongest window. Of each track, the fit uses the longest run in which ``|f|`` changes by
-   ``track_jump_hz`` or less from one point to the next (one isolated spike is removed first).
+5. The club track has the windows from ``T - club_track_us`` to the hint, with T the start of the
+   blanked interval of the impact (if the hint is in one; else the hint). The ball track has the
+   windows from the hint to ``hint + ball_track_us``. Without a hint, the split is the middle of
+   the longest blanked interval inside the data (the flash sequence is around the impact), and T
+   is the start of that interval; without such an interval, the split (and T) is the time of the
+   smallest ``|f|`` near the strongest window. Of each track, the fit uses the longest run in
+   which ``|f|`` changes by ``track_jump_hz`` or less from one point to the next (one isolated
+   spike is removed first).
 6. The "pass-by" model of a point that moves on a straight line at the speed ``V`` and passes the
    radar at the smallest distance ``d`` at the time ``t0``:
    ``|f(t)| = (2 / lambda) V^2 |t - t0| / sqrt(d^2 + V^2 (t - t0)^2)``.
@@ -133,8 +135,9 @@ class RadarSettings:
     track_jump_hz: float = 1000.0
     #: The uncertainty of the straight-line model for the club head on its arc, as a fraction of
     #: the speed (section 8.10, "Results": the RMS error of the club over the 600 cases of the
-    #: physical signal is 2.6 %). Combined in quadrature with the fit and the floor.
-    club_model_fraction: float = 0.025
+    #: physical signal is 2.3 %; without the 1 % floor, 2.0 %). Combined in quadrature with the
+    #: fit and the floor.
+    club_model_fraction: float = 0.020
     #: A ball track slower than this x the club speed of the radar is the club after the impact,
     #: not the ball (the smash factor of a hit is more than 1.0).
     ball_club_ratio_min: float = 1.0
@@ -506,7 +509,13 @@ def radar_speeds(
             return _no_result("no_data", None)
         hint, club_end = found
     else:
+        # The club track counts back from the start of the blanked interval of the impact, if
+        # the hint is in one: thus it has the same data with and without a hint.
+        window_us = s.window_samples * 1e6 / fs
         club_end = hint
+        for lo, hi in _gaps(ok, fs, first_us, s.window_samples):
+            if hi - lo >= window_us and lo <= hint <= hi:
+                club_end = lo
     tc, fc, _ = _track_points(z, ok, fs, first_us, club_end - s.club_track_us, hint, s)
     tb, fb, _ = _track_points(z, ok, fs, first_us, hint, hint + s.ball_track_us, s)
     club = _fit_track("club", tc, fc, hint, s)
