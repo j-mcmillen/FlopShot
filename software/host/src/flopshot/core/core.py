@@ -317,11 +317,7 @@ class Core:
             self._write_arm_time()
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
         self.calibration.publish()
-        if self.calibration.camera_calibration is None:
-            self.warn(
-                "calibration",
-                "No camera calibration stored. Use Tools -> Calibration to calibrate.",
-            )
+        self.calibration.warn_at_start()
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -1120,6 +1116,7 @@ class Core:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
+        self.calibration.on_camera_settings()  # the rotation check of the camera calibration
 
     def _camera_settings_after_first_frame(self) -> None:
         """session.json ``cameras.<x>.settings`` again after the first frame of the camera:

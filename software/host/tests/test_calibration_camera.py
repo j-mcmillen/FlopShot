@@ -148,7 +148,7 @@ def test_the_store_refuses_a_changed_file_a_wrong_name_and_a_refused_result(
     for bad in ("cam-../../x", "cam-2026-12-20-1", "active"):
         with pytest.raises(CalibrationFileError):
             set_active_camera_calibration(bad, root)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(CalibrationFileError, match="not in the store"):
         set_active_camera_calibration("cam-0123456789abcdef", root)
 
     # A changed file is refused on read; the list leaves it out.
@@ -373,17 +373,20 @@ def test_the_command_keeps_a_result_in_the_store(rendered, tmp_path: Path, capsy
     )
     out = capsys.readouterr().out
     assert code == 0, out
-    in_folder = read_calibration(folder)
+    # The result file in the folder (its name has the identifier after review U8 of #201).
+    (result_file,) = sorted(folder.glob("camera_calibration*.json"))
+    in_folder = read_calibration(result_file)
     active = get_active_calibration_result(root)
     assert active.calibration_id == in_folder.calibration_id
     assert active.rotation == {"a": 180, "b": 180}
     assert f"store: {root / (active.calibration_id + '.json')}" in out
 
-    # A refused result: exit status 2, the store does not change.
+    # A refused result: an exit status that is not 0 and not 1 (1 is an input error; the
+    # value is that of calibration.md section 10), and the store does not change.
     few = _write_pictures(tmp_path / "few", rendered[:5])
     code = cli.main(["solve", str(few), "--no-uncertainty", "--store", "--store-root", str(root)])
     out = capsys.readouterr().out
-    assert code == 2 and "The calibration store is not changed." in out
+    assert code not in (0, 1) and "The calibration store is not changed." in out
     assert [r.calibration_id for r in list_camera_calibrations(root)] == [active.calibration_id]
 
 

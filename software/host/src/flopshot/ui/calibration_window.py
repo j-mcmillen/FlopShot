@@ -5,11 +5,20 @@ software/docs/calibration.md): it calculates the calibration from a folder of pi
 (``flopshot-calibrate capture`` makes such a folder) in a worker thread, shows the result
 (quality numbers, reasons, optics state, identifier), and keeps a result that is not refused in
 the calibration store as the active camera calibration.
+
+The rotation of each camera (0 or 180) is an input of the tab (review I6 of pull request #201).
+It starts from ``capture.json`` of the folder, else from the rotation that the app stored for
+the cameras (settings window, key ``cameras/<camera>/rotation`` of the preference store of the
+main window). The user must confirm values
+that do not come from ``capture.json``. Only one camera calculation runs at a time in the app:
+a window that is closed during a calculation is shown again by ``open_calibration``, and a
+second window does not start a second calculation.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,8 +45,8 @@ from PySide6.QtWidgets import (
 
 from flopshot.calibration.store import (
     get_active_calibration_result,
-    list_camera_calibrations,
     save_camera_calibration,
+    scan_camera_calibrations,
     set_active_camera_calibration,
 )
 from flopshot.core import commands as cmd
@@ -46,9 +55,50 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.browser_jobs import JobRunner
 
 _DIALOG: CalibrationWindow | None = None
+#: The window whose camera calculation runs, or None: one calculation at a time in the app.
+_CAMERA_JOB_OWNER: CalibrationWindow | None = None
 
 #: The job lane of the camera calibration (one job at a time).
 CAMERA_LANE = "files"
+#: The file name of the result in the picture folder (the identifier is in the name, so a
+#: second calculation does not replace the first file).
+RESULT_FILE = "camera_calibration_{calibration_id}.json"
+
+
+def _camera_job_owner() -> CalibrationWindow | None:
+    """The window whose camera calculation runs, or None. A window whose job runner was closed
+    keeps the calculation only while its worker still runs."""
+    global _CAMERA_JOB_OWNER
+    owner = _CAMERA_JOB_OWNER
+    if owner is not None and owner.jobs.closed and not owner.jobs.busy():
+        _CAMERA_JOB_OWNER = owner = None
+    return owner
+
+
+def stored_rotations(store: Any) -> dict[str, int]:
+    """The rotation of each camera that the app stored (``cameras/<camera>/rotation`` of the
+    preference store of the main window, as ``flopshot-record`` reads it). 0 without a store,
+    without a value, or if the store cannot be read."""
+    from flopshot.cameras.rotation import load_rotations
+
+    try:
+        return load_rotations(store)
+    except Exception:
+        return {"a": 0, "b": 0}
+
+
+def folder_rotations(info: Mapping[str, Any]) -> dict[str, int] | None:
+    """The rotation of each camera in ``capture.json`` (its content ``info``), or None if it
+    has no valid rotation for both cameras."""
+    from flopshot.cameras.rotation import check_rotation
+
+    raw = info.get("rotation")
+    if not isinstance(raw, Mapping):
+        return None
+    try:
+        return {c: check_rotation(raw[c]) for c in ("a", "b")}
+    except (KeyError, ValueError):
+        return None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -70,20 +120,24 @@ def solve_picture_folder(
     optics: Any = None,
     jackknife: bool = True,
     calibration_root: Path | None = None,
+    rotation: Mapping[str, int] | None = None,
 ) -> FolderSolve:
     """The camera calibration of a folder of pictures, as ``flopshot-calibrate solve FOLDER
     --store`` (a plain function for a worker thread: no Qt).
 
     The board: ``board_file``, else the board of ``capture.json`` of the folder, else the board
     of the tool; ``square_mm`` and ``marker_mm`` (when > 0) replace its sizes (the measured
-    sizes of the printed board). The rotation of each camera: ``capture.json``, else 0. Writes
-    ``camera_calibration.json`` into the folder, and keeps a result that is not refused in the
-    store as the active camera calibration. Raises ValueError for a folder that is not valid.
+    sizes of the printed board). The rotation of each camera (0 or 180): ``rotation``, else
+    ``capture.json``; a folder without the rotation in ``capture.json`` needs ``rotation``
+    (ValueError: never a silent 0). Writes ``camera_calibration_<calibration_id>.json`` into
+    the folder, and keeps a result that is not refused in the store as the active camera
+    calibration. Raises ValueError for a folder that is not valid.
     """
     from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, read_board
     from flopshot.calibration.capture import read_capture_info, read_folder
     from flopshot.calibration.result import Optics, write_calibration
     from flopshot.calibration.solve import calibrate_images
+    from flopshot.cameras.rotation import check_rotation
 
     folder = Path(folder)
     if not folder.is_dir():
@@ -102,7 +156,16 @@ def solve_picture_folder(
         changes["marker_m"] = marker_mm / 1000.0
     if changes:
         spec = dataclasses.replace(spec, **changes)
-    rotation = {c: int(dict(info.get("rotation") or {}).get(c, 0)) for c in ("a", "b")}
+    if rotation is not None:
+        rotations = {c: check_rotation(rotation[c]) for c in ("a", "b")}
+    else:
+        found = folder_rotations(info)
+        if found is None:
+            raise ValueError(
+                f"{folder} has no rotation of the cameras (capture.json): give the rotation of "
+                "each camera"
+            )
+        rotations = found
     images = read_folder(folder)
     if not images:
         raise ValueError(f"no pictures in {folder} (file names <name>_a.png and <name>_b.png)")
@@ -113,14 +176,17 @@ def solve_picture_folder(
     result = calibrate_images(
         images,
         spec,
-        rotation=rotation,
+        rotation=rotations,
         optics=optics if optics is not None else Optics(),
         capture=capture,
         jackknife=jackknife,
     )
-    file = write_calibration(result, folder)
+    result = result.with_identifier()
+    file = write_calibration(
+        result, folder / RESULT_FILE.format(calibration_id=result.calibration_id)
+    )
     stored = None if result.refused else save_camera_calibration(result, calibration_root)
-    return FolderSolve(result.with_identifier(), file, stored)
+    return FolderSolve(result, file, stored)
 
 
 def calibration_line(result: Any, active_id: str | None) -> str:
@@ -144,11 +210,14 @@ class CalibrationWindow(QDialog):
         proxy: AppProxy,
         *,
         calibration_root: Path | None = None,
+        store: Any = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
         self.calibration_root = calibration_root
+        #: The preference store of the main window (the stored rotation of the cameras).
+        self.store = store
         self.jobs = JobRunner(self)
         self.setWindowTitle("FlopShot Calibration")
         self.resize(640, 520)
@@ -229,6 +298,31 @@ class CalibrationWindow(QDialog):
         form.addRow("Measured square (mm):", self.square_spin)
         form.addRow("Measured marker (mm):", self.marker_spin)
 
+        # The rotation of each camera at the pictures (review I6 of #201).
+        rot_row = QHBoxLayout()
+        self.rotation_combos: dict[str, QComboBox] = {}
+        for cam in ("a", "b"):
+            combo = QComboBox()
+            combo.addItem("0 degrees", 0)
+            combo.addItem("180 degrees", 180)
+            combo.currentIndexChanged.connect(self._rotation_changed)
+            self.rotation_combos[cam] = combo
+            rot_row.addWidget(QLabel(f"Camera {cam.upper()}:"))
+            rot_row.addWidget(combo)
+        rot_row.addStretch(1)
+        form.addRow("Rotation:", rot_row)
+        self.rotation_source_label = QLabel()
+        self.rotation_source_label.setWordWrap(True)
+        form.addRow("", self.rotation_source_label)
+        self.rotation_confirm_check = QCheckBox(
+            "The rotation values are those of the cameras when the pictures were taken"
+        )
+        form.addRow("", self.rotation_confirm_check)
+        #: The rotation of capture.json of the folder, or None.
+        self.folder_rotation: dict[str, int] | None = None
+        self._setting_rotation = False
+        self.pair_dir_edit.textChanged.connect(self._folder_changed)
+
         self.optics_combo = QComboBox()
         self.optics_combo.addItem("Provisional (no IR filters or focus not locked)", "provisional")
         self.optics_combo.addItem("Final (IR filters installed, focus locked)", "final")
@@ -253,6 +347,7 @@ class CalibrationWindow(QDialog):
         self.cam_report.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
         form.addRow(self.cam_report)
         layout.addWidget(box_run)
+        self._folder_changed("")
         return tab
 
     def _build_session_tab(self) -> QWidget:
@@ -294,6 +389,11 @@ class CalibrationWindow(QDialog):
 
         box_status = QGroupBox("Session calibration and movement status")
         sl = QFormLayout(box_status)
+        # The active camera calibration: identifier, optics state, or why it is not used
+        # (review I2, I4 of #201).
+        self.sess_camera_label = QLabel("-")
+        self.sess_camera_label.setWordWrap(True)
+        sl.addRow("Camera calibration:", self.sess_camera_label)
         self.sess_status_label = QLabel("-")
         self.sess_id_label = QLabel("-")
         self.sess_metrics_label = QLabel("-")
@@ -315,6 +415,7 @@ class CalibrationWindow(QDialog):
 
     def refresh_camera_list(self) -> None:
         self.cam_list.clear()
+        results, skipped = scan_camera_calibrations(self.calibration_root)
         try:
             active = get_active_calibration_result(self.calibration_root)
         except (OSError, ValueError) as exc:
@@ -335,8 +436,11 @@ class CalibrationWindow(QDialog):
                 self.cam_active_label.setText(text)
                 color = style.OK if active.optics.state == "final" else style.WARNING
                 self.cam_active_label.setStyleSheet(f"color: {color}; font-weight: bold;")
+        if skipped:
+            # Review I7 of #201: a file that is not used is visible, not only in the log.
+            self.cam_active_label.setText(self.cam_active_label.text() + "\n" + "\n".join(skipped))
         active_id = None if active is None else active.calibration_id
-        for result in list_camera_calibrations(self.calibration_root):
+        for result in results:
             item = QListWidgetItem(calibration_line(result, active_id))
             item.setData(1000, result.calibration_id)
             self.cam_list.addItem(item)
@@ -367,10 +471,80 @@ class CalibrationWindow(QDialog):
         if picked:
             self.board_edit.setText(picked)
 
+    # ------------------------------------------------------------------ the rotation input
+
+    def rotations(self) -> dict[str, int]:
+        """The rotation of each camera in the tab."""
+        return {cam: int(combo.currentData()) for cam, combo in self.rotation_combos.items()}
+
+    def _set_rotations(self, values: Mapping[str, int]) -> None:
+        self._setting_rotation = True
+        try:
+            for cam, combo in self.rotation_combos.items():
+                combo.setCurrentIndex(max(0, combo.findData(int(values.get(cam, 0)))))
+        finally:
+            self._setting_rotation = False
+
+    def rotation_needs_confirmation(self) -> bool:
+        """True if the values do not come from ``capture.json`` of the folder."""
+        return self.folder_rotation is None or self.rotations() != self.folder_rotation
+
+    def _folder_changed(self, text: str) -> None:
+        """A new folder: the rotation of ``capture.json``, else the stored rotation."""
+        from flopshot.calibration.capture import read_capture_info
+
+        folder = Path(text.strip()) if text.strip() else None
+        self.folder_rotation = None
+        if folder is not None and folder.is_dir():
+            try:
+                self.folder_rotation = folder_rotations(read_capture_info(folder))
+            except (OSError, ValueError):
+                self.folder_rotation = None
+        self._set_rotations(
+            self.folder_rotation
+            if self.folder_rotation is not None
+            else stored_rotations(self.store)
+        )
+        self._rotation_changed()
+
+    def _rotation_changed(self, *_: Any) -> None:
+        if self._setting_rotation:
+            return
+        self.rotation_confirm_check.setChecked(False)
+        folder_rot = self.folder_rotation
+        if folder_rot is not None and self.rotations() == folder_rot:
+            text = "From capture.json of the folder."
+        elif folder_rot is not None:
+            text = (
+                f"Changed: capture.json of the folder has A {folder_rot['a']}, B "
+                f"{folder_rot['b']} degrees. Confirm the values below."
+            )
+        else:
+            text = (
+                "The folder has no rotation information (capture.json). The values are the "
+                "stored rotation of the cameras of the app. Check them and confirm below."
+            )
+        self.rotation_source_label.setText(text)
+        self.rotation_confirm_check.setVisible(self.rotation_needs_confirmation())
+
+    # ------------------------------------------------------------------ the calculation
+
+    @property
+    def camera_job_running(self) -> bool:
+        """True while the camera calculation of this window runs."""
+        return _camera_job_owner() is self
+
     def run_camera_calibration_from_dir(self) -> None:
-        """Start the calculation in the worker (the GUI thread does not wait)."""
+        """Start the calculation in the worker (the GUI thread does not wait). Only one
+        calculation at a time in the app (review I6 of #201)."""
+        global _CAMERA_JOB_OWNER
         from flopshot.calibration.result import Optics
 
+        if _camera_job_owner() is not None:
+            self.cam_result_label.setText(
+                "A camera calibration is being calculated. Wait for its result."
+            )
+            return
         folder_text = self.pair_dir_edit.text().strip()
         if not folder_text:
             self.cam_result_label.setText("Select the folder of the pictures.")
@@ -392,6 +566,12 @@ class CalibrationWindow(QDialog):
                 "focus locked" if focus else "focus not locked",
             ]
         )
+        if self.rotation_needs_confirmation() and not self.rotation_confirm_check.isChecked():
+            self.cam_result_label.setText(
+                "Check the rotation of each camera and confirm it: "
+                + self.rotation_source_label.text()
+            )
+            return
         board_text = self.board_edit.text().strip()
         kwargs: dict[str, Any] = {
             "board_file": Path(board_text) if board_text else None,
@@ -400,21 +580,31 @@ class CalibrationWindow(QDialog):
             "optics": Optics(state, note),
             "jackknife": self.uncertainty_check.isChecked(),
             "calibration_root": self.calibration_root,
+            "rotation": self.rotations(),
         }
-        self.run_cam_btn.setEnabled(False)
-        self.cam_result_label.setText("Calculating...")
-        self.cam_report.setPlainText("")
-        self.jobs.submit(
+        if not self.jobs.submit(
             CAMERA_LANE,
             lambda: solve_picture_folder(folder, **kwargs),
             self._camera_calibration_done,
             self._camera_calibration_failed,
-        )
+        ):
+            self.cam_result_label.setText("The window is closed: the calculation did not start.")
+            return
+        _CAMERA_JOB_OWNER = self
+        self.run_cam_btn.setEnabled(False)
+        self.cam_result_label.setText("Calculating...")
+        self.cam_report.setPlainText("")
+
+    def _camera_job_ended(self) -> None:
+        global _CAMERA_JOB_OWNER
+        if _CAMERA_JOB_OWNER is self:
+            _CAMERA_JOB_OWNER = None
+        self.run_cam_btn.setEnabled(True)
 
     def _camera_calibration_done(self, done: FolderSolve) -> None:
         from flopshot.calibration.cli import report_text
 
-        self.run_cam_btn.setEnabled(True)
+        self._camera_job_ended()
         result = done.result
         self.cam_report.setPlainText(report_text(result) + f"\nfile: {done.file}")
         if done.stored is None:
@@ -436,7 +626,7 @@ class CalibrationWindow(QDialog):
             self.proxy.command(cmd.ReloadCameraCalibration(result.calibration_id))
 
     def _camera_calibration_failed(self, exc: BaseException) -> None:
-        self.run_cam_btn.setEnabled(True)
+        self._camera_job_ended()
         self.cam_result_label.setText(f"The calculation stopped: {exc}")
         self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
 
@@ -447,11 +637,36 @@ class CalibrationWindow(QDialog):
         lvl = str(self.level_combo.currentData())
         self.proxy.command(cmd.RunSessionCalibration(level_reference=lvl))
 
+    def _show_camera_state(self, event: Any) -> None:
+        """The camera calibration of the core in the session tab (review I2, I4 of #201)."""
+        if event is None:
+            self.sess_camera_label.setText("-")
+            self.sess_camera_label.setStyleSheet("")
+            return
+        problem = getattr(event, "camera_problem", "")
+        cid = event.camera_calibration_id
+        optics = getattr(event, "camera_optics", None)
+        if problem:
+            text, color = problem, style.FAIL
+        elif not cid:
+            text, color = "No camera calibration stored.", style.WARNING
+        elif optics == "provisional":
+            text = (
+                f"{cid}, optics provisional: the analysis uses it. Calibrate again with the IR "
+                "filters and locked focus."
+            )
+            color = style.WARNING
+        else:
+            text, color = f"{cid}, optics {optics or '-'}", style.OK
+        self.sess_camera_label.setText(text)
+        self.sess_camera_label.setStyleSheet(f"color: {color};")
+
     def on_calibration_status(self, event: Any) -> None:
         running = self.proxy.running
         self.lock_gate_btn.setEnabled(running)
         self.run_sess_btn.setEnabled(running)
         self.unlock_gate_btn.setEnabled(running)
+        self._show_camera_state(event)
         if event is None:
             self.sess_status_label.setText("Not run")
             self.sess_id_label.setText("-")
@@ -486,10 +701,16 @@ class CalibrationWindow(QDialog):
             self.sess_movement_label.setStyleSheet("")
 
 
-def open_calibration(parent: QWidget | None, proxy: AppProxy) -> CalibrationWindow:
+def open_calibration(
+    parent: QWidget | None, proxy: AppProxy, store: Any = None
+) -> CalibrationWindow:
+    """Show the calibration window. The open window, or a closed window whose camera
+    calculation still runs, is shown again: never a second calculation (review I6 of #201)."""
     global _DIALOG
-    if _DIALOG is None or not _DIALOG.isVisible():
-        _DIALOG = CalibrationWindow(proxy, parent=parent)
+    keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
+    if not keep:
+        _DIALOG = CalibrationWindow(proxy, store=store, parent=parent)
+    assert _DIALOG is not None
     _DIALOG.show()
     _DIALOG.raise_()
     _DIALOG.activateWindow()

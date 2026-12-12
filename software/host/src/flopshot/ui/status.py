@@ -324,7 +324,23 @@ def disk_min_text(status: Any | None) -> str:
 
 
 def calibration_text(cal: Any | None) -> tuple[str, str, str]:
-    """Return ``(badge_text, colour, tooltip)`` for calibration and movement state."""
+    """Return ``(badge_text, colour, tooltip)`` for calibration and movement state.
+
+    A camera calibration that cannot be read or does not apply to the cameras gives "Cam cal
+    problem" (review I1, I2 of pull request #201). A provisional camera calibration adds
+    "(provisional)" to the badge (review I4): the analysis uses it."""
+    text, colour, tip = _calibration_badge(cal)
+    provisional = cal is not None and getattr(cal, "camera_optics", None) == "provisional"
+    if provisional and text.startswith(("Cal ok", "Cal warn", "Cal fail", "No sess cal")):
+        text += " (provisional)"
+        tip += (
+            "\nThe camera calibration is provisional (no IR filters or focus not locked): "
+            "the analysis uses it. Calibrate again with the IR filters and locked focus."
+        )
+    return text, colour, tip
+
+
+def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     if cal is None:
         return "Calibration", style.NEUTRAL, "Open camera and session calibration."
     if getattr(cal, "movement", "") == "moved":
@@ -339,6 +355,9 @@ def calibration_text(cal: Any | None) -> tuple[str, str, str]:
             style.WARNING,
             "Session calibration active: ball gate locked until fixture removed.",
         )
+    problem = getattr(cal, "camera_problem", "")
+    if problem:
+        return "Cam cal problem", style.FAIL, problem
     cid = getattr(cal, "camera_calibration_id", None)
     if not cid:
         return (
