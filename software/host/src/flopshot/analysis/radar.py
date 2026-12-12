@@ -21,7 +21,10 @@ The method (section 8.10):
    faster than the club, smash factor > 1.1; before it the club head is faster than the hands).
 5. The club track has the windows from ``impact_hint - club_track_us`` to the hint. The ball track
    has the windows from the hint to ``hint + ball_track_us``. Without a hint, the split is the
-   time of the smallest ``|f|`` near the strongest window.
+   middle of the longest blanked interval inside the data (the flash sequence is around the
+   impact), and the club track counts back from the start of that interval; without such an
+   interval, the time of the smallest ``|f|`` near the strongest window. Of each track, the fit uses the longest run in which ``|f|`` changes by
+   ``track_jump_hz`` or less from one point to the next (one isolated spike is removed first).
 6. The "pass-by" model of a point that moves on a straight line at the speed ``V`` and passes the
    radar at the smallest distance ``d`` at the time ``t0``:
    ``|f(t)| = (2 / lambda) V^2 |t - t0| / sqrt(d^2 + V^2 (t - t0)^2)``.
@@ -32,10 +35,13 @@ The method (section 8.10):
 7. A track is rejected (the speed is ``None``, with a reason) for: fewer than ``track_points_min``
    points; a relative change of ``|f|`` (10th to 90th percentile) less than
    ``track_change_min``; a fit that is not finite; ``d`` outside the distance range; ``t0`` more
-   than ``t0_window_us`` from the hint; a residual RMS more than ``residual_max_hz``.
+   than ``t0_window_us`` from the hint; a residual RMS more than ``residual_max_hz``. A ball
+   speed less than ``ball_club_ratio_min`` x the club speed is the club after the impact: it is
+   rejected (``slower_than_club``).
 8. ``sigma_V``: the fit covariance x the residual variance x ``window_samples / hop_samples``
    (the windows overlap, thus the residuals are correlated), combined in quadrature with
-   ``speed_floor_fraction`` x ``V``.
+   ``speed_floor_fraction`` x ``V`` and, for the club, ``club_model_fraction`` x ``V`` (the
+   arc of the club head is not a straight line).
 
 ``radar_input(record)`` makes the ``RadarValues`` of a record (section 6.4). It never raises on
 bad data. It is a pure function of the record: no file, no clock (section 12.1).
@@ -405,19 +411,22 @@ def _split(
     gaps: Sequence[tuple[float, float]],
     s: RadarSettings,
     window_us: float,
-) -> float | None:
-    """Without a hint (method step 5). With flashes, the impact is in the flash sequence: the
-    split is the middle of the longest interval without a usable window inside the data. Else
-    the time of the smallest |f| within the ball track time of the strongest window."""
+) -> tuple[float, float] | None:
+    """Without a hint (method step 5): the split and the time from which the club track counts
+    back ``club_track_us``. With flashes, the impact is in the flash sequence: the split is the
+    middle of the longest interval without a usable window inside the data, and the club track
+    counts back from the start of that interval. Else the split is the time of the smallest
+    |f| within the ball track time of the strongest window."""
     inner = [(lo, hi) for lo, hi in gaps if hi - lo >= window_us]
     if inner:
         lo, hi = max(inner, key=lambda g: g[1] - g[0])
-        return 0.5 * (lo + hi)
+        return 0.5 * (lo + hi), lo
     if t_us.size == 0:
         return None
     t_top = float(t_us[int(np.argmax(p_db))])
     near = (t_us >= t_top - s.ball_track_us) & (t_us <= t_top + s.ball_track_us)
-    return float(t_us[int(np.argmin(np.where(near, f, np.inf)))])
+    split = float(t_us[int(np.argmin(np.where(near, f, np.inf)))])
+    return split, split
 
 
 def _gaps(ok: np.ndarray, fs: float, first_us: float, window: int) -> list[tuple[float, float]]:
@@ -492,10 +501,13 @@ def radar_speeds(
         else:
             end_us = first_us + data.shape[0] * 1e6 / fs
             t_all, f_all, p_all = _track_points(z, ok, fs, first_us, first_us, end_us, s)
-        hint = _split(t_all, f_all, p_all, gaps, s, window_us)
-        if hint is None:
+        found = _split(t_all, f_all, p_all, gaps, s, window_us)
+        if found is None:
             return _no_result("no_data", None)
-    tc, fc, _ = _track_points(z, ok, fs, first_us, hint - s.club_track_us, hint, s)
+        hint, club_end = found
+    else:
+        club_end = hint
+    tc, fc, _ = _track_points(z, ok, fs, first_us, club_end - s.club_track_us, hint, s)
     tb, fb, _ = _track_points(z, ok, fs, first_us, hint, hint + s.ball_track_us, s)
     club = _fit_track("club", tc, fc, hint, s)
     ball = _fit_track("ball", tb, fb, hint, s)
@@ -551,9 +563,10 @@ def radar_input(record: ShotRecord, settings: RadarSettings | None = None) -> Ra
     ``None`` if the radar status of the record is not ``"ok"`` (``"incomplete"`` included: the
     lost rows are 0 and the times are possibly wrong), if ``missing`` is not 0, or if the
     samples, ``fs`` or ``first_us`` are missing. Else a ``RadarValues``; a rejected value is
-    ``None``. The hint is ``mic_us - sound_delay_hint_us``. Without ``mic_us``, the split of the
-    data is the hint, and it must be after ``radar_us`` (the radar detection is before the
-    impact). It never raises on bad data.
+    ``None``. The hint is ``mic_us - sound_delay_hint_us``. Without ``mic_us``, or if
+    ``mic_blank_us`` is before ``mic_us`` (the time of the microphone is possibly late), the
+    split of the data is the hint, and it must be after ``radar_us`` (the radar detection is
+    before the impact). It never raises on bad data.
     """
     s = settings or RadarSettings()
     try:
@@ -570,6 +583,11 @@ def radar_input(record: ShotRecord, settings: RadarSettings | None = None) -> Ra
         rec = record.controller_record if isinstance(record.controller_record, Mapping) else {}
         mic_us = _finite(rec.get("mic_us"))
         radar_us = _finite(rec.get("radar_us"))
+        blank_us = _finite(rec.get("mic_blank_us"))
+        if blank_us is not None and mic_us is not None and blank_us < mic_us:
+            # Firmware 0.6.0 ignored an edge near a flash before mic_us: the impact sound
+            # possibly started in a blanked interval, and mic_us is possibly late (section 8.6).
+            mic_us = None
         hint = None if mic_us is None else mic_us - s.sound_delay_hint_us
         result = radar_speeds(samples, fs, first_us, _record_blanks(record), hint, s)
         if hint is None and radar_us is not None:

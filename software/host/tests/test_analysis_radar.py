@@ -265,6 +265,28 @@ def test_the_blanking_of_the_flashes_acts():
     assert changed == 6
 
 
+def test_the_blanking_removes_an_artefact_in_the_band_of_the_doppler_signal():
+    # An artefact that rings at 9 kHz (2e6 counts for 1 ms) at each flash start. With the
+    # blanking, the values are exactly the values without the artefact. Without the blanking,
+    # the windows near the flashes give track points at 9 kHz (the longest-run rule of the
+    # track then removes most of them, thus the speeds change less than the points).
+    from flopshot.analysis import radar as mod
+
+    s = RadarSettings()
+    for k in range(3):
+        clean = _speeds(gen.acceptance_case("study", 0.6, k, artefacts=False))
+        c = gen.acceptance_case("study", 0.6, k, artefact_hz=9000.0)
+        assert _speeds(c).values == clean.values
+        z = (c.samples[:, 0] + 1j * c.samples[:, 1]) / 2.0**23
+        first = min(a for a, _ in c.flashes)
+        last = max(a for a, _ in c.flashes) + 1000.0
+        for blanks, expected in ((c.flashes, 0), ((), 10)):
+            ok = mod._usable(c.samples.astype(float), c.fs, c.first_us, blanks, s)
+            t, f, _ = mod._track_points(z, ok, c.fs, c.first_us, first - 2000.0, last + 2000.0, s)
+            near_9k = int((np.abs(f - 9000.0) < 100.0).sum())
+            assert near_9k >= expected if expected else near_9k == 0
+
+
 def test_without_artefacts_the_blanking_changes_the_speeds_only_a_little():
     # Without artefacts, the blanking only removes data: the speeds stay inside the limits.
     c = gen.acceptance_case("study-7", 0.5, 3, artefacts=False)
@@ -425,6 +447,18 @@ def test_without_the_microphone_the_split_must_be_after_the_radar_detection():
     # A radar detection after the whole data: the split is before it, thus no values.
     rec.controller_record["radar_us"] = int(c.first_us + 200_000)
     assert radar_input(rec) == RadarValues()
+
+
+def test_a_late_microphone_time_is_not_the_hint():
+    # Firmware 0.6.0 ignored an edge near a flash (mic_blank_us) before mic_us: mic_us is
+    # possibly late, thus radar_input uses the split in the blanked flashes, not mic_us.
+    c = gen.acceptance_case("study", 0.6, 4)
+    late = _record(c)
+    late.controller_record["mic_us"] += 9000  # the first edge after the flash sequence
+    late.controller_record["mic_blank_us"] = int(c.impact_us + SOUND_DELAY_US)
+    no_mic = _record(c, mic=False)
+    assert radar_input(late) == radar_input(no_mic)
+    assert radar_input(late).ball_speed_mps == pytest.approx(c.ball_speed_mps, rel=0.02)
 
 
 def test_the_radar_module_does_not_import_qt():

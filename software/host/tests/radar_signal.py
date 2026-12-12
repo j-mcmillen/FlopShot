@@ -15,7 +15,8 @@ degree beam of the K-LC2 (hardware specifications, section 3.6), with a floor fo
 lobes.
 
 Each flash gives an artefact: ``artefact_counts`` on the two channels for ``artefact_us`` from
-the start of the flash. Then Gaussian noise, rounding and the 24-bit clip.
+the start of the flash (a step), or, with ``artefact_hz``, a tone of that frequency and amplitude
+(a ringing in the band of the Doppler signal). Then Gaussian noise, rounding and the 24-bit clip.
 
 ``club_arc``, ``ball_line`` and ``radar_placement`` give the paths and the radar position of the
 acceptance cases. Frame: the fixture frame of vision-frames.md (x along the target line, y to
@@ -88,6 +89,7 @@ def radar_signal(
     flash_starts_us: Sequence[float] = (),
     artefact_counts: float = 2e6,
     artefact_us: float = 1000.0,
+    artefact_hz: float = 0.0,
     seed: int = 0,
     wavelength_m: float = WAVELENGTH_M,
     beam: Beam | None = None,
@@ -125,7 +127,12 @@ def radar_signal(
         out[i0 : i1 + 1, 1] += (amp * np.sin(phase))[take]
     for start in flash_starts_us:
         hit = (t_us >= start) & (t_us < start + artefact_us)
-        out[hit] += artefact_counts
+        if artefact_hz:
+            ph = 2.0 * math.pi * artefact_hz * (t_us[hit] - start) * 1e-6
+            out[hit, 0] += artefact_counts * np.cos(ph)
+            out[hit, 1] += artefact_counts * np.sin(ph)
+        else:
+            out[hit] += artefact_counts
     rng = np.random.default_rng(seed)
     out += rng.normal(0.0, noise_sigma, size=out.shape)
     return np.clip(np.rint(out), -S24_MAX, S24_MAX).astype(np.int32)
@@ -256,7 +263,14 @@ class Case:
 BALL_AT_REST_M = np.array([0.0, 0.0, 0.030])
 
 
-def acceptance_case(profile: str, distance_m: float, seed: int, *, artefacts: bool = True) -> Case:
+def acceptance_case(
+    profile: str,
+    distance_m: float,
+    seed: int,
+    *,
+    artefacts: bool = True,
+    artefact_hz: float = 0.0,
+) -> Case:
     """One seeded case of the acceptance of section 8.10.
 
     Club: speed 25 to 50 m/s on a circle of radius 1.5 to 1.9 m (swing plane 45 to 62 degrees,
@@ -311,6 +325,7 @@ def acceptance_case(profile: str, distance_m: float, seed: int, *, artefacts: bo
         ],
         radar_pos=radar_placement(distance_m),
         flash_starts_us=starts if artefacts else (),
+        artefact_hz=artefact_hz,
         seed=int(rng.integers(0, 2**31)),
     )
     hint = impact + float(rng.uniform(-300.0, 300.0))
