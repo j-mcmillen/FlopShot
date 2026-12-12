@@ -9,7 +9,7 @@ It holds the timing and strobe board and the two cameras in a fixed position. Yo
 ## Status
 
 No person measured the board.
-The owner has a unit with the two cameras in a camera bar. A camera calibration measured the arrangement of its cameras on 12 December 2026 (section "Measured arrangement"). This file does not record which parts the owner printed.
+The owner printed the camera bar of revision 2 and installed the two cameras in it. A camera calibration measured the arrangement of these cameras on 12 December 2026 (section "Measured arrangement").
 The dimensions of the board come from the KiCad files of revision N.
 The dimensions of the camera come from the drawing in the manual of the Innomaker U20CAM-9281M.
 The positions of the cameras come from [the camera geometry study](../../software/docs/camera-geometry-study.md), section 13 (requirements E1 to E4 and E10). The camera bar is revision 2. Revision 1 had a baseline of 200 mm and is not in this folder.
@@ -51,7 +51,7 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 
 ### Measured arrangement
 
-A camera calibration of the unit of the owner gave these values on 12 December 2026 (issue #75: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper, room light, no 850 nm filters). The standard deviation is in brackets.
+A camera calibration of the printed camera bar of revision 2 gave these values on 12 December 2026 (issue #75: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper, room light, no 850 nm filters). The standard deviation is in brackets.
 
 | Parameter | Measured | Design |
 | --- | --- | --- |
