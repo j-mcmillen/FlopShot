@@ -24,12 +24,12 @@ import numpy as np
 # --------------------------------------------------------------------------
 # PARAMETERS
 # --------------------------------------------------------------------------
-LENS_BARREL_D = 15.6      # outside diameter of the lens front (seller's value, not measured)
+LENS_BARREL_D = 14.0      # outside diameter of the lens front (measured by the owner, 11 December 2026)
 FIT_CLEARANCES = (0.1, 0.2, 0.3)   # bore = LENS_BARREL_D + clearance; one STL for each value
 WALL = 1.6                # wall thickness of the sleeve
 GRIP = 5.0                # length of lens barrel inside the sleeve
 
-FILTER_D = 12.5           # diameter of the filter disc
+FILTER_D = 12.4           # diameter of the filter disc (measured by the owner, 11 December 2026)
 FILTER_T = 1.0            # thickness of the filter disc
 POCKET_CLEARANCE_D = 0.2  # pocket diameter = FILTER_D + this value
 POCKET_EXTRA_DEPTH = 0.05 # pocket depth = FILTER_T + this value (the disc is not clamped)
@@ -163,7 +163,7 @@ def draw_section(path: Path, bore_d: float, ring_bore_d: float) -> None:
                                fc="#b9c2cc", ec="#5a6470", lw=0.6,
                                label="Lens barrel (outline)" if sign == 1 else None))
     ax.add_patch(Rectangle((-FILTER_D / 2, z_disc), FILTER_D, FILTER_T, fc="#6aa7e8", ec="#1f4f8a", lw=0.6,
-                           label="Filter disc 12.5 x 1.0"))
+                           label=f"Filter disc {FILTER_D:g} x {FILTER_T:g}"))
 
     def dim(d, z, text, dz=0.0):
         ax.annotate("", xy=(-d / 2, z), xytext=(d / 2, z),
