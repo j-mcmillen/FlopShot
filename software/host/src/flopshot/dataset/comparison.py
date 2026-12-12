@@ -513,7 +513,9 @@ h3 { font-size: 14px; margin: 16px 0 4px; color: var(--text-secondary); font-wei
 table { border-collapse: collapse; margin: 8px 0; }
 th, td { padding: 3px 10px; text-align: right; border-bottom: 1px solid var(--grid); }
 th:first-child, td:first-child { text-align: left; }
-td.text { text-align: left; color: var(--text-secondary); }
+td { white-space: nowrap; }
+td.text { text-align: left; color: var(--text-secondary); white-space: normal; min-width: 16em; }
+th.text { text-align: left; }
 thead th { color: var(--text-secondary); font-weight: 600; }
 .charts { display: flex; flex-wrap: wrap; gap: 8px 32px; }
 .chart { margin: 0; }
@@ -693,6 +695,11 @@ def _summary_value(quantity: str, v: float | None) -> str:
     return _fixed(v, 0)
 
 
+def _th(head: str) -> str:
+    css = ' class="text"' if head in ("Quantity", "Note") else ""
+    return f"<th{css}>{_e(head)}</th>"
+
+
 def _summary_table(summary: Sequence[SummaryRow]) -> str:
     head = (
         "Session",
@@ -722,7 +729,7 @@ def _summary_table(summary: Sequence[SummaryRow]) -> str:
         rows.append("<tr>" + "".join(cells) + "</tr>")
     return (
         '<div class="scroll"><table><thead><tr>'
-        + "".join(f"<th>{_e(h)}</th>" for h in head)
+        + "".join(_th(h) for h in head)
         + "</tr></thead><tbody>"
         + "".join(rows)
         + "</tbody></table></div>"
@@ -779,7 +786,7 @@ def _shot_table(rows: Sequence[ShotRow]) -> str:
         )
     return (
         '<div class="scroll"><table><thead><tr>'
-        + "".join(f"<th>{_e(h)}</th>" for h in head)
+        + "".join(_th(h) for h in head)
         + "</tr></thead><tbody>"
         + "".join(body)
         + "</tbody></table></div>"
