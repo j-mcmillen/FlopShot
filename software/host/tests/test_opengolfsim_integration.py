@@ -1298,4 +1298,5 @@ def test_runner_cli_gives_an_argument_error_for_a_bad_opengolfsim_endpoint(
 def test_runner_cli_help_tells_that_the_live_output_sends_the_live_analysis_result() -> None:
     text = " ".join(runner_cli.build_parser().format_help().split())
     assert "It sends the live analysis result of each shot (analysis.json, origin live)" in text
-    assert "With --no-live-analysis nothing is sent" in text
+    # The help text can break the option name at its hyphens: compare without spaces.
+    assert "With--no-live-analysisnothingissent" in text.replace(" ", "")
