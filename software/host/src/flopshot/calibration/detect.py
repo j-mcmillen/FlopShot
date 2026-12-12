@@ -14,7 +14,8 @@ two quality numbers:
   largest grey level (255). A saturated area (a reflection of the lamp) moves the corners.
 
 Rejection rules (``reason`` is a code, ``reason_text`` says it in plain words): no board,
-too few corners, corners on one line only, blur, saturation. A rejected detection keeps its
+markers but no corner (a mirrored image or wrong board numbers), too few corners, corners on
+one line only (also a diagonal), blur, saturation. A rejected detection keeps its
 corners for the guidance (it can still tell where the board was).
 
 The positions are in the image as the camera layer gives it: after the rotation of the layer
@@ -34,6 +35,8 @@ from flopshot.calibration.board import BoardSpec, cv_board
 #: Rejection codes of a detection.
 REASONS: dict[str, str] = {
     "no_board": "the board is not in the picture",
+    "no_corners": "markers of the board are found, but no corner: the image is mirrored, or the "
+    "board numbers (squares, dictionary) are wrong, or only a small part of the board is seen",
     "few_corners": "too few corners of the board are in the picture",
     "one_line": "the corners are on one line only: show more of the board",
     "blurred": "the picture is not sharp: hold the board still, or the board is out of focus",
@@ -128,9 +131,13 @@ def _shape_reason(det: Detection, spec: BoardSpec, settings: DetectSettings) -> 
         return "no_board"
     if det.count < max(settings.min_corners, 4):
         return "few_corners"
-    cols = det.ids % (spec.cols - 1)
-    rows = det.ids // (spec.cols - 1)
-    if len(np.unique(cols)) < 2 or len(np.unique(rows)) < 2:
+    # The board coordinates of the corners must span a plane: corners on one line (a row, a
+    # column or a diagonal) do not give the pose of the board, and OpenCV fails on them. Rule:
+    # the RMS distance of the corners from their best line is a quarter of a square or more.
+    xy = spec.corner_points_m()[det.ids, :2]
+    centred = (xy - xy.mean(axis=0)) / spec.square_m
+    second = np.linalg.svd(centred, compute_uv=False)[1]
+    if second / math.sqrt(det.count) < 0.25:
         return "one_line"
     return None
 
@@ -220,15 +227,22 @@ def detect_board(
     cc, ci, _mc, mi = detector.detectBoard(gray)
     markers = 0 if mi is None else len(mi)
     if ci is None or cc is None or len(ci) == 0:
-        return Detection(
-            name, camera, w, h, np.zeros(0), np.zeros((0, 2)), markers, reason="no_board"
-        )
+        # Markers but no corner: a mirrored image (a mirrored marker is sometimes read as
+        # another marker), wrong board numbers, or a small part of the board (finding M3 of the
+        # review of pull request #201).
+        reason = "no_corners" if markers >= 2 else "no_board"
+        return Detection(name, camera, w, h, np.zeros(0), np.zeros((0, 2)), markers, reason=reason)
     ids = np.asarray(ci, dtype=np.int64).reshape(-1)
     pts = np.asarray(cc, dtype=np.float64).reshape(-1, 2)
     spacing = _corner_spacing_px(pts, ids, spec)
     half = settings.subpix_half_window_px
     if math.isfinite(spacing):
-        half = max(1, min(half, int(spacing / 2) - 1))
+        # The window must not reach the markers: in a white square the marker begins
+        # (square - marker) / 2 from the corner. A window over a marker edge moves the corner
+        # (up to 1.7 px on a board tilted by 45 degrees at 0.5 m to 0.9 m: finding U12 of the
+        # review of pull request #201).
+        gap = spacing * (spec.square_m - spec.marker_m) / (2.0 * spec.square_m)
+        half = max(1, min(half, int(spacing / 2) - 1, max(2, round(gap))))
     pts = _subpix(gray, pts, half)
     sharp = _sharpness(gray, pts, half)
     sat = _saturated(gray, pts)

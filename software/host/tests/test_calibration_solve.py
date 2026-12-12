@@ -31,10 +31,11 @@ from flopshot.calibration.result import (
 )
 from flopshot.calibration.solve import CalibrationSettings, Picture, calibrate
 from flopshot.synth.camcal import (
+    LENS_B,
     board_poses,
     calibration_rig,
     truth_pictures,
-    turned_rig,
+    turned_lens,
 )
 
 WHEN = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
@@ -206,16 +207,25 @@ def test_one_bad_picture_is_named_and_its_removal_gives_a_result(pictures) -> No
 def test_a_wrong_square_size_is_found_by_the_baseline_only(pictures, main_result) -> None:
     """The scale of the calibration comes only from the board numbers: a board printed 10 %
     smaller than its numbers gives a 10 % longer baseline. The lenses do not change, and the
-    errors do not show it. The check against the mechanical baseline finds it."""
+    errors do not show it. The check against the mechanical baseline finds it. The refusal
+    limit is the tolerance of the camera bar (2 %); a smaller error gives a warning above 1 %
+    and nothing below (the scale check of the fixture must find it)."""
     wrong = DEFAULT_BOARD.scaled(1.1)
     r = calibrate(pictures, wrong, jackknife=False)
     assert codes(r) == {"baseline"}
     assert r.baseline_check["relative"] == pytest.approx(0.10, abs=0.002)
     assert r.cameras["a"].fx_px == pytest.approx(main_result.cameras["a"].fx_px, abs=1e-3)
     assert r.cameras["a"].rms_px == pytest.approx(main_result.cameras["a"].rms_px, abs=1e-6)
-    # A difference of 2 % gives a warning, without a mechanical value no check.
-    r = calibrate(pictures, DEFAULT_BOARD.scaled(1.02), jackknife=False)
+    assert (
+        "tolerance of the camera bar" in [x for x in r.refusals() if x.code == "baseline"][0].text
+    )
+    r = calibrate(pictures, DEFAULT_BOARD.scaled(1.03), jackknife=False)
+    assert codes(r) == {"baseline"}
+    r = calibrate(pictures, DEFAULT_BOARD.scaled(1.015), jackknife=False)
     assert not r.refused and "baseline" in {x.code for x in r.warnings()}
+    r = calibrate(pictures, DEFAULT_BOARD.scaled(0.995), jackknife=False)
+    assert not r.refused and "baseline" not in {x.code for x in r.reasons}
+    # Without a mechanical value no check.
     r = calibrate(
         pictures,
         wrong,
@@ -255,18 +265,19 @@ def turn_detection(det: Detection) -> Detection:
     return dataclasses.replace(det, corners_px=pts)
 
 
-def test_a_rotation_of_180_degrees_gives_the_turned_calibration(rig, pictures, main_result):
-    """The camera layer turns the frames of a camera by 180 degrees (rotation 180). The
-    calibration of the turned frames is the turned calibration: the principal point at
+def test_turned_images_give_the_turned_values_and_are_refused(pictures, main_result):
+    """Both images turned by 180 degrees (for example a wrong rotation setting of the camera
+    layer): the calculation gives the turned calibration (the principal point at
     (w - 1 - cx, h - 1 - cy), p1 and p2 with the other sign, the position of camera B turned
-    about the optical axis. And it belongs to the rotation 180 only."""
+    about the optical axis), but camera B is then on the -x side of camera A: the analysis
+    expects the upright images, thus the result is refused (vision-frames.md section 4.4)."""
     turned = [
         Picture(p.name, {c: turn_detection(d) for c, d in p.detections.items()}) for p in pictures
     ]
     r = calibrate(turned, DEFAULT_BOARD, rotation={"a": 180, "b": 180}, created_utc=WHEN)
     assert r.rotation == {"a": 180, "b": 180}
-    assert not r.refused
-    assert_near_truth(r, turned_rig(rig))
+    assert codes(r) == {"orientation"}
+    assert "left side of camera A" in r.refusals()[0].text
     for cam in ("a", "b"):
         t, m = r.cameras[cam], main_result.cameras[cam]
         assert t.cx_px == pytest.approx(m.width_px - 1 - m.cx_px, abs=0.01)
@@ -281,15 +292,43 @@ def test_a_rotation_of_180_degrees_gives_the_turned_calibration(rig, pictures, m
     np.testing.assert_allclose(
         r.stereo.R_unit_cam_b, rz @ main_result.stereo.R_unit_cam_b @ rz, atol=1e-6
     )
-    # The calibration refuses frames of another rotation.
-    cal = r.camera_calibration(rotations={"a": 180, "b": 180}, sizes={"a": (1280, 800)})
+
+
+def test_one_turned_image_is_refused(pictures) -> None:
+    """Only the image of camera B turned by 180 degrees: camera B has a roll of about 180
+    degrees relative to camera A."""
+    turned = [
+        Picture(p.name, {c: turn_detection(d) if c == "b" else d for c, d in p.detections.items()})
+        for p in pictures
+    ]
+    r = calibrate(turned, DEFAULT_BOARD, jackknife=False)
+    assert "orientation" in codes(r)
+    assert abs(r.stereo.angles_deg["roll_deg"]) > 170
+    assert any("upside down" in x.text for x in r.refusals() if x.code == "orientation")
+
+
+def test_a_camera_mounted_upside_down_with_the_rotation_180(rig) -> None:
+    """Camera B is mounted upside down and the camera layer turns its frames (rotation 180):
+    the frames are upright, the lens values are those of the turned image (turned_lens). The
+    result is accepted and belongs to the rotation 180 of camera B only."""
+    upside = calibration_rig(lens_b=turned_lens(LENS_B))
+    r = calibrate(
+        truth_pictures(upside, board_poses(24)),
+        DEFAULT_BOARD,
+        rotation={"a": 0, "b": 180},
+        created_utc=WHEN,
+    )
+    assert r.rotation == {"a": 0, "b": 180}
+    assert not r.refused, [x.text for x in r.refusals()]
+    assert_near_truth(r, upside)
+    cal = r.camera_calibration(rotations={"a": 0, "b": 180}, sizes={"a": (1280, 800)})
     assert cal.calibration_id == r.calibration_id
     with pytest.raises(CalibrationMismatch, match="rotation 180"):
-        r.camera_calibration(rotations={"a": 180, "b": 0})
+        r.camera_calibration(rotations={"a": 0, "b": 0})
     with pytest.raises(CalibrationMismatch, match="1280 x 800"):
         r.check_frames(sizes={"b": (640, 400)})
     with pytest.raises(CalibrationMismatch, match="rotation 0"):
-        main_result.check_frames(rotations={"a": 180})
+        r.check_frames(rotations={"a": 180})
 
 
 def test_the_analysis_model_has_the_values_of_the_result(main_result) -> None:

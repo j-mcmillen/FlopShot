@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import functools
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -171,17 +171,76 @@ def pose_matrix(
     return r, centre_u - r @ centre_t
 
 
+@dataclass(frozen=True, slots=True)
+class EquidistantLens:
+    """A lens outside the model of the calibration (a test of the model, finding M5 of the
+    review of pull request #201): the equidistant fisheye projection ``r = f theta`` (``theta``
+    the angle of the ray from the optical axis), no other distortion."""
+
+    fx_px: float
+    fy_px: float
+    cx_px: float
+    cy_px: float
+    width_px: int = 1280
+    height_px: int = 800
+
+    def project_cam(self, p_cam: np.ndarray) -> np.ndarray:
+        p = np.asarray(p_cam, dtype=np.float64).reshape(-1, 3)
+        rho = np.hypot(p[:, 0], p[:, 1])
+        theta = np.arctan2(rho, p[:, 2])
+        with np.errstate(divide="ignore", invalid="ignore"):
+            k = np.where(rho > 0, theta / rho, 1.0 / p[:, 2])
+        return np.column_stack(
+            [self.cx_px + self.fx_px * k * p[:, 0], self.cy_px + self.fy_px * k * p[:, 1]]
+        )
+
+    def field_of_view_deg(self) -> float:
+        """The horizontal field of view."""
+        return math.degrees(self.width_px / self.fx_px)
+
+
+def bent_corner_points(spec: BoardSpec = DEFAULT_BOARD, sag_m: float = 0.0) -> np.ndarray:
+    """The inner corners ``(N, 3)`` of a board that is bent to a cylinder about its y axis.
+
+    The flat print is bent: each corner keeps its distance along the board (the arc length)
+    from the centre line ``x = w / 2`` (``w``: the width of the squares). The two edges of the
+    squares (x = 0 and x = w) stay at z = 0; the centre line moves by ``sag_m`` along +z of
+    the board frame (away from the cameras for a positive value). ``sag_m`` 0: the flat board.
+    """
+    pts = spec.corner_points_m()
+    if sag_m == 0.0:
+        return pts
+    half = spec.size_m[0] / 2.0
+    radius = (half * half + sag_m * sag_m) / (2.0 * abs(sag_m))
+    s = pts[:, 0] - half
+    out = pts.copy()
+    out[:, 0] = half + radius * np.sin(s / radius)
+    # z of the arc relative to the chord between the two edges (x = 0 and x = w).
+    edge = radius * math.cos(half / radius)
+    out[:, 2] = math.copysign(1.0, sag_m) * (radius * np.cos(s / radius) - edge)
+    return out
+
+
 def corner_truth(
-    rig: StereoRig, pose: BoardPose, spec: BoardSpec = DEFAULT_BOARD, margin_px: float = 3.0
+    rig: StereoRig,
+    pose: BoardPose,
+    spec: BoardSpec = DEFAULT_BOARD,
+    margin_px: float = 3.0,
+    *,
+    sag_m: float = 0.0,
+    lenses: Mapping[str, Any] | None = None,
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """The exact image positions of the corners that are in each image (with a margin):
-    ``{camera: (ids, points (N, 2))}``. A board seen from its back gives no corner."""
+    ``{camera: (ids, points (N, 2))}``. A board seen from its back gives no corner.
+    ``sag_m``: a bent board (``bent_corner_points``). ``lenses``: another lens for a camera
+    (an object with ``project_cam``, ``width_px`` and ``height_px``, for example
+    ``EquidistantLens``) in place of the lens of the rig; the poses stay those of the rig."""
     r, t = pose_matrix(rig, pose, spec)
-    pts_u = spec.corner_points_m() @ r.T + t
+    pts_u = bent_corner_points(spec, sag_m) @ r.T + t
     normal_u = r[:, 2]
     out = {}
     for cam in CAMERAS:
-        m = rig.model(cam)
+        m = (lenses or {}).get(cam) or rig.model(cam)
         origin = rig.pose(cam)[1]
         p_cam = rig.to_cam(cam, pts_u)
         front = p_cam[:, 2] > 0.05
@@ -211,17 +270,21 @@ def truth_pictures(
     noise_px: float = 0.1,
     seed: int = 7,
     settings: DetectSettings = DEFAULT_DETECT,
+    sag_m: float = 0.0,
+    lenses: Mapping[str, Any] | None = None,
 ) -> list[Picture]:
     """``Picture`` items from the exact corner positions with Gaussian noise (``noise_px`` in
-    x and in y). A camera that sees no corner of a pose has no detection in the picture."""
+    x and in y). A camera that sees no corner of a pose has no detection in the picture.
+    ``sag_m`` and ``lenses``: see ``corner_truth``."""
     rng = np.random.default_rng(seed)
     out = []
     for pose in poses:
         dets = {}
-        for cam, (ids, xy) in corner_truth(rig, pose, spec).items():
+        truth = corner_truth(rig, pose, spec, sag_m=sag_m, lenses=lenses)
+        for cam, (ids, xy) in truth.items():
             if ids.size == 0:
                 continue
-            m = rig.model(cam)
+            m = (lenses or {}).get(cam) or rig.model(cam)
             noisy = xy + rng.normal(0.0, noise_px, xy.shape)
             dets[cam] = from_points(
                 pose.name, cam, (m.width_px, m.height_px), ids, noisy, spec, settings
@@ -474,7 +537,9 @@ __all__ = [
     "LENS_A",
     "LENS_B",
     "BoardPose",
+    "EquidistantLens",
     "FastBoardRenderer",
+    "bent_corner_points",
     "board_poses",
     "calibration_rig",
     "corner_truth",
