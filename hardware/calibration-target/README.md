@@ -32,6 +32,8 @@ No person examined the two filaments at 850 nm (task V3-T11, issue #134). Do the
 | Depth of the black material | 0.6 mm from the face |
 
 `board.json` contains these values for the software.
+The camera calibration tool of pull request #201 (`flopshot-calibrate`) accepts each ChArUco board of OpenCV. Give it this file with the option `--board`. The object `board` in the file has the form that the tool reads.
+The default board of that tool is different: 11 x 9 squares of 18 mm (80 corners). The tool documents tell that a board with fewer corners gives a larger uncertainty of the focal length. This board has 48 corners.
 
 - Each marker has a number. Thus the tool can use an image that shows only a part of the target, and it cannot read the target in the incorrect direction.
 - One cell of a marker is approximately 8 pixels at 0.5 m and approximately 6 pixels at 0.7 m (calculated, 4 mm lens).

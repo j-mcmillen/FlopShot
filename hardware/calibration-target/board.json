@@ -1,4 +1,14 @@
 {
+  "board": {
+    "kind": "charuco",
+    "cols": 9,
+    "rows": 7,
+    "square_m": 0.024,
+    "marker_m": 0.018,
+    "dictionary": "DICT_4X4_50",
+    "legacy": false,
+    "margin_m": 0.007
+  },
   "squares_x": 9,
   "squares_y": 7,
   "square_mm": 24.0,

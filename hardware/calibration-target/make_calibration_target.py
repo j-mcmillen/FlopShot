@@ -441,6 +441,17 @@ def main() -> int:
             cv2.imwrite(str(OUT_DIR / f["print_view_png"]), make_print_view(black))
             written.append(f["print_view_png"])
     info = {
+        # The same numbers in the form that the command flopshot-calibrate reads (--board).
+        "board": {
+            "kind": "charuco",
+            "cols": SQUARES_X,
+            "rows": SQUARES_Y,
+            "square_m": SQUARE / 1000.0,
+            "marker_m": MARKER / 1000.0,
+            "dictionary": DICT_NAME,
+            "legacy": False,
+            "margin_m": MARGIN / 1000.0,
+        },
         "squares_x": SQUARES_X, "squares_y": SQUARES_Y,
         "square_mm": SQUARE, "marker_mm": MARKER,
         "dictionary": DICT_NAME, "legacy_pattern": False,
