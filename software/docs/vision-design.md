@@ -1806,7 +1806,7 @@ The owner decided on 8 December 2026 that the unit is 0.5 m to 0.7 m from the ba
 | A1 | The random error of a moving ball centre and of its radius is 0.25 px (one standard deviation, the design value), independent for each image and each camera | Sections 7.3, 8.3, 9 | Tasks V4-T1, V4-T7 |
 | A2 | The baseline `b` is 0.1 m, 0.2 m or 0.3 m, with parallel cameras. Only for the numbers of section 9. | Section 9 | Task V2-T6 |
 | A3 | Camera A looks approximately horizontally and perpendicular to the target line | Section 9 | Session calibration (Vision 3) |
-| A4 | The firmware default of 3 flashes for each shot, 12 µs wide, 1500 µs apart | Sections 5, 9 | Task V2-T6, Vision 7 |
+| A4 | 3 flashes for each shot, 12 µs wide, 1500 µs apart (the firmware default until version 0.6.0; the default of firmware 0.6.1 is 8 flashes, 1750 µs apart) | Sections 5, 9 | Task V2-T6, Vision 7 |
 | A5 | The ball speeds 60 m/s and 35 m/s represent a driver and a short iron | Section 9 | - |
 | A6 | One camera trigger for each shot (one frame from each camera) | Sections 6.3, 8.2 | Issue #42 |
 | A7 | The cameras see only the light of the strobe | Section 5 | Task V3-T11 |
