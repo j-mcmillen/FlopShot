@@ -125,6 +125,10 @@ class RadarSettings:
     #: fit uses the longest run. The pass-by model changes by less than 450 Hz in one hop at
     #: 75 m/s and 0.5 m, even at t0.
     track_jump_hz: float = 1000.0
+    #: The uncertainty of the straight-line model for the club head on its arc, as a fraction of
+    #: the speed (section 8.10, "Results": the RMS error of the club over the 600 cases of the
+    #: physical signal is 2.6 %). Combined in quadrature with the fit and the floor.
+    club_model_fraction: float = 0.025
     #: A ball track slower than this x the club speed of the radar is the club after the impact,
     #: not the ball (the smash factor of a hit is more than 1.0).
     ball_club_ratio_min: float = 1.0
@@ -181,6 +185,11 @@ def _usable(samples: np.ndarray, fs: float, first_us: float, flashes, s: RadarSe
     return ok
 
 
+def _taper(w: int) -> np.ndarray:
+    """The window of the short-time spectrum (Hann)."""
+    return np.hanning(w)
+
+
 def _track_points(
     z: np.ndarray,
     ok: np.ndarray,
@@ -214,27 +223,27 @@ def _track_points(
         return empty
     seg = z[starts[:, None] + np.arange(w)[None, :]]
     seg = seg - seg.mean(axis=1, keepdims=True)
-    spec = np.fft.fft(seg * np.hanning(w)[None, :], n=nfft, axis=1)
-    level = np.log10(np.maximum(spec.real**2 + spec.imag**2, 1e-300))
+    spec = np.fft.fft(seg * _taper(w)[None, :], n=nfft, axis=1)
+    power = spec.real**2 + spec.imag**2
     freqs = np.fft.fftfreq(nfft, d=1.0 / fs)
-    floor = np.partition(level, nfft // 2, axis=1)[:, nfft // 2]  # the median
-    left, right = np.roll(level, 1, axis=1), np.roll(level, -1, axis=1)
-    peaks = (
-        (level > left)
-        & (level >= right)
-        & (level >= (floor + s.peak_snr_min_db / 10.0)[:, None])
-        & (np.abs(freqs)[None, :] >= s.frequency_min_hz)
-    )
+    floor = np.partition(power, nfft // 2, axis=1)[:, nfft // 2]  # the median
+    # Local maxima (the spectrum is circular: bin 0 follows bin nfft - 1).
+    ext = np.concatenate([power[:, -1:], power, power[:, :1]], axis=1)
+    peaks = (power > ext[:, :-2]) & (power >= ext[:, 2:])
+    peaks &= power >= (floor * 10.0 ** (s.peak_snr_min_db / 10.0))[:, None]
+    peaks &= (np.abs(freqs) >= s.frequency_min_hz)[None, :]
     rows = np.nonzero(peaks.any(axis=1))[0]
     if rows.size == 0:
         return empty
-    peaks, level, left, right = peaks[rows], level[rows], left[rows], right[rows]
-    top = np.where(peaks, level, -np.inf).max(axis=1)
-    rival = peaks & (level >= (top - s.rival_level_db / 10.0)[:, None])
+    peaks, power, ext = peaks[rows], power[rows], ext[rows]
+    top = np.where(peaks, power, 0.0).max(axis=1)
+    rival = peaks & (power >= (top * 10.0 ** (-s.rival_level_db / 10.0))[:, None])
     j = np.where(rival, np.abs(freqs)[None, :], -1.0).argmax(axis=1)
     pick = np.arange(rows.size)
     # Parabola on the log power: the offset of the true peak from the bin, in bins.
-    a, b, c = left[pick, j], level[pick, j], right[pick, j]
+    a = np.log10(np.maximum(ext[pick, j], 1e-300))
+    b = np.log10(np.maximum(power[pick, j], 1e-300))
+    c = np.log10(np.maximum(ext[pick, j + 2], 1e-300))
     den = a - 2.0 * b + c
     with np.errstate(divide="ignore", invalid="ignore"):
         delta = np.where(den < 0.0, 0.5 * (a - c) / den, 0.0)
@@ -377,7 +386,8 @@ def _fit_track(
     t0_us = hint_us + t0 * 1e6
     if not all(math.isfinite(x) for x in values) or v <= 0.0:
         return RadarTrack(kind, None, None, None, None, m, change, None, "non_finite")
-    sigma = math.hypot(sigma_fit, s.speed_floor_fraction * v)
+    model = s.club_model_fraction if kind == "club" else 0.0
+    sigma = math.sqrt(sigma_fit**2 + (s.speed_floor_fraction * v) ** 2 + (model * v) ** 2)
     out = RadarTrack(kind, v, sigma, t0_us, d, m, change, residual, None)
     if not s.distance_min_m <= d <= s.distance_max_m:
         return replace(out, speed_mps=None, speed_sigma_mps=None, reason="distance")
@@ -388,15 +398,48 @@ def _fit_track(
     return out
 
 
-def _split(t_us: np.ndarray, f: np.ndarray, p_db: np.ndarray, s: RadarSettings) -> float | None:
-    """Without a hint: the time of the smallest |f| within the club and ball track times of the
-    strongest window (method step 5)."""
+def _split(
+    t_us: np.ndarray,
+    f: np.ndarray,
+    p_db: np.ndarray,
+    gaps: Sequence[tuple[float, float]],
+    s: RadarSettings,
+    window_us: float,
+) -> float | None:
+    """Without a hint (method step 5). With flashes, the impact is in the flash sequence: the
+    split is the middle of the longest interval without a usable window inside the data. Else
+    the time of the smallest |f| within the ball track time of the strongest window."""
+    inner = [(lo, hi) for lo, hi in gaps if hi - lo >= window_us]
+    if inner:
+        lo, hi = max(inner, key=lambda g: g[1] - g[0])
+        return 0.5 * (lo + hi)
     if t_us.size == 0:
         return None
     t_top = float(t_us[int(np.argmax(p_db))])
     near = (t_us >= t_top - s.ball_track_us) & (t_us <= t_top + s.ball_track_us)
-    i = int(np.argmin(np.where(near, f, np.inf)))
-    return float(t_us[i])
+    return float(t_us[int(np.argmin(np.where(near, f, np.inf)))])
+
+
+def _gaps(ok: np.ndarray, fs: float, first_us: float, window: int) -> list[tuple[float, float]]:
+    """The intervals (us) inside the data (not at its start or end) in which no window is
+    usable: the runs of unused samples, joined when the usable samples between two runs are
+    fewer than one window."""
+    bad = np.concatenate([[False], ~ok, [False]]).astype(np.int8)
+    edges = np.diff(bad)
+    runs = list(zip(np.nonzero(edges == 1)[0], np.nonzero(edges == -1)[0], strict=True))
+    joined: list[list[int]] = []
+    for a, b in runs:  # samples a .. b-1 are not used
+        if joined and a - joined[-1][1] < window:
+            joined[-1][1] = b
+        else:
+            joined.append([a, b])
+    step = 1e6 / fs
+    n = ok.size
+    return [
+        (first_us + a * step, first_us + (b - 1) * step)
+        for a, b in joined
+        if a >= window and b <= n - window
+    ]
 
 
 # ---------------------------------------------------------------- the public functions
@@ -442,9 +485,14 @@ def radar_speeds(
     z = (data[:, 0] + 1j * data[:, 1]) / FULL_SCALE
     ok = _usable(data, fs, first_us, blanks, s)
     if hint is None:
-        end_us = first_us + data.shape[0] * 1e6 / fs
-        t_all, f_all, p_all = _track_points(z, ok, fs, first_us, first_us, end_us, s)
-        hint = _split(t_all, f_all, p_all, s)
+        window_us = s.window_samples * 1e6 / fs
+        gaps = _gaps(ok, fs, first_us, s.window_samples)
+        if any(hi - lo >= window_us for lo, hi in gaps):
+            t_all = f_all = p_all = np.zeros(0)  # the split is in a gap: no spectrum needed
+        else:
+            end_us = first_us + data.shape[0] * 1e6 / fs
+            t_all, f_all, p_all = _track_points(z, ok, fs, first_us, first_us, end_us, s)
+        hint = _split(t_all, f_all, p_all, gaps, s, window_us)
         if hint is None:
             return _no_result("no_data", None)
     tc, fc, _ = _track_points(z, ok, fs, first_us, hint - s.club_track_us, hint, s)
