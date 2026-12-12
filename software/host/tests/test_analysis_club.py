@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import UTC as TIME_ZONE_UTC
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,9 +31,10 @@ import pytest
 
 import flopshot.analysis.pipeline as pipeline
 from flopshot.analysis import analyse_record, record_input
-from flopshot.analysis.calibration import CameraCalibration, CameraModel
-from flopshot.analysis.club import club, club_differences
+from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
+from flopshot.analysis.club import club, club_differences, epipolar_limit_px
 from flopshot.analysis.detect import ClassicDetector, DetectContext
+from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE
 from flopshot.analysis.geometry import to_pixels
 from flopshot.analysis.quality import quality, shot_value, with_club
 from flopshot.analysis.result import to_json
@@ -46,6 +49,7 @@ from flopshot.analysis.types import (
     BallObservation,
     ClubImage,
     ClubObservation,
+    ClubResult,
     Flash,
     FrameDetections,
     RadarValues,
@@ -54,8 +58,14 @@ from flopshot.benchmark.compare import RecordOutcome, compare_record
 from flopshot.storage.model import AppInfo
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.storage.results import check_analysis_object
-from flopshot.synth.calibration import SyntheticCalibrationProvider
+from flopshot.synth.calibration import (
+    SyntheticCalibrationProvider,
+    synthetic_camera_calibration,
+    synthetic_session_calibration,
+)
+from flopshot.synth.objects.club import ClubHead, club_truth
 from flopshot.synth.sets.build import jobs, write_job
+from flopshot.synth.shot import shot_truth
 
 SETTINGS = AnalysisSettings()
 LAUNCH_US = 1_000_000.0
@@ -84,6 +94,21 @@ MODEL = CameraModel()
 CAL = CameraCalibration("test", {"a": MODEL, "b": MODEL}, R_B, T_B)
 SIZES = {"a": (1280, 800), "b": (1280, 800)}
 APP = AppInfo("0.1.0", None)
+#: A session calibration of the constructed rig: the fixture frame of the nominal orientation
+#: (the target line along unit x), the reference point at the ball at rest.
+SESSION = SessionCalibration(
+    "test-session",
+    "test",
+    "fixture",
+    datetime(2026, 12, 1, tzinfo=TIME_ZONE_UTC),
+    "ok",
+    NOMINAL_R_UNIT_FIXTURE,
+    REST.copy(),
+    T_B.copy(),
+    0.6,
+    0.1,
+    0.1,
+)
 UTC = "2026-12-12T10:00:00.000000Z"
 
 
@@ -98,10 +123,16 @@ def _pixel(cam: str, p_unit: np.ndarray) -> tuple[float, float]:
     return float(xy[0]), float(xy[1])
 
 
-def _club_point(t_us: float, depth_offset_m: float = 0.0, direction=DIRECTION) -> np.ndarray:
-    """The club point: it touches the back of the ball at the impact, then moves on."""
-    start = REST - np.array([BALL_RADIUS_M, 0.0, 0.0]) + np.array([0.0, 0.0, depth_offset_m])
-    return start + direction * SPEED * (t_us - IMPACT_US) * 1e-6
+def _club_point(
+    t_us: float, depth_offset_m: float = 0.0, direction=DIRECTION, depth_slope: float = 0.0
+) -> np.ndarray:
+    """The club point: it touches the back of the ball at the impact, then moves on. The
+    point is moved in depth (unit z) by ``depth_offset_m + depth_slope x distance from the
+    ball``: the error of the plane of the method ``"ball_depth"``."""
+    start = REST - np.array([BALL_RADIUS_M, 0.0, 0.0])
+    p = start + direction * SPEED * (t_us - IMPACT_US) * 1e-6
+    offset = depth_offset_m + depth_slope * float(np.linalg.norm(p - REST))
+    return p + np.array([0.0, 0.0, offset])
 
 
 def _ball_obs(cam: str, p: np.ndarray, *, rest: bool) -> BallObservation:
@@ -115,7 +146,8 @@ def _ball_obs(cam: str, p: np.ndarray, *, rest: bool) -> BallObservation:
 
 def _club_obs(cam: str, xy: tuple[float, float], confidence: float = 0.6) -> ClubObservation:
     x, y = xy
-    return ClubObservation(cam, 0, x, y, x - 30.0, y - 15.0, x + 30.0, y + 15.0, confidence)
+    # The point is the face point: a small box around it (its leading edge is the face).
+    return ClubObservation(cam, 0, x, y, x - 3.0, y - 3.0, x + 3.0, y + 3.0, confidence)
 
 
 def _association(
@@ -125,6 +157,7 @@ def _association(
     depth_offset_m: float = 0.0,
     direction=DIRECTION,
     noise: dict[str, np.ndarray] | None = None,
+    depth_slope: float = 0.0,
     flashes_at_rest: int | None = 2,
 ) -> Association:
     """The association of the constructed shot. ``flashes_with_club``: the flashes (all 8 by
@@ -138,7 +171,7 @@ def _association(
         moving[cam] = (BallImage(_ball_obs(cam, p2, rest=False), False, 2, FLASHES[2].t_us),)
         images = []
         for i, k in enumerate(flashes_with_club.get(cam, [])):
-            xy = _pixel(cam, _club_point(FLASHES[k].t_us, depth_offset_m, direction))
+            xy = _pixel(cam, _club_point(FLASHES[k].t_us, depth_offset_m, direction, depth_slope))
             if noise is not None:
                 xy = (xy[0] + noise[cam][i, 0], xy[1] + noise[cam][i, 1])
             images.append(ClubImage(_club_obs(cam, xy), None, None))
@@ -188,13 +221,15 @@ def _fit(launch: bool = True) -> BallFit:
     )
 
 
-def _run(association: Association, *, calibration=CAL, fit=None, radar=None, mic=None, **kw):
+def _run(
+    association: Association, *, calibration=CAL, fit=None, radar=None, mic=None, session=None, **kw
+):
     return club(
         association,
         fit if fit is not None else _fit(),
         _at_rest(),
         calibration,
-        None,
+        session,
         image_sizes=SIZES,
         mic_impact_us=mic,
         radar=radar,
@@ -256,7 +291,7 @@ def test_exact_stereo_points_give_the_exact_club_speed() -> None:
         np.testing.assert_allclose(p.p_unit_m, _club_point(p.t_us), atol=1e-9)
         assert p.p_unit_cov is not None and p.p_unit_cov.shape == (3, 3)
     assert res.impact_us == pytest.approx(IMPACT_US)
-    assert res.impact_sigma_us == pytest.approx(math.hypot(20.0, 15.0))
+    assert res.impact_sigma_us == pytest.approx(math.hypot(20.0, 17.0))
     # With 3 px for each club point the uncertainty is about 3 % here (1.5 % is the limit of
     # "measured", section 10.2): "estimated". With 1 px it is "measured".
     q = _quality(res)
@@ -296,8 +331,8 @@ def test_three_club_points_give_the_line_fit_and_the_exact_speed() -> None:
     assert res.method == "stereo" and len(res.positions) == 3
     assert res.club_speed_mps == pytest.approx(SPEED, rel=1e-9)
     # The line fit of 3 points has a smaller uncertainty than the last 2 points.
-    two = _run(replace(assoc, club={c: v[1:] for c, v in clubs.items()}), fit=late)
-    assert len(two.positions) == 2
+    two = _run(assoc, fit=late, settings=replace(SETTINGS, club_spacing_tolerance=0.0))
+    assert "last 2" in two.text and two.club_speed_mps == pytest.approx(SPEED, rel=1e-9)
     assert res.club_speed_sigma_mps < two.club_speed_sigma_mps
 
 
@@ -307,8 +342,8 @@ def test_spacings_that_disagree_give_the_last_two_points_only() -> None:
     start = REST - np.array([BALL_RADIUS_M, 0.0, 0.0])
     p1 = start + DIRECTION * SPEED * (FLASHES[1].t_us - IMPACT_US - shift) * 1e-6
     p2 = start + DIRECTION * SPEED * (FLASHES[2].t_us - IMPACT_US - shift) * 1e-6
-    # The first interval has twice the speed: not one straight line at one speed.
-    p0 = p1 - DIRECTION * 2.0 * SPEED * (FLASHES[1].t_us - FLASHES[0].t_us) * 1e-6
+    # The first interval has 1.6 times the speed: not one straight line at one speed.
+    p0 = p1 - DIRECTION * 1.6 * SPEED * (FLASHES[1].t_us - FLASHES[0].t_us) * 1e-6
     clubs = {
         cam: tuple(ClubImage(_club_obs(cam, _pixel(cam, p)), None, None) for p in (p0, p1, p2))
         for cam in ("a", "b")
@@ -342,8 +377,11 @@ def test_ball_depth_with_a_known_depth_error_gives_the_predicted_bias() -> None:
 def test_one_camera_with_club_images_gives_ball_depth_estimated() -> None:
     # Camera B shows no club head (for example the head outside its image).
     assoc = _association({"a": list(range(8)), "b": []})
-    res = _run(assoc)
+    # With the session calibration: the plane of the target line is known (without it the
+    # aim of the nominal orientation adds to the uncertainty: 6.3 % here, status none).
+    res = _run(assoc, session=SESSION)
     assert res.method == "ball_depth" and res.camera == "a"
+    assert "session calibration" in res.text
     assert dict(res.images_before) == {"a": 2, "b": 0}
     q = _quality(res)
     assert q.values["club_speed_mps"].status == "estimated"
@@ -352,10 +390,10 @@ def test_one_camera_with_club_images_gives_ball_depth_estimated() -> None:
     # Camera B only: the ball depth of camera B (its pose comes from the calibration).
     res_b = _run(_association({"a": [], "b": list(range(8))}))
     assert res_b.method == "ball_depth" and res_b.camera == "b"
-    # The club points are on the line of sight at the depth of the ball at rest in camera B.
+    # The club points are on the vertical plane through the ball at rest along the target line
+    # (the nominal orientation of this rig: the plane z = z of the ball in camera frame A).
     for p in res_b.positions:
-        z = (R_B.T @ (p.p_unit_m - T_B))[2]
-        assert z == pytest.approx((R_B.T @ (REST - T_B))[2], abs=1e-9)
+        assert p.p_unit_m[2] == pytest.approx(REST[2], abs=1e-9)
 
 
 def test_one_club_image_per_camera_gives_none_and_the_camera_note() -> None:
@@ -405,8 +443,24 @@ def test_no_ball_at_rest_gives_no_club_speed() -> None:
         settings=SETTINGS,
     )
     assert res.method == "none" and res.reason == "no_ball_at_rest"
+    # The frame has club images: the cameras tell why there is no club speed.
     notes = pipeline._club_notes({"a": "x", "b": ""}, res)
-    assert notes == {"a": "x", "b": ""}
+    text = "club: No ball at rest: no club speed from the images."
+    assert notes == {"a": "x; " + text, "b": text}
+    # A shot without a club (no club observation): no note and no cause.
+    bare = club(
+        replace(_association(), club={"a": (), "b": ()}),
+        _fit(),
+        None,
+        CAL,
+        None,
+        image_sizes=SIZES,
+        mic_impact_us=None,
+        radar=None,
+        settings=SETTINGS,
+    )
+    assert pipeline._club_notes({"a": "x", "b": ""}, bare) == {"a": "x", "b": ""}
+    assert not [c for c in _quality(bare).causes if "club" in c.name]
 
 
 def test_the_microphone_difference_and_the_null_rules_of_the_comparison() -> None:
@@ -475,10 +529,12 @@ def test_club_observations_with_a_small_confidence_are_ignored() -> None:
     extra = {"a": [_club_obs("a", near, 0.1)], "b": [_club_obs("b", near_b, 0.1)]}
     res = _run(_association(extra=extra))
     assert res.club_speed_mps == pytest.approx(SPEED, rel=1e-9)
-    # With confidence 0.6 the same observation is selected (and the speed is wrong).
+    # With confidence 0.6 the observation is a candidate: 3 images for 2 flashes before the
+    # impact, and it is nearer than the impact time permits for the last image. The step
+    # gives no wrong value: no value (the flash numbers are not certain).
     extra = {"a": [_club_obs("a", near, 0.6)], "b": [_club_obs("b", near_b, 0.6)]}
     res = _run(_association(extra=extra))
-    assert res.club_speed_mps != pytest.approx(SPEED, rel=1e-3)
+    assert res.club_speed_mps is None and res.reason == "ambiguous"
 
 
 def test_club_images_after_the_impact_are_not_selected() -> None:
@@ -486,6 +542,97 @@ def test_club_images_after_the_impact_are_not_selected() -> None:
     assoc = _association({"a": [2, 3, 4, 5, 6, 7], "b": [2, 3, 4, 5, 6, 7]})
     res = _run(assoc)
     assert res.reason == "few_club_images" and dict(res.images_before) == {"a": 0, "b": 0}
+
+
+def _head_box(cam: str, centre: np.ndarray, back_m: float, front_m: float) -> ClubObservation:
+    """A club head image: the centroid at ``centre`` (unit frame), the box from ``back_m``
+    behind it to ``front_m`` ahead of it along unit x, 20 mm high."""
+    x, y = _pixel(cam, centre)
+    x0, _ = _pixel(cam, centre - np.array([back_m, 0.0, 0.0]))
+    x1, _ = _pixel(cam, centre + np.array([front_m, 0.0, 0.0]))
+    _, y0 = _pixel(cam, centre - np.array([0.0, 0.01, 0.0]))
+    _, y1 = _pixel(cam, centre + np.array([0.0, 0.01, 0.0]))
+    return ClubObservation(cam, 0, x, y, min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), 0.6)
+
+
+def test_an_after_impact_head_with_its_centroid_behind_the_margin_is_not_selected() -> None:
+    # Review finding B1: the centroid of a long head after the impact is 2 radii behind the
+    # centre of the ball, but its face (the leading edge of the box) is ahead of the back of
+    # the ball. The old rule (the centroid) took it as the last image before the impact and
+    # gave a club speed far too small.
+    after = REST - np.array([2.0 * BALL_RADIUS_M, 0.0, 0.0])
+    extra = {cam: [_head_box(cam, after, 0.05, 0.035)] for cam in ("a", "b")}
+    res = _run(_association(extra=extra))
+    assert res.method == "stereo"
+    assert res.club_speed_mps == pytest.approx(SPEED, rel=1e-9)
+    assert [p.flash for p in res.positions] == [0, 1]
+
+
+@pytest.mark.parametrize("missing", ["a", "b"])
+def test_a_camera_that_misses_the_last_image_gives_no_wrong_stereo_pair(missing: str) -> None:
+    # Review finding B2: 3 flashes before the impact; one camera misses the image of the last
+    # one. The old rule gave its nearest image the last flash number: a wrong stereo pair with
+    # an error of -22 % or +39 % and a small sigma. The impact time shows that the nearest
+    # image of that camera is too far from the ball for the last flash: its numbers are not
+    # certain, and the other camera gives "ball_depth".
+    late = replace(_fit(), launch_us=LAUNCH_US + 2000.0)
+    shift = 2000.0
+
+    def point(t_us: float) -> np.ndarray:
+        start = REST - np.array([BALL_RADIUS_M, 0.0, 0.0])
+        return start + DIRECTION * SPEED * (t_us - IMPACT_US - shift) * 1e-6
+
+    clubs = {}
+    for cam in ("a", "b"):
+        flashes = [0, 1] if cam == missing else [0, 1, 2]
+        clubs[cam] = tuple(
+            ClubImage(_club_obs(cam, _pixel(cam, point(FLASHES[k].t_us))), None, None)
+            for k in flashes
+        )
+    assoc = replace(_association(), club=clubs, flashes_at_rest=3)
+    res = _run(assoc, fit=late, session=SESSION)
+    other = "a" if missing == "b" else "b"
+    assert res.method == "ball_depth" and res.camera == other
+    # The path of this case leaves the plane of the target line (a slope of 0.12): the error
+    # of "ball_depth" is large, but inside its reported uncertainty.
+    error = res.club_speed_mps - SPEED
+    assert abs(error) < 2.0 * res.club_speed_sigma_mps
+    # With 2 flashes before the impact the same camera has 1 image: also "ball_depth".
+    two = _association({missing: [1, 2, 3], other: list(range(8))})
+    res = _run(two, session=SESSION)
+    assert res.method == "ball_depth" and res.camera == other
+
+
+def test_a_failure_of_the_club_step_gives_a_cause_and_a_camera_note() -> None:
+    # Review finding B10: the failures epipolar, no_lens and non_finite give a cause with the
+    # text of the result, and a note in each camera, when the frame has club images.
+    for reason in ("epipolar", "no_lens", "non_finite", "ambiguous"):
+        text = f"The text of {reason}."
+        res = ClubResult(
+            reason=reason,
+            text=text,
+            images_before={"a": 2, "b": 2},
+            club_images={"a": 3, "b": 3},
+        )
+        q = _quality(res)
+        cause = [c for c in q.causes if c.name == f"club_{reason}"]
+        assert len(cause) == 1 and cause[0].best == "none" and cause[0].text == text
+        notes = pipeline._club_notes({"a": "", "b": ""}, res)
+        if reason == "ambiguous":
+            note = "club: 2 club head image(s) before the impact, flash numbers not certain"
+            assert notes == {"a": note, "b": note}
+        else:
+            assert notes == {"a": f"club: {text}", "b": f"club: {text}"}
+        # Without a club observation in the frame: no cause and no note.
+        bare = replace(res, club_images={"a": 0, "b": 0})
+        assert not [c for c in _quality(bare).causes if c.name.startswith("club_")]
+        assert pipeline._club_notes({"a": "", "b": ""}, bare) == {"a": "", "b": ""}
+
+
+def test_the_epipolar_gate_scales_with_the_point_uncertainty() -> None:
+    # Review finding B6.
+    assert epipolar_limit_px(SETTINGS) == pytest.approx(4.0 * math.sqrt(2.0) * 3.0)
+    assert epipolar_limit_px(replace(SETTINGS, club_point_sigma_px=1.0)) == 10.0
 
 
 # ---------------------------------------------------------------- Monte Carlo
@@ -502,16 +649,26 @@ def _monte_carlo(calibration, *, depth: bool, trials: int = 2000, seed: int = 95
     for _ in range(trials):
         noise = {c: rng.normal(0.0, sigma, size=(8, 2)) for c in ("a", "b")}
         offset = float(rng.normal(0.0, SETTINGS.club_depth_sigma_m)) if depth else 0.0
-        assoc = _association(noise=noise, depth_offset_m=offset, direction=direction)
+        # Without a session calibration the slope has the aim of the nominal orientation too.
+        slope_sigma = math.hypot(
+            SETTINGS.club_depth_slope_sigma,
+            math.tan(math.radians(SETTINGS.club_nominal_aim_sigma_deg)),
+        )
+        slope = float(rng.normal(0.0, slope_sigma)) if depth else 0.0
+        assoc = _association(
+            noise=noise, depth_offset_m=offset, direction=direction, depth_slope=slope
+        )
         res = _run(assoc, calibration=calibration)
         if res.method != reported.method:
-            # The epipolar gate (10 px) removes a stereo point with a large noise: the step
-            # then uses "ball_depth". These trials are not in the spread of the stereo speed.
+            # The epipolar gate removes a stereo point with a large noise: the step then uses
+            # "ball_depth". These trials are not in the spread of the stereo speed.
             other += 1
             continue
         speeds.append(res.club_speed_mps)
     print(f"\n{other} of {trials} trials with another method")
-    assert other <= 0.10 * trials
+    # The gate scales with the point uncertainty (4 sqrt(2) sigma): almost no trial changes
+    # the method (with the fixed gate of 10 px: 49 of 2000 at 3 px, 241 at 4 px).
+    assert other <= 0.005 * trials
     return reported, float(np.std(speeds, ddof=1)), float(np.mean(speeds))
 
 
@@ -524,7 +681,8 @@ def test_the_stereo_uncertainty_agrees_with_a_monte_carlo_of_2000_trials() -> No
 
 
 def test_the_ball_depth_uncertainty_agrees_with_a_monte_carlo_of_2000_trials() -> None:
-    # The noise of the image points and a random depth of the club (the error of A8).
+    # The noise of the image points and a random offset and slope of the club depth from the
+    # plane of the method (the error of A8).
     reported, sd, _ = _monte_carlo(None, depth=True)
     print(f"\nball_depth: reported {reported.club_speed_sigma_mps:.4f}, MC {sd:.4f} m/s")
     assert reported.method == "ball_depth"
@@ -676,6 +834,247 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         # The synthetic records have no sound delay (task V5-T1): no microphone difference.
         assert obj["times"]["mic_difference_us"] is None
         assert obj["times"]["impact_us"] is not None
+
+
+# ---------------------------------------------------------------- planned records, no render
+
+
+@dataclass(frozen=True, eq=False)
+class Planned:
+    """One planned record of a club set, without a render: the rig, the geometry, the shot
+    truth, the club head and the club truth of ``truth.json``."""
+
+    name: str
+    rig: Any
+    geometry: Any
+    truth: Any
+    head: Any
+    club_truth: dict[str, Any]
+
+
+def planned_records(sets, profiles, distances, count: int) -> list[Planned]:
+    """The planned records of the sets at full size (``synth.sets``), with the club head of the
+    synthetic club model. Nothing is rendered."""
+    out = []
+    for job in jobs(
+        sets=list(sets),
+        profiles=list(profiles),
+        distances=list(distances),
+        size="full",
+        count=count,
+    ):
+        spec = job.spec()
+        for k, item in enumerate(spec.items):
+            heads = [o for o in item.extra if isinstance(o, ClubHead)]
+            if not heads:
+                continue
+            geometry = item.geometry or spec.geometry
+            truth = shot_truth(item.shot, geometry, spec.rig, item.pattern)
+            out.append(
+                Planned(
+                    f"{job.set_name}/{job.profile}/{job.distance_m:.1f}/{k}",
+                    spec.rig,
+                    geometry,
+                    truth,
+                    heads[0],
+                    club_truth(heads[0], truth, spec.rig),
+                )
+            )
+    return out
+
+
+def head_observation(p: Planned, cam: str, t_us: float, step_px: float = 1.0):
+    """The club head image of one flash as a detector of section 7.3.2 gives it: the centroid
+    and the box of the pixels of the head solids (the shaft and the hosel removed), without
+    the pixels within the radius of the ball at rest + 2 px (section 7.3.2, step 3). ``None``
+    if the head is not in the image."""
+    head = p.head
+    parts = head.parts
+    bare = replace(head, shaft=False)
+    object.__setattr__(bare, "parts", replace(parts, head=parts.head[:-1], shaft=None))
+    rect = bare.bounds(p.rig, cam, t_us, t_us)
+    if rect is None:
+        return None
+    x0, y0, x1, y1 = rect
+    xs, ys = np.meshgrid(np.arange(x0, x1, step_px), np.arange(y0, y1, step_px))
+    xs, ys = xs.ravel(), ys.ravel()
+    origin = p.rig.pose(cam)[1]
+    hit = bare.intersect(origin, p.rig.rays_unit(cam, xs, ys), np.full(xs.size, t_us))
+    mask = np.isfinite(hit.dist_m)
+    rest = p.truth.at_rest_images[cam]
+    near = np.hypot(xs - rest.outline_x_px, ys - rest.outline_y_px) <= rest.outline_r_px + 2.0
+    mask &= ~near
+    if np.count_nonzero(mask) < 20:
+        return None
+    hx, hy = xs[mask], ys[mask]
+    return ClubObservation(
+        cam,
+        0,
+        float(hx.mean()),
+        float(hy.mean()),
+        float(hx.min()) - 0.5,
+        float(hy.min()) - 0.5,
+        float(hx.max()) + 0.5,
+        float(hy.max()) + 0.5,
+        0.6,
+    )
+
+
+def face_observation(p: Planned, cam: str, k: int) -> ClubObservation | None:
+    """The truth face point of flash ``k`` as an observation (a box of 2 px)."""
+    img = p.club_truth["flashes"][k]["cameras"][cam]
+    if not img["in_image"] or img["x_px"] is None:
+        return None
+    x, y = float(img["x_px"]), float(img["y_px"])
+    return ClubObservation(cam, 0, x, y, x - 1.0, y - 1.0, x + 1.0, y + 1.0, 0.6)
+
+
+def planned_inputs(p: Planned, clubs: dict[str, list[ClubObservation]]):
+    """The association, the ball at rest, the fit and the calibrations of a planned record,
+    with the given club observations. The ball images are the truth circles: an image that
+    is within 1 radius of the ball at rest is in its region (not a moving image)."""
+    at_rest, moving = {}, {}
+    for cam in ("a", "b"):
+        rest = p.truth.at_rest_images[cam]
+        at_rest[cam] = BallImage(
+            BallObservation(
+                cam,
+                0,
+                rest.outline_x_px,
+                rest.outline_y_px,
+                rest.outline_r_px,
+                0.9,
+                0.25,
+                0.25,
+                240.0,
+                0.0,
+                360.0,
+                False,
+            ),
+            True,
+            None,
+            None,
+        )
+        items = []
+        for f in p.truth.flashes:
+            img = f.images[cam]
+            near = (
+                math.hypot(
+                    img.outline_x_px - rest.outline_x_px, img.outline_y_px - rest.outline_y_px
+                )
+                < rest.outline_r_px
+            )
+            if f.at_rest or near or not img.visible:
+                continue
+            obs = BallObservation(
+                cam,
+                0,
+                img.outline_x_px,
+                img.outline_y_px,
+                img.outline_r_px,
+                0.9,
+                0.25,
+                0.25,
+                80.0,
+                0.0,
+                360.0,
+                False,
+            )
+            items.append(BallImage(obs, False, f.flash.flash, f.flash.t_us))
+        moving[cam] = tuple(items)
+    flashes = tuple(
+        Flash(0, f.flash.flash, f.flash.start_us, f.flash.t_us, f.flash.width_us)
+        for f in p.truth.flashes
+    )
+    association = Association(
+        flashes=flashes,
+        at_rest=at_rest,
+        flashes_at_rest=sum(1 for f in p.truth.flashes if f.at_rest),
+        moving=moving,
+        pairs=(),
+        club={c: tuple(ClubImage(o, None, None) for o in clubs.get(c, [])) for c in ("a", "b")},
+        rejected=(),
+        ambiguous=False,
+    )
+    ball = BallAtRest(
+        p_unit_m=np.asarray(p.truth.p0_unit_m, dtype=np.float64),
+        p_unit_cov=np.eye(3) * 1e-8,
+        p_fixture_m=None,
+        status="measured",
+        method="stereo",
+        circles={},
+        flashes_at_rest=association.flashes_at_rest,
+    )
+    fit = replace(_fit(), launch_us=float(p.truth.launch_us), t0_us=float(p.truth.launch_us))
+    sizes = {c: (p.rig.model(c).width_px, p.rig.model(c).height_px) for c in ("a", "b")}
+    cal = synthetic_camera_calibration(p.rig)
+    session = synthetic_session_calibration(p.geometry, p.rig)
+    return association, ball, fit, cal, session, sizes
+
+
+def planned_club(p: Planned, clubs, settings=SETTINGS):
+    association, ball, fit, cal, session, sizes = planned_inputs(p, clubs)
+    return club(
+        association,
+        fit,
+        ball,
+        cal,
+        session,
+        image_sizes=sizes,
+        mic_impact_us=None,
+        radar=None,
+        settings=settings,
+    )
+
+
+@pytest.fixture(scope="module")
+def planned() -> Planned:
+    """The first planned record of club-cover, study, 0.6 m (a driver; no render)."""
+    return planned_records(["club-cover"], ["study"], [0.6], 1)[0]
+
+
+def _sources(p: Planned, obs_of) -> tuple[dict[str, list[ClubObservation]], dict]:
+    clubs: dict[str, list[ClubObservation]] = {"a": [], "b": []}
+    source = {}
+    for cam in ("a", "b"):
+        for k, f in enumerate(p.club_truth["flashes"]):
+            o = obs_of(cam, k, float(f["t_us"]))
+            if o is not None:
+                clubs[cam].append(o)
+                source[(cam, o.x, o.y)] = k
+    return clubs, source
+
+
+def test_head_centroids_of_a_real_head_select_only_images_before_the_impact(planned) -> None:
+    # Review finding B1 with the head solids of the club model (the centroid and the box of
+    # the head pixels, as a detector gives them): the old rule selected the image of the
+    # first flash after the impact in 8 of 10 records of this group.
+    clubs, source = _sources(planned, lambda cam, k, t: head_observation(planned, cam, t))
+    before = [k for k, f in enumerate(planned.club_truth["flashes"]) if f["before_impact"]]
+    res = planned_club(planned, clubs)
+    assert res.method != "none", res.text
+    for pos in res.positions:
+        for cam, (x, y) in pos.image_points.items():
+            assert source[(cam, x, y)] == pos.flash  # the flash of the image is the truth
+            assert pos.flash in before
+    # The last image before the impact is used.
+    assert res.positions[-1].flash == before[-1]
+
+
+@pytest.mark.parametrize("camera", ["a", "b"])
+def test_ball_depth_of_each_camera_is_inside_its_uncertainty(planned, camera: str) -> None:
+    # Review finding B3: with the truth face points of one camera, the plane of the target
+    # line through the ball at rest. The old model (the camera-frame depth of the ball) gave
+    # -5.9 % to -10.6 % for camera B (|z| up to 3.8) and +1.9 % to +2.9 % for camera A.
+    clubs, _ = _sources(planned, lambda cam, k, t: face_observation(planned, cam, k))
+    one = {c: (v if c == camera else []) for c, v in clubs.items()}
+    res = planned_club(planned, one)
+    truth = planned.club_truth["club_speed_mps"]
+    assert res.method == "ball_depth" and res.camera == camera
+    error = res.club_speed_mps - truth
+    # Measured on this record: camera A +0.04 % (old model +1.3 %), camera B -1.2 % (old -7.0 %).
+    assert abs(error) / truth < (0.01 if camera == "a" else 0.02)
+    assert abs(error) < res.club_speed_sigma_mps
 
 
 # ---------------------------------------------------------------- the benchmark rule

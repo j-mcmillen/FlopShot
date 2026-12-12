@@ -13,8 +13,8 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 6. Club (section 8.6, task V6-T2, ``flopshot.analysis.club``): the club speed from the club
    images before the impact, the impact time, and the differences to the microphone and the
    radar. Its status comes after the spin (``with_club``), then ``club_differences`` applies
-   the null rules of the comparison values. A camera with fewer than 2 club images before the
-   impact gets a note in ``AnalysisResult.camera_text``.
+   the null rules of the comparison values. When the frame has a club observation and the
+   step gives no club speed, the cameras get a note in ``AnalysisResult.camera_text``.
 7. Spin (section 8.7): the measured spin of Vision 8 (``measured_spin``, not yet: ``None``),
    else the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the club label, the
    ball speed and the VLA. The model runs only if the ball speed and the VLA do not have the
@@ -70,7 +70,7 @@ from flopshot.analysis.club import club, club_differences
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
-from flopshot.analysis.quality import quality, with_club, with_spin
+from flopshot.analysis.quality import club_cause_applies, quality, with_club, with_spin
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spinmodel import model_spin, select_spin
@@ -435,18 +435,29 @@ def _notes(
 
 
 def _club_notes(notes: dict[Camera, str], club_result: ClubResult) -> dict[Camera, str]:
-    """The club note of each camera with fewer than 2 club images before the impact (section
-    8.6, case "few_club_images"), after the text of ``_notes`` with "; ". Only if the step
-    selected the club images (not without a ball at rest or without the flashes before the
-    impact: the camera text of the ball tells why)."""
-    if club_result.reason in ("no_ball_at_rest", "no_launch"):
+    """The club note of each camera when the club step gives no club speed (section 8.6,
+    cases that fail), after the text of ``_notes`` with "; ". Only if the frame has a club
+    observation: a shot without a club gets no note. ``few_club_images`` and ``ambiguous``:
+    a note for each camera with fewer than 2 club images with a certain flash number; the
+    other reasons: ``ClubResult.text`` for each camera."""
+    if club_result.method != "none" or club_result.reason is None:
+        return notes
+    if not club_cause_applies(club_result):
         return notes
     out = dict(notes)
     for cam in CAMERAS:
-        n = int(club_result.images_before.get(cam, 0))
-        if n >= 2:
-            continue
-        note = f"club: {n} club head image(s) before the impact (2 needed)"
+        if club_result.reason == "few_club_images":
+            n = int(club_result.images_before.get(cam, 0))
+            if n >= 2:
+                continue
+            note = f"club: {n} club head image(s) before the impact (2 needed)"
+        elif club_result.reason == "ambiguous":
+            n = int(club_result.images_before.get(cam, 0))
+            if n < 2:
+                continue
+            note = f"club: {n} club head image(s) before the impact, flash numbers not certain"
+        else:
+            note = f"club: {club_result.text}"
         out[cam] = f"{out[cam]}; {note}" if out.get(cam) else note
     return out
 

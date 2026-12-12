@@ -706,15 +706,19 @@ class SpinResult:
 ClubMethod = Literal["stereo", "ball_depth", "none"]
 
 #: Why the club step gives no club speed (section 8.6, cases that fail). ``no_ball_at_rest``: no
-#: association or no ball at rest. ``no_launch``: not used as a failure by this version (without
-#: a launch time the step selects the club images by position only). ``few_club_images``: fewer
-#: than 2 usable club images before the impact in each camera. ``no_lens``, ``no_pose``,
-#: ``parallel``, ``behind_camera``: as ``PositionFailureReason``. ``epipolar``: a stereo club
-#: point fails the epipolar check. ``non_finite``: a value is not a finite number.
+#: association or no ball at rest. ``no_launch``: no launch time and no count of the flashes
+#: at rest (the flashes before the impact are not known). ``few_club_images``: fewer than 2
+#: club images before the impact in each camera. ``ambiguous`` (added by the review of task
+#: V6-T2): a camera has 2 club images or more before the impact, but their flash numbers are
+#: not certain (section 8.6 step 3). ``no_lens``, ``no_pose``, ``parallel``,
+#: ``behind_camera``: as ``PositionFailureReason``. ``epipolar``: a stereo club point fails the
+#: epipolar check and no camera can give ``"ball_depth"``. ``non_finite``: a value is not a
+#: finite number.
 ClubReason = Literal[
     "no_ball_at_rest",
     "no_launch",
     "few_club_images",
+    "ambiguous",
     "no_lens",
     "no_pose",
     "parallel",
@@ -755,10 +759,15 @@ class ClubResult:
     camera: Camera | None = None
     v_unit_mps: np.ndarray | None = None
     positions: tuple[ClubPosition, ...] = ()
-    #: The club images before the impact that the step selected in each camera.
+    #: The club images before the impact in each camera with a ball at rest (the leading-edge
+    #: rule of section 8.6 step 3), with a certain flash number or not.
     images_before: Mapping[Camera, int] = field(default_factory=dict)
     reason: ClubReason | None = None
     text: str = ""
+    #: The club observations of the frame in each camera, of any confidence (added by the
+    #: review of task V6-T2). The quality step and the camera note tell a failure of the club
+    #: step only if the frame has a club observation.
+    club_images: Mapping[Camera, int] = field(default_factory=dict)
 
 
 # --- The output of the quality step (section 8.8) -----------------------------------------------

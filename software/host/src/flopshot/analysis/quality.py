@@ -286,6 +286,17 @@ def _radar_disagrees(
     return abs(difference) > settings.radar_difference_min and abs(z) > settings.radar_sigma_factor
 
 
+def club_cause_applies(club: ClubResult) -> bool:
+    """True if the frame of the ball at rest has a club observation: only then a failure of
+    the club step is a cause and a camera note (a shot without a club gets none)."""
+    return any(int(n) > 0 for n in club.club_images.values())
+
+
+def club_cause_name(reason: str) -> str:
+    """The name of the cause of a failure of the club step."""
+    return "few_club_images" if reason == "few_club_images" else f"club_{reason}"
+
+
 def with_club(
     q: Quality,
     club: ClubResult | None,
@@ -308,8 +319,12 @@ def with_club(
       of ``radar`` (the ``RadarValues`` of the input): a difference of more than
       ``radar_difference_min`` of the radar speed and more than ``radar_sigma_factor``
       combined standard uncertainties.
-    - ``few_club_images`` (``none``): fewer than 2 usable club images before the impact in
-      each camera.
+    - A failure of the club step (``none``), only if the frame has a club observation (a shot
+      without a club gets no cause): ``few_club_images`` (fewer than 2 club images before
+      the impact in each camera; a new name, no flag of section 10.1 has it), else
+      ``club_<reason>`` with the reason of ``ClubResult`` (for example ``club_ambiguous``,
+      ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
+      ``ClubResult.text``.
 
     Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
     """
@@ -334,12 +349,8 @@ def with_club(
             )
         if _radar_disagrees(club, radar, settings):
             add("radar_disagrees", "estimated", "The club speed disagrees with the radar.")
-    if club.reason == "few_club_images":
-        add(
-            "few_club_images",
-            "none",
-            "Fewer than 2 club head images before the impact: no club speed from the images.",
-        )
+    if club.method == "none" and club.reason is not None and club_cause_applies(club):
+        add(club_cause_name(club.reason), "none", club.text)
     rank = {"none": 0, "estimated": 1, "measured": 2}
     best: ValueStatus = "measured"
     for cause in causes:
@@ -361,6 +372,8 @@ __all__ = [
     "quality",
     "result_word",
     "shot_value",
+    "club_cause_applies",
+    "club_cause_name",
     "with_club",
     "with_spin",
 ]
