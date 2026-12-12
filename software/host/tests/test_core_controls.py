@@ -79,7 +79,7 @@ def test_change_setting_set_then_get_and_restore_after_restart(tmp_path: Path) -
     assert (event["target"], event["name"], event["old"], event["new"]) == (
         "controller",
         "flash_count",
-        3,
+        8,  # the default of the simulated controller (firmware 0.6.1)
         4,
     )
     # Design 7.2 step 4: after a restart the app sends the session value again.
@@ -99,8 +99,8 @@ def test_change_setting_refused_gives_the_firmware_text(tmp_path: Path) -> None:
     rig.run_jobs()
     assert any(text in m for m in rig.messages("error"))
     (answer,) = rig.of(out.ControllerSettings)
-    assert answer.values["flash_count"] == 3 and answer.text == text
-    assert rig.core.session_settings["flash_count"] == 3
+    assert answer.values["flash_count"] == 8 and answer.text == text  # the default (0.6.1)
+    assert rig.core.session_settings["flash_count"] == 8
     assert jsonl(rig, "settings") == []
 
 
@@ -182,7 +182,7 @@ def test_set_ok_but_get_fails_keeps_the_sent_value_for_the_session(tmp_path: Pat
     assert rig.link.settings["flash_count"] == 4
     assert rig.core.session_settings["flash_count"] == 4
     (event,) = jsonl(rig, "settings")
-    assert (event["name"], event["old"], event["new"]) == ("flash_count", 3, 4)
+    assert (event["name"], event["old"], event["new"]) == ("flash_count", 8, 4)
     assert any("not read after 'set'" in m for m in rig.messages("warning"))
 
 
