@@ -8,7 +8,12 @@
   section 12.4) and the result comes from the two cameras (section 12.8: a result from one
   camera only does not count). A shot that does not count stays in the number of shots M: it
   is not inside the target.
-- A shot without a true value for the key (``null`` in ``truth.json``) is not in M.
+- A shot without a true value for the key (``null`` in ``truth.json``) is not in M. The club
+  speed has a true value only if ``truth.json`` has the object ``club`` (``objects.club``,
+  shot record format section 13.4): ``shot.club_speed_mps`` of a shot without a club in the
+  images is the speed of the planned shot, not a value that the images can give (task V6-T2,
+  decision D9 of Vision 6). This changes the CS row "all": the shots of the sets without a
+  club are no longer in M.
 - ``summarise``: "N of M shots inside the target" and the rule "95 of 100" for each value,
   the counts by status, and the error statistics, for all shots and by set, distance and
   club.
@@ -133,9 +138,20 @@ class ShotRow:
         return self.truth is not None
 
 
+def _truth_value(outcome: RecordOutcome, key: str) -> float | None:
+    """The true value of a shot data key, or ``None`` (not in M). The club speed only with the
+    object ``club`` in ``truth.json`` (see the module text)."""
+    truth = outcome.truth if isinstance(outcome.truth, Mapping) else {}
+    if key == "club_speed_mps":
+        objects = truth.get("objects")
+        if not isinstance(objects, Mapping) or not objects.get("club"):
+            return None
+    shot = truth.get("shot")
+    return _num(shot.get(key)) if isinstance(shot, Mapping) else None
+
+
 def compare_record(outcome: RecordOutcome) -> list[ShotRow]:
     """One row for each shot data key."""
-    truth_shot = outcome.truth.get("shot") or {}
     result = outcome.result
     cams = "" if result is None else "+".join(cameras_used(result))
     flags = "" if result is None else " ".join(flag_names(result))
@@ -143,7 +159,7 @@ def compare_record(outcome: RecordOutcome) -> list[ShotRow]:
     rows: list[ShotRow] = []
     for key in SHOT_KEYS:
         target = TARGETS[key]
-        truth = _num(truth_shot.get(key))
+        truth = _truth_value(outcome, key)
         v = value_of(result, key)
         error = error_pct = target_error = z = None
         if truth is not None and v.value is not None:

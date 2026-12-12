@@ -26,8 +26,9 @@ from dataclasses import dataclass
 #: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``. 0.5.2: the
 #: 8 flashes of the study profile (1750 us apart, pull request #170): ``search_budget`` 400 to
 #: 900 and ``lines_evaluated_max`` 300 to 500 (the search of perfect detections needs up to 539
-#: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7).
-SETTINGS_VERSION = "0.5.2"
+#: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7). 0.6.0: the club step
+#: (task V6-T2); contact_half_us 225 -> 195.
+SETTINGS_VERSION = "0.6.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +128,11 @@ class AnalysisSettings:
     #: (``ambiguous``).
     ambiguity_score: float = 1.0
     #: Step 5: the impact time of the microphone gives the launch time: impact time + this
-    #: value (half the contact time, assumption A9 of section 8.6) (us).
-    contact_half_us: float = 225.0
+    #: value (us). The fit uses the same value for ``FitChecks.mic_launch_difference_us``. The
+    #: time from the impact to the launch is ``T e / (1 + e)``: 181 to 206 us for the contact
+    #: model of section 8.6 (assumption A9). 195 us since task V6-T2 (was 225 us, half the
+    #: contact time); the same value as ``impact_before_launch_us``.
+    contact_half_us: float = 195.0
     #: Step 5: the standard uncertainty of the launch time from the microphone (us). The step
     #: uses the window +-2 x this value.
     impact_sigma_us: float = 300.0
@@ -228,3 +232,29 @@ class AnalysisSettings:
     #: designed mounting is at most 2.6 degrees (section 8.5).
     nominal_aim_sigma_deg: float | None = None
     nominal_level_sigma_deg: float | None = 3.0
+
+    # --- Step 6: club (section 8.6, task V6-T2) ---
+    #: The standard uncertainty of x and of y of a club point (px). The first value of the
+    #: design (section 8.6 step 4). The measured error of the club head detector (task V6-T1)
+    #: replaces it; never a value below the measured one.
+    club_point_sigma_px: float = 3.0
+    #: The standard uncertainty of the depth of a club point of the method ``"ball_depth"``
+    #: (m): the club point is at the depth of the ball at rest (assumption A8).
+    club_depth_sigma_m: float = 0.020
+    #: A club observation with a smaller confidence is not used (the detector gives 0.1 for a
+    #: region with 2 or more club heads that it cannot separate).
+    club_confidence_min: float = 0.3
+    #: A club point is "before the impact" only if it is more than this number of radii of the
+    #: ball at rest behind the centre of the ball at rest, along the direction of the movement
+    #: of the ball in the image.
+    club_before_margin_radii: float = 1.0
+    #: The largest distance of a stereo club point in camera B from the epipolar line of the
+    #: club point in camera A (px).
+    club_epipolar_max_px: float = 10.0
+    #: With 3 or more club points: the speeds of the two last intervals must agree within this
+    #: part of the larger speed, else the step uses the last 2 points only.
+    club_spacing_tolerance: float = 0.35
+    #: The time from the impact to the launch, ``T e / (1 + e)`` (us): the middle of 181 to
+    #: 206 us of section 8.6 step 5, and its standard uncertainty.
+    impact_before_launch_us: float = 195.0
+    impact_before_launch_sigma_us: float = 15.0

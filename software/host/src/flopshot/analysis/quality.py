@@ -30,10 +30,11 @@ The rules of this version that limit a value to ``estimated`` (no flag yet; each
   ``radius_contradiction``) for BS, VLA, HLA and the launch time;
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
-The club speed (task V6-T1) and the spin axis (Vision 8) have no step yet: their status is
-``none``. ``quality`` gives the spin rate the status ``none`` as well; ``with_spin`` then adds
-the spin of step 7 (task V4-T8: the spin model, best status ``estimated``), because the spin
-model needs the status of the ball speed and the VLA first (section 8.7.2).
+``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
+``with_spin`` then adds the spin of step 7 (task V4-T8: the spin model, best status
+``estimated``), because the spin model needs the status of the ball speed and the VLA first
+(section 8.7.2). ``with_club`` adds the club speed of step 6 (task V6-T2, section 8.6) with
+its own causes (see ``with_club``). The spin axis has no step yet (Vision 8).
 """
 
 from __future__ import annotations
@@ -42,13 +43,16 @@ import math
 from collections.abc import Mapping
 from dataclasses import replace
 
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     SHOT_KEYS,
     Association,
     BallFit,
     BallPositions,
+    ClubResult,
     LaunchAngles,
     Quality,
+    RadarValues,
     ShotValue,
     SpinResult,
     StatusCause,
@@ -257,6 +261,98 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     return replace(q, values=values, result=result_word(values))
 
 
+def _finite(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
+def _radar_disagrees(
+    club: ClubResult, radar: RadarValues | None, settings: AnalysisSettings
+) -> bool:
+    """The rule of the flag ``radar_disagrees`` (section 10.1) for the club speed. False
+    without the radar club speed or without one of the two uncertainties."""
+    speed, sigma = _finite(club.club_speed_mps), _finite(club.club_speed_sigma_mps)
+    r_speed = _finite(getattr(radar, "club_speed_mps", None))
+    r_sigma = _finite(getattr(radar, "club_speed_sigma_mps", None))
+    if speed is None or sigma is None or r_speed is None or r_sigma is None or r_speed <= 0.0:
+        return False
+    combined = math.hypot(sigma, r_sigma)
+    if not combined > 0.0:
+        return False
+    difference = (speed - r_speed) / r_speed
+    z = (speed - r_speed) / combined
+    return abs(difference) > settings.radar_difference_min and abs(z) > settings.radar_sigma_factor
+
+
+def with_club(
+    q: Quality,
+    club: ClubResult | None,
+    *,
+    nominal_lens: bool,
+    scale_known: bool,
+    settings: AnalysisSettings,
+    radar: RadarValues | None = None,
+) -> Quality:
+    """``q`` with the club speed of step 6 (section 8.6; task V6-T2).
+
+    The causes that limit the club speed (``StatusCause`` with the key ``club_speed_mps``):
+
+    - ``one_camera`` (``estimated``): the method ``ball_depth`` (one camera, the depth of the
+      ball at rest, assumption A8).
+    - ``no_camera_calibration`` (``estimated``): the nominal lens (section 11.4).
+    - ``calibration_scale_not_known`` (``estimated``): the calibration does not give the
+      uncertainty of its scale.
+    - ``radar_disagrees`` (``estimated``): the rule of section 10.1 with the radar club speed
+      of ``radar`` (the ``RadarValues`` of the input): a difference of more than
+      ``radar_difference_min`` of the radar speed and more than ``radar_sigma_factor``
+      combined standard uncertainties.
+    - ``few_club_images`` (``none``): fewer than 2 usable club images before the impact in
+      each camera.
+
+    Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
+    """
+    if club is None:
+        return q
+    key = ("club_speed_mps",)
+    causes: list[StatusCause] = []
+
+    def add(name: str, best: ValueStatus, text: str) -> None:
+        causes.append(StatusCause(name, key, best, text))
+
+    if club.method == "ball_depth":
+        add("one_camera", "estimated", "The club points come from one camera.")
+    if club.method != "none":
+        if nominal_lens:
+            add("no_camera_calibration", "estimated", "The camera calibration does not apply.")
+        if not scale_known:
+            add(
+                "calibration_scale_not_known",
+                "estimated",
+                "The calibration does not give the uncertainty of its scale.",
+            )
+        if _radar_disagrees(club, radar, settings):
+            add("radar_disagrees", "estimated", "The club speed disagrees with the radar.")
+    if club.reason == "few_club_images":
+        add(
+            "few_club_images",
+            "none",
+            "Fewer than 2 club head images before the impact: no club speed from the images.",
+        )
+    rank = {"none": 0, "estimated": 1, "measured": 2}
+    best: ValueStatus = "measured"
+    for cause in causes:
+        if rank[cause.best] < rank[best]:
+            best = cause.best
+    method = club.method if club.method != "none" else None
+    values = dict(q.values)
+    values["club_speed_mps"] = shot_value(
+        "club_speed_mps", club.club_speed_mps, club.club_speed_sigma_mps, method, best
+    )
+    return replace(q, values=values, causes=(*q.causes, *causes), result=result_word(values))
+
+
 __all__ = [
     "LAUNCH_KEY",
     "LIMITS",
@@ -265,5 +361,6 @@ __all__ = [
     "quality",
     "result_word",
     "shot_value",
+    "with_club",
     "with_spin",
 ]

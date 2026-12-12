@@ -10,13 +10,18 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
 3. Position (section 8.3).
 4. Fit (section 8.4), with gravity along the level of the session calibration.
 5. Reference (section 8.5).
-6. Club (task V6-T1): not yet; ``None``.
+6. Club (section 8.6, task V6-T2, ``flopshot.analysis.club``): the club speed from the club
+   images before the impact, the impact time, and the differences to the microphone and the
+   radar. Its status comes after the spin (``with_club``), then ``club_differences`` applies
+   the null rules of the comparison values. A camera with fewer than 2 club images before the
+   impact gets a note in ``AnalysisResult.camera_text``.
 7. Spin (section 8.7): the measured spin of Vision 8 (``measured_spin``, not yet: ``None``),
    else the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the club label, the
    ball speed and the VLA. The model runs only if the ball speed and the VLA do not have the
    status ``none`` (section 8.7.2), thus after the first part of step 8.
 8. Quality, first version (``flopshot.analysis.quality``): the values and their status, then
-   the spin values (``with_spin``). Task V4-T5 adds the flags.
+   the spin values (``with_spin``) and the club speed (``with_club``). Task V4-T5 adds the
+   flags.
 
 A failure is a result (section 4.3): a missing or bad frame, a record without flashes, no ball
 image, no position or no fit gives the status ``none`` for the values and a note in
@@ -61,10 +66,11 @@ from flopshot.analysis.calibration import (
     applicable_session_calibration,
     ball_radius_range_px,
 )
+from flopshot.analysis.club import club, club_differences
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import position
-from flopshot.analysis.quality import quality, with_spin
+from flopshot.analysis.quality import quality, with_club, with_spin
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spinmodel import model_spin, select_spin
@@ -78,6 +84,7 @@ from flopshot.analysis.types import (
     BallPositions,
     Camera,
     Circle,
+    ClubResult,
     FrameDetections,
     Quality,
     RadarValues,
@@ -90,8 +97,8 @@ log = logging.getLogger(__name__)
 
 #: The version of the analysis (shot record format, section 12.3). It changes when a step
 #: changes its result. 0.1.0: the first full chain (tasks V4-T1 to V4-T4). 0.2.0: the spin
-#: rate from the model (task V4-T8).
-ANALYSIS_VERSION = "0.2.0"
+#: rate from the model (task V4-T8). 0.3.0: the club step and the impact time (task V6-T2).
+ANALYSIS_VERSION = "0.3.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -427,6 +434,23 @@ def _notes(
     return out
 
 
+def _club_notes(notes: dict[Camera, str], club_result: ClubResult) -> dict[Camera, str]:
+    """The club note of each camera with fewer than 2 club images before the impact (section
+    8.6, case "few_club_images"), after the text of ``_notes`` with "; ". Only if the step
+    selected the club images (not without a ball at rest or without the flashes before the
+    impact: the camera text of the ball tells why)."""
+    if club_result.reason in ("no_ball_at_rest", "no_launch"):
+        return notes
+    out = dict(notes)
+    for cam in CAMERAS:
+        n = int(club_result.images_before.get(cam, 0))
+        if n >= 2:
+            continue
+        note = f"club: {n} club head image(s) before the impact (2 needed)"
+        out[cam] = f"{out[cam]}; {note}" if out.get(cam) else note
+    return out
+
+
 def measured_spin(inp: AnalysisInput) -> SpinResult | None:
     """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3): not yet.
 
@@ -517,9 +541,29 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rest_count_range=association.flashes_at_rest_range,
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
+    club_result = club(
+        association,
+        ball_fit,
+        positions.at_rest,
+        camera_cal,
+        session_cal,
+        image_sizes=sizes,
+        mic_impact_us=impact,
+        radar=radar,
+        settings=settings,
+    )
     q = quality(association, positions, ball_fit, angles)
     spin = select_spin(measured_spin(inp), _model_spin(inp, q))
     q = with_spin(q, spin)
+    q = with_club(
+        q,
+        club_result,
+        nominal_lens=positions.nominal_lens,
+        scale_known=_scale_sigma(session_cal, club_result.method) is not None,
+        settings=settings,
+        radar=radar,
+    )
+    club_result = club_differences(club_result, q, ball_fit, radar)
 
     cameras_used: tuple[Camera, ...] = ()
     if positions.method == "stereo":
@@ -543,9 +587,12 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         positions=positions,
         fit=ball_fit,
         angles=angles,
+        club=club_result,
         spin=spin,
         cameras_used=cameras_used,
-        camera_text=_notes(notes, detections, association, positions, ball_fit),
+        camera_text=_club_notes(
+            _notes(notes, detections, association, positions, ball_fit), club_result
+        ),
         ambiguous=association.ambiguous,
         ambiguous_reasons=tuple(association.reasons),
         input_problems=tuple(problems),
