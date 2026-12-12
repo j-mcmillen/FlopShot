@@ -1,34 +1,38 @@
 """The measured unit of the owner: the lens of each camera and the position of camera B.
 
-Source: the first stereo calibration of the unit of the owner, 12 December 2026. The values
-(all digits: the lenses, R, t) are in issue #219, comment "The full values of the first stereo
-calibration of 12 December 2026". Issue #75 (comment of 12 December 2026) describes the
-measurement and gives rounded values only. It was measured in room light, WITHOUT the 850 nm
-filters. Thus these values are first values: a measurement with the filters will replace them.
+Source: the stereo calibration of the unit of the owner of 12 December 2026, WITH the 850 nm
+filters, a continuous infrared lamp, after the owner set the focus. The values (all digits: the
+lenses, R, t) are in issue #219, comment "The full values of the stereo calibration with the
+850 nm filters, 12 December 2026". Issue #75 has the comparison with the calibration in room
+light. The values come from the rough tool ``software/tools/bench/lens_calibrate.py`` (pull
+request #224). They are still first values: the camera calibration of the app will replace them.
 
 A new measurement changes the values of this module, and also the values derived from them:
 the text of ``--unit measured`` in ``software/host/README.md`` (baseline, the turn of each
 camera, the distortion at the corners) and the expected values in
 ``tests/test_synth_measured.py`` (the values of the source, the baseline, the turn of each
-camera 12.0 and 10.8 degrees, the 5 mm limit from ``t`` of the profile ``study``, the
-undistorted radius at the corners). The shot sets do not use this module.
+camera 11.66 and 10.73 degrees, the angle between the axes 22.40 degrees, the limits from
+``t`` and from the angle of the profile ``study``, the undistorted radius at the corners). The
+shot sets do not use this module.
 
 - Camera A is the camera with the USB serial SN0001. The frames are turned 180 degrees (the
   upright image). Image size 1280 x 800, image coordinates of OpenCV (the centre of pixel (0, 0)
   is at (0, 0), vision-frames.md section 4.1), lens distortion of OpenCV (k1, k2, p1, p2, k3).
 - The unit frame is camera frame A: ``p_unit = R_unit_cam_b @ p_cam_b + t_unit_cam_b`` (the
-  convention of ``StereoRig``). Baseline 245.6 mm. The size of the target square (23.90 mm) is
-  in ``t_unit_cam_b``. Fit RMS 0.230 px (camera A) and 0.224 px (camera B), 0.307 px for the
-  stereo fit, 20 pairs.
-- The source gives the rotation with 10 digits. ``measured_R_unit_cam_b`` gives the nearest
-  exact rotation (SVD): ``StereoRig`` checks the orthogonality to 1e-9.
+  convention of ``StereoRig``). Baseline 245.43 mm. Camera A turned 11.66 degrees, camera B
+  10.73 degrees, 22.40 degrees between the optical axes. The size of the target square
+  (23.90 mm) is in ``t_unit_cam_b``. Fit RMS 0.227 px (camera A) and 0.182 px (camera B),
+  0.259 px for the stereo fit, 20 pairs.
+- The source gives the rotation with 8 to 10 digits. ``measured_R_unit_cam_b`` gives the
+  nearest exact rotation (SVD): ``StereoRig`` checks the orthogonality to 1e-9.
 
-The synthetic images of a measured unit have the distortion of the real lenses (70 px to 140 px
+The synthetic images of a measured unit have the distortion of the real lenses (73 px to 138 px
 between the distorted and the pinhole position at the corners of the image). In the image the
-undistorted radius (``r`` of the normalised coordinates) is 0.72 or less; the radial function
-of each lens increases monotonically far beyond this (tested to ``r`` = 3). The session
-geometry comes from
-``flopshot.synth.study.arrangement.place_rig``: the placement of the study for this rig.
+undistorted radius (``r`` of the normalised coordinates) is 0.71 or less (0.708 camera A,
+0.684 camera B). With k3 = 0 the radial function ``r (1 + k1 r^2 + k2 r^4)`` increases for each
+``r`` if 9 k1^2 - 20 k2 < 0: -2.26 for camera A, -2.41 for camera B (also tested to ``r`` = 3).
+The session geometry comes from ``flopshot.synth.study.arrangement.place_rig``: the placement
+of the study for this rig.
 """
 
 from __future__ import annotations
@@ -47,34 +51,35 @@ from flopshot.synth.study.arrangement import place_rig
 
 #: The source of the values (for a report or a debug output).
 MEASURED_SOURCE = (
-    "first stereo calibration of the unit of the owner, 12 December 2026, room light, without "
-    "the 850 nm filters; values: issue #219, comment 'The full values of the first stereo "
-    "calibration of 12 December 2026'; measurement: issue #75"
+    "stereo calibration of the unit of the owner, 12 December 2026, with the 850 nm filters "
+    "and an infrared lamp; values: issue #219, comment 'The full values of the stereo "
+    "calibration with the 850 nm filters, 12 December 2026'; comparison with room light: "
+    "issue #75; first values (the camera calibration of the app will replace them)"
 )
 
 MEASURED_CAMERA_A = CameraModel(
-    fx_px=1368.8657685221,
-    fy_px=1368.8114939858,
-    cx_px=710.6824477346,
-    cy_px=358.5616644207,
-    dist=(-0.3722690313, 0.1730929064, 0.0000918603, -0.001419548, 0.0),
+    fx_px=1372.5259021618,
+    fy_px=1372.7026753536,
+    cx_px=703.0334599516,
+    cy_px=351.2233503944,
+    dist=(-0.3749806576, 0.1764192399, 0.0002096211, -0.0010023531, 0.0),
 )
 MEASURED_CAMERA_B = CameraModel(
-    fx_px=1374.5523086219,
-    fy_px=1374.2432800521,
-    cx_px=699.2553504681,
-    cy_px=371.0348792908,
-    dist=(-0.3784075657, 0.1835004272, 0.000276324, -0.0005407259, 0.0),
+    fx_px=1371.5835003898,
+    fy_px=1372.5908952889,
+    cx_px=689.4242460667,
+    cy_px=372.8758611216,
+    dist=(-0.3763909598, 0.184078905, 0.0005236885, 0.0002412702, 0.0),
 )
 
-#: The rotation of the source, rounded to 10 digits (not an exact rotation).
+#: The rotation of the source, rounded to 8 to 10 digits (not an exact rotation).
 _R_UNIT_CAM_B_SOURCE = (
-    (0.9218070272, 0.0029219424, -0.3876380618),
-    (-0.0053406365, 0.9999724128, -0.0051624816),
-    (0.3876122834, 0.0068290458, 0.9217972021),
+    (0.92456542, 0.002865046, -0.3810125663),
+    (-0.0021823659, 0.999995146, 0.0022237903),
+    (0.3810170881, -0.0012245307, 0.9245671847),
 )
 #: Camera B in the unit frame, metres.
-MEASURED_T_UNIT_CAM_B = (0.2402297274, -0.0029833753, 0.0509775028)
+MEASURED_T_UNIT_CAM_B = (0.2403534747, -0.0024539236, 0.0496171819)
 
 
 def nearest_rotation(m: np.ndarray) -> np.ndarray:

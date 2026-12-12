@@ -1,7 +1,8 @@
 """The measured unit of the owner in the synthetic tools (issue #219, part).
 
 ``flopshot.synth.measured`` keeps the lens of each camera and the position of camera B of the
-first stereo calibration (values: issue #219; the measurement: issue #75).
+stereo calibration with the 850 nm filters (values: issue #219; the comparison with room
+light: issue #75).
 ``flopshot-synth session --unit measured`` makes a
 session with these cameras; the default (``nominal``) does not change.
 """
@@ -57,14 +58,15 @@ from flopshot.synth.truth import read_truth, rig_from_json
 
 def test_the_values_are_those_of_the_source() -> None:
     assert "#219" in MEASURED_SOURCE and "#75" in MEASURED_SOURCE
-    assert "without the 850 nm filters" in MEASURED_SOURCE
+    assert "with the 850 nm filters" in MEASURED_SOURCE
     rig = measured_rig()
     assert rig.camera_a == MEASURED_CAMERA_A and rig.camera_b == MEASURED_CAMERA_B
-    assert rig.camera_a.fx_px == 1368.8657685221 and rig.camera_b.cy_px == 371.0348792908
-    assert rig.camera_a.dist[0] == -0.3722690313 and rig.camera_b.dist[1] == 0.1835004272
+    assert rig.camera_a.fx_px == 1372.5259021618 and rig.camera_b.cy_px == 372.8758611216
+    assert rig.camera_a.dist[0] == -0.3749806576 and rig.camera_b.dist[1] == 0.184078905
+    assert rig.camera_a.dist[3] == -0.0010023531 and rig.camera_b.dist[2] == 0.0005236885
     assert (rig.camera_a.width_px, rig.camera_a.height_px) == (1280, 800)
     assert tuple(rig.t_unit_cam_b) == MEASURED_T_UNIT_CAM_B
-    assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.2456, abs=5e-5)
+    assert np.linalg.norm(rig.t_unit_cam_b) == pytest.approx(0.24543, abs=5e-6)
 
 
 def test_the_rotation_is_exact_and_near_the_source() -> None:
@@ -78,18 +80,21 @@ def test_the_rotation_is_exact_and_near_the_source() -> None:
 
 def test_the_convention_is_that_of_the_study_rig() -> None:
     """The design of the profile study: t = (0.2447, 0, 0.0510) m, each camera turned 11.8
-    degrees toward the other. The measured rig must be near it with the same signs."""
+    degrees toward the other (23.54 degrees between the axes). The measured rig must be near it
+    with the same signs: t differs by 4.4 mm or less, the angle between the axes is 22.40
+    degrees (1.14 degrees less)."""
     study, _ = unit(PROFILES["study"], 0.6)
     meas = measured_rig()
     assert np.abs(meas.t_unit_cam_b - study.t_unit_cam_b).max() < 0.005
     angle = math.degrees(math.acos(meas.R_unit_cam_b[2, 2]))
-    assert angle == pytest.approx(math.degrees(math.acos(study.R_unit_cam_b[2, 2])), abs=1.0)
+    assert angle == pytest.approx(22.40, abs=0.005)
+    assert angle == pytest.approx(math.degrees(math.acos(study.R_unit_cam_b[2, 2])), abs=1.5)
     assert np.all(np.sign(meas.R_unit_cam_b[[0, 2], [2, 0]]) == [-1, 1])
     # The toe of each camera: the angle of the optical axis from the normal of the baseline.
     x = rig_frame(meas)[0]
     toe_a = math.degrees(math.asin(float(x @ [0.0, 0.0, 1.0])))
     toe_b = math.degrees(math.asin(-float(x @ meas.R_unit_cam_b[:, 2])))
-    assert toe_a == pytest.approx(12.0, abs=0.05) and toe_b == pytest.approx(10.8, abs=0.05)
+    assert toe_a == pytest.approx(11.66, abs=0.005) and toe_b == pytest.approx(10.73, abs=0.005)
 
 
 # ---------------------------------------------------------------- the lens
@@ -121,8 +126,11 @@ def test_project_and_undistort_agree_over_the_whole_image(cam: str, scale: float
 
 @pytest.mark.parametrize("model", [MEASURED_CAMERA_A, MEASURED_CAMERA_B])
 def test_the_radial_function_is_monotonic_far_outside_the_image(model: CameraModel) -> None:
-    """In the image the undistorted radius is 0.72 or less; the distortion must not fold
-    points back into the image up to a radius of 3 (72 degrees from the axis)."""
+    """In the image the undistorted radius is 0.71 or less; the distortion must not fold
+    points back into the image up to a radius of 3 (72 degrees from the axis). With k3 = 0 the
+    radial function increases for each radius if 9 k1^2 - 20 k2 < 0."""
+    k1, k2, _p1, _p2, k3 = model.dist
+    assert k3 == 0.0 and 9.0 * k1 * k1 - 20.0 * k2 < -2.0
     r = np.linspace(0.0, 3.0, 30001)
     xd, yd = model.distort(r, np.zeros_like(r))
     assert np.all(np.diff(xd) > 0)
@@ -130,7 +138,7 @@ def test_the_radial_function_is_monotonic_far_outside_the_image(model: CameraMod
     assert np.all(np.diff(yd) > 0)
     corners = np.array([[-0.5, -0.5], [1279.5, -0.5], [-0.5, 799.5], [1279.5, 799.5]])
     rays = model.rays_cam(corners[:, 0], corners[:, 1])
-    assert np.hypot(rays[:, 0] / rays[:, 2], rays[:, 1] / rays[:, 2]).max() < 0.75
+    assert np.hypot(rays[:, 0] / rays[:, 2], rays[:, 1] / rays[:, 2]).max() < 0.71
 
 
 @pytest.mark.parametrize("scale", [0.5, 0.25, 0.3])
