@@ -6,6 +6,19 @@ continue (and restore the stream mode) while a read waits.
 
 If close() returns while a read still waits, the capture must not be released then. The
 reader thread releases it itself when that read returns, and stops.
+
+Empty reads of CAP_DSHOW: when no frame comes, CAP_DSHOW waits for its read time limit and
+then gives read() True and a frame that is not a camera frame. Measured on the 0C45:636D
+cameras (11 December 2026, OpenCV 5.1.0): such a read takes 999.3 to 1001.2 ms. In the
+1280x800 modes the frame has all pixels 0. In the modes 640x480 and 640x400 the frame had
+old image data (not all 0, almost the last real frame): this rule does not find such a
+frame (a limit, written in docs/capture-app-design.md section 5).
+
+A real frame can also have all pixels 0 (a dark scene: the YUV to RGB conversion of
+DirectShow gives 0 for Y 0 to 16), but its read is fast: at most one frame period (100 ms
+at 10 fps) plus the exposure time (at most 0.5 s). Thus a frame is "empty" only if it has
+all pixels 0 AND its read took at least EMPTY_READ_MIN_S (`is_empty_read`). The reader
+measures the duration of each read().
 """
 
 from __future__ import annotations
@@ -20,6 +33,10 @@ import numpy as np
 
 from flopshot.cameras.opencv_capture import PROP_POS_MSEC, VideoCaptureLike
 
+# The shortest read that can be an empty read (see the module text). Between the longest
+# real read (about 0.6 s) and the shortest empty read (0.999 s).
+EMPTY_READ_MIN_S = 0.8
+
 
 @dataclass
 class FrameEvent:
@@ -28,6 +45,24 @@ class FrameEvent:
     t_ns: int  # time.perf_counter_ns() when read() returned
     device_ms: float | None  # CAP_PROP_POS_MSEC after the read, if the backend gives it
     error: str | None = None
+    read_ns: int | None = None  # the duration of read() itself (None: not known)
+
+
+def is_all_zero(frame: np.ndarray | None) -> bool:
+    return frame is not None and frame.size > 0 and not frame.any()
+
+
+def is_empty_read(event: FrameEvent) -> bool:
+    """True for an empty read of CAP_DSHOW: all pixels 0 and a long read (module text).
+
+    A fast frame with all pixels 0 is a real dark frame: False.
+    """
+    return (
+        event.ok
+        and event.read_ns is not None
+        and event.read_ns >= EMPTY_READ_MIN_S * 1e9
+        and is_all_zero(event.frame)
+    )
 
 
 class TimedReader:
@@ -57,13 +92,16 @@ class TimedReader:
     def _run(self) -> None:
         while self._requests.get():
             try:
+                started = self._clock()
                 ok, frame = self._cap.read()
                 t_ns = self._clock()
                 device_ms = None
                 if ok and self._read_device_time:
                     value = float(self._cap.get(PROP_POS_MSEC))
                     device_ms = value if value > 0 else None
-                event = FrameEvent(bool(ok), frame if ok else None, t_ns, device_ms)
+                event = FrameEvent(
+                    bool(ok), frame if ok else None, t_ns, device_ms, read_ns=t_ns - started
+                )
             except Exception as exc:  # report it to the caller
                 event = FrameEvent(False, None, self._clock(), None, f"{type(exc).__name__}: {exc}")
             with self._lock:

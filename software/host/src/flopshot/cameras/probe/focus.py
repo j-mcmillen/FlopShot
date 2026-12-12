@@ -8,9 +8,14 @@ Manual), counts the frames that come, and reports which flag gives frames. Then:
 - both flags give frames: the Focus flag does not select a trigger mode on this camera;
 - no flag gives frames: no result (for example a covered lens, or a USB problem).
 
-An empty frame of CAP_DSHOW (all pixels 0, at its read time limit) is not a frame.
+An empty read of CAP_DSHOW (reader.py `is_empty_read`) is not a frame.
 At the end the camera gets the stream flag that the measurement found. Without a result it
-gets its first flags again. This is also done after an error (`finally`).
+gets its first flag again. This is also done after an error and after Ctrl+C (`finally`).
+
+The first flag comes from the device controls (DirectShow). Without device access it comes
+from CAP_DSHOW get(CAP_PROP_AUTOFOCUS), which gives the flags (1 Auto, 2 Manual). If the
+first flag cannot be read (for example CAP_MSMF: its get() gives the default), the probe
+does not measure: it could not put the first flag back.
 """
 
 from __future__ import annotations
@@ -19,7 +24,7 @@ import time
 from typing import Any
 
 from flopshot.cameras.models import FocusMeaning, flag_name, other_flag
-from flopshot.cameras.opencv_capture import Opener
+from flopshot.cameras.opencv_capture import PROP_AUTOFOCUS, Opener
 from flopshot.cameras.probe.controls import DeviceControls
 from flopshot.cameras.probe.measure import OpenCamera, apply_mode, readback
 from flopshot.cameras.probe.modes import Mode
@@ -97,12 +102,30 @@ def measure_focus_meaning(
         apply_mode(cam.cap, backend, mode)
         result["readback"] = readback(cam.cap)
         first: tuple[int, int] | None = None
+        first_flag: int | None = None
         if controls is not None:
             try:
                 first = controls.get("focus")
+                first_flag = first[1]
                 result["focus_before"] = {"value": first[0], "flag": flag_name(first[1])}
             except Exception as exc:
                 result["device_error"] = f"{type(exc).__name__}: {exc}"
+        if first_flag is None:
+            first_flag = _opencv_flag(cam, backend)
+            if first_flag is not None:
+                result["focus_before"] = {
+                    "value": None,
+                    "flag": flag_name(first_flag),
+                    "source": "CAP_DSHOW get(CAP_PROP_AUTOFOCUS)",
+                }
+        if first_flag is None:
+            result["error"] = (
+                "the first Focus flag cannot be read (no device access, and the backend "
+                f"{backend} does not give it): not measured, because the probe could not put "
+                "the first flag back"
+            )
+            result["meaning"] = None
+            return None, result
         value = None if first is None else first[0]
         by_flag: dict[int, dict[str, Any]] = {}
         steps: list[dict[str, Any]] = []
@@ -121,14 +144,22 @@ def measure_focus_meaning(
         except Exception as exc:
             result["error"] = f"{type(exc).__name__}: {exc}"
         finally:
-            if meaning is not None:
-                end_flag: int | None = meaning.stream_flag
-            else:
-                end_flag = None if first is None else first[1]
-            if end_flag is not None:
-                result["end"] = _set_flag(cam, backend, controls, end_flag, value)
-                result["end"]["flag"] = flag_name(end_flag)
-            else:
-                result["end"] = {"note": "the first flag is not known: not changed"}
+            end_flag = meaning.stream_flag if meaning is not None else first_flag
+            result["end"] = _set_flag(cam, backend, controls, end_flag, value)
+            result["end"]["flag"] = flag_name(end_flag)
     result["meaning"] = None if meaning is None else meaning.to_dict()
     return meaning, result
+
+
+def _opencv_flag(cam: OpenCamera, backend: str) -> int | None:
+    """The Focus flag through CAP_DSHOW get(CAP_PROP_AUTOFOCUS): 1 Auto, 2 Manual.
+
+    None for another backend (CAP_MSMF get() gives the default) or another value.
+    """
+    if backend != "DSHOW":
+        return None
+    try:
+        flag = int(float(cam.cap.get(PROP_AUTOFOCUS)))
+    except Exception:  # an unsupported property can raise in some builds
+        return None
+    return flag if flag in (FLAG_AUTO, FLAG_MANUAL) else None

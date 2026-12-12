@@ -17,7 +17,10 @@ frames". It is not proven with a trigger signal.
 
 A camera of an unknown model: this module does not guess. The camera probe measures the
 meaning (probe/focus.py), and the capture layer refuses the camera with a text that names
-the VID:PID, unless a setting gives the meaning (`stream_focus`).
+the VID:PID, unless a setting gives the meaning (`stream_focus`). The setting applies only
+to a camera of an unknown model: for a known model a setting that differs from the table
+is refused before the camera opens (`StreamFocusConflict`), and an equal setting changes
+nothing.
 """
 
 from __future__ import annotations
@@ -172,22 +175,38 @@ def model_for(vid_pid: VidPid | None) -> UsbCameraModel | None:
     return CAMERA_MODELS.get((vid_pid[0].upper(), vid_pid[1].upper()))
 
 
+class StreamFocusConflict(ValueError):
+    """The setting stream_focus differs from the table for a known camera model."""
+
+
 def focus_meaning_for(
     vid_pid: VidPid | None, stream_focus: str | None = None
 ) -> FocusMeaning | None:
-    """The meaning of the Focus flag. A setting (stream_focus) has priority over the table.
+    """The meaning of the Focus flag: the table for a known model, else the setting.
 
+    The setting (stream_focus) applies to a camera of an unknown model only. For a known
+    model a setting that differs from the table raises StreamFocusConflict (a wrong value
+    would leave the camera in its no-frames mode); an equal setting gives the table meaning.
     None for an unknown model without a setting: do not guess.
     """
     if stream_focus is not None:
-        meaning = meaning_from_stream_focus(stream_focus)
-        model = model_for(vid_pid)
-        if model is not None and model.stream_flag != meaning.stream_flag:
-            note = f"the setting differs from the table of the model {model.usb_id}"
-            return FocusMeaning(meaning.stream_flag, meaning.trigger_flag, "setting", False, note)
-        return meaning
+        meaning = meaning_from_stream_focus(stream_focus)  # raises ValueError for a bad value
     model = model_for(vid_pid)
-    return None if model is None else model.meaning()
+    if model is not None:
+        if stream_focus is not None and model.stream_flag != meaning.stream_flag:
+            raise StreamFocusConflict(conflict_text(model, stream_focus))
+        return model.meaning()
+    return meaning if stream_focus is not None else None
+
+
+def conflict_text(model: UsbCameraModel, stream_focus: str) -> str:
+    return (
+        f"The setting --camera-stream-focus {stream_focus.strip().casefold()} differs from the "
+        f"table of the camera models for the model {model.usb_id} ({model.name}): its stream "
+        f"mode is Focus {flag_name(model.stream_flag)}. The setting applies only to a camera "
+        "of a model that the app does not know. Remove the setting (or give "
+        f"{'auto' if model.stream_flag == FLAG_AUTO else 'manual'}). The camera was not opened."
+    )
 
 
 def unknown_model_text(vid_pid: VidPid | None, name: str | None = None) -> str:
@@ -208,6 +227,8 @@ __all__ = [
     "FocusMeaning",
     "SOURCE_TEXTS",
     "STREAM_FOCUS_VALUES",
+    "StreamFocusConflict",
+    "conflict_text",
     "flag_name",
     "focus_meaning_for",
     "meaning_from_stream_focus",

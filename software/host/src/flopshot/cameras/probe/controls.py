@@ -272,7 +272,12 @@ def _measure_level(
     col = collect(cam.reader, measure_s, warmup_s=settle_s, with_levels=True, size=size)
     stats = interval_stats(col.times_ns)
     level = round(sum(col.levels) / len(col.levels), 3) if col.levels else None
-    return {"level": level, "fps": stats.get("fps"), "frames": stats.get("frames")}
+    return {
+        "level": level,
+        "fps": stats.get("fps"),
+        "frames": stats.get("frames"),
+        "empty_frames": col.empty_frames,
+    }
 
 
 def opencv_meaningful(backend: str) -> bool:

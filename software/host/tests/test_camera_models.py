@@ -45,17 +45,32 @@ def test_an_unknown_model_has_no_meaning() -> None:
     assert "--camera-stream-focus" in text and "flopshot-camera-probe" in text
 
 
-def test_the_setting_gives_the_meaning_and_has_priority() -> None:
+def test_the_setting_applies_to_an_unknown_model_only() -> None:
     unknown = models.focus_meaning_for(("1234", "5678"), "manual")
     assert unknown is not None and unknown.source == "setting"
     assert unknown.stream_flag == FLAG_MANUAL and unknown.trigger_flag == FLAG_AUTO
-    other = models.focus_meaning_for(("0C45", "636D"), "auto")
-    assert other is not None and other.stream_flag == FLAG_AUTO
-    assert "differs from the table" in other.note
+    assert models.focus_meaning_for(None, "auto").stream_flag == FLAG_AUTO  # type: ignore[union-attr]
+    # A known model: an equal setting gives the table meaning.
     same = models.focus_meaning_for(("0C45", "636D"), "Manual")
-    assert same is not None and same.note == ""
+    assert same == models.CAMERA_MODELS[("0C45", "636D")].meaning() and same.source == "model"
     with pytest.raises(ValueError):
         models.focus_meaning_for(None, "on")
+
+
+@pytest.mark.parametrize(
+    ("usb", "setting", "table"),
+    [(("0C45", "636D"), "auto", "Manual"), (("32E4", "9281"), "manual", "Auto")],
+)
+def test_a_setting_that_differs_from_the_table_is_refused(
+    usb: tuple[str, str], setting: str, table: str
+) -> None:
+    """Before the review fix the setting had priority: a known camera stayed in its
+    no-frames mode."""
+    with pytest.raises(models.StreamFocusConflict) as caught:
+        models.focus_meaning_for(usb, setting)
+    text = str(caught.value)
+    assert f"{usb[0]}:{usb[1]}" in text and f"Focus {table}" in text
+    assert f"--camera-stream-focus {setting}" in text and "was not opened" in text
 
 
 def test_a_meaning_needs_both_flags() -> None:

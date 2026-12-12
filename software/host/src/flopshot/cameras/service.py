@@ -223,6 +223,9 @@ class CameraService:
         if not hz >= 0:
             raise ValueError(f"bad trigger rate {hz!r}")
         self._watch_fps = float(hz)
+        if hasattr(self.layer, "trigger_rate_hz"):
+            # The frame check of the trigger mode in the OpenCV layer permits this rate too.
+            self.layer.trigger_rate_hz = float(hz)
 
     def reconnect_now(self) -> None:
         """Try to open the camera now (design 12: connect again without a restart of the

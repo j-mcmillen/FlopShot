@@ -20,10 +20,27 @@ from typing import Any
 
 import cv2
 import numpy as np
+import pytest
 
 from flopshot.cameras.opencv_capture import BACKENDS, fourcc_code
+from flopshot.cameras.probe import reader as reader_module
 from flopshot.cameras.probe.modes import DATASHEET_MODES
 from flopshot.cameras.windows.dshow import FLAG_AUTO, FLAG_MANUAL, ControlState
+
+#: The real limit of an empty DirectShow read (probe/reader.py), before the fixture below.
+REAL_EMPTY_READ_MIN_S = reader_module.EMPTY_READ_MIN_S
+#: The limit in the tests with these fakes: they give their empty frames after a short wait
+#: (`trigger_wait_s`, 0.1 or 0.2 s in the tests), and their real frames come fast (10 ms or
+#: less at the default speed-up).
+TEST_EMPTY_READ_MIN_S = 0.05
+
+
+@pytest.fixture(autouse=True)
+def fast_empty_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Autouse in each test module that imports it. The fakes wait less than the real read
+    time limit of DirectShow (1 s). A test of the real limit sets REAL_EMPTY_READ_MIN_S."""
+    monkeypatch.setattr(reader_module, "EMPTY_READ_MIN_S", TEST_EMPTY_READ_MIN_S)
+
 
 # name: value, flags, minimum, maximum, step, default
 DEFAULT_CONTROLS: dict[str, list[int]] = {
@@ -69,6 +86,7 @@ class FakeDevice:
         stream_flag: int = FLAG_AUTO,
         empty_frames: bool = False,
         trigger_wait_s: float = 1.0,
+        dark: bool = False,
     ) -> None:
         self.name = name
         self.speedup = speedup
@@ -79,6 +97,11 @@ class FakeDevice:
         self.controls["focus"][1] = stream_flag  # the camera starts in stream mode
         self.empty_frames = empty_frames
         self.trigger_wait_s = trigger_wait_s
+        # A dark scene: each real frame has all pixels 0 (and comes at the normal rate).
+        self.dark = dark
+        # Real frames in trigger mode: each call of trigger() lets one frame come.
+        self.triggers = 0
+        self.streams_in_trigger = False
         self.exposure_works = True
         self.lock = threading.Lock()
 
@@ -90,8 +113,26 @@ class FakeDevice:
 
     @property
     def trigger_mode(self) -> bool:
-        """True when the Focus flag is not the stream flag: the camera gives no frames."""
+        """True when the Focus flag is not the stream flag: the camera gives no frames.
+
+        `streams_in_trigger`: the camera keeps the trigger flag but its frames go on, as the
+        0C45:636D cameras in MJPG 1280x800 at 120 fps (measured 11 December 2026).
+        """
+        if self.streams_in_trigger:
+            return False
         return not self.controls["focus"][1] & self.stream_flag
+
+    def trigger(self) -> None:
+        """A trigger signal: in trigger mode the next read gives one frame."""
+        with self.lock:
+            self.triggers += 1
+
+    def take_trigger(self) -> bool:
+        with self.lock:
+            if self.triggers > 0:
+                self.triggers -= 1
+                return True
+            return False
 
     def set(self, name: str, value: int, flags: int) -> None:
         with self.lock:
@@ -223,7 +264,11 @@ class FakeCapture:
         if not self.opened or self.device is None:
             return False, None
         waited = time.perf_counter()
-        while self.device.trigger_mode:
+        triggered = False
+        while self.device.trigger_mode and not triggered:
+            triggered = self.device.take_trigger()
+            if triggered:
+                break
             if time.perf_counter() - waited > self.device.trigger_wait_s:
                 if self.device.empty_frames and not self.msmf:
                     return True, np.zeros((self.height, self.width, 3), dtype=np.uint8)
@@ -231,12 +276,13 @@ class FakeCapture:
             time.sleep(0.005)
         period_ns = int(1e9 / self.effective_fps())
         now = time.perf_counter_ns()
-        due = now if self.last_ns is None else self.last_ns + period_ns
+        due = now if self.last_ns is None or triggered else self.last_ns + period_ns
         if due > now:
             time.sleep((due - now) / 1e9)
         self.last_ns = max(due, now)
-        level = int(self.device.level())
-        marker = 1 + (self.last_ns // 1000) % 251  # frames differ; never an empty frame
+        level = 0 if self.device.dark else int(self.device.level())
+        # Frames differ; never all pixels 0, except in a dark scene (`dark`).
+        marker = 0 if self.device.dark else 1 + (self.last_ns // 1000) % 251
         if self.msmf:
             return True, self._msmf_frame(level, marker)
         frame = np.full((self.height, self.width, 3), level, dtype=np.uint8)

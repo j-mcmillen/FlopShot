@@ -25,7 +25,7 @@ from flopshot.cameras.opencv_capture import (
 )
 from flopshot.cameras.probe.frames import analyse, checksum, mean_level
 from flopshot.cameras.probe.modes import Mode
-from flopshot.cameras.probe.reader import TimedReader
+from flopshot.cameras.probe.reader import TimedReader, is_empty_read
 from flopshot.cameras.probe.stats import device_time_stats, interval_stats
 
 WARMUP_S = 0.5
@@ -139,6 +139,7 @@ class Collected:
     device_ms: list[float | None] = field(default_factory=list)
     levels: list[float] = field(default_factory=list)
     read_failures: int = 0
+    empty_frames: int = 0  # empty reads of CAP_DSHOW (reader.py is_empty_read): not frames
     timeouts: int = 0
     duplicates: int = 0
     stalled: bool = False
@@ -157,7 +158,11 @@ def collect(
     size: tuple[int, int] = (0, 0),
     clock: Callable[[], int] = time.perf_counter_ns,
 ) -> Collected:
-    """Read frames for `seconds` after a warm-up. Stops early if the frames stop."""
+    """Read frames for `seconds` after a warm-up. Stops early if the frames stop.
+
+    An empty read (reader.py `is_empty_read`) is not a frame: it counts in `empty_frames`
+    and, like a failed read, toward the stop after MAX_CONSECUTIVE_FAILURES in a row.
+    """
     warmup_s = WARMUP_S if warmup_s is None else warmup_s
     out = Collected()
     start = clock()
@@ -176,10 +181,14 @@ def collect(
             out.timeouts += 1
             out.stalled = True
             break
-        if not event.ok:
-            out.read_failures += 1
-            if event.error and len(out.errors) < 5:
-                out.errors.append(event.error)
+        empty = is_empty_read(event)
+        if not event.ok or empty:
+            if empty:
+                out.empty_frames += 1
+            else:
+                out.read_failures += 1
+                if event.error and len(out.errors) < 5:
+                    out.errors.append(event.error)
             consecutive += 1
             if consecutive >= MAX_CONSECUTIVE_FAILURES:
                 out.stalled = True
@@ -224,6 +233,7 @@ def summary_of(
         "stats": interval_stats(col.times_ns),
         "device_time": device_time_stats(col.times_ns, col.device_ms),
         "read_failures": col.read_failures,
+        "empty_frames": col.empty_frames,
         "timeouts": col.timeouts,
         "repeated_frames": col.duplicates,
         "stalled": col.stalled,
@@ -350,7 +360,9 @@ def format_experiment(
             if event is None:
                 result["stalled"] = True
                 break
-            if event.ok and event.frame is not None:
+            if is_empty_read(event):
+                result["empty_frames"] = result.get("empty_frames", 0) + 1
+            elif event.ok and event.frame is not None:
                 received += 1
                 last = event.frame
                 if received >= frames:

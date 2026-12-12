@@ -9,12 +9,21 @@ gives which mode is a property of the camera model (cameras/models.py, `FocusMea
   trigger signal).
 
 Without a trigger signal the camera sends no frames in trigger mode. The check switches to
-trigger mode, makes sure that the frames stop, and switches back. The switch back is in a
+trigger mode, checks if the frames stop, and switches back. The switch back is in a
 `finally` block: the probe never leaves a camera in trigger mode, also after an error.
+The check measures only "the frames stop" (`frames_stopped`): it does not prove the trigger
+mode without a trigger signal.
 
 CAP_DSHOW does not wait for ever when no frame comes: after its read time limit (1 s,
-measured) read() gives True and an empty frame (all pixels 0). `watch` does not count such
-a frame as a frame.
+measured) read() gives True and an empty frame. `watch` does not count such a frame as a
+frame (reader.py `is_empty_read`: all pixels 0 and a long read). A fast frame with all
+pixels 0 is a real dark frame and counts.
+
+Measured on the 0C45:636D cameras (11 December 2026, fix-round evidence): with Focus Auto
+the frames stop in YUY2 1280x800 10 fps and MJPG 1280x800 30 fps. In MJPG 1280x800 at 60
+and 120 fps the frames often go on (Focus reads back Auto): set(CAP_PROP_AUTOFOCUS, 1)
+through OpenCV did not stop them in 7 of 7 tries at 120 fps; the device call
+IAMCameraControl Set(Focus, Auto) alone stopped them in 5 of 5 tries.
 """
 
 from __future__ import annotations
@@ -23,13 +32,11 @@ import time
 from collections.abc import Callable
 from typing import Any
 
-import numpy as np
-
 from flopshot.cameras.models import FocusMeaning, flag_name
 from flopshot.cameras.opencv_capture import PROP_AUTOFOCUS, PROP_FOCUS, VideoCaptureLike
 from flopshot.cameras.probe.controls import DeviceControls, opencv_meaningful
 from flopshot.cameras.probe.measure import OpenCamera
-from flopshot.cameras.probe.reader import TimedReader
+from flopshot.cameras.probe.reader import EMPTY_READ_MIN_S, TimedReader, is_empty_read
 from flopshot.cameras.windows.dshow import FLAG_AUTO
 
 BEFORE_S = 1.0
@@ -39,22 +46,22 @@ RESUME_S = 5.0
 
 Clock = Callable[[], int]
 
-
-def is_empty_frame(frame: np.ndarray | None) -> bool:
-    """True for a frame with all pixels 0: CAP_DSHOW gives it at its read time limit."""
-    return frame is not None and frame.size > 0 and not frame.any()
+FRAMES_STOPPED_NOTE = "trigger mode not proven without a trigger signal"
 
 
 def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_ns) -> dict:
     """Count the frames that arrive in `seconds`. 'stopped': none in the last QUIET_S.
 
-    An empty frame (all pixels 0, see the module text) is not a frame: it is counted in
-    "empty_frames".
+    An empty read (reader.py `is_empty_read`) is not a frame: it is counted in
+    "empty_frames". "slow_frames": frames that are not empty but whose read took at least
+    EMPTY_READ_MIN_S (old image data at the read time limit, see reader.py); they count as
+    frames.
     """
     start = clock()
     arrivals: list[float] = []
     failures = 0
     empty = 0
+    slow = 0
     while True:
         remaining = seconds - (clock() - start) / 1e9
         if remaining <= 0:
@@ -62,10 +69,12 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
         event = reader.read(min(0.5, remaining))
         if event is None:
             continue
-        if event.ok and is_empty_frame(event.frame):
+        if is_empty_read(event):
             empty += 1
         elif event.ok:
             arrivals.append((event.t_ns - start) / 1e6)
+            if event.read_ns is not None and event.read_ns >= EMPTY_READ_MIN_S * 1e9:
+                slow += 1
         else:
             failures += 1
     quiet_from = (seconds - min(QUIET_S, seconds / 2)) * 1000
@@ -73,6 +82,7 @@ def watch(reader: TimedReader, seconds: float, clock: Clock = time.perf_counter_
         "seconds": seconds,
         "frames": len(arrivals),
         "empty_frames": empty,
+        "slow_frames": slow,
         "read_failures": failures,
         "last_frame_ms": round(arrivals[-1], 1) if arrivals else None,
         "stopped": not any(t >= quiet_from for t in arrivals),
@@ -197,7 +207,7 @@ def wait_resume(reader: TimedReader, seconds: float, clock: Clock = time.perf_co
         event = reader.read(remaining)
         if event is None:
             return {"resumed": False, "waited_s": seconds}
-        if event.ok and not is_empty_frame(event.frame):
+        if event.ok and not is_empty_read(event):
             return {"resumed": True, "first_frame_ms": round((event.t_ns - start) / 1e6, 1)}
 
 
@@ -237,30 +247,31 @@ def trigger_check(
     result["focus_before"] = _focus_state(cam.cap, controls, backend, meaning)
     attempts: list[dict[str, Any]] = []
     result["attempts"] = attempts
+    # The device call first (as the capture layer): through OpenCV the frames often did not
+    # stop (module text). OpenCV is the second method, or the only one without device access.
+    methods = ["opencv"]
+    if controls is not None and focus_before is not None:
+        methods.insert(0, "device")
     try:
-        attempt: dict[str, Any] = {"method": f"OpenCV {backend}"}
-        attempts.append(attempt)
-        t0 = clock()
-        attempt.update(
-            enter_trigger_opencv(
-                cam.cap, backend, focus_before[0] if focus_before else None, meaning
-            )
-        )
-        attempt["set_ms"] = round((clock() - t0) / 1e6, 1)
-        attempt["focus_after_set"] = _focus_state(cam.cap, controls, backend, meaning)
-        attempt["watch"] = watch(reader, watch_s, clock)
-        if not attempt["watch"]["stopped"] and controls is not None and focus_before is not None:
-            flag = flag_name(meaning.trigger_flag)
-            second: dict[str, Any] = {
-                "method": f"device: IAMCameraControl Set(Focus, value, {flag})"
-            }
-            attempts.append(second)
+        for method in methods:
+            attempt: dict[str, Any] = {}
+            attempts.append(attempt)
             t0 = clock()
-            controls.set("focus", focus_before[0], meaning.trigger_flag)
-            second["ok"] = True
-            second["set_ms"] = round((clock() - t0) / 1e6, 1)
-            second["focus_after_set"] = _focus_state(cam.cap, controls, backend, meaning)
-            second["watch"] = watch(reader, watch_s, clock)
+            if method == "device":
+                assert controls is not None and focus_before is not None
+                flag = flag_name(meaning.trigger_flag)
+                attempt["method"] = f"device: IAMCameraControl Set(Focus, value, {flag})"
+                controls.set("focus", focus_before[0], meaning.trigger_flag)
+                attempt["ok"] = True
+            else:
+                attempt["method"] = f"OpenCV {backend}"
+                value = focus_before[0] if focus_before else None
+                attempt.update(enter_trigger_opencv(cam.cap, backend, value, meaning))
+            attempt["set_ms"] = round((clock() - t0) / 1e6, 1)
+            attempt["focus_after_set"] = _focus_state(cam.cap, controls, backend, meaning)
+            attempt["watch"] = watch(reader, watch_s, clock)
+            if attempt["watch"]["stopped"]:
+                break
     except Exception as exc:
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
@@ -268,6 +279,8 @@ def trigger_check(
         result["resume"] = wait_resume(reader, resume_s, clock)
     stopped = [a["method"] for a in attempts if a.get("watch", {}).get("stopped")]
     result["frames_stopped_with"] = stopped
-    result["trigger_mode_confirmed"] = bool(stopped)
+    # Only "the frames stopped" is measured, not the trigger mode (module text).
+    result["frames_stopped"] = bool(stopped)
+    result["frames_stopped_note"] = FRAMES_STOPPED_NOTE
     result["stream_resumed"] = result["resume"]["resumed"]
     return result

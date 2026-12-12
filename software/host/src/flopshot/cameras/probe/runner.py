@@ -24,7 +24,7 @@ from flopshot.cameras.opencv_capture import (
     open_capture,
 )
 from flopshot.cameras.probe import controls as ctl
-from flopshot.cameras.probe.dual import dual_test
+from flopshot.cameras.probe.dual import dual_test, largest_together
 from flopshot.cameras.probe.focus import measure_focus_meaning
 from flopshot.cameras.probe.measure import (
     FORMAT_EXPERIMENTS,
@@ -67,7 +67,12 @@ MODE_EXPOSURE = -8
 # 2 (December 2026): the meaning of the Focus flag by camera model ("focus_meaning",
 # "focus_measurement"); "focus_flag" and "focus_stream" replace "focus_auto" in
 # "final_restore"; "empty_frames" in the trigger check.
-FORMAT_VERSION = 2
+# 3 (December 2026, review of PR #200): "frames_stopped" replaces "trigger_mode_confirmed"
+# in the trigger check (only the stop of the frames is measured); "empty_frames" in the mode
+# measurements (an empty read: all pixels 0 and a long read); more two-camera modes, with
+# "all_give_frames" for each, and "dual_largest" (for each backend: the largest mode that
+# gives frames from both cameras, or null).
+FORMAT_VERSION = 3
 
 
 @dataclass
@@ -519,6 +524,9 @@ def run_probe(config: ProbeConfig) -> dict[str, Any]:
         if len(config.devices) >= 2:
             config.log("Two cameras at the same time")
             results["dual"] = probe.run_dual(config.devices)
+            results["dual_largest"] = {
+                b: largest_together(results["dual"], b) for b in config.backends
+            }
         results["status"] = "complete"
     except KeyboardInterrupt:
         results["status"] = "interrupted"

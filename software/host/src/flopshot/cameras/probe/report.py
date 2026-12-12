@@ -12,7 +12,9 @@ import cv2
 import numpy as np
 
 from flopshot.cameras.models import SOURCE_TEXTS, flag_name
+from flopshot.cameras.probe.dual import together_text
 from flopshot.cameras.probe.measure import MSMF_SELECTION_NOTE
+from flopshot.cameras.probe.trigger import FRAMES_STOPPED_NOTE
 
 RESULTS_FILE = "results.json"
 SUMMARY_FILE = "summary.txt"
@@ -92,6 +94,8 @@ def _mode_line(m: dict[str, Any]) -> str:
         f"  level {_fmt(m.get('mean_level'))}"
         f"  open {_fmt(m.get('open_s'), 1, ' s')}"
     )
+    if m.get("empty_frames"):
+        text += f"  empty frames {m['empty_frames']}"
     device_time = m.get("device_time")
     if device_time and device_time.get("usable"):
         text += f"  pos_msec jitter {_fmt(device_time.get('jitter_ms'), 2, ' ms')}"
@@ -178,14 +182,17 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
     trig = b.get("trigger")
     if trig:
         lines.append(
-            f"    Trigger mode: confirmed={trig.get('trigger_mode_confirmed')}"
+            "    Trigger check: frames stopped with the trigger flag: "
+            f"{_yes_no(trig.get('frames_stopped'))} ({FRAMES_STOPPED_NOTE})"
             f" stream resumed={trig.get('stream_resumed')} {trig.get('error', '')}".rstrip()
         )
         meaning = trig.get("focus_meaning")
         if meaning:
+            source = meaning.get("source", "")
             lines.append(
                 f"      trigger flag: Focus {meaning.get('trigger')}"
-                f" (stream flag: Focus {meaning.get('stream')}, from the {meaning.get('source')})"
+                f" (stream flag: Focus {meaning.get('stream')}, from"
+                f" {SOURCE_TEXTS.get(source, source)})"
             )
         for a in trig.get("attempts", []):
             w = a.get("watch", {})
@@ -209,6 +216,12 @@ def _backend_lines(name: str, b: dict[str, Any]) -> list[str]:
 
 def _flag_text(flags: Any) -> str:
     return flag_name(flags) if isinstance(flags, int) else "-"
+
+
+def _yes_no(value: Any) -> str:
+    if value is None:
+        return "not known"
+    return "yes" if value else "no"
 
 
 def _focus_lines(cam: dict[str, Any]) -> list[str]:
@@ -283,18 +296,25 @@ def summary_text(results: dict[str, Any]) -> str:
                 f" ({c.get('verdict', c.get('error'))})"
                 for label, c in d.get("cameras", {}).items()
             ]
+            if d.get("error"):
+                parts.append(f"ERROR {d['error']}")
             lines.append(
                 f"  {d.get('backend')} {d.get('mode', {}).get('label')}: {', '.join(parts)}"
             )
+        controllers = {d.get("label"): d.get("usb_controller") for d in results.get("devices", [])}
+        backends = dict.fromkeys(d.get("backend") for d in results["dual"])
+        for backend in backends:
+            lines.extend(f"  {t}" for t in together_text(results["dual"], backend, controllers))
     if results.get("final_restore"):
         lines.append("")
         lines.append("Final restore (stream mode = the stream flag of the camera model)")
         for label, r in results["final_restore"].items():
             changed = [a.get("control", a.get("property")) for a in r.get("actions", [])]
-            lines.append(
-                f"  {label}: Focus {r.get('focus_flag')} stream mode={r.get('focus_stream')}"
-                f" changed={changed} {r.get('error', '')}".rstrip()
-            )
+            if r.get("focus_flag") is None:
+                focus = "Focus not known (no device access)"
+            else:
+                focus = f"Focus {r['focus_flag']} stream mode={_yes_no(r.get('focus_stream'))}"
+            lines.append(f"  {label}: {focus} changed={changed} {r.get('error', '')}".rstrip())
     if results.get("files"):
         lines.append("")
         lines.append("Sample frames: " + ", ".join(results["files"]))

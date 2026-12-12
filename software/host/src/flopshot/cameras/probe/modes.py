@@ -71,9 +71,22 @@ PRIORITY_MODES: tuple[Mode, ...] = (
     Mode("YUY2", 640, 400, 30, "datasheet", True),
 )
 
-# The modes for the format tests (raw frames, CAP_PROP_FORMAT) and for two cameras.
+# The modes for the format tests (raw frames, CAP_PROP_FORMAT).
 FORMAT_TEST_MODES: tuple[Mode, ...] = (PRIORITY_MODES[0], PRIORITY_MODES[1])
-DUAL_MODES: tuple[Mode, ...] = (PRIORITY_MODES[0], PRIORITY_MODES[1], PRIORITY_MODES[4])
+# The modes for two cameras at the same time. The probe finds the largest mode in which
+# both cameras give frames (dual.py). Two 0C45:636D cameras on one USB 2.0 controller gave
+# frames together only in the small MJPG modes (11 December 2026): the first camera
+# reserves too much of the USB bandwidth, and the second camera does not open.
+DUAL_MODES: tuple[Mode, ...] = (
+    Mode("MJPG", 1280, 800, 120, "dual"),
+    Mode("MJPG", 1280, 800, 60, "dual"),
+    Mode("MJPG", 1280, 800, 30, "dual"),
+    Mode("MJPG", 1280, 720, 120, "dual"),
+    Mode("MJPG", 800, 600, 120, "dual"),
+    Mode("MJPG", 640, 400, 120, "dual"),
+    Mode("YUY2", 1280, 800, 10, "dual"),
+    Mode("YUY2", 640, 400, 30, "dual"),
+)
 
 
 class ReportedMode(Protocol):
