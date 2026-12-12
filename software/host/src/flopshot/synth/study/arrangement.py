@@ -244,9 +244,15 @@ def place_rig(
     target, rig z goes horizontally toward the target line, and the centre of the baseline is
     ``height_m`` above the mat. Without ``view_centre_x_m``, the unit moves along the target
     line so that the left edge of the common view is ``tee_margin_m`` behind the tee. The rig
-    must have the full image size (1280 x 800; ``common_view_x``). For the rig of an
-    arrangement this gives the geometry of ``place``.
+    must have the full image size (1280 x 800; ``common_view_x``): another size raises
+    ``ValueError``. For the rig of an arrangement this gives the geometry of ``place``.
     """
+    for cam in (rig.camera_a, rig.camera_b):
+        if (cam.width_px, cam.height_px) != (IMAGE_WIDTH_PX, IMAGE_HEIGHT_PX):
+            raise ValueError(
+                f"place_rig needs the full image size {IMAGE_WIDTH_PX} x {IMAGE_HEIGHT_PX} "
+                f"(a camera has {cam.width_px} x {cam.height_px}): place the full-size rig"
+            )
     r_rig_unit = rig_frame(rig)
     if view_centre_x_m is None:
         view_centre_x_m = _fit_view_centre(

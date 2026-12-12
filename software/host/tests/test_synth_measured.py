@@ -1,12 +1,14 @@
 """The measured unit of the owner in the synthetic tools (issue #219, part).
 
 ``flopshot.synth.measured`` keeps the lens of each camera and the position of camera B of the
-first stereo calibration (issue #75). ``flopshot-synth session --unit measured`` makes a
+first stereo calibration (values: issue #219; the measurement: issue #75).
+``flopshot-synth session --unit measured`` makes a
 session with these cameras; the default (``nominal``) does not change.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 from pathlib import Path
@@ -19,7 +21,13 @@ from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.storage.reader import read_session, read_shot
 from flopshot.synth import cli as synth_cli
 from flopshot.synth.calibration import SyntheticCalibrationProvider, synthetic_camera_calibration
-from flopshot.synth.camera import CameraModel, scaled_image_size, scaled_lens, stereo_rig
+from flopshot.synth.camera import (
+    CameraModel,
+    SensorModel,
+    scaled_image_size,
+    scaled_lens,
+    stereo_rig,
+)
 from flopshot.synth.geometry import place_unit
 from flopshot.synth.measured import (
     _R_UNIT_CAM_B_SOURCE,
@@ -32,7 +40,7 @@ from flopshot.synth.measured import (
     measured_unit,
 )
 from flopshot.synth.projection import project_ball
-from flopshot.synth.session import write_session
+from flopshot.synth.session import default_notes, write_session
 from flopshot.synth.sets.profiles import PROFILES, unit
 from flopshot.synth.study.arrangement import (
     TEE_MARGIN_M,
@@ -48,7 +56,8 @@ from flopshot.synth.truth import read_truth, rig_from_json
 
 
 def test_the_values_are_those_of_the_source() -> None:
-    assert "#75" in MEASURED_SOURCE and "without the 850 nm filters" in MEASURED_SOURCE
+    assert "#219" in MEASURED_SOURCE and "#75" in MEASURED_SOURCE
+    assert "without the 850 nm filters" in MEASURED_SOURCE
     rig = measured_rig()
     assert rig.camera_a == MEASURED_CAMERA_A and rig.camera_b == MEASURED_CAMERA_B
     assert rig.camera_a.fx_px == 1368.8657685221 and rig.camera_b.cy_px == 371.0348792908
@@ -90,8 +99,15 @@ def test_the_convention_is_that_of_the_study_rig() -> None:
 @pytest.mark.parametrize("cam", ["a", "b"])
 def test_project_and_undistort_agree_over_the_whole_image(cam: str, scale: float) -> None:
     m = measured_rig(scale).model(cam)
-    ys, xs = np.mgrid[-0.5 : m.height_px : 0.25, -0.5 : m.width_px : 0.25]
-    xs, ys = xs.ravel(), ys.ravel()
+    # A 1 px grid from edge to edge (-0.5 to size - 0.5: the corners are in it), and the four
+    # edges of the image at 0.25 px (the largest distortion is on the border).
+    ys, xs = np.mgrid[-0.5 : m.height_px : 1.0, -0.5 : m.width_px : 1.0]
+    ex = np.arange(-0.5, m.width_px - 0.5 + 1e-9, 0.25)
+    ey = np.arange(-0.5, m.height_px - 0.5 + 1e-9, 0.25)
+    top, bottom = np.full_like(ex, -0.5), np.full_like(ex, m.height_px - 0.5)
+    left, right = np.full_like(ey, -0.5), np.full_like(ey, m.width_px - 0.5)
+    xs = np.concatenate([xs.ravel(), ex, ex, left, right])
+    ys = np.concatenate([ys.ravel(), top, bottom, ey, ey])
     rays = m.rays_cam(xs, ys)
     back = m.project_cam(rays)
     assert np.hypot(back[:, 0] - xs, back[:, 1] - ys).max() < 1e-9
@@ -149,6 +165,24 @@ def test_place_rig_gives_the_placement_of_the_study_for_its_rig(distance: float)
     assert np.abs(g.t_unit_fixture - p.geometry.t_unit_fixture).max() < 1e-12
 
 
+@pytest.mark.parametrize("scale", [0.5, 0.25])
+def test_place_rig_refuses_a_rig_without_the_full_image_size(scale: float) -> None:
+    """``common_view_x`` compares with 1280 x 800: a smaller image would give a wrong view."""
+    with pytest.raises(ValueError, match="full image size"):
+        place_rig(measured_rig(scale), 0.6)
+    # Only camera B small: also refused.
+    w, h = scaled_image_size(scale)
+    full = measured_rig()
+    mixed = dataclasses.replace(
+        full,
+        camera_b=scaled_lens(full.camera_b, w, h),
+        sensor_b=SensorModel(width_px=w, height_px=h),
+    )
+    with pytest.raises(ValueError, match="full image size"):
+        place_rig(mixed, 0.6)
+    place_rig(full, 0.6)  # the full-size rig is accepted
+
+
 @pytest.mark.parametrize("distance", [0.5, 0.6, 0.7])
 def test_the_measured_unit_is_placed_as_the_study(distance: float) -> None:
     rig, g = measured_unit(distance)
@@ -196,6 +230,25 @@ def test_the_nominal_unit_is_the_rig_of_before() -> None:
         synth_cli.session_unit("other", 0.6)
 
 
+def test_the_notes_tell_the_unit() -> None:
+    """``nominal`` keeps the default notes (no ``notes`` in the spec); ``study`` and
+    ``measured`` put the name of the unit in ``setup`` and ``text``, ``measured`` also the
+    source of its values."""
+    args = {"seed": 5, "shots": 1, "scale": 0.25, "distance_m": 0.55}
+    assert synth_cli.full_swing_session(**args).notes is None
+    assert synth_cli.full_swing_session(**args, unit="nominal").notes is None
+    base = default_notes(0.55, 5)
+    for name in ("study", "measured"):
+        notes = synth_cli.full_swing_session(**args, unit=name).notes
+        assert notes is not None
+        assert notes.setup == f"{base.setup}, camera unit {name}"
+        assert notes.text.startswith(f"{base.text}. Camera unit {name} (")
+        assert (MEASURED_SOURCE in notes.text) == (name == "measured")
+        assert notes.ball == base.ball
+    with pytest.raises(ValueError, match="unit must be"):
+        synth_cli.unit_notes("other", 0.6, 1)
+
+
 def _files(folder: Path) -> dict[str, bytes]:
     return {
         p.relative_to(folder).as_posix(): p.read_bytes()
@@ -235,7 +288,16 @@ def test_the_command_writes_a_measured_session(tmp_path: Path) -> None:
         data, data.records[0].path, read_shot(data.records[0].path)
     )
     assert cal.camera_calibration.cameras["b"].dist == MEASURED_CAMERA_B.dist
-    assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["synthetic"]
+    doc = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    assert doc["synthetic"]
+    # The notes tell the unit and the source of the values; the nominal notes do not change.
+    notes = doc["notes"]
+    assert notes["setup"] == "Unit 0.600 m from the reference point, camera unit measured"
+    assert "Camera unit measured" in notes["text"] and MEASURED_SOURCE in notes["text"]
+    assert notes["text"].startswith("SYNTHETIC SESSION: ") and "seed 3" in notes["text"]
+    n_notes = json.loads((other / "session.json").read_text(encoding="utf-8"))["notes"]
+    assert n_notes["setup"] == "Unit 0.600 m from the reference point"
+    assert n_notes["text"] == default_notes(0.6, 3).text
     assert synth_cli.main(["session", str(root), "--unit", "measured", "--baseline", "0.2"]) == 2
 
 

@@ -1,16 +1,25 @@
 """The measured unit of the owner: the lens of each camera and the position of camera B.
 
-Source: the first stereo calibration of the unit of the owner (issue #75, comment of
-12 December 2026). It was measured in room light, WITHOUT the 850 nm filters. Thus these values
-are first values: a measurement with the filters will replace them. Keep them only in this
-module.
+Source: the first stereo calibration of the unit of the owner, 12 December 2026. The values
+(all digits: the lenses, R, t) are in issue #219, comment "The full values of the first stereo
+calibration of 12 December 2026". Issue #75 (comment of 12 December 2026) describes the
+measurement and gives rounded values only. It was measured in room light, WITHOUT the 850 nm
+filters. Thus these values are first values: a measurement with the filters will replace them.
+
+A new measurement changes the values of this module, and also the values derived from them:
+the text of ``--unit measured`` in ``software/host/README.md`` (baseline, the turn of each
+camera, the distortion at the corners) and the expected values in
+``tests/test_synth_measured.py`` (the values of the source, the baseline, the turn of each
+camera 12.0 and 10.8 degrees, the 5 mm limit from ``t`` of the profile ``study``, the
+undistorted radius at the corners). The shot sets do not use this module.
 
 - Camera A is the camera with the USB serial SN0001. The frames are turned 180 degrees (the
   upright image). Image size 1280 x 800, image coordinates of OpenCV (the centre of pixel (0, 0)
   is at (0, 0), vision-frames.md section 4.1), lens distortion of OpenCV (k1, k2, p1, p2, k3).
 - The unit frame is camera frame A: ``p_unit = R_unit_cam_b @ p_cam_b + t_unit_cam_b`` (the
   convention of ``StereoRig``). Baseline 245.6 mm. The size of the target square (23.90 mm) is
-  in ``t_unit_cam_b``. Fit RMS 0.23 px for each camera, 0.31 px for the stereo fit, 20 pairs.
+  in ``t_unit_cam_b``. Fit RMS 0.230 px (camera A) and 0.224 px (camera B), 0.307 px for the
+  stereo fit, 20 pairs.
 - The source gives the rotation with 10 digits. ``measured_R_unit_cam_b`` gives the nearest
   exact rotation (SVD): ``StereoRig`` checks the orthogonality to 1e-9.
 
@@ -38,8 +47,9 @@ from flopshot.synth.study.arrangement import place_rig
 
 #: The source of the values (for a report or a debug output).
 MEASURED_SOURCE = (
-    "issue #75, comment of 12 December 2026: first stereo calibration of the unit of the owner, "
-    "room light, without the 850 nm filters"
+    "first stereo calibration of the unit of the owner, 12 December 2026, room light, without "
+    "the 850 nm filters; values: issue #219, comment 'The full values of the first stereo "
+    "calibration of 12 December 2026'; measurement: issue #75"
 )
 
 MEASURED_CAMERA_A = CameraModel(

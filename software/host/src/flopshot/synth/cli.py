@@ -28,6 +28,7 @@ from pathlib import Path
 
 import numpy as np
 
+from flopshot.storage.model import SessionNotes
 from flopshot.synth.camera import CameraModel, StereoRig, scaled_image_size, stereo_rig
 from flopshot.synth.constants import (
     DISTANCE_MAX_M,
@@ -40,7 +41,7 @@ from flopshot.synth.constants import (
 from flopshot.synth.flash import pattern_around_launch
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry, place_unit
-from flopshot.synth.measured import measured_unit
+from flopshot.synth.measured import MEASURED_SOURCE, measured_unit
 from flopshot.synth.objects import (
     PATTERN_KINDS,
     BackgroundOptions,
@@ -55,6 +56,7 @@ from flopshot.synth.session import (
     DEFAULT_START_UTC,
     SessionSpec,
     SynthRecord,
+    default_notes,
     write_session,
 )
 
@@ -129,7 +131,9 @@ def session_unit(
     - ``nominal``: the nominal lens, camera B parallel to camera A at ``baseline_m`` (None:
       0.10 m), the unit placed with ``place_unit``.
     - ``study``: the nominal lens in the arrangement of the profile ``study`` of the shot sets
-      (``flopshot.synth.sets.profiles.unit``) at ``height_m``.
+      (``flopshot.synth.sets.profiles.unit``) at ``height_m``. Only the rig and the
+      placement: the flash pattern of the profile is not used (``full_swing_session`` uses
+      its own flash arguments for each unit).
     - ``measured``: the measured unit of the owner (``flopshot.synth.measured.measured_unit``).
 
     ``baseline_m`` is only for ``nominal``: the other units have their own baseline.
@@ -148,6 +152,24 @@ def session_unit(
     from flopshot.synth.sets.profiles import unit as profile_unit
 
     return profile_unit(replace(PROFILES["study"], height_m=height_m), distance_m, scale)
+
+
+def unit_notes(unit: str, distance_m: float, seed: int) -> SessionNotes | None:
+    """``notes`` of session.json for a camera unit of ``UNITS``: the default notes of a
+    synthetic session (``default_notes``) with the name of the unit in ``setup`` and in
+    ``text``. For ``measured`` also the source of the values (``MEASURED_SOURCE``) in ``text``.
+    ``nominal`` gives None: the default notes, as before the option ``--unit``."""
+    if unit == "nominal":
+        return None
+    if unit not in UNITS:
+        raise ValueError(f"the unit must be one of {', '.join(UNITS)}")
+    notes = default_notes(distance_m, seed)
+    text = f"{notes.text}. Camera unit {unit}"
+    if unit == "measured":
+        text += f" (values: {MEASURED_SOURCE})"
+    else:
+        text += " (the nominal lens in the arrangement of the shot set profile study)"
+    return replace(notes, setup=f"{notes.setup}, camera unit {unit}", text=text)
 
 
 def full_swing_session(
@@ -214,6 +236,7 @@ def full_swing_session(
         seed=seed,
         name=name,
         start_utc=start_utc,
+        notes=unit_notes(unit, geometry.distance_m, seed),
     )
 
 
@@ -276,9 +299,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--unit",
         choices=UNITS,
         default="nominal",
-        help="the cameras: nominal (the rig of the model), study (the arrangement of the "
-        "profile study, nominal lens) or measured (the measured unit of the owner: the real "
-        "lenses with their distortion, first values) (nominal)",
+        help="the cameras: nominal (the rig of the model), study (the cameras and the "
+        "placement of the profile study, nominal lens; the flashes still come from the flash "
+        "options of this command) or measured (the measured unit of the owner: the real "
+        "lenses with their distortion, first values). The notes of session.json tell a unit "
+        "other than nominal (nominal)",
     )
     s.add_argument(
         "--baseline",
