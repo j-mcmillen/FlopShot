@@ -243,6 +243,8 @@ def test_the_rendered_frames_give_well_formed_club_observations(frames) -> None:
         h, w = f["image"].shape
         for c in d.clubs:
             assert c.confidence in CONFIDENCES
+            # Step 3: the ball pixels are not club pixels, thus no club point is in a ball.
+            assert all(math.hypot(c.x - b.x, c.y - b.y) > b.r for b in d.balls)
             assert -0.5 <= c.box_x_min < c.x < c.box_x_max <= w - 0.5
             assert -0.5 <= c.box_y_min < c.y < c.box_y_max <= h - 0.5
 

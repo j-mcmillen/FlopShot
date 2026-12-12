@@ -493,6 +493,48 @@ Cases that fail:
 - **Bright objects that do not move.** A second ball on the mat, the tee or a shoe can give a ball observation. The associate step rejects them.
 - **A frame that is more than half bright.** The threshold is then above the ball images (capture app design, section 13).
 
+#### 7.3.2 Club head (task V6-T1)
+
+Detector version 1.3.0. This section replaces step 9 of section 7.3 (the centre of a region that is not a ball). The module `flopshot.analysis.detect.club` (`find_clubs`) runs after the balls of all the regions of the frame are known. The ball observations are the same as with version 1.2.0 (test `tests/test_analysis_detect_club.py`). The club point is the centroid of the pixels of the head without the shaft and without the hosel (section 7.2). The box is the box of these pixels.
+
+Steps (first values):
+
+1. Background. The mat is lit by all the flashes: its grey level rises to the lower edge of the frame (study profile: 100 to 200 grey levels), above the threshold of the region stage. A dark part of a head (an iron face that is not lit, the hosel) is below that threshold. The background of each column of the frame is the lower convex hull of its grey levels (on the frame reduced 4 times): the grey level of the mat rises to the lower edge with an increasing slope, and an object adds a bump above it.
+2. Club pixels: 15 grey levels or more above the background. A close with a disc of 0.4 × `r` (`r` the middle of the radius range of the context) joins small gaps.
+3. The pixels within `r` + 2 px of each ball observation of the frame are not club pixels.
+4. An opening with a disc of 0.8 × `r` (17 mm) removes the shaft (13 mm) and the hosel (13 mm to 15 mm). Each connected part of the opened pixels of 0.1 ball image (π `r`²) or more is a head part.
+5. Shafts: each connected part of the pixels that the opening removed, with a length of 2 `r` or more and a length / width of 3 or more (second moments). Its lower end is the mean of its pixels in its lowest 4 rows.
+6. A head part belongs to the shaft with the nearest lower end, if that end is within 3.5 `r` (75 mm: the hosel of an iron is 68 mm to 72 mm long and can be too dark for step 2). The parts of one shaft are one head image. Confidence: 0.6 with one shaft; 0.5 without a shaft; 0.1 for a part that touches the lower ends of two shafts or more within 0.35 `r` (head images that overlap: the detector does not separate them); 0.2 for a head that touches the edge of the frame (a part of the head is outside the frame). A part at the edge without a shaft is not given (the mat). The club step uses the observations with a confidence of 0.3 or more (setting `club_confidence_min`).
+
+The method of the plan (the double exposure level of two heads that overlap) is not used: on the rendered frames the overlap of two driver heads and of a head and the face box is 255 (saturated), thus the double level is not visible.
+
+Measured (`flopshot.synth`, full size, 30 shots of each set, profile and distance; the metric of `tests/test_analysis_detect_club.py`). A case is a record and a camera where the reference point of the club (the point of the face that touches the ball, `truth.json` `objects.club`) of the last 2 flashes before the impact is in the frame. Found: 2 observations with a confidence of 0.3 or more behind the ball at rest; the nearest is the last flash before the impact. e = (det_k − det_k−1) − (truth_k − truth_k−1); σ_p = RMS(|e|) / √2. Along: the part of e along the motion.
+
+| Set, profile, distance | Camera A: found, σ_p, along mean | Camera B: found, σ_p, along mean |
+| --- | --- | --- |
+| club-cover, study, 0.5 m | 14 of 30, 28.8 px, −6.3 px | 11 of 30, 9.4 px, +12.8 px |
+| club-cover, study, 0.7 m | 10 of 30, 8.4 px, +11.1 px | 9 of 30, 15.7 px, +13.0 px |
+| club-cover, study-7, 0.5 m | 15 of 30, 91.8 px, −4.3 px | 12 of 30, 64.3 px, +41.6 px |
+| club-cover, study-7, 0.7 m | 12 of 30, 10.2 px, +13.4 px | 10 of 30, 39.9 px, +27.0 px |
+| two-images, study, 0.5 m | 1 of 19, 7.7 px | 0 of 21 |
+| two-images, study, 0.7 m | 1 of 19, 5.3 px | 1 of 30 (a wrong pair) |
+| two-images, study-7, 0.5 m | 0 of 11 | 0 of 14 |
+| two-images, study-7, 0.7 m | 0 of 10 | 0 of 30 |
+
+The targets of the task (95 % found; σ_p 2.4 px or less, goal 1.7 px) are not met. The causes:
+
+1. **The club point of a region is not the image of one point of the head.** The face of the head is approximately along the line of sight of the cameras (the toe points to the cameras): the parts of a driver head are 0.42 m to 0.50 m from camera A at 0.5 m. An image displacement is proportional to 1 / depth, thus it changes by ±10 % over the head. With the exact silhouettes of the club model (ray cast, no render, the head wholly in the frame, 16 shots), the centroid of the head gives σ_p 10.3 px (camera A) and 5.3 px (camera B) at 0.5 m, 5.1 px and 3.6 px at 0.7 m (club-cover, study; study-7 the same within 1 px). The displacement of the centroid is +7 % to +11 % (camera A) and −6 % (camera B) of the true one for a driver, −1 % to +3 % for an iron and a wedge. The two cameras see different points, thus the stereo speed from the exact centroids is +7 % to +9 % for a driver (an iron +0.5 % to +1.1 %, a wedge ±0.4 %). No detector of the centroid of the head can reach the targets for a driver; for an iron and a wedge the floor is 1 px to 3 px.
+2. **Driver heads overlap.** The heads move 44 mm to 92 mm between two flashes; a driver head is 110 mm long along the motion. The detector gives one merged observation (confidence 0.1), thus no driver case is found.
+3. **The head before the last one is outside the frame (set two-images).** With 6 or 5 flashes before the impact, the head of flash k − 1 is 60 mm to 90 mm behind the head of flash k and is cut by the left edge of the frame in most cases (with exact silhouettes: all cases of camera A at 0.5 m). The detector gives confidence 0.2 to a head at the edge.
+4. **Dark parts of the head in front of the mat.** A face that the strobe does not light (camera B, irons) is darker than the mat behind it: it is not a club pixel. The centroid is then the centroid of the lit parts. The found irons and wedges have an along error of +10 px to +15 px (+7 % to +10 %).
+5. **The order of the contract does not separate a head in the contact phase.** In the set club-cover the first flash after the impact is 20 µs to 700 µs after it: that head is also behind the centre of the ball at rest and is nearer than the head of flash k. Pairs by the truth flash give σ_p 7 px to 19 px where the order gives up to 92 px.
+
+The stereo speed from the found pairs of the irons and wedges of club-cover, with the pairs of the truth flash: median |error| 1.0 % (study, 0.5 m, 6 of 7 within 3 %), 0.5 % (study-7, 0.5 m, 8 of 8), 4.3 % and 6.1 % at 0.7 m (2 of 9 each). With the order of the contract: 4 of 9, 2 of 9, 6 of 10 and 0 of 10 within 3 %.
+
+What a club point for 3 % needs (open item, decision of the owner): a point that is the image of the same point of the head in the two cameras and in the two flashes, for example the centre of the face (the intersection of the diagonals of the outline of the face is the exact image of its centre), or the fit of a model of the head to the image (also for heads that overlap); and a selection of the flashes before the impact that does not use the distance from the ball alone (the contact phase, item 5).
+
+Time of one full frame (48 frames of these sets, the same computer, the best of 2 runs): version 1.2.0 mean 1.10 s, version 1.3.0 mean 1.30 s (+18.6 %); the median of the ratio for each frame is +24.6 %, the largest +107 % (a frame with few regions, where the club step is most of the time).
+
 ### 7.4 Other detectors
 
 - **Trained detector (Vision 11).** It obeys the same interface and gives the same types. The circle fit stays as its last step. A setting selects the detector by its name. The benchmark decides which detector is the default (task V11-T4).
