@@ -65,9 +65,20 @@ ISSUE_SETS = {
 
 @pytest.fixture(scope="module")
 def ci_out(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The ``ci`` size of all the sets, default profile, three distances, from the command."""
+    """The ``ci`` size of all the sets, the profile of the command without ``--profile``
+    (``study``), three distances, from the command."""
     out = tmp_path_factory.mktemp("sets") / "out"
     assert synth_main(["sets", str(out), "--size", "ci"]) == 0
+    return out
+
+
+@pytest.fixture(scope="module")
+def ci_default_out(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The ``ci`` size of one set of the profile ``default`` (3 flashes, 1500 us apart), three
+    distances, from the command: the suite still checks this profile against the manifest."""
+    out = tmp_path_factory.mktemp("sets-default") / "out"
+    args = ["sets", str(out), "--size", "ci", "--profile", "default", "--set", "difficult-out"]
+    assert synth_main(args) == 0
     return out
 
 
@@ -193,11 +204,14 @@ def test_each_ci_set_twice_gives_the_same_bytes(ci_out: Path, tmp_path: Path) ->
                 assert (session.folder / p.relative_to(first)).read_bytes() == p.read_bytes()
 
 
-def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> None:
+def _hashes_agree_with_the_manifest(out: Path) -> int:
+    """Checks the spec hash of each session of ``out`` against the manifest, and the pixel and
+    file hashes if the manifest has them for this platform. Returns the number of sessions
+    with pixel hashes."""
     manifest = load_manifest()
     key = platform_key()
     found = 0
-    for k, e in _index(ci_out).items():
+    for k, e in _index(out).items():
         m = manifest["sessions"][k]
         assert e["spec"] == m["spec"]
         if key in (m.get("pixels") or {}):
@@ -206,8 +220,29 @@ def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> No
             env = manifest["platforms"][key]
             if env["generator_version"] == environment()["generator_version"]:
                 assert e["files"] == m["files"][key], k
-    if not found:
-        pytest.skip(f"the manifest has no pixel hashes for {key}")
+    return found
+
+
+def test_the_hashes_agree_with_the_manifest_of_this_platform(ci_out: Path) -> None:
+    if not _hashes_agree_with_the_manifest(ci_out):
+        pytest.skip(f"the manifest has no pixel hashes for {platform_key()}")
+
+
+def test_a_ci_set_of_the_profile_default_agrees_with_the_manifest(ci_default_out: Path) -> None:
+    """The profile ``default`` keeps the names without a profile text (the manifest keys, the
+    session names and the set of the synthetic mark), and its spec hashes are in the manifest."""
+    index = _index(ci_default_out)
+    assert {e["profile"] for e in index.values()} == {"default"}
+    assert sorted(index) == [
+        f"ci/default/difficult-out/{d:.2f}m/difficult-out-{d:.2f}m" for d in DISTANCES_M
+    ]
+    for e in index.values():
+        assert e["name"] == f"difficult-out-{e['distance_m']:.2f}m"
+        (session_json,) = (ci_default_out / e["folder"]).glob("session.json")
+        mark = json.loads(session_json.read_text(encoding="utf-8"))["synthetic"]
+        assert mark["set"] == "difficult-out" == set_label("difficult-out", "default")
+    # The spec hashes always; the pixel and file hashes on a platform of the manifest (CI).
+    _hashes_agree_with_the_manifest(ci_default_out)
 
 
 def test_verify_passes_and_finds_a_changed_file(ci_out: Path, tmp_path: Path, capsys) -> None:
@@ -393,16 +428,26 @@ def _inside(img: dict[str, Any], w: int, h: int) -> bool:
     )
 
 
-def test_a_ball_goes_out_of_the_frame(ci_out: Path) -> None:
-    for e in _entries(ci_out, "difficult-out"):
-        for t in _truths(ci_out, e):
+@pytest.mark.parametrize("profile", ["study", "default"])
+def test_a_ball_goes_out_of_the_frame(profile: str, ci_out: Path, ci_default_out: Path) -> None:
+    out = ci_out if profile == "study" else ci_default_out
+    entries = _entries(out, "difficult-out")
+    assert {e["profile"] for e in entries} == {profile} and len(entries) == len(DISTANCES_M)
+    for e in entries:
+        for t in _truths(out, e):
             w, h = t["rig"]["cameras"]["a"]["width_px"], t["rig"]["cameras"]["a"]["height_px"]
             moving = [f for f in t["flashes"] if not f["at_rest"]]
             assert len(moving) > 2
             assert not all(_inside(moving[-1]["cameras"][c], w, h) for c in "ab")
             # The profile study has 6 flashes after the impact: a fast ball can go out before
-            # the last flash. The first ball image after the impact is in the two images.
-            assert all(_inside(moving[0]["cameras"][c], w, h) for c in "ab")
+            # the last flash. In each camera the first ball image after the impact is inside,
+            # and after the first image that is not fully inside, no later image is inside
+            # (once out, the ball stays out).
+            for c in "ab":
+                inside = [_inside(f["cameras"][c], w, h) for f in moving]
+                assert inside[0], (e["name"], c)
+                first_out = inside.index(False) if False in inside else len(inside)
+                assert not any(inside[first_out:]), (e["name"], c, inside)
 
 
 def test_tee_positions_are_away_from_the_centre_and_in_view(ci_out: Path) -> None:

@@ -74,6 +74,18 @@ def source_3_flashes(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return folder
 
 
+@pytest.fixture(scope="module")
+def source_study_full(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The set full-driver at 0.6 m of the profile ``study`` at the full size (1280 x 800), one
+    shot: the smallest session in which the tee watcher finds the ball of camera B. A custom
+    count and scale have no hashes in the manifest."""
+    out_dir = tmp_path_factory.mktemp("sets-full")
+    args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
+    assert synth_main([*args, "--scale", "1.0", "--count", "1"]) == 0
+    (folder,) = (out_dir / "study" / "full-driver" / "0.60m").iterdir()
+    return folder
+
+
 def _shot(record_dir: Path) -> dict[str, Any]:
     return json.loads((record_dir / "shot.json").read_text(encoding="utf-8"))
 
@@ -366,7 +378,22 @@ def test_with_the_tee_watcher_the_ball_is_on_the_tee_before_each_shot(
 ) -> None:
     """Watch frames from truth.json: the real detector sees the still ball, the gate opens
     (ball present, protocol 3), the record plays; after the shot the ball has gone."""
-    source = source_3_flashes
+    _play_with_the_tee_watcher(source_3_flashes, tmp_path, shots=2)
+
+
+def test_with_the_tee_watcher_a_full_size_session_of_the_profile_study_plays(
+    source_study_full: Path, tmp_path: Path
+) -> None:
+    """As the test before, with the profile ``study`` (8 flashes, the decided arrangement) at
+    the full size, where the tee watcher finds the ball of the two cameras."""
+    assert (
+        read_truth(source_study_full / "records" / "0001_shot")["rig"]["cameras"]["b"]["width_px"]
+        == 1280
+    )
+    _play_with_the_tee_watcher(source_study_full, tmp_path, shots=1)
+
+
+def _play_with_the_tee_watcher(source: Path, tmp_path: Path, *, shots: int) -> None:
     player = SessionPlayer(load_source(source), every_s=0.3)
     s = simulate.make_sim_setup(seed=5, player=player)
     s.server.controller.settings["lockout_ms"] = 100
@@ -380,10 +407,10 @@ def test_with_the_tee_watcher_the_ball_is_on_the_tee_before_each_shot(
         time.sleep(1.5)
         assert player.started == 0  # not armed: no shot
         app.command(cmd.Ready())
-        events.wait(out.RecordCompleted, 2, timeout=40, pred=lambda e: e.kind == "shot")
+        events.wait(out.RecordCompleted, shots, timeout=40, pred=lambda e: e.kind == "shot")
         events.wait(
             out.LabelsChanged,
-            2,
+            shots,
             timeout=15,
             pred=lambda e: e.labels.tee is not None and e.labels.tee.gone is not None,
         )
@@ -392,8 +419,9 @@ def test_with_the_tee_watcher_the_ball_is_on_the_tee_before_each_shot(
         time.sleep(0.3)
         app.end()
         s.close()
-    assert len(events.of(out.TeeEvent, lambda e: e.gate == "open")) >= 2
+    assert len(events.of(out.TeeEvent, lambda e: e.gate == "open")) >= shots
     data = read_session(session_folder(tmp_path))
+    assert len(data.records) == shots
     assert data.orphans == []  # watch frames never become orphan frames
     for ref in data.records:
         rec = read_shot(ref.path)
@@ -401,7 +429,7 @@ def test_with_the_tee_watcher_the_ball_is_on_the_tee_before_each_shot(
         tee = tee_of(rec)
         assert tee is not None and tee.gone == "gone"  # the ball left the tee
     sources = s.layers["a"].source.tags  # type: ignore[attr-defined]
-    assert sources.get("lit", 0) > 0 and sources.get("unlit", 0) > 0 and sources["shot"] == 2
+    assert sources.get("lit", 0) > 0 and sources.get("unlit", 0) > 0 and sources["shot"] == shots
     assert ABSENT_AFTER_LOCKOUT_US > 500_000  # the check "gone" uses the first 0.5 s
 
 
