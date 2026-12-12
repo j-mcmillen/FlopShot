@@ -171,13 +171,41 @@ def pose_matrix(
     return r, centre_u - r @ centre_t
 
 
+def bent_corner_points(spec: BoardSpec = DEFAULT_BOARD, sag_m: float = 0.0) -> np.ndarray:
+    """The inner corners ``(N, 3)`` of a board that is bent to a cylinder about its y axis.
+
+    The flat print is bent: each corner keeps its distance along the board (the arc length)
+    from the centre line ``x = w / 2`` (``w``: the width of the squares). The two edges of the
+    squares (x = 0 and x = w) stay at z = 0; the centre line moves by ``sag_m`` along +z of
+    the board frame (away from the cameras for a positive value). ``sag_m`` 0: the flat board.
+    """
+    pts = spec.corner_points_m()
+    if sag_m == 0.0:
+        return pts
+    half = spec.size_m[0] / 2.0
+    radius = (half * half + sag_m * sag_m) / (2.0 * abs(sag_m))
+    s = pts[:, 0] - half
+    out = pts.copy()
+    out[:, 0] = half + radius * np.sin(s / radius)
+    # z of the arc relative to the chord between the two edges (x = 0 and x = w).
+    edge = radius * math.cos(half / radius)
+    out[:, 2] = math.copysign(1.0, sag_m) * (radius * np.cos(s / radius) - edge)
+    return out
+
+
 def corner_truth(
-    rig: StereoRig, pose: BoardPose, spec: BoardSpec = DEFAULT_BOARD, margin_px: float = 3.0
+    rig: StereoRig,
+    pose: BoardPose,
+    spec: BoardSpec = DEFAULT_BOARD,
+    margin_px: float = 3.0,
+    *,
+    sag_m: float = 0.0,
 ) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """The exact image positions of the corners that are in each image (with a margin):
-    ``{camera: (ids, points (N, 2))}``. A board seen from its back gives no corner."""
+    ``{camera: (ids, points (N, 2))}``. A board seen from its back gives no corner.
+    ``sag_m``: a bent board (``bent_corner_points``)."""
     r, t = pose_matrix(rig, pose, spec)
-    pts_u = spec.corner_points_m() @ r.T + t
+    pts_u = bent_corner_points(spec, sag_m) @ r.T + t
     normal_u = r[:, 2]
     out = {}
     for cam in CAMERAS:
@@ -211,14 +239,16 @@ def truth_pictures(
     noise_px: float = 0.1,
     seed: int = 7,
     settings: DetectSettings = DEFAULT_DETECT,
+    sag_m: float = 0.0,
 ) -> list[Picture]:
     """``Picture`` items from the exact corner positions with Gaussian noise (``noise_px`` in
-    x and in y). A camera that sees no corner of a pose has no detection in the picture."""
+    x and in y). A camera that sees no corner of a pose has no detection in the picture.
+    ``sag_m``: the board is bent (``bent_corner_points``)."""
     rng = np.random.default_rng(seed)
     out = []
     for pose in poses:
         dets = {}
-        for cam, (ids, xy) in corner_truth(rig, pose, spec).items():
+        for cam, (ids, xy) in corner_truth(rig, pose, spec, sag_m=sag_m).items():
             if ids.size == 0:
                 continue
             m = rig.model(cam)

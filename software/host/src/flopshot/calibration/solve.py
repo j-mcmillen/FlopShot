@@ -8,11 +8,25 @@ two cameras when they took the picture at the same time (a pair). Output: a
 
 Steps:
 
-1. **Lens of each camera.** ``cv2.calibrateCameraExtended`` with all the accepted pictures of
-   the camera (also the pictures that only this camera has). The corners have the positions of
-   the board numbers (``BoardSpec.corner_points_m``): thus the scale comes only from the board
-   numbers. The distortion model is a setting (``DISTORTION_MODELS``): the 5 coefficients k1,
-   k2, p1, p2, k3 of vision-design.md section 6.5 (default), or the same with k3 = 0.
+0. **Order and copies.** The pictures are sorted by name: the order of the input does not
+   change the result or its identifier. A picture that shows the same view as an earlier
+   picture (in name order) in each camera is a copy (the rule of ``guidance.check_picture``):
+   the calculation does not use it, and a warning names it. Copies would make the jackknife
+   uncertainty too small.
+1. **Lens of each camera and shape of the board.** ``cv2.calibrateCameraExtended`` with all
+   the accepted pictures of the camera (also the pictures that only this camera has). The
+   corners have the positions of the board numbers (``BoardSpec.corner_points_m``): thus the
+   scale comes only from the board numbers. The distortion model is a setting
+   (``DISTORTION_MODELS``): the 5 coefficients k1, k2, p1, p2, k3 of vision-design.md section
+   6.5 (default), or the same with k3 = 0. The board shape (``BOARD_SHAPES``, default
+   ``"quadratic"``): the corners get a height ``z = c1 u^2 + c2 v^2 + c3 u v`` over the board
+   plane (``u``, ``v`` from -1 to 1 over the squares). Gauss-Newton steps of the three
+   coefficients, with all the lens and pose values of the two cameras free (the step uses the
+   Jacobian of ``cv2.projectPoints``), each followed by the OpenCV calculation of the lenses
+   with the new corner positions. One shape for the two cameras: it is one board. This works
+   with partial views (a release-object method, ``cv2.calibrateCameraRO``, needs the same
+   corners in each picture). The result is the corrected calibration; the bend and its effect
+   on the shot values are quality numbers (``capture["board_shape"]``).
 2. **Camera B.** ``cv2.stereoCalibrateExtended`` with the lenses of step 1 fixed, from the
    pairs; the corners of a pair are matched by their identifiers, thus a part of the board is
    sufficient. OpenCV gives ``p_cam_b = R p_cam_a + T``; the result keeps
@@ -25,7 +39,8 @@ Steps:
 4. **Status.** ``"refused"`` if a refusal rule applies, ``"warning"`` if only warnings apply,
    else ``"ok"``. Each reason tells the problem in plain words (and the picture, for an
    outlier). The limits are in ``CalibrationSettings`` (first values; software/docs/
-   calibration.md section 6 gives their sources).
+   calibration.md section 6 gives their sources). An error of OpenCV in a step is a refusal
+   (``failed``) that names the step, not an exception.
 
 No random numbers and no clock time in the calculation: the same detections give the same
 result (the caller gives ``created_utc``).
@@ -65,6 +80,11 @@ DISTORTION_MODELS: dict[str, int] = {
 }
 DEFAULT_DISTORTION_MODEL = "radial3"
 
+#: The board shape models (module text, step 1): "quadratic" estimates a bend of the board,
+#: "flat" takes the board numbers as they are (z = 0).
+BOARD_SHAPES: tuple[str, ...] = ("quadratic", "flat")
+DEFAULT_BOARD_SHAPE = "quadratic"
+
 
 @dataclass(frozen=True, slots=True)
 class CalibrationSettings:
@@ -102,10 +122,25 @@ class CalibrationSettings:
     edge_factor: float = 2.0
     #: The mechanical baseline (m) of the design (vision-design.md section 9.11: 0.25 m), or
     #: None. A relative difference of more than the first value gives a warning, of more than
-    #: the second a refusal (a wrong square size of the board).
+    #: the second a refusal (a wrong square size of the board). The refusal limit is the
+    #: tolerance of the mechanical baseline (software/docs/calibration.md section 6.3): a
+    #: smaller scale error is not found here, the scale check of the fixture must find it.
     mechanical_baseline_m: float | None = 0.25
     baseline_warning: float = 0.01
-    baseline_limit: float = 0.05
+    baseline_limit: float = 0.02
+    #: The board shape model (``BOARD_SHAPES``).
+    board_shape: str = DEFAULT_BOARD_SHAPE
+    #: The limits of the bend of the board. The number is the change of the shot values that
+    #: the bend gives (the calibration with a flat board against the corrected calibration),
+    #: as a part of the budget (``budget_speed_pct`` and the angles; the largest of the three).
+    #: Above the first value a warning, above the second a refusal: the correction models a
+    #: smooth bend only.
+    bend_warning: float = 0.5
+    bend_limit: float = 5.0
+    #: A picture is a copy of an earlier picture when, in each camera, the median distance of
+    #: the common corners is less than this (px) and the two pictures have 80 % or more of
+    #: their corners in common (the rule and the value of ``GuidanceSettings.duplicate_px``).
+    duplicate_px: float = 25.0
     #: The jackknife over the pictures (groups), and the limits of the shot-value effect of the
     #: uncertainty: 2 standard deviations must be less than these values.
     jackknife_groups: int = 10
@@ -118,6 +153,10 @@ class CalibrationSettings:
             raise ValueError(
                 f"distortion model must be one of {', '.join(DISTORTION_MODELS)}, "
                 f"not {self.distortion_model!r}"
+            )
+        if self.board_shape not in BOARD_SHAPES:
+            raise ValueError(
+                f"board shape must be one of {', '.join(BOARD_SHAPES)}, not {self.board_shape!r}"
             )
 
     def json(self) -> dict[str, Any]:
@@ -160,8 +199,9 @@ class _Lens:
     rms: float
 
 
-def _obj_img(spec: BoardSpec, det: Detection, ids: np.ndarray | None = None):
-    pts = spec.corner_points_m()
+def _obj_img(pts: np.ndarray, det: Detection, ids: np.ndarray | None = None):
+    """The board points (``pts``: all the corners of the board, (N, 3)) and the image points
+    of a detection, of all its corners or of the corners ``ids``."""
     if ids is None:
         return pts[det.ids].astype(np.float32), det.corners_px.astype(np.float32)
     m = det.corner_map()
@@ -169,13 +209,13 @@ def _obj_img(spec: BoardSpec, det: Detection, ids: np.ndarray | None = None):
 
 
 def _calibrate_lens(
-    spec: BoardSpec,
+    pts: np.ndarray,
     dets: Sequence[Detection],
     size: tuple[int, int],
     model: str,
     guess: _Lens | None = None,
 ) -> _Lens:
-    objs, imgs = zip(*(_obj_img(spec, d) for d in dets), strict=True)
+    objs, imgs = zip(*(_obj_img(pts, d) for d in dets), strict=True)
     flags = DISTORTION_MODELS[model]
     k0 = None
     d0 = None
@@ -201,15 +241,147 @@ def _calibrate_lens(
     )
 
 
-def _pair_points(spec: BoardSpec, pairs: Sequence[Picture], min_common: int):
+def _shape_basis(spec: BoardSpec) -> np.ndarray:
+    """The functions of the board shape at each corner, shape (N, 3): ``u^2``, ``v^2``,
+    ``u v`` (``u``, ``v`` from -1 to 1 over the squares). A constant and the linear terms are
+    not in it: a pose of the board gives them."""
+    pts = spec.corner_points_m()
+    w, h = spec.size_m
+    u = (pts[:, 0] - w / 2.0) / (w / 2.0)
+    v = (pts[:, 1] - h / 2.0) / (h / 2.0)
+    return np.stack([u * u, v * v, u * v], axis=1)
+
+
+def _shaped_points(spec: BoardSpec, coef: np.ndarray) -> np.ndarray:
+    """The corners of the board with the shape ``coef`` (m), shape (N, 3)."""
+    pts = spec.corner_points_m().copy()
+    pts[:, 2] = _shape_basis(spec) @ np.asarray(coef, dtype=np.float64)
+    return pts
+
+
+def _shape_step(
+    pts: np.ndarray,
+    basis: np.ndarray,
+    views: Sequence[tuple[Sequence[Detection], _Lens]],
+    model: str,
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """One Gauss-Newton step of the shape coefficients (module text, step 1).
+
+    The unknowns: the 3 shape coefficients, and for each camera of ``views`` its lens values
+    (fx, fy, cx, cy and the free distortion coefficients) and the pose of each picture. The
+    step is the least-squares solution of the linear model of the reprojection errors at the
+    present values. Returns the step of the coefficients (m), their covariance (m^2) and the
+    sum of the squares of the errors (px^2).
+    """
+    n_in = 9 if DISTORTION_MODELS[model] & cv2.CALIB_FIX_K3 == 0 else 8
+    n_other = sum(n_in + 6 * len(dets) for dets, _ in views)
+    rows_s, rows_o, res = [], [], []
+    col = 0
+    h = 1e-4
+    for dets, lens in views:
+        c_in = col
+        col += n_in
+        for i, det in enumerate(dets):
+            obj = pts[det.ids].astype(np.float64)
+            proj, jac = cv2.projectPoints(obj, lens.rvecs[i], lens.tvecs[i], lens.k, lens.dist)
+            moved = obj.copy()
+            moved[:, 2] += h
+            proj_h, _ = cv2.projectPoints(moved, lens.rvecs[i], lens.tvecs[i], lens.k, lens.dist)
+            dz = (proj_h - proj).reshape(-1) / h
+            rows_s.append(dz[:, None] * np.repeat(basis[det.ids], 2, axis=0))
+            jo = np.zeros((2 * det.count, n_other))
+            jo[:, c_in : c_in + n_in] = jac[:, 6 : 6 + n_in]
+            jo[:, col : col + 6] = jac[:, 0:6]
+            col += 6
+            rows_o.append(jo)
+            res.append((proj.reshape(-1, 2) - det.corners_px).reshape(-1))
+    j = np.concatenate([np.concatenate(rows_s), np.concatenate(rows_o)], axis=1)
+    r = np.concatenate(res)
+    norms = np.linalg.norm(j, axis=0)
+    norms[norms == 0] = 1.0
+    jn = j / norms
+    x = np.linalg.lstsq(jn, -r, rcond=None)[0] / norms
+    sse = float(r @ r)
+    dof = max(1, j.shape[0] - j.shape[1])
+    inv = np.linalg.pinv(jn.T @ jn)[:3, :3] / np.outer(norms[:3], norms[:3])
+    return x[:3], inv * (sse / dof), sse
+
+
+def _bend(spec: BoardSpec, coef: np.ndarray, cov: np.ndarray | None) -> dict[str, float]:
+    """The bend numbers of a shape: ``bend_mm``, the height range of the corners over their
+    best plane (and its standard deviation ``bend_sigma_mm``); ``sag_x_mm`` and ``sag_y_mm``,
+    the centre line of the squares relative to the two edges (x = 0 and x = w; y = 0 and
+    y = h; positive: away from the cameras); ``twist_mm``, the coefficient of ``u v``."""
+    basis = _shape_basis(spec)
+    pts = spec.corner_points_m()
+    a = np.column_stack([np.ones(pts.shape[0]), pts[:, 0], pts[:, 1]])
+    # The basis without its best plane: the bend that a pose cannot give.
+    flat_basis = basis - a @ np.linalg.lstsq(a, basis, rcond=None)[0]
+    z = flat_basis @ coef
+    hi, lo = int(np.argmax(z)), int(np.argmin(z))
+    sigma = math.nan
+    if cov is not None:
+        g = flat_basis[hi] - flat_basis[lo]
+        sigma = 1000.0 * math.sqrt(max(0.0, float(g @ cov @ g)))
+    return {
+        "bend_mm": 1000.0 * float(z[hi] - z[lo]),
+        "bend_sigma_mm": sigma,
+        "sag_x_mm": -1000.0 * float(coef[0]),
+        "sag_y_mm": -1000.0 * float(coef[1]),
+        "twist_mm": 1000.0 * float(coef[2]),
+    }
+
+
+def _fit_shape(
+    spec: BoardSpec,
+    accepted: Mapping[str, Sequence[Detection]],
+    sizes: Mapping[str, tuple[int, int]],
+    model: str,
+    lenses: Mapping[str, _Lens],
+    coef: np.ndarray,
+    iterations: int = 8,
+) -> tuple[np.ndarray, np.ndarray, dict[str, _Lens]]:
+    """Gauss-Newton steps of the board shape from ``coef`` and the lenses that belong to it
+    (module text, step 1). Returns the coefficients, their covariance and the lenses."""
+    basis = _shape_basis(spec)
+    coef = np.asarray(coef, dtype=np.float64).copy()
+    lenses = dict(lenses)
+    cov = np.full((3, 3), math.nan)
+    for _ in range(iterations):
+        pts = _shaped_points(spec, coef)
+        views = [(accepted[c], lenses[c]) for c in sorted(lenses)]
+        step, cov, sse = _shape_step(pts, basis, views, model)
+        # A step that makes the errors larger is made shorter (at most 4 times).
+        for _half in range(4):
+            new = coef + step
+            pts_new = _shaped_points(spec, new)
+            trial = {
+                c: _calibrate_lens(pts_new, accepted[c], sizes[c], model, lenses[c])
+                for c in lenses
+            }
+            sse_new = sum(
+                float(trial[c].rms) ** 2 * sum(d.count for d in accepted[c]) for c in trial
+            )
+            if sse_new <= sse * (1.0 + 1e-9):
+                break
+            step = step / 2.0
+        else:
+            break
+        coef, lenses = new, trial
+        if float(np.max(np.abs(basis @ step))) < 1e-7:
+            break
+    return coef, cov, lenses
+
+
+def _pair_points(pts: np.ndarray, pairs: Sequence[Picture], min_common: int):
     objs, img_a, img_b, names = [], [], [], []
     for p in pairs:
         da, db = p.detections["a"], p.detections["b"]
         common = np.intersect1d(da.ids, db.ids)
         if common.size < min_common:
             continue
-        o, ia = _obj_img(spec, da, common)
-        _, ib = _obj_img(spec, db, common)
+        o, ia = _obj_img(pts, da, common)
+        _, ib = _obj_img(pts, db, common)
         objs.append(o)
         img_a.append(ia)
         img_b.append(ib)
@@ -218,14 +390,14 @@ def _pair_points(spec: BoardSpec, pairs: Sequence[Picture], min_common: int):
 
 
 def _stereo(
-    spec: BoardSpec,
+    pts: np.ndarray,
     pairs: Sequence[Picture],
     lens_a: _Lens,
     lens_b: _Lens,
     size: tuple[int, int],
     min_common: int,
 ):
-    objs, img_a, img_b, names = _pair_points(spec, pairs, min_common)
+    objs, img_a, img_b, names = _pair_points(pts, pairs, min_common)
     if len(objs) < 1:
         return None
     rms, _ka, _da, _kb, _db, r, t, _e, _f, _rv, _tv, per_view = cv2.stereoCalibrateExtended(
@@ -286,8 +458,8 @@ def _epipolar(st: dict[str, Any], lens_a: _Lens, lens_b: _Lens) -> tuple[float, 
     return float(np.sqrt(np.mean(d * d))), float(d.max())
 
 
-def _residuals(spec: BoardSpec, det: Detection, lens: _Lens, i: int) -> np.ndarray:
-    obj, img = _obj_img(spec, det)
+def _residuals(pts: np.ndarray, det: Detection, lens: _Lens, i: int) -> np.ndarray:
+    obj, img = _obj_img(pts, det)
     proj, _ = cv2.projectPoints(
         obj.astype(np.float64), lens.rvecs[i], lens.tvecs[i], lens.k, lens.dist
     )
@@ -390,52 +562,98 @@ def calibrate(
     excluded = set(exclude)
     reasons: list[Reason] = []
     quality: dict[tuple[str, str], PictureQuality] = {}
+    capture_out: dict[str, Any] = dict(capture or {})
 
-    # Sizes and the accepted detections of each camera.
+    # Step 0: the pictures in the order of their names, each detection named by its picture.
     sizes: dict[str, tuple[int, int]] = {}
-    accepted: dict[str, list[Detection]] = {c: [] for c in CAMERAS}
     names_seen: set[str] = set()
-    for pic in pictures:
+    ordered: list[Picture] = []
+    for pic in sorted(pictures, key=lambda p: p.name):
         if pic.name in names_seen:
             raise ValueError(f"two pictures have the name {pic.name!r}")
         names_seen.add(pic.name)
-        for cam, det in pic.detections.items():
+        dets: dict[str, Detection] = {}
+        for cam, det in sorted(pic.detections.items()):
+            if cam not in CAMERAS:
+                raise ValueError(f"camera must be 'a' or 'b', not {cam!r}")
             if det.name != pic.name:
                 # The calculation names a detection by its picture.
                 det = replace(det, name=pic.name)
-            if cam not in CAMERAS:
-                raise ValueError(f"camera must be 'a' or 'b', not {cam!r}")
             size = (det.width_px, det.height_px)
             if sizes.setdefault(cam, size) != size:
                 raise ValueError(
                     f"camera {cam.upper()}: the pictures have different sizes "
                     f"({sizes[cam]} and {size})"
                 )
-            rejected = "excluded" if pic.name in excluded else det.reason
+            dets[cam] = det
+        ordered.append(Picture(pic.name, dets))
+
+    copies = _copies([p for p in ordered if p.name not in excluded], settings.duplicate_px)
+    if copies:
+        listed = ", ".join(f"{c} (= {o})" for c, o in list(copies.items())[:8])
+        more = f" and {len(copies) - 8} more" if len(copies) > 8 else ""
+        reasons.append(
+            Reason(
+                "warning",
+                "copies",
+                f"{len(copies)} pictures show the same view as an earlier picture in each "
+                f"camera (copies): the calculation does not use them: {listed}{more}. A copy "
+                "adds no information and makes the uncertainty look too small",
+            )
+        )
+    dropped = excluded | set(copies)
+
+    accepted: dict[str, list[Detection]] = {c: [] for c in CAMERAS}
+    for pic in ordered:
+        for cam, det in pic.detections.items():
+            if pic.name in excluded:
+                rejected: str | None = "excluded"
+            elif pic.name in copies:
+                rejected = "copy"
+            else:
+                rejected = det.reason
             quality[(pic.name, cam)] = PictureQuality(
                 pic.name, cam, det.count, rejected, sharpness=det.sharpness
             )
             if rejected is None:
                 accepted[cam].append(det)
 
-    # Step 1: the lens of each camera.
-    lenses: dict[str, _Lens] = {}
+    # Step 1: the lens of each camera and the shape of the board.
     for cam in CAMERAS:
         n = len(accepted[cam])
         if n < settings.min_views:
+            extra = f" ({len(copies)} copies are not counted)" if copies else ""
             reasons.append(
                 Reason(
                     "refuse",
                     "few_pictures",
-                    f"camera {cam.upper()} has {n} usable pictures; it needs "
+                    f"camera {cam.upper()} has {n} usable pictures{extra}; it needs "
                     f"{settings.min_views} or more",
                     camera=cam,
                 )
             )
-        if n >= 3:
-            lenses[cam] = _calibrate_lens(
-                board, accepted[cam], sizes[cam], settings.distortion_model
+    flat_pts = board.corner_points_m()
+    flat_lenses: dict[str, _Lens] = {}
+    for cam in CAMERAS:
+        if len(accepted[cam]) >= 3:
+            try:
+                flat_lenses[cam] = _calibrate_lens(
+                    flat_pts, accepted[cam], sizes[cam], settings.distortion_model
+                )
+            except cv2.error as exc:
+                reasons.append(_failed(f"the lens of camera {cam.upper()}", exc, cam))
+    lenses = dict(flat_lenses)
+    coef = np.zeros(3)
+    coef_cov: np.ndarray | None = None
+    if settings.board_shape == "quadratic" and lenses:
+        try:
+            coef, coef_cov, lenses = _fit_shape(
+                board, accepted, sizes, settings.distortion_model, flat_lenses, coef
             )
+        except (cv2.error, np.linalg.LinAlgError) as exc:
+            reasons.append(_failed("the shape of the board", exc))
+            coef, coef_cov, lenses = np.zeros(3), None, dict(flat_lenses)
+    pts = _shaped_points(board, coef)
 
     lens_results: dict[str, LensResult] = {}
     for cam, lens in lenses.items():
@@ -443,7 +661,7 @@ def calibrate(
         size = sizes[cam]
         all_res, inner, outer = [], [], []
         for i, det in enumerate(dets):
-            res = _residuals(board, det, lens, i)
+            res = _residuals(pts, det, lens, i)
             all_res.append(res)
             edge = _edge_mask(det.corners_px, size)
             inner.append(res[~edge])
@@ -496,8 +714,10 @@ def calibrate(
     # Step 2: camera B.
     pairs = [
         p
-        for p in pictures
-        if p.name not in excluded and p.is_pair and all(p.detections[c].accepted for c in CAMERAS)
+        for p in ordered
+        if p.name not in dropped
+        and p.is_pair
+        and all(p.detections[c].accepted for c in CAMERAS)
     ]
     stereo: StereoResult | None = None
     st = None
@@ -512,9 +732,12 @@ def calibrate(
                 )
             )
         else:
-            st = _stereo(
-                board, pairs, lenses["a"], lenses["b"], sizes["a"], settings.min_pair_corners
-            )
+            try:
+                st = _stereo(
+                    pts, pairs, lenses["a"], lenses["b"], sizes["a"], settings.min_pair_corners
+                )
+            except cv2.error as exc:
+                reasons.append(_failed("the position of camera B", exc))
     n_pairs = 0 if st is None else len(st["names"])
     if n_pairs < settings.min_pairs:
         reasons.append(
@@ -538,12 +761,46 @@ def calibrate(
             int(sum(len(o) for o in st["img_a"])),
         )
         reasons.extend(_stereo_reasons(stereo, settings))
+        reasons.extend(_orientation_reasons(stereo))
+
+    # The bend of the board: its numbers, and its effect on the shot values (the calibration
+    # with a flat board against the corrected calibration).
+    if settings.board_shape == "quadratic" and lenses:
+        shape = _bend(board, coef, coef_cov)
+        effect = None
+        if stereo is not None and "a" in flat_lenses and "b" in flat_lenses:
+            try:
+                st_flat = _stereo(
+                    flat_pts,
+                    pairs,
+                    flat_lenses["a"],
+                    flat_lenses["b"],
+                    sizes["a"],
+                    settings.min_pair_corners,
+                )
+            except cv2.error:
+                st_flat = None
+            if st_flat is not None:
+                effect = effects(
+                    _model(lenses, stereo.R_unit_cam_b, stereo.t_unit_cam_b),
+                    _model(flat_lenses, st_flat["R_unit_cam_b"], st_flat["t_unit_cam_b"]),
+                )
+        if effect is not None:
+            shape.update(
+                {
+                    "effect_speed_pct": effect.speed_pct,
+                    "effect_vla_deg": effect.vla_deg,
+                    "effect_hla_deg": effect.hla_deg,
+                }
+            )
+        capture_out["board_shape"] = shape
+        reasons.extend(_bend_reasons(shape, settings))
 
     # Step 3: the uncertainty (jackknife) and the effect on the shot values.
     budget_sigma: dict[str, float] | None = None
     if stereo is not None and jackknife and n_pairs >= 2:
         sigma, budget_sigma = _jackknife(
-            board, pictures, excluded, accepted, sizes, settings, lenses, stereo
+            board, ordered, dropped, accepted, sizes, settings, lenses, stereo, coef
         )
         stereo = StereoResult(
             stereo.R_unit_cam_b,
@@ -555,7 +812,10 @@ def calibrate(
             stereo.corners,
             sigma,
         )
-        reasons.extend(_budget_reasons(budget_sigma, settings))
+        high = stereo.epipolar_rms_px > settings.epipolar_warning_px or any(
+            lr.rms_px > settings.rms_warning_px for lr in lens_results.values()
+        )
+        reasons.extend(_budget_reasons(budget_sigma, settings, high))
     elif stereo is not None:
         reasons.append(
             Reason(
@@ -584,8 +844,9 @@ def calibrate(
                 Reason(
                     "refuse",
                     "baseline",
-                    text + ": the board numbers (the square size) are probably wrong. Measure "
-                    "the printed board and give the measured numbers",
+                    text + f": more than the tolerance of the camera bar "
+                    f"({settings.baseline_limit * 100:g} %). The board numbers (the square size) "
+                    "are probably wrong. Measure the printed board and give the measured numbers",
                 )
             )
         elif abs(rel) > settings.baseline_warning:
@@ -593,7 +854,8 @@ def calibrate(
                 Reason(
                     "warning",
                     "baseline",
-                    text + ": measure the square size of the printed board and the camera bar",
+                    text + ": measure the square size of the printed board and the camera bar. "
+                    "A scale error goes fully into the ball speed",
                 )
             )
 
@@ -627,9 +889,47 @@ def calibrate(
         baseline_check=baseline_check,
         settings=settings.json(),
         created_utc=when.strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-        capture=dict(capture or {}),
+        capture=capture_out,
     )
     return result.with_identifier()
+
+
+def _model(lenses: Mapping[str, _Lens], r: np.ndarray, t: np.ndarray) -> StereoModel:
+    return StereoModel(lenses["a"].k, lenses["a"].dist, lenses["b"].k, lenses["b"].dist, r, t)
+
+
+def _failed(step: str, exc: Exception, camera: str | None = None) -> Reason:
+    """The refusal for an error of OpenCV in a step of the calculation."""
+    first = str(exc).strip().splitlines()
+    detail = first[-1].strip() if first else type(exc).__name__
+    return Reason(
+        "refuse",
+        "failed",
+        f"the calculation of {step} failed ({detail}). The pictures do not give this value: "
+        "take more pictures with the full board, tilted, in all parts of the image",
+        camera=camera,
+    )
+
+
+def _copies(pictures: Sequence[Picture], limit_px: float) -> dict[str, str]:
+    """The copies among ``pictures`` (in their order): ``{copy name: name of the earlier
+    picture}``. The rule of ``guidance.check_picture``: the same cameras accept the board, and
+    in each of them the two detections show the same view (``guidance._same_view``)."""
+    from flopshot.calibration.guidance import _same_view
+
+    kept: list[tuple[str, dict[str, Detection]]] = []
+    out: dict[str, str] = {}
+    for p in pictures:
+        ok = {c: d for c, d in p.detections.items() if d.accepted}
+        if not ok:
+            continue
+        for name, prev in kept:
+            if set(prev) == set(ok) and all(_same_view(ok[c], prev[c], limit_px) for c in ok):
+                out[p.name] = name
+                break
+        else:
+            kept.append((p.name, ok))
+    return out
 
 
 def calibrate_images(
@@ -793,7 +1093,85 @@ def _stereo_reasons(st: StereoResult, s: CalibrationSettings) -> list[Reason]:
     return out
 
 
-def _budget_reasons(b: dict[str, float], s: CalibrationSettings) -> list[Reason]:
+def _orientation_reasons(st: StereoResult) -> list[Reason]:
+    """The images as the analysis expects them (vision-frames.md sections 4.4 and 14): camera B
+    on the +x side of camera A (toward the target), and the two images upright to each other.
+    A camera image that is turned by 180 degrees or mirrored, or cameras A and B exchanged,
+    break this."""
+    out = []
+    roll = st.angles_deg["roll_deg"]
+    if abs(roll) > 90.0:
+        out.append(
+            Reason(
+                "refuse",
+                "orientation",
+                f"camera B is turned by {roll:.0f} degrees about its optical axis relative to "
+                "camera A: the image of one camera is upside down (turned by 180 degrees) or "
+                "mirrored. Set the rotation of that camera (0 or 180) so that its image is "
+                "upright, then take the pictures again",
+            )
+        )
+    tx = float(st.t_unit_cam_b[0])
+    if tx < 0.0:
+        out.append(
+            Reason(
+                "refuse",
+                "orientation",
+                f"camera B is on the left side of camera A in the image of camera A (x = "
+                f"{tx * 1000:.0f} mm; it must be on the right, toward the target): the images "
+                "of the two cameras are upside down (turned by 180 degrees), or cameras A and B "
+                "are exchanged. Correct the rotation or the camera assignment, then take the "
+                "pictures again",
+            )
+        )
+    return out
+
+
+def _bend_reasons(shape: Mapping[str, float], s: CalibrationSettings) -> list[Reason]:
+    """The limits of the bend (``CalibrationSettings.bend_warning`` and ``bend_limit``)."""
+    checks = (
+        ("effect_speed_pct", s.budget_speed_pct),
+        ("effect_vla_deg", s.budget_vla_deg),
+        ("effect_hla_deg", s.budget_hla_deg),
+    )
+    parts = [abs(float(shape[k])) / b for k, b in checks if k in shape and b > 0]
+    if not parts or not all(math.isfinite(p) for p in parts):
+        return []
+    ratio = max(parts)
+    text = (
+        f"the board is bent: its corners are {shape['bend_mm']:.2f} mm out of a plane (sag "
+        f"{shape['sag_x_mm']:+.2f} mm along the rows, {shape['sag_y_mm']:+.2f} mm along the "
+        f"columns). A calculation with a flat board would change the ball speed by "
+        f"{shape['effect_speed_pct']:+.3f} %, the VLA by {shape['effect_vla_deg']:+.3f} degrees "
+        f"and the HLA by {shape['effect_hla_deg']:+.3f} degrees ({ratio:.1f} times the budget)"
+    )
+    if ratio > s.bend_limit:
+        return [
+            Reason(
+                "refuse",
+                "bend",
+                text + f". The tool corrects a smooth bend only; more than {s.bend_limit:g} "
+                "times the budget is not safe. Glue the board to a flat, stiff plate and take "
+                "the pictures again",
+            )
+        ]
+    if ratio > s.bend_warning:
+        return [
+            Reason(
+                "warning",
+                "bend",
+                text + ". The result is corrected for the bend. Make the board flatter (glue it "
+                "to a flat, stiff plate)",
+            )
+        ]
+    return []
+
+
+def _budget_reasons(
+    b: dict[str, float], s: CalibrationSettings, errors_high: bool = False
+) -> list[Reason]:
+    """The limits of the uncertainty. ``errors_high``: the reprojection or the epipolar error
+    is above its warning limit too; then the text names a bent or moving board."""
     out = []
     checks = (
         ("speed_pct", s.budget_speed_pct, "%", "the ball speed"),
@@ -803,13 +1181,21 @@ def _budget_reasons(b: dict[str, float], s: CalibrationSettings) -> list[Reason]
     for key, limit, unit, what in checks:
         value = 2.0 * abs(b.get(key, math.nan))
         if not math.isfinite(value) or value > limit:
+            advice = "Take more pictures, with the board near the corners and tilted"
+            if errors_high:
+                advice = (
+                    "The reprojection or the epipolar error is high too: more pictures do not "
+                    "help. The board is probably bent (not a smooth bend) or it moved in the "
+                    "pictures. Make the board flat and stiff, hold it still, and take the "
+                    "pictures again"
+                )
             out.append(
                 Reason(
                     "refuse",
                     "uncertain",
                     f"the calibration is not certain enough: it can change {what} by "
-                    f"{value:.3f}{unit} (2 standard deviations; limit {limit:g}{unit}). Take "
-                    "more pictures, with the board near the corners and tilted",
+                    f"{value:.3f}{unit} (2 standard deviations; limit {limit:g}{unit}). "
+                    + advice,
                 )
             )
     return out
@@ -827,31 +1213,22 @@ def _jackknife(
     s: CalibrationSettings,
     lenses: dict[str, _Lens],
     stereo: StereoResult,
+    coef: np.ndarray,
 ) -> tuple[dict[str, float], dict[str, float]]:
     """Grouped jackknife over the picture names: each group of pictures is left out one time;
-    the spread of the results gives the standard deviations."""
+    the spread of the results gives the standard deviations. With the board shape model, each
+    calculation also estimates the shape again (one Gauss-Newton step from ``coef``): the
+    uncertainty of the shape is in the result."""
     names = sorted({p.name for p in pictures if p.name not in excluded})
     g = max(2, min(s.jackknife_groups, len(names)))
     groups = [set(names[i::g]) for i in range(g)]
-    full = StereoModel(
-        lenses["a"].k,
-        lenses["a"].dist,
-        lenses["b"].k,
-        lenses["b"].dist,
-        stereo.R_unit_cam_b,
-        stereo.t_unit_cam_b,
-    )
+    full = _model(lenses, stereo.R_unit_cam_b, stereo.t_unit_cam_b)
+    pts = _shaped_points(board, coef)
+    basis = _shape_basis(board)
     rows = []
     for group in groups:
-        sub_lens: dict[str, _Lens] = {}
-        for cam in CAMERAS:
-            dets = [d for d in accepted[cam] if d.name not in group]
-            if len(dets) < 3:
-                break
-            sub_lens[cam] = _calibrate_lens(
-                board, dets, sizes[cam], s.distortion_model, lenses[cam]
-            )
-        if len(sub_lens) < 2:
+        sub_acc = {c: [d for d in accepted[c] if d.name not in group] for c in CAMERAS}
+        if any(len(sub_acc[c]) < 3 for c in CAMERAS):
             continue
         pairs = [
             p
@@ -861,18 +1238,32 @@ def _jackknife(
             and p.is_pair
             and all(p.detections[c].accepted for c in CAMERAS)
         ]
-        st = _stereo(board, pairs, sub_lens["a"], sub_lens["b"], sizes["a"], s.min_pair_corners)
+        try:
+            sub_lens = {
+                c: _calibrate_lens(pts, sub_acc[c], sizes[c], s.distortion_model, lenses[c])
+                for c in CAMERAS
+            }
+            sub_pts = pts
+            if s.board_shape == "quadratic":
+                views = [(sub_acc[c], sub_lens[c]) for c in CAMERAS]
+                step = _shape_step(pts, basis, views, s.distortion_model)[0]
+                sub_pts = _shaped_points(board, coef + step)
+                sub_lens = {
+                    c: _calibrate_lens(
+                        sub_pts, sub_acc[c], sizes[c], s.distortion_model, sub_lens[c]
+                    )
+                    for c in CAMERAS
+                }
+            st = _stereo(
+                sub_pts, pairs, sub_lens["a"], sub_lens["b"], sizes["a"], s.min_pair_corners
+            )
+        except (cv2.error, np.linalg.LinAlgError):
+            # A group that OpenCV cannot calculate gives no row; fewer than 2 rows give NaN
+            # (a refusal ``uncertain``).
+            continue
         if st is None:
             continue
-        model = StereoModel(
-            sub_lens["a"].k,
-            sub_lens["a"].dist,
-            sub_lens["b"].k,
-            sub_lens["b"].dist,
-            st["R_unit_cam_b"],
-            st["t_unit_cam_b"],
-        )
-        e = effects(full, model)
+        e = effects(full, _model(sub_lens, st["R_unit_cam_b"], st["t_unit_cam_b"]))
         t = st["t_unit_cam_b"]
         rows.append(
             [
