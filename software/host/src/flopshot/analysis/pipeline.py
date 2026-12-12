@@ -91,7 +91,7 @@ log = logging.getLogger(__name__)
 #: The version of the analysis (shot record format, section 12.3). It changes when a step
 #: changes its result. 0.1.0: the first full chain (tasks V4-T1 to V4-T4). 0.2.0: the spin
 #: rate from the model (task V4-T8).
-ANALYSIS_VERSION = "0.2.0"
+ANALYSIS_VERSION = "0.2.1"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.

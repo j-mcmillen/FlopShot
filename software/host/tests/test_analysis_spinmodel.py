@@ -1,10 +1,14 @@
-"""Tests of the spin model (vision-design.md section 8.7.2; task V4-T8, issue #150).
+"""Tests of the spin model (vision-design.md section 8.7.2; task V4-T8, issue #150; the sources
+and the driver of issue #194).
 
 - Every full-swing club of the club list (shot-record-format.md section 7, the clubs of the
   synthetic shot sets) gives a spin rate. The result is never ``measured``.
-- The spin rate rises with the ball speed for each club, and with the VLA for the irons, the
-  hybrids and the wedges. The VLA does not change the spin of the driver and the fairway woods.
-  The spin stays in the physical range.
+- The spin rate rises with the ball speed for each club except the driver, and with the VLA for
+  the irons, the hybrids and the wedges. The VLA does not change the spin of the driver and the
+  fairway woods; the ball speed does not change the spin of the driver. The spin stays in the
+  physical range.
+- Each row has a source with a citation. The driver agrees with the cited amateur data; the
+  tour rows are the values of the cited tour table.
 - No value: no club row, a ball speed or a VLA that is not a usable number. NaN, infinite,
   too large and negative inputs do not raise.
 - The model against the truth of the synthetic shot sets (the plans only, no images): the
@@ -30,6 +34,7 @@ from flopshot.analysis.quality import quality, shot_value, with_spin
 from flopshot.analysis.spinmodel import (
     CLUB_SPIN,
     MODEL_SIGMA_RATIO,
+    SOURCES,
     SPIN_RANGE_RPM,
     club_row,
     model_spin,
@@ -105,11 +110,13 @@ def test_no_club_row_gives_no_value(club):
 
 
 def test_without_the_club_the_spin_is_ambiguous_by_more_than_the_estimated_limit():
-    """The reason for the rule above: at about the same VLA, the driver has about half the
+    """The reason for the rule above: at about the same VLA, the driver has about 0.6 times the
     spin of the long irons and the hybrids. No estimate from the VLA alone can be within 50 %
     of both."""
     driver = CLUB_SPIN["DR"]
-    near = [r for r in CLUB_SPIN.values() if r.club != "DR" and abs(r.vla_deg - 10.9) <= 0.6]
+    near = [
+        r for r in CLUB_SPIN.values() if r.club != "DR" and abs(r.vla_deg - driver.vla_deg) <= 0.6
+    ]
     assert len(near) >= 3
     for r in near:
         assert r.spin_rpm / driver.spin_rpm > 1.5
@@ -121,8 +128,8 @@ def test_without_the_club_the_spin_is_ambiguous_by_more_than_the_estimated_limit
 WOODS = ("DR", "3W", "5W", "7W")
 
 
-@pytest.mark.parametrize("club", SECTION_7_CLUBS)
-def test_the_spin_rises_with_the_ball_speed_for_each_club(club):
+@pytest.mark.parametrize("club", [c for c in SECTION_7_CLUBS if c != "DR"])
+def test_the_spin_rises_with_the_ball_speed_for_each_club_except_the_driver(club):
     row = CLUB_SPIN[club]
     speeds = np.linspace(0.2, 1.5, 27) * row.ball_speed_mps
     by_speed = [model_spin(club, v, row.vla_deg).spin_rate_rpm for v in speeds]
@@ -158,17 +165,47 @@ def test_a_faster_and_higher_shot_of_one_club_has_more_spin_by_the_square_roots(
     assert high == pytest.approx(row.spin_rpm * 1.1)
 
 
-def test_the_driver_spin_changes_with_the_fourth_root_of_the_speed():
+def test_the_driver_spin_does_not_change_with_the_ball_speed_or_the_vla():
+    """Issue #194: the amateur data of the driver give a nearly flat spin over the ball speed.
+    The model gives the spin of the reference group at all speeds and angles."""
     row = CLUB_SPIN["DR"]
-    assert row.speed_exponent == 0.25
-    slow = model_spin("DR", 0.6 * row.ball_speed_mps, row.vla_deg).spin_rate_rpm
-    assert slow == pytest.approx(row.spin_rpm * 0.6**0.25)
-    # A high and a low launch at 70 m/s give the same spin, a little below the tour average.
-    low, high = (model_spin("DR", 70.0, a).spin_rate_rpm for a in (6.0, 18.0))
-    assert low == pytest.approx(high)
-    assert 0.95 * row.spin_rpm < low < row.spin_rpm
-    # A slow driver (40 m/s) keeps a usual spin of more than 2000 RPM.
-    assert 2000.0 < model_spin("DR", 40.0, 10.0).spin_rate_rpm < row.spin_rpm
+    assert row.speed_exponent == 0.0 and row.vla_exponent == 0.0
+    for v in (20.0, 40.0, 59.0, 70.0, 77.0, 100.0):
+        for a in (-5.0, 6.0, 12.6, 18.0):
+            assert model_spin("DR", v, a).spin_rate_rpm == pytest.approx(row.spin_rpm)
+
+
+#: The TrackMan Combine averages of the driver (ball speed mph, launch angle degrees, spin rate
+#: rpm), TrackMan articles of 23 September 2024 (``SOURCES["amateur_average"]``).
+TRACKMAN_COMBINE_DRIVER = {
+    "male scratch or better": (161.0, 11.2, 2896.0),
+    "male handicap 5": (147.0, 11.2, 2987.0),
+    "male handicap 10": (138.0, 11.9, 3192.0),
+    "male average golfer (handicap 14.5)": (133.0, 12.6, 3275.0),
+    "male bogey golfer": (131.0, 12.1, 3127.0),
+    "female scratch or better": (131.0, 12.7, 2831.0),
+    "female handicap 5": (125.0, 12.0, 3027.0),
+    "female handicap 10": (119.0, 12.4, 3207.0),
+    "female handicap 15": (111.0, 13.6, 3287.0),
+}
+
+
+def test_the_driver_is_the_amateur_reference_group_and_agrees_with_all_amateur_groups():
+    row = CLUB_SPIN["DR"]
+    assert row.source == "amateur_average"
+    mph, vla, spin = TRACKMAN_COMBINE_DRIVER["male average golfer (handicap 14.5)"]
+    assert row.ball_speed_mps == pytest.approx(mph * 0.44704)
+    assert (row.vla_deg, row.spin_rpm) == (vla, spin)
+    ratios = {}
+    for group, (mph, vla, spin) in TRACKMAN_COMBINE_DRIVER.items():
+        ratios[group] = model_spin("DR", mph * 0.44704, vla).spin_rate_rpm / spin
+    print("\n" + "\n".join(f"{g}: model / data {r:.3f}" for g, r in ratios.items()))
+    # Measured: 0.996 (female handicap 15) to 1.157 (female scratch or better).
+    assert all(0.95 <= r <= 1.16 for r in ratios.values())
+    # The PGA Tour average (167 mph, 2686 rpm): the model is 22 % high (the user is an amateur).
+    assert model_spin("DR", 167.0 * 0.44704, 10.9).spin_rate_rpm / 2686.0 == pytest.approx(
+        1.219, abs=0.001
+    )
 
 
 def test_the_spin_rises_from_the_driver_to_the_lob_wedge_at_the_reference_shots():
@@ -193,7 +230,42 @@ def test_the_table_values_are_physical():
         assert 2000.0 <= r.spin_rpm <= 11000.0
         assert 35.0 <= r.ball_speed_mps <= 80.0
         assert 8.0 <= r.vla_deg <= 35.0
-        assert r.source in ("tour_average", "derived")
+
+
+#: The TrackMan PGA Tour averages of the table before May 2024 (ball speed mph, launch angle
+#: degrees, spin rate rpm; ``SOURCES["tour_average"]``). The "hybrid" row is ``3H``.
+TRACKMAN_TOUR_BEFORE_2024 = {
+    "3W": (158.0, 9.2, 3655.0),
+    "5W": (152.0, 9.4, 4350.0),
+    "3H": (146.0, 10.2, 4437.0),
+    "3i": (142.0, 10.4, 4630.0),
+    "4i": (137.0, 11.0, 4836.0),
+    "5i": (132.0, 12.1, 5361.0),
+    "6i": (127.0, 14.1, 6231.0),
+    "7i": (120.0, 16.3, 7097.0),
+    "8i": (115.0, 18.1, 7998.0),
+    "9i": (109.0, 20.4, 8647.0),
+    "PW": (102.0, 24.2, 9304.0),
+}
+
+
+def test_each_row_has_a_source_with_a_citation_and_the_tour_rows_are_the_cited_values():
+    """Issue #194: a reader sees the source of each row. Only the driver has a usable amateur
+    source; the tour rows are the values of the cited table; the other rows are derived."""
+    kinds = {c: r.source for c, r in CLUB_SPIN.items()}
+    assert {c for c, k in kinds.items() if k == "amateur_average"} == {"DR"}
+    assert {c for c, k in kinds.items() if k == "tour_average"} == set(TRACKMAN_TOUR_BEFORE_2024)
+    derived = {"7W", "2H", "4H", "5H", "6H", "2i", "GW", "SW", "LW"}
+    assert {c for c, k in kinds.items() if k == "derived"} == derived
+    assert set(SOURCES) == {"amateur_average", "tour_average", "derived"}
+    for kind in ("amateur_average", "tour_average"):
+        assert "TrackMan" in SOURCES[kind] and "http" in SOURCES[kind]
+        assert any(year in SOURCES[kind] for year in ("2019", "2023", "2024"))
+    for club, (mph, vla, spin) in TRACKMAN_TOUR_BEFORE_2024.items():
+        row = CLUB_SPIN[club]
+        assert row.ball_speed_mps == pytest.approx(mph * 0.44704)
+        assert (row.vla_deg, row.spin_rpm) == (vla, spin)
+        assert row.speed_exponent == 0.5
 
 
 # ---------------------------------------------------------------- no value
@@ -286,9 +358,11 @@ def test_with_spin_keeps_the_other_values_and_the_result_word():
 def test_the_model_against_the_truth_of_the_synthetic_full_swing_sets():
     """The ratio model / truth for each club over the full-swing sets at the size ``full``
     (500 planned shots, no images). The truth spin of the sets is random in a range for each
-    club and does not depend on the speed or the VLA. The ranges come from the same tour
+    club and does not depend on the speed or the VLA. The ranges come partly from the same tour
     averages, so this is not an independent check: it shows that the stated uncertainty (30 %)
-    covers the spread of the synthetic truth."""
+    covers the spread of the synthetic truth. Measured (issue #194): RMS of the relative error
+    21.7 %, 85.6 % of the shots within 30 %; the driver set alone: RMS 32.6 %, 73 % within
+    30 %, the worst ratio 1.80 (the truth range of the driver is 1800 rpm to 4500 rpm)."""
     ratios: dict[str, list[float]] = {}
     for name in ("full-driver", "full-woods", "full-hybrids", "full-irons", "full-wedges"):
         for session in plan_set(name, "full"):

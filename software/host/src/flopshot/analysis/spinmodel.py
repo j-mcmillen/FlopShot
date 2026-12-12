@@ -31,22 +31,29 @@ The model, first version
      more. Thus the rule of the irons is wrong for these clubs. The model does not know the
      angle of attack or the point of impact, thus it does not use the VLA. The fairway woods
      are also hit from a tee or with a sweep; they get the same rule.
-   - The driver: ``DRIVER_SPEED_EXPONENT`` = 0.25. A slower driver swing has less spin than
-     the tour average, but less than in proportion to the square root: a slower player usually
-     has more spin loft and hits less up.
+   - The driver: ``DRIVER_SPEED_EXPONENT`` = 0, the ball speed does not change the spin
+     (issue #194). The amateur data of the driver (see "The source of the table values") give
+     a spin that is nearly flat from 111 mph to 161 mph ball speed: 2831 RPM to 3287 RPM, with
+     no rise with the speed. Over the groups the spin falls a little as the speed rises (a
+     least-squares exponent of −0.28 for the nine groups, −0.53 for the five male groups),
+     because a better player has less spin loft. The model does not use a negative exponent:
+     it has no data below 111 mph, and the spin would rise with no limit at low speeds. The
+     exponent 0 gives the spin of the reference group at all speeds. Against the nine amateur
+     groups the error is −0.4 % to +15.7 %. At the PGA Tour average (167 mph, 2686 RPM) the
+     model is 22 % high: the user of this product is an amateur.
 
-   All exponents are first values. No data in the repo supports them; they are not fitted to
-   data. Change them when real data (issue #138) is available.
+   The exponents of the other rows are first values. No data in the repo supports them; they
+   are not fitted to data. Change them when real data (issue #138) is available.
 3. The uncertainty is ``MODEL_SIGMA_RATIO`` (30 %, the upper end of the first value of the
    issue) of the spin rate.
 4. No club row: no value (``method`` ``"none"``). This applies to no club label, a club label
    that is not in the table (a name that the user added) and the putter (``PT``: a putt is not
    a full swing, owner decision "full swings only"). The reason: without the club, the ball
    speed and the VLA do not tell the spin well enough. A driver and a long iron or a hybrid
-   launch at about the same VLA, but the driver has about half the spin. A straight line of
-   the reference spin over the reference VLA of all rows (least squares) gives 1.76 times the
-   spin of the driver row. That error is more than the estimated limit of section 10.2 (50 %),
-   so rule 2 of section 10.3 gives the status ``none`` in any case.
+   launch at about the same VLA, but the driver has about 0.6 times the spin. A straight line
+   of the reference spin over the reference VLA of all rows (least squares) gives 1.61 times
+   the spin of the driver row. That error is more than the estimated limit of section 10.2
+   (50 %), so rule 2 of section 10.3 gives the status ``none`` in any case.
 5. No value (``method`` ``"none"``) also for a ball speed that is not a finite positive number,
    or a VLA that is not a finite number. The pipeline runs the model only if the ball speed and
    the VLA do not have the status ``none`` (section 8.7.2). An ``estimated`` ball speed or VLA is
@@ -55,16 +62,35 @@ The model, first version
 The source of the table values
 ------------------------------
 
-The rows ``DR``, ``3W``, ``5W``, ``3H``, ``3i`` to ``9i`` and ``PW`` are the TrackMan PGA Tour
-averages (ball speed, launch angle, spin rate) as they are widely published (for example
-driver 167 mph, 10.9 degrees, 2686 rpm; 7-iron 120 mph, 16.3 degrees, 7097 rpm; pitching wedge
-102 mph, 24.2 degrees, 9304 rpm; the "hybrid" row of that table is ``3H`` here). These values
-are from general public knowledge of typical launch monitor averages. They are NOT verified
-against a cited document on this machine. The other rows (``7W``, ``2H``, ``4H`` to ``6H``,
-``2i``, ``GW``, ``SW``, ``LW``) are interpolated or extrapolated from those rows by the author of
-this module (``source`` ``"derived"``). The synthetic shot sets (``flopshot.synth.sets.clubs``)
-use ranges from the same tour averages: an agreement with the synthetic truth is thus not an
-independent check. Change the table when real data (issue #138) is available.
+Owner decision of 12 December 2026 (issue #194): the model uses amateur numbers, not tour
+numbers. A row uses amateur data where a usable public source exists. The other rows keep the
+tour value, scaled with the ball speed. The field ``ClubSpin.source`` tells the kind of each
+row, and ``SOURCES`` gives the citation and the date of each kind. vision-design.md section
+8.7.2 has the source report (the sources that were examined and why they were used or not).
+
+A usable amateur source is a public table of a launch monitor maker or of a research body that
+gives, for one club and one described group of amateur players (handicap or speed), the mean
+ball speed, the mean launch angle and the mean spin rate measured on the shots of these
+players. A target value, an optimizer value or a value of a fitting guide is not usable. A
+value that is not traced to such a table is not in the table.
+
+- ``"amateur_average"``: only ``DR``. The TrackMan Combine averages, male amateur, the group
+  "average golfer" (handicap 14.5): 133 mph, 12.6 degrees, 3275 RPM. This group is the
+  reference shot because it is the group that TrackMan gives as the average male amateur, and
+  the user of this product is an amateur.
+- ``"tour_average"``: ``3W``, ``5W``, ``3H``, ``3i`` to ``9i`` and ``PW``. The TrackMan PGA
+  Tour averages of the table before the update of May 2024 (the "hybrid" row of that table is
+  ``3H`` here). For these clubs no usable amateur source was found. TrackMan published a new
+  table from the data of 2023 on 2 May 2024. Its spin rates differ by 5.2 % or less and its
+  ball speeds are 2 mph to 4 mph higher, but its launch angles of the irons and the woods were
+  not available as text. The older table stays because it has all three values of each club.
+- ``"derived"``: ``7W``, ``2H``, ``4H`` to ``6H``, ``2i``, ``GW``, ``SW``, ``LW``. Interpolated or
+  extrapolated from the tour rows by task V4-T8. No public source was found for these clubs.
+
+The synthetic shot sets (``flopshot.synth.sets.clubs``) use spin ranges that do not depend on
+the speed and that come partly from the same tour averages: an agreement with the synthetic
+truth is thus not an independent check. Change the table when real data (issue #138) is
+available.
 
 The speeds of the table are in mph in the source; the table gives them in m/s (1 mph =
 0.44704 m/s).
@@ -93,8 +119,8 @@ SPEED_EXPONENT = 0.5
 VLA_EXPONENT = 0.5
 #: The VLA exponent of the driver and the fairway woods: the VLA does not change the spin.
 WOOD_VLA_EXPONENT = 0.0
-#: The speed exponent of the driver.
-DRIVER_SPEED_EXPONENT = 0.25
+#: The speed exponent of the driver: the ball speed does not change the spin (issue #194).
+DRIVER_SPEED_EXPONENT = 0.0
 #: The limits of the ratios v / v_ref and vla / vla_ref before the exponent.
 SPEED_RATIO_RANGE = (0.3, 1.3)
 VLA_RATIO_RANGE = (0.5, 2.0)
@@ -105,6 +131,35 @@ SPIN_RANGE_RPM = (500.0, 12000.0)
 MODEL_SIGMA_RATIO = 0.30
 
 
+#: The kind of the source of a row of ``CLUB_SPIN`` (see the module text).
+SourceKind = Literal["amateur_average", "tour_average", "derived"]
+
+#: The citation and the date of each kind of source (issue #194; vision-design.md section
+#: 8.7.2). The addresses were read on 12 December 2026.
+SOURCES: Mapping[SourceKind, str] = {
+    "amateur_average": (
+        "TrackMan, 'Trackman Combine Averages', male amateur, driver, group 'average golfer'"
+        " (handicap 14.5): ball speed 133 mph, launch angle 12.6 degrees, spin rate 3275 rpm."
+        " Published in the TrackMan articles 'Spin rate', 'Ball speed' and 'Launch angle',"
+        " 23 September 2024 (https://www.trackman.com/blog/golf/spin-rate, .../ball-speed,"
+        " .../launch-angle). The date of the measurements and the number of players are not"
+        " given; the same values were in public copies by January 2019."
+    ),
+    "tour_average": (
+        "TrackMan, PGA Tour averages, the table before the update of 2 May 2024"
+        " (https://support.trackmangolf.com/hc/en-us/article_attachments/7349801987483 and"
+        " .../7349802113051). The driver row (113 mph, 167 mph, 10.9 degrees, 2686 rpm) is"
+        " also in R&A report R07 'Analysis of Trackman data gathered at World Long Drive"
+        " events', November 2019; the 12 spin rates are also in Golf Monthly, 'What is the"
+        " average spin rate of a PGA Tour pro with every club?', 28 December 2023."
+    ),
+    "derived": (
+        "Interpolated or extrapolated from the tour_average rows by task V4-T8 (issue #150,"
+        " pull request #178). No public source."
+    ),
+}
+
+
 @dataclass(frozen=True, slots=True)
 class ClubSpin:
     """The reference shot of one club: the usual spin rate at a ball speed and a VLA."""
@@ -113,10 +168,11 @@ class ClubSpin:
     spin_rpm: float
     ball_speed_mps: float
     vla_deg: float
-    #: ``"tour_average"``: the TrackMan PGA Tour average as widely published (not verified
-    #: against a document on this machine). ``"derived"``: interpolated or extrapolated from
-    #: those rows (see the module text).
-    source: Literal["tour_average", "derived"]
+    #: The kind of the source of the row; ``SOURCES[source]`` gives the citation and the date.
+    #: ``"amateur_average"``: the mean of one group of amateur players. ``"tour_average"``: the
+    #: PGA Tour average, scaled with the ball speed. ``"derived"``: interpolated or
+    #: extrapolated from the tour rows (see the module text).
+    source: SourceKind
     #: The exponents of the speed ratio and the VLA ratio for this club (see the module text).
     speed_exponent: float = SPEED_EXPONENT
     vla_exponent: float = VLA_EXPONENT
@@ -127,21 +183,25 @@ def _row(
     mph: float,
     vla: float,
     spin: float,
-    source: Literal["tour_average", "derived"],
+    source: SourceKind,
     speed_exponent: float = SPEED_EXPONENT,
     vla_exponent: float = VLA_EXPONENT,
 ) -> ClubSpin:
     return ClubSpin(club, spin, mph * MPH_MPS, vla, source, speed_exponent, vla_exponent)
 
 
-_TOUR: Literal["tour_average"] = "tour_average"
-_DERIVED: Literal["derived"] = "derived"
+_AMATEUR: SourceKind = "amateur_average"
+_TOUR: SourceKind = "tour_average"
+_DERIVED: SourceKind = "derived"
 
 #: The club names of shot-record-format.md section 7 (without ``PT``) to the reference shot.
+#: The source of each row is in its ``source`` field (see ``SOURCES``).
 CLUB_SPIN: Mapping[str, ClubSpin] = {
     r.club: r
     for r in (
-        _row("DR", 167.0, 10.9, 2686.0, _TOUR, DRIVER_SPEED_EXPONENT, WOOD_VLA_EXPONENT),
+        # TrackMan Combine averages, male amateur, handicap 14.5 (issue #194).
+        _row("DR", 133.0, 12.6, 3275.0, _AMATEUR, DRIVER_SPEED_EXPONENT, WOOD_VLA_EXPONENT),
+        # TrackMan PGA Tour averages, the table before May 2024, unless "_DERIVED".
         _row("3W", 158.0, 9.2, 3655.0, _TOUR, vla_exponent=WOOD_VLA_EXPONENT),
         _row("5W", 152.0, 9.4, 4350.0, _TOUR, vla_exponent=WOOD_VLA_EXPONENT),
         _row("7W", 148.0, 10.5, 4700.0, _DERIVED, vla_exponent=WOOD_VLA_EXPONENT),
@@ -234,11 +294,13 @@ __all__ = [
     "MODEL_SIGMA_RATIO",
     "SPEED_EXPONENT",
     "SPEED_RATIO_RANGE",
+    "SOURCES",
     "SPIN_RANGE_RPM",
     "VLA_EXPONENT",
     "VLA_RATIO_RANGE",
     "WOOD_VLA_EXPONENT",
     "ClubSpin",
+    "SourceKind",
     "club_row",
     "model_spin",
     "select_spin",
