@@ -51,17 +51,18 @@ The two cameras are on one part. Thus the position of camera B relative to camer
 
 ### Measured arrangement
 
-A camera calibration of the printed camera bar of revision 2 gave these values on 12 December 2026 (issue #75: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper, room light, no 850 nm filters). The standard deviation is in brackets.
+Two camera calibrations of the printed camera bar of revision 2 gave these values on 12 December 2026 (issue #75; each: 20 pairs of frames of the printed calibration target, square 23.90 mm measured with a caliper). The first was in room light without the 850 nm filters. The second was with the 850 nm filters and a continuous infrared lamp, after the owner set the focus of the two lenses; issue #219 has its values with all digits. The table gives the second calibration. The standard deviation is in brackets.
 
 | Parameter | Measured | Design |
 | --- | --- | --- |
-| Baseline | 245.6 mm (0.3) | 250 mm |
-| Turn of each camera toward the centre | 12.0 degrees (camera A) and 10.8 degrees (camera B) (0.06) | 11.77 degrees |
-| The two optical axes cross | 0.61 m in front of the baseline | 0.60 m |
-| Tilt of each camera | 0.1 degree down and 0.0 degree (one view of the target on its holder) | 0 degrees |
+| Baseline | 245.4 mm (0.03); room light: 245.6 mm (0.3) | 250 mm |
+| Turn of each camera toward the centre | 11.7 degrees (camera A) and 10.7 degrees (camera B); room light: 12.0 and 10.8 degrees | 11.77 degrees |
+| The two optical axes cross | 0.62 m in front of the baseline | 0.60 m |
+| Tilt of each camera | 0.1 degree down and 0.0 degree (one view of the target on its holder, room light) | 0 degrees |
 | Height of the optical centres above the ground | 123 mm and 127 mm (the same view) | 130 mm |
 
-- The baseline is 4.4 mm less than the design. A possible cause is the value `OPTICAL_CENTRE_DEPTH` (10 mm, first value): with a turn of 11.77 degrees, an optical centre that is 10.8 mm farther to the front gives 4.4 mm less baseline. This is a calculation. No person measured the position of the optical centre.
+- The baseline is 4.6 mm less than the design. A possible cause is the value `OPTICAL_CENTRE_DEPTH` (10 mm, first value): with a turn of 11.77 degrees, an optical centre that is 11.3 mm farther to the front gives 4.6 mm less baseline. This is a calculation. No person measured the position of the optical centre.
+- The arrangement did not change between the two calibrations: the baseline agrees to 0.2 mm and the turns to 0.3 degrees.
 - The analysis must use the measured values of the camera calibration, not the design values.
 
 ## Hardware
