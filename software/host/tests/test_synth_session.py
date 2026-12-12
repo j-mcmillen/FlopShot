@@ -571,6 +571,55 @@ def test_the_command_writes_a_session(tmp_path: Path, capsys: pytest.CaptureFixt
     assert synth_cli.main(["session", str(root), "--clubs", "XX"]) == 2
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        ["--flash-period", "0"],
+        ["--flash-period=-5"],
+        ["--flash-period", "400"],
+        ["--flash-period", "100001"],
+        ["--flashes-before", "1", "--flashes-after", "1", "--flash-period", "150000"],
+    ],
+)
+def test_the_command_refuses_a_flash_period_outside_the_firmware_range(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: list[str]
+) -> None:
+    # The firmware range of flash_period_us is 401 us to 100000 us (firmware README, "Settings").
+    root = tmp_path / "data"
+    with pytest.raises(SystemExit) as exc:
+        synth_cli.main(["session", str(root), *extra])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "--flash-period" in err and "401 us to 100000 us" in err
+    assert not root.exists()
+
+
+def test_the_command_accepts_a_flash_period_in_the_firmware_range(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for period, before, after in ((1750, 2, 6), (2000, 2, 5), (100_000, 1, 1)):
+        args = synth_cli.build_parser().parse_args(
+            ["session", "x", "--flash-period", str(period)]
+            + ["--flashes-before", str(before), "--flashes-after", str(after)]
+        )
+        assert args.flash_period == period
+        spec = synth_cli.full_swing_session(
+            seed=1,
+            shots=1,
+            flashes_before=before,
+            flashes_after=after,
+            flash_period_us=args.flash_period,
+            scale=0.25,
+        )
+        (pattern,) = {item.pattern for item in spec.items}
+        assert pattern.count == before + after and pattern.period_us == period
+    # 401 us is in the range, but the width rule of the firmware (the width + 400 us or more)
+    # refuses it with the width of 12 us: the command gives its own error, not the range.
+    assert synth_cli.main(["session", "unused", "--flash-period", "401"]) == 2
+    err = capsys.readouterr().err
+    assert "400 us or more" in err and "401 us to 100000 us" not in err
+
+
 def test_the_command_is_installed() -> None:
     from importlib.metadata import entry_points
 

@@ -32,6 +32,8 @@ from flopshot.synth.camera import CameraModel, StereoRig, scaled_image_size, ste
 from flopshot.synth.constants import (
     DISTANCE_MAX_M,
     DISTANCE_MIN_M,
+    FLASH_PERIOD_MAX_US,
+    FLASH_PERIOD_MIN_US,
     FOCAL_NOMINAL_PX,
     IMAGE_WIDTH_PX,
 )
@@ -156,8 +158,9 @@ def full_swing_session(
     height_m: float = 0.10,
     baseline_m: float | None = None,
     clubs: Sequence[str] = ("DR", "7i", "PW"),
-    flashes_before: int = 1,
-    flashes_after: int = 2,
+    flashes_before: int = 2,
+    flashes_after: int = 6,
+    flash_period_us: int = 1750,
     interval_s: float = 15.0,
     name: str = "synthetic",
     start_utc: datetime = DEFAULT_START_UTC,
@@ -189,7 +192,9 @@ def full_swing_session(
         club = CLUBS[clubs[k % len(clubs)]]
         launch = DEFAULT_CONTROLLER_START_US + round((FIRST_SHOT_AFTER_S + k * interval_s) * 1e6)
         shot = random_full_swing(rng, club, float(launch))
-        pattern = pattern_around_launch(shot.launch_us, before=flashes_before, after=flashes_after)
+        pattern = pattern_around_launch(
+            shot.launch_us, before=flashes_before, after=flashes_after, period_us=flash_period_us
+        )
         items.append(
             record_spec(
                 shot,
@@ -227,6 +232,19 @@ def _distance(text: str) -> float:
     if not math.isfinite(value) or not DISTANCE_MIN_M <= value <= DISTANCE_MAX_M:
         raise argparse.ArgumentTypeError(
             f"the distance must be {DISTANCE_MIN_M} m to {DISTANCE_MAX_M} m"
+        )
+    return value
+
+
+def _flash_period(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a whole number of microseconds: {text}") from exc
+    if not FLASH_PERIOD_MIN_US <= value <= FLASH_PERIOD_MAX_US:
+        raise argparse.ArgumentTypeError(
+            f"the time between two flashes must be {FLASH_PERIOD_MIN_US} us to "
+            f"{FLASH_PERIOD_MAX_US} us (the firmware range of flash_period_us)"
         )
     return value
 
@@ -271,8 +289,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument(
         "--clubs", default="DR,7i,PW", help="the clubs in turn, from DR, 7i, PW (DR,7i,PW)"
     )
-    s.add_argument("--flashes-before", type=int, default=1, help="flashes before the launch (1)")
-    s.add_argument("--flashes-after", type=int, default=2, help="flashes after the launch (2)")
+    s.add_argument("--flashes-before", type=int, default=2, help="flashes before the launch (2)")
+    s.add_argument("--flashes-after", type=int, default=6, help="flashes after the launch (6)")
+    s.add_argument(
+        "--flash-period",
+        type=_flash_period,
+        default=1750,
+        help="time between two flashes, 401 us to 100000 us (1750)",
+    )
     s.add_argument("--interval", type=float, default=15.0, help="seconds between shots (15)")
     s.add_argument("--name", default="synthetic", help="the session name (synthetic)")
     s.add_argument(
@@ -352,6 +376,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             clubs=[c.strip() for c in args.clubs.split(",") if c.strip()],
             flashes_before=args.flashes_before,
             flashes_after=args.flashes_after,
+            flash_period_us=args.flash_period,
             interval_s=args.interval,
             unit=args.unit,
             name=args.name,
