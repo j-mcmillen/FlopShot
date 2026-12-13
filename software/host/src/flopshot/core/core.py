@@ -1908,7 +1908,7 @@ class Core:
                 self._on_expired(item.frame)
             elif isinstance(item, cmd.EditRecordLabels):
                 self._edit_record_labels(item)  # the writer is still open
-            elif self.analysis is not None:
+            else:
                 self._end_item(item)
         for frame in leftovers:  # the frames that the core took are not in the rings
             if not self.tee.is_watch_frame(frame):
@@ -1919,19 +1919,56 @@ class Core:
         self.tee.close(5.0)
         if self.analysis is not None:
             self._finish_live_analysis(self.config.live_analysis_close_s)
-            if self.opengolfsim is not None:
-                # The shots of the last results go before the output closes (bounded).
-                self.opengolfsim.flush(OGS_END_FLUSH_S)
         if self.opengolfsim is not None:
-            # Bounded and short: at most CLOSE_WAIT_S (0.5 s) for the worker thread.
-            self.opengolfsim.close()
+            self._finish_opengolfsim()
         # The caller closes the storage writer and then ends the Session, outside the core
         # thread (finish_session): the counts come from the finished records on the disk.
 
+    def _finish_opengolfsim(self) -> None:
+        """The session end of the OpenGolfSim output (issue #243): each shot gets its message
+        and its status before the core ends.
+
+        Bounded in time: ``flush`` waits at most ``OGS_END_FLUSH_S`` for the shots of the last
+        results, and ``close`` waits at most ``CLOSE_WAIT_S`` (0.5 s) for the worker thread.
+        The bridge gives each outcome to the inbox, from the worker thread. The core reads the
+        inbox after ``flush`` and one more time after ``close``: ``close`` gives an outcome to
+        each shot that has none (a shot in the queue is not sent; a shot on its way gets its
+        outcome or, if the worker did not end in time, the text that it has no outcome).
+        """
+        assert self.opengolfsim is not None
+        self._end_ogs_items()
+        try:
+            # The shots of the last results go before the output closes (bounded).
+            self.opengolfsim.flush(OGS_END_FLUSH_S)
+        except Exception as exc:
+            log.exception("core: OpenGolfSim flush failed")
+            self.warn("opengolfsim", f"OpenGolfSim output failed at the session end: {exc}")
+        self._end_ogs_items()
+        try:
+            self.opengolfsim.close()
+        except Exception as exc:
+            log.exception("core: OpenGolfSim close failed")
+            self.warn("opengolfsim", f"OpenGolfSim output did not close: {exc}")
+        self._end_ogs_items()
+
+    def _end_ogs_items(self) -> None:
+        """Handle the messages and the statuses of the OpenGolfSim output that are in the
+        inbox now (no wait). The other inputs are dropped: the core ends."""
+        for item in self._drain():
+            if isinstance(item, (_OgsStatus, _OgsMessage)):
+                self._end_item(item)
+
     def _end_item(self, item: object) -> None:
-        """An input at the session end with the live analysis on: the results of the writer
-        and of the analysis. The other inputs are dropped, as without the live analysis."""
-        if isinstance(item, WriteResult):
+        """An input at the session end. The messages and the statuses of the OpenGolfSim
+        output are always handled (issue #243). With the live analysis on: also the results of
+        the writer and of the analysis. The other inputs are dropped."""
+        if isinstance(item, _OgsStatus):
+            self._emit_ogs_snapshot(item.snapshot)
+        elif isinstance(item, _OgsMessage):
+            self.message(item.level, "opengolfsim", item.text)
+        elif self.analysis is None:
+            return
+        elif isinstance(item, WriteResult):
             self._on_written(item)
         elif isinstance(item, LiveMessage):
             self.message(item.level, "analysis", item.text)  # type: ignore[arg-type]
