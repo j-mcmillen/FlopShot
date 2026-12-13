@@ -9,6 +9,8 @@ requirement FX-1 at 0.7 m px (fixture_fx1),0.239
 "2+6@1750: largest part of a target, sigma_c 0.25 px (accuracy_worst)",0.76
 "2+6@1750: largest sigma_c px, distances all (sigma_c_max)",0.35
 "2+6@1750: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max)",0.35
+"2+6@1750, strobe enclosure: spread of a moving ball centre px (rendered_centres, all distances)",0.330
+"2+6@1750, strobe enclosure: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref)",632.8
 "2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst)",0.89
 "2+5@2000: largest sigma_c px, distances all (sigma_c_max)",0.25
 "2+5@2000: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max)",0.30
