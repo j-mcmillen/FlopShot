@@ -300,6 +300,15 @@ class Association:
     #: (no upper limit: ``hi`` is the largest possible count), or if the two cameras do not
     #: agree. ``None`` if ``flashes_at_rest`` is ``None``.
     flashes_at_rest_range: tuple[int, int] | None = None
+    #: The rival assignments of the reason ``rival`` (step 5, issue #231): for each, the
+    #: association with the flash numbers of the rival (the other frames as selected). Their
+    #: ``flashes_at_rest`` is ``None`` and they have no rivals. The quality step fits them
+    #: (section 8.8). Empty if there is no rival, or if there are more than
+    #: ``rival_check_max`` (then ``rivals_complete`` is ``False``).
+    rivals: tuple[Association, ...] = ()
+    #: ``False`` if step 5 found more rivals than ``rival_check_max``: ``rivals`` is then not
+    #: complete (it is empty).
+    rivals_complete: bool = True
 
 
 # --- The output of the position step (section 8.3) ----------------------------------------------
@@ -852,6 +861,25 @@ class Quality:
     launch_status: ValueStatus = "none"
 
 
+@dataclass(frozen=True, slots=True)
+class RivalCheck:
+    """The check of the rival assignments of the flash numbers (section 8.8, issue #231): the
+    values of each rival against the selected values. In the memory only."""
+
+    #: The number of rival assignments that the step fitted.
+    rivals: int
+    #: The number of rivals whose fit is not ``"ok"`` (the positions do not fit one path, or
+    #: the speed or the direction is not possible): not a possible assignment.
+    rejected: int
+    #: For BS, VLA and HLA: the largest difference (the unit of the key) between the selected
+    #: value and the value of a rival that is not rejected. 0 if all rivals are rejected.
+    differences: Mapping[str, float]
+    #: True if each difference is ``rival_agreement_part`` of the measured limit or less: the
+    #: values do not depend on the flash numbers. False also if a rival gives no value of a key
+    #: that the selected fit gives.
+    agree: bool
+
+
 # --- The result of the analysis (section 12.2) --------------------------------------------------
 
 
@@ -894,6 +922,9 @@ class AnalysisResult:
     #: positions are not certain (section 8.2). The quality step (task V4-T5) sets the flag.
     ambiguous: bool = False
     ambiguous_reasons: tuple[str, ...] = ()
+    #: The check of the rival assignments (section 8.8, issue #231), or ``None`` if the
+    #: association has no rival. In the memory only.
+    rival_check: RivalCheck | None = None
     #: Problems of the input that the analysis found and worked around (added by the review of
     #: task V4-T4), for example ``camera_calibration_not_valid`` (a lens value that is not a
     #: finite positive number: the analysis uses no camera calibration) or ``no_record``.

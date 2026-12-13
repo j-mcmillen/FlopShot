@@ -78,6 +78,7 @@ from flopshot.analysis.quality import (
     club_overlap_flashes,
     flags_of,
     quality,
+    rival_check,
     with_club,
     with_flags,
     with_spin,
@@ -112,8 +113,9 @@ log = logging.getLogger(__name__)
 #: The version of the analysis (shot record format, section 12.3). It changes when a step
 #: changes its result. 0.1.0: the first full chain (tasks V4-T1 to V4-T4). 0.2.0: the spin
 #: rate from the model (task V4-T8). 0.3.0: the club step and the impact time (task V6-T2).
-#: 0.4.0: the quality flags and the confidence factors (task V4-T5).
-ANALYSIS_VERSION = "0.4.0"
+#: 0.4.0: the quality flags and the confidence factors (task V4-T5). 0.5.0: the check of the
+#: rival assignments of the flash numbers (issue #231, section 8.8).
+ANALYSIS_VERSION = "0.5.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -639,6 +641,25 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         rest_count_range=association.flashes_at_rest_range,
     )
     angles = reference(ball_fit, session_cal, settings, nominal=nominal)
+    # Issue #231 (section 8.8): the rival assignments of the flash numbers, fitted as the
+    # selected one. If their values agree, the flash numbers do not limit the values.
+    rivals = None
+    if association.rivals and ball_fit.ok:
+        fitted = []
+        for alt in association.rivals:
+            alt_positions = position(
+                alt, camera_cal, session_cal, image_sizes=sizes, settings=settings
+            )
+            alt_fit = fit(
+                alt_positions,
+                level,
+                R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
+                flashes=alt.flashes,
+                settings=settings,
+                scale_sigma_ratio=_scale_sigma(session_cal, alt_positions.method),
+            )
+            fitted.append((alt_fit, reference(alt_fit, session_cal, settings, nominal=nominal)))
+        rivals = rival_check(ball_fit, angles, fitted, settings)
     club_result = club(
         association,
         ball_fit,
@@ -650,7 +671,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         radar=radar,
         settings=settings,
     )
-    q = quality(association, positions, ball_fit, angles)
+    q = quality(association, positions, ball_fit, angles, rivals)
     spin = select_spin(measured_spin(inp), _model_spin(inp, q))
     q = with_spin(q, spin)
     club_scale_known = _scale_sigma(session_cal, club_result.method) is not None
@@ -681,6 +702,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         settings=settings,
         club_overlap=overlap,
         club_scale_known=club_scale_known,
+        rival_check=rivals,
     )
     q = with_flags(q, flags)
     club_result = club_differences(club_result, q, ball_fit, radar)
@@ -715,6 +737,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         ),
         ambiguous=association.ambiguous,
         ambiguous_reasons=tuple(association.reasons),
+        rival_check=rivals,
         input_problems=tuple(problems),
     )
 

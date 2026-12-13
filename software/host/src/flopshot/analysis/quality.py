@@ -44,7 +44,7 @@ its own causes (see ``with_club``). The spin axis has no step yet (Vision 8).
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
 import numpy as np
@@ -65,6 +65,7 @@ from flopshot.analysis.types import (
     Quality,
     QualityFlag,
     RadarValues,
+    RivalCheck,
     ShotValue,
     SpinResult,
     StatusCause,
@@ -83,6 +84,7 @@ def causes_of(
     positions: BallPositions,
     fit: BallFit,
     angles: LaunchAngles | None,
+    rival_check: RivalCheck | None = None,
 ) -> tuple[StatusCause, ...]:
     """The rules of the first quality step that apply (see the module text)."""
     out: list[StatusCause] = []
@@ -109,7 +111,14 @@ def causes_of(
         else:
             add("no_session_calibration", ("vla_deg", "hla_deg"), "The nominal orientation.")
     if (association is not None and association.ambiguous) or positions.ambiguous:
-        add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
+        if count_independent(association, positions, rival_check):
+            add(
+                "few_ball_images",
+                (LAUNCH_KEY,),
+                "The flash numbers are not certain. The values do not depend on them.",
+            )
+        else:
+            add("few_ball_images", (*_BALL, LAUNCH_KEY), "The flash numbers are not certain.")
     c = fit.checks
     if c.launch_outside_window:
         add(
@@ -201,21 +210,114 @@ def result_word(values: Mapping[str, ShotValue]) -> str:
     return "failed"
 
 
+def _with_difference(sigma: float | None, difference: float | None) -> float | None:
+    """The uncertainty with the difference to the rival assignments (root sum of squares)."""
+    if sigma is None or difference is None:
+        return sigma
+    return math.hypot(float(sigma), float(difference))
+
+
+def rival_check(
+    fit: BallFit,
+    angles: LaunchAngles | None,
+    rivals: Sequence[tuple[BallFit, LaunchAngles | None]],
+    settings: AnalysisSettings,
+) -> RivalCheck:
+    """The check of the rival assignments of the flash numbers (section 8.8, issue #231).
+
+    ``fit`` and ``angles``: the values of the selected assignment. ``rivals``: the fit and the
+    angles of each rival assignment (``Association.rivals``), made with the same steps. A rival
+    whose fit is not ``"ok"`` is not a possible assignment (``rejected``). For each other rival
+    and each of BS, VLA and HLA the difference to the selected value. The values agree if each
+    difference is ``rival_agreement_part`` of the measured limit (section 10.2) or less, and
+    each rival that is not rejected gives each value that the selected fit gives.
+    """
+    selected = _ball_values(fit, angles)
+    differences = dict.fromkeys(_BALL, 0.0)
+    rejected = 0
+    agree = bool(rivals) and fit.ok
+    for alt_fit, alt_angles in rivals:
+        if not alt_fit.ok:
+            rejected += 1
+            continue
+        other = _ball_values(alt_fit, alt_angles)
+        for key, value in selected.items():
+            if value is None:
+                continue
+            o = other.get(key)
+            if o is None:
+                agree = False
+                differences[key] = math.inf
+                continue
+            differences[key] = max(differences[key], abs(o - value))
+    for key, value in selected.items():
+        if value is None:
+            continue
+        s_m, _ = LIMITS[key].bounds(value)
+        if not differences[key] <= settings.rival_agreement_part * s_m:
+            agree = False
+    return RivalCheck(len(rivals), rejected, differences, agree)
+
+
+def _ball_values(fit: BallFit, angles: LaunchAngles | None) -> dict[str, float | None]:
+    def finite(v: object) -> float | None:
+        if v is None or isinstance(v, bool):
+            return None
+        f = float(v)  # type: ignore[arg-type]
+        return f if math.isfinite(f) else None
+
+    return {
+        "ball_speed_mps": finite(fit.ball_speed_mps) if fit.ok else None,
+        "vla_deg": finite(angles.vla_deg) if angles is not None and fit.ok else None,
+        "hla_deg": finite(angles.hla_deg) if angles is not None and fit.ok else None,
+    }
+
+
+def count_independent(
+    association: Association | None,
+    positions: BallPositions | None,
+    rival_check: RivalCheck | None,
+) -> bool:
+    """True if the flash numbers do not limit the status of BS, VLA and HLA (section 8.8,
+    issue #231): the only reason of ``ambiguous`` is ``rival`` (in the association and in the
+    positions), step 5 gave all its rivals (``Association.rivals_complete``), and the values of
+    the rivals agree with the selected values (``RivalCheck.agree``)."""
+    if association is None or rival_check is None or not rival_check.agree:
+        return False
+    if not association.rivals or not association.rivals_complete:
+        return False
+    if tuple(association.reasons) != ("rival",):
+        return False
+    if positions is not None and positions.ambiguous:
+        return tuple(positions.ambiguous_reasons) == ("rival",)
+    return True
+
+
 def quality(
     association: Association | None,
     positions: BallPositions | None,
     fit: BallFit | None,
     angles: LaunchAngles | None,
+    rival_check: RivalCheck | None = None,
 ) -> Quality:
     """The six values of the shot data, ``result`` (section 8.8), the causes that limit the
-    status and the status of the launch time; first version."""
+    status and the status of the launch time; first version.
+
+    ``rival_check``: the check of the rival assignments (``rival_check``, issue #231). When
+    ``count_independent`` is true, the uncertainty of BS, VLA and HLA includes the difference
+    to the rivals (root sum of squares)."""
     values = {k: ShotValue(k) for k in SHOT_KEYS}
     causes: tuple[StatusCause, ...] = ()
     launch_status: ValueStatus = "none"
     if fit is not None and fit.ok and positions is not None:
         method = fit.method if fit.method != "none" else None
         best: dict[str, ValueStatus] = dict.fromkeys((*_BALL, LAUNCH_KEY), "measured")
-        causes = causes_of(association, positions, fit, angles)
+        causes = causes_of(association, positions, fit, angles, rival_check)
+        extra = (
+            dict(rival_check.differences)
+            if rival_check is not None and count_independent(association, positions, rival_check)
+            else {}
+        )
         rank = {"none": 0, "estimated": 1, "measured": 2}
         for cause in causes:
             for k in cause.keys:
@@ -230,16 +332,24 @@ def quality(
         values["ball_speed_mps"] = shot_value(
             "ball_speed_mps",
             fit.ball_speed_mps,
-            fit.ball_speed_sigma_mps,
+            _with_difference(fit.ball_speed_sigma_mps, extra.get("ball_speed_mps")),
             method,
             best["ball_speed_mps"],
         )
         if angles is not None:
             values["vla_deg"] = shot_value(
-                "vla_deg", angles.vla_deg, angles.vla_sigma_deg, method, best["vla_deg"]
+                "vla_deg",
+                angles.vla_deg,
+                _with_difference(angles.vla_sigma_deg, extra.get("vla_deg")),
+                method,
+                best["vla_deg"],
             )
             values["hla_deg"] = shot_value(
-                "hla_deg", angles.hla_deg, angles.hla_sigma_deg, method, best["hla_deg"]
+                "hla_deg",
+                angles.hla_deg,
+                _with_difference(angles.hla_sigma_deg, extra.get("hla_deg")),
+                method,
+                best["hla_deg"],
             )
     return Quality(
         flags=(),
@@ -531,6 +641,7 @@ def flags_of(
     settings: AnalysisSettings,
     club_overlap: int = 0,
     club_scale_known: bool = True,
+    rival_check: RivalCheck | None = None,
 ) -> tuple[FlagResult, ...]:
     """The flags of section 10.1 that apply, in the sequence of ``FLAG_NAMES``.
 
@@ -538,6 +649,8 @@ def flags_of(
     ``club_overlap``: the number of flashes of ``club_overlap_flashes``.
     ``club_scale_known``: the calibration gives the scale uncertainty of the club points (the
     argument ``scale_known`` of ``with_club``).
+    ``rival_check``: the check of the rival assignments (issue #231): if
+    ``count_independent``, ``few_ball_images`` does not limit the status.
     """
     out: list[FlagResult] = []
     fit_ok = fit is not None and fit.ok
@@ -602,14 +715,20 @@ def flags_of(
     )
     n_positions = int(fit.n_positions) if fit is not None else 0
     if (fit_ok and n_positions < settings.flag_positions_min) or ambiguous:
+        limited = ambiguous and not count_independent(association, positions, rival_check)
         out.append(
             FlagResult(
                 "few_ball_images",
                 n_positions,
-                "The flash numbers of the ball images are not certain."
+                (
+                    "The flash numbers of the ball images are not certain."
+                    if limited
+                    else "The flash numbers of the ball images are not certain. The values "
+                    "do not depend on them."
+                )
                 if ambiguous
                 else f"The fit uses {n_positions} ball positions.",
-                _limits((BS, VLA, HLA), "estimated") if ambiguous else {},
+                _limits((BS, VLA, HLA), "estimated") if limited else {},
                 _factors((BS, VLA, HLA, SR, SA), 0.9),
             )
         )
@@ -872,10 +991,12 @@ __all__ = [
     "Limit",
     "causes_of",
     "club_overlap_flashes",
+    "count_independent",
     "flags_of",
     "with_flags",
     "quality",
     "result_word",
+    "rival_check",
     "shot_value",
     "club_cause_applies",
     "club_cause_name",
