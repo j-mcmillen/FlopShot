@@ -187,9 +187,14 @@ class Cylinder:
     radius_m: float
     length_m: float
     albedo: float | AlbedoFn = 0.5
+    #: ``axes_from_z(axis)``, calculated one time (the club calls ``hit`` many times).
+    axes: np.ndarray = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "axes", axes_from_z(self.axis))
 
     def hit(self, o: np.ndarray, d: np.ndarray) -> ShapeHit:
-        axes = axes_from_z(self.axis)
+        axes = self.axes
         ol, dl = _local(o, d, np.asarray(self.base, dtype=np.float64), axes)
         r2 = self.radius_m * self.radius_m
         n = d.shape[0]
@@ -231,7 +236,7 @@ class Cylinder:
         return (num * num <= r2 * nn) | (nn < 1e-18)
 
     def corners(self) -> np.ndarray:
-        axes = axes_from_z(self.axis)
+        axes = self.axes
         r, length = self.radius_m, self.length_m
         local = np.array([[x, y, z] for x in (-r, r) for y in (-r, r) for z in (0.0, length)])
         return np.asarray(self.base, dtype=np.float64) + local @ axes.T

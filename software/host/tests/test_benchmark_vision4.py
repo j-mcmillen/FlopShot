@@ -128,6 +128,27 @@ def test_the_cause_names_an_uncertainty_above_the_measured_limit() -> None:
     assert _shot(status="estimated", sigma=0.01).cause() == "estimated, no cause given"
 
 
+def test_the_cause_names_only_the_causes_of_the_three_values() -> None:
+    # Issue #231: ``few_ball_images`` can limit the launch time only (the values do not depend
+    # on the flash numbers). It is then not a cause of a value of the report.
+    from types import SimpleNamespace
+
+    from flopshot.analysis.types import StatusCause
+    from flopshot.benchmark.vision4 import cause_names
+
+    def result(*causes):
+        return SimpleNamespace(quality=SimpleNamespace(causes=causes))
+
+    launch = StatusCause("few_ball_images", ("launch_us",), "estimated", "")
+    ball = StatusCause(
+        "few_ball_images", ("ball_speed_mps", "vla_deg", "launch_us"), "estimated", ""
+    )
+    hla = StatusCause("one_camera", ("hla_deg",), "estimated", "")
+    assert cause_names(result(launch)) == ""
+    assert cause_names(result(launch, hla)) == "one_camera"
+    assert cause_names(result(ball, hla)) == "few_ball_images one_camera"
+
+
 def test_the_causes_are_only_the_causes_of_the_three_ball_values() -> None:
     # F6 of the review of pull request #229: a cause of the club speed is not a cause of a
     # ball value. In a CSV file of an earlier run: by the names that only the club has.
