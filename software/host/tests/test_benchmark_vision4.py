@@ -5,6 +5,9 @@
   when"), with shots made by hand.
 - The tables of the report (by set, ball speed, tee position) and the CSV file of the shots.
 - ``shot_of`` with the rows of ``benchmark.compare``.
+- Issue #231: the column ``ambiguous_reasons`` of ``shots.csv`` (and a file without it), the
+  class of the reasons of a shot, the table "the flash count is a cause" and rule 3 of the
+  check of the ``full`` part.
 - The command on a small run (``--size ci``, one shot for each session, two processes): the data
   tables, the report made again from the tables, the check.
 """
@@ -33,6 +36,7 @@ from flopshot.benchmark.vision4 import (
     cause_names,
     cell_rows,
     check,
+    count_cause_rows,
     markdown,
     part_counts,
     read_shots_csv,
@@ -59,6 +63,7 @@ def _shot(
     causes: str = "",
     flags: str = "",
     sigma: float = 0.01,
+    reasons: str | None = "",
 ) -> Shot:
     truths = {"ball_speed_mps": speed, "vla_deg": 12.0, "hla_deg": 1.0}
     values = {
@@ -82,6 +87,7 @@ def _shot(
         causes=causes,
         analysis_error="",
         values=values,
+        reasons=reasons,
     )
 
 
@@ -262,8 +268,10 @@ def _full_shots(bad: dict[tuple[str, float, str], int] | None = None) -> list[Sh
 
 def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     lines = check(_full_shots({("study", 0.7, "full-irons"): 5}), "full")
-    # Rule 0, rule 1 and one line of rule 2 for each of the 24 cells.
-    assert len(lines) == 26 and all(line.ok for line in lines)
+    # Rule 0, rule 1, one line of rule 2 for each of the 24 cells and one line of rule 3 for
+    # each of the 12 cells at 0.5 m.
+    assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12
+    assert all(line.ok for line in lines)
     assert lines[0].text == "the shots of the part: 3000 of 3000"
     irons = next(line for line in lines if "study 0.70 m full-irons" in line.text)
     assert "reading (b) 95 of 100, 95 required (reading (a) 100)" in irons.text
@@ -284,8 +292,147 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     lines = check(shots, "full")
     assert not lines[0].ok and "study-7 0.50 m tee-offset: 0 of 100 shots" in lines[0].text
     assert [line.text for line in lines[2:] if not line.ok] == [
-        "study-7 0.50 m tee-offset: reading (b) 0 of 100, 95 required (reading (a) 0)"
+        "study-7 0.50 m tee-offset: reading (b) 0 of 100, 95 required (reading (a) 0)",
+        "study-7 0.50 m tee-offset: no shots",
     ]
+
+
+# ---------------------------------------------------------------- the flash count (issue #231)
+
+
+def _failed(reasons: str | None, **kw) -> Shot:
+    """A shot of the two cameras with correct ``estimated`` values and the cause
+    ``few_ball_images``."""
+    return _shot(status="estimated", causes="few_ball_images", reasons=reasons, **kw)
+
+
+def test_the_class_of_the_reasons_of_a_failed_shot() -> None:
+    # The owner decision of 13 December 2026 (issue #231): only ``rival`` alone is "the flash
+    # count is a cause".
+    assert _failed("rival").reason_class() == "rival" and _failed("rival").count_cause
+    for reasons, name in (
+        ("rival unused-on-path", "unused-on-path"),
+        ("unused-on-path", "unused-on-path"),
+        ("unused-on-path launch-at-flash", "unused-on-path"),
+        ("rival launch-at-flash", "launch-at-flash"),
+        ("launch-at-flash", "launch-at-flash"),
+        ("rival no-line", "other"),
+        ("search-limit", "other"),
+        ("", "other"),
+        (None, "not known"),
+    ):
+        s = _failed(reasons)
+        assert s.reason_class() == name and not s.count_cause, reasons
+    # A shot that is inside by reading (b), a shot of one camera, and a failed shot with
+    # another cause only (the rival assignments agree: ``few_ball_images`` is not a cause of
+    # the three values) are not in the count.
+    assert _shot(reasons="rival", causes="few_ball_images").reason_class() == ""
+    assert _failed("rival", two=False).reason_class() == ""
+    other = _shot(status="estimated", causes="radius_contradiction", reasons="rival")
+    assert other.reason_class() == "" and not other.count_cause
+    # A shot outside the limits with the cause counts as a shot with estimated values.
+    assert _failed("rival", errors=(2.0, 0.05, 0.05)).count_cause
+
+
+def _with_reasons(cell: tuple[str, float, str], reasons: list[str | None]) -> list[Shot]:
+    """All the shots of the part ``full``; the first shots of ``cell`` are failed shots with
+    these reasons."""
+    out = []
+    for s in _full_shots():
+        if (s.profile, s.distance_m, s.set_name) == cell and s.record <= len(reasons):
+            s = _failed(
+                reasons[s.record - 1], profile=s.profile, d=s.distance_m, set_name=s.set_name,
+                record=s.record,
+            )  # fmt: skip
+        out.append(s)
+    return out
+
+
+def test_the_table_of_the_flash_count_as_a_cause() -> None:
+    cell = ("study-7", 0.5, "full-wedges")
+    shots = _with_reasons(
+        cell,
+        ["rival", "rival", "rival unused-on-path", "launch-at-flash", "rival launch-at-flash"]
+        + ["no-line"],
+    )
+    rows = count_cause_rows(shots)
+    # One row for each of the 24 cells of the sets of full swings; no difficult set.
+    assert len(rows) == 24 and {r.set_name for r in rows} == set(MILESTONE_SETS)
+    row = next(r for r in rows if (r.profile, r.distance_m, r.set_name) == cell)
+    assert (row.shots, row.few_ball_images, row.rival, row.allowed) == (100, 6, 2, 2)
+    assert (row.unused_on_path, row.launch_at_flash, row.other, row.not_known) == (1, 2, 1, 0)
+    assert all(r.few_ball_images == 0 for r in rows if r is not row)
+    text = markdown(shots, {"part": "full"}, data_folder="data")
+    assert (
+        "| Profile | D | Set | Shots | Failed, `few_ball_images` | `rival` only | "
+        "`unused-on-path` | `launch-at-flash` | Other | Reasons not known | Rule |"
+    ) in text
+    assert "| `study-7` | 0.5 m | `full-wedges` | 100 | 6 | 2 | 1 | 2 | 1 | 0 | pass |" in text
+    # A row at 0.7 m is in the table and not in the rule.
+    assert "| `study-7` | 0.7 m | `full-wedges` | 100 | 0 | 0 | 0 | 0 | 0 | 0 | - |" in text
+    assert "has no column `ambiguous_reasons`" not in text
+
+
+def test_the_check_of_the_flash_count_of_the_full_run() -> None:
+    cell = ("study", 0.5, "full-wedges")
+    name = "study 0.50 m full-wedges"
+    # 2 of 100 shots pass, 3 of 100 fail (the "Complete when" of issue #231). The cell stays
+    # inside rule 2 (95 of 100).
+    lines = check(_with_reasons(cell, ["rival", "rival"]), "full")
+    assert all(line.ok for line in lines)
+    line = next(x for x in lines if x.rule == "3" and name in x.text)
+    assert line.text == f"{name}: the flash count is a cause in 2 of 100 shots, 2 permitted"
+    lines = check(_with_reasons(cell, ["rival", "rival", "rival"]), "full")
+    assert [x.text for x in lines if not x.ok] == [
+        f"{name}: the flash count is a cause in 3 of 100 shots, 2 permitted"
+    ]
+    # The other reasons are not in the count: 5 such shots pass rule 3.
+    lines = check(
+        _with_reasons(
+            cell,
+            ["rival unused-on-path", "unused-on-path", "rival launch-at-flash", "launch-at-flash"]
+            + ["rival no-line"],
+        ),
+        "full",
+    )
+    assert all(line.ok for line in lines)
+    # The rule is for 0.5 m: 3 such shots in a cell at 0.7 m do not fail it.
+    lines = check(_with_reasons(("study", 0.7, "full-wedges"), ["rival"] * 3), "full")
+    assert all(line.ok for line in lines) and not any(
+        "0.70 m" in x.text for x in lines if x.rule == "3"
+    )
+    # The ``ci`` part has no rule for the flash count (2 shots for each cell).
+    assert "3" in [x.rule for x in check(_ci_shots(), "ci")]  # its rule 3 is reading (b)
+    assert not any("flash count" in x.text for x in check(_ci_shots(), "ci"))
+
+
+def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> None:
+    cell = ("study", 0.5, "full-irons")
+    shots = _with_reasons(cell, ["rival unused-on-path"])
+    text = shots_csv(shots)
+    header = text.splitlines()[0].split(",")
+    # The new column is the last one: the columns of a file of before keep their places.
+    assert header[-1] == "ambiguous_reasons" and header[-2] == "inside_b"
+    assert read_shots_csv(text) == shots
+    # A file of before issue #231: the same text without the last column.
+    old = "\n".join(line.rsplit(",", 1)[0] for line in text.splitlines()) + "\n"
+    assert "ambiguous_reasons" not in old
+    back = read_shots_csv(old)
+    assert len(back) == len(shots) and all(s.reasons is None for s in back)
+    assert [replace(s, reasons="") for s in back] == [replace(s, reasons="") for s in shots]
+    # Written again, it is the same file: the column is not invented.
+    assert shots_csv(back) == old
+    # The table and the check tell that the reasons are not known; the other rules and the
+    # cells without such a shot do not change.
+    row = next(r for r in count_cause_rows(back) if (r.profile, r.distance_m, r.set_name) == cell)
+    assert (row.few_ball_images, row.not_known, row.rival) == (1, 1, 0)
+    lines = check(back, "full")
+    bad = [x for x in lines if not x.ok]
+    assert len(bad) == 1 and bad[0].rule == "3" and "study 0.50 m full-irons" in bad[0].text
+    assert "the file has no column ambiguous_reasons" in bad[0].text
+    report = markdown(back, {"part": "full"}, data_folder="data")
+    assert "The data table has no column `ambiguous_reasons`" in report
+    assert "| `study` | 0.5 m | `full-irons` | 100 | 1 | 0 | 0 | 0 | 0 | 1 | not known |" in report
 
 
 # ---------------------------------------------------------------- tables
@@ -373,14 +520,21 @@ def test_the_bins_of_the_ball_speed_and_of_the_tee_position() -> None:
 def test_the_csv_file_of_the_shots_gives_the_same_shots() -> None:
     shots = [
         _shot(),
-        _shot(two=False, causes="few_ball_images", flags="rival", errors=(0.123456, -0.2, 0.3)),
+        _shot(
+            two=False,
+            causes="few_ball_images",
+            flags="rival",
+            errors=(0.123456, -0.2, 0.3),
+            reasons="rival launch-at-flash",
+        ),
         _shot(cameras="", two=False),
     ]
     shots[2] = replace(shots[2], values={k: Value() for k in KEYS}, tee_x_m=None)
     text = shots_csv(shots)
     back = read_shots_csv(text)
-    assert shots_csv(back) == text
+    assert shots_csv(back) == text and back == shots
     assert back[1].causes == "few_ball_images" and back[1].flags == "rival"
+    assert back[0].reasons == "" and back[1].reasons == "rival launch-at-flash"
     assert back[1].value("ball_speed_mps").error == pytest.approx(0.123456)
     assert back[2].value("vla_deg") == Value() and back[2].tee_x_m is None
     assert [s.all_a for s in back] == [s.all_a for s in shots]
@@ -425,6 +579,8 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
         "| Sessions | not given |",
         "(analysis 5 s; render 5 s; the analysis",
         "| Profile | D | Only cause | With an estimated value | Flag |",
+        "The flash count as a cause (issue #231).",
+        "| `study` | 0.5 m | `full-driver` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | pass |",
         '**Result:** reading (b) obeys "95 of 100" in 23 of 24 rows of the "Complete when" '
         "(reading (a): 23 of 24). Shots with a `measured` value outside its limit: 0.",
     ):
@@ -451,6 +607,7 @@ def test_shot_of_takes_the_rows_of_compare() -> None:
         detector="x",
         detector_version="1",
         positions=BallPositions(method="stereo"),
+        ambiguous_reasons=("rival", "unused-on-path"),
     )
     o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.7, truth, result)
     s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
@@ -467,6 +624,18 @@ def test_shot_of_takes_the_rows_of_compare() -> None:
     assert s.value("vla_deg").status == "estimated"
     assert s.value("hla_deg") == Value(-2.0, None, None, "none", None)
     assert s.inside_a("ball_speed_mps") and not s.inside_a("hla_deg")
+    # Issue #231: the reasons of the associate step come from the result.
+    assert s.reasons == "rival unused-on-path"
+    assert (
+        shot_of(
+            replace(o, result=replace(result, ambiguous_reasons=())),
+            compare_record(o),
+            profile="study",
+            set_name="full-irons",
+            seed=11,
+        ).reasons
+        == ""
+    )
 
 
 # ---------------------------------------------------------------- the command
@@ -501,6 +670,10 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
         (0.5, "full-driver", 1),
         (0.7, "full-driver", 1),
     ]
+    # Issue #231: the real analysis gives the reasons of the associate step (no reason: "").
+    header = (data / "shots.csv").read_text(encoding="utf-8").splitlines()[0]
+    assert header.endswith(",inside_b,ambiguous_reasons")
+    assert all(s.reasons is not None for s in shots)
     meta = json.loads((data / "run.json").read_text(encoding="utf-8"))
     assert meta["part"] == "ci" and meta["image_size"] == "320 x 200"
     assert (meta["complete"], meta["sessions_done"], meta["sessions_total"]) == (True, 2, 2)

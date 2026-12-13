@@ -169,6 +169,8 @@ class Result:
     fit: Any = None
     club: Any = None
     camera_text: Mapping[str, str] = field(default_factory=dict)
+    #: ``AnalysisResult.ambiguous_reasons``: the reasons of the associate step.
+    ambiguous_reasons: tuple[str, ...] = ()
 
 
 # ---------------------------------------------------------------- the input
@@ -407,6 +409,16 @@ def flag_names(result: Any) -> tuple[str, ...]:
     return tuple(str(getattr(f, "name", "")) for f in flags)
 
 
+def ambiguous_reasons(result: Any) -> tuple[str, ...]:
+    """Why the flash numbers of the result can be wrong (``AnalysisResult.ambiguous_reasons``,
+    vision-design.md section 8.2 step 5: ``rival``, ``unused-on-path``, ``launch-at-flash``
+    and others). Empty if they are certain, or if the result does not give the reasons."""
+    reasons = getattr(result, "ambiguous_reasons", None)
+    if reasons is None or isinstance(reasons, str) or callable(reasons):
+        return ()
+    return tuple(str(r) for r in reasons)
+
+
 def cameras_used(result: Any) -> tuple[str, ...]:
     """The cameras that gave the ball positions (vision-design.md section 8.9)."""
     direct = getattr(result, "cameras_used", None)
@@ -523,6 +535,7 @@ __all__ = [
     "centre_reports",
     "empty_analysis",
     "empty_values",
+    "ambiguous_reasons",
     "flag_names",
     "record_input",
     "resolve_analysis",
