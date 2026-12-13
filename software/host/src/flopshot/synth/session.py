@@ -292,6 +292,16 @@ def _boot_id(seed: int) -> int:
     return int(_rng(seed, 3).integers(0, 2**32))
 
 
+def default_notes(distance_m: float, seed: int) -> SessionNotes:
+    """``notes`` of session.json for a ``SessionSpec`` without ``notes``: the distance of the
+    unit, the synthetic mark with the generator and the seed, and the ball type."""
+    return SessionNotes(
+        setup=f"Unit {distance_m:.3f} m from the reference point",
+        text=f"SYNTHETIC SESSION: {GENERATOR} {__version__}, seed {seed}",
+        ball="normal",
+    )
+
+
 def _camera_identity(camera: str) -> DeviceIdentity:
     return DeviceIdentity(f"{GENERATOR} camera {camera.upper()}", f"synthetic:{camera}", None)
 
@@ -466,11 +476,7 @@ class _Writer:
         if not spec.items:
             raise ValueError("a synthetic session needs one item or more")
         players = list(dict.fromkeys([*spec.players, *(i.player for i in spec.items if i.player)]))
-        notes = spec.notes or SessionNotes(
-            setup=f"Unit {spec.geometry.distance_m:.3f} m from the reference point",
-            text=f"SYNTHETIC SESSION: {GENERATOR} {__version__}, seed {spec.seed}",
-            ball="normal",
-        )
+        notes = spec.notes or default_notes(spec.geometry.distance_m, spec.seed)
         cameras = {c: CameraDevice(*_camera_identity(c).to_dict().values()) for c in CAMERAS}
         session = Session.create(
             self.data_root,

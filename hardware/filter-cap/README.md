@@ -8,8 +8,8 @@ The system uses two cameras. Print two caps.
 
 ## Status
 
-No person printed the cap at this time. No person measured the lens or the filter.
-The dimensions of the lens and the filter come from the pages of the sellers.
+No person printed the cap at this time.
+The owner measured the outside diameter of the lens front (14.0 mm) and the diameter of the filter disc (12.4 mm) on 11 December 2026. The thickness of the disc and the other values come from the pages of the sellers.
 Print one cap and do the checks in this document before you print the second cap.
 
 ## Parts that the cap is made for
@@ -17,8 +17,9 @@ Print one cap and do the checks in this document before you print the second cap
 | Part | Value | Source |
 | --- | --- | --- |
 | Lens | M12 mount, focal length 4 mm, F2.0, image circle 1/2.5 inch | Seller |
-| Lens front | Outside diameter 15.6 mm | Seller, not measured |
-| Filter | Round disc, diameter 12.5 mm, thickness 1.0 mm, 850 nm band-pass | Seller |
+| Lens front | Outside diameter 14.0 mm | Measured by the owner |
+| Filter | Round disc, diameter 12.4 mm, 850 nm band-pass | Diameter measured by the owner |
+| Filter thickness | 1.0 mm | Seller, not measured |
 | Filter pass band | Approximately 815 nm to 880 nm at half of the maximum | Read from the graph of the seller, not measured |
 | Camera | Innomaker U20CAM-9281M, OV9281 sensor (1/4 inch) | [System overview](../../docs/system-overview.md) |
 
@@ -26,9 +27,9 @@ Print one cap and do the checks in this document before you print the second cap
 
 | File | Contents |
 | --- | --- |
-| `filter-cap-bore-15.8.stl` | The cap. Print this file first. |
-| `filter-cap-bore-15.7.stl` | The same cap with a smaller bore. Use it if the first cap is loose. |
-| `filter-cap-bore-15.9.stl` | The same cap with a larger bore. Use it if the first cap does not go on the lens. |
+| `filter-cap-bore-14.2.stl` | The cap. Print this file first. |
+| `filter-cap-bore-14.1.stl` | The same cap with a smaller bore. Use it if the first cap is loose. |
+| `filter-cap-bore-14.3.stl` | The same cap with a larger bore. Use it if the first cap does not go on the lens. |
 | `filter-retainer-ring.stl` | A thin ring that holds the disc in the cap. It is not always necessary (see "Assemble"). |
 | `filter-cap-section.png` | Cross-section of the cap with the dimensions |
 | `make_filter_cap.py` | Python script that makes all the files above |
@@ -37,16 +38,18 @@ Print one cap and do the checks in this document before you print the second cap
 
 | Dimension | Value |
 | --- | --- |
-| Outside diameter | 19.0 mm (bore 15.8 mm) |
+| Outside diameter | 17.4 mm (bore 14.2 mm) |
 | Height | 7.25 mm |
-| Bore for the lens | 15.7 mm, 15.8 mm or 15.9 mm |
+| Bore for the lens | 14.1 mm, 14.2 mm or 14.3 mm |
 | Length of lens in the bore | 5.0 mm (5.6 mm without the ring) |
-| Pocket for the disc | Diameter 12.7 mm, depth 1.05 mm |
+| Pocket for the disc | Diameter 12.6 mm, depth 1.05 mm |
 | Clear opening at the front of the disc | 11.4 mm |
 | Front lip | Thickness 0.6 mm. The opening becomes larger to the front at 45 degrees. |
-| Retainer ring | 11.4 mm x 15.4 mm, thickness 0.6 mm |
+| Retainer ring | 11.4 mm x 13.8 mm, thickness 0.6 mm |
 
 The pocket is 0.05 mm deeper than the disc. Thus the cap does not clamp the glass.
+The front lip holds 0.5 mm of the edge of the disc. The shoulder between the pocket and the bore is 0.8 mm wide.
+Measure the thickness of the disc. If it is not 1.0 mm, change `FILTER_T` in the script.
 
 ## Print
 
@@ -67,8 +70,8 @@ After you print the cap, do the check for infrared light in "Checks".
 2. Put the cap on a clean surface with the bore up.
 3. Put the disc into the pocket.
 4. Look at the front rim of the lens.
-   - If the opening of the rim is smaller than 12.5 mm, the rim holds the disc. The ring is not necessary.
-   - If the opening of the rim is 12.5 mm or larger, put the ring into the bore, on the disc.
+   - If the opening of the rim is smaller than 12.4 mm, the rim holds the disc. The ring is not necessary.
+   - If the opening of the rim is 12.4 mm or larger, put the ring into the bore, on the disc.
 5. Push the cap on the lens until it stops.
 6. Make sure that the cap does not move when you touch it lightly. If it moves, use the cap with the smaller bore.
 7. Adjust the focus of the lens with the cap installed and with the light of the strobe. Then tighten the lock ring of the lens.

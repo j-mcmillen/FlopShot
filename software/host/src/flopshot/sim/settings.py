@@ -5,7 +5,10 @@ controller-link.md section 7.4 (``auto_limit_s``). The settings for more than on
 (section 7.7, issue #42) are not simulated. Protocol 3 (firmware 0.5.0, issues #53 and #54)
 adds the five watch and gate settings (``WATCH_SPECS``); the simulator of protocol 2 does
 not have them. Protocol 4 (firmware 0.6.0, issue #162) adds ``mic_blank_after_us``
-(``MIC_BLANK_SPECS``, controller-link.md section 9.1).
+(``MIC_BLANK_SPECS``, controller-link.md section 9.1). Firmware 0.6.1 (protocol 4, section
+9.5) adds ``mic_blank`` and changes three defaults: 8 flashes, 1750 us apart, and
+``mic_blank_after_us`` 0. The simulators of protocol 3 and 2 keep the flash pattern of their
+firmware (3 flashes, 1500 us apart: ``OLD_PATTERN``).
 """
 
 from __future__ import annotations
@@ -59,9 +62,9 @@ class SettingSpec:
 
 
 SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("flash_count", 3, int, (1, 16)),
+    SettingSpec("flash_count", 8, int, (1, 16)),
     SettingSpec("flash_width_us", 12, int, (1, 40)),
-    SettingSpec("flash_period_us", 1500, int, (401, 100_000)),
+    SettingSpec("flash_period_us", 1750, int, (401, 100_000)),
     SettingSpec("flash_delay_us", 200, int, (0, 20_000)),
     SettingSpec("camera_sync", "strobe", str, choices=("strobe", "delay")),
     SettingSpec("camera_delay_us", 2000, int, (0, 100_000)),
@@ -87,9 +90,12 @@ WATCH_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec("ball_hold_s", 120, int, (10, 600)),
 )
 WATCH_NAMES = frozenset(s.name for s in WATCH_SPECS)
-#: Protocol 4: the time after each flash in which the microphone is blanked (first value).
+#: Protocol 4: the microphone blank near each flash (first values).
+#: Firmware 0.6.1 adds ``mic_blank`` (0: the microphone is not blanked, the default) and
+#: changes the default of ``mic_blank_after_us`` from 1500 to 0 (controller link 9.5).
 MIC_BLANK_SPECS: tuple[SettingSpec, ...] = (
-    SettingSpec("mic_blank_after_us", 1500, int, (0, 20_000)),
+    SettingSpec("mic_blank_after_us", 0, int, (0, 20_000)),
+    SettingSpec("mic_blank", 0, int, (0, 1)),
 )
 #: Rule R11 with slack (contract section 7): watch_flash_div x period_us must be 101000 us or
 #: more (period_us = 1000000 / watch_hz, an integer). Exactly 10 flashes each second is refused.
@@ -106,8 +112,16 @@ def specs(proto: int = 4) -> tuple[SettingSpec, ...]:
 SPEC_BY_NAME = {s.name: s for s in specs(4)}
 
 
+#: The default flash pattern of firmware 0.5.0 and 0.4.0 (and 0.6.0): the simulators of
+#: protocol 3 and 2 use it. The synthetic sessions (protocol 3) thus keep their records.
+OLD_PATTERN: dict[str, int] = {"flash_count": 3, "flash_period_us": 1500}
+
+
 def default_settings(proto: int = 4) -> dict[str, Any]:
-    return {s.name: s.default for s in specs(proto)}
+    values = {s.name: s.default for s in specs(proto)}
+    if proto < 4:
+        values.update(OLD_PATTERN)
+    return values
 
 
 def ranges(proto: int = 4) -> dict[str, list[Any]]:

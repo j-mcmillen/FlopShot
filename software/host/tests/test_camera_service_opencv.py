@@ -1233,7 +1233,13 @@ def test_a_second_camera_that_does_not_take_its_mode_gets_the_usb_bandwidth_text
 
 @pytest.mark.parametrize("rotation", [0, 180])
 def test_the_layer_turns_the_grey_frames_by_the_rotation(rotation: int) -> None:
+    """The marker pixel of the fake camera (frame[0, 0]) is at the turned position.
+
+    The marker of the fake is 1 + (time in us) % 251: 1 to 251. The level of the frame is
+    set to 255, out of that range: the marker is never equal to the level (with the level
+    of the fake camera, 21, it was equal in 1 of 251 frames, and the test failed)."""
     device, usb = model_fake("0C45:636D")
+    device.level = lambda: 255.0  # type: ignore[method-assign]
     layer, _ = make_layer("DSHOW", device, usb=usb, rotation=rotation)
     layer.open()
     raw = read_frame(layer)
