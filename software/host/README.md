@@ -315,6 +315,8 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
 The command writes one new session folder of full swings with random shot data, in the shot record format. Each shot has 8 flashes, 1750 µs apart, 2 before the launch and 6 after it (`--flashes-before`, `--flashes-after`, `--flash-period`). `--flash-period` must be in the firmware range of `flash_period_us`, 401 µs to 100 000 µs; the pattern must also obey the strobe rules of the firmware (16 flashes or less, a gap of 400 µs or more after each flash, all flashes in 500 ms). The cameras are the rig of the model (camera B parallel to camera A, `--baseline` 0.10 m), not the decided arrangement: the shot sets with the profile `study` have the decided arrangement. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
 
+**More processor cores (`--workers`).** The renderer uses one processor core (NumPy, no GPU). `--workers N` renders the records of the session in `N` worker processes at the same time; `--workers auto` uses the number of processor cores less one, at most 4. The default is 1: all in one process, as before. The files are the same, bit for bit, for each number of workers: each camera of each record is one unit of work, and its noise seed comes from the seed of the record and the camera, not from a shared random generator. The records are written in their order by the main process. Each worker starts Python and NumPy again (1 s to 3 s) and uses memory (approximately 0.2 GB to 0.5 GB for a full-size image): use more than one worker for many records or for large images. Ctrl+C stops the workers.
+
 The option `--unit` selects the cameras. The same seed gives the same shot data for each unit.
 
 | `--unit` | The cameras |
@@ -333,7 +335,7 @@ For `--unit study` and `--unit measured`, the notes of `session.json` tell the u
 
     uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
                                [--profile default|study|study-7|all] [--size full|ci]
-                               [--scale S] [--count N]
+                               [--scale S] [--count N] [--workers N|auto]
     uv run flopshot-synth sets <output folder> --verify
     uv run flopshot-synth sets --list
 
@@ -347,6 +349,7 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 | `--profile` | The camera arrangement and the flash pattern. `default`: the rig of the model and the pattern of 3 flashes, 1500 µs apart (the firmware default until 12 December 2026). The name stays, but this profile is not the default. `study` (the default; the owner tests this pattern first): the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
 | `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
 | `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
+| `--workers` | The number of processes that render the images: a number, or `auto` (the processor cores less one, at most 4). Default: 1 (one process). One pool of workers renders the records of all the sessions of the run, one session after the other. The files and the hashes are the same for each number of workers (`flopshot-synth session`, option `--workers`). |
 | `--verify` | Check the sessions of the output folder. Make no sessions. |
 | `--manifest` | The manifest. Default: the manifest of the package (`flopshot/synth/sets/manifest.json`). |
 | `--write-manifest` | Put the hashes of the sessions of this run into the manifest. Only for the owner of the sets, after a change of the generator. |

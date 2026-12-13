@@ -28,6 +28,11 @@ No wall clock: all times come from ``SessionSpec.start_utc`` and the controller 
 shots. All random values come from ``SessionSpec.seed``. The same inputs give the same bytes
 in each file (the folder name uses the local time of the computer, as for a real session).
 
+``write_session(..., workers=N)`` renders the records in ``N`` worker processes
+(``flopshot.synth.parallel``): the same bytes, because the seed of each record comes from the
+session seed and the position of the record. The main process writes the records in their order
+(the controller lines and the radar noise stay in one process).
+
 API for the later tasks (V2-T4 shot sets, V2-T5 benchmark, V2-T7 session player):
 ``SessionSpec`` with a list of ``RecordSpec`` (``ShotSpec``, ``FlashPattern``, scene options,
 ``extra`` objects, the truth of the extra objects, an optional geometry for the record: a
@@ -39,7 +44,7 @@ takes a sequence of items, and a later item type joins ``_write_item``.
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -84,9 +89,10 @@ from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
+from flopshot.synth.parallel import CameraTask, RenderPool, camera_tasks, rig_key
 from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import SceneObject, Strobe
-from flopshot.synth.shot import ShotTruth, render_shot
+from flopshot.synth.shot import ShotTruth, SynthFrames, build_scene, render_shot, shot_truth
 from flopshot.synth.truth import GENERATOR, truth_json, truth_text
 
 #: The controller protocol of a synthetic session: 3 (firmware 0.5.0). Protocol 4 (firmware
@@ -281,6 +287,14 @@ def item_seed(session_seed: int, position: int) -> int:
     return int(_rng(session_seed, 2, position).integers(0, 2**31))
 
 
+def record_seed(spec: SessionSpec, position: int, rec: RecordSpec) -> int | None:
+    """The noise seed of the record at ``position``: None without noise, else its own seed or
+    ``item_seed``. It depends only on the record and its position (also with workers)."""
+    if not rec.noise:
+        return None
+    return rec.seed if rec.seed is not None else item_seed(spec.seed, position)
+
+
 def _session_id(seed: int) -> str:
     rng = _rng(seed, 1)
     return str(
@@ -432,8 +446,15 @@ def _open_shot(
 
 
 class _Writer:
-    def __init__(self, spec: SessionSpec, data_root: Path, on_record: ProgressHook | None):
+    def __init__(
+        self,
+        spec: SessionSpec,
+        data_root: Path,
+        on_record: ProgressHook | None,
+        pool: RenderPool | None = None,
+    ):
         self.spec = spec
+        self.pool = pool
         self.data_root = Path(data_root)
         self.on_record = on_record
         self.times = _Times(spec.start_utc, spec.controller_start_us)
@@ -503,8 +524,18 @@ class _Writer:
             link_log.write(t_hello, RECEIVED, dumps_record(self.hello))
             writer = StorageWriter(session.folder, session.events)
             records = []
-            for position, item in enumerate(spec.items):
-                records.append(self._write_item(session, writer, link_log, position, item))
+            rendered = None if self.pool is None else self.pool.frames(self._tasks())
+            try:
+                for position, item in enumerate(spec.items):
+                    frames = None
+                    if rendered is not None:
+                        frames = self._pool_frames(next(rendered), position, item)
+                    records.append(
+                        self._write_item(session, writer, link_log, position, item, frames)
+                    )
+            finally:
+                if rendered is not None:
+                    rendered.close()
             link_log.close()
             link_log = None
             end_ns = self.times.now_ns + END_AFTER_LAST_US * 1000
@@ -525,9 +556,10 @@ class _Writer:
         link_log: LinkLog,
         position: int,
         item: SessionItem,
+        frames: SynthFrames | None = None,
     ) -> SynthRecord:
         if isinstance(item, RecordSpec):
-            return self._write_record(session, writer, link_log, position, item)
+            return self._write_record(session, writer, link_log, position, item, frames)
         raise TypeError(f"cannot write a session item of type {type(item).__name__}")
 
     def _renderer(self) -> Renderer:
@@ -538,6 +570,51 @@ class _Writer:
             self.renderers[id(rig)] = r
         return r
 
+    def _tasks(self) -> Iterator[tuple[CameraTask, ...]]:
+        """The render tasks of each item for the workers (``write_session`` with workers): the
+        scene and the seed of ``render_shot`` in ``_write_record``."""
+        spec = self.spec
+        settings = spec.settings or RenderSettings()
+        key = rig_key(spec.rig, settings)
+        for position, rec in enumerate(spec.items):
+            if not isinstance(rec, RecordSpec):
+                raise TypeError(f"cannot write a session item of type {type(rec).__name__}")
+            scene = build_scene(
+                rec.shot,
+                rec.geometry or spec.geometry,
+                strobe=rec.strobe,
+                tee=rec.tee,
+                mat=rec.mat,
+                extra=tuple(rec.extra),
+                ball=rec.ball_object,
+            )
+            yield camera_tasks(
+                scene,
+                spec.rig,
+                rec.pattern.flashes(),
+                seed=record_seed(spec, position, rec),
+                settings=settings,
+                key=key,
+            )
+
+    def _pool_frames(
+        self,
+        results: tuple[tuple[np.ndarray, np.ndarray | None], ...],
+        position: int,
+        rec: RecordSpec,
+    ) -> SynthFrames:
+        """The frames of a record from the results of its tasks (in the order of ``CAMERAS``).
+        Only the images and the truth: the writer does not use the electrons."""
+        spec = self.spec
+        geometry = rec.geometry or spec.geometry
+        images = {cam: image for cam, (image, _) in zip(CAMERAS, results, strict=True)}
+        return SynthFrames(
+            images,
+            {},
+            shot_truth(rec.shot, geometry, spec.rig, rec.pattern),
+            rec.pattern.flashes(),
+        )
+
     def _write_record(
         self,
         session: Session,
@@ -545,6 +622,7 @@ class _Writer:
         link_log: LinkLog,
         position: int,
         rec: RecordSpec,
+        frames: SynthFrames | None = None,
     ) -> SynthRecord:
         spec, times = self.spec, self.times
         geometry = rec.geometry or spec.geometry
@@ -576,24 +654,21 @@ class _Writer:
             link_log.write(first_ns + k * step, RECEIVED, line)
         make_slots(open_shot, int(self.settings["radar_pre_ms"]))
 
-        seed = (
-            None
-            if not rec.noise
-            else (rec.seed if rec.seed is not None else item_seed(spec.seed, position))
-        )
-        frames = render_shot(
-            rec.shot,
-            geometry,
-            spec.rig,
-            rec.pattern,
-            seed=seed,
-            strobe=rec.strobe,
-            tee=rec.tee,
-            mat=rec.mat,
-            extra=tuple(rec.extra),
-            ball=rec.ball_object,
-            renderer=self._renderer(),
-        )
+        seed = record_seed(spec, position, rec)
+        if frames is None:
+            frames = render_shot(
+                rec.shot,
+                geometry,
+                spec.rig,
+                rec.pattern,
+                seed=seed,
+                strobe=rec.strobe,
+                tee=rec.tee,
+                mat=rec.mat,
+                extra=tuple(rec.extra),
+                ball=rec.ball_object,
+                renderer=self._renderer(),
+            )
         assert frames.truth is not None
         for slot in open_shot.slots:
             image = np.ascontiguousarray(frames.images[slot.camera])
@@ -667,7 +742,12 @@ class _Writer:
 
 
 def write_session(
-    spec: SessionSpec, data_root: Path, *, on_record: ProgressHook | None = None
+    spec: SessionSpec,
+    data_root: Path,
+    *,
+    on_record: ProgressHook | None = None,
+    workers: int = 1,
+    pool: RenderPool | None = None,
 ) -> SynthSession:
     """Write the synthetic session ``spec`` into ``data_root`` (a new session folder).
 
@@ -675,8 +755,19 @@ def write_session(
     is held from the start to the end: a second app cannot open the session while it is
     written. If an error stops the write, the session stays open (``end_utc`` null), as after
     a stop of the app, and the lock is released.
+
+    ``workers``: the number of processes that render the records (``flopshot.synth.parallel``).
+    1 (the default): all in this process. More: a ``RenderPool`` for this session. ``pool``: a
+    pool of the caller (for many sessions; ``workers`` is then not used). The files are the
+    same, bit for bit, for each number of workers. The records are written in their order, in
+    this process.
     """
-    return _Writer(spec, data_root, on_record).write()
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError("the number of workers must be a whole number, 1 or more")
+    if pool is not None or workers == 1:
+        return _Writer(spec, data_root, on_record, pool).write()
+    with RenderPool(workers) as own:
+        return _Writer(spec, data_root, on_record, own).write()
 
 
 __all__ = [
@@ -689,6 +780,7 @@ __all__ = [
     "SynthSession",
     "controller_lines",
     "item_seed",
+    "record_seed",
     "strobe_latency_us",
     "write_session",
 ]
