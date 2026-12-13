@@ -41,7 +41,7 @@ from flopshot.calibration.store import (
     save_record_movement,
     save_session_calibration,
     session_calibration_id_for,
-    session_calibration_state_active,
+    session_calibration_state_from,
     session_calibration_to_json,
     update_session_calibration_info,
     update_session_calibration_state,
@@ -163,12 +163,26 @@ class CalibrationManager:
         # Review F5 (b) of #202: the state "session calibration" is kept in session.json. A
         # session that the app opens again starts with the ball gate locked when the state was
         # active (the fixture can still be on the mat).
-        self.session_cal_active = session_calibration_state_active(core.session.info.extra)
+        # Review R1-N3: a value that is not valid locks the gate, with a warning.
+        active, problem = session_calibration_state_from(core.session.info.extra)
+        self.session_cal_active = active
+        #: The text of a value of session.json that is not valid (a warning at the start).
+        self.state_problem: str | None = problem
         #: True when the state came from session.json (a warning at the start).
         self.state_restored = self.session_cal_active
         # Review F5 (c): each start and each end of the state gets a new epoch. A presence
-        # result of an earlier epoch is not used.
+        # result of an earlier epoch is not used. Also each session calibration starts a new
+        # epoch (review R1-N1).
         self._state_epoch = 0
+        # Review R1-N1: the session calibration result that was made in this state (this
+        # epoch), and its fixture definition. The presence check uses only this result; else
+        # the rule without a result (at most one ball image in each frame). A result of an
+        # earlier state, or a restored result, can be of an older pose of the fixture.
+        self._state_scal: SessionCalibration | None = None
+        self._state_fdef: FixtureDefinition | None = None
+        # The calibration numbers of the solve jobs of this epoch that did not end. While
+        # one is in flight, no presence job starts and no presence result is used.
+        self._pending_solves: set[int] = set()
         self.solve_result: FixtureSolveResult | None = None
         #: The fixture definition of the newest session calibration (for the presence check).
         self.fixture_definition: FixtureDefinition | None = None
@@ -275,7 +289,9 @@ class CalibrationManager:
             )
         elif self.camera_problem:
             self.core.warn("calibration", self._problem_warning())
-        if self.state_restored:
+        if self.state_problem:
+            self.core.warn("calibration", self.state_problem)
+        elif self.state_restored:
             self.core.warn(
                 "calibration",
                 "The session calibration state of this session is active (session.json): the "
@@ -321,9 +337,14 @@ class CalibrationManager:
     def _change_state(self, active: bool) -> None:
         """Enter or leave the state "session calibration": a new epoch (F5 c), the gate, and
         the state in session.json (F5 b) when it changes."""
-        changed = active != self.session_cal_active
+        changed = active != self.session_cal_active or self.state_problem is not None
         self.session_cal_active = active
+        self.state_problem = None
         self._state_epoch += 1
+        # Review R1-N1: a new epoch has no result and no solve job of its own yet.
+        self._state_scal = None
+        self._state_fdef = None
+        self._pending_solves.clear()
         if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
             self.core.arm.ball_absent("session calibration")
         elif not active:
@@ -577,16 +598,32 @@ class CalibrationManager:
         # fail: it stays locked until the fixture is not in the image, or until the user
         # leaves the state with the button of the calibration window (owner decision of
         # 13 December 2026). The gate never opens earlier than before.
+        #
+        # Review F3 of #202: the identifier comes from the calibration number, which the core
+        # allocates here on its thread (never used again in the session), not from a scan for
+        # the files that the solve job writes later. Review R1-N4: the allocation (a folder on
+        # the disk) comes before the lock; a disk error refuses and leaves the gate as it was.
+        try:
+            cal_num = self.core.session.allocate_calibration()
+        except Exception as exc:
+            text = (
+                "Session calibration not started: the calibration record cannot be made in "
+                f"the session folder ({type(exc).__name__}: {exc}). Look at the disk and the "
+                "session folder."
+            )
+            self.core.error("calibration", text)
+            self.publish(text)
+            return
+        # Review R1-N1: a new epoch for this session calibration (also when the state was
+        # active already). No presence result is used until the solve job of this epoch ends.
         self.set_state(True)
+        self._pending_solves.add(cal_num)
+        epoch = self._state_epoch
         if fdef is None:
             self._warn_no_fixture(command)
         rotations = self.frame_rotations()
         created_dt = datetime.now(UTC)
         start_iso = _iso_utc(created_dt)
-        # Review F3 of #202: the identifier comes from the calibration number, which the core
-        # allocates here on its thread (never used again in the session), not from a scan for
-        # the files that the solve job writes later.
-        cal_num = self.core.session.allocate_calibration()
         sc_id = session_calibration_id_for(cal_num, created_dt)
 
         # Review F4 of #202: each frame has its own frame time (the watch frame time of the
@@ -674,7 +711,16 @@ class CalibrationManager:
             )
             return res, cal_num, fdef, geom
 
-        self.core._disk_jobs.submit(TAG_CAL_SOLVE, job)
+        def job_of_epoch() -> tuple[int, int, Any]:
+            """The epoch and the number go back to the core also when the solve fails, so
+            that the core knows that the solve job of the epoch ended (review R1-N1)."""
+            try:
+                return epoch, cal_num, job()
+            except Exception as exc:  # the core gives the error
+                log.exception("calibration: the solve job of calibration %s failed", cal_num)
+                return epoch, cal_num, exc
+
+        self.core._disk_jobs.submit(TAG_CAL_SOLVE, job_of_epoch)
 
     def mark_record(self, record: Any) -> None:
         """Issue #76 (review F12 of #202): a shot or missed-shot record gets the field
@@ -713,7 +759,11 @@ class CalibrationManager:
         if latest_ns == 0:
             return
 
-        if self.session_cal_active and not self._presence_in_flight:
+        if self.session_cal_active:
+            # Review R1-N1: no presence job while the solve job of this state is in flight:
+            # its result is not known yet, and the frames show the fixture of this state.
+            if self._presence_in_flight or self._pending_solves:
+                return
             cutoff = latest_ns - PRESENCE_WINDOW_NS
             fa = [im for t, im in self._lit_watch["a"] if t >= cutoff]
             fb = [im for t, im in self._lit_watch["b"] if t >= cutoff]
@@ -721,9 +771,10 @@ class CalibrationManager:
                 self._presence_in_flight = True
                 fa_use = list(fa[-PRESENCE_MIN_FRAMES:])
                 fb_use = list(fb[-PRESENCE_MIN_FRAMES:])
-                last_scal = self.session_calibration
+                # Only the result of this state (R1-N1); None: the rule without a result.
+                last_scal = self._state_scal
                 cam_cal = self._camera_values
-                fdef = self.fixture_definition
+                fdef = self._state_fdef
                 epoch = self._state_epoch
                 self.core._disk_jobs.submit(
                     TAG_CAL_PRESENCE,
@@ -824,13 +875,42 @@ class CalibrationManager:
 
         self.core.write_task(f"movement.json of record {number}", write)
 
+    def _current_movement_result(self, res: MovementCheckResult) -> bool:
+        """True if a movement check was made against the reference of the present session
+        calibration (review R2-N7 of #202). A result of an earlier reference is dropped."""
+        scal = self.session_calibration
+        return (
+            scal is not None
+            and scal.status != "fail"
+            and res.status.session_calibration_id == scal.session_calibration_id
+        )
+
     def on_job(self, done: JobDone) -> None:
         if done.tag == TAG_CAL_SOLVE:
-            if done.error is not None:
-                self.core.error("calibration", f"Session calibration failed: {done.error}")
-                self.publish(f"Session calibration error: {done.error}")
+            error: Any = done.error
+            job_epoch: int | None = None
+            outcome: Any = None
+            if error is None:
+                job_epoch, job_num, outcome = done.result
+                # The solve job of this epoch ended (also with an error): review R1-N1.
+                if job_epoch == self._state_epoch:
+                    self._pending_solves.discard(job_num)
+                if isinstance(outcome, BaseException):
+                    error = outcome
+            else:
+                # The wrapper does not raise; an error here is of the job lane. The solve
+                # jobs of this epoch stay pending: the state does not end by the presence
+                # check (the user can leave it with the button).
+                pass
+            if error is not None:
+                self.core.error("calibration", f"Session calibration failed: {error}")
+                self.publish(f"Session calibration error: {error}")
                 return
-            res, cal_num, fdef_used, geom = done.result
+            res, cal_num, fdef_used, geom = outcome
+            if job_epoch == self._state_epoch and res.calibration.status != "fail":
+                # The result of this state: the presence check uses it (review R1-N1).
+                self._state_scal = res.calibration
+                self._state_fdef = fdef_used
             self.solve_result = res
             self.fixture_definition = fdef_used
             self.session_calibration = res.calibration
@@ -879,8 +959,10 @@ class CalibrationManager:
             if done.error is not None:
                 return
             epoch, presence = done.result
-            if epoch != self._state_epoch:
-                return  # a result of an earlier state (review F5 c of #202)
+            if epoch != self._state_epoch or self._pending_solves:
+                # A result of an earlier state or of an earlier session calibration (review
+                # F5 c and R1-N1 of #202), or a solve job of this state is in flight.
+                return
             if presence == "absent" and self.session_cal_active:
                 self._change_state(False)
                 self.core.info(
@@ -891,6 +973,8 @@ class CalibrationManager:
         elif done.tag == TAG_CAL_MOVE:
             self._move_in_flight = False
             if done.error is not None or done.result is None:
+                return
+            if not self._current_movement_result(done.result):
                 return
             if done.result.status.movement == "moved" and self.movement_status.movement != "moved":
                 self.movement_status = done.result.status
@@ -904,6 +988,13 @@ class CalibrationManager:
             if done.error is not None or done.result is None:
                 return
             number, kind, res = done.result
+            if not self._current_movement_result(res):
+                # Review R2-N7: a check against the reference of an earlier session
+                # calibration. It does not latch "moved" on the new calibration, and the
+                # record gets no movement.json (the analysis then has "not_run" for the
+                # session calibration that applies).
+                log.info("calibration: movement check of record %s dropped (old reference)", number)
+                return
             mv = res.status
             if self.movement_status.movement == "moved":
                 mv = MovementStatus("moved", session_calibration_id=mv.session_calibration_id)
