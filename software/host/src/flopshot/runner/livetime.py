@@ -52,12 +52,15 @@ frame 30 ms and 34 ms after the camera trigger; task V12-T6 measures the full ti
 board), and the time from the event to the screen (see stage 7).
 
 **The group "slow wedge shots".** A shot is in this group if the club of the source record
-is a wedge (``WEDGE_CLUBS``) and the ball speed is below the speed at which two ball images
-of consecutive flashes touch: the ball diameter divided by the flash interval of the record
-(24.4 m/s with 1750 us). The ball speed is that of the analysis result if it has one, else
-that of the truth of the synthetic shot. The detector fits such ball images with the overlap
-fit (vision design, section 7.3, step 12), which takes more time. The owner accepted this
-time for now (issue #253): the group is in the report, but it does not count for the target.
+is a wedge (``WEDGE_CLUBS``) and the ball speed is below ``SLOW_MARGIN`` (1.05) times the
+speed at which two ball images of consecutive flashes touch: the ball diameter divided by the
+flash interval of the record (24.4 m/s with 1750 us; with the margin 25.6 m/s). The margin:
+the path of the ball is not parallel to the image, and the blur joins ball images that almost
+touch. The ball speed is that of the analysis result if it has one, else that of the truth of
+the synthetic shot. The analysis result does not tell if the overlap fit ran. The detector
+fits such ball images with the overlap fit (vision design, section 7.3, step 12), which takes
+more time. The owner accepted this time for now (issue #253): the group is in the report, but
+it does not count for the target.
 
 **OpenGolfSim.** The owner starts OpenGolfSim himself as a load on the computer. The tool
 sends nothing to it. Only with ``--opengolfsim-send HOST:PORT`` (the host and the port are
@@ -101,6 +104,8 @@ DEFAULT_DISTANCES_M = (0.5, 0.7)
 #: The clubs of the group "slow wedge shots".
 WEDGE_CLUBS = frozenset({"PW", "GW", "SW", "LW"})
 BALL_DIAMETER_M = 0.04267
+#: The margin of the speed limit of the group "slow wedge shots" (module text).
+SLOW_MARGIN = 1.05
 SLOW_GROUP = "slow wedge shots"
 #: The port of OpenGolfSim. The tool never uses it for its simulated controller.
 OPENGOLFSIM_PORT = 3111
@@ -226,7 +231,10 @@ def is_slow_wedge(
 ) -> bool:
     """The rule of the group "slow wedge shots" (module text). ``slow_speed_mps``: another
     speed limit (the option ``--slow-speed``)."""
-    limit = slow_speed_mps if slow_speed_mps is not None else overlap_speed_mps(flash_interval_us)
+    limit = slow_speed_mps
+    if limit is None:
+        touch = overlap_speed_mps(flash_interval_us)
+        limit = None if touch is None else SLOW_MARGIN * touch
     if club not in WEDGE_CLUBS or speed_mps is None or limit is None:
         return False
     return speed_mps < limit
@@ -967,7 +975,8 @@ def build_report(
             + (
                 f"{slow_speed_mps:g} m/s (the option --slow-speed)"
                 if slow_speed_mps is not None
-                else "the ball diameter (42.67 mm) divided by the flash interval of the record"
+                else f"{SLOW_MARGIN:g} x the ball diameter (42.67 mm) / the flash interval of "
+                "the record (25.6 m/s with 1750 us)"
             ),
         },
         "options": dict(options or {}),
@@ -1003,7 +1012,7 @@ def markdown(report: Mapping[str, Any]) -> str:
         f"Python {comp['python']}.",
         "- Load of all the processor cores during the run (this tool and all other programs): "
         f"{'not known' if load is None else f'{load:g} %'}.",
-        f"- Other programs: {report['note'] or 'no note (option --note)'}.",
+        f"- Other programs: {report['note'].rstrip('. ') or 'no note (option --note)'}.",
         "- OpenGolfSim output of the app during the measure: "
         f"{'ON (each shot was sent)' if report['opengolfsim_output'] else 'off (nothing sent)'}.",
         f"- Commit: {report['commit'] or 'not known'}. App {report['app_version']}. "
@@ -1274,7 +1283,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--slow-speed",
         type=float,
         help='another speed limit of the group "slow wedge shots", m/s (default: the ball '
-        "diameter divided by the flash interval, 24.4 m/s with 1750 us)",
+        "1.05 x the ball diameter / the flash interval: 25.6 m/s with 1750 us)",
     )
     p.add_argument(
         "--target", type=float, default=TARGET_S, help=f"the time target, s ({TARGET_S:g})"
@@ -1367,6 +1376,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = 1
     except KeyboardInterrupt:
         say("Ctrl+C: the run stops. The report has the shots that were measured.")
+        code = 1
+    except Exception as exc:  # the report keeps the sessions that were measured
+        say(f"ERROR   The run stopped: {type(exc).__name__}: {exc}")
         code = 1
     if not shots:
         say("ERROR   No shot was measured: no report.")

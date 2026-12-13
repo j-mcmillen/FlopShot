@@ -170,8 +170,11 @@ The user hits one ball each 10 s to 20 s. The app must be ready again approximat
 | Verdict on the screen | Less than 1 s after the impact (target) |
 | Write to the disk | 0.1 s to 0.5 s, in the storage writer |
 | Controller back in READY | `lockout_ms` (500 ms) after the controller sent the records: approximately 0.7 s to 1 s after the impact |
+| Shot data (the event `AnalysisWritten` of the live analysis, section 16.1) | Less than 2 s after the impact (first target, task V5-T4, issue #93) |
 
 The controller goes back to READY by itself. The app does not need to do something. The app must not hold the controller: the link reader reads all the time.
+
+**The time to the shot data (task V5-T4, issue #93).** After the write to the disk, a shot has these stages: the wait for the analysis of the shot before (none when the time between two shots is sufficient), the read of the record by the analysis thread, the calculation (`times.duration_ms` of `analysis.json`), the write of `analysis.json` by the storage writer, and the event `AnalysisWritten`. The user interface reads its events each 30 ms (`ui/bridge.py`), then it shows the shot data. The time test (`python -m flopshot.runner.livetime`; README of `software/host`, section "Time test of the live analysis") plays synthetic sessions of the full image size as live shots and measures each stage with one clock of the computer, from the impact of the played shot. `analysis.json` gets no new field for this. The time from a real camera to the computer and the time of the lines on the serial link are not in this measurement (task V12-T6 measures the full time with the board). The result that counts is the result on the capture computer while OpenGolfSim operates. The report shows the slow wedge shots apart (the ball images of a slow ball overlap, and their fit takes more time): they do not count for the target at this time (owner decision, issue #253).
 
 ### 7.2 Lost records and controller restart
 

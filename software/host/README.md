@@ -193,6 +193,67 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
 - `--no-live-analysis` switches it off.
 
+## Time test of the live analysis (issue #93)
+
+The time test measures the time from the impact of a shot to the moment when the app has the shot data (task V5-T4). The first target is less than 2 seconds. The result that counts is the result on the capture computer, while OpenGolfSim operates on it.
+
+    uv run python -m flopshot.runner.livetime --note "OpenGolfSim runs"
+
+The tool plays synthetic sessions as live shots, as `flopshot-record --sim --play` does (section "Play a synthetic session"): the simulated controller, the session player, the test cameras, the real core, the real storage writer and the real live analysis. It opens no serial port and no real camera, and it never arms a strobe. **It sends nothing to OpenGolfSim**: OpenGolfSim is only a load on the computer. Start OpenGolfSim yourself before the run.
+
+What occurs:
+
+1. The tool makes the sessions: 12 shots of each of the sets `full-driver`, `full-irons` and `full-wedges` at 0.5 m and at 0.7 m, with the full image size (1280 x 800). It keeps them in the folder of `--sets`. A later run does not make them again.
+2. It plays each session. The time between two shots is that of the session (15 s). Thus the default run takes approximately 20 minutes. `--every 8` gives a shot each 8 seconds.
+3. It writes the report: `live-time.md` (paste it into the issue), `live-time.json` and `live-time.csv` (one row for each shot), in the folder of `--output`. The last lines on the console give the folder. The played sessions are in the subfolder `played`.
+
+| Option | Meaning |
+| --- | --- |
+| `--set NAME[:COUNT]` | A set of `flopshot-synth sets`, with its number of shots. Give the option again, or names with commas, for more sets. Default: `full-driver`, `full-irons`, `full-wedges`. Example: `--set full-wedges:40`. |
+| `--count N` | The shots of each set and distance without its own count. Default: 12. The first 12 shots of `full-wedges` have 3 slow wedge shots; the first 24 have 5. |
+| `--distance` | The distances in metres, with commas. Default: `0.5,0.7`. |
+| `--profile` | The profile of the sets. Default: `study` (8 flashes). |
+| `--size` | `full` (the default): 1280 x 800 pixels, the real load. `ci`: 320 x 200, only to try the tool. |
+| `--sets FOLDER` | The folder of the rendered sets. Default: `FlopShot\live-time\sets` in the user folder. The sets of a count N are in `<FOLDER>\full-N`, in the layout of `flopshot-synth sets <folder> --count N`. Do not put this folder into the repository. |
+| `--sessions FOLDER` | Play these synthetic sessions (a session folder, or a folder with session folders) and render nothing. Then `--set`, `--count`, `--distance`, `--profile` and `--size` do not apply. |
+| `--workers N` | The processes that render the images. Default: 2. |
+| `--every S`, `--speed F` | A shot each S seconds, or the time of the session divided by F. Default: the time of the session (15 s). |
+| `--output FOLDER` | The folder of the report and of the played sessions. Default: `FlopShot\live-time\<date and time>` in the user folder. |
+| `--note TEXT` | A text for the report: the other programs that ran, for example `"OpenGolfSim runs on the practice range"`. |
+| `--slow-speed V` | Another speed limit of the group "slow wedge shots", in m/s. Default: 1.05 times the ball diameter divided by the flash interval of the record. |
+| `--target S` | The time target in seconds. Default: 2. |
+| `--opengolfsim-send HOST:PORT` | ALSO switch on the OpenGolfSim output of the app during the measure. **OpenGolfSim then plays each synthetic shot as a real shot**: use the practice range. The host and the port are mandatory (OpenGolfSim on the same computer: `127.0.0.1:3111`). The output sends the default spin for a shot without a spin value. Without this option the tool sends nothing. |
+
+**How the time is measured.** One clock: `time.perf_counter_ns()` of the computer. The impact is the impact of the played shot: `times.impact_us` of `truth.json` of the source record (for a set without the club head: `times.launch_us`, the time when the ball starts), moved into the clock of the simulated controller by the offset of the player. The stages of one shot:
+
+| Stage | From ... to | What is in it |
+| --- | --- | --- |
+| 1 `capture` | The impact to the event `RecordCompleted` | The radar window of the controller (`radar_post_ms` of the record), the lines of the shot (30 ms after the window in the simulator), the frames, the checks |
+| 2 `record` | To the event `RecordWritten` | The storage writer writes the record |
+| 3 `queue` | To the start of the analysis job | The wait for the analysis of the shot before. It is 0 when the time between two shots is sufficient. |
+| 4 `read` | To the start of the calculation | The analysis thread reads the record from the disk |
+| 5 `analysis` | The calculation | `times.duration_ms` of `analysis.json` |
+| 6 `result` | To the end of the write of `analysis.json` | The storage writer writes the result file |
+| 7 `event` | To the event `AnalysisWritten` at a listener of the app | The core handles the result of the writer. This is the moment "the shot data is available". |
+
+The total is the sum of the stages. Not in the total:
+
+- The time from a real camera to the computer. The test cameras give the frame 30 ms and 34 ms after the camera trigger. Task V12-T6 measures the full time with the board.
+- The time of the lines on a real serial link (the simulator sends them at once).
+- The screen. The user interface reads its events each 30 ms (`DRAIN_INTERVAL_MS` of `ui/bridge.py`), then it draws.
+- The load of the analysis code at the first shot of a session. The tool has loaded this code before the first shot. The report gives the time that a new Python process needs to load it.
+
+The tool has no hook in the app. Stages 1, 2 and 7 use the public events of the app. For the stages 3 to 6 the tool puts a wrapper around two functions of the `LiveAnalysis` object of its own app (`_one` and `_submit_write`); the wrappers only take times. `analysis.json` has no new field. The report also compares its times with the file: `created_utc` minus `times.impact_utc`.
+
+**How to read the report.** The top gives the result word, the computer (processor, cores, memory, system, Python; no name of the computer or of the user), the load of all the processor cores during the run, your note, the commit and the versions of the analysis. Then:
+
+- The table "Groups": one row for each set, and the row "slow wedge shots". Each row has the number of shots, the result words of the analysis (`ok`, `partial`, `failed`: a failed analysis can be fast), the median, the 90th percentile and the largest total time, the number of shots at 2 s or more, and `PASS` or `ABOVE TARGET`. A group passes when each of its shots has its shot data in less than 2 s.
+- **The slow wedge shots are shown apart, and they do not count for the result word.** A shot is in this group if the club of the source record is a wedge (`PW`, `GW`, `SW`, `LW`) and its ball speed is below 1.05 times the ball diameter divided by the flash interval (25.6 m/s with 1750 µs). Below the ball diameter divided by the flash interval (24.4 m/s) the ball images of two flashes touch; the margin is for a path that is not parallel to the image and for the blur. Then the detector uses the fit of ball images that overlap, which takes more time (vision design, section 7.3, step 12). The speed is that of the analysis result if it has one, else that of the truth. The owner accepted this time for now (issue #253 makes the fit faster).
+- A table of the stages for each group (median, 90th percentile, largest, in milliseconds).
+- The shots at 2 s or more, the shots without a result, the number of shots that waited for the analysis of the shot before, the warnings of the app, and all the shots.
+
+A number from another computer than the capture computer is not the result of the milestone.
+
 ## Camera probe (issue #26)
 
 The camera probe measures what the cameras can do with OpenCV on the capture computer. It does not need the controller board or the trigger cables.

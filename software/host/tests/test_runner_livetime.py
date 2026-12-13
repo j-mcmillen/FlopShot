@@ -1,0 +1,620 @@
+"""Tests of the time test of the live analysis (task V5-T4, issue #93; runner/livetime.py).
+
+No test has a limit for a time of the computer: a loaded computer must not fail them. The
+tests check that the tool measures each stage of each played shot in the right sequence, that
+the numbers agree, that the group "slow wedge shots" follows its rule, that the report has each
+part, and that the tool connects only to its own simulated controller.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from flopshot.runner import livetime as lt
+from flopshot.storage.results import check_analysis_object
+
+MS = 1_000_000  # nanoseconds
+
+
+def _shot(
+    number: int = 1,
+    *,
+    set_name: str = "full-wedges",
+    club: str | None = "PW",
+    speed: float | None = 40.0,
+    total_ms: int | None = 1000,
+    duration_ms: int = 600,
+    interval_us: int | None = 1750,
+) -> lt.ShotTimes:
+    """A shot with the times of the test: the calculation ends 100 ms before the event."""
+    shot = lt.ShotTimes(
+        session=f"{set_name}-0.50m-study",
+        set_name=set_name,
+        distance_m=0.5,
+        number=number,
+        source_record=number,
+        club=club,
+        flashes=8,
+        flash_interval_us=interval_us,
+        truth_speed_mps=speed,
+        impact_from="launch_us",
+        first_of_session=number == 1,
+        impact_ns=10_000 * MS,
+        trigger_ns=9_995 * MS,
+        started_ns=10_130 * MS,
+    )
+    shot.ball_speed_mps, shot.speed_from = speed, "analysis"
+    if total_ms is None:
+        return shot
+    end = shot.impact_ns + total_ms * MS
+    shot.complete_ns = shot.impact_ns + 140 * MS
+    shot.written_ns = shot.impact_ns + 160 * MS
+    shot.job_ns = shot.impact_ns + 161 * MS
+    shot.submit_ns = end - 100 * MS
+    shot.file_ns = end - 2 * MS
+    shot.event_ns = end
+    shot.jobs_before = 0
+    shot.result = "ok"
+    shot.duration_ms = duration_ms
+    shot.file_ms = (total_ms - 100) + 0.4
+    shot.versions = {"analysis_version": "0.6.0", "detector_version": "1.5.0"}
+    return shot
+
+
+SESSION = {
+    "session": "full-wedges-0.50m-study",
+    "set": "full-wedges-study",
+    "distance_m": 0.5,
+    "records": 3,
+    "played": 3,
+    "width": 1280,
+    "height": 800,
+    "seconds": 30.0,
+    "computer_load_percent": 40.0,
+    "process_cores": 0.5,
+    "end_errors": [],
+    "messages": ["warning analysis: an example warning"],
+}
+
+
+# ---------------------------------------------------------------- the rules
+
+
+def test_the_overlap_speed_is_the_ball_diameter_divided_by_the_flash_interval() -> None:
+    assert lt.overlap_speed_mps(1750) == pytest.approx(24.38, abs=0.01)
+    assert lt.overlap_speed_mps(1500) == pytest.approx(28.45, abs=0.01)
+    assert lt.overlap_speed_mps(2000) == pytest.approx(21.34, abs=0.01)
+    assert lt.overlap_speed_mps(None) is None and lt.overlap_speed_mps(0) is None
+
+
+@pytest.mark.parametrize(
+    ("club", "speed", "interval", "limit", "slow"),
+    [
+        ("LW", 19.0, 1750, None, True),
+        ("SW", 24.3, 1750, None, True),
+        ("LW", 25.5, 1750, None, True),  # the limit of 1750 us is 1.05 x 24.38 = 25.6 m/s
+        ("LW", 25.7, 1750, None, False),
+        ("LW", 25.7, 1500, None, True),  # the limit of 1500 us is 29.9 m/s
+        ("PW", 39.5, 1750, None, False),
+        ("DR", 19.0, 1750, None, False),  # not a wedge
+        ("7i", 19.0, 1750, None, False),
+        (None, 19.0, 1750, None, False),  # no club label
+        ("LW", None, 1750, None, False),  # no ball speed
+        ("LW", 19.0, None, None, False),  # no flash interval and no other limit
+        ("GW", 28.0, 1750, 30.0, True),  # the option --slow-speed
+        ("GW", 28.0, None, 30.0, True),
+        ("GW", 31.0, 1750, 30.0, False),
+    ],
+)
+def test_the_rule_of_the_slow_wedge_shots(
+    club: str | None, speed: float | None, interval: int | None, limit: float | None, slow: bool
+) -> None:
+    assert lt.is_slow_wedge(club, speed, interval, limit) is slow
+    shot = _shot(club=club, speed=speed, interval_us=interval)
+    assert lt.group_of(shot, limit) == (lt.SLOW_GROUP if slow else "full-wedges")
+
+
+def test_the_percentile_uses_linear_interpolation() -> None:
+    values = [4.0, 1.0, 3.0, 2.0]
+    assert lt.percentile(values, 0) == 1.0
+    assert lt.percentile(values, 50) == 2.5
+    assert lt.percentile(values, 90) == pytest.approx(3.7)
+    assert lt.percentile(values, 100) == 4.0
+    assert lt.percentile([7.0], 90) == 7.0
+    with pytest.raises(ValueError):
+        lt.percentile([], 50)
+
+
+def test_the_stages_of_a_shot_are_in_sequence_and_their_sum_is_the_total() -> None:
+    shot = _shot(total_ms=1000, duration_ms=600)
+    stages = shot.stages_ms()
+    assert stages is not None and list(stages) == list(lt.STAGES)
+    assert stages == {
+        "capture": 140.0,
+        "record": 20.0,
+        "queue": 1.0,
+        "read": 139.0,  # 900 - 161 - 600
+        "analysis": 600.0,
+        "result": 98.0,
+        "event": 2.0,
+    }
+    assert sum(stages.values()) == shot.total_ms() == 1000.0
+
+
+def test_a_rounded_duration_does_not_start_the_calculation_before_the_job() -> None:
+    # duration_ms is rounded: it can be longer than the time from the job to its end.
+    shot = _shot(total_ms=1000, duration_ms=740)
+    stages = shot.stages_ms()
+    assert stages is not None
+    assert stages["read"] == 0.0 and stages["analysis"] == 739.0
+    assert sum(stages.values()) == 1000.0
+
+
+def test_a_shot_without_its_result_event_has_no_stages() -> None:
+    shot = _shot(total_ms=None)
+    assert shot.complete is False and shot.stages_ms() is None and shot.total_ms() is None
+    row = lt.shot_row(shot, None)
+    assert row["total_ms"] is None and row["analysis_ms"] is None and row["result"] is None
+
+
+def test_parse_sets_gives_each_set_its_count() -> None:
+    assert lt.parse_sets(None, 12) == [(n, 12) for n in lt.DEFAULT_SETS]
+    assert lt.parse_sets(["full-driver:3,full-irons", "full-wedges:24"], 5) == [
+        ("full-driver", 3),
+        ("full-irons", 5),
+        ("full-wedges", 24),
+    ]
+    for bad in ("full-driver:x", "full-driver:0"):
+        with pytest.raises(lt.LiveTimeError):
+            lt.parse_sets([bad], 5)
+
+
+def test_the_drain_period_is_the_period_of_the_user_interface() -> None:
+    from flopshot.ui import bridge
+
+    assert bridge.DRAIN_INTERVAL_MS == lt.UI_DRAIN_MS
+
+
+# ---------------------------------------------------------------- OpenGolfSim: only when asked
+
+
+def test_the_opengolfsim_output_needs_a_host_and_a_port(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    parser = lt.build_parser()
+    assert parser.parse_args([]).opengolfsim_send is None  # the default: nothing is sent
+    assert parser.parse_args(["--opengolfsim-send", "127.0.0.1:4000"]).opengolfsim_send == (
+        "127.0.0.1",
+        4000,
+    )
+    for bad in ("127.0.0.1", "3111", ":3111", "127.0.0.1:", "127.0.0.1:0", "host:port"):
+        with pytest.raises(SystemExit):
+            parser.parse_args(["--opengolfsim-send", bad])
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--opengolfsim-send"])  # no default value
+    capsys.readouterr()
+
+
+def test_the_module_has_the_port_of_opengolfsim_only_as_the_refused_port() -> None:
+    source = Path(lt.__file__).read_text(encoding="utf-8")
+    code = source.split('"""', 2)[2]  # without the module text
+    lines = [line for line in code.splitlines() if "3111" in line]
+    assert len(lines) == 2  # the constant, and the example in the error text of the option
+    assert any(line.startswith("OPENGOLFSIM_PORT = 3111") for line in lines)
+    assert any("for example 127.0.0.1:3111" in line for line in lines)
+
+
+# ---------------------------------------------------------------- the report
+
+
+def _report(shots: list[lt.ShotTimes], **kwargs: Any) -> dict[str, Any]:
+    return lt.build_report(shots, [SESSION], note="OpenGolfSim runs", load_s=0.3, **kwargs)
+
+
+def test_the_slow_wedge_shots_are_a_group_that_does_not_count_for_the_target() -> None:
+    shots = [
+        _shot(1, set_name="full-driver", club="DR", speed=60.0, total_ms=1500),
+        _shot(2, set_name="full-driver", club="DR", speed=70.0, total_ms=1900),
+        _shot(1, club="PW", speed=40.0, total_ms=1200),
+        _shot(2, club="LW", speed=19.0, total_ms=3500),  # a slow wedge shot above the target
+        _shot(3, club="SW", speed=20.0, total_ms=1800),  # a slow wedge shot below the target
+    ]
+    report = _report(shots)
+    groups = report["groups"]
+    assert list(groups) == ["full-driver", "full-wedges", lt.SLOW_GROUP]  # the slow group last
+    assert [groups[n]["shots"] for n in groups] == [2, 1, 2]
+    assert groups["full-driver"]["verdict"] == "PASS"
+    assert groups["full-wedges"]["verdict"] == "PASS"
+    assert groups[lt.SLOW_GROUP]["verdict"] == "ABOVE TARGET"
+    assert groups[lt.SLOW_GROUP]["above_target"] == 1
+    assert groups[lt.SLOW_GROUP]["total"] == {
+        "n": 2,
+        "median_ms": 2650.0,
+        "p90_ms": 3330.0,
+        "largest_ms": 3500.0,
+    }
+    assert report["verdict"] == "PASS"  # the slow wedge shots do not count
+    text = lt.markdown(report)
+    assert "- Result: **PASS**" in text
+    assert (
+        f"| {lt.SLOW_GROUP} | 2 | ok 2 | 2.65 | 3.33 | 3.50 | 1 | ABOVE TARGET (not counted) |"
+        in text
+    )
+    assert "## Shots at 2 s or more: 1 of 5" in text
+
+
+def test_a_shot_of_another_group_above_the_target_gives_above_target() -> None:
+    shots = [
+        _shot(1, set_name="full-driver", club="DR", speed=60.0, total_ms=1500),
+        _shot(2, set_name="full-driver", club="DR", speed=70.0, total_ms=2000),  # the limit
+        _shot(1, club="PW", speed=40.0, total_ms=1200),
+    ]
+    report = _report(shots)
+    assert report["groups"]["full-driver"]["verdict"] == "ABOVE TARGET"
+    assert report["groups"]["full-driver"]["above_target"] == 1
+    assert report["groups"]["full-wedges"]["verdict"] == "PASS"
+    assert report["verdict"] == "ABOVE TARGET"
+    assert _report(shots, target_s=2.5)["verdict"] == "PASS"
+
+
+def test_a_shot_without_a_result_does_not_pass() -> None:
+    shots = [_shot(1, total_ms=1200), _shot(2, total_ms=None)]
+    report = _report(shots)
+    group = report["groups"]["full-wedges"]
+    assert (group["shots"], group["measured"], group["no_result"]) == (2, 1, 1)
+    assert group["results"] == {"no result": 1, "ok": 1}
+    assert group["verdict"] == "ABOVE TARGET" and report["verdict"] == "ABOVE TARGET"
+    assert "## Shots without a result event: 1" in lt.markdown(report)
+    assert _report([_shot(1, total_ms=None)])["verdict"] == "NO RESULT"
+
+
+def test_the_report_has_each_part(tmp_path: Path) -> None:
+    shots = [
+        _shot(1, set_name="full-driver", club="DR", speed=60.0, total_ms=1500),
+        _shot(1, club="PW", speed=40.0, total_ms=1200),
+        _shot(2, club="LW", speed=19.0, total_ms=3500),
+    ]
+    shots[2].jobs_before = 1
+    report = _report(shots, load_percent=42.5, options={"every_s": 8.0})
+    paths = lt.write_report(report, tmp_path / "out")
+    assert {p.name for p in paths.values()} == {lt.REPORT_MD, lt.REPORT_JSON, lt.REPORT_CSV}
+    text = paths["md"].read_text(encoding="utf-8")
+    for part in (
+        "# Time test of the live analysis (issue #93)",
+        "- Result: **PASS**",
+        "- Computer: ",
+        " cores, ",
+        "- Load of all the processor cores during the run (this tool and all other programs): "
+        "42.5 %.",
+        "- Other programs: OpenGolfSim runs.",
+        "- OpenGolfSim output of the app during the measure: off (nothing sent).",
+        "- Commit: ",
+        "analysis_version 0.6.0, detector_version 1.5.0",
+        "`time.perf_counter_ns()`",
+        "the event drain of the user interface (each 30 ms)",
+        f'Rule of the group "{lt.SLOW_GROUP}": the club of the source record is a wedge',
+        "## Sessions",
+        "| full-wedges-0.50m-study | 3 of 3 | 1280 x 800 | 30 | 40 | 0.5 |",
+        "## Groups",
+        "### full-driver: the stages (ms; n = 1)",
+        "### full-wedges: the stages (ms; n = 1)",
+        f"### {lt.SLOW_GROUP}: the stages (ms; n = 1)",
+        "| 5 analysis: calculation (duration_ms) | 600 | 600 | 600 |",
+        "| **Total: impact to shot data** | **3500** | **3500** | **3500** |",
+        "## Shots at 2 s or more: 1 of 3",
+        "## Wait for the analysis of the shot before",
+        "1 of 3 shots were written while an analysis ran or waited",
+        "in a new Python process on this computer that took 0.3 s",
+        "Check with the files: `created_utc` minus `times.impact_utc`",
+        "the difference is 0.4 ms (median) and 0.4 ms (largest) in 3 shots",
+        "## Warnings and errors of the app",
+        "- warning analysis: an example warning",
+        "## All shots",
+    ):
+        assert part in text, part
+    for stage in lt.STAGES:
+        assert f" {stage}: {lt.STAGE_TEXT[stage]} |" in text
+    data = json.loads(paths["json"].read_text(encoding="utf-8"))
+    assert data["format"] == lt.FORMAT and data["format_version"] == lt.FORMAT_VERSION
+    assert data["target_s"] == 2.0 and data["ui_drain_ms"] == 30
+    assert data["note"] == "OpenGolfSim runs" and data["opengolfsim_output"] is False
+    assert set(data["computer"]) == {"processor", "cores", "memory_gb", "system", "python"}
+    assert data["options"] == {"every_s": 8.0}
+    assert len(data["shots"]) == 3
+    with paths["csv"].open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [r["group"] for r in rows] == ["full-driver", "full-wedges", lt.SLOW_GROUP]
+    assert set(rows[0]) == set(data["shots"][0])
+    assert rows[2]["total_ms"] == "3500.0" and rows[2]["club"] == "LW"
+
+
+def test_the_load_of_the_computer_comes_from_two_readings() -> None:
+    assert lt.cpu_load_percent((100.0, 1000.0), (150.0, 1200.0)) == 75.0
+    assert lt.cpu_load_percent((100.0, 1000.0), (300.0, 1200.0)) == 0.0
+    assert lt.cpu_load_percent(None, (1.0, 2.0)) is None
+    assert lt.cpu_load_percent((1.0, 2.0), (1.0, 2.0)) is None
+    now = lt.cpu_times()
+    assert now is None or (0.0 <= now[0] <= now[1])
+
+
+# ---------------------------------------------------------------- a real run (size ci)
+
+
+@dataclass
+class Run:
+    code: int
+    cache: Path
+    output: Path
+    report: dict[str, Any]
+    text: str
+    connects: list[tuple[str, int]] = field(default_factory=list)
+
+
+def _record_connects(patch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
+    """Each address that a socket of this process connects to."""
+    connects: list[tuple[str, int]] = []
+    real_connect, real_connect_ex = socket.socket.connect, socket.socket.connect_ex
+
+    def connect(self: socket.socket, address: Any) -> Any:
+        connects.append((str(address[0]), int(address[1])))
+        return real_connect(self, address)
+
+    def connect_ex(self: socket.socket, address: Any) -> Any:
+        connects.append((str(address[0]), int(address[1])))
+        return real_connect_ex(self, address)
+
+    patch.setattr(socket.socket, "connect", connect)
+    patch.setattr(socket.socket, "connect_ex", connect_ex)
+    return connects
+
+
+def _read(output: Path) -> tuple[dict[str, Any], str]:
+    report = json.loads((output / lt.REPORT_JSON).read_text(encoding="utf-8"))
+    return report, (output / lt.REPORT_MD).read_text(encoding="utf-8")
+
+
+@pytest.fixture(scope="module")
+def run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Run]:
+    """One run of the tool: 2 driver shots and 2 wedge shots of the size ``ci`` at 0.6 m.
+    With the speed limit 30 m/s the second wedge shot (GW, 28.0 m/s) is a slow wedge shot."""
+    root = tmp_path_factory.mktemp("livetime")
+    cache, output = root / "sets", root / "out"
+    args = ["--size", "ci", "--set", "full-driver", "--set", "full-wedges", "--count", "2"]
+    args += ["--distance", "0.6", "--every", "1", "--slow-speed", "30", "--workers", "1"]
+    args += ["--sets", str(cache), "--output", str(output), "--note", "a test"]
+    with pytest.MonkeyPatch.context() as patch:
+        connects = _record_connects(patch)
+        code = lt.main(args)
+    report, text = _read(output)
+    yield Run(code, cache, output, report, text, connects)
+
+
+def test_the_run_measures_each_stage_of_each_played_shot_in_sequence(run: Run) -> None:
+    assert run.code == 0
+    rows = run.report["shots"]
+    assert [(r["set"], r["record"]) for r in rows] == [
+        ("full-driver", 1),
+        ("full-driver", 2),
+        ("full-wedges", 1),
+        ("full-wedges", 2),
+    ]
+    marks = ("complete", "written", "job", "calculation_end", "file", "event")
+    for r in rows:
+        assert r["result"] in ("ok", "partial", "failed")
+        assert r["verdict"] == "pass" and r["distance_m"] == 0.6
+        assert r["flashes"] == 8 and r["flash_interval_us"] == 1750  # the profile study
+        assert r["impact_from"] == "launch_us"  # these sets have no contact phase
+        # The sequence of the times after the impact.
+        at = [0.0, *(r[f"{name}_at_ms"] for name in marks)]
+        assert all(b >= a for a, b in zip(at, at[1:], strict=False)), at
+        assert r["shot_record_at_ms"] <= r["complete_at_ms"]
+        # Each stage, and their sum.
+        stages = [r[f"{name}_ms"] for name in lt.STAGES]
+        assert all(v >= 0.0 for v in stages), stages
+        assert sum(stages) == pytest.approx(r["total_ms"], abs=0.01)
+        assert r["total_ms"] == r["event_at_ms"]
+        # The calculation is times.duration_ms (rounded to 1 ms), and it is in the total.
+        assert isinstance(r["duration_ms"], int) and r["duration_ms"] > 0
+        assert r["analysis_ms"] == pytest.approx(r["duration_ms"], abs=1.0)
+        assert r["total_ms"] >= r["duration_ms"] - 1.0
+        # The file has the impact that the analysis found and the UTC clock: the same time
+        # within a wide limit (not a time limit of the computer).
+        assert r["file_created_minus_impact_utc_ms"] == pytest.approx(
+            r["calculation_end_at_ms"], abs=100.0
+        )
+    assert [r["first_of_session"] for r in rows] == [True, False, True, False]
+
+
+def test_the_run_puts_the_slow_wedge_shot_in_its_group(run: Run) -> None:
+    rows = run.report["shots"]
+    assert [r["club"] for r in rows] == ["DR", "DR", "PW", "GW"]
+    assert [r["group"] for r in rows] == [
+        "full-driver",
+        "full-driver",
+        "full-wedges",
+        lt.SLOW_GROUP,
+    ]
+    assert rows[3]["ball_speed_mps"] == pytest.approx(28.0, abs=0.5)
+    assert rows[3]["speed_from"] in ("analysis", "truth")
+    groups = run.report["groups"]
+    assert list(groups) == ["full-driver", "full-wedges", lt.SLOW_GROUP]
+    assert [groups[n]["shots"] for n in groups] == [2, 1, 1]
+    assert run.report["slow_group"]["slow_speed_mps"] == 30.0
+    assert "is below 30 m/s (the option --slow-speed)" in run.text
+    # The result word of the report is a word of the three verdicts: no assert on the time.
+    assert run.report["verdict"] in ("PASS", "ABOVE TARGET")
+
+
+def test_the_run_writes_the_report_and_keeps_the_played_sessions(run: Run) -> None:
+    for name in (lt.REPORT_MD, lt.REPORT_JSON, lt.REPORT_CSV):
+        assert (run.output / name).is_file()
+    assert "## All shots" in run.text and "- Other programs: a test." in run.text
+    assert [s["session"] for s in run.report["sessions"]] == [
+        "full-driver-0.60m-study",
+        "full-wedges-0.60m-study",
+    ]
+    for s in run.report["sessions"]:
+        assert (s["played"], s["records"], s["width"], s["height"]) == (2, 2, 320, 200)
+        assert s["end_errors"] == []
+    assert run.report["versions"]["calibration_id"] == ["synthetic"]
+    # No new field and no format change: each live result obeys the check of the format, and
+    # the report has its duration_ms.
+    files = sorted((run.output / "played").glob("*/records/*_shot/analysis.json"))
+    assert len(files) == 4
+    durations = []
+    for path in files:
+        obj = json.loads(path.read_text(encoding="utf-8"))
+        assert check_analysis_object(obj) == [] and obj["origin"] == "live"
+        durations.append(obj["times"]["duration_ms"])
+    assert sorted(durations) == sorted(r["duration_ms"] for r in run.report["shots"])
+
+
+def test_the_report_has_no_folder_of_the_computer(run: Run) -> None:
+    for text in (run.text, json.dumps(run.report), (run.output / lt.REPORT_CSV).read_text("utf-8")):
+        assert str(run.output) not in text and str(run.cache) not in text
+        assert str(Path.home()) not in text
+
+
+def test_the_run_connects_only_to_its_simulated_controller(run: Run) -> None:
+    assert run.report["opengolfsim_output"] is False
+    assert "OpenGolfSim output of the app during the measure: off (nothing sent)." in run.text
+    assert run.connects  # the link to the simulated controller is a TCP connection
+    assert {host for host, _ in run.connects} == {"127.0.0.1"}
+    ports = {port for _, port in run.connects}
+    assert lt.OPENGOLFSIM_PORT not in ports
+    assert len(ports) == 2  # one simulated controller for each played session
+
+
+def test_the_sets_are_not_rendered_again(run: Run) -> None:
+    said: list[str] = []
+    sources = lt.make_sets(
+        run.cache,
+        [("full-driver", 2), ("full-wedges", 2)],
+        distances=[0.6],
+        profile="study",
+        size="ci",
+        workers=1,
+        say=said.append,
+    )
+    assert said == [
+        "full-driver-0.60m-study: 2 shots, from the folder of the sets.",
+        "full-wedges-0.60m-study: 2 shots, from the folder of the sets.",
+    ]
+    assert [(s.set_name, s.distance_m) for s in sources] == [
+        ("full-driver", 0.6),
+        ("full-wedges", 0.6),
+    ]
+    found = lt.find_sessions([run.cache])
+    assert sorted(s.folder for s in found) == sorted(s.folder for s in sources)
+    with pytest.raises(lt.LiveTimeError):
+        lt.find_sessions([run.cache / "ci-2" / "study" / "full-irons"])
+    with pytest.raises(lt.LiveTimeError):
+        lt.make_sets(
+            run.cache,
+            [("no-set", 2)],
+            distances=[0.6],
+            profile="study",
+            size="ci",
+            workers=1,
+            say=said.append,
+        )
+
+
+class Receiver:
+    """A TCP receiver of the test on a free local port (never the port of OpenGolfSim). It
+    answers each shot as OpenGolfSim does."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, Any]] = []
+        self._stop = threading.Event()
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.bind(("127.0.0.1", 0))
+        self._sock.listen(4)
+        self._sock.settimeout(0.1)
+        self.port = int(self._sock.getsockname()[1])
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            threading.Thread(target=self._read, args=(conn,), daemon=True).start()
+
+    def _read(self, conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(0.1)
+            buf = b""
+            while not self._stop.is_set():
+                try:
+                    chunk = conn.recv(4096)
+                except TimeoutError:
+                    continue
+                except OSError:
+                    return
+                if not chunk:
+                    return
+                buf += chunk
+                while b"\n" in buf:
+                    raw, buf = buf.split(b"\n", 1)
+                    try:
+                        obj = json.loads(raw.decode("utf-8"))
+                    except ValueError:
+                        continue
+                    self.messages.append(obj)
+                    if obj.get("type") == "shot":
+                        echo = json.dumps({"type": "shot", "shot": obj["shot"]})
+                        conn.sendall((echo + "\n").encode("utf-8"))
+
+    def close(self) -> None:
+        self._stop.set()
+        self._sock.close()
+        self._thread.join(2.0)
+
+
+def test_with_the_option_the_shots_go_to_the_given_port_only(run: Run, tmp_path: Path) -> None:
+    """``--opengolfsim-send`` with the port of a receiver of the test, and ``--sessions`` with
+    a session of the run before (no render)."""
+    (source,) = [s for s in lt.find_sessions([run.cache]) if "full-driver" in s.folder.name]
+    receiver = Receiver()
+    assert receiver.port != lt.OPENGOLFSIM_PORT
+    output = tmp_path / "out"
+    args = ["--sessions", str(source.folder), "--every", "1", "--output", str(output)]
+    args += ["--opengolfsim-send", f"127.0.0.1:{receiver.port}"]
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            connects = _record_connects(patch)
+            assert lt.main(args) == 0
+    finally:
+        receiver.close()
+    report, text = _read(output)
+    assert report["opengolfsim_output"] is True
+    assert "OpenGolfSim output of the app during the measure: ON (each shot was sent)." in text
+    assert report["options"]["given_sessions"] is True and report["options"]["sets"] is None
+    # The set and the distance come from the session (the synthetic mark and the truth).
+    rows = report["shots"]
+    assert [(r["set"], r["distance_m"], r["club"]) for r in rows] == [
+        ("full-driver-study", 0.6, "DR"),
+        ("full-driver-study", 0.6, "DR"),
+    ]
+    for r in rows:
+        assert sum(r[f"{name}_ms"] for name in lt.STAGES) == pytest.approx(r["total_ms"], abs=0.01)
+    shots = [m for m in receiver.messages if m.get("type") == "shot"]
+    assert 1 <= len(shots) <= 2  # the last shot has 1 s at the session end
+    assert {host for host, _ in connects} == {"127.0.0.1"}
+    ports = {port for _, port in connects}
+    assert receiver.port in ports and lt.OPENGOLFSIM_PORT not in ports
+    assert len(ports) == 2  # the simulated controller and the receiver
