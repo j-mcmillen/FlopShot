@@ -2020,7 +2020,7 @@ What a small part can show, and what it cannot show:
 - Rule 3 finds a change of the status (all values `estimated` passes rules 1 and 2). Its limit is a number of this branch: increase it when the analysis gives more `measured` values.
 - Only the full run shows "95 of 100" for each set.
 - The 48 shots of part `ci` are the first 2 shots of each set of part `full` (the same seeds): on the branch of task V4-T7 the values of the 48 shots were the same in the two parts.
-- Time of part `ci` on the development PC (8 threads, other work at the same time): 91 s with 4 processes, the sets included. The time on the GitHub runner was not measured.
+- Time of part `ci` on the development PC (8 threads, with much other work at the same time), the sets included, 4 processes: 91 s in the first measurement; 267 s, 301 s and 314 s in three runs after the review of pull request #229 (the computer was more loaded). The time on the GitHub runner was not measured.
 
 ### 12.6 Tests
 
