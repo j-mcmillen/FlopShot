@@ -2,8 +2,8 @@
 issue #75).
 
 Issue #75 tells the calibration tool to "select a flat target that the user can print". The
-type of target is not selected yet. This module gives two types with parameters (a decision
-for the owner and for task V3-T1):
+owner selected a ChArUco board on 11 December 2026 (``Charuco``, the target of the
+calibration tool ``flopshot.calibration``). The two first types stay for other tests:
 
 - ``Chessboard``: ``cols`` x ``rows`` squares; the target points are the inner corners,
   ``(cols - 1) x (rows - 1)``, as OpenCV ``findChessboardCorners`` gives them.
@@ -31,6 +31,7 @@ from typing import Any
 
 import numpy as np
 
+from flopshot.calibration.board import DEFAULT_BOARD, BoardSpec, board_pattern
 from flopshot.synth.camera import CAMERAS, Cam, StereoRig
 from flopshot.synth.flash import Flash
 from flopshot.synth.objects.common import image_point, in_image, mat, num, vec
@@ -146,7 +147,39 @@ class CircleGrid:
         }
 
 
-TargetLayout = Chessboard | CircleGrid
+@dataclass(frozen=True, slots=True)
+class Charuco:
+    """A ChArUco board (owner decision of 11 December 2026, issue #75): the board of
+    ``flopshot.calibration.board.BoardSpec``, with the marker bits of OpenCV, so that
+    ``cv2.aruco`` detects the rendered markers.
+
+    The target frame is the board frame of OpenCV (``flopshot.calibration.board``): the origin
+    is the outer corner of the squares at the top left, not the first target point. The target
+    points are the inner corners in the order of their identifiers.
+    """
+
+    spec: BoardSpec = DEFAULT_BOARD
+
+    @property
+    def kind(self) -> str:
+        return "charuco"
+
+    def points_target_m(self) -> np.ndarray:
+        return self.spec.corner_points_m()
+
+    def board_m(self) -> tuple[float, float, float, float]:
+        w, h = self.spec.size_m
+        m = self.spec.margin_m
+        return (-m, -m, w + m, h + m)
+
+    def dark(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        return board_pattern(self.spec).dark(x, y)
+
+    def json(self) -> dict[str, Any]:
+        return self.spec.json()
+
+
+TargetLayout = Chessboard | CircleGrid | Charuco
 
 
 def target_pose(
