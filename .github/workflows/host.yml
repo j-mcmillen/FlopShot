@@ -1,24 +1,65 @@
 name: Capture app checks
 
+# The checks of a pull request and of a push to main (software/host/README.md, section "The tiers
+# of the tests"):
+# - "light": lint, format and the light tests (pytest -m light). Always.
+# - "changed": all tests of the test files that can see a changed file, in up to 4 groups that run
+#   at the same time. tests/tiers.py selects the files from the imports.
+# - "checks": the result of the two. Use this one as the required check of a branch rule.
+# All tests run each day on main: workflow "Capture app full tests" (host-full.yml).
+
 on:
   pull_request:
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "software/docs/shot-record-format.md"
+      - "software/firmware/main/main.c"
+      - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
   push:
     branches: [main]
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "software/docs/shot-record-format.md"
+      - "software/firmware/main/main.c"
+      - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
 
 permissions:
   contents: read
 
 jobs:
-  checks:
+  plan:
+    name: Select the test files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+      count: ${{ steps.select.outputs.count }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The version of the app (pyproject.toml, requires-python): tiers.py parses its sources.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Select
+        id: select
+        env:
+          # A pull request: the changes against its base branch. A push to main: the changes of
+          # the push. Without a commit to compare with, tiers.py selects all test files.
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: python software/host/tests/tiers.py select --base "$BASE" --shards 4 --github
+
+  light:
+    name: Light (lint, format, light tests)
     runs-on: windows-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: software/host
@@ -31,7 +72,49 @@ jobs:
         run: uv run ruff check
       - name: Format
         run: uv run ruff format --check
-      - name: Tests
-        run: uv run pytest
+      - name: Light tests
+        run: uv run pytest -m light
       - name: Environment
         run: uv run flopshot --env
+
+  changed:
+    name: Changed (${{ matrix.name }})
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    defaults:
+      run:
+        working-directory: software/host
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: uv sync --locked
+      - name: Tests of the selected files
+        env:
+          FILES: ${{ matrix.files }}
+        # The file names have no spaces: the split gives one argument for each file.
+        run: uv run pytest ($env:FILES -split ' ')
+
+  checks:
+    name: checks
+    needs: [plan, light, changed]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Result of the light tests and of the changed tests
+        env:
+          PLAN: ${{ needs.plan.result }}
+          LIGHT: ${{ needs.light.result }}
+          CHANGED: ${{ needs.changed.result }}
+        run: |
+          echo "plan: $PLAN, light: $LIGHT, changed: $CHANGED"
+          # "changed" is skipped when the change selects no test file.
+          [ "$PLAN" = "success" ] && [ "$LIGHT" = "success" ] || exit 1
+          [ "$CHANGED" = "success" ] || [ "$CHANGED" = "skipped" ] || exit 1
