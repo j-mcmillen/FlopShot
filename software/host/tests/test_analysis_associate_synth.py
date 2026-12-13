@@ -290,6 +290,30 @@ def test_the_study_profile_at_0_5_m_works_on_rendered_frames(profile, shot_name,
     assert out.good == out.total and not out.ambiguous, out.lines
 
 
+@pytest.mark.parametrize("shot_name", ["driver-56", "driver-60"])
+def test_the_rivals_of_a_saturated_ball_at_rest_are_shifts_of_the_flash_numbers(shot_name):
+    # Issue #231 (section 8.8): the step gives the rival assignments in
+    # ``Association.rivals``. For the drivers of the study profile at 0.5 m each rival has the
+    # same images in each camera, each flash number moved by the same number of flashes (one
+    # or more flashes at rest more or less), and the same ball at rest.
+    _, result = _run("study", 0.5, shot_name)
+    assert result.reasons == ("rival",)
+    assert result.rivals and result.rivals_complete
+    for rival in result.rivals:
+        assert rival.flashes_at_rest is None and rival.rivals == ()
+        shifts = set()
+        for cam in ("a", "b"):
+            assert rival.at_rest[cam] is not None
+            assert rival.at_rest[cam].obs is result.at_rest[cam].obs
+            mine = {id(m.obs): m.flash for m in result.moving[cam]}
+            theirs = {id(m.obs): m.flash for m in rival.moving[cam]}
+            assert mine.keys() == theirs.keys()
+            shifts |= {theirs[k] - mine[k] for k in mine}
+        assert len(shifts) == 1 and shifts != {0}, shifts
+        (shift,) = shifts
+        assert {p.flash for p in rival.pairs} == {p.flash + shift for p in result.pairs}
+
+
 @pytest.mark.parametrize(("profile", "at_least"), [("study", 12), ("study-7", 10)])
 def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images(profile, at_least):
     out, result = _run(profile, 0.7, "driver-56", drop=4)

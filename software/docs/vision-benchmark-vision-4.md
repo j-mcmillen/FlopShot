@@ -9,18 +9,18 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | Item | Value |
 | --- | --- |
 | Part | `full`: The full run: all the shots of the sets of full swings and of the difficult sets, full size. |
-| Versions | analysis 0.4.0, settings 0.7.0, detector classic 1.4.0 (3000 shots) |
-| Commit | `e8d5fdfb1ddd82620f56d1af34c20218547e7aa4` |
-| Date (UTC) | 2026-12-13T02:32:14Z |
+| Versions | analysis 0.5.0, settings 0.8.0, detector classic 1.4.0 (3000 shots) |
+| Commit | `50dc81160a359117504a2195c26a18055c952069` |
+| Date (UTC) | 2026-12-13T14:42:08Z |
 | Profiles | `study`, `study-7` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 3000 |
 | Sessions | 36 of 36 |
 | Sets and seeds (set seed, session seeds) | `difficult-glare` 72105 (sessions 721051000, 721051200, 721052000, 721052200); `difficult-out` 72107 (sessions 721071000, 721071200, 721072000, 721072200); `difficult-round` 72106 (sessions 721061000, 721061200, 721062000, 721062200); `full-driver` 72001 (sessions 720011000, 720011200, 720012000, 720012200); `full-hybrids` 72003 (sessions 720031000, 720031200, 720032000, 720032200); `full-irons` 72004 (sessions 720041000, 720041200, 720042000, 720042200); `full-wedges` 72005 (sessions 720051000, 720051200, 720052000, 720052200); `full-woods` 72002 (sessions 720021000, 720021200, 720022000, 720022200); `tee-offset` 72102 (sessions 721021000, 721021200, 721022000, 721022200) |
-| Time | 3488 s on 4 processes (analysis 13871 s; render 23891 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
+| Time | 4947 s on 3 processes (analysis 14637 s; render 23891 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
 | Platform | Windows AMD64, Python 3.13.18 |
-| Command | `flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 4` |
+| Command | `flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3` |
 
 ## 2. Result against the targets
 
@@ -32,50 +32,50 @@ The targets (vision-plan.md section 5, Vision 4): ball speed error less than 1 %
 - Measured outside: shots with a `measured` value from the two cameras outside its limit (must be 0).
 - Complete when: "yes" for the sets of full swings; the difficult sets are reported only.
 
-**Result:** reading (b) obeys "95 of 100" in 5 of 24 rows of the "Complete when" (reading (a): 20 of 24). Shots with a `measured` value outside its limit: 0.
+**Result:** reading (b) obeys "95 of 100" in 9 of 24 rows of the "Complete when" (reading (a): 20 of 24). Shots with a `measured` value outside its limit: 0.
 
 | Profile | D | Set | Shots | Two cameras | One camera | No result | (a) all three | (b) all three | (b) speed / VLA / HLA | Measured outside | Required | (a) | (b) | Complete when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 8 | 8 / 8 / 8 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 18 | 18 / 18 / 18 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 30 | 30 / 30 / 30 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 38 | 38 / 38 / 38 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `full-wedges` | 100 | 81 | 11 | 8 | 81 | 65 | 68 / 68 / 65 | 0 | 95 | fail | fail | yes |
-| `study` | 0.5 m | `tee-offset` | 100 | 96 | 2 | 2 | 96 | 39 | 40 / 40 / 39 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `difficult-glare` | 50 | 47 | 3 | 0 | 47 | 17 | 21 / 21 / 17 | 0 | 48 | fail | fail | no |
-| `study` | 0.5 m | `difficult-round` | 50 | 46 | 3 | 1 | 46 | 22 | 24 / 24 / 22 | 0 | 48 | fail | fail | no |
-| `study` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 15 | 15 / 15 / 15 | 0 | 48 | pass | fail | no |
-| `study` | 0.5 m | **all full swings** | 600 | 577 | 13 | 10 | 577 | 198 | 202 / 202 / 198 | 0 | 570 | pass | fail | yes |
-| `study` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 92 | 92 / 92 / 92 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 94 | 94 / 94 / 94 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 91 | 91 / 91 / 91 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 93 | 93 / 93 / 93 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 94 | 94 / 94 / 94 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `full-wedges` | 100 | 81 | 11 | 8 | 81 | 70 | 74 / 74 / 70 | 0 | 95 | fail | fail | yes |
+| `study` | 0.5 m | `tee-offset` | 100 | 96 | 2 | 2 | 96 | 93 | 94 / 94 / 93 | 0 | 95 | pass | fail | yes |
+| `study` | 0.5 m | `difficult-glare` | 50 | 47 | 3 | 0 | 47 | 40 | 45 / 45 / 40 | 0 | 48 | fail | fail | no |
+| `study` | 0.5 m | `difficult-round` | 50 | 46 | 3 | 1 | 46 | 39 | 43 / 43 / 39 | 0 | 48 | fail | fail | no |
+| `study` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 47 | 47 / 47 / 47 | 0 | 48 | pass | fail | no |
+| `study` | 0.5 m | **all full swings** | 600 | 577 | 13 | 10 | 577 | 535 | 540 / 540 / 535 | 0 | 570 | pass | fail | yes |
+| `study` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 95 | 95 / 95 / 95 | 0 | 95 | pass | pass | yes |
 | `study` | 0.7 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 96 | 96 / 96 / 96 | 0 | 95 | pass | pass | yes |
 | `study` | 0.7 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 99 | 99 / 99 / 99 | 0 | 95 | pass | pass | yes |
-| `study` | 0.7 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 96 | 96 / 96 / 96 | 0 | 95 | pass | pass | yes |
+| `study` | 0.7 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 97 | 97 / 97 / 97 | 0 | 95 | pass | pass | yes |
 | `study` | 0.7 m | `full-wedges` | 100 | 80 | 7 | 13 | 80 | 74 | 80 / 80 / 74 | 0 | 95 | fail | fail | yes |
-| `study` | 0.7 m | `tee-offset` | 100 | 96 | 3 | 1 | 96 | 85 | 88 / 88 / 85 | 0 | 95 | pass | fail | yes |
+| `study` | 0.7 m | `tee-offset` | 100 | 96 | 3 | 1 | 96 | 93 | 96 / 96 / 93 | 0 | 95 | pass | fail | yes |
 | `study` | 0.7 m | `difficult-glare` | 50 | 49 | 1 | 0 | 49 | 38 | 49 / 49 / 38 | 0 | 48 | pass | fail | no |
-| `study` | 0.7 m | `difficult-round` | 50 | 47 | 1 | 2 | 47 | 34 | 41 / 41 / 34 | 0 | 48 | fail | fail | no |
-| `study` | 0.7 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 47 | 47 / 47 / 47 | 0 | 48 | pass | fail | no |
-| `study` | 0.7 m | **all full swings** | 600 | 576 | 10 | 14 | 576 | 542 | 551 / 551 / 542 | 0 | 570 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-driver` | 100 | 100 | 0 | 0 | 97 | 16 | 16 / 16 / 16 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 34 | 34 / 34 / 34 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 42 | 42 / 42 / 42 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 56 | 56 / 56 / 56 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-wedges` | 100 | 96 | 3 | 1 | 94 | 85 | 85 / 85 / 85 | 0 | 95 | fail | fail | yes |
-| `study-7` | 0.5 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 55 | 57 / 57 / 55 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `difficult-glare` | 50 | 50 | 0 | 0 | 50 | 25 | 28 / 28 / 25 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.5 m | `difficult-round` | 50 | 49 | 1 | 0 | 47 | 23 | 27 / 27 / 23 | 0 | 48 | fail | fail | no |
-| `study-7` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 17 | 17 / 17 / 17 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.5 m | **all full swings** | 600 | 595 | 4 | 1 | 590 | 288 | 290 / 290 / 288 | 0 | 570 | pass | fail | yes |
-| `study-7` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 91 | 91 / 91 / 91 | 0 | 95 | pass | fail | yes |
+| `study` | 0.7 m | `difficult-round` | 50 | 47 | 1 | 2 | 47 | 37 | 44 / 44 / 37 | 0 | 48 | fail | fail | no |
+| `study` | 0.7 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 48 | 48 / 48 / 48 | 0 | 48 | pass | pass | no |
+| `study` | 0.7 m | **all full swings** | 600 | 576 | 10 | 14 | 576 | 554 | 563 / 563 / 554 | 0 | 570 | pass | fail | yes |
+| `study-7` | 0.5 m | `full-driver` | 100 | 100 | 0 | 0 | 97 | 87 | 87 / 87 / 87 | 0 | 95 | pass | fail | yes |
+| `study-7` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 98 | 98 / 98 / 98 | 0 | 95 | pass | pass | yes |
+| `study-7` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 97 | 97 / 97 / 97 | 0 | 95 | pass | pass | yes |
+| `study-7` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 96 | 96 / 96 / 96 | 0 | 95 | pass | pass | yes |
+| `study-7` | 0.5 m | `full-wedges` | 100 | 96 | 3 | 1 | 94 | 89 | 89 / 89 / 89 | 0 | 95 | fail | fail | yes |
+| `study-7` | 0.5 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 92 | 94 / 94 / 92 | 0 | 95 | pass | fail | yes |
+| `study-7` | 0.5 m | `difficult-glare` | 50 | 50 | 0 | 0 | 50 | 45 | 49 / 49 / 45 | 0 | 48 | pass | fail | no |
+| `study-7` | 0.5 m | `difficult-round` | 50 | 49 | 1 | 0 | 47 | 34 | 44 / 44 / 34 | 0 | 48 | fail | fail | no |
+| `study-7` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 45 | 45 / 45 / 45 | 0 | 48 | pass | fail | no |
+| `study-7` | 0.5 m | **all full swings** | 600 | 595 | 4 | 1 | 590 | 559 | 561 / 561 / 559 | 0 | 570 | pass | fail | yes |
+| `study-7` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 92 | 92 / 92 / 92 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.7 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 97 | 97 / 97 / 97 | 0 | 95 | pass | pass | yes |
 | `study-7` | 0.7 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 98 | 98 / 98 / 98 | 0 | 95 | pass | pass | yes |
 | `study-7` | 0.7 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 94 | 96 / 96 / 94 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.7 m | `full-wedges` | 100 | 95 | 2 | 3 | 94 | 61 | 92 / 92 / 61 | 0 | 95 | fail | fail | yes |
-| `study-7` | 0.7 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 80 | 90 / 90 / 80 | 0 | 95 | pass | fail | yes |
+| `study-7` | 0.7 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 86 | 96 / 96 / 86 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.7 m | `difficult-glare` | 50 | 50 | 0 | 0 | 50 | 35 | 49 / 49 / 35 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.7 m | `difficult-round` | 50 | 50 | 0 | 0 | 50 | 33 | 45 / 45 / 33 | 0 | 48 | pass | fail | no |
+| `study-7` | 0.7 m | `difficult-round` | 50 | 50 | 0 | 0 | 50 | 35 | 47 / 47 / 35 | 0 | 48 | pass | fail | no |
 | `study-7` | 0.7 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 46 | 46 / 46 / 46 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.7 m | **all full swings** | 600 | 594 | 3 | 3 | 593 | 521 | 564 / 564 / 521 | 0 | 570 | pass | fail | yes |
+| `study-7` | 0.7 m | **all full swings** | 600 | 594 | 3 | 3 | 593 | 528 | 571 / 571 / 528 | 0 | 570 | pass | fail | yes |
 
 ## 3. Status and errors of each value
 
@@ -83,18 +83,18 @@ The sets of full swings together. The status counts are of all the shots. The er
 
 | Profile | D | Value | Measured | Estimated | None | Measured, one camera | RMS | 95th percentile | Max | Measured, max | Limit |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | speed | 202 | 386 | 12 | 0 | 0.014 | 0.025 | 0.092 | 0.021 | 1 % |
-| `study` | 0.5 m | VLA | 206 | 384 | 10 | 4 | 0.004 | 0.004 | 0.071 | 0.011 | 0.5° |
-| `study` | 0.5 m | HLA | 198 | 390 | 12 | 0 | 0.027 | 0.024 | 0.431 | 0.026 | 0.5° |
-| `study` | 0.7 m | speed | 551 | 34 | 15 | 0 | 0.012 | 0.013 | 0.122 | 0.022 | 1 % |
-| `study` | 0.7 m | VLA | 553 | 33 | 14 | 2 | 0.001 | 0.002 | 0.009 | 0.006 | 0.5° |
-| `study` | 0.7 m | HLA | 542 | 43 | 15 | 0 | 0.011 | 0.019 | 0.064 | 0.039 | 0.5° |
-| `study-7` | 0.5 m | speed | 290 | 307 | 3 | 0 | 0.159 | 0.026 | 3.498 | 0.017 | 1 % |
-| `study-7` | 0.5 m | VLA | 292 | 305 | 3 | 2 | 0.018 | 0.004 | 0.356 | 0.007 | 0.5° |
-| `study-7` | 0.5 m | HLA | 288 | 309 | 3 | 0 | 0.100 | 0.027 | 1.847 | 0.030 | 0.5° |
-| `study-7` | 0.7 m | speed | 564 | 33 | 3 | 0 | 0.034 | 0.016 | 0.589 | 0.026 | 1 % |
-| `study-7` | 0.7 m | VLA | 565 | 32 | 3 | 1 | 0.004 | 0.003 | 0.085 | 0.016 | 0.5° |
-| `study-7` | 0.7 m | HLA | 521 | 76 | 3 | 0 | 0.032 | 0.021 | 0.526 | 0.026 | 0.5° |
+| `study` | 0.5 m | speed | 540 | 48 | 12 | 0 | 0.014 | 0.025 | 0.092 | 0.048 | 1 % |
+| `study` | 0.5 m | VLA | 544 | 46 | 10 | 4 | 0.004 | 0.004 | 0.071 | 0.011 | 0.5° |
+| `study` | 0.5 m | HLA | 535 | 53 | 12 | 0 | 0.027 | 0.024 | 0.431 | 0.046 | 0.5° |
+| `study` | 0.7 m | speed | 563 | 22 | 15 | 0 | 0.012 | 0.013 | 0.122 | 0.022 | 1 % |
+| `study` | 0.7 m | VLA | 565 | 21 | 14 | 2 | 0.001 | 0.002 | 0.009 | 0.009 | 0.5° |
+| `study` | 0.7 m | HLA | 554 | 31 | 15 | 0 | 0.011 | 0.019 | 0.064 | 0.039 | 0.5° |
+| `study-7` | 0.5 m | speed | 561 | 36 | 3 | 0 | 0.159 | 0.026 | 3.498 | 0.054 | 1 % |
+| `study-7` | 0.5 m | VLA | 563 | 34 | 3 | 2 | 0.018 | 0.004 | 0.356 | 0.009 | 0.5° |
+| `study-7` | 0.5 m | HLA | 559 | 38 | 3 | 0 | 0.100 | 0.027 | 1.847 | 0.049 | 0.5° |
+| `study-7` | 0.7 m | speed | 571 | 26 | 3 | 0 | 0.034 | 0.016 | 0.589 | 0.028 | 1 % |
+| `study-7` | 0.7 m | VLA | 572 | 25 | 3 | 1 | 0.004 | 0.003 | 0.085 | 0.016 | 0.5° |
+| `study-7` | 0.7 m | HLA | 528 | 69 | 3 | 0 | 0.032 | 0.021 | 0.526 | 0.026 | 0.5° |
 
 ## 4. Error against the ball speed
 
@@ -103,29 +103,29 @@ The sets of full swings together, in bins of the true ball speed. p95: the 95th 
 | Profile | D | Ball speed | Shots | Two cameras | (a) | (b) | Speed p95 / max, % | VLA p95 / max, ° | HLA p95 / max, ° |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `study` | 0.5 m | 0 to 30 m/s | 67 | 44 | 44 | 34 | 0.033 / 0.085 | 0.011 / 0.071 | 0.084 / 0.431 |
-| `study` | 0.5 m | 30 to 40 m/s | 140 | 140 | 140 | 115 | 0.012 / 0.037 | 0.003 / 0.005 | 0.016 / 0.026 |
-| `study` | 0.5 m | 40 to 50 m/s | 179 | 179 | 179 | 48 | 0.045 / 0.088 | 0.004 / 0.009 | 0.019 / 0.026 |
-| `study` | 0.5 m | 50 to 60 m/s | 125 | 125 | 125 | 1 | 0.024 / 0.092 | 0.004 / 0.009 | 0.024 / 0.035 |
-| `study` | 0.5 m | 60 to 70 m/s | 72 | 72 | 72 | 0 | 0.024 / 0.033 | 0.004 / 0.006 | 0.026 / 0.046 |
-| `study` | 0.5 m | 70 m/s or more | 17 | 17 | 17 | 0 | 0.047 / 0.048 | 0.007 / 0.008 | 0.043 / 0.043 |
+| `study` | 0.5 m | 30 to 40 m/s | 140 | 140 | 140 | 132 | 0.012 / 0.037 | 0.003 / 0.005 | 0.016 / 0.026 |
+| `study` | 0.5 m | 40 to 50 m/s | 179 | 179 | 179 | 161 | 0.045 / 0.088 | 0.004 / 0.009 | 0.019 / 0.026 |
+| `study` | 0.5 m | 50 to 60 m/s | 125 | 125 | 125 | 119 | 0.024 / 0.092 | 0.004 / 0.009 | 0.024 / 0.035 |
+| `study` | 0.5 m | 60 to 70 m/s | 72 | 72 | 72 | 72 | 0.024 / 0.033 | 0.004 / 0.006 | 0.026 / 0.046 |
+| `study` | 0.5 m | 70 m/s or more | 17 | 17 | 17 | 17 | 0.047 / 0.048 | 0.007 / 0.008 | 0.043 / 0.043 |
 | `study` | 0.7 m | 0 to 30 m/s | 67 | 43 | 43 | 34 | 0.005 / 0.011 | 0.003 / 0.006 | 0.033 / 0.064 |
-| `study` | 0.7 m | 30 to 40 m/s | 140 | 140 | 140 | 138 | 0.009 / 0.013 | 0.003 / 0.009 | 0.019 / 0.039 |
-| `study` | 0.7 m | 40 to 50 m/s | 179 | 179 | 179 | 174 | 0.009 / 0.014 | 0.002 / 0.006 | 0.015 / 0.026 |
-| `study` | 0.7 m | 50 to 60 m/s | 125 | 125 | 125 | 117 | 0.015 / 0.122 | 0.002 / 0.008 | 0.016 / 0.022 |
-| `study` | 0.7 m | 60 to 70 m/s | 72 | 72 | 72 | 66 | 0.021 / 0.091 | 0.002 / 0.004 | 0.017 / 0.024 |
-| `study` | 0.7 m | 70 m/s or more | 17 | 17 | 17 | 13 | 0.017 / 0.020 | 0.002 / 0.003 | 0.016 / 0.017 |
+| `study` | 0.7 m | 30 to 40 m/s | 140 | 140 | 140 | 140 | 0.009 / 0.013 | 0.003 / 0.009 | 0.019 / 0.039 |
+| `study` | 0.7 m | 40 to 50 m/s | 179 | 179 | 179 | 175 | 0.009 / 0.014 | 0.002 / 0.006 | 0.015 / 0.026 |
+| `study` | 0.7 m | 50 to 60 m/s | 125 | 125 | 125 | 119 | 0.015 / 0.122 | 0.002 / 0.008 | 0.016 / 0.022 |
+| `study` | 0.7 m | 60 to 70 m/s | 72 | 72 | 72 | 69 | 0.021 / 0.091 | 0.002 / 0.004 | 0.017 / 0.024 |
+| `study` | 0.7 m | 70 m/s or more | 17 | 17 | 17 | 17 | 0.017 / 0.020 | 0.002 / 0.003 | 0.016 / 0.017 |
 | `study-7` | 0.5 m | 0 to 30 m/s | 67 | 62 | 60 | 54 | 0.055 / 1.295 | 0.031 / 0.223 | 0.236 / 1.847 |
-| `study-7` | 0.5 m | 30 to 40 m/s | 140 | 140 | 140 | 129 | 0.012 / 0.017 | 0.002 / 0.004 | 0.015 / 0.027 |
-| `study-7` | 0.5 m | 40 to 50 m/s | 179 | 179 | 179 | 100 | 0.020 / 0.097 | 0.004 / 0.010 | 0.017 / 0.245 |
-| `study-7` | 0.5 m | 50 to 60 m/s | 125 | 125 | 125 | 5 | 0.024 / 0.068 | 0.004 / 0.007 | 0.023 / 0.208 |
-| `study-7` | 0.5 m | 60 to 70 m/s | 72 | 72 | 70 | 0 | 0.037 / 3.498 | 0.005 / 0.356 | 0.034 / 0.627 |
-| `study-7` | 0.5 m | 70 m/s or more | 17 | 17 | 16 | 0 | 0.040 / 0.051 | 0.007 / 0.008 | 0.030 / 0.049 |
+| `study-7` | 0.5 m | 30 to 40 m/s | 140 | 140 | 140 | 138 | 0.012 / 0.017 | 0.002 / 0.004 | 0.015 / 0.027 |
+| `study-7` | 0.5 m | 40 to 50 m/s | 179 | 179 | 179 | 165 | 0.020 / 0.097 | 0.004 / 0.010 | 0.017 / 0.245 |
+| `study-7` | 0.5 m | 50 to 60 m/s | 125 | 125 | 125 | 117 | 0.024 / 0.068 | 0.004 / 0.007 | 0.023 / 0.208 |
+| `study-7` | 0.5 m | 60 to 70 m/s | 72 | 72 | 70 | 69 | 0.037 / 3.498 | 0.005 / 0.356 | 0.034 / 0.627 |
+| `study-7` | 0.5 m | 70 m/s or more | 17 | 17 | 16 | 16 | 0.040 / 0.051 | 0.007 / 0.008 | 0.030 / 0.049 |
 | `study-7` | 0.7 m | 0 to 30 m/s | 67 | 61 | 60 | 16 | 0.009 / 0.589 | 0.011 / 0.085 | 0.071 / 0.526 |
 | `study-7` | 0.7 m | 30 to 40 m/s | 140 | 140 | 140 | 136 | 0.010 / 0.012 | 0.003 / 0.005 | 0.020 / 0.027 |
 | `study-7` | 0.7 m | 40 to 50 m/s | 179 | 179 | 179 | 177 | 0.012 / 0.022 | 0.003 / 0.011 | 0.015 / 0.020 |
-| `study-7` | 0.7 m | 50 to 60 m/s | 125 | 125 | 125 | 109 | 0.083 / 0.122 | 0.004 / 0.007 | 0.014 / 0.023 |
-| `study-7` | 0.7 m | 60 to 70 m/s | 72 | 72 | 72 | 69 | 0.017 / 0.020 | 0.002 / 0.004 | 0.019 / 0.024 |
-| `study-7` | 0.7 m | 70 m/s or more | 17 | 17 | 17 | 14 | 0.026 / 0.028 | 0.003 / 0.004 | 0.013 / 0.026 |
+| `study-7` | 0.7 m | 50 to 60 m/s | 125 | 125 | 125 | 111 | 0.083 / 0.122 | 0.004 / 0.007 | 0.014 / 0.023 |
+| `study-7` | 0.7 m | 60 to 70 m/s | 72 | 72 | 72 | 72 | 0.017 / 0.020 | 0.002 / 0.004 | 0.019 / 0.024 |
+| `study-7` | 0.7 m | 70 m/s or more | 17 | 17 | 17 | 16 | 0.026 / 0.028 | 0.003 / 0.004 | 0.013 / 0.026 |
 
 ## 5. Error against the tee position
 
@@ -133,42 +133,42 @@ The set `tee-offset`, in bins of the position of the ball at rest in the fixture
 
 | Profile | D | Tee X | Shots | Two cameras | (a) | (b) | Speed p95 / max, % | VLA p95 / max, ° | HLA p95 / max, ° |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | below -40 mm | 22 | 22 | 22 | 13 | 0.016 / 0.028 | 0.002 / 0.011 | 0.023 / 0.025 |
-| `study` | 0.5 m | -40 to 0 mm | 27 | 27 | 27 | 9 | 0.014 / 0.027 | 0.002 / 0.003 | 0.018 / 0.021 |
-| `study` | 0.5 m | 0 to 40 mm | 20 | 18 | 18 | 9 | 0.009 / 0.015 | 0.003 / 0.004 | 0.021 / 0.027 |
-| `study` | 0.5 m | 40 to 70 mm | 15 | 14 | 14 | 4 | 0.026 / 0.045 | 0.003 / 0.004 | 0.024 / 0.029 |
-| `study` | 0.5 m | 70 mm or more | 16 | 15 | 15 | 4 | 0.020 / 0.025 | 0.004 / 0.004 | 0.017 / 0.018 |
-| `study` | 0.7 m | below -40 mm | 27 | 27 | 27 | 24 | 0.012 / 0.022 | 0.004 / 0.009 | 0.018 / 0.027 |
-| `study` | 0.7 m | -40 to 0 mm | 23 | 23 | 23 | 21 | 0.010 / 0.010 | 0.002 / 0.002 | 0.022 / 0.025 |
+| `study` | 0.5 m | below -40 mm | 22 | 22 | 22 | 21 | 0.016 / 0.028 | 0.002 / 0.011 | 0.023 / 0.025 |
+| `study` | 0.5 m | -40 to 0 mm | 27 | 27 | 27 | 27 | 0.014 / 0.027 | 0.002 / 0.003 | 0.018 / 0.021 |
+| `study` | 0.5 m | 0 to 40 mm | 20 | 18 | 18 | 18 | 0.009 / 0.015 | 0.003 / 0.004 | 0.021 / 0.027 |
+| `study` | 0.5 m | 40 to 70 mm | 15 | 14 | 14 | 14 | 0.026 / 0.045 | 0.003 / 0.004 | 0.024 / 0.029 |
+| `study` | 0.5 m | 70 mm or more | 16 | 15 | 15 | 13 | 0.020 / 0.025 | 0.004 / 0.004 | 0.017 / 0.018 |
+| `study` | 0.7 m | below -40 mm | 27 | 27 | 27 | 25 | 0.012 / 0.022 | 0.004 / 0.009 | 0.018 / 0.027 |
+| `study` | 0.7 m | -40 to 0 mm | 23 | 23 | 23 | 22 | 0.010 / 0.010 | 0.002 / 0.002 | 0.022 / 0.025 |
 | `study` | 0.7 m | 0 to 40 mm | 19 | 17 | 17 | 17 | 0.013 / 0.018 | 0.002 / 0.003 | 0.023 / 0.023 |
-| `study` | 0.7 m | 40 to 70 mm | 16 | 15 | 15 | 12 | 0.007 / 0.012 | 0.001 / 0.001 | 0.020 / 0.025 |
-| `study` | 0.7 m | 70 mm or more | 15 | 14 | 14 | 11 | 0.009 / 0.016 | 0.002 / 0.002 | 0.018 / 0.020 |
-| `study-7` | 0.5 m | below -40 mm | 22 | 22 | 22 | 15 | 0.014 / 0.025 | 0.002 / 0.003 | 0.015 / 0.019 |
-| `study-7` | 0.5 m | -40 to 0 mm | 27 | 27 | 27 | 15 | 0.024 / 0.068 | 0.005 / 0.010 | 0.027 / 0.245 |
-| `study-7` | 0.5 m | 0 to 40 mm | 20 | 19 | 19 | 12 | 0.015 / 0.025 | 0.003 / 0.007 | 0.017 / 0.034 |
-| `study-7` | 0.5 m | 40 to 70 mm | 15 | 15 | 15 | 7 | 0.030 / 0.055 | 0.004 / 0.005 | 0.032 / 0.062 |
-| `study-7` | 0.5 m | 70 mm or more | 16 | 16 | 16 | 6 | 0.018 / 0.037 | 0.008 / 0.009 | 0.039 / 0.074 |
+| `study` | 0.7 m | 40 to 70 mm | 16 | 15 | 15 | 15 | 0.007 / 0.012 | 0.001 / 0.001 | 0.020 / 0.025 |
+| `study` | 0.7 m | 70 mm or more | 15 | 14 | 14 | 14 | 0.009 / 0.016 | 0.002 / 0.002 | 0.018 / 0.020 |
+| `study-7` | 0.5 m | below -40 mm | 22 | 22 | 22 | 21 | 0.014 / 0.025 | 0.002 / 0.003 | 0.015 / 0.019 |
+| `study-7` | 0.5 m | -40 to 0 mm | 27 | 27 | 27 | 25 | 0.024 / 0.068 | 0.005 / 0.010 | 0.027 / 0.245 |
+| `study-7` | 0.5 m | 0 to 40 mm | 20 | 19 | 19 | 17 | 0.015 / 0.025 | 0.003 / 0.007 | 0.017 / 0.034 |
+| `study-7` | 0.5 m | 40 to 70 mm | 15 | 15 | 15 | 14 | 0.030 / 0.055 | 0.004 / 0.005 | 0.032 / 0.062 |
+| `study-7` | 0.5 m | 70 mm or more | 16 | 16 | 16 | 15 | 0.018 / 0.037 | 0.008 / 0.009 | 0.039 / 0.074 |
 | `study-7` | 0.7 m | below -40 mm | 27 | 27 | 27 | 23 | 0.012 / 0.016 | 0.003 / 0.003 | 0.018 / 0.021 |
-| `study-7` | 0.7 m | -40 to 0 mm | 23 | 23 | 23 | 19 | 0.010 / 0.011 | 0.003 / 0.004 | 0.026 / 0.034 |
+| `study-7` | 0.7 m | -40 to 0 mm | 23 | 23 | 23 | 21 | 0.010 / 0.011 | 0.003 / 0.004 | 0.026 / 0.034 |
 | `study-7` | 0.7 m | 0 to 40 mm | 19 | 18 | 18 | 15 | 0.010 / 0.011 | 0.002 / 0.003 | 0.016 / 0.019 |
-| `study-7` | 0.7 m | 40 to 70 mm | 16 | 16 | 16 | 12 | 0.017 / 0.028 | 0.003 / 0.004 | 0.018 / 0.020 |
-| `study-7` | 0.7 m | 70 mm or more | 15 | 15 | 15 | 11 | 0.009 / 0.010 | 0.002 / 0.003 | 0.022 / 0.024 |
+| `study-7` | 0.7 m | 40 to 70 mm | 16 | 16 | 16 | 15 | 0.017 / 0.028 | 0.003 / 0.004 | 0.018 / 0.020 |
+| `study-7` | 0.7 m | 70 mm or more | 15 | 15 | 15 | 12 | 0.009 / 0.010 | 0.002 / 0.003 | 0.022 / 0.024 |
 
 | Profile | D | Tee Y | Shots | Two cameras | (a) | (b) | Speed p95 / max, % | VLA p95 / max, ° | HLA p95 / max, ° |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | below -25 mm | 25 | 23 | 23 | 5 | 0.026 / 0.045 | 0.003 / 0.004 | 0.015 / 0.029 |
-| `study` | 0.5 m | -25 to 0 mm | 24 | 24 | 24 | 8 | 0.024 / 0.028 | 0.003 / 0.004 | 0.018 / 0.023 |
-| `study` | 0.5 m | 0 to 25 mm | 31 | 29 | 29 | 15 | 0.013 / 0.015 | 0.003 / 0.004 | 0.018 / 0.021 |
-| `study` | 0.5 m | 25 mm or more | 20 | 20 | 20 | 11 | 0.015 / 0.015 | 0.003 / 0.011 | 0.026 / 0.027 |
-| `study` | 0.7 m | below -25 mm | 25 | 23 | 23 | 15 | 0.012 / 0.016 | 0.002 / 0.009 | 0.024 / 0.027 |
+| `study` | 0.5 m | below -25 mm | 25 | 23 | 23 | 22 | 0.026 / 0.045 | 0.003 / 0.004 | 0.015 / 0.029 |
+| `study` | 0.5 m | -25 to 0 mm | 24 | 24 | 24 | 23 | 0.024 / 0.028 | 0.003 / 0.004 | 0.018 / 0.023 |
+| `study` | 0.5 m | 0 to 25 mm | 31 | 29 | 29 | 29 | 0.013 / 0.015 | 0.003 / 0.004 | 0.018 / 0.021 |
+| `study` | 0.5 m | 25 mm or more | 20 | 20 | 20 | 19 | 0.015 / 0.015 | 0.003 / 0.011 | 0.026 / 0.027 |
+| `study` | 0.7 m | below -25 mm | 25 | 23 | 23 | 23 | 0.012 / 0.016 | 0.002 / 0.009 | 0.024 / 0.027 |
 | `study` | 0.7 m | -25 to 0 mm | 24 | 24 | 24 | 24 | 0.012 / 0.022 | 0.003 / 0.003 | 0.017 / 0.023 |
 | `study` | 0.7 m | 0 to 25 mm | 31 | 29 | 29 | 29 | 0.010 / 0.018 | 0.003 / 0.003 | 0.022 / 0.025 |
 | `study` | 0.7 m | 25 mm or more | 20 | 20 | 20 | 17 | 0.008 / 0.011 | 0.002 / 0.004 | 0.020 / 0.023 |
-| `study-7` | 0.5 m | below -25 mm | 25 | 24 | 24 | 7 | 0.051 / 0.068 | 0.007 / 0.010 | 0.058 / 0.245 |
-| `study-7` | 0.5 m | -25 to 0 mm | 24 | 24 | 24 | 10 | 0.014 / 0.016 | 0.003 / 0.004 | 0.018 / 0.019 |
-| `study-7` | 0.5 m | 0 to 25 mm | 31 | 31 | 31 | 23 | 0.020 / 0.037 | 0.003 / 0.009 | 0.021 / 0.074 |
-| `study-7` | 0.5 m | 25 mm or more | 20 | 20 | 20 | 15 | 0.016 / 0.025 | 0.002 / 0.002 | 0.014 / 0.027 |
-| `study-7` | 0.7 m | below -25 mm | 25 | 24 | 24 | 15 | 0.014 / 0.028 | 0.002 / 0.003 | 0.019 / 0.020 |
+| `study-7` | 0.5 m | below -25 mm | 25 | 24 | 24 | 19 | 0.051 / 0.068 | 0.007 / 0.010 | 0.058 / 0.245 |
+| `study-7` | 0.5 m | -25 to 0 mm | 24 | 24 | 24 | 23 | 0.014 / 0.016 | 0.003 / 0.004 | 0.018 / 0.019 |
+| `study-7` | 0.5 m | 0 to 25 mm | 31 | 31 | 31 | 30 | 0.020 / 0.037 | 0.003 / 0.009 | 0.021 / 0.074 |
+| `study-7` | 0.5 m | 25 mm or more | 20 | 20 | 20 | 20 | 0.016 / 0.025 | 0.002 / 0.002 | 0.014 / 0.027 |
+| `study-7` | 0.7 m | below -25 mm | 25 | 24 | 24 | 21 | 0.014 / 0.028 | 0.002 / 0.003 | 0.019 / 0.020 |
 | `study-7` | 0.7 m | -25 to 0 mm | 24 | 24 | 24 | 21 | 0.012 / 0.016 | 0.003 / 0.004 | 0.014 / 0.024 |
 | `study-7` | 0.7 m | 0 to 25 mm | 31 | 31 | 31 | 28 | 0.012 / 0.013 | 0.003 / 0.003 | 0.020 / 0.027 |
 | `study-7` | 0.7 m | 25 mm or more | 20 | 20 | 20 | 16 | 0.006 / 0.007 | 0.004 / 0.004 | 0.021 / 0.034 |
@@ -179,25 +179,24 @@ The shots of the sets of full swings that are not inside by reading (b), by caus
 
 | Profile | D | Cause | Shots |
 | --- | --- | --- | --- |
-| `study` | 0.5 m | estimated: few_ball_images | 350 |
+| `study` | 0.5 m | estimated: radius_contradiction | 20 |
+| `study` | 0.5 m | estimated: few_ball_images | 13 |
 | `study` | 0.5 m | one camera | 13 |
-| `study` | 0.5 m | estimated: radius_contradiction | 11 |
-| `study` | 0.5 m | estimated: few_ball_images radius_contradiction | 10 |
 | `study` | 0.5 m | no result | 10 |
-| `study` | 0.5 m | estimated: sigma_HLA | 4 |
+| `study` | 0.5 m | estimated: sigma_HLA | 5 |
 | `study` | 0.5 m | estimated: few_ball_images sigma_speed sigma_VLA sigma_HLA | 2 |
-| `study` | 0.5 m | estimated: few_ball_images sigma_HLA | 1 |
+| `study` | 0.5 m | estimated: few_ball_images radius_contradiction | 1 |
 | `study` | 0.5 m | estimated: sigma_speed sigma_VLA sigma_HLA | 1 |
-| `study` | 0.7 m | estimated: few_ball_images | 16 |
 | `study` | 0.7 m | no result | 14 |
 | `study` | 0.7 m | one camera | 10 |
 | `study` | 0.7 m | estimated: sigma_HLA | 9 |
 | `study` | 0.7 m | estimated: radius_contradiction | 8 |
+| `study` | 0.7 m | estimated: few_ball_images | 4 |
 | `study` | 0.7 m | estimated: few_ball_images radius_contradiction | 1 |
-| `study-7` | 0.5 m | estimated: few_ball_images | 281 |
-| `study-7` | 0.5 m | estimated: radius_contradiction | 9 |
-| `study-7` | 0.5 m | estimated: few_ball_images radius_contradiction | 6 |
+| `study-7` | 0.5 m | estimated: radius_contradiction | 12 |
+| `study-7` | 0.5 m | estimated: few_ball_images | 10 |
 | `study-7` | 0.5 m | one camera | 4 |
+| `study-7` | 0.5 m | estimated: few_ball_images radius_contradiction | 3 |
 | `study-7` | 0.5 m | estimated: few_ball_images sigma_speed sigma_VLA sigma_HLA | 3 |
 | `study-7` | 0.5 m | outside the limit | 3 |
 | `study-7` | 0.5 m | estimated: sigma_HLA | 2 |
@@ -205,8 +204,8 @@ The shots of the sets of full swings that are not inside by reading (b), by caus
 | `study-7` | 0.5 m | estimated: sigma_speed sigma_VLA sigma_HLA | 1 |
 | `study-7` | 0.5 m | no result | 1 |
 | `study-7` | 0.7 m | estimated: sigma_HLA | 43 |
-| `study-7` | 0.7 m | estimated: few_ball_images | 14 |
 | `study-7` | 0.7 m | estimated: radius_contradiction | 11 |
+| `study-7` | 0.7 m | estimated: few_ball_images | 7 |
 | `study-7` | 0.7 m | no result | 3 |
 | `study-7` | 0.7 m | one camera | 3 |
 | `study-7` | 0.7 m | estimated: few_ball_images radius_contradiction | 2 |
@@ -217,10 +216,10 @@ The cause `few_ball_images` in the sets of full swings, counted in three ways: "
 
 | Profile | D | Only cause | With an estimated value | Flag |
 | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | 350 | 372 | 378 |
-| `study` | 0.7 m | 16 | 24 | 30 |
-| `study-7` | 0.5 m | 281 | 293 | 299 |
-| `study-7` | 0.7 m | 14 | 20 | 22 |
+| `study` | 0.5 m | 13 | 25 | 378 |
+| `study` | 0.7 m | 4 | 12 | 30 |
+| `study-7` | 0.5 m | 10 | 19 | 299 |
+| `study-7` | 0.7 m | 7 | 13 | 22 |
 
 Shots of the sets of full swings that are not inside by reading (a):
 
