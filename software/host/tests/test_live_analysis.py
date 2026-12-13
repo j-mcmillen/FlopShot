@@ -36,6 +36,7 @@ from flopshot.storage.results import check_analysis_object
 from flopshot.storage.session import Session
 from flopshot.storage.writer import StorageWriter, WriteResult, WriteState
 from flopshot.synth.cli import main as synth_main
+from flopshot.synth.sets import DEFAULT_PROFILE
 
 APP = AppInfo.current()
 
@@ -572,7 +573,7 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out_dir = tmp_path_factory.mktemp("sets")
     args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
     assert synth_main(args) == 0
-    (folder,) = (out_dir / "default" / "full-driver" / "0.60m").iterdir()
+    (folder,) = (out_dir / DEFAULT_PROFILE / "full-driver" / "0.60m").iterdir()
     return folder
 
 

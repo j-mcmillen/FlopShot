@@ -11,11 +11,7 @@ from typing import Any
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.__main__ import build_parser, main
 from flopshot.core import commands as cmd
@@ -25,6 +21,8 @@ from flopshot.ui import app as ui_app
 from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 def test_main_needs_a_controller_option(capsys: pytest.CaptureFixture[str]) -> None:

@@ -690,7 +690,9 @@ def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
     # F5 of the review: 16 equal images on one image line and 8 or 16 flashes took up to
     # minutes. The search budget limits the time; then the result is ambiguous. (Measured:
     # 0.35 s to 0.38 s on the development PC with settings 0.5.2; the limit has a margin for
-    # slow test machines.) This is not the slowest input: see the test below.
+    # slow test machines. The time is the best of up to 3 runs: a run on a busy computer is
+    # repeated, a slow search is slow in each run.) This is not the slowest input: see the test
+    # below.
     cal = calibration(8.0)
     flashes = tuple(Flash(0, k, k * 2000, k * 2000 + 6.0, 12) for k in range(count))
     dets = [
@@ -700,10 +702,22 @@ def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
         )
         for c in ("a", "b")
     ]
-    start = time.perf_counter()
-    result = associate(dets, flashes, cal)
-    assert time.perf_counter() - start < 2.0
+    result, seconds = _best_time(lambda: associate(dets, flashes, cal), 2.0)
+    assert seconds < 2.0
     assert result.ambiguous
+
+
+def _best_time(run, limit_s: float, tries: int = 3):
+    """The result of ``run()`` and the shortest time of up to ``tries`` runs. A run that is
+    inside ``limit_s`` stops the repetition (a busy computer can make one run slow)."""
+    best = math.inf
+    for _ in range(tries):
+        start = time.perf_counter()
+        result = run()
+        best = min(best, time.perf_counter() - start)
+        if best < limit_s:
+            break
+    return result, best
 
 
 def _crowded_frame(layout: str, n: int, seed: int):
@@ -745,11 +759,13 @@ def test_the_slowest_input_of_the_search_is_flagged_inside_its_time(layout, n, s
     # development PC with the session calibration: 1.03 s to 1.11 s (line, 9 images) and
     # 1.00 s to 1.02 s (cloud, 9 images); 0.2 s with the limits 400 and 300 of settings
     # 0.5.1. The bound 4 s is a margin for a loaded test machine; the live target of the
-    # whole analysis is 2 s (vision-design.md section 8.2 step 3). The result is flagged.
+    # whole analysis is 2 s (vision-design.md section 8.2 step 3). The time is the best of up
+    # to 3 runs (``_best_time``). The result is flagged.
     dets, flashes, cal, session, sizes = _crowded_frame(layout, n, seed)
-    start = time.perf_counter()
-    result = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
-    assert time.perf_counter() - start < 4.0
+    result, seconds = _best_time(
+        lambda: associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session), 4.0
+    )
+    assert seconds < 4.0
     assert result.ambiguous and "rival" in result.reasons
 
 
@@ -887,7 +903,7 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.5.2"
+    assert SETTINGS_VERSION == "0.6.0"
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus

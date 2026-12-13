@@ -112,7 +112,17 @@ class FakeOpenGolfSim:
 def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The synthetic session without analysis results."""
     root = tmp_path_factory.mktemp("ogs-written")
-    spec = full_swing_session(seed=31, shots=SHOTS, scale=0.25, distance_m=0.6, name="ogs")
+    # The statuses that these tests expect come from the pattern of 3 flashes (1 + 2, 1500 us).
+    spec = full_swing_session(
+        seed=31,
+        shots=SHOTS,
+        scale=0.25,
+        distance_m=0.6,
+        name="ogs",
+        flashes_before=1,
+        flashes_after=2,
+        flash_period_us=1500,
+    )
     return write_session(spec, root).folder
 
 

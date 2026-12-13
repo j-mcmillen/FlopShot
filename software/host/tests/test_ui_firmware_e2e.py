@@ -22,11 +22,7 @@ from firmware_images import ImageSpec, merged_image
 from PySide6.QtCore import QSettings
 from test_core_safety import is_arm_command
 from test_link_release import GuardTransport
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.core.app import CaptureApp, SessionParams
 from flopshot.firmware import Outcome, UpdateTiming
@@ -38,6 +34,8 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.keys import Action, KeyAction
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 FAST = UpdateTiming(
     hello_s=3.0,

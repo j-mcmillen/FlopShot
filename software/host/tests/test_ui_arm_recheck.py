@@ -10,11 +10,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from ui_rig import UiRig, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import UiRig
 
 from flopshot.core import outputs as out
 from flopshot.ui import style
 from flopshot.ui.status import arm_view, clock_text
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 S = 1_000_000_000
 
