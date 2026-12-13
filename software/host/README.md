@@ -451,7 +451,14 @@ The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only.
        git commit -m "Add the full hashes of the shot sets on Windows"
        git push -u origin sets-full-hashes-windows
 
-The manifest then has the platform `win32-amd64` with the versions of the program, NumPy and OpenCV. The `ci` hashes of Linux do not change. The same command with `--size ci` on Linux takes approximately 2 to 4 minutes; this is how the `ci` hashes of the manifest were made. The `ci` hashes of `measured` and `measured-7` were made on 13 December 2026 with `--profile measured` and then `--profile measured-7` (not with `--profile all`): the hashes of the other profiles in the manifest stayed as they were.
+The manifest then has the platform `win32-amd64` with the versions of the program, NumPy and OpenCV. The `ci` hashes of Linux do not change. The `ci` hashes of the manifest were made on Linux with `--size ci` and `--write-manifest` (approximately 2 to 4 minutes for the profiles `default`, `study` and `study-7`).
+
+**The `ci` hashes of one profile on Linux.** On Linux, make the hashes of a profile with the name of that profile, not with `--profile all`:
+
+    uv run flopshot-synth sets <output folder> --size ci --profile measured --write-manifest
+    uv run flopshot-synth sets <output folder> --size ci --profile measured-7 --write-manifest
+
+Do not use `--profile all --write-manifest` on Linux. `--write-manifest` replaces the `pixels` and `files` hashes of the platform (`linux-x86_64`) for each session of the run. The `files` hash has the bytes of the PNG files, and these bytes are not the same on each Linux computer (the pixels are the same). Thus, on a computer that is not the computer of the old hashes, `--profile all --write-manifest` replaces the `files` hashes of the 126 `ci` sessions of `default`, `study` and `study-7` with other values, although their images did not change. The `ci` hashes of `measured` and `measured-7` were made in this way on 13 December 2026 (`--profile measured`, then `--profile measured-7`): the hashes of the other profiles in the manifest stayed as they were.
 
 ### Benchmark (flopshot-benchmark)
 
