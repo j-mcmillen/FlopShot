@@ -246,7 +246,7 @@ def test_the_slow_wedge_shots_are_a_group_that_does_not_count_for_the_target() -
     text = lt.markdown(report)
     assert "- Result: **PASS**" in text
     assert (
-        f"| {lt.SLOW_GROUP} | 2 | ok 2 | 2.65 | 3.33 | 3.50 | 1 | ABOVE TARGET (not counted) |"
+        f"| {lt.SLOW_GROUP} | 2 | ok 2 | 0 | 2.65 | 3.33 | 3.50 | 1 | ABOVE TARGET (not counted) |"
         in text
     )
     assert "## Shots at 2 s or more: 1 of 5" in text
@@ -270,11 +270,176 @@ def test_a_shot_without_a_result_does_not_pass() -> None:
     shots = [_shot(1, total_ms=1200), _shot(2, total_ms=None)]
     report = _report(shots)
     group = report["groups"]["full-wedges"]
-    assert (group["shots"], group["measured"], group["no_result"]) == (2, 1, 1)
+    assert (group["shots"], group["measured"], group["no_shot_data"]) == (2, 1, 1)
     assert group["results"] == {"no result": 1, "ok": 1}
-    assert group["verdict"] == "ABOVE TARGET" and report["verdict"] == "ABOVE TARGET"
-    assert "## Shots without a result event: 1" in lt.markdown(report)
-    assert _report([_shot(1, total_ms=None)])["verdict"] == "NO RESULT"
+    assert group["verdict"] == lt.WITHOUT_DATA and report["verdict"] == lt.WITHOUT_DATA
+    assert lt.exit_code(report) == 1
+    text = lt.markdown(report)
+    assert "- Result: **SHOTS WITHOUT SHOT DATA**" in text
+    assert "**1 of 2 shots have no shot data**" in text
+    assert "## Shots without shot data: 1 of 2" in text
+    assert (
+        "| full-wedges | full-wedges-0.50m-study | 2 | PW | - | no result event | - | - | - |"
+        in text
+    )
+    alone = _report([_shot(1, total_ms=None)])
+    assert alone["verdict"] == lt.NO_DATA and lt.exit_code(alone) == 1
+
+
+def _failed(number: int, total_ms: int = 60, **kwargs: Any) -> lt.ShotTimes:
+    """A shot whose analysis failed fast (for example a played shot that the app halted)."""
+    shot = _shot(number, total_ms=total_ms, duration_ms=5, **kwargs)
+    shot.submit_ns = shot.event_ns - 3 * MS  # type: ignore[operator]
+    shot.result = "failed"
+    shot.error = "No camera has a ball image: a: no ball image; b: no ball image"
+    shot.halt = "stop, before the first flash"
+    return shot
+
+
+def test_a_fast_failed_analysis_is_not_shot_data_and_never_passes() -> None:
+    """Review R1: each analysis failed in 0.06 s (the app did not arm): not PASS, exit 1."""
+    shots = [
+        _failed(1, set_name="full-driver", club="DR", speed=None),
+        _failed(2, set_name="full-driver", club="DR", speed=None),
+        _failed(1, club="PW", speed=None),
+    ]
+    report = _report(shots)
+    assert [g["verdict"] for g in report["groups"].values()] == [lt.NO_DATA, lt.NO_DATA]
+    assert report["verdict"] == lt.NO_DATA == "NO SHOT DATA"
+    assert lt.exit_code(report) == 1
+    group = report["groups"]["full-driver"]
+    assert (group["shots"], group["shot_data"], group["no_shot_data"]) == (2, 0, 2)
+    assert group["measured"] == 0 and group["total"] is None and group["above_target"] == 0
+    assert [r["shot_data"] for r in report["shots"]] == [False, False, False]
+    text = lt.markdown(report)
+    assert "PASS**" not in text and "| PASS |" not in text
+    assert "- Result: **NO SHOT DATA**" in text and "**3 of 3 shots have no shot data**" in text
+    assert "## Shots without shot data: 3 of 3" in text
+    assert 'The app halted 3 of these shots (column "Halt"' in text
+    assert "less than 2 GB free on the disk of the output folder" in text
+    assert (
+        "| full-driver | full-driver-0.50m-study | 2 | DR | failed | the analysis failed "
+        "| stop, before the first flash | 0.06 "
+        "| No camera has a ball image: a: no ball image; b: no ball image |" in text
+    )
+    for word in (lt.PASS, lt.ABOVE_TARGET, lt.WITHOUT_DATA, lt.NO_DATA, lt.NO_COUNTED):
+        assert f"`{word}`: " in text  # the legend of the result words
+
+
+def test_a_mix_of_shots_with_and_without_shot_data() -> None:
+    """Review R1 and R5: one list of the shots without shot data, each with its reason."""
+    not_written = _shot(3, set_name="full-driver", club="DR", speed=60.0, total_ms=900)
+    not_written.result = lt.NOT_WRITTEN
+    not_written.error = "record 3: the live analysis result was not written: " + "x" * 300
+    partial = _shot(4, set_name="full-driver", club="DR", speed=60.0, total_ms=1100)
+    partial.result = "partial"
+    shots = [
+        _shot(1, set_name="full-driver", club="DR", speed=60.0, total_ms=1500),
+        _failed(2, set_name="full-driver", club="DR", speed=None),
+        not_written,
+        partial,
+        _shot(1, club="PW", speed=40.0, total_ms=1200),
+        _failed(2, club="LW", speed=19.0),  # the truth speed: a slow wedge shot that failed
+    ]
+    report = _report(shots)
+    groups = report["groups"]
+    driver = groups["full-driver"]
+    assert (driver["shots"], driver["shot_data"], driver["no_shot_data"]) == (4, 2, 2)
+    assert driver["results"] == {"failed": 1, "not written": 1, "ok": 1, "partial": 1}
+    assert driver["verdict"] == lt.WITHOUT_DATA
+    # The times of a group are those of its shots with shot data: the fast failed shot and
+    # the shot without a written result are not in the median.
+    assert driver["total"] == {"n": 2, "median_ms": 1300.0, "p90_ms": 1460.0, "largest_ms": 1500.0}
+    assert groups["full-wedges"]["verdict"] == lt.PASS
+    assert groups[lt.SLOW_GROUP]["verdict"] == lt.NO_DATA
+    assert report["verdict"] == lt.WITHOUT_DATA and lt.exit_code(report) == 1
+    assert report["shot_data"] == {"shots": 6, "without": 3, "without_slow_group": 1}
+    text = lt.markdown(report)
+    assert f'**3 of 6 shots have no shot data** (1 of them in the group "{lt.SLOW_GROUP}")' in text
+    assert "## Shots without shot data: 3 of 6" in text
+    assert "| 3 | DR | not written | the result was not written | - | 0.90 | record 3: " in text
+    assert f"| {lt.SLOW_GROUP} | full-wedges-0.50m-study | 2 | LW | failed |" in text
+    rows = {(r["group"], r["record"]): r for r in report["shots"]}
+    assert rows[("full-driver", 3)]["no_data_reason"] == "the result was not written"
+    assert len(rows[("full-driver", 3)]["error"]) == lt.ERROR_TEXT_MAX  # shortened
+    assert rows[("full-driver", 4)]["shot_data"] is True
+
+    # A failed analysis only in the slow group: the time result stays, the summary shows it,
+    # and the exit code is that of the shots that count.
+    slow_only = _report(
+        [_shot(1, club="PW", speed=40.0, total_ms=1200), _failed(2, club="LW", speed=19.0)]
+    )
+    assert slow_only["verdict"] == lt.PASS and lt.exit_code(slow_only) == 0
+    assert (
+        f"- Result: **PASS** (target: the shot data less than 2 s after the impact; the group "
+        f'"{lt.SLOW_GROUP}" is shown apart and does not count for the time). **1 of 2 shots have '
+        f'no shot data** (1 of them in the group "{lt.SLOW_GROUP}")' in lt.markdown(slow_only)
+    )
+    # Only slow wedge shots: no shot counts.
+    none_counted = _report([_shot(2, club="LW", speed=19.0, total_ms=1200)])
+    assert none_counted["verdict"] == lt.NO_COUNTED and lt.exit_code(none_counted) == 1
+
+
+def test_the_tool_stops_before_the_run_if_the_disk_of_the_output_has_too_little_space(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review R1: below the limit of the app (``NO_ARM_FREE_BYTES``) the app does not arm,
+    and each played shot would have no shot data. The tool stops before the render."""
+    from flopshot.storage import disk
+
+    asked: list[Path] = []
+    free = disk.NO_ARM_FREE_BYTES - 1
+
+    def usage(path: Any) -> disk.Usage:
+        asked.append(Path(path))
+        return disk.Usage(100 * disk.GB, 100 * disk.GB - free, free)
+
+    monkeypatch.setattr("shutil.disk_usage", usage)
+    cache, output = tmp_path / "sets", tmp_path / "out" / "run"
+    args = ["--size", "ci", "--set", "full-driver:1", "--distance", "0.6", "--workers", "1"]
+    assert lt.main([*args, "--sets", str(cache), "--output", str(output)]) == 1
+    said = capsys.readouterr().out
+    assert "ERROR   the disk of the output folder has 2.0 GB free." in said
+    assert "The app does not arm the strobe with less than 2 GB" in said
+    assert "--output" in said and str(tmp_path) not in said
+    assert asked == [tmp_path]  # the nearest folder of the output folder that exists
+    assert not cache.exists() and not (tmp_path / "out").exists()  # no render and no play
+    # Exactly the limit is sufficient, as in the app.
+    lt.check_output_disk(output, lambda _p: disk.Usage(4 * free, 0, disk.NO_ARM_FREE_BYTES))
+    with pytest.raises(lt.LiveTimeError, match="0.5 GB free"):
+        lt.check_output_disk(output, lambda _p: disk.Usage(4 * free, 0, disk.GB // 2))
+
+
+def _at(total_ns: int, number: int = 1) -> lt.ShotTimes:
+    shot = _shot(number, set_name="full-driver", club="DR", speed=60.0, total_ms=1000)
+    shot.event_ns = shot.impact_ns + total_ns
+    return shot
+
+
+def test_the_target_is_compared_with_the_time_that_is_not_rounded() -> None:
+    """Review R6 (c): 1999.9996 ms is less than 2 s; exactly 2.000 s is "2 s or more". The
+    group count and the list of the markdown report use the same comparison."""
+    assert lt.at_or_above_target(1_999_999_600, 2.0) is False
+    assert lt.at_or_above_target(2_000_000_000, 2.0) is True
+    assert lt.at_or_above_target(2_000_000_001, 2.0) is True
+    assert lt.at_or_above_target(None, 2.0) is False
+    below = _report([_at(1_999_999_600), _at(1_999_999_999, 2)])
+    assert [r["total_ms"] for r in below["shots"]] == [2000.0, 2000.0]  # the rounded value
+    assert [r["above_target"] for r in below["shots"]] == [False, False]
+    assert below["groups"]["full-driver"]["above_target"] == 0
+    assert below["verdict"] == lt.PASS
+    text = lt.markdown(below)
+    assert "## Shots at 2 s or more: 0 of 2\n\nNone." in text
+    assert "| full-driver | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 0 | PASS |" in text
+    limit = _report([_at(1_999_999_600), _at(2_000_000_000, 2)])
+    assert limit["groups"]["full-driver"]["above_target"] == 1
+    assert limit["verdict"] == lt.ABOVE_TARGET and lt.exit_code(limit) == 0
+    text = lt.markdown(limit)
+    assert "## Shots at 2 s or more: 1 of 2\n\n| Group |" in text
+    listed = text.split("## Shots at 2 s or more")[1].split("## ")[0]
+    assert "| full-driver-0.50m-study | 2 | DR |" in listed
+    assert "| full-driver-0.50m-study | 1 | DR |" not in listed
+    assert "| full-driver | 2 | ok 2 | 0 | 2.00 | 2.00 | 2.00 | 1 | ABOVE TARGET |" in text
 
 
 def test_the_report_has_each_part(tmp_path: Path) -> None:
@@ -300,7 +465,18 @@ def test_the_report_has_each_part(tmp_path: Path) -> None:
         "- Commit: ",
         "analysis_version 0.6.0, detector_version 1.5.0",
         "`time.perf_counter_ns()`",
-        "the event drain of the user interface (each 30 ms)",
+        "A shot has shot data only if the result word of its analysis is `ok` or `partial`.",
+        "Result words. `PASS`: each shot has its shot data less than 2 s after the impact.",
+        # Review R3 and S2: the real controller adds time to stage 1 (median here: 140 ms).
+        '**Not in the time.** Stage 1 "capture" is the simulated controller, not the firmware: '
+        "its median in this run is 0.14 s. With the real controller the time from the impact "
+        "to the `shot_end` record is estimated at 0.2 s to 0.5 s (capture app design, section "
+        "7.1). Thus the total with the board is probably 0.06 s to 0.36 s longer than the "
+        "total of this report. Task V12-T6 measures it.",
+        "The user interface reads its events each 30 ms, then it draws: not in the time.",
+        "the user interface in the same process as the analysis thread",
+        "the tee watcher (the played records have no watch frames)",
+        "a real session uses the nominal calibration at this time",
         f'Rule of the group "{lt.SLOW_GROUP}": the club of the source record is a wedge',
         "## Sessions",
         "| full-wedges-0.50m-study | 3 of 3 | 1280 x 800 | 30 | 40 | 0.5 |",
@@ -329,12 +505,35 @@ def test_the_report_has_each_part(tmp_path: Path) -> None:
     assert data["note"] == "OpenGolfSim runs" and data["opengolfsim_output"] is False
     assert set(data["computer"]) == {"processor", "cores", "memory_gb", "system", "python"}
     assert data["options"] == {"every_s": 8.0}
+    assert data["real_controller"] == {
+        "capture_s": [0.2, 0.5],
+        "sim_capture_median_ms": 140.0,
+        "longer_s": [0.06, 0.36],
+    }
+    assert data["stopped"] is None and "The run was stopped" not in text
     assert len(data["shots"]) == 3
     with paths["csv"].open(encoding="utf-8", newline="") as f:
         rows = list(csv.DictReader(f))
     assert [r["group"] for r in rows] == ["full-driver", "full-wedges", lt.SLOW_GROUP]
     assert set(rows[0]) == set(data["shots"][0])
     assert rows[2]["total_ms"] == "3500.0" and rows[2]["club"] == "LW"
+
+
+def test_the_time_of_the_real_controller_comes_from_stage_1_of_the_run() -> None:
+    """Review R3: the difference is computed from the measured median of stage 1."""
+    slow_sim = _shot(1, total_ms=1200)
+    slow_sim.complete_ns = slow_sim.impact_ns + 150 * MS  # stage 1: 150 ms (written: 160 ms)
+    report = _report([slow_sim])
+    assert report["real_controller"]["sim_capture_median_ms"] == 150.0
+    assert report["real_controller"]["longer_s"] == [0.05, 0.35]
+    assert "probably 0.05 s to 0.35 s longer than the total of this report" in lt.markdown(report)
+    none = _report([_shot(1, total_ms=None)])  # no measured stage 1: no difference
+    assert none["real_controller"]["longer_s"] is None
+    assert "longer than the total" not in lt.markdown(none)
+    # The estimate is that of the capture app design, section 7.1.
+    design = Path(__file__).resolve().parents[2] / "docs" / "capture-app-design.md"
+    low, high = lt.REAL_CAPTURE_S
+    assert f"| Impact to `shot_end` record | {low:g} s to {high:g} s |" in design.read_text("utf-8")
 
 
 def test_the_load_of_the_computer_comes_from_two_readings() -> None:
