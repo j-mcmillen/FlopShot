@@ -59,6 +59,25 @@ def test_each_signal_of_the_brief_exists() -> None:
         assert hasattr(UiEvents, name)
 
 
+def test_the_analysis_event_has_the_signal_of_the_shot_data() -> None:
+    """Issue #91: the main window and the shot browser connect to ``analysis_written``."""
+    assert SIGNAL_FOR_TYPE["AnalysisWritten"] == "analysis_written"
+    proxy, factory = started_proxy()
+    got: list[Any] = []
+    proxy.events.analysis_written.connect(got.append)
+    event = out.AnalysisWritten(1, 3, True, "ok", "analysis.json", {}, None, 20, "text", ("a", "b"))
+    factory.app.emit(event)
+    proxy.drain()
+    assert got == [event]
+    assert not proxy.live_analysis  # the fake app does not tell it
+    factory.app.live_analysis = True  # type: ignore[attr-defined]
+    assert proxy.live_analysis
+    proxy.end_session()
+    assert proxy.wait_worker(5.0)
+    proxy.drain()
+    assert not proxy.live_analysis  # no session
+
+
 def test_outputs_go_to_their_signals_and_unknown_types_are_ignored() -> None:
     proxy, factory = started_proxy()
     got: list[tuple[str, Any]] = []

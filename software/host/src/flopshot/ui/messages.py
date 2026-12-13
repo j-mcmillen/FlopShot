@@ -29,6 +29,12 @@ class MessagePanel(QWidget):
         layout.addWidget(self.line)
         layout.addWidget(self.log, 1)
 
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 (Qt name)
+        # The line can wrap, but the panel does not ask for a height for its width. With such
+        # a height, the layout of the main window takes it as the minimum height of the panel
+        # (140 pixels) and makes the images lower than their minimum on a 1366 x 768 screen.
+        return False
+
     def add(self, level: str, source: str, text: str) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")
         where = f"{source}: " if source else ""

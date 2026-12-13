@@ -111,7 +111,7 @@ class LiveSummary:
     ``result``: ``"ok"``, ``"partial"`` or ``"failed"``. ``shot``: the ``shot`` object of the
     file (each key: ``value``, ``status``, ``method``). ``error``: the reason of a failed
     result. ``duration_ms``: the time of the calculation. ``calibration_id``: ``None`` for the
-    nominal calibration.
+    nominal calibration. ``cameras_used``: the ``cameras_used`` of the file, or None.
     """
 
     result: str
@@ -119,6 +119,7 @@ class LiveSummary:
     error: str | None
     duration_ms: int | None
     calibration_id: str | None
+    cameras_used: tuple[str, ...] | None = None
 
     def text(self) -> str:
         """One line for the user: the result word, then each value with its status."""
@@ -191,6 +192,7 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
     times = obj.get("times")
     duration = times.get("duration_ms") if isinstance(times, Mapping) else None
     shot = obj.get("shot")
+    used = obj.get("cameras_used")
     return LiveSummary(
         result=str(obj.get("result")),
         shot=dict(shot) if isinstance(shot, Mapping) else {},
@@ -199,6 +201,7 @@ def summary_of(obj: Mapping[str, Any]) -> LiveSummary:
         calibration_id=(
             str(obj["calibration_id"]) if obj.get("calibration_id") is not None else None
         ),
+        cameras_used=tuple(str(c) for c in used) if isinstance(used, (list, tuple)) else None,
     )
 
 
