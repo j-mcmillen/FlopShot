@@ -346,7 +346,8 @@ class OpenGolfSimBridge:
     The non-blocking rule (docs/opengolfsim-output.md, section 5): the core thread calls
     ``configure``, ``__call__``, ``on_analysis_written``, ``send_test_shot``, ``on_tee_gate``,
     ``snapshot`` and ``close``. None of them waits on the network or on the worker thread,
-    except ``close`` (the app end): it waits at most ``CLOSE_WAIT_S``. ``configure`` retires
+    except ``close`` (the app end): it waits at most ``CLOSE_WAIT_S``, and each shot that has
+    no outcome gets one (issue #243). ``configure`` retires
     the old output without a wait: its daemon worker ends by itself, and the bridge ignores
     each later status of it (a generation number), except the outcome of a shot: it gives its
     message (each record gets exactly one outcome that the user sees).
@@ -376,6 +377,8 @@ class OpenGolfSimBridge:
         self._config_lock = threading.RLock()
         self._output: OpenGolfSimOutput | None = None
         self._closed = False
+        #: ``close`` runs: the output stops and the bridge takes only the outcomes of the shots.
+        self._closing = False
         self._sent_records: set[int] = set()
         self._connected = False
         self._state = "disabled" if not self._config.enabled else "starting"
@@ -667,20 +670,42 @@ class OpenGolfSimBridge:
 
     def close(self, timeout_s: float = CLOSE_WAIT_S) -> bool:
         """Stop the output (the app end). Waits at most ``timeout_s`` for the worker thread;
-        True if it ended (the worker is a daemon thread: it ends by itself in any case)."""
+        True if it ended (the worker is a daemon thread: it ends by itself in any case).
+
+        Each shot that has no outcome gets one here (issue #243). The output stops first and
+        the bridge still takes the outcomes of its shots: a shot in the queue is not sent
+        ("output closed"), the shot on its way gets its true outcome if the worker ends in
+        ``timeout_s``. A shot that has no outcome after that gets the text that it has no
+        outcome. After ``close``, each status of the output is ignored."""
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
                 return True
+            self._closing = True  # only the outcomes of the shots are taken from now on
+            out = self._output
+        stopped = True if out is None else out.close(timeout_s)
+        with self._lock:
             self._closed = True
             self._generation += 1  # each later status of the output is ignored
-            out, self._output = self._output, None
+            self._output = None
+            left = list(self._pending_records.values())
             self._pending_records.clear()
+            text = f"no outcome: the send did not end before the output closed ({timeout_s:g} s)"
+            texts: list[str] = []
+            for entry in left:
+                rec = entry.record
+                prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
+                if rec is None:
+                    self._last_test_shot = entry.outcome(False, text)
+                texts.append(f"{prefix}: {text}.")
+            if texts:
+                self._last_error = texts[-1]
             self._connected = False
             self._state = "closed"
             self._text = "OpenGolfSim output closed."
             snap = self._snapshot_locked()
-        stopped = True if out is None else out.close(timeout_s)
         self._emit_status(snap)
+        for line in texts:
+            self._emit_message("warning", line)
         return stopped
 
     def _coerce_result(
@@ -752,8 +777,12 @@ class OpenGolfSimBridge:
         level: MessageLevel | None = None
         emit_msg = text
         with self._lock:
-            if self._closed or (generation is not None and generation != self._generation):
-                return  # a status of a retired output
+            if (
+                self._closed
+                or self._closing
+                or (generation is not None and generation != self._generation)
+            ):
+                return  # a status of a retired output, or of an output that closes
             if text == "connected":
                 # One message for each change of the connection state (the output reports
                 # only changes; the bridge does not repeat a state either).
