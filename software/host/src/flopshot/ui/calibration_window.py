@@ -69,6 +69,17 @@ CAMERA_LANE = "files"
 RESULT_FILE = "camera_calibration_{calibration_id}.json"
 
 
+#: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
+#: calibration-fixture-spec.md section 14.6).
+GATE_LOCKED_TEXT = (
+    "Locked (session calibration state). The state ends when 10 lit watch frames of each "
+    "camera in 2 s do not show the fixture: remove the fixture with the strobe not armed, "
+    "then switch the tee watch on and arm the strobe. With the tee watch off, the strobe not "
+    "armed, or dark frames (presence 'unknown'), the state stays. To leave it without this "
+    "check: remove the fixture, then push 'Leave calibration state'."
+)
+
+
 def _camera_job_owner() -> CalibrationWindow | None:
     """The window whose camera calculation runs, or None. A window whose job runner was closed
     keeps the calculation only while its worker still runs."""
@@ -367,10 +378,16 @@ class CalibrationWindow(QDialog):
             "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
             "pointed along the target line.\n"
             "2. Check if you made the mat level with the fixture spirit level.\n"
-            "3. Safety (docs/safety.md): keep hands and eyes clear of the strobe emitters "
-            "during normal illumination frames."
+            "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
+            "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
+            "command to the controller for it: there are no calibration flashes yet "
+            "(issues #79 and #132).\n"
+            "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
+            "is not armed. Keep hands and eyes clear of the strobe emitters."
         )
         notice.setWordWrap(True)
+        #: The instructions of the session tab (review F6 of #202).
+        self.session_notice = notice
         layout.addWidget(notice)
 
         form = QFormLayout()
@@ -419,6 +436,7 @@ class CalibrationWindow(QDialog):
         self.sess_reasons_label = QLabel("-")
         self.sess_reasons_label.setWordWrap(True)
         self.sess_gate_label = QLabel("-")
+        self.sess_gate_label.setWordWrap(True)
         self.sess_movement_label = QLabel("-")
         sl.addRow("Status:", self.sess_status_label)
         sl.addRow("Calibration ID:", self.sess_id_label)
@@ -756,7 +774,7 @@ class CalibrationWindow(QDialog):
             ", ".join(event.reasons) if event.reasons else (event.text or "-")
         )
         self.sess_gate_label.setText(
-            "Locked (session calibration state)" if event.session_cal_active else "Normal"
+            GATE_LOCKED_TEXT if event.session_cal_active else "Normal (the tee rules apply)"
         )
         mv = str(event.movement)
         self.sess_movement_label.setText(mv)

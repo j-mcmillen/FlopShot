@@ -61,8 +61,10 @@ TAG_CAL_MOVE = "cal_move"
 TAG_CAL_SHOT_MOVE = "cal_shot_move"
 CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHOT_MOVE})
 
+#: The presence check of spec section 14.6: 10 frames with strobe light of each camera in the
+#: last 2 seconds (review F6 of #202: the code had 2.5 s).
 PRESENCE_MIN_FRAMES = 10
-PRESENCE_WINDOW_NS = 2_500_000_000
+PRESENCE_WINDOW_NS = 2_000_000_000
 WATCH_FRESH_NS = 3_000_000_000
 WATCH_MOVE_INTERVAL_NS = 1_000_000_000
 
@@ -381,8 +383,9 @@ class CalibrationManager:
         fdef = self._fixture_definition(command)
         if fdef is None:
             return
-        self.set_state(True)
 
+        # Review F6 of #202: each check that can refuse runs before the ball gate is locked.
+        # A refusal leaves the state of the gate as it was.
         now_ns = self.core.clock.now_ns()
         fa: list[np.ndarray] = []
         fb: list[np.ndarray] = []
@@ -401,12 +404,14 @@ class CalibrationManager:
             fb = [im for t, im in self._lit_watch["b"] if t >= cutoff]
 
         if not fa or not fb:
-            self.core.warn(
-                "calibration",
-                "No calibration frames available yet. "
-                "Wait for lit frames with the fixture on the mat.",
+            text = (
+                "Session calibration not started: no lit watch frames of the last 3 s. The "
+                "session calibration uses the watch frames with watch flashes of the tee watch: "
+                "the tee watch must be on and the strobe armed (Ready key), with the fixture on "
+                "the mat. The app sends no command to the controller for it."
             )
-            self.publish("Waiting for lit fixture frames.")
+            self.core.warn("calibration", text)
+            self.publish(text)
             return
 
         try:
@@ -421,6 +426,9 @@ class CalibrationManager:
             self.publish(text)
             return
 
+        # All checks passed: the fixture is on the mat. The ball gate stays closed until the
+        # presence check gives "absent" (spec section 14.6).
+        self.set_state(True)
         created_dt = datetime.now(UTC)
         start_iso = _iso_utc(created_dt)
         # Review F3 of #202: the identifier comes from the calibration number, which the core

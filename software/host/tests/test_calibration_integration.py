@@ -338,6 +338,107 @@ def test_two_session_calibrations_before_the_jobs_get_two_identifiers(tmp_path: 
     assert sess_json["session_calibration_ids"] == ids
 
 
+def _calibrated_rig(tmp_path: Path) -> tuple[core_rig.Rig, object, object]:
+    """A rig with the exact camera calibration and the test fixture file in its store, after
+    one session calibration (the state is active). Returns the rig, the scene and the frames
+    of the fixture."""
+    p, cam_cal, fix_fr = _fixture_scene()
+    store_root = tmp_path / "rig" / "calibrations"
+    save_camera_calibration(cam_cal, store_root, active=True)
+    _write_test_fixture(store_root)
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    return rig, p, fix_fr
+
+
+def _absent_frames(p: object) -> dict[str, np.ndarray]:
+    """A lit frame pair without the fixture (a shot scene)."""
+    bg0 = make_background(p.geometry, BackgroundOptions())  # type: ignore[attr-defined]
+    pat = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
+    shot = ShotSpec(ball_speed_mps=45.0, vla_deg=15.0, hla_deg=0.0, launch_us=1_000_000.0)
+    fr = render_frames(
+        build_scene(shot, p.geometry, extra=(bg0,)),  # type: ignore[attr-defined]
+        p.rig,  # type: ignore[attr-defined]
+        pat,
+        seed=12,
+    )
+    return dict(fr.images)
+
+
+def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path) -> None:
+    """Review F6 of #202: no lit frames, or frames of another size, refuse the session
+    calibration before the ball gate is locked; no command goes to the controller."""
+    rig, p, fix_fr = _calibrated_rig(tmp_path)
+    sent_before = list(rig.link.commands)
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))  # no watch frames
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+    assert any("no lit watch frames" in m for m in rig.messages("warning"))
+    small = np.zeros((100, 160), dtype=np.uint8)
+    rig.core.handle(
+        cmd.RunSessionCalibration(level_reference="mat", frames_a=(small,), frames_b=(small,))
+    )
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+    assert rig.core.tee_may_open() == rig.core.tee.may_open()
+    assert list(rig.link.commands) == sent_before
+    assert not (rig.session.folder / "calibrations").exists()
+
+
+def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
+    """Review F6 of #202, spec 14.6: 10 lit frames without the fixture in 2.2 s keep the
+    state; 10 in 1.8 s end it."""
+    rig, p, fix_fr = _calibrated_rig(tmp_path)
+    rig.core.handle(
+        cmd.RunSessionCalibration(
+            level_reference="mat", frames_a=(fix_fr.images["a"],), frames_b=(fix_fr.images["b"],)
+        )
+    )
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is True
+    absent = _absent_frames(p)
+    t0 = rig.clock.now_ns()
+    for k in range(10):
+        tk = t0 + k * 240_000_000  # 10 frames in 2.16 s
+        rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
+        rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is True
+    t1 = t0 + 10 * S
+    for k in range(10):
+        tk = t1 + k * 200_000_000  # 10 frames in 1.8 s
+        rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
+        rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+
+
+def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
+    """Review F6 of #202: the session tab tells what ends the state and how to leave it, and
+    that the session calibration uses the watch frames and sends no command."""
+    from ui_rig import UiRig
+
+    from flopshot.core.outputs import CalibrationStatusEvent
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    rig = UiRig(tmp_path / "ui")
+    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
+    win.on_calibration_status(
+        CalibrationStatusEvent(
+            t_ns=1,
+            camera_calibration_id=None,
+            session_cal_active=True,
+            session_calibration_id=None,
+            status=None,
+        )
+    )
+    text = win.sess_gate_label.text()
+    assert "10 lit watch frames" in text and "2 s" in text
+    assert "tee watch" in text and "armed" in text and "unknown" in text
+    assert "Leave calibration state" in text
+    assert "no command to the controller" in win.session_notice.text()
+    win.close()
+    rig.close()
+
+
 def test_the_window_shows_the_fixture_file_and_selects_one(tmp_path: Path) -> None:
     from ui_rig import UiRig
 
