@@ -170,7 +170,8 @@ def two_camera_example(session_id: str, app: dict, end_us: int, trigger_us: int,
         "vla_deg": shot_value("vla_deg", 17.8, 0.20, "measured", "stereo", flags),
         "hla_deg": shot_value("hla_deg", -1.6, 0.62, "estimated", "stereo", flags),
         "club_speed_mps": shot_value("club_speed_mps", 38.1, 0.50, "measured", "stereo", flags),
-        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 2130, "estimated", "model", flags),  # 30 %: MODEL_SIGMA_RATIO
+        # The spin model gives an uncertainty of 30 % (MODEL_SIGMA_RATIO).
+        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 2130, "estimated", "model", flags),
         "spin_axis_deg": NONE_VALUE,
     }
     result = analysis_result(
