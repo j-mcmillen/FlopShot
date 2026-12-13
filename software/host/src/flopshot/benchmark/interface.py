@@ -412,11 +412,22 @@ def flag_names(result: Any) -> tuple[str, ...]:
 def ambiguous_reasons(result: Any) -> tuple[str, ...]:
     """Why the flash numbers of the result can be wrong (``AnalysisResult.ambiguous_reasons``,
     vision-design.md section 8.2 step 5: ``rival``, ``unused-on-path``, ``launch-at-flash``
-    and others). Empty if they are certain, or if the result does not give the reasons."""
+    and others). Empty if they are certain, or if the result does not give the reasons.
+
+    The value must be a tuple, a list, a set or a frozenset of texts (the names of a set are
+    sorted). Each other value (for example one text, a number, bytes, a dictionary, or a
+    sequence with an item that is not a text) gives ``()``: the function does not raise and
+    does not invent names. The names go into one CSV field with a space between them, thus a
+    name has no white space: white space in a name is replaced by ``_``, and an empty name is
+    dropped."""
     reasons = getattr(result, "ambiguous_reasons", None)
-    if reasons is None or isinstance(reasons, str) or callable(reasons):
+    if not isinstance(reasons, tuple | list | set | frozenset):
         return ()
-    return tuple(str(r) for r in reasons)
+    if not all(isinstance(r, str) for r in reasons):
+        return ()
+    names = ("_".join(r.split()) for r in reasons)
+    kept = [n for n in names if n]
+    return tuple(sorted(kept) if isinstance(reasons, set | frozenset) else kept)
 
 
 def cameras_used(result: Any) -> tuple[str, ...]:
