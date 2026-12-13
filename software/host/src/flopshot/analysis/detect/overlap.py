@@ -58,6 +58,7 @@ No I/O, no state. NumPy and OpenCV only.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -100,6 +101,16 @@ RESAMPLE_PX = 0.5
 PRUNE_AMPLITUDE_FRACTION = 0.35
 PRUNE_STEP_D = 0.1
 PRUNE_PASSES = 2
+#: The shading test (``unshaded``): an image shows the shading of a lit sphere if
+#: ``SHADED_FREE_MIN`` or more of its own inner part (``SHADED_BAND_PX`` or more inside its
+#: outline, outside the other discs) is below ``SHADED_LEVEL``. The test uses only the image,
+#: not the residuals of the fit: a saturated pixel is 255 in the image and in the model, thus
+#: its residual tests nothing (review of pull request #236, F2: a saturated bar fitted as a
+#: chain of equal steps). Measured: the moving images of rendered chains 0.85 or more, the ball
+#: at rest 0.11 or more, saturated bars 0.14 or less.
+SHADED_LEVEL = 250.0
+SHADED_BAND_PX = 3.0
+SHADED_FREE_MIN = 0.5
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,6 +409,45 @@ class _Law:
         return float(np.mean(wv)), 0.0
 
 
+def unshaded(image: np.ndarray, circles: list[tuple[float, float, float]]) -> list[int]:
+    """The indices of the circles ``(x, y, r)`` whose image does not show the shading of a lit
+    sphere (``SHADED_FREE_MIN``; also a circle without an own inner part in the image)."""
+    img = np.asarray(image)
+    h, w = img.shape[:2]
+    out = []
+    for k, (x, y, r) in enumerate(circles):
+        x0, x1 = max(0, math.floor(x - r)), min(w, math.ceil(x + r) + 1)
+        y0, y1 = max(0, math.floor(y - r)), min(h, math.ceil(y + r) + 1)
+        if x1 <= x0 or y1 <= y0 or not r > SHADED_BAND_PX:
+            out.append(k)
+            continue
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        own = (xx - x) ** 2 + (yy - y) ** 2 <= (r - SHADED_BAND_PX) ** 2
+        for j, (ox, oy, orr) in enumerate(circles):
+            if j != k:
+                own &= (xx - ox) ** 2 + (yy - oy) ** 2 > orr * orr
+        n = int(np.count_nonzero(own))
+        if n == 0 or np.count_nonzero(img[y0:y1, x0:x1][own] < SHADED_LEVEL) < SHADED_FREE_MIN * n:
+            out.append(k)
+    return out
+
+
+def _places(circles: list[tuple[float, float, float]], idx: list[int]) -> int:
+    """The number of the places of the circles ``idx``: circles whose centres are nearer than
+    the radius are one place (stage 1 can start two circles on one saturated image)."""
+    groups: list[list[int]] = []
+    for k in idx:
+        x, y, r = circles[k]
+        near = [
+            g
+            for g in groups
+            if any(math.hypot(x - circles[j][0], y - circles[j][1]) < r for j in g)
+        ]
+        merged = [k] + [j for g in near for j in g]
+        groups = [g for g in groups if g not in near] + [merged]
+    return len(groups)
+
+
 def fit_overlap(
     image: np.ndarray,
     mask: np.ndarray,
@@ -410,6 +460,9 @@ def fit_overlap(
     camera_model: CameraModel | None = None,
     start: list[tuple[float, float, float]] | None = None,
     mismatch_max: float = math.inf,
+    unshaded_max: int | None = None,
+    radius_margin: float | None = None,
+    may_fit: Callable[[], bool] | None = None,
 ) -> OverlapFit | None:
     """Fit ``n`` ball images of one ball to one bright area (see the module text).
 
@@ -419,8 +472,13 @@ def fit_overlap(
     ``background``: the first value of the background level. ``camera_model``: the lens (None:
     the nominal lens). ``start``: start circles (x, y, r) instead of stage 1 (tests).
     ``mismatch_max``: stop after stage 1 if its area of disagreement (relative to pi r^2) is
-    more (the area is not a chain of discs). Gives ``None`` if the area is too small, stage 1
-    stops, or the fit fails.
+    more (the area is not a chain of discs). ``unshaded_max``: stop after stage 1 if more of
+    its circles than this do not show the shading of a lit sphere (``unshaded``; None: no
+    test; the start can have two circles on one image: circles nearer than a radius count as
+    one). ``radius_margin``: stop after stage 1 if a radius of its circles is outside
+    ``r_min`` x (1 - margin) to ``r_max`` x (1 + margin) (None: no test). ``may_fit``: called
+    before stage 2 (the slow part); stop if it gives False. Gives ``None`` if the area is too
+    small, stage 1 stops, or the fit fails.
     """
     img = np.asarray(image)
     if img.ndim != 2 or mask.shape != img.shape:
@@ -446,6 +504,21 @@ def fit_overlap(
         ax = _axis(sx, sy) if len(circles) >= 2 else (float(sx[0]), float(sy[0]), 1.0, 0.0)
         axis = _Axis(ax[0], ax[1], ax[2], ax[3], float(np.mean([c[2] for c in circles])))
         mismatch = math.nan
+    if radius_margin is not None and not all(
+        r_min * (1.0 - radius_margin) <= c[2] <= r_max * (1.0 + radius_margin) for c in circles
+    ):
+        return None
+    if unshaded_max is not None:
+        # Stage 1 can start two circles on one image: one of each pair nearer than half a
+        # radius (else each hides the other), and circles nearer than a radius are one place.
+        single: list[tuple[float, float, float]] = []
+        for c in circles:
+            if all(math.hypot(c[0] - o[0], c[1] - o[1]) >= 0.5 * c[2] for o in single):
+                single.append(c)
+        if _places(single, unshaded(img, single)) > unshaded_max:
+            return None
+    if may_fit is not None and not may_fit():
+        return None
     lens = shading._Lens.of(camera_model, img.shape)
     spheres = [shading._start_centre(lens, cx, cy, r) for cx, cy, r in circles]
     coarse = ((COARSE_GRID, ITERATIONS),)

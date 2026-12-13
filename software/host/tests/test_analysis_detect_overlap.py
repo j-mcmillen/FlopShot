@@ -239,6 +239,196 @@ def test_step_12_changes_nothing_for_ball_images_that_do_not_overlap(monkeypatch
     assert not any(b.merged for b in before)
 
 
+# ---------------------------------------------------------------- the rules at their limits
+
+
+def ball(x: float, amplitude: float = 100.0, y: float = 300.0, r: float = 40.0):
+    from flopshot.analysis.detect.overlap import OverlapBall
+
+    return OverlapBall(
+        x=x,
+        y=y,
+        r=r,
+        centre_sigma_px=0.1,
+        r_sigma_px=0.1,
+        amplitude=amplitude,
+        overlap=0.3,
+        step_d=0.4,
+        robust_dn=1.0,
+        free_arc_deg=200.0,
+    )
+
+
+@pytest.mark.parametrize(("step_d", "dropped"), [(0.39, {0, 1}), (0.41, set())])
+def test_the_smallest_step_at_its_limit(step_d: float, dropped: set[int]) -> None:
+    # Two images of the same brightness: below the smallest step neither gives an observation.
+    assert classic.OVERLAP_STEP_MIN_D == 0.4
+    balls = (ball(500.0), ball(500.0 + step_d * 80.0))
+    assert classic._below_smallest_step(balls) == dropped
+
+
+@pytest.mark.parametrize(("ratio", "dropped"), [(1.49, {0, 1}), (1.51, {1})])
+def test_the_brightness_ratio_of_the_ball_at_rest_at_its_limit(
+    ratio: float, dropped: set[int]
+) -> None:
+    # Below the smallest step: the brighter image (the ball at rest) keeps its observation only
+    # if it is OVERLAP_REST_RATIO (1.5) times or more brighter.
+    assert classic.OVERLAP_REST_RATIO == 1.5
+    balls = (ball(500.0, amplitude=100.0 * ratio), ball(500.0 + 0.3 * 80.0))
+    assert classic._below_smallest_step(balls) == dropped
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "cut"),
+    [
+        (40.0, 300.0, False),
+        (39.0, 300.0, True),
+        (1239.0, 300.0, False),
+        (1240.0, 300.0, True),
+        (500.0, 40.0, False),
+        (500.0, 39.0, True),
+        (500.0, 759.0, False),
+        (500.0, 760.0, True),
+    ],
+)
+def test_a_disc_cut_by_one_pixel_is_refused(x: float, y: float, cut: bool) -> None:
+    # A frame of 1280 x 800 px, r = 40 px: the disc touches the first or the last pixel, or it
+    # is cut by 1 px.
+    balls = (ball(x, y=y), ball(640.0, y=400.0))
+    assert classic._cut_by_the_edge(balls, (800, 1280)) is cut
+
+
+def chain_of(f: Frame):
+    """The search and the region of the chain of ``f`` that step 12 accepts."""
+    search = find_regions(f.image, f.context)
+    for region in search.regions:
+        if classic.balls_in_chain(f.image, region, f.context, search):
+            return search, region
+    raise AssertionError("no chain")
+
+
+def test_the_gate_of_the_fit_ratio_at_its_value(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from flopshot.analysis.detect import overlap
+
+    f = frame(0.9)
+    search, region = chain_of(f)
+    original = overlap.fit_overlap
+    value = [0.0]
+
+    def with_ratio(*args, **kwargs):
+        fit = original(*args, **kwargs)
+        # The noise 1 grey level: the fit ratio of the region is exactly ``value``; the own
+        # ratio of each image does not change.
+        balls = tuple(replace(b, robust_dn=b.robust_dn / fit.noise_dn) for b in fit.balls)
+        return replace(fit, balls=balls, noise_dn=1.0, robust_dn=value[0])
+
+    monkeypatch.setattr(overlap, "fit_overlap", with_ratio)
+    assert classic.OVERLAP_FIT_RATIO_MAX == 3.5
+    value[0] = 3.5
+    assert classic.balls_in_chain(f.image, region, f.context, search)
+    value[0] = math.nextafter(3.5, 4.0)
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+    value[0] = math.nan
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+
+
+def test_the_gate_of_the_area_of_disagreement_at_its_value(monkeypatch) -> None:
+    from flopshot.analysis.detect import overlap
+
+    f = frame(0.9)
+    search, region = chain_of(f)
+    original = overlap._outline_start
+    value = [0.0]
+
+    def with_mismatch(*args, **kwargs):
+        circles, axis, _ = original(*args, **kwargs)
+        return circles, axis, value[0]
+
+    monkeypatch.setattr(overlap, "_outline_start", with_mismatch)
+    assert classic.OVERLAP_MISMATCH_MAX == 0.7
+    value[0] = 0.7
+    assert classic.balls_in_chain(f.image, region, f.context, search)
+    value[0] = math.nextafter(0.7, 1.0)
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+
+
+# ---------------------------------------------------------------- saturated objects
+
+
+def bar(
+    f: Frame, length: float, width: float, angle: float, centre=None, seed: int = 1
+) -> np.ndarray:
+    """``f.image`` with a saturated bar (255, the edge blurred, noise of 2 grey levels in it):
+    ``length`` x ``width`` ball radii, at ``angle`` (radians), on the mat (review of pull
+    request #236, F2)."""
+    import cv2
+
+    base = f.image.astype(np.float64)
+    h, w = base.shape
+    r = f.truth[0][2]
+    cx, cy = (w / 2.0, 0.78 * h) if centre is None else centre
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    c, s = math.cos(angle), math.sin(angle)
+    u = (xx - cx) * c + (yy - cy) * s
+    v = -(xx - cx) * s + (yy - cy) * c
+    inside = ((np.abs(u) <= length * r / 2) & (np.abs(v) <= width * r / 2)).astype(np.float64)
+    m = cv2.GaussianBlur(inside, (0, 0), 0.8) * 255.0
+    noise = np.random.default_rng(seed).normal(0.0, 2.0, base.shape) * (m > 5)
+    return np.clip(np.round(np.maximum(base, m) + noise), 0, 255).astype(np.uint8)
+
+
+def chain_results(monkeypatch, image: np.ndarray, context: DetectContext) -> list:
+    """The results of step 12 (``balls_in_chain``) for each region of one detection."""
+    results = []
+    original = classic.balls_in_chain
+
+    def spy(*args, **kwargs):
+        got = original(*args, **kwargs)
+        results.append(got)
+        return got
+
+    monkeypatch.setattr(classic, "balls_in_chain", spy)
+    ClassicDetector().detect(image, context)
+    return results
+
+
+# The bars that gave a chain of false observations of step 12 (detector 1.5.0 before the
+# shading test): length and width in ball radii, angle in radians.
+FALSE_CHAIN_BARS = [
+    (4.0, 1.6, 0.3),
+    (5.0, 1.6, 1.0),
+    (5.0, 2.0, 0.3),
+    (6.0, 1.6, 1.0),
+    (6.0, 2.0, 0.3),
+    (6.0, 2.0, 1.0),
+]
+
+
+@pytest.mark.parametrize(("length", "width", "angle"), FALSE_CHAIN_BARS)
+def test_a_saturated_bar_gives_no_observation_of_step_12(
+    monkeypatch, length: float, width: float, angle: float
+) -> None:
+    # A fast shot (step 12 finds no chain), with a saturated bar on the mat. Its saturated
+    # pixels fit a chain of spheres of any brightness; the shading test refuses it.
+    f = frame(1.4, phase=0.95)
+    img = bar(f, length, width, angle)
+    assert all(got is None for got in chain_results(monkeypatch, img, f.context))
+
+
+def test_a_frame_with_twelve_saturated_bars_gives_no_observation_of_step_12(monkeypatch) -> None:
+    f = frame(1.4, phase=0.95)
+    img = f.image
+    for k, (cx, cy) in enumerate(
+        (x, y) for y in (120.0, 330.0, 560.0) for x in (450.0, 650.0, 850.0, 1050.0)
+    ):
+        g = Frame(img, f.context, f.truth)
+        img = bar(g, 6.0, 1.6, 1.0, centre=(cx, cy), seed=3 + k)
+    results = chain_results(monkeypatch, img, f.context)
+    assert all(got is None for got in results)
+
+
 # ---------------------------------------------------------------- ci size, slow wedges
 
 

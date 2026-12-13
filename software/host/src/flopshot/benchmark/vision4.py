@@ -104,6 +104,10 @@ PARTS: dict[str, Part] = {
 #: fixed, and no difference between platforms was measured (vision-design.md section 12.5.2).
 #: Increase it when the analysis gives more ``measured`` values.
 CI_MEASURED_MIN = 26
+#: The check of the uncertainty of the ``measured`` ball speeds (``Shot.speed_z``): a value
+#: with |error / uncertainty| more than this is counted (an honest uncertainty gives about 3 of
+#: 1000 for a normal error).
+SPEED_Z_LIMIT = 3.0
 
 
 # ---------------------------------------------------------------- one shot
@@ -168,6 +172,18 @@ class Shot:
             and v.error is not None
             and abs(v.error) >= TARGETS[key].limit
         )
+
+    @property
+    def speed_z(self) -> float | None:
+        """Error / uncertainty of a ``measured`` ball speed from the two cameras (value minus
+        truth, divided by the uncertainty, both in m/s); None for another value. A check of
+        the uncertainty that does not need a limit (review of pull request #236, F1)."""
+        v = self.value("ball_speed_mps")
+        if not (self.two_cameras and v.status == "measured"):
+            return None
+        if v.value is None or v.truth is None or not v.uncertainty or v.uncertainty <= 0.0:
+            return None
+        return (v.value - v.truth) / v.uncertainty
 
     @property
     def all_a(self) -> bool:
@@ -451,6 +467,11 @@ class CellRow:
     inside_b_key: dict[str, int]
     measured_outside: int
     required: int
+    #: The ``measured`` ball speeds from the two cameras: their number, the RMS of error /
+    #: uncertainty (None without one) and the number with |error / uncertainty| more than 3.
+    speed_z_n: int = 0
+    speed_z_rms: float | None = None
+    speed_z_above_3: int = 0
 
     @property
     def verdict_a(self) -> str:
@@ -477,6 +498,7 @@ def required_of(shots: int) -> int:
 
 
 def cell_row(profile: str, distance: float, group: str, shots: Sequence[Shot]) -> CellRow:
+    z = [s.speed_z for s in shots if s.speed_z is not None]
     return CellRow(
         profile=profile,
         distance_m=distance,
@@ -490,6 +512,9 @@ def cell_row(profile: str, distance: float, group: str, shots: Sequence[Shot]) -
         inside_b_key={k: sum(1 for s in shots if s.inside_b(k)) for k in KEYS},
         measured_outside=sum(1 for s in shots if any(s.measured_outside(k) for k in KEYS)),
         required=required_of(len(shots)),
+        speed_z_n=len(z),
+        speed_z_rms=math.sqrt(sum(v * v for v in z) / len(z)) if z else None,
+        speed_z_above_3=sum(1 for v in z if abs(v) > SPEED_Z_LIMIT),
     )
 
 
@@ -520,6 +545,9 @@ CELL_COLUMNS = (
     "inside_b_vla",
     "inside_b_hla",
     "measured_outside",
+    "speed_z_n",
+    "speed_z_rms",
+    "speed_z_above_3",
     "required",
     "result_a",
     "result_b",
@@ -545,6 +573,9 @@ def cells_csv(rows: Sequence[CellRow]) -> str:
                 r.inside_b,
                 *(r.inside_b_key[k] for k in KEYS),
                 r.measured_outside,
+                r.speed_z_n,
+                _f(r.speed_z_rms, 3),
+                r.speed_z_above_3,
                 r.required,
                 r.verdict_a,
                 r.verdict_b,
@@ -976,16 +1007,23 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         '- Required: the rule "95 of 100" applied to the number of shots of the row.',
         "- Measured outside: shots with a `measured` value from the two cameras outside its limit "
         "(must be 0).",
+        "- Speed z: the `measured` ball speeds from the two cameras, error / uncertainty (value "
+        "minus truth, divided by the uncertainty): their number, the RMS, and the number above "
+        f"{SPEED_Z_LIMIT:g} in absolute value. An honest uncertainty gives an RMS of 1 or less "
+        "and few above 3.",
         '- Complete when: "yes" for the sets of full swings; the difficult sets are reported only.',
         "",
     ]
     goal = [r for r in rows if r.milestone and r.group != ALL_FULL]
     outside = sum(r.measured_outside for r in rows)
+    z_n = sum(r.speed_z_n for r in rows if r.group != ALL_FULL)
+    z_above = sum(r.speed_z_above_3 for r in rows if r.group != ALL_FULL)
     lines += [
         f'**Result:** reading (b) obeys "95 of 100" in {sum(r.verdict_b == "pass" for r in goal)} '
         f'of {len(goal)} rows of the "Complete when" (reading (a): '
         f"{sum(r.verdict_a == 'pass' for r in goal)} of {len(goal)}). Shots with a `measured` "
-        f"value outside its limit: {outside}.",
+        f"value outside its limit: {outside}. `measured` ball speeds with |error / uncertainty| "
+        f"above {SPEED_Z_LIMIT:g}: {z_above} of {z_n}.",
         "",
     ]
     lines.append(
@@ -1002,6 +1040,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                 "(b) all three",
                 "(b) speed / VLA / HLA",
                 "Measured outside",
+                "Speed z: n / RMS / > 3",
                 "Required",
                 "(a)",
                 "(b)",
@@ -1020,6 +1059,7 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                     r.inside_b,
                     " / ".join(str(r.inside_b_key[k]) for k in KEYS),
                     r.measured_outside,
+                    f"{r.speed_z_n} / {_e(r.speed_z_rms, 2) or '-'} / {r.speed_z_above_3}",
                     r.required,
                     r.verdict_a,
                     r.verdict_b,

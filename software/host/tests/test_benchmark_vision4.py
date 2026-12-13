@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -267,6 +268,34 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
 
 
 # ---------------------------------------------------------------- tables
+
+
+def test_the_check_of_error_over_uncertainty_of_the_measured_ball_speeds() -> None:
+    # Review of pull request #236, F1: value minus truth over the uncertainty, both in m/s (not
+    # the error column, which is in percent). Only measured speeds from the two cameras.
+    def speed(value: float, sigma: float, **kw) -> Shot:
+        s = _shot(sigma=sigma, **kw)
+        v = s.values["ball_speed_mps"]
+        values = dict(s.values)
+        values["ball_speed_mps"] = replace(v, value=value)
+        return replace(s, values=values)
+
+    shots = [
+        speed(55.0 + 0.02, 0.01, record=1),  # z 2
+        speed(55.0 - 0.04, 0.01, record=2),  # z -4
+        speed(55.0 + 0.5, 0.01, record=3, status="estimated"),
+        speed(55.0 + 0.5, 0.01, record=4, two=False),
+    ]
+    assert shots[0].speed_z == pytest.approx(2.0)
+    assert shots[1].speed_z == pytest.approx(-4.0)
+    assert shots[2].speed_z is None and shots[3].speed_z is None
+    row = {(r.profile, r.group): r for r in cell_rows(shots)}[("study", "full-driver")]
+    assert (row.speed_z_n, row.speed_z_above_3) == (2, 1)
+    assert row.speed_z_rms == pytest.approx(math.sqrt(10.0))
+    header, line = vision4.cells_csv([row]).splitlines()[:2]
+    cols = dict(zip(header.split(","), line.split(","), strict=True))
+    assert (cols["speed_z_n"], cols["speed_z_above_3"]) == ("2", "1")
+    assert float(cols["speed_z_rms"]) == pytest.approx(3.16, abs=0.01)
 
 
 def test_the_table_of_each_set_and_of_all_the_full_swings() -> None:
