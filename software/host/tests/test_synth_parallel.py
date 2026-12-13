@@ -168,6 +168,24 @@ def test_an_error_in_a_worker_stops_the_pool(tmp_path: Path) -> None:
     assert pool._executor is None
 
 
+def test_the_default_of_workers_is_auto(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The tests run with the environment variable set to 1 (conftest.py).
+    assert build_parser().parse_args(["session", "x"]).workers == 1
+    assert build_parser().parse_args(["sets", "x"]).workers == 1
+    monkeypatch.delenv("FLOPSHOT_SYNTH_WORKERS")
+    for command in ("session", "sets"):
+        assert build_parser().parse_args([command, "x"]).workers == parallel.default_workers()
+    monkeypatch.setenv("FLOPSHOT_SYNTH_WORKERS", "  ")
+    assert build_parser().parse_args(["session", "x"]).workers == parallel.default_workers()
+    monkeypatch.setenv("FLOPSHOT_SYNTH_WORKERS", "3")
+    assert build_parser().parse_args(["session", "x"]).workers == 3
+    assert build_parser().parse_args(["sets", "x", "--workers", "2"]).workers == 2
+    for bad in ("0", "x", "33"):
+        monkeypatch.setenv("FLOPSHOT_SYNTH_WORKERS", bad)
+        with pytest.raises(SystemExit):
+            build_parser().parse_args(["session", "x"])
+
+
 def test_the_command_option_workers() -> None:
     p = build_parser()
     assert p.parse_args(["session", "x"]).workers == 1

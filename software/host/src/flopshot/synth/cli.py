@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
 import sys
 from collections.abc import Sequence
 from concurrent.futures import BrokenExecutor
@@ -292,10 +293,22 @@ def workers_arg(text: str) -> int:
 #: The message when a render worker ends without a result (``BrokenExecutor``).
 BROKEN_WORKER = "a render worker stopped without a result (for example: no memory)"
 
+#: The environment variable that gives the default of ``--workers``.
+WORKERS_ENV = "FLOPSHOT_SYNTH_WORKERS"
+
 WORKERS_HELP = (
     "the number of processes that render the images: a number, or auto (the processor cores "
-    "less one, at most 4); at most 32. The images are the same for each number (1: one process)"
+    "less one, at most 4); at most 32. The images are the same for each number (1: one process). "
+    f"Default: auto, or the value of the environment variable {WORKERS_ENV}"
 )
+
+
+def workers_default() -> str:
+    """The text of the default of ``--workers``: ``auto``, or the value of the
+    environment variable ``FLOPSHOT_SYNTH_WORKERS`` (the tests set it to 1).
+    argparse gives this text to ``workers_arg``, thus a bad value is a usage
+    error of the command."""
+    return os.environ.get(WORKERS_ENV, "").strip() or "auto"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -363,7 +376,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="image size factor, more than 0 to 1, for a quick run (1: 1280 x 800)",
     )
     s.add_argument("--no-noise", action="store_true", help="frames without sensor noise")
-    s.add_argument("--workers", type=workers_arg, default=1, help=WORKERS_HELP + " (1)")
+    s.add_argument("--workers", type=workers_arg, default=workers_default(), help=WORKERS_HELP)
     o = s.add_argument_group("objects in each record (task V2-T3; all off by default)")
     o.add_argument(
         "--club-head", action="store_true", help="the club head and the shaft (shape from the club)"
