@@ -253,7 +253,7 @@ def _moving_errors(
     pairs: list[tuple[BallObservation, BallProjection]] = []
     for frame in frames:
         image = frame.blurred if blurred else frame.image
-        out = DETECTOR.detect(image, frame.context)
+        out = DETECTOR.detect(image, frame.context) if blurred else _detect(frame)
         assert out.status == "ok"
         everything = [*frame.moving, *([frame.at_rest] if frame.at_rest else [])]
         for p in frame.moving:
@@ -295,7 +295,7 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_7_m_obeys_requirement_fx_1() ->
     pairs = []
     for frame in shot_frames(0.7):
         assert frame.at_rest is not None and _in_view(frame.at_rest, frame.image.shape)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         pairs.append((_match(out.balls, frame.at_rest), frame.at_rest))
     err = _errors(pairs)
     print(f"\nat rest, 0.7 m: {len(pairs)} images, RMS x/y {_rms(err[:, :2]):.3f} px")
@@ -382,7 +382,7 @@ def _find(frames: list[Frame], label: str) -> tuple[np.ndarray, list[BallObserva
     pairs: list[tuple[BallObservation, BallProjection]] = []
     expected = 0
     for frame in frames:
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         everything = [*frame.moving, *([frame.at_rest] if frame.at_rest else [])]
         for p in frame.moving:
             if not (_in_view(p, frame.image.shape) and _alone(p, everything)):
@@ -458,7 +458,7 @@ def test_a_dim_ball_is_found_with_an_edge_threshold_relative_to_its_contrast() -
     missed = 0
     for frame in frames:
         search = find_regions(frame.image, frame.context)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         for p in frame.moving:
             found = any(
                 math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) < 0.5 * p.outline_r_px
@@ -483,7 +483,7 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_5_m_obeys_requirement_fx_1() ->
     pairs = []
     for frame in shot_frames(0.5):
         assert frame.at_rest is not None and _in_view(frame.at_rest, frame.image.shape)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         pairs.append((_match(out.balls, frame.at_rest), frame.at_rest))
     err = _errors(pairs)
     print(f"\nat rest, 0.5 m: {len(pairs)} images, RMS x/y {_rms(err[:, :2]):.3f} px")
@@ -634,14 +634,16 @@ def ci_frames(distance_m: float, profile: str, name: str) -> list[Frame]:
     return out
 
 
-_DETECTIONS: dict[int, FrameDetections] = {}
+_DETECTIONS: dict[int, tuple[Frame, FrameDetections]] = {}
 
 
 def _detect(frame: Frame) -> FrameDetections:
-    """The detections of the frame (sharp image), once for each frame."""
+    """The detections of the frame (sharp image), once for each frame. The cache keeps the
+    frame, thus the ``id`` of a frame is not used again by another frame. The tests only read
+    the detections."""
     if id(frame) not in _DETECTIONS:
-        _DETECTIONS[id(frame)] = DETECTOR.detect(frame.image, frame.context)
-    return _DETECTIONS[id(frame)]
+        _DETECTIONS[id(frame)] = (frame, DETECTOR.detect(frame.image, frame.context))
+    return _DETECTIONS[id(frame)][1]
 
 
 def _wholly_inside(p: BallProjection, shape: tuple[int, ...]) -> bool:

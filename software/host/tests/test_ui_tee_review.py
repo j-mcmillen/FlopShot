@@ -14,12 +14,7 @@ import pytest
 from dataset_rig import add_shot, labels_json, make_session, write_json
 from tee_scenes import IN_ZONE, scene
 from test_ui_tee_windows import FakeDetector, frame, open_settings, tee_box, tee_commands
-from ui_rig import (
-    UiRig,
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.dataset.index import DataIndex
@@ -31,6 +26,8 @@ from flopshot.ui import tee_settings as tee
 from flopshot.ui import tee_status as ts
 from flopshot.ui.browser_detail import FALSE_TRIGGER_AUTO_TEXT, Detail, DetailPanel
 from flopshot.ui.browser_window import with_labels
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 ZONE = TeeZone(640.0, 420.0, 40.0)
 NO_SHOT_TEXT = "a trigger does not start a shot"
