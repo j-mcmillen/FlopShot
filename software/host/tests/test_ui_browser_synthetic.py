@@ -17,12 +17,14 @@ from pathlib import Path
 import pytest
 from conftest import EXAMPLE
 from test_synth_session import small_spec
-from ui_rig import process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import process_events, qapp
 
 from flopshot.synth.session import write_session
 from flopshot.ui.browser_api import load_api
 from flopshot.ui.browser_model import COL_SESSION, SYNTHETIC_MARK, cell_text
 from flopshot.ui.browser_window import BrowserWindow
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 class Proxy:

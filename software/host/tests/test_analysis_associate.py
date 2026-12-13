@@ -701,7 +701,9 @@ def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
     # F5 of the review: 16 equal images on one image line and 8 or 16 flashes took up to
     # minutes. The search budget limits the time; then the result is ambiguous. (Measured:
     # 0.35 s to 0.38 s on the development PC with settings 0.5.2; the limit has a margin for
-    # slow test machines.) This is not the slowest input: see the test below.
+    # slow test machines. The time is the best of up to 3 runs: a run on a busy computer is
+    # repeated, a slow search is slow in each run.) This is not the slowest input: see the test
+    # below.
     cal = calibration(8.0)
     flashes = tuple(Flash(0, k, k * 2000, k * 2000 + 6.0, 12) for k in range(count))
     dets = [
@@ -711,10 +713,22 @@ def test_the_worst_case_of_the_search_is_fast_and_flagged(count):
         )
         for c in ("a", "b")
     ]
-    start = time.perf_counter()
-    result = associate(dets, flashes, cal)
-    assert time.perf_counter() - start < 2.0
+    result, seconds = _best_time(lambda: associate(dets, flashes, cal), 2.0)
+    assert seconds < 2.0
     assert result.ambiguous
+
+
+def _best_time(run, limit_s: float, tries: int = 3):
+    """The result of ``run()`` and the shortest time of up to ``tries`` runs. A run that is
+    inside ``limit_s`` stops the repetition (a busy computer can make one run slow)."""
+    best = math.inf
+    for _ in range(tries):
+        start = time.perf_counter()
+        result = run()
+        best = min(best, time.perf_counter() - start)
+        if best < limit_s:
+            break
+    return result, best
 
 
 def _crowded_frame(layout: str, n: int, seed: int, profile: str = "study"):

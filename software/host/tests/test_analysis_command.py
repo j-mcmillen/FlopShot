@@ -3,17 +3,21 @@ record format, sections 12.1 and 12.2).
 
 "Complete when" of the issue: the command writes an ``analysis.json`` for each record of a
 synthetic session. The session of these tests: 3 full swings written by ``flopshot.synth`` with
-small images (scale 0.25, 320 x 200). Each test works on a copy.
+small images (scale 0.25, 320 x 200). Each test works on a copy. The tests that only read the
+result of one run of the command share that run (``analysed``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import shutil
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +55,37 @@ def session(made: Path, tmp_path: Path) -> Path:
     return target
 
 
+@dataclass(frozen=True)
+class Analysed:
+    """One run of the command on a copy of the session (the tests only read it)."""
+
+    folder: Path
+    #: The snapshot of the copy before the run.
+    before: dict[str, str]
+    exit_code: int
+    out: str
+
+
+@pytest.fixture(scope="module")
+def analysed(made: Path, tmp_path_factory: pytest.TempPathFactory) -> Analysed:
+    target = tmp_path_factory.mktemp("analysed") / made.name
+    shutil.copytree(made, target, ignore=shutil.ignore_patterns(LOCK_FILE))
+    before = _snapshot(target)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        code = _run(target)
+    return Analysed(target, before, code, out.getvalue())
+
+
+@pytest.fixture
+def analysed_session(analysed: Analysed, tmp_path: Path) -> Path:
+    """A copy of the session after one run of the command: a test can write into it."""
+    assert analysed.exit_code == cli.EXIT_OK
+    target = tmp_path / "data" / analysed.folder.name
+    shutil.copytree(analysed.folder, target, ignore=shutil.ignore_patterns(LOCK_FILE))
+    return target
+
+
 def _records(folder: Path) -> list[Path]:
     return sorted((folder / names.RECORDS_DIR).iterdir())
 
@@ -81,10 +116,11 @@ def _strict_json(path: Path) -> Any:
 
 
 def test_the_command_writes_an_analysis_json_for_each_record_of_a_synthetic_session(
-    session: Path, capsys: pytest.CaptureFixture[str]
+    analysed: Analysed,
 ) -> None:
-    assert _run(session) == cli.EXIT_OK
-    out = capsys.readouterr().out
+    session = analysed.folder
+    assert analysed.exit_code == cli.EXIT_OK
+    out = analysed.out
     assert "Calibration: synthetic" in out
     assert f"{SHOTS} shot record(s): {SHOTS} written" in out
     records = _records(session)
@@ -98,8 +134,9 @@ def test_the_command_writes_an_analysis_json_for_each_record_of_a_synthetic_sess
     assert not list(session.rglob("*.tmp"))
 
 
-def test_each_file_agrees_with_section_12_field_by_field(session: Path) -> None:
-    assert _run(session) == cli.EXIT_OK
+def test_each_file_agrees_with_section_12_field_by_field(analysed: Analysed) -> None:
+    session = analysed.folder
+    assert analysed.exit_code == cli.EXIT_OK
     session_id = json.loads((session / names.SESSION_JSON).read_text(encoding="utf-8"))[
         "session_id"
     ]
@@ -126,17 +163,18 @@ def test_each_file_agrees_with_section_12_field_by_field(session: Path) -> None:
         assert data["times"]["duration_ms"] >= 0
 
 
-def test_no_nan_or_infinity_in_the_files(session: Path) -> None:
-    assert _run(session) == cli.EXIT_OK
+def test_no_nan_or_infinity_in_the_files(analysed: Analysed) -> None:
+    session = analysed.folder
+    assert analysed.exit_code == cli.EXIT_OK
     for folder in _records(session):
         text = (folder / "analysis.json").read_text(encoding="utf-8")
         assert "NaN" not in text and "Infinity" not in text
         _strict_json(folder / "analysis.json")
 
 
-def test_the_raw_files_do_not_change(session: Path) -> None:
-    before = _snapshot(session)
-    assert _run(session) == cli.EXIT_OK
+def test_the_raw_files_do_not_change(analysed: Analysed) -> None:
+    session, before = analysed.folder, analysed.before
+    assert analysed.exit_code == cli.EXIT_OK
     after = _snapshot(session)
     # Each file that was there has the same bytes.
     assert {k: after[k] for k in before} == before
@@ -189,9 +227,9 @@ def test_the_command_holds_the_lock_while_it_writes(
 
 
 def test_a_second_run_without_a_newer_version_changes_nothing(
-    session: Path, capsys: pytest.CaptureFixture[str]
+    analysed_session: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _run(session) == cli.EXIT_OK
+    session = analysed_session  # the first run is done
     first = _snapshot(session)
     capsys.readouterr()
     assert cli.main([str(session)]) == cli.EXIT_OK
@@ -202,9 +240,9 @@ def test_a_second_run_without_a_newer_version_changes_nothing(
 
 
 def test_a_newer_analysis_version_adds_a_file_and_keeps_the_earlier_result(
-    session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    analysed_session: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert _run(session) == cli.EXIT_OK
+    session = analysed_session  # the first run is done
     first = _snapshot(session)
     monkeypatch.setattr(pipeline_module, "ANALYSIS_VERSION", "0.99.0")
     capsys.readouterr()

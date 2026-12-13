@@ -5,15 +5,13 @@ from __future__ import annotations
 
 import pytest
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QWidget
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.ui import style
 from flopshot.ui.fit import ELLIPSIS, ElidedButton, ElidedLabel, two_line_width
 from flopshot.ui.status import ArmBadge, arm_text_samples
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 TEXT = "Controller OK fw 0.4.0"
 
