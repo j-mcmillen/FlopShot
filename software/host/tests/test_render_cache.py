@@ -194,6 +194,9 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     not_pixel = {
         "flopshot.synth",
         "flopshot.synth.calibration",
+        # The poses of the calibration board, and a fast board renderer of its own that the
+        # cache does not keep (the pictures of the ray tracer go through ``target``).
+        "flopshot.synth.camcal",
         "flopshot.synth.cli",
         "flopshot.synth.measured",
         "flopshot.synth.replay",
@@ -213,7 +216,11 @@ def test_each_module_of_the_renderer_is_a_pixel_module_or_is_known_as_not_one() 
     assert modules == set(render_cache.PIXEL_MODULES) | not_pixel
     # The modules out of the renderer folder that the pixel modules import directly.
     extra = {m for m in render_cache.source_modules() if not m.startswith("flopshot.synth")}
-    assert extra == {"flopshot.analysis.types", "flopshot.storage.fields"}
+    assert extra == {
+        "flopshot.analysis.types",
+        "flopshot.calibration.board",
+        "flopshot.storage.fields",
+    }
 
 
 class _OwnBall:

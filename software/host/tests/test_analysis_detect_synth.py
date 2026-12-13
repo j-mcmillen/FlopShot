@@ -807,3 +807,39 @@ def test_each_ball_image_wholly_inside_the_frame_is_found(profile: str, distance
     # The uncertainty of each merged ball image covers its error.
     print("merged: " + ", ".join(f"z {_z(b, p):.2f}" for b, p in merged))
     assert all(_z(b, p) <= 3.0 for b, p in merged)
+
+
+# ---------------------------------------------------------------- core set: club head, glare
+
+
+@pytest.mark.parametrize("name", ["glare-d05", "glare-d07"])
+def test_the_ball_images_of_a_frame_with_glare_are_found(name: str) -> None:
+    # Scenes of the core set of frames (study profile, the background with glare of the set
+    # ``difficult-glare``): each separate moving ball image in the view is found. Measured
+    # with detector 1.5.0: the largest centre error is 0.67 px.
+    err, balls = _moving_errors(core_frames([name]), False, name)
+    assert len(balls) >= 9
+    assert np.abs(err[:, :2]).max() <= 1.0
+    assert _rms(err[:, :2]) <= MOVING_LIMIT_PX
+
+
+@pytest.mark.parametrize(("name", "found"), [("club-d05-7i", 3), ("club-d07-dr", 6)])
+def test_the_ball_images_away_from_a_club_head_are_found(name: str, found: int) -> None:
+    # Scenes of the core set of frames with a club head (study profile). The first moving
+    # ball images are at the club head: the detector does not give them as separate balls
+    # (the club step uses that region). The later images are found at the truth. The numbers
+    # are the result of detector 1.5.0 for the two cameras together.
+    good = 0
+    for frame in core_frames([name]):
+        out = _detect(frame)
+        assert out.status == "ok"
+        for p in frame.moving:
+            near = [
+                b
+                for b in out.balls
+                if math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) <= 1.0
+                and abs(b.r - p.outline_r_px) <= 0.5
+            ]
+            good += len(near)
+            assert len(near) <= 1
+    assert good == found
