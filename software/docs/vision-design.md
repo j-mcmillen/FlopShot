@@ -1776,7 +1776,7 @@ For each key, in this sequence:
 
 The confidence does not change the status. The analysis gives the status of each value. Thus an output can decide what it sends for each status.
 
-**A result from one camera only (owner decision, 12 December 2026, issue #87).** When the flag `one_camera` applies to the ball (the method `radius`), an output sends the shot with the ball speed, the VLA and the HLA, with the status `estimated`. The weak HLA is sent: the output does not replace it with 0, and it does not drop the shot. A value with the status `none` is not sent (for example the HLA without a session calibration, section 11.3). The output code does not do this yet: a follow-up of the OpenGolfSim output ([OpenGolfSim shot output](opengolfsim-output.md)) changes it. This document gives no other rule for what an output sends.
+**A result from one camera only (owner decision, 12 December 2026, issue #87).** When the flag `one_camera` applies to the ball (the method `radius`), an output sends the shot with the ball speed, the VLA and the HLA, with the status `estimated`. The weak HLA is sent: the output does not replace it with 0, and it does not drop the shot. A value with the status `none` is not sent (for example the HLA without a session calibration, section 11.3). What the output code does today (12 December 2026): the live output sends a one-camera result with the ball speed, the VLA and the HLA with the status `estimated` when its setting `allow_estimated` is on, and this is the default (`output/integration.py`, `ui/opengolfsim_settings.py`, `output/shotvalues.py`). With `allow_estimated` off, the live output refuses the shot. The command `flopshot-opengolfsim-send` refuses it by default (it sends it only with `--allow-estimated`). The follow-up of the OpenGolfSim output ([OpenGolfSim shot output](opengolfsim-output.md)) is the difference between this and the owner decision: a one-camera result is sent also when estimated values are otherwise not sent (the owner decides if this applies with `allow_estimated` off and in `flopshot-opengolfsim-send`). This document gives no other rule for what an output sends.
 
 ### 10.4 Confidence of each value
 
@@ -1789,7 +1789,7 @@ The confidence is a number from 0 to 1. It lets the user interface and the revie
 
 A value with the status `none` has no confidence: `null` in the file.
 
-**Good confidence** (task V4-T5, first value): a confidence of 0.8 or more (`quality.GOOD_CONFIDENCE`). The condition of issue #87: on the sets of difficult images (`difficult-glare`, `difficult-round`, `difficult-out`, `club-cover`, `two-images`), no value with a good confidence has an error of more than 3 times its target (`flopshot.benchmark.targets`). The test `tests/test_analysis_quality_difficult.py` compares with the truth (the analysis does not read it); by default it runs on the size `ci`, profile `study`, 0.5 m and 0.7 m, and the environment gives a larger size. A spin rate from the model never has a good confidence: its uncertainty (approximately 30 %, section 8.7.2) gives `c_u` ≤ 0.72. Measured results: see the end of this section.
+**Good confidence** (task V4-T5, first value): a confidence of 0.8 or more (`quality.GOOD_CONFIDENCE`). The condition of issue #87: on the sets of difficult images (`difficult-glare`, `difficult-round`, `difficult-out`, `club-cover`, `two-images`), no value with a good confidence has an error of more than 3 times its target (`flopshot.benchmark.targets`). The test `tests/test_analysis_quality_difficult.py` compares with the truth (the analysis does not read it); by default it runs on the size `ci`, profile `study`, 0.5 m and 0.7 m, and the environment gives a larger size. **The condition is shown only for `difficult-glare`, `difficult-round` and `difficult-out`**: the test asserts a smallest number of good values for each of these three sets. It is **not shown for `club-cover` and `two-images`**, on `ci` and on `full`: the detector of the base (pull request #207) finds few or no fits on these sets (open item 18), thus they give almost no values and almost no good values (the counts are below). A spin rate from the model never has a good confidence: its uncertainty (approximately 30 %, section 8.7.2) gives `c_u` ≤ 0.72. Measured results: see the end of this section.
 
 Example (section 9.8): the HLA has `σ` = 0.245°, thus `c_u` = 1. The flags `movement_not_known` and `level_not_confirmed` give 1 × 0.95 × 0.95 = 0.90. Second example: an HLA with `σ` = 0.62° gives `c_u` = 1 − 0.5 × (0.62 − 0.25) / (5 − 0.25) = 0.96. Status `estimated`.
 
@@ -1797,10 +1797,22 @@ Measured (task V4-T5, 12 December 2026, detector of the base of pull request #20
 
 | Size | Sets, profile, distances, shots | Records | Values (not `none`, with a truth) | Good confidence | Values with a good confidence and more than 3 targets |
 | --- | --- | --- | --- | --- | --- |
-| `ci` | the 5 sets, `study` and `study-7`, 0.5 m, 0.6 m, 0.7 m, the count of `ci` (1 shot, 2 for `club-cover`) | 36 | 75 | 41 | 0 (without the flags: 1, an HLA of 5.4 targets with the confidence 0.91 and the cause `radius_contradiction`) |
+| `ci` | the 5 sets, `study` and `study-7`, 0.5 m, 0.6 m, 0.7 m, the count of `ci` (1 shot, 2 for `club-cover`) | 36 | 75 | 41 | 0 (without the flags: 1, an HLA of −5.4 targets with `c_u` 0.91: `ci`, `study`, `difficult-glare`, 0.6 m, record 1) |
 | `full` | `difficult-glare`, `difficult-round`, `difficult-out`, `study`, 0.5 m, 0.6 m, 0.7 m, 3 shots | 27 | 108 | 73 | 0; the largest error of a good value: BS 0.10, VLA 0.02, HLA 0.14 targets |
 | `full` | `club-cover`, `two-images`, `study`, 0.5 m and 0.7 m, 3 shots | 12 | 0 | 0 | 0 (no fit: open item 18) |
 | `full` | `club-cover`, `two-images`, `study-7`, 0.7 m, 5 shots | 10 | 17 | 5 | 0; the largest error of a good value: BS 1.74 targets (estimated, confidence 0.86) |
+
+The values and the good values of `club-cover` and `two-images` (the condition is not shown for these two sets):
+
+| Run | `club-cover`: values / good | `two-images`: values / good |
+| --- | --- | --- |
+| `ci`, `study`, 0.5 m and 0.7 m (the case of the test suite; the three other sets: 8 / 6 each) | 0 / 0 | 1 / 0 |
+| `ci`, `study` and `study-7`, 0.5 m, 0.6 m, 0.7 m | 1 / 0 | 2 / 0 |
+| `ci`, the same with 4 records for each case (measured by the reviewer of task V4-T5) | 17 / 0 | 17 / 4 |
+| `full`, `study`, 0.5 m and 0.7 m, 3 shots | 0 / 0 | 0 / 0 |
+| `full`, `study-7`, 0.7 m, 5 shots | 12 / 3 | 5 / 2 |
+
+The shot of the `ci` row "without the flags" (`study`, `difficult-glare`, 0.6 m, record 1: HLA −5.43 targets, `c_u` 0.911, already `estimated`) gets the confidence 0.37 from the flags together: 0.911 × 0.9 (`few_ball_images`) × 0.95 (`movement_not_known`) × 0.95 (`level_not_confirmed`) × 0.5 (`radius_contradiction`). Without `radius_contradiction` it is 0.74, also below 0.8. With 4 records for each case the reviewer found a second such shot (`difficult-round`, `study`, 0.6 m, record 2: HLA +3.16 targets, `c_u` 0.946, confidence 0.38 with the flags).
 
 A spin rate from the model has more than 3 targets (30 %) in 27 of 48 values of these runs; its confidence is 0.72 or less. The full size was limited to these cases by the time of the render (about 4 minutes for each session of 3 shots of `club-cover` on the development PC with other work running).
 
