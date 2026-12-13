@@ -34,7 +34,7 @@ import pytest
 import radar_signal as gen
 
 import flopshot.analysis.pipeline as pipeline
-from flopshot.analysis import analyse_record, record_input
+from flopshot.analysis import ANALYSIS_VERSION, SETTINGS_VERSION, analyse_record, record_input
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.club import club, club_differences, epipolar_limit_px
@@ -847,7 +847,8 @@ def test_the_oracle_result_is_a_valid_analysis_object(oracle) -> None:
         )
         assert check_analysis_object(obj) == [], path
         assert obj["shot"]["club_speed_mps"]["method"] == "stereo"
-        assert obj["analysis_version"] == "0.3.0" and obj["settings_version"] == "0.6.0"
+        assert obj["analysis_version"] == ANALYSIS_VERSION
+        assert obj["settings_version"] == SETTINGS_VERSION
         # The synthetic records have no sound delay (task V5-T1): no microphone difference.
         assert obj["times"]["mic_difference_us"] is None
         assert obj["times"]["impact_us"] is not None
