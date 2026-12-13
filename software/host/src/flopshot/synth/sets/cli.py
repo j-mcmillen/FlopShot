@@ -25,7 +25,7 @@ from concurrent.futures import BrokenExecutor
 from pathlib import Path
 from typing import Any
 
-from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg
+from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg, workers_default
 from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
 from flopshot.synth.parallel import RenderPool
 from flopshot.synth.sets import plan as plans
@@ -102,7 +102,7 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # t
         default=None,
         help="another number of shots for each set and distance (of sessions for the moved sets)",
     )
-    s.add_argument("--workers", type=workers_arg, default=1, help=WORKERS_HELP + " (1)")
+    s.add_argument("--workers", type=workers_arg, default=workers_default(), help=WORKERS_HELP)
     s.add_argument("--verify", action="store_true", help="check the sessions of the output folder")
     s.add_argument(
         "--manifest", type=Path, default=MANIFEST_PATH, help="the manifest (the one of the package)"
