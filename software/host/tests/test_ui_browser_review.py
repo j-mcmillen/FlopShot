@@ -23,12 +23,14 @@ from browser_rig import (
     FakeSession,
     make_data,
 )
-from ui_rig import process_events, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import LabelEditResult, LabelsChanged, LabelsNotWritten, RecordWritten
 from flopshot.storage.model import Labels
 from flopshot.ui import browser_window as bw
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)

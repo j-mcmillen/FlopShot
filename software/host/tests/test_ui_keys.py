@@ -10,16 +10,14 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLineEdit, QVBoxLayout
-from ui_rig import (
-    UiRig,
-    process_events,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
 from flopshot.ui import fake, preview_window, settings_window
 from flopshot.ui.keys import DEFAULT_CLUBS, Action, ActionMapper, KeyAction, action_for_key
 from flopshot.ui.main_window import BUTTONS
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 K = Qt.Key
 NO = Qt.KeyboardModifier.NoModifier

@@ -29,12 +29,13 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QWidget,
 )
-from ui_rig import qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.core import commands, outputs
 from flopshot.core.outputs import CameraStatus, Message, SessionEnded
 from flopshot.sim.settings import default_settings, ranges
 from flopshot.ui import settings_window as sw
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture(autouse=True)

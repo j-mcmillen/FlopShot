@@ -10,17 +10,14 @@ import pytest
 from PySide6.QtCore import QPoint, QSize
 from PySide6.QtWidgets import QLabel, QWidget
 from test_ui_main_window import arm, assert_fits_the_screen, fill_with_long_texts
-from ui_rig import (
-    UiRig,
-    font_boxes,
-    process_events,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, font_boxes, process_events
 
 from flopshot.core import outputs as out
 from flopshot.ui import fake, status, style
 from flopshot.ui.fit import ELLIPSIS, ElidedLabel, PriorityRow
 from flopshot.ui.main_window import MainWindow
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 S = 1_000_000_000
 #: "Complete at 1366 px" is a property of real fonts. The offscreen platform of the Windows
