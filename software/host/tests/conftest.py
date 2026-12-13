@@ -217,6 +217,8 @@ def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
     The kept images are read-only: a write into one raises an error. ``TeeWatcher.feed``
     catches that error, logs it and gives the state "dark", so a test that only examines that
     a state is absent does not find such a write.
+    The most frequent scenes (no ball or one ball in the zone, with the default values) are
+    in the core set of frames: their images come from the files of ``tests/data/core``.
     The noise of a scene comes from ``seed % 4``; the key uses ``seed % 4`` only after a check
     that this is true, else the full seed.
     """
@@ -230,8 +232,11 @@ def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
 
     @functools.lru_cache(maxsize=64)
     def kept(balls: tuple[tuple[float, float], ...], lit: bool, items: tuple) -> Any:
-        image = original(balls, lit=lit, **dict(items))
-        image.flags.writeable = False
+        # A scene of the core set comes from its file (tee_scenes.stored_scene), also read-only.
+        image = tee_scenes.stored_scene(balls, lit, **dict(items))
+        if image is None:
+            image = original(balls, lit=lit, **dict(items))
+            image.flags.writeable = False
         return image
 
     def scene(balls: Any = (), *, lit: bool, seed: int = 0, **changes: Any) -> Any:

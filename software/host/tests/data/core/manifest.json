@@ -1,0 +1,652 @@
+{
+ "format": 1,
+ "about": "The core set of frames of the tests. Made by tests/core_set.py (README, section \"The core set of frames\"). Do not change the files by hand.",
+ "scenes": {
+  "flight-d05-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 62.0,
+    "vla_deg": 11.0,
+    "hla_deg": 2.0,
+    "phase": 0.85,
+    "seed": 1050,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d05-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 1051,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d05-2": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 55.0,
+    "vla_deg": 14.0,
+    "hla_deg": 1.0,
+    "phase": 0.8,
+    "seed": 1052,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d05-3": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 68.0,
+    "vla_deg": 9.0,
+    "hla_deg": -1.5,
+    "phase": 0.7,
+    "seed": 1053,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 1070,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 1071,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d07-2": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 50.0,
+    "vla_deg": 15.0,
+    "hla_deg": 3.0,
+    "phase": 0.85,
+    "seed": 1072,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "flight-d07-3": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 60.0,
+    "vla_deg": 12.0,
+    "hla_deg": -3.0,
+    "phase": 0.65,
+    "seed": 1073,
+    "lens_blur_px": 0.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "bright-d05-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 62.0,
+    "vla_deg": 11.0,
+    "hla_deg": 2.0,
+    "phase": 0.85,
+    "seed": 3050,
+    "strobe_e_per_us": 1750.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "bright-d05-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 3051,
+    "strobe_e_per_us": 1750.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "bright-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 3070,
+    "strobe_e_per_us": 1750.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "bright-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 3071,
+    "strobe_e_per_us": 1750.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study-d05-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.5,
+    "speed_mps": 62.0,
+    "vla_deg": 11.0,
+    "hla_deg": 2.0,
+    "phase": 0.85,
+    "seed": 1050
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study-d05-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 1051
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 1070
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 1071
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study7-d05-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "study-7",
+    "distance_m": 0.5,
+    "speed_mps": 62.0,
+    "vla_deg": 11.0,
+    "hla_deg": 2.0,
+    "phase": 0.85,
+    "seed": 1050
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study7-d05-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "study-7",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 1051
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study7-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "study-7",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 1070
+   },
+   "truth": {},
+   "files": {}
+  },
+  "study7-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "study-7",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 1071
+   },
+   "truth": {},
+   "files": {}
+  },
+  "marked-d05-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 62.0,
+    "vla_deg": 11.0,
+    "hla_deg": 2.0,
+    "phase": 0.85,
+    "seed": 4050,
+    "marked": true
+   },
+   "truth": {},
+   "files": {}
+  },
+  "marked-d05-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 4051,
+    "marked": true
+   },
+   "truth": {},
+   "files": {}
+  },
+  "marked-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 4070,
+    "marked": true
+   },
+   "truth": {},
+   "files": {}
+  },
+  "marked-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 4071,
+    "marked": true
+   },
+   "truth": {},
+   "files": {}
+  },
+  "dim-d07-0": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 5070,
+    "strobe_e_per_us": 300.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "dim-d07-1": {
+   "kind": "shot",
+   "params": {
+    "profile": "default",
+    "distance_m": 0.7,
+    "speed_mps": 38.0,
+    "vla_deg": 24.0,
+    "hla_deg": -1.0,
+    "phase": 0.95,
+    "seed": 5071,
+    "strobe_e_per_us": 300.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "club-d05-7i": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.5,
+    "speed_mps": 55.0,
+    "vla_deg": 14.0,
+    "hla_deg": 1.0,
+    "phase": 0.8,
+    "seed": 7052,
+    "objects": "club",
+    "club": "7i",
+    "club_speed_mps": 41.0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "club-d07-dr": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.7,
+    "speed_mps": 70.0,
+    "vla_deg": 7.0,
+    "hla_deg": 0.5,
+    "phase": 0.75,
+    "seed": 7070,
+    "objects": "club",
+    "club": "DR",
+    "club_speed_mps": 47.5
+   },
+   "truth": {},
+   "files": {}
+  },
+  "glare-d05": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.5,
+    "speed_mps": 45.0,
+    "vla_deg": 18.0,
+    "hla_deg": -2.5,
+    "phase": 0.92,
+    "seed": 8051,
+    "objects": "glare"
+   },
+   "truth": {},
+   "files": {}
+  },
+  "glare-d07": {
+   "kind": "shot",
+   "params": {
+    "profile": "study",
+    "distance_m": 0.7,
+    "speed_mps": 60.0,
+    "vla_deg": 12.0,
+    "hla_deg": -3.0,
+    "phase": 0.65,
+    "seed": 8073,
+    "objects": "glare"
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-dark-0": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": false,
+    "seed": 0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-dark-1": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": false,
+    "seed": 1
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-dark-2": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": false,
+    "seed": 2
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-dark-3": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": false,
+    "seed": 3
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-lit-0": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": true,
+    "seed": 0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-lit-1": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": true,
+    "seed": 1
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-lit-2": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": true,
+    "seed": 2
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-empty-lit-3": {
+   "kind": "tee",
+   "params": {
+    "balls": [],
+    "lit": true,
+    "seed": 3
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-dark-0": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": false,
+    "seed": 0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-dark-1": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": false,
+    "seed": 1
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-dark-2": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": false,
+    "seed": 2
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-dark-3": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": false,
+    "seed": 3
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-lit-0": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": true,
+    "seed": 0
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-lit-1": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": true,
+    "seed": 1
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-lit-2": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": true,
+    "seed": 2
+   },
+   "truth": {},
+   "files": {}
+  },
+  "tee-ball-lit-3": {
+   "kind": "tee",
+   "params": {
+    "balls": [
+     [
+      645.0,
+      417.0
+     ]
+    ],
+    "lit": true,
+    "seed": 3
+   },
+   "truth": {},
+   "files": {}
+  }
+ }
+}

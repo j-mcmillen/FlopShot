@@ -24,8 +24,10 @@ bias and the spread together). The calibration of the detect context comes from 
 for synthetic images (``flopshot.synth.calibration``), not from the truth.
 
 These tests need FULL-SIZE frames (1280 x 800): the accuracy depends on the size of the ball
-image in pixels. They render 34 shots (68 frames) and 2 calibration frames, and run the
-detector on each (approximately 100 s).
+image in pixels. The frames of 28 shots come from the core set of frames (``core_set.py``,
+``tests/data/core``: the stored files and the truth of the manifest), also the frames with a
+club head and with glare. The other frames are rendered (6 shots, the calibration frames, the
+shots of the ``ci`` size); the renders use the cache on the disk (``render_cache.py``).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import core_set
 import cv2
 import numpy as np
 import pytest
@@ -88,6 +91,8 @@ SHOTS = {
     ),
 }
 DETECTOR = ClassicDetector()
+#: The light law of the renderer. A test that replaces it must render its frames.
+_SHADE = Renderer._shade
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -121,6 +126,42 @@ def _context(rig: StereoRig, geometry: SessionGeometry, camera: str, flashes: in
 
 _FRAMES: dict[tuple[object, ...], list[Frame]] = {}
 
+#: The shots of ``shot_frames`` that are in the core set of frames: the profile, the brightness
+#: of the strobe, ``marked`` and ``seed_base`` give the start of the scene names
+#: (``<start>-d05-<shot>``). The parameters of these scenes are the values of ``shot_frames``.
+CORE_SHOTS: dict[tuple[object, ...], str] = {
+    ("default", None, False, 1000): "flight",
+    ("default", 1750.0, False, 3000): "bright",
+    ("study", None, False, 1000): "study",
+    ("study-7", None, False, 1000): "study7",
+    ("default", None, True, 4000): "marked",
+    ("default", 300.0, False, 5000): "dim",
+}
+
+
+def core_frames(names: list[str]) -> list[Frame]:
+    """The frames of scenes of the core set: the stored images, and the truth of the manifest.
+    The calibration of the detect context comes from the parameters of the scene (the rig and
+    the geometry), as for a rendered shot. No render."""
+    out: list[Frame] = []
+    for k, name in enumerate(names):
+        scene = core_set.scene(name)
+        setup = core_set.shot_setup(scene.params)
+        for cam in ("a", "b"):
+            out.append(
+                Frame(
+                    camera=cam,
+                    image=scene.images[cam],
+                    blurred=scene.images.get(f"{cam}_blur", scene.images[cam]),
+                    moving=scene.moving(cam),  # type: ignore[arg-type]
+                    at_rest=scene.at_rest(cam),  # type: ignore[arg-type]
+                    context=_context(setup.rig, setup.geometry, cam, scene.truth["flashes"]),
+                    label=f"shot {k}",
+                )
+            )
+    return out
+
+
 
 def shot_frames(
     distance_m: float,
@@ -138,6 +179,11 @@ def shot_frames(
     (``flopshot.synth.objects.marked``)."""
     key = (distance_m, profile, shots, strobe_e_per_us, marked, seed_base)
     if key in _FRAMES:
+        return _FRAMES[key]
+    core = CORE_SHOTS.get((profile, strobe_e_per_us, marked, seed_base))
+    if core is not None and Renderer._shade is _SHADE:
+        prefix = f"{core}-d{round(10 * distance_m):02d}-"
+        _FRAMES[key] = core_frames([f"{prefix}{k}" for k in range(shots)])
         return _FRAMES[key]
     strobe = None if strobe_e_per_us is None else Strobe(e_per_us_at_ref=strobe_e_per_us)
     prof = profiles.PROFILES[profile]
