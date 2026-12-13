@@ -6,7 +6,7 @@ the marks ("measured", "estimated", "low confidence"). A speed shows in mph (lar
 (small). At the left, the row gives one line about the result ("Shot data: ok", "Shot data:
 partial, one camera (b)", "Shot data: failed", "No shot data") and, below it, the record
 number with the calibration and the time of the calculation, or with the reason why the record
-has no values.
+has no values. A record without values shows no tiles: the reason uses the width of the row.
 
 All the texts of the values come from ``flopshot.dataset.shotdata``: the shot browser uses the
 same texts. This module adds only the states that the browser does not have: no record, and
