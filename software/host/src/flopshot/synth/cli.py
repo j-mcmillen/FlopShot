@@ -22,6 +22,7 @@ import argparse
 import math
 import sys
 from collections.abc import Sequence
+from concurrent.futures import BrokenExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,6 +52,7 @@ from flopshot.synth.objects import (
     SceneOptions,
     record_spec,
 )
+from flopshot.synth.parallel import check_workers, default_workers
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
     DEFAULT_START_UTC,
@@ -272,6 +274,30 @@ def _flash_period(text: str) -> int:
     return value
 
 
+def workers_arg(text: str) -> int:
+    """The value of ``--workers``: a whole number, 1 or more, or ``auto``
+    (``flopshot.synth.parallel.default_workers``)."""
+    if text.strip().lower() == "auto":
+        return default_workers()
+    try:
+        value = int(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"not a number of workers: {text}") from exc
+    try:
+        return check_workers(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+#: The message when a render worker ends without a result (``BrokenExecutor``).
+BROKEN_WORKER = "a render worker stopped without a result (for example: no memory)"
+
+WORKERS_HELP = (
+    "the number of processes that render the images: a number, or auto (the processor cores "
+    "less one, at most 4); at most 32. The images are the same for each number (1: one process)"
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="flopshot-synth",
@@ -337,6 +363,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="image size factor, more than 0 to 1, for a quick run (1: 1280 x 800)",
     )
     s.add_argument("--no-noise", action="store_true", help="frames without sensor noise")
+    s.add_argument("--workers", type=workers_arg, default=1, help=WORKERS_HELP + " (1)")
     o = s.add_argument_group("objects in each record (task V2-T3; all off by default)")
     o.add_argument(
         "--club-head", action="store_true", help="the club head and the shaft (shape from the club)"
@@ -424,9 +451,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     try:
-        session = write_session(spec, args.data_root, on_record=progress)
+        session = write_session(spec, args.data_root, on_record=progress, workers=args.workers)
     except (OSError, ValueError) as exc:
         print(f"flopshot-synth: the session was not written: {exc}", file=sys.stderr)
+        return 1
+    except BrokenExecutor as exc:
+        # A worker process ended without a result (for example no memory). The session stays
+        # open (end_utc null), as after another error.
+        print(
+            f"flopshot-synth: the session was not written: {BROKEN_WORKER} "
+            f"({exc or 'broken pool'})",
+            file=sys.stderr,
+        )
         return 1
     print(f"Synthetic session: {session.folder}")
     return 0

@@ -82,19 +82,27 @@ def _shapes(options: PlayerOptions, feet: np.ndarray) -> tuple[Shape, ...]:
     return tuple(shapes)
 
 
-def sway_offset(options: PlayerOptions):
+@dataclass(frozen=True, slots=True)
+class SwayOffset:
+    """The movement of the legs along the target line: ``amp_m sin(w t)``. A class, not a
+    local function: the render workers get the objects as pickled data
+    (``flopshot.synth.parallel``)."""
+
+    amp_m: float
+    w_radps: float
+
+    def __call__(self, t_us: np.ndarray) -> np.ndarray:
+        t = np.asarray(t_us, dtype=np.float64) * 1e-6
+        out = np.zeros((t.size, 3))
+        out[:, 0] = self.amp_m * np.sin(self.w_radps * t)
+        return out
+
+
+def sway_offset(options: PlayerOptions) -> SwayOffset | None:
     """The movement function of ``Composite`` (None without a movement)."""
     if options.sway_m == 0.0 or options.sway_hz == 0.0:
         return None
-    amp, w = options.sway_m, 2.0 * math.pi * options.sway_hz
-
-    def offset(t_us: np.ndarray) -> np.ndarray:
-        t = np.asarray(t_us, dtype=np.float64) * 1e-6
-        out = np.zeros((t.size, 3))
-        out[:, 0] = amp * np.sin(w * t)
-        return out
-
-    return offset
+    return SwayOffset(options.sway_m, 2.0 * math.pi * options.sway_hz)
 
 
 def make_player(
