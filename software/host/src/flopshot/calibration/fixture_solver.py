@@ -7,7 +7,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -87,6 +87,46 @@ class FixtureSolveResult:
     distance_sigma_m: float
     frames_used: Mapping[str, int]
     reference_images: Mapping[str, np.ndarray]
+
+    def result_fields(self, fixture_definition: FixtureDefinition | None) -> dict[str, Any]:
+        """The fields of spec section 14.5 that ``SessionCalibration`` does not have (review
+        F4 of #202): ``solver_version``, ``ball_diameter_m``, ``distance_sigma_m``,
+        ``centre_sigma_px``, ``epipolar_rms_px``, ``fit_rms_px``, ``ball_residual_max_m``,
+        ``frames_used`` and ``balls``. A number that is not finite (a failed result) is None
+        (JSON ``null``)."""
+
+        def num(value: float) -> float | None:
+            v = float(value)
+            return v if math.isfinite(v) else None
+
+        fdef = fixture_definition
+        names = () if fdef is None else fdef.ball_names
+        diam = None if fdef is None else fdef.ball_diameter_m
+        n_frames = {c: int(n) for c, n in self.frames_used.items()}
+        balls: list[dict[str, Any]] = []
+        for ball in self.matched_balls:
+            for cam, obs in (("a", ball.a), ("b", ball.b)):
+                balls.append(
+                    {
+                        "name": ball.name,
+                        "camera": cam,
+                        "x": num(obs.x),
+                        "y": num(obs.y),
+                        "r": num(obs.r),
+                        "n_frames": n_frames.get(cam, 0),
+                    }
+                )
+        return {
+            "solver_version": SOLVER_VERSION,
+            "ball_diameter_m": {n: (None if diam is None else float(diam[n])) for n in names},
+            "distance_sigma_m": num(self.distance_sigma_m),
+            "centre_sigma_px": num(self.centre_sigma_px),
+            "epipolar_rms_px": num(self.epipolar_rms_px),
+            "fit_rms_px": num(self.rms_px),
+            "ball_residual_max_m": num(self.ball_residual_max_m),
+            "frames_used": n_frames,
+            "balls": balls,
+        }
 
 
 def _coerce_frames(frames: np.ndarray | Sequence[np.ndarray]) -> list[np.ndarray]:

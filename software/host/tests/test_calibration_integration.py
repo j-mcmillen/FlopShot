@@ -411,6 +411,64 @@ def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
     assert rig.core.calibration.session_cal_active is False
 
 
+def test_the_calibration_record_has_the_frame_times_link_lines_and_the_result_fields(
+    tmp_path: Path,
+) -> None:
+    """Review F4 of #202: the frames of a session calibration from the watch frames have
+    their own frame times (no trigger time, no flash times), link.txt has the watch lines and
+    the state line, the record has the clock relation, and the result has the fields of spec
+    14.5."""
+    from core_rig import dumps_record
+
+    rig, p, fix_fr = _calibrated_rig(tmp_path)
+    start = {"t": "watch", "ev": "start", "start_us": 5_000_000, "period_us": 52631}
+    start.update({"flash_div": 2, "width_us": 12})
+    rig.feed([dumps_record(start)])
+    rig.at(30.0)
+    rig.state_ready()
+    t0 = rig.clock.now_ns()
+    times = [t0 + k * 105_000_000 for k in range(3)]
+    for t in times:
+        rig.core.on_lit_watch_images((("a", t, fix_fr.images["a"]), ("b", t, fix_fr.images["b"])))
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    rig.run_jobs()
+    rig.writer.flush()
+
+    folder = rig.session.folder / "calibrations" / "0001_calibration"
+    rec = json.loads((folder / "calibration.json").read_text(encoding="utf-8"))
+    for cam in ("a", "b"):
+        frames = rec["cameras"][cam]["frames"]
+        assert [f["frame_utc"] for f in frames] == [rig.clock.utc_text(t) for t in times]
+        assert all(f["trigger_utc"] is None and f["flash_us"] == [] for f in frames)
+    assert rec["clock"] is not None
+    assert rec["settings"]["controller"] is not None
+    link = (folder / "link.txt").read_text(encoding="utf-8").splitlines()
+    assert any('"ev":"start"' in ln.replace(" ", "") for ln in link)
+    assert any('"state":"ready"' in ln.replace(" ", "") for ln in link)
+
+    sc_id = rec["session_calibration_id"]
+    for data in (
+        json.loads((rig.session.folder / "calibrations" / f"{sc_id}.json").read_text("utf-8")),
+        json.loads((rig.session.folder / names.SESSION_JSON).read_text("utf-8"))[
+            "session_calibrations"
+        ][0],
+    ):
+        assert data["solver_version"]
+        assert set(data["ball_diameter_m"]) == {"B1", "B2", "B3", "B4"}
+        for key in (
+            "distance_sigma_m",
+            "centre_sigma_px",
+            "epipolar_rms_px",
+            "fit_rms_px",
+            "ball_residual_max_m",
+        ):
+            assert isinstance(data[key], float), key
+        assert data["frames_used"] == {"a": 3, "b": 3}
+        assert len(data["balls"]) == 8
+        assert {b["camera"] for b in data["balls"]} == {"a", "b"}
+        assert all(b["n_frames"] == 3 for b in data["balls"])
+
+
 def test_the_state_survives_a_restart_of_the_app(tmp_path: Path) -> None:
     """Review F5 (b) of #202: the state is in session.json. A new CalibrationManager of the
     same session (the app opens the session again) starts with the ball gate locked."""

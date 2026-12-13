@@ -831,6 +831,8 @@ class Core:
             self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Watch):
             self.tee.on_watch(item.t_ns, rec)
+            # The watch lines go into link.txt of a calibration record (format section 6.5).
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
@@ -839,6 +841,7 @@ class Core:
             self._jsonl("state", dict(rec.raw))
             self.arm.on_state(item.t_ns, rec.state, rec.mode, rec.seconds, rec.fault, rec.reason)
             self.tee.on_state(item.t_ns, rec)
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Fault):
             self._jsonl("fault", dict(rec.raw))
             self.arm.on_fault(item.t_ns, rec.text or "fault (no text)")

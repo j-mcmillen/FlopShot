@@ -42,11 +42,14 @@ from flopshot.cameras.interface import CameraId
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.jobs import JobDone
+from flopshot.core.shots import link_lines
+from flopshot.link.protocol import Watch
 from flopshot.storage import names
 from flopshot.storage.model import (
     CalibrationRecord,
     CameraDevice,
     CameraRecord,
+    ClockInfo,
     FrameRecord,
     ShotRecord,
 )
@@ -68,6 +71,10 @@ CAL_TAGS = frozenset({TAG_CAL_SOLVE, TAG_CAL_PRESENCE, TAG_CAL_MOVE, TAG_CAL_SHO
 PRESENCE_MIN_FRAMES = 10
 PRESENCE_WINDOW_NS = 2_000_000_000
 WATCH_FRESH_NS = 3_000_000_000
+#: link.txt of a calibration record: the `watch` and `state` lines from this time before the
+#: first frame (and the last `watch` `start` line before them).
+LINK_LINES_BEFORE_NS = 1_000_000_000
+LINK_LINES_KEEP = 256
 WATCH_MOVE_INTERVAL_NS = 1_000_000_000
 
 
@@ -140,6 +147,10 @@ class CalibrationManager:
             "a": deque(maxlen=16),
             "b": deque(maxlen=16),
         }
+        # The recent `watch` and `state` lines of the controller and the last `watch` `start`
+        # line, for link.txt of a calibration record (review F4 of #202).
+        self._link_lines: deque[tuple[int, str]] = deque(maxlen=LINK_LINES_KEEP)
+        self._watch_start_line: tuple[int, str] | None = None
         self._presence_in_flight = False
         self._move_in_flight = False
         self._last_move_check_ns = 0
@@ -420,21 +431,21 @@ class CalibrationManager:
         # Review F6 of #202: each check that can refuse runs before the ball gate is locked.
         # A refusal leaves the state of the gate as it was.
         now_ns = self.core.clock.now_ns()
-        fa: list[np.ndarray] = []
-        fb: list[np.ndarray] = []
+        # The frames of each camera with their frame time (app clock, ns), or None when the
+        # time is not known (frames of the command, for the tests and the tools).
+        timed: dict[str, list[tuple[int | None, np.ndarray]]] = {"a": [], "b": []}
         if command.frames_a is not None and command.frames_b is not None:
-            for item in command.frames_a:
-                img = _decode_payload_u8(item)
-                if img is not None:
-                    fa.append(img)
-            for item in command.frames_b:
-                img = _decode_payload_u8(item)
-                if img is not None:
-                    fb.append(img)
+            for cam_name, items in (("a", command.frames_a), ("b", command.frames_b)):
+                for item in items:
+                    img = _decode_payload_u8(item)
+                    if img is not None:
+                        timed[cam_name].append((None, img))
         else:
             cutoff = now_ns - WATCH_FRESH_NS
-            fa = [im for t, im in self._lit_watch["a"] if t >= cutoff]
-            fb = [im for t, im in self._lit_watch["b"] if t >= cutoff]
+            for cam_name in ("a", "b"):
+                timed[cam_name] = [(t, im) for t, im in self._lit_watch[cam_name] if t >= cutoff]
+        fa = [im for _, im in timed["a"]]
+        fb = [im for _, im in timed["b"]]
 
         if not fa or not fb:
             text = (
@@ -470,10 +481,14 @@ class CalibrationManager:
         cal_num = self.core.session.allocate_calibration()
         sc_id = session_calibration_id_for(cal_num, created_dt)
 
+        # Review F4 of #202: each frame has its own frame time (the watch frame time of the
+        # app clock); the trigger time and the flash times of a watch frame are not known to
+        # the core (null and an empty list). The record has the relation of the clocks, the
+        # controller settings (the watch flash settings included) and the watch lines.
         cam_records: dict[str, CameraRecord] = {}
-        for cam_name, imgs in (("a", fa), ("b", fb)):
+        for cam_name in ("a", "b"):
             frame_recs: list[FrameRecord] = []
-            for idx, img in enumerate(imgs):
+            for idx, (t_ns, img) in enumerate(timed[cam_name]):
                 h, w = img.shape[:2]
                 frame_recs.append(
                     FrameRecord(
@@ -482,8 +497,8 @@ class CalibrationManager:
                         encoding=names.PNG_GRAY8,
                         width=w,
                         height=h,
-                        trigger_utc=start_iso,
-                        frame_utc=start_iso,
+                        trigger_utc=None,
+                        frame_utc=None if t_ns is None else self.core.utc_text(t_ns),
                         image=img,
                     )
                 )
@@ -492,6 +507,9 @@ class CalibrationManager:
                 device=self.core._camera_devices.get(cam_name) or CameraDevice(None, None, None),
                 frames=frame_recs,
             )
+        times = [t for cam in ("a", "b") for t, _ in timed[cam] if t is not None]
+        first_ns = min(times) if times else now_ns - WATCH_FRESH_NS
+        relation = self.core.relation(self.core.boot_id)
 
         cal_record = CalibrationRecord(
             number=cal_num,
@@ -500,8 +518,12 @@ class CalibrationManager:
             start_utc=start_iso,
             created_utc=start_iso,
             app=self.core.app,
-            controller=self.core.session.info.controller,
-            clock=None,
+            controller=dict(self.core.hello.raw)
+            if self.core.hello is not None
+            else self.core.session.info.controller,
+            clock=None
+            if relation is None
+            else ClockInfo.from_relation(relation, self.core.clock_for_records()),
             calibration_id=cam_cal.calibration_id,
             fixture_id=fdef.fixture_id,
             level_reference=command.level_reference,
@@ -512,7 +534,7 @@ class CalibrationManager:
             camera_settings=dict(self.core._camera_settings),
             status="ok",
             fixture_data=fdef.data,
-            link_lines=[],
+            link_lines=self._record_link_lines(first_ns),
         )
         try:
             self.core._writer.submit(cal_record)
@@ -536,11 +558,31 @@ class CalibrationManager:
                 res.calibration,
                 reference_images=res.reference_images,
                 calibration_number=cal_num,
+                extra=res.result_fields(fdef),
                 update_session_json=False,
             )
             return res, cal_num, fdef
 
         self.core._disk_jobs.submit(TAG_CAL_SOLVE, job)
+
+    def on_link_line(self, t_ns: int, line: str, rec: object) -> None:
+        """A `watch` or `state` line of the controller (``Core._on_line``)."""
+        if not isinstance(line, str) or not line.strip():
+            return
+        self._link_lines.append((t_ns, line))
+        if isinstance(rec, Watch) and rec.ev == "start":
+            self._watch_start_line = (t_ns, line)
+
+    def _record_link_lines(self, first_ns: int) -> list[str]:
+        """link.txt of a calibration record from watch frames: the last `watch` `start` line
+        (the watch flash settings of the run: ``flash_div``, ``width_us``, ``period_us``) and
+        the `watch` and `state` lines from 1 s before the first frame to now."""
+        since = first_ns - LINK_LINES_BEFORE_NS
+        lines = [ln for t, ln in self._link_lines if t >= since]
+        start = self._watch_start_line
+        if start is not None and start[0] < since:
+            lines.insert(0, start[1])
+        return link_lines(lines)
 
     def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
         latest_ns = 0
@@ -663,7 +705,9 @@ class CalibrationManager:
             self.reference_images = dict(res.reference_images)
             sc = res.calibration
             session = self.core.session
-            entry = session_calibration_to_json(sc, extra={"calibration_number": cal_num})
+            entry = session_calibration_to_json(
+                sc, extra={"calibration_number": cal_num, **res.result_fields(fdef_used)}
+            )
             self.core.write_task(
                 "session.json session_calibration",
                 lambda: update_session_calibration_info(
