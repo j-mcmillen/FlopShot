@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from flopshot.calibration.store import calibration_root_for
 from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
@@ -59,6 +60,7 @@ from flopshot.core.arm import (
 )
 from flopshot.core.arm import TAGS as ARM_TAGS
 from flopshot.core.assembly import ShotAssembly
+from flopshot.core.calibration import CAL_TAGS, CalibrationManager
 from flopshot.core.clock import AppClock
 from flopshot.core.config import CoreConfig
 from flopshot.core.counts import SessionCounter
@@ -218,6 +220,7 @@ class Core:
         opengolfsim: OpenGolfSimConfig | None = None,
         shot_analyzer: ShotAnalyzer | None = None,
         opengolfsim_bridge: OpenGolfSimBridge | None = None,
+        calibration_root: Path | None = None,
         live_analysis: bool | LiveAnalysis = False,
     ) -> None:
         self.session = session
@@ -304,6 +307,14 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
+        # The calibration store follows the data root of the session (review F9 of #202): the
+        # folder ``calibrations`` in the data root, the folder above the session folder.
+        self.calibration = CalibrationManager(
+            self,
+            calibration_root=calibration_root
+            if calibration_root is not None
+            else calibration_root_for(session.folder.parent),
+        )
         self._shot_analyzer = shot_analyzer
         self._ogs_pending: dict[int, ShotRecord] = {}
         # The live analysis (issue #90, core/analysis.py): True makes it for this session;
@@ -350,6 +361,8 @@ class Core:
         if _stored_arm_time(self.session) != self.arm.arm_time_s:
             self._write_arm_time()
         self.emit(self.counts.event(self.clock.now_ns()))  # the session row starts at zero
+        self.calibration.publish()
+        self.calibration.warn_at_start()
         if self.opengolfsim is not None:
             self._emit_ogs_snapshot(self.opengolfsim.snapshot())
         self.check_disk()
@@ -636,6 +649,7 @@ class Core:
             if isinstance(r, dict) and r.get("pass") is not True and r.get("required")
         )
         self._deliver(record)  # design 16: the writer first
+        self.calibration.on_shot_record(record)
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -673,6 +687,7 @@ class Core:
                 f"missed record {record.number} ({record.status}): " + "; ".join(problems) + ".",
             )
         self._deliver(record)  # design 16: the writer first
+        self.calibration.on_shot_record(record)
         self.emit(
             out.RecordCompleted(
                 self.clock.now_ns(),
@@ -701,6 +716,7 @@ class Core:
         open (design 8.2).
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
+        self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
         try:
             self._writer.submit(record)
         except Exception as exc:
@@ -739,7 +755,12 @@ class Core:
 
     def tee_may_open(self) -> str:
         """For the arm manager (any thread): why ``ball present`` must not go now."""
+        if self.calibration.session_cal_active:
+            return "Session calibration is active: remove the fixture."
         return self.tee.may_open()
+
+    def on_lit_watch_images(self, lit_images: tuple[tuple[CameraId, int, Any], ...]) -> None:
+        self.calibration.on_lit_watch_images(lit_images)
 
     def tee_arm_prep(self) -> ArmPrep | None:
         return self.tee.arm_prep_fn()
@@ -811,6 +832,8 @@ class Core:
             self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Watch):
             self.tee.on_watch(item.t_ns, rec)
+            # The watch lines go into link.txt of a calibration record (format section 6.5).
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
@@ -819,6 +842,7 @@ class Core:
             self._jsonl("state", dict(rec.raw))
             self.arm.on_state(item.t_ns, rec.state, rec.mode, rec.seconds, rec.fault, rec.reason)
             self.tee.on_state(item.t_ns, rec)
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Fault):
             self._jsonl("fault", dict(rec.raw))
             self.arm.on_fault(item.t_ns, rec.text or "fault (no text)")
@@ -986,6 +1010,8 @@ class Core:
             self.tee.on_job(done)
         elif tag == TAG_SETTINGS:
             self.tee.on_settings_job(done)
+        elif tag in CAL_TAGS:
+            self.calibration.on_job(done)
         elif tag == "settings_read":
             self._on_settings_read(done)
         elif tag == "settings_change":
@@ -1150,6 +1176,7 @@ class Core:
         devices, all_settings = dict(self._camera_devices), dict(self._camera_settings)
         session = self.session
         self._write_task("session.json cameras", lambda: session.set_cameras(devices, all_settings))
+        self.calibration.on_camera_settings()  # the rotation check of the camera calibration
 
     def _camera_settings_after_first_frame(self) -> None:
         """session.json ``cameras.<x>.settings`` again after the first frame of the camera:
@@ -1182,6 +1209,13 @@ class Core:
             return
         if result.kind == "orphan":
             return  # the writer wrote the orphan_frame or error event
+        if result.kind == names.CALIBRATION_KIND:
+            if not result.ok:
+                self.message(
+                    "error", "storage", f"calibration {result.number} NOT written: {result.error}"
+                )
+            self.check_disk()
+            return
         if result.state is WriteState.RENAME_PENDING:
             if not result.warnings:
                 self.warn(
@@ -1442,6 +1476,12 @@ class Core:
                 self.warn("opengolfsim", "OpenGolfSim output is off.")
             else:
                 self.opengolfsim.send_test_shot(c.shot)
+        elif isinstance(c, cmd.SetSessionCalibrationState):
+            self.calibration.set_state(c.active)
+        elif isinstance(c, cmd.RunSessionCalibration):
+            self.calibration.run_session_calibration(c)
+        elif isinstance(c, cmd.ReloadCameraCalibration):
+            self.calibration.reload_camera_calibration(c.calibration_id)
 
     def _apply_change(self, change: Change) -> None:
         now = self.clock.now_ns()

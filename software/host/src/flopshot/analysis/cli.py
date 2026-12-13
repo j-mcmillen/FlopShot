@@ -2,7 +2,7 @@
 section 12.4; shot record format, sections 12.1 and 12.2).
 
     flopshot-analyse <session folder> [--records 3-10] [--detector classic]
-                     [--calibration auto|synthetic|none] [--force] [--utc <time>] [--debug]
+                     [--calibration auto|real|synthetic|none] [--force] [--utc <time>] [--debug]
 
 It does the analysis on the shot records of a recorded session, without the app, and adds an
 analysis result file to each record:
@@ -35,10 +35,13 @@ analysis result file to each record:
   command releases the lock, writes one line and exits with the status 130. The results
   written before stay.
 
-Calibration (``--calibration``). The calibration files of Vision 3 do not exist yet.
+Calibration (``--calibration``).
 
 - ``auto`` (default): ``synthetic`` for a session with the synthetic mark (shot record format
-  section 6.1), else ``none``.
+  section 6.1), also when its ``session.json`` names a camera calibration; else ``real`` when
+  the session names a camera calibration or has session calibrations; else ``none``.
+- ``real``: ``flopshot.calibration.store.RealCalibrationProvider``: the camera calibration of
+  the calibration store and the session calibrations of the session.
 - ``synthetic``: ``flopshot.synth.calibration.SyntheticCalibrationProvider``. It gives the
   values of a perfect calibration from the rig and the geometry of ``truth.json`` only, never
   the shot data (vision-design.md section 12.5). Only for a session with the synthetic mark.
@@ -95,9 +98,10 @@ PROG = "flopshot-analyse"
 ORIGIN = ORIGIN_REPLAY
 
 CALIBRATION_AUTO = "auto"
+CALIBRATION_REAL = "real"
 CALIBRATION_SYNTHETIC = "synthetic"
 CALIBRATION_NONE = "none"
-CALIBRATIONS = (CALIBRATION_AUTO, CALIBRATION_SYNTHETIC, CALIBRATION_NONE)
+CALIBRATIONS = (CALIBRATION_AUTO, CALIBRATION_REAL, CALIBRATION_SYNTHETIC, CALIBRATION_NONE)
 
 DETECTORS: dict[str, Callable[[], Detector]] = {"classic": ClassicDetector}
 """The detectors that the command can use (vision-design.md section 12.4)."""
@@ -206,7 +210,25 @@ def select_calibration(choice: str, session: SessionData) -> CalibrationChoice:
         raise ValueError(f"unknown calibration {choice!r}: give {', '.join(CALIBRATIONS)}")
     synthetic = session.info.synthetic is not None
     if choice == CALIBRATION_AUTO:
-        choice = CALIBRATION_SYNTHETIC if synthetic else CALIBRATION_NONE
+        if synthetic:
+            # A synthetic session stays synthetic: the core writes ``calibration_id`` into each
+            # session when a camera calibration is stored, also into a session played from the
+            # generator. The real lens is not the lens of the synthetic images.
+            choice = CALIBRATION_SYNTHETIC
+        else:
+            cal_mod = importlib.import_module("flopshot.calibration.store")
+            has_real = bool(
+                cal_mod.read_session_calibration_id(session.info.extra)
+                or cal_mod.load_session_calibrations(session.folder)
+            )
+            choice = CALIBRATION_REAL if has_real else CALIBRATION_NONE
+    if choice == CALIBRATION_REAL:
+        cal_mod = importlib.import_module("flopshot.calibration.store")
+        return CalibrationChoice(
+            CALIBRATION_REAL,
+            cal_mod.RealCalibrationProvider(),
+            "Calibration: real. Host camera calibration and session fixture calibration.",
+        )
     if choice == CALIBRATION_NONE:
         return CalibrationChoice(
             CALIBRATION_NONE,
@@ -574,7 +596,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--calibration",
         choices=CALIBRATIONS,
         default=CALIBRATION_AUTO,
-        help="auto: synthetic for a synthetic session, else none; synthetic: the perfect "
+        help="auto: synthetic for a synthetic session, else real when calibrated, else none; "
+        "real: host camera and session calibrations; synthetic: the perfect "
         "calibration of a synthetic session from truth.json (rig and geometry only); none: "
         "no calibration, the nominal lens (auto)",
     )

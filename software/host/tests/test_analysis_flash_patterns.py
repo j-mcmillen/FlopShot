@@ -134,16 +134,15 @@ def test_a_ball_image_that_the_edge_cuts_is_marked_or_accurate(
 
 
 #: KNOWN FACT, NOT A TARGET (vision-design.md section 9.10). The slow wedges of the milestone
-#: (records 8, 12 and 19 of ``full-wedges``: 19.0, 17.6 and 19.7 m/s) at 0.5 m: the records
-#: without a two-camera result on 12 December 2026. With 8 flashes 1750 us apart (``study``)
-#: the three fail; with 7 flashes 2000 us apart (``study-7``) only record 12 fails. In each
-#: of these records ball images of the slow ball overlap: the detector gives merged circles
-#: (the test asserts at least one). The rest is not the same in each record: the count of
-#: merged circles, the moving images and the reasons (for example ``study`` record 12 has no
-#: moving image, ``study`` record 8 has ``unused-on-path``, ``study-7`` record 12 has
-#: ``no-line`` and ``no-launch``); the printed line gives them.
+#: (records 8, 12 and 19 of ``full-wedges``: 19.0, 17.6 and 19.7 m/s) at 0.5 m. On 12 December
+#: 2026, with detector 1.4.0, the ball images of the slow ball overlapped and the detector gave
+#: merged circles only: the three records had no two-camera result with 8 flashes 1750 us
+#: apart (``study``), and record 12 had none with 7 flashes 2000 us apart (``study-7``). Since
+#: detector 1.5.0 (the fit of ball images that overlap, issue #100) each of the three records
+#: gives a two-camera result with the two patterns. The printed line gives the merged
+#: circles, the moving images and the reasons of each record.
 SLOW_WEDGES = (8, 12, 19)
-NO_TWO_CAMERA_RESULT = {"study": {8, 12, 19}, "study-7": {12}}
+NO_TWO_CAMERA_RESULT: dict[str, set[int]] = {"study": set(), "study-7": set()}
 KNOWN_FACT = (
     "known fact changed: update the test text, NO_TWO_CAMERA_RESULT and vision-design.md "
     "section 9.10 (the slow wedges)"

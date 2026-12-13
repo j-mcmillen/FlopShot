@@ -19,6 +19,10 @@ from flopshot.sim import SimServer
 
 # The Qt tests (test_ui_*) run without a screen, also on the Windows runner of CI.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# The default of ``flopshot-synth --workers`` is ``auto``. A test renders in one
+# process (no worker processes for each small session), if it does not give
+# the option.
+os.environ["FLOPSHOT_SYNTH_WORKERS"] = "1"
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
