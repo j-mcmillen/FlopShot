@@ -191,7 +191,9 @@ def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
     The tee watcher tests ask for the same images many times (``feed_pairs`` makes each pair
     again). For the module that uses this fixture, ``tee_scenes.scene`` and the name ``scene``
     of the module (if it is the same function) give the kept image of the same arguments.
-    The kept images are read-only: a test or a detector that writes into one fails.
+    The kept images are read-only: a write into one raises an error. ``TeeWatcher.feed``
+    catches that error, logs it and gives the state "dark", so a test that only examines that
+    a state is absent does not find such a write.
     The noise of a scene comes from ``seed % 4``; the key uses ``seed % 4`` only after a check
     that this is true, else the full seed.
     """

@@ -162,7 +162,8 @@ def _object(draw: Callable[[np.ndarray, bool], None]) -> Frames:
 
 def _kept(frames: Frames) -> Frames:
     """``frames`` of a still object (``_object``): its frame changes only with the noise
-    (``i % 4``) and the light. Each of the 8 frames is made one time (read-only)."""
+    (``i % 4``) and the light. Each of the 8 frames is made one time. The frames are read-only:
+    a write raises an error, which ``TeeWatcher.feed`` logs and changes into the state "dark"."""
 
     @functools.lru_cache(maxsize=8)
     def kept(noise_seed: int, lit: bool) -> np.ndarray:
