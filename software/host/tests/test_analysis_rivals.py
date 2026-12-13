@@ -17,7 +17,9 @@ import numpy as np
 import pytest
 from test_analysis_position import _association
 
+from flopshot.analysis.associate import associate
 from flopshot.analysis.fit import fit
+from flopshot.analysis.pipeline import rival_positions
 from flopshot.analysis.position import position
 from flopshot.analysis.quality import (
     LAUNCH_KEY,
@@ -196,6 +198,64 @@ def test_a_rival_without_a_velocity_does_not_agree(study):
     assert check.rejected == 0 and not check.agree
 
 
+def test_a_rival_without_a_ball_at_rest_is_compared_at_the_same_point(study):
+    # Review of #235, F2. A rival without a ball at rest: its fit gives the values at its first
+    # position, not at the launch point. The VLA then differs by the turn by gravity between
+    # the two points (0.0085 degrees on this shot at 45 m/s). ``rival_positions`` gives the
+    # rival the selected ball at rest: the values are at the same point, and a shift gives the
+    # same values again.
+    _, _, cal, session, _ = study
+    selected, rival = _selected_and_shift(study)
+    pos, f, angles = _values(selected, cal, session)
+    alone = replace(position(rival, cal, session), at_rest=None)
+
+    def values(p):
+        rf = fit(
+            p,
+            session.R_unit_fixture[:, 2],
+            R_unit_fixture=session.R_unit_fixture,
+            flashes=rival.flashes,
+            scale_sigma_ratio=0.0,
+        )
+        return rf, reference(rf, session)
+
+    rf, ra = values(alone)
+    assert rf.ok and rf.launch_us is None
+    turn = rival_check(f, angles, [(rf, ra)], S)
+    assert turn.differences[VLA] > 0.005 and turn.differences[HLA] < 1e-6
+    rf, ra = values(rival_positions(alone, pos))
+    same = rival_check(f, angles, [(rf, ra)], S)
+    assert same.agree
+    assert same.differences[BS] < 1e-6 * f.ball_speed_mps
+    assert same.differences[VLA] < 1e-6 and same.differences[HLA] < 1e-6
+    # Without a usable selected ball at rest the rival keeps its own positions.
+    assert rival_positions(alone, replace(pos, at_rest=None)) is alone
+
+
+@pytest.mark.parametrize(("longer_us", "agree"), [(0.0, True), (4.0, True), (4.5, False)])
+def test_unequal_flash_intervals(study, longer_us, agree):
+    # Review of #235, F4. The rule compares real fits: it does not assume equal intervals. One
+    # interval (after the second moving image) longer by ``longer_us``: a shift then moves the
+    # images to other intervals, and the values differ. Measured on this shot: the HLA
+    # difference is 0.0118 degrees for each microsecond, thus the limit (0.05 degrees) is at
+    # about 4.25 us. A small difference agrees and goes into the uncertainty; a large one
+    # does not agree.
+    assoc, flashes, cal, session, numbers = study
+    flashes = tuple(
+        replace(f, t_us=f.t_us + (longer_us if f.flash > numbers[1] else 0.0)) for f in flashes
+    )
+    assoc = replace(assoc, flashes=flashes)
+    kept = numbers[:-1]
+    selected = _renumber(assoc, flashes, {n: n for n in kept})
+    rival = _renumber(assoc, flashes, {n: n + 1 for n in kept})
+    _, f, angles = _values(selected, cal, session)
+    _, rf, ra = _values(rival, cal, session)
+    check = rival_check(f, angles, [(rf, ra)], S)
+    assert check.agree is agree
+    if longer_us > 0.0:
+        assert check.differences[HLA] == pytest.approx(0.0118 * longer_us, rel=0.05)
+
+
 def test_a_rival_without_an_angle_does_not_agree(study):
     _, _, cal, session, _ = study
     selected, rival = _selected_and_shift(study)
@@ -209,11 +269,13 @@ def test_a_rival_without_an_angle_does_not_agree(study):
 # ---------------------------------------------------------------- the status and the flag
 
 
-def _status_and_flag(study, assoc_change=None, check=None):
+def _status_and_flag(study, assoc_change=None, check=None, fit_change=None):
     _, _, cal, session, _ = study
     selected, rival = _selected_and_shift(study)
     pos, f, angles = _values(selected, cal, session)
     _, rf, ra = _values(rival, cal, session)
+    if fit_change:
+        f = replace(f, **fit_change)
     assoc = replace(selected, rivals=(rival,))
     if assoc_change:
         assoc = replace(assoc, **assoc_change)
@@ -273,6 +335,53 @@ def test_rivals_that_do_not_agree_keep_the_limit(study):
     assoc, pos, check, q = _status_and_flag(study, check=disagree)
     assert not count_independent(assoc, pos, check)
     assert all(q.values[k].status == "estimated" for k in (BS, VLA, HLA))
+
+
+def test_the_rule_also_applies_to_a_one_camera_result(study):
+    # Review of #235, F5. The rule does not look at the number of cameras. For a result of one
+    # camera (the method ``radius``) the flag ``one_camera`` keeps the HLA ``estimated``; BS and
+    # VLA follow section 10.3 (``one_camera`` gives them only the factor 0.8). Thus a one-camera
+    # result whose only reason is ``rival`` can have BS and VLA ``measured`` (the status rule of
+    # one-camera results is the one of the base, #227).
+    assoc, pos, check, q = _status_and_flag(
+        study, fit_change={"method": "radius", "radius_camera": "a"}
+    )
+    assert count_independent(assoc, pos, check)
+    assert q.values[HLA].status == "estimated"
+    assert q.values[BS].status == "measured" and q.values[VLA].status == "measured"
+    assert {f.name for f in q.flags} >= {"one_camera", "few_ball_images"}
+
+
+def test_a_real_list_of_more_than_six_rivals_is_not_complete():
+    # Review of #235, F5. The associate step itself gives the list: a study shot at 0.5 m,
+    # 40 m/s, the ball at rest not found and 2 moving images in each camera (as the slow wedge
+    # of the benchmark, full-wedges, study, 0.5 m, record 39, with 36 rivals). More than
+    # ``rival_check_max`` (6) rivals: no rival is given, and the list is not complete. Then the
+    # flash numbers limit the values.
+    t, flashes, cal, _ = rig.truth(rig.Shot("study", 0.5, 40.0, 14.0, 0.0, 700.0, 2))
+    sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
+    drop = {}
+    for c in ("a", "b"):
+        w, h = sizes[c]
+        seen = [
+            f.flash.flash
+            for f in t.flashes
+            if not f.at_rest
+            and 0 <= f.images[c].outline_x_px < w
+            and 0 <= f.images[c].outline_y_px < h
+        ]
+        drop[c] = set(seen[:-2])
+    dets, _ = rig.perfect(t, cal, rest=False, drop=drop, rng=np.random.default_rng(1), noise=0.25)
+    result = associate(dets, flashes, cal, image_sizes=sizes)
+    assert all(len(result.moving[c]) == 2 for c in ("a", "b"))
+    assert "rival" in result.reasons
+    assert not result.rivals_complete and result.rivals == ()
+    # The same shot with 6 rivals at most permitted, and with 100: the list is complete only
+    # with the larger limit, thus it has more than 6 rivals.
+    more = associate(
+        dets, flashes, cal, image_sizes=sizes, settings=replace(S, rival_check_max=100)
+    )
+    assert more.rivals_complete and len(more.rivals) > S.rival_check_max
 
 
 def test_the_difference_to_the_rivals_is_in_the_uncertainty(study):

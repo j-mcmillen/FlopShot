@@ -10,15 +10,15 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | --- | --- |
 | Part | `full`: The full run: all the shots of the sets of full swings and of the difficult sets, full size. |
 | Versions | analysis 0.5.0, settings 0.8.0, detector classic 1.4.0 (3000 shots) |
-| Commit | `273e0aa07bc7fa53c2fb2c264714b05c4fa350fa` |
-| Date (UTC) | 2026-12-13T12:35:21Z |
+| Commit | `50dc81160a359117504a2195c26a18055c952069` |
+| Date (UTC) | 2026-12-13T14:42:08Z |
 | Profiles | `study`, `study-7` |
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 3000 |
 | Sessions | 36 of 36 |
 | Sets and seeds (set seed, session seeds) | `difficult-glare` 72105 (sessions 721051000, 721051200, 721052000, 721052200); `difficult-out` 72107 (sessions 721071000, 721071200, 721072000, 721072200); `difficult-round` 72106 (sessions 721061000, 721061200, 721062000, 721062200); `full-driver` 72001 (sessions 720011000, 720011200, 720012000, 720012200); `full-hybrids` 72003 (sessions 720031000, 720031200, 720032000, 720032200); `full-irons` 72004 (sessions 720041000, 720041200, 720042000, 720042200); `full-wedges` 72005 (sessions 720051000, 720051200, 720052000, 720052200); `full-woods` 72002 (sessions 720021000, 720021200, 720022000, 720022200); `tee-offset` 72102 (sessions 721021000, 721021200, 721022000, 721022200) |
-| Time | 4832 s on 3 processes (analysis 14273 s; render 23891 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
+| Time | 4947 s on 3 processes (analysis 14637 s; render 23891 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
 | Platform | Windows AMD64, Python 3.13.18 |
 | Command | `flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3` |
 
