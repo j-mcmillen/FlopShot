@@ -22,6 +22,7 @@ Issue #40 is the record of this specification. [The shot record format](shot-rec
   - **Manifest and copy.** The app copies each record folder into the export folder, then writes the manifest. The manifest gives the paths relative to the export folder.
 - **The copy does not change the files.** The app copies each file of a record folder without change. It does not encode an image again. It does not copy the temporary files (`*.tmp`) that a stopped label change can leave.
 - **The shot data is in the manifest.** Each line of the manifest has the shot data of the record: the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2) and the paths of all its analysis result files (sections 6.2 and 6.6). The app reads the result files when it makes the export. Thus a result that the analysis wrote a short time before the export is in the manifest. In the mode "Manifest and copy", the analysis result files are in the copy, because the app copies each file of a record folder. A record without an analysis result stays in the export: its `analysis` is `null`.
+- **An analysis result file that the app cannot read.** There are two conditions. A damaged analysis result file keeps the record in the export: the record is in the manifest, its `analysis` is `null` (if no other result file counts) and `files.analysis_files` lists the file. A result file is damaged if it is not JSON, has a different format, or has a content that the app cannot use (for example, a number that is too large). An analysis result file that the app cannot read now (for example, a different program has the file open) skips the record: the app does not add the record to the manifest, it removes the copy of that record, and `export.json` gives the record with the reason `OSError: an analysis result file cannot be read now` (`skipped`). Thus the manifest does not give `null` for a result that is there.
 - **A new folder.** For a copy, the export folder must not exist. For the manifest only, the export folder must not exist or it must be empty.
 - **Free space.** Before a copy, the app adds the sizes of all files. It finds the disk of the export folder (the nearest folder of the path that exists). If this is the disk of the data root, 10 GB must stay free after the copy (the warning level of the capture app). Thus a session that records at the same time can continue to arm. On a different disk, 256 MiB must stay free. If there is not sufficient free space, the app does not start the copy.
 - **The manifest is written last.** The app writes `manifest.jsonl` after all the other files, first with a temporary name. Then it renames the file. Thus an export folder without `manifest.jsonl` is not complete. Do not use it.
@@ -97,7 +98,7 @@ The session folder name, the record number and the kind together identify a reco
 | `radar_npy` | path | `radar.npy`, or `null` |
 | `detector_npy` | path | `detector.npy` of a missed-shot record, or `null` |
 | `truth_json` | path | `truth.json` of a record of a synthetic session ([shot record format](shot-record-format.md), section 13), or `null` |
-| `analysis_json` | path | The file of the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2): `analysis.json` or `analysis_<n>.json`. `null` if the record has no analysis result that the app can read, and for a missed-shot record. |
+| `analysis_json` | path | The file of the best analysis result of the record ([shot record format](shot-record-format.md), section 12.2): `analysis.json` or `analysis_<n>.json`. `null` if `analysis` is `null` (section 6.6): the record has no analysis result that the app can read, or it is a missed-shot record. Thus the field has a path only if the line has the shot data of that file. |
 | `analysis_files` | list | The paths of all analysis result files of the record folder, in the sequence of `run`. The list includes a file that the app cannot read. Empty if the record has no analysis result file, and for a missed-shot record. |
 | `images` | list | One object for each image file: `camera` (`"a"` or `"b"`), `frame`, `path`, `encoding`, `width`, `height`. Empty for a missed-shot record. A frame without a file is not in the list. |
 
@@ -146,6 +147,9 @@ The shot data of the record: the fields of the best analysis result that the dat
 
 - The record has no analysis result file. For example, the analysis was off, or the record is a missed-shot record.
 - The app cannot read an analysis result file of the record that counts. For example, the only file is damaged, or its `analysis_version` is not a version number. `files.analysis_files` then lists the file.
+- The `result` of the best result file is not `"ok"`, `"partial"` or `"failed"`. `files.analysis_files` then lists the file.
+
+If `analysis` is `null`, `files.analysis_json` is `null` too.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -154,12 +158,12 @@ The shot data of the record: the fields of the best analysis result that the dat
 | `run` | number | `run` of the result file |
 | `origin` | text | `"live"`, `"replay"` or `"benchmark"` |
 | `analysis_version` | text | The version of the analysis that made the result |
-| `cameras_used` | list | The cameras that gave ball positions to the result: `["a", "b"]`, `["a"]`, `["b"]` or `[]`. One camera in the list: a result from one camera only (shot record format, section 12.8). |
+| `cameras_used` | list, or `null` | The cameras that gave ball positions to the result: `["a", "b"]`, `["a"]`, `["b"]` or `[]`. One camera in the list: a result from one camera only (shot record format, section 12.8). `null` if the result file does not give a list. |
 | `error` | text | Why the result is `"failed"`. `null` if the result is not `"failed"`. |
 | `flags` | list | The names of the quality flags that apply (`quality.flags` of the result file), for example `["one_camera", "club_overlap"]`. The result file gives the keys, the value and the text of each flag. |
 | `shot` | object | One object for each shot data key (shot record format, section 12.5): `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg`. Each object has `value` (number, or `null`), `status` (`"measured"`, `"estimated"` or `"none"`) and `confidence` (0 to 1, or `null`). |
 
-The values of `shot` have the units of the result file: m/s for the speeds, degrees for the angles, RPM for the spin rate. A value that the app cannot read as a value object of the format (shot record format, section 12.4) has the status `"none"` and the value `null`. The manifest does not contain the uncertainty and the method of a value, the radar values or the times: read them from the result file.
+The values of `shot` have the units of the result file: m/s for the speeds, degrees for the angles, RPM for the spin rate. A number of `shot` (`value` and `confidence`) is the number of the result file: the app does not round it, and a whole number stays a whole number (`7300` in the file is `7300` in the manifest, not `7300.0`). A value that the app cannot read as a value object of the format (shot record format, section 12.4) has the status `"none"`, the value `null` and the confidence `null`. This applies also to a `value` that is not a finite number (for example text, `true`, or `NaN`). A `confidence` that is not a finite number is `null`. The manifest does not contain the uncertainty and the method of a value, the radar values or the times: read them from the result file.
 
 Example of a result from one camera only:
 

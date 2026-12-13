@@ -17,8 +17,11 @@ from dataset_rig import (
     add_analysis,
     add_missed,
     add_shot,
+    analysis_json,
     make_session,
     snapshot,
+    value_object,
+    write_json,
 )
 
 import flopshot.dataset.export as export_mod
@@ -490,3 +493,136 @@ def test_the_export_of_a_session_contains_the_shot_data_of_each_record(tmp_path:
         for x in lines:
             assert x["analysis"]["shot"]["ball_speed_mps"]["confidence"] is None  # not in the file
             assert list(x["analysis"]["shot"]) == SHOT_KEYS
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_a_result_file_with_a_content_that_gives_an_error_keeps_the_record(
+    tmp_path: Path, results: tuple[Path, list[RecordSummary]], copy: bool
+) -> None:
+    """R1: such a file is as a damaged file. The record stays, and ``analysis`` is null."""
+    root, records = results
+    (session,) = (p for p in root.iterdir() if p.is_dir())
+    write_json(
+        add_shot(session, 7) / "analysis.json", analysis_json(7, analysis_version="1" * 5000)
+    )
+    (add_shot(session, 8) / "analysis.json").write_text("[" * 200_000, encoding="utf-8")
+    records = DataIndex(root).records([session])
+    assert [r.number for r in records] == [1, 2, 3, 4, 5, 6, 7, 8]
+    result = export_manifest(records, tmp_path / "export", copy)
+    assert result.count == 8 and result.with_analysis == 3 and not result.skipped
+    lines = read_manifest(result.manifest)
+    for line in lines[6:]:
+        assert line["analysis"] is None and line["files"]["analysis_json"] is None
+        assert [Path(p).name for p in line["files"]["analysis_files"]] == ["analysis.json"]
+    if copy:
+        copied = tmp_path / "export" / session.name / "records" / "0008_shot" / "analysis.json"
+        assert copied.read_text("utf-8") == "[" * 200_000
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_the_manifest_has_the_numbers_of_the_file_and_no_path_without_a_result(
+    tmp_path: Path, copy: bool
+) -> None:
+    """R3 (data set export, sections 6.2 and 6.6)."""
+    root = tmp_path / "data"
+    root.mkdir()
+    s = make_session(root, "numbers")
+    add_analysis(add_shot(s, 1), **ONE_CAMERA_RESULT)  # the spin rate is ``7300`` in the file
+    shot = {
+        "ball_speed_mps": value_object(51.70000000000001, confidence=1),
+        "vla_deg": value_object(float("nan")),
+        "hla_deg": value_object(True),
+        "club_speed_mps": value_object("fast"),
+    }
+    add_analysis(add_shot(s, 2), shot=shot, cameras_used="ab")
+    add_analysis(add_shot(s, 3), result="great")  # not a result word of the format
+    records = DataIndex(root).records([s])
+    dest = tmp_path / "export"
+    result = export_manifest(records, dest, copy)
+    assert result.count == 3 and result.with_analysis == 2 and not result.skipped
+    text = result.manifest.read_text("utf-8").splitlines()
+    assert '"spin_rate_rpm":{"value":7300,"status":"estimated","confidence":0.65}' in (
+        text[0].replace(" ", "")
+    )
+    one, two, three = read_manifest(result.manifest)
+    assert type(one["analysis"]["shot"]["spin_rate_rpm"]["value"]) is int
+    assert type(one["analysis"]["shot"]["ball_speed_mps"]["value"]) is float
+    ball = two["analysis"]["shot"]["ball_speed_mps"]
+    assert ball == {"value": 51.70000000000001, "status": "measured", "confidence": 1}
+    assert type(ball["confidence"]) is int and repr(ball["value"]) == "51.70000000000001"
+    none = {"value": None, "status": "none", "confidence": None}
+    assert [two["analysis"]["shot"][k] for k in ("vla_deg", "hla_deg", "club_speed_mps")] == (
+        [none] * 3
+    )
+    assert two["analysis"]["cameras_used"] is None  # the file gives no list
+    assert one["analysis"]["cameras_used"] == ["a"]
+    # No result that the app can read: no path of a best result, but the file is listed.
+    assert three["analysis"] is None and three["files"]["analysis_json"] is None
+    assert [Path(p).name for p in three["files"]["analysis_files"]] == ["analysis.json"]
+    for line in (one, two):
+        assert Path(line["files"]["analysis_json"]).name == "analysis.json"
+        assert line["files"]["analysis_files"] == [line["files"]["analysis_json"]]
+    if copy:
+        assert (dest / three["files"]["analysis_files"][0]).is_file()
+
+
+@pytest.mark.parametrize(
+    ("copy", "where"), [(False, "original"), (True, "original"), (True, "copy")]
+)
+def test_a_result_file_that_cannot_be_read_now_skips_the_record(
+    tmp_path: Path,
+    results: tuple[Path, list[RecordSummary]],
+    monkeypatch: pytest.MonkeyPatch,
+    copy: bool,
+    where: str,
+) -> None:
+    """R5 (data set export, section 3): another program has the result file of record 2 open
+    (``where``: the file of the data root, or the file of the copy). The export does not write
+    ``analysis: null`` for a result that is there: it skips the record."""
+    root, records = results
+    dest = tmp_path / "export"
+    locked_root = root if where == "original" else dest
+    real_text = Path.read_text
+    reads: list[Path] = []
+
+    def read_text(self: Path, *a: Any, **k: Any) -> str:
+        if (
+            self.name == "analysis.json"
+            and self.parent.name == "0002_shot"
+            and self.is_relative_to(locked_root)
+        ):
+            reads.append(self)
+            raise PermissionError(32, "The process cannot access the file (sharing violation)")
+        return real_text(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    result = export_manifest(records, dest, copy)
+    monkeypatch.undo()
+    assert reads  # the test did lock the file
+    assert [(s.record.number, s.text) for s in result.skipped] == [
+        (2, "OSError: an analysis result file cannot be read now")
+    ]
+    assert result.count == 5 and result.with_analysis == 2
+    lines = read_manifest(result.manifest)
+    assert [x["record"] for x in lines] == [1, 3, 4, 5, 6]  # the other records are exported
+    assert [x["analysis"] is not None for x in lines] == [True, True, False, False, False]
+    info = json.loads(result.export_json.read_text("utf-8"))
+    assert (info["count"], info["with_analysis"]) == (5, 2)
+    assert info["skipped"] == [
+        {
+            "session": records[1].session_folder.name,
+            "record": 2,
+            "kind": "shot",
+            "reason": "OSError: an analysis result file cannot be read now",
+        }
+    ]
+    if copy:
+        copied = dest / records[1].session_folder.name / "records"
+        assert sorted(p.name for p in copied.iterdir()) == [
+            "0001_shot",
+            "0003_shot",
+            "0004_shot",
+            "0005_shot",
+            "0006_missed",
+        ]
+    assert (records[1].folder / "analysis.json").is_file()  # the data root did not change

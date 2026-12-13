@@ -264,6 +264,128 @@ def test_a_result_file_that_cannot_be_opened_now_is_read_again(
     assert r.shot_data.result == "ok" and not r.analysis.transient
 
 
+def test_a_result_file_that_was_locked_during_the_read_is_read_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R2: the lock ends after the failed read, and the file can be opened at once. The error
+    of the read decides: the record is not cached, and the next ``refresh`` has the shot
+    data although no file changed."""
+    s = make_session(tmp_path)
+    add_analysis(add_shot(s, 1))
+    add_analysis(add_shot(s, 2))
+    index = DataIndex(tmp_path)
+    real_text = Path.read_text
+    failures = {"left": 1, "done": 0}
+
+    def read_text(self: Path, *a: object, **k: object) -> str:
+        if self.name == "analysis.json" and self.parent.name == "0001_shot" and failures["left"]:
+            failures["left"] -= 1
+            failures["done"] += 1
+            raise PermissionError(32, "The process cannot access the file (sharing violation)")
+        return real_text(self, *a, **k)
+
+    monkeypatch.setattr(Path, "read_text", read_text)  # ``Path.open`` is not changed
+    r1, r2 = index.records([s])
+    assert failures["done"] == 1  # one read of the file, no second open
+    assert r1.shot_data.result is None and r1.analysis.transient
+    assert r1.analysis.notes == ("analysis.json cannot be read (PermissionError)",)
+    assert r2.shot_data.result == "ok" and not r2.analysis.transient
+    index.refresh(s)
+    r1, r2 = index.records([s])
+    assert r1.shot_data.result == "ok" and not r1.analysis.transient and r1.analysis.notes == ()
+    # A file that is not there (``FileNotFoundError``) is not a lock: no read again.
+    gone = read_record_analysis(s / "records" / "0001_shot", ["analysis.json", "analysis_2.json"])
+    assert gone.files == ("analysis.json",) and gone.has_result and not gone.transient
+
+
+# ---------------------------------------------------------------- content that gives an error
+
+MANY_DIGITS = "9" * 400
+
+
+def _odd_result(folder: Path, case: str) -> None:
+    """A result file whose content gave an error that stopped the read of the session."""
+    path = folder / "analysis.json"
+    if case == "version":  # ``int`` refuses a text of more than 4300 digits (ValueError)
+        write_json(path, analysis_json(2, analysis_version="1" * 5000))
+    elif case == "deep":  # the JSON reader gives RecursionError
+        path.write_text("[" * 200_000, encoding="utf-8")
+    else:  # a whole number that ``float`` cannot hold (OverflowError)
+        text = json.dumps(analysis_json(2, shot={"vla_deg": value_object(111.5, confidence=0.5)}))
+        old = '"value": 111.5' if case == "value" else '"confidence": 0.5'
+        assert text.count(old) == 1
+        path.write_text(text.replace(old, old.split(":")[0] + ": " + MANY_DIGITS), "utf-8")
+
+
+@pytest.mark.parametrize("threads", [1, 4])
+@pytest.mark.parametrize("case", ["version", "deep", "value", "confidence"])
+def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str, threads: int
+) -> None:
+    """R1: one good record and one record with such a file. Both are in the index."""
+    import flopshot.dataset.index as ix
+
+    monkeypatch.setattr(ix, "PARALLEL_MIN", 1)  # the read threads also for a small session
+    s = make_session(tmp_path)
+    add_analysis(add_shot(s, 1))
+    bad = add_shot(s, 2)
+    _odd_result(bad, case)
+    add_analysis(add_shot(s, 3), result="partial")
+    index = DataIndex(tmp_path, read_threads=threads)
+    r1, r2, r3 = index.records([s])
+    assert index.problems == []
+    assert (r1.shot_data.result, r3.shot_data.result) == ("ok", "partial")
+    assert r1.shot_data.value("ball_speed_mps").value == 52.3
+    assert r2.analysis.files == ("analysis.json",) and not r2.analysis.transient
+    error = {"version": "ValueError", "deep": "RecursionError"}.get(case)
+    if error is not None:
+        assert r2.shot_data.result is None
+        assert r2.analysis.notes == (f"analysis.json cannot be read ({error})",)
+        assert r2.shot_data.headline == f"No shot data: analysis.json cannot be read ({error})"
+    elif r2.shot_data.result is None:  # ``shotdata`` gives OverflowError for the number
+        assert r2.analysis.notes == ("analysis.json cannot be read (OverflowError)",)
+    else:  # ``shotdata`` reads the number as "no number": the other values are there
+        shown = r2.shot_data.value("vla_deg")
+        assert shown.value is None if case == "value" else shown.confidence is None
+        assert r2.shot_data.value("ball_speed_mps").value == 52.3
+    assert str(tmp_path) not in " ".join(r2.analysis.notes)
+    assert manifest_analysis(r2.analysis) is None or case in ("value", "confidence")
+    index.refresh(s)  # the record is in the cache: the file is not read again
+    assert [r.number for r in index.records([s])] == [1, 2, 3]
+
+
+def test_an_error_of_the_shot_data_of_a_file_gives_the_next_best_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R1: the error is caught in this module, whatever ``shotdata`` does. A file whose shot
+    data cannot be made does not count; the next best file gives the shot data."""
+    s = make_session(tmp_path)
+    one = add_shot(s, 1)
+    add_analysis(one, 1, analysis_version="0.5.0")
+    add_analysis(one, 2, analysis_version="0.6.0")
+    add_analysis(add_shot(s, 2), 1, analysis_version="0.6.0")
+    real = ai.shot_data_from_result
+
+    def make(data: dict, file: str | None = None) -> object:
+        if data.get("analysis_version") == "0.6.0":
+            raise OverflowError("int too large to convert to float")
+        return real(data, file)
+
+    monkeypatch.setattr(ai, "shot_data_from_result", make)
+    r1, r2 = DataIndex(tmp_path).records([s])
+    assert (r1.shot_data.file, r1.shot_data.analysis_version) == ("analysis.json", "0.5.0")
+    assert r1.analysis.notes == ("analysis_2.json cannot be read (OverflowError)",)
+    assert r2.shot_data.result is None and manifest_analysis(r2.analysis) is None
+    assert r2.shot_data.error == "analysis.json cannot be read (OverflowError)"
+    # An error that no part of the read expects: the record stays, with a note without a path.
+    monkeypatch.setattr(ai, "_read_files", lambda *a: [][1])
+    (r1, r2) = DataIndex(tmp_path).records([s])
+    for r in (r1, r2):
+        assert r.shot_data.result is None and not r.analysis.transient
+        assert r.analysis.notes == ("the analysis result files cannot be read (IndexError)",)
+    assert r1.analysis.files == ("analysis.json", "analysis_2.json")
+
+
 def test_analysis_signature(tmp_path: Path) -> None:
     s = make_session(tmp_path)
     one = add_shot(s, 1)
@@ -316,6 +438,69 @@ def test_manifest_analysis() -> None:
     assert m["shot"]["spin_axis_deg"] == {"value": None, "status": "none", "confidence": None}
     json.dumps(m, allow_nan=False)
     assert manifest_analysis(NO_ANALYSIS) is None
+
+
+def test_a_number_of_the_manifest_is_the_number_of_the_file(tmp_path: Path) -> None:
+    """R3 (data set export, section 6.6): a whole number stays a whole number, a float is not
+    rounded, and a value that is not a finite number is null with the status "none"."""
+    s = make_session(tmp_path)
+    one = add_shot(s, 1)
+    shot = {
+        "ball_speed_mps": value_object(51.70000000000001, confidence=1),
+        "vla_deg": value_object(18, confidence=0),
+        "spin_rate_rpm": value_object(7300, "estimated", 0.65, "model"),
+        "hla_deg": value_object(-2.0, confidence=1.0),
+        "club_speed_mps": value_object(True),
+        "spin_axis_deg": value_object("3.5"),
+    }
+    add_analysis(one, shot=shot)
+    two = add_shot(s, 2)
+    not_finite = {"vla_deg": value_object(float("nan")), "hla_deg": value_object(float("inf"))}
+    not_finite["spin_rate_rpm"] = value_object(2500.5, confidence=float("nan"))
+    add_analysis(two, shot=not_finite)
+    r1, r2 = DataIndex(tmp_path).records([s])
+    m = manifest_analysis(r1.analysis)
+    assert m is not None
+    text = json.dumps(m["shot"], allow_nan=False)
+    assert '"ball_speed_mps": {"value": 51.70000000000001, "status": "measured", ' in text
+    assert '"confidence": 1}' in text and '"confidence": 1.0}' in text
+    assert '"vla_deg": {"value": 18, "status": "measured", "confidence": 0}' in text
+    assert '"spin_rate_rpm": {"value": 7300, "status": "estimated", "confidence": 0.65}' in text
+    assert '"hla_deg": {"value": -2.0, "status": "measured", "confidence": 1.0}' in text
+    none = {"value": None, "status": "none", "confidence": None}
+    assert m["shot"]["club_speed_mps"] == none and m["shot"]["spin_axis_deg"] == none
+    assert [type(m["shot"][k]["value"]) for k in ("vla_deg", "spin_rate_rpm", "hla_deg")] == [
+        int,
+        int,
+        float,
+    ]
+    # The index keeps each number as a float: the statistics do not change.
+    assert r1.shot_data.value("spin_rate_rpm").value == 7300.0
+    assert r1.analysis.whole == (
+        ("ball_speed_mps", "confidence", 1),
+        ("vla_deg", "value", 18),
+        ("vla_deg", "confidence", 0),
+        ("spin_rate_rpm", "value", 7300),
+    )
+    m2 = manifest_analysis(r2.analysis)
+    assert m2 is not None
+    assert m2["shot"]["vla_deg"] == none and m2["shot"]["hla_deg"] == none
+    assert m2["shot"]["spin_rate_rpm"] == {"value": 2500.5, "status": "measured"} | {
+        "confidence": None
+    }
+    json.dumps(m2, allow_nan=False)
+
+
+def test_cameras_used_of_the_manifest_is_a_list_or_null(tmp_path: Path) -> None:
+    s = make_session(tmp_path)
+    add_analysis(add_shot(s, 1), cameras_used=["b"])
+    add_analysis(add_shot(s, 2), cameras_used=[])
+    add_analysis(add_shot(s, 3), cameras_used=7)
+    data = analysis_json(4)
+    del data["cameras_used"]
+    write_json(add_shot(s, 4) / "analysis.json", data)
+    shown = [manifest_analysis(r.analysis) for r in DataIndex(tmp_path).records([s])]
+    assert [m["cameras_used"] for m in shown if m is not None] == [["b"], [], None, None]
 
 
 # ---------------------------------------------------------------- statistics

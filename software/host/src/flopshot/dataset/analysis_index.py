@@ -3,10 +3,13 @@
 The index, the statistics, the export and the shot browser use this module. It reads the
 analysis result files of one shot record (shot record format, sections 12.1 to 12.10):
 
-- ``read_record_analysis``: the best result of the record (section 12.2,
+- ``read_record_analysis``: the best result of the record (section 12.2, the same rule as
   ``flopshot.storage.results.best_result``) as a ``RecordAnalysis``. A record without a result
-  file is normal: it gives ``NO_ANALYSIS``. A result file that cannot be read never stops the
-  caller: the record then has no shot data, and ``notes`` tells the reason.
+  file is normal: it gives ``NO_ANALYSIS``. A result file never stops the caller, whatever its
+  content is: a file that the program cannot read or cannot use does not count, and ``notes``
+  tells the file name and the type of the error. The function reads each file one time. If
+  that read fails because the file is in use (an ``OSError``), ``transient`` is true and the
+  index reads the record again later.
 - ``analysis_signature``: the names and the file signatures of the result files of a record
   folder. The index compares it to find a result that arrives after the record (the live
   analysis writes ``analysis.json`` after the record; the replay tool adds
@@ -44,7 +47,6 @@ from flopshot.dataset.shotdata import (
 from flopshot.storage.results import (
     BestResult,
     analysis_files,
-    best_result,
     parse_analysis_file_name,
     read_analysis_file,
     version_key,
@@ -66,6 +68,11 @@ RESULT_WORDS = (RESULT_OK, RESULT_PARTIAL, RESULT_FAILED, RESULT_NONE)
 
 # ---------------------------------------------------------------- one record
 
+WholeNumbers = tuple[tuple[str, str, int], ...]
+"""The numbers of ``shot`` that are whole numbers in the result file (JSON ``7300``, not
+``7300.0``): the key, the field (``"value"`` or ``"confidence"``) and the number. ``ShotData``
+has each number as a ``float``; the export manifest gives the number of the file."""
+
 
 @dataclass(frozen=True, slots=True)
 class RecordAnalysis:
@@ -77,7 +84,9 @@ class RecordAnalysis:
     files of the record folder, in the sequence of ``run``. ``notes``: the files that do not
     count and the reason (a file that cannot be read, a later format, an ``analysis_version``
     that is not a version number). ``transient``: a file could not be opened now; the index
-    reads the record again.
+    reads the record again. ``whole``: the values and the confidences that are whole numbers
+    in the file (``WholeNumbers``); the manifest of the export gives these numbers as the file
+    has them.
     """
 
     shot_data: ShotData = field(default_factory=no_shot_data)
@@ -85,6 +94,7 @@ class RecordAnalysis:
     files: tuple[str, ...] = ()
     notes: tuple[str, ...] = ()
     transient: bool = False
+    whole: WholeNumbers = ()
 
     @property
     def has_result(self) -> bool:
@@ -107,46 +117,70 @@ def analysis_of(record: Any) -> RecordAnalysis:
     return found if isinstance(found, RecordAnalysis) else NO_ANALYSIS
 
 
+def error_note(name: str, error: BaseException) -> str:
+    """The note of an analysis result file that the program cannot use: the file name and the
+    type of the error only. The text of the error is not used: it can contain the full path
+    (also in the repr form, with doubled backslashes), and a report has no path of a user
+    folder."""
+    return f"{Path(name).name} cannot be read ({type(error).__name__})"
+
+
 def unreadable_note(path: Path) -> str:
-    """The note of an analysis result file that cannot be read: the file name and the type of
-    the error only. The text of the error is not used: it can contain the full path (also in
-    the repr form, with doubled backslashes), and a report has no path of a user folder."""
+    """The note of an analysis result file that cannot be read (``error_note``), for a caller
+    that does not have the error: the function reads the file again to get its type."""
     try:
         read_analysis_file(path)
     except Exception as exc:  # the type of each error that the reader gives
-        kind = type(exc).__name__
-    else:
-        kind = "the file changed during the run"
-    return f"{Path(path).name} cannot be read ({kind})"
+        return error_note(Path(path).name, exc)
+    return f"{Path(path).name} cannot be read (the file changed during the run)"
+
+
+def later_format_note(name: str) -> str:
+    return (
+        f"{NOTE_LATER_FORMAT}: {name} has a later format_version; a newer program "
+        "wrote it and this program cannot read it"
+    )
+
+
+def no_version_note(name: str, version: Any) -> str:
+    return f"{name} does not count: its analysis_version {version!r} is not a version number"
 
 
 def result_notes(best: BestResult) -> list[str]:
-    """The notes of the result files that do not count for the best result (section 12.2)."""
+    """The notes of the result files that do not count for the best result (section 12.2), for
+    a caller that used ``flopshot.storage.results.best_result`` (the comparison report)."""
     return [
         *(unreadable_note(f.path) for f in best.unreadable),
+        *(later_format_note(f.path.name) for f in best.later_format),
         *(
-            f"{NOTE_LATER_FORMAT}: {f.path.name} has a later format_version; a newer program "
-            "wrote it and this program cannot read it"
-            for f in best.later_format
-        ),
-        *(
-            f"{f.path.name} does not count: its analysis_version "
-            f"{(f.data or {}).get('analysis_version')!r} is not a version number"
+            no_version_note(f.path.name, (f.data or {}).get("analysis_version"))
             for f in best.no_version
         ),
     ]
 
 
-def _cannot_open(path: Path) -> bool:
-    """True if the file is there but the program cannot open it now (Windows: a sharing
-    violation, a backup or antivirus program)."""
-    try:
-        with path.open("rb"):
-            return False
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
+def _is_later_format(exc: BaseException) -> bool:
+    """True for the error of ``read_analysis_file`` for a later ``format_version`` (the same
+    test as ``flopshot.storage.results.result_files``)."""
+    return isinstance(exc, ValueError) and "cannot be read by this version" in str(exc)
+
+
+def _whole(data: Any, shot_data: ShotData) -> WholeNumbers:
+    """The values and the confidences of ``shot_data`` that are whole numbers in the file."""
+    shot = data.get("shot") if isinstance(data, dict) else None
+    if not isinstance(shot, dict):
+        return ()
+    out: list[tuple[str, str, int]] = []
+    for v in shot_data.values:
+        obj = shot.get(v.key)
+        if not v.has_value or not isinstance(obj, dict):
+            continue
+        for name, number in (("value", v.value), ("confidence", v.confidence)):
+            raw = obj.get(name)
+            # The comparison of an ``int`` with a ``float`` is exact: no number is changed.
+            if type(raw) is int and number is not None and number == raw:
+                out.append((v.key, name, raw))
+    return tuple(out)
 
 
 def _flag_texts(data: Any, flags: Sequence[str]) -> tuple[str, ...]:
@@ -162,7 +196,14 @@ def _flag_texts(data: Any, flags: Sequence[str]) -> tuple[str, ...]:
 
 def read_record_analysis(record_dir: Path, names: Sequence[str] | None = None) -> RecordAnalysis:
     """The best analysis result of a record folder (section 12.2). It reads only the analysis
-    result files. It does not raise for a file that is damaged or missing.
+    result files.
+
+    It never raises for the content of a result file or for a file that cannot be read: a file
+    that is damaged, has a later format, has no version number, or has a content that the
+    program cannot use (for example a number that is too large) does not count, and ``notes``
+    gives the file name and the type of the error. If no file counts, the record has no shot
+    data. ``transient`` is true if the read of a file failed with an ``OSError`` that is not
+    ``FileNotFoundError`` (the file is there, but the program cannot read it now).
 
     ``names``: the names of the analysis result files of the folder, if the caller listed the
     folder already (the index, ``analysis_signature``). None: the function lists the folder.
@@ -179,33 +220,64 @@ def read_record_analysis(record_dir: Path, names: Sequence[str] | None = None) -
     files = tuple(sorted(names, key=lambda name: parse_analysis_file_name(name) or 0))
     if not files:
         return NO_ANALYSIS
-    if len(files) == 1:
-        # Most records have one result file. If the program can read it and its
-        # ``analysis_version`` is a version number, it is the best result. Each other
-        # condition goes to the rule of the storage (``best_result``) below.
-        try:
-            data = read_analysis_file(record_dir / files[0])
-        except (OSError, ValueError):  # also JSONDecodeError and UnicodeDecodeError
-            data = None
-        if data is not None and version_key(data.get("analysis_version")) is not None:
-            return _from_result(data, files[0], files, (), False)
     try:
-        best = best_result(record_dir)
-    except OSError as exc:
-        note = f"the analysis result files cannot be read now ({type(exc).__name__})"
-        return RecordAnalysis(no_shot_data(note), (), files, (note,), True)
-    notes = tuple(result_notes(best))
-    transient = any(_cannot_open(f.path) for f in best.unreadable)
-    if best.file is None:
+        return _read_files(record_dir, files)
+    except Exception as exc:  # a guard: no content of a result file stops the caller
+        note = f"the analysis result files cannot be read ({type(exc).__name__})"
+        return RecordAnalysis(no_shot_data(note), (), files, (note,), False)
+
+
+def _read_files(record_dir: Path, names: tuple[str, ...]) -> RecordAnalysis:
+    """The rule of section 12.2 ("Which file to read", as ``storage.results.best_result``): the
+    result with the highest ``analysis_version`` (compared as version numbers), then the
+    highest ``run``. This function reads each file itself, one time, so that it knows the
+    error of a file that cannot be read."""
+    unreadable: list[str] = []
+    later: list[str] = []
+    no_version: list[str] = []
+    unusable: list[str] = []
+    found: list[tuple[tuple[tuple[int, ...], int], str, Any]] = []
+    gone: set[str] = set()
+    transient = False
+    for name in names:
+        try:
+            data = read_analysis_file(record_dir / name)
+        except FileNotFoundError:
+            gone.add(name)  # the file is not there now: the record does not have it
+            continue
+        except Exception as exc:  # also RecursionError: a very deep JSON text
+            if _is_later_format(exc):
+                later.append(later_format_note(name))
+            else:
+                unreadable.append(error_note(name, exc))
+                transient = transient or isinstance(exc, OSError)
+            continue
+        try:
+            text = data.get("analysis_version")
+            version = version_key(text)
+            if version is None:
+                no_version.append(no_version_note(name, text))
+                continue
+        except Exception as exc:  # for example a version number of 5000 digits (ValueError)
+            unusable.append(error_note(name, exc))
+            continue
+        found.append(((version, parse_analysis_file_name(name) or 0), name, data))
+    files = tuple(name for name in names if name not in gone)
+    if not files:
+        return NO_ANALYSIS
+    found.sort(key=lambda item: item[0], reverse=True)
+    best: tuple[str, ShotData, tuple[str, ...], WholeNumbers] | None = None
+    for _, name, data in found:
+        try:
+            shot_data = shot_data_from_result(data, name)
+            best = (name, shot_data, _flag_texts(data, shot_data.flags), _whole(data, shot_data))
+            break
+        except Exception as exc:  # for example a number of 400 digits (OverflowError)
+            unusable.append(error_note(name, exc))
+    notes = (*unreadable, *unusable, *later, *no_version)
+    if best is None:
         return RecordAnalysis(no_shot_data("; ".join(notes)), (), files, notes, transient)
-    return _from_result(best.file.data, best.file.path.name, files, notes, transient)
-
-
-def _from_result(
-    data: Any, name: str, files: tuple[str, ...], notes: tuple[str, ...], transient: bool
-) -> RecordAnalysis:
-    shot_data = shot_data_from_result(data, name)
-    return RecordAnalysis(shot_data, _flag_texts(data, shot_data.flags), files, notes, transient)
+    return RecordAnalysis(best[1], best[2], files, notes, transient, best[3])
 
 
 AnalysisSig = tuple[tuple[str, int, int, int], ...]
@@ -244,10 +316,16 @@ def analysis_signature(record_dir: Path) -> AnalysisSig | None:
 def manifest_analysis(analysis: RecordAnalysis) -> dict[str, Any] | None:
     """The object ``analysis`` of a manifest line (data set export, section 6.6): the fields
     of the best result that the data set tools use (shot record format, section 12.10).
-    ``None`` for a record without a result that can be read."""
+    ``None`` for a record without a result that can be read.
+
+    A number of ``shot`` is the number of the file: a whole number stays a whole number
+    (``7300``, not ``7300.0``) and a ``float`` is not rounded. A value that is not a finite
+    number is ``null`` with the status ``"none"``. ``cameras_used`` is ``None`` if the file
+    gives no list."""
     data = analysis.shot_data
     if data.result is None:
         return None
+    whole = {(key, name): number for key, name, number in analysis.whole}
     return {
         "file": data.file,
         "result": data.result,
@@ -258,7 +336,11 @@ def manifest_analysis(analysis: RecordAnalysis) -> dict[str, Any] | None:
         "error": data.error,
         "flags": list(data.flags),
         "shot": {
-            v.key: {"value": v.value, "status": v.status, "confidence": v.confidence}
+            v.key: {
+                "value": whole.get((v.key, "value"), v.value),
+                "status": v.status,
+                "confidence": whole.get((v.key, "confidence"), v.confidence),
+            }
             for v in data.values
         },
     }
@@ -388,8 +470,10 @@ __all__ = [
     "KeyStats",
     "RecordAnalysis",
     "ShotDataStats",
+    "WholeNumbers",
     "analysis_of",
     "analysis_signature",
+    "error_note",
     "key_title",
     "stat_number",
     "manifest_analysis",

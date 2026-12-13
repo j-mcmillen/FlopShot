@@ -223,7 +223,9 @@ def manifest_entry(
     analysis = read_record_analysis(folder) if record.kind == names.SHOT else NO_ANALYSIS
     if analysis.transient:
         raise OSError("an analysis result file cannot be read now")
-    files["analysis_json"] = file_or_none(analysis.shot_data.file)
+    # The path of the best result, only if the line has that result (``analysis`` not null).
+    shown = manifest_analysis(analysis)
+    files["analysis_json"] = None if shown is None else file_or_none(analysis.shot_data.file)
     files["analysis_files"] = [path_of(folder / name) for name in analysis.files]
     entry: dict[str, Any] = {
         "session": {
@@ -313,7 +315,7 @@ def manifest_entry(
             {"trigger_us": None, "radar_us": None, "impact_us": None, "detection_lead_us": None}
         )
     entry["radar"] = radar_summary
-    entry["analysis"] = manifest_analysis(analysis)
+    entry["analysis"] = shown
     return entry
 
 
