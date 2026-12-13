@@ -89,8 +89,8 @@ Steps (all thresholds are first values):
 
 12. The fit of ball images that overlap (version 1.5.0, issue #100; ``overlap.py``). Runs in
    ``balls_in_region`` after step 10 for a region of ``OVERLAP_MIN_AREA_FACTOR`` (1.3) x pi x
-   ``ball_r_min_px``^2 or more if steps 4 to 10 give no observation, 2 observations or more,
-   or do not explain the region. A joint fit of one lit sphere for each ball image (the model
+   ``ball_r_min_px``^2 or more if steps 4 to 10 give no observation or do not explain the
+   region (thus a region that they explain does not change). A joint fit of one lit sphere for each ball image (the model
    of step 6a) with one radius law, one light and the light of the overlaps added and limited
    to 255. If its gates pass (``balls_in_chain``), its observations replace those of step 10
    for the region; else those of step 10 stay. An image nearer than ``OVERLAP_STEP_MIN_D``
@@ -135,8 +135,8 @@ DETECTOR_NAME = "classic"
 #: ball at rest with a club in the frame, only in a frame with a club observation of 0.3 or
 #: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0. 1.5.0:
 #: step 12, the fit of ball images that overlap (issue #100), for a region of 2 ball images or
-#: more (area) with no observation, 2 observations or more, or pixels that the observations of
-#: steps 4 to 10 do not explain.
+#: more (area) with no observation or with pixels that the observations of steps 4 to 10 do not
+#: explain; the observations of a region that steps 4 to 10 explain do not change.
 DETECTOR_VERSION = "1.5.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
@@ -818,14 +818,15 @@ def _needs_overlap_fit(
     found: tuple[BallObservation, ...],
 ) -> bool:
     """Step 12 runs for a region of 2 ball images or more (area) if steps 4 to 10 give no
-    observation, give 2 observations or more (a chain of images: step 10 finds the circles
-    through the edges, step 12 fits the images), or do not explain the region: more than
-    ``MERGED_OUTSIDE_MAX`` x pi r^2 of its pixels are more than ``MERGED_OUTSIDE_PX`` outside
-    each circle (r: the smallest radius of the circles). Thus a region of one ball image that
-    steps 4 to 10 explain (a ball and a club head, a ball and its tee) does not change."""
+    observation or do not explain the region: more than ``MERGED_OUTSIDE_MAX`` x pi r^2 of its
+    pixels are more than ``MERGED_OUTSIDE_PX`` outside each circle (r: the smallest radius of
+    the circles). Thus a region that steps 4 to 10 explain does not change: one ball image with
+    its tee or a club head, and also 2 or more images whose circles step 10 finds (a first
+    moving image 0.2 ball diameters from the ball at rest: step 10 measures it from its free
+    edge, step 12 is below its smallest step there)."""
     if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
         return False
-    if len(found) != 1:
+    if not found:
         return True
     circles = [(o.x, o.y, o.r) for o in found]
     rest = _outside_pixels(search, region, circles)
