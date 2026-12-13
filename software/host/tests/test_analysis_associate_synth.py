@@ -207,9 +207,10 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
 # - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
 #   flashes at rest only) and the last images are outside the image: the flash numbers shifted
 #   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
-# The counts of the two study profiles were measured on 12 December 2026 (settings 0.5.2): with
-# 8 flashes each case has 1 or 2 more correct labels than with 7 flashes (one more image in each
-# camera, if it is in the image), and the same flags.
+# The counts of the two study profiles are the present counts, measured on 12 December 2026
+# (settings 0.5.2); they are not calculated from the pattern. With 8 flashes each case has the
+# same count as with 7 flashes, or 1 or 2 more (one more image in each camera, if it is in the
+# image), and the same flags.
 CASES = [
     ("default", 0.5, "driver-56", 6, ()),
     ("default", 0.5, "driver-60", 5, ()),

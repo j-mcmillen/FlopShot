@@ -135,15 +135,23 @@ def test_a_ball_image_that_the_edge_cuts_is_marked_or_accurate(
 
 #: KNOWN FACT, NOT A TARGET (vision-design.md section 9.10). The slow wedges of the milestone
 #: (records 8, 12 and 19 of ``full-wedges``: 19.0, 17.6 and 19.7 m/s) at 0.5 m: the records
-#: without a two-camera result on 12 December 2026. With 8 flashes 1750 us apart the ball
-#: images of a slow ball overlap and the detector gives one merged circle in each camera; with
-#: 7 flashes 2000 us apart only record 12 fails.
+#: without a two-camera result on 12 December 2026. With 8 flashes 1750 us apart (``study``)
+#: the three fail; with 7 flashes 2000 us apart (``study-7``) only record 12 fails. In each
+#: of these records ball images of the slow ball overlap: the detector gives merged circles
+#: (the test asserts at least one). The rest is not the same in each record: the count of
+#: merged circles, the moving images and the reasons (for example ``study`` record 12 has no
+#: moving image, ``study`` record 8 has ``unused-on-path``, ``study-7`` record 12 has
+#: ``no-line`` and ``no-launch``); the printed line gives them.
 SLOW_WEDGES = (8, 12, 19)
 NO_TWO_CAMERA_RESULT = {"study": {8, 12, 19}, "study-7": {12}}
+KNOWN_FACT = (
+    "known fact changed: update the test text, NO_TWO_CAMERA_RESULT and vision-design.md "
+    "section 9.10 (the slow wedges)"
+)
 
 
 @pytest.mark.parametrize("profile", ["study", "study-7"])
-def test_known_fact_slow_wedges_merge_with_8_flashes(root, profile):
+def test_known_fact_the_slow_wedges_without_a_two_camera_result(root, profile):
     failed = set()
     for number in SLOW_WEDGES:
         result, truth, _ = _analysed(profile, "full-wedges", 0.5, number, root)
@@ -158,4 +166,7 @@ def test_known_fact_slow_wedges_merge_with_8_flashes(root, profile):
             failed.add(number)
             # One camera or none: no measured horizontal launch angle (section 5, fact 3).
             assert result.quality.values["hla_deg"].status != "measured"
-    assert failed == NO_TWO_CAMERA_RESULT[profile]
+            # The merge: the detector gives at least one merged circle.
+            merged_circles = sum(merged.values())
+            assert merged_circles >= 1, f"{KNOWN_FACT}: record {number}, no merged circle"
+    assert failed == NO_TWO_CAMERA_RESULT[profile], KNOWN_FACT

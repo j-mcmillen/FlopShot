@@ -1409,7 +1409,9 @@ def _biases(profile: str, distance_m: float) -> dict[str, np.ndarray]:
 
 #: The HLA bias of a focal length of camera A 0.1 % too long, measured on 10 December 2026
 #: (vision-design.md section 8.3, results) plus 15 %: a later change that makes the geometry
-#: more sensitive fails this test.
+#: more sensitive fails this test. The limits of ``study-7`` are the limits of ``study`` (issue
+#: #190), because the measured bias is nearly the same for the two patterns. Measured on 12
+#: December 2026 (0.5 m / 0.7 m): study 0.118 / 0.159 degrees, study-7 0.117 / 0.159 degrees.
 HLA_FOCAL_BIAS_MAX = {
     ("default", 0.5): 0.33,
     ("default", 0.7): 0.46,
