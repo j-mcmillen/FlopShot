@@ -14,8 +14,8 @@ of ``flopshot.analysis``, no result files), and writes the data tables (``shots.
 Markdown report at the end. A session that the index of the work folder (``sets.json``) has
 with the same size, count and spec hash is not made again. Each session has its own folder
 ``<work>/<size>-<count>-<spec hash>/``: a session of another count or spec is not deleted. Only
-the main process reads and writes the index. ``report``
-makes the Markdown report again from the data tables. ``check`` is the check of the targets
+the main process reads and writes the index. ``report`` makes ``cells.csv`` and the Markdown
+report again from ``shots.csv`` and ``run.json``. ``check`` is the check of the targets
 (``vision4.check``).
 
 Exit status: 0; 1 when the check fails or a file cannot be written; 2 for a bad argument.
@@ -83,7 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--jobs", type=int, default=1, help="processes (1)")
     r.add_argument("--check", action="store_true", help="do the check of the targets")
-    rep = sub.add_parser("report", help="make the Markdown report from the data tables")
+    rep = sub.add_parser(
+        "report", help="make cells.csv and the Markdown report from shots.csv and run.json"
+    )
     rep.add_argument("--data", type=Path, required=True)
     rep.add_argument("--doc", type=Path, required=True)
     c = sub.add_parser("check", help="the check of the targets on the data tables")
@@ -415,6 +417,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.command == "report":
         try:
+            # cells.csv is made from shots.csv; shots.csv and run.json do not change.
+            (args.data / "cells.csv").write_text(
+                vision4.cells_csv(vision4.cell_rows(shots)), encoding="utf-8", newline="\n"
+            )
             _write_doc(args.data, args.doc, shots, meta)
         except OSError as exc:
             print(f"flopshot-benchmark-v4: a file cannot be written: {exc}", file=sys.stderr)

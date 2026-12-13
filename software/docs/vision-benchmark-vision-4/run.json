@@ -1,6 +1,7 @@
 {
  "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 4",
  "commit": "e8d5fdfb1ddd82620f56d1af34c20218547e7aa4",
+ "complete": true,
  "count": null,
  "created_utc": "2026-12-13T02:32:14Z",
  "distances_m": [
@@ -15,6 +16,8 @@
   "study",
   "study-7"
  ],
+ "sessions_done": 36,
+ "sessions_total": 36,
  "sets": {
   "difficult-glare": {
    "seed": 72105,
@@ -100,7 +103,8 @@
  },
  "time_s": {
   "analysis": 13871.3,
-  "render": 0.0,
+  "render": 23891.1,
+  "render_in_run": 0.0,
   "wall": 3488.0
  },
  "versions": [
