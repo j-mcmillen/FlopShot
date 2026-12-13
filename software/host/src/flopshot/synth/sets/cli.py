@@ -2,7 +2,7 @@
 
     flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
                         [--profile study|study-7|default|all] [--size full|ci]
-                        [--scale S] [--count N]
+                        [--scale S] [--count N] [--workers N|auto]
     flopshot-synth sets <output folder> --verify
     flopshot-synth sets --list
 
@@ -20,9 +20,13 @@ import math
 import sys
 import time
 from collections.abc import Sequence
+from concurrent.futures import BrokenExecutor
 from pathlib import Path
+from typing import Any
 
+from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg
 from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
+from flopshot.synth.parallel import RenderPool
 from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.build import INDEX_FILE, Job, jobs, write_job
 from flopshot.synth.sets.manifest import (
@@ -95,6 +99,7 @@ def add_parser(sub: argparse._SubParsersAction) -> argparse.ArgumentParser:  # t
         default=None,
         help="another number of shots for each set and distance (of sessions for the moved sets)",
     )
+    s.add_argument("--workers", type=workers_arg, default=1, help=WORKERS_HELP + " (1)")
     s.add_argument("--verify", action="store_true", help="check the sessions of the output folder")
     s.add_argument(
         "--manifest", type=Path, default=MANIFEST_PATH, help="the manifest (the one of the package)"
@@ -129,6 +134,50 @@ def _existing(job: Job, out: Path) -> list[Path]:
     if not root.is_dir():
         return []
     return [p for p in root.iterdir() if p.is_dir() and p.name.endswith("_" + job.name)]
+
+
+def _write_jobs(
+    todo: Sequence[Job],
+    out: Path,
+    index: dict[str, Any],
+    times: dict[str, float],
+    pool: RenderPool | None,
+) -> tuple[int, int]:
+    """Write the sessions of ``todo`` that the index does not have. Gives the exit code and the
+    number of written sessions."""
+    written = 0
+    for job in todo:
+        old = index.get(job.key)
+        if old is not None and (out / str(old.get("folder", ""))).is_dir():
+            print(f"{job.key}: in the index, not written again")
+            continue
+        if _existing(job, out):
+            print(
+                f"flopshot-synth sets: {job.folder(out)} has a session {job.name} that is not "
+                "in the index (a stopped run?). Remove it, then start again.",
+                file=sys.stderr,
+            )
+            return 1, written
+        t0 = time.perf_counter()
+        try:
+            session = write_job(job, out, pool=pool)
+            dt = time.perf_counter() - t0
+            add_to_index(out, job.key, index_entry(job, out, session.folder, dt))
+        except (OSError, ValueError) as exc:
+            print(f"flopshot-synth sets: {job.key} was not written: {exc}", file=sys.stderr)
+            return 1, written
+        except BrokenExecutor as exc:
+            print(
+                f"flopshot-synth sets: {job.key} was not written: {BROKEN_WORKER} "
+                f"({exc or 'broken pool'}). The session stays open: remove it, then start "
+                "again.",
+                file=sys.stderr,
+            )
+            return 1, written
+        written += 1
+        times[job.set_name] = times.get(job.set_name, 0.0) + dt
+        print(f"{job.key}: {len(session.records)} shots, {dt:.1f} s", flush=True)
+    return 0, written
 
 
 def run(args: argparse.Namespace) -> int:
@@ -169,30 +218,18 @@ def run(args: argparse.Namespace) -> int:
     index = (read_json(out / INDEX_FILE).get("sessions") or {}) if out.exists() else {}
     t_all = time.perf_counter()
     times: dict[str, float] = {}
-    written = 0
-    for job in todo:
-        old = index.get(job.key)
-        if old is not None and (out / str(old.get("folder", ""))).is_dir():
-            print(f"{job.key}: in the index, not written again")
-            continue
-        if _existing(job, out):
-            print(
-                f"flopshot-synth sets: {job.folder(out)} has a session {job.name} that is not "
-                "in the index (a stopped run?). Remove it, then start again.",
-                file=sys.stderr,
-            )
-            return 1
-        t0 = time.perf_counter()
-        try:
-            session = write_job(job, out)
-            dt = time.perf_counter() - t0
-            add_to_index(out, job.key, index_entry(job, out, session.folder, dt))
-        except (OSError, ValueError) as exc:
-            print(f"flopshot-synth sets: {job.key} was not written: {exc}", file=sys.stderr)
-            return 1
-        written += 1
-        times[job.set_name] = times.get(job.set_name, 0.0) + dt
-        print(f"{job.key}: {len(session.records)} shots, {dt:.1f} s", flush=True)
+    # One pool for all the sessions of the run (None: all in this process).
+    pool = RenderPool(args.workers) if args.workers > 1 else None
+    try:
+        code, written = _write_jobs(todo, out, index, times, pool)
+    except BaseException:
+        if pool is not None:
+            pool.close(abort=True)
+        raise
+    if pool is not None:
+        pool.close()
+    if code != 0:
+        return code
     for name, dt in times.items():
         print(f"Set {name}: {dt:.1f} s")
     print(
