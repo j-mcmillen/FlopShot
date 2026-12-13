@@ -8,7 +8,7 @@ All numbers are calculations on a model and on synthetic images. They are not me
 
 The measured values are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. The camera calibration of the app will replace them, and these tables must then be made again.
 
-**This run is not complete. Stages that are not in these tables: rendered_2-6-1750_centre, rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
+**This run is not complete. Stages that are not in these tables: rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
 
 ## Summary (measured)
 
@@ -28,6 +28,8 @@ Each value comes from the table that the item names.
 | 2+6@1750: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.71 |
 | 2+6@1750: largest sigma_c px, distances all (sigma_c_max) | 0.35 |
 | 2+6@1750: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.35 |
+| 2+6@1750, strobe centre: spread of a moving ball centre px (rendered_centres, all distances) | 0.142 |
+| 2+6@1750, strobe centre: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref) | 663.6 |
 | 2+6@1750, strobe enclosure: spread of a moving ball centre px (rendered_centres, all distances) | 0.167 |
 | 2+6@1750, strobe enclosure: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref) | 626.3 |
 | 2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.84 |
@@ -252,6 +254,10 @@ spread: the pooled standard deviation of the x and y errors about the mean of ea
 
 | plan | strobe | distance_m | images | spread_px | bias_x_a_px | bias_x_b_px | bias_y_a_px | bias_y_b_px | bias_r_px |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.5 | 314 | 0.185 | 0.860 | -0.961 | -0.427 | -0.613 | -1.008 |
+| 2+6@1750 | centre | 0.6 | 333 | 0.112 | 0.692 | -0.738 | -0.333 | -0.416 | -0.840 |
+| 2+6@1750 | centre | 0.7 | 365 | 0.123 | 0.461 | -0.542 | -0.235 | -0.313 | -0.696 |
+| 2+6@1750 | centre-wide | 0.7 | 365 | 0.089 | 0.576 | -0.617 | -0.284 | -0.340 | -0.813 |
 | 2+6@1750 | enclosure | 0.5 | 314 | 0.222 | 1.033 | -0.695 | 1.061 | 0.834 | -1.141 |
 | 2+6@1750 | enclosure | 0.6 | 333 | 0.143 | 0.721 | -0.548 | 0.736 | 0.600 | -0.884 |
 | 2+6@1750 | enclosure | 0.7 | 365 | 0.128 | 0.451 | -0.319 | 0.533 | 0.390 | -0.676 |
@@ -264,6 +270,22 @@ bias: the mean error (the estimated circle centre minus the true circle centre i
 
 | plan | strobe | distance_m | shot_class | camera | n | bias_x_px | bias_y_px | bias_r_px | std_x_px | std_y_px | std_r_px | peak_dn | mean_dn | psf_px |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.5 | driver | a | 59 | 0.88 | -0.48 | -0.99 | 0.27 | 0.11 | 0.13 | 243 | 169 | 0.31 |
+| 2+6@1750 | centre | 0.5 | driver | b | 63 | -0.92 | -0.63 | -1.05 | 0.26 | 0.15 | 0.11 | 248 | 167 | 0.31 |
+| 2+6@1750 | centre | 0.5 | short_iron | a | 96 | 0.85 | -0.39 | -0.95 | 0.26 | 0.09 | 0.12 | 250 | 174 | 0.31 |
+| 2+6@1750 | centre | 0.5 | short_iron | b | 96 | -0.99 | -0.60 | -1.04 | 0.15 | 0.13 | 0.06 | 250 | 173 | 0.31 |
+| 2+6@1750 | centre | 0.6 | driver | a | 73 | 0.66 | -0.35 | -0.83 | 0.20 | 0.06 | 0.09 | 171 | 118 | 0.24 |
+| 2+6@1750 | centre | 0.6 | driver | b | 68 | -0.72 | -0.43 | -0.86 | 0.15 | 0.07 | 0.07 | 171 | 119 | 0.24 |
+| 2+6@1750 | centre | 0.6 | short_iron | a | 96 | 0.71 | -0.32 | -0.83 | 0.13 | 0.05 | 0.05 | 172 | 121 | 0.24 |
+| 2+6@1750 | centre | 0.6 | short_iron | b | 96 | -0.75 | -0.41 | -0.84 | 0.10 | 0.07 | 0.04 | 174 | 121 | 0.24 |
+| 2+6@1750 | centre | 0.7 | driver | a | 93 | 0.43 | -0.24 | -0.68 | 0.18 | 0.06 | 0.08 | 125 | 86 | 0.31 |
+| 2+6@1750 | centre | 0.7 | driver | b | 80 | -0.49 | -0.32 | -0.71 | 0.19 | 0.06 | 0.09 | 124 | 88 | 0.31 |
+| 2+6@1750 | centre | 0.7 | short_iron | a | 96 | 0.49 | -0.23 | -0.67 | 0.19 | 0.05 | 0.08 | 129 | 89 | 0.31 |
+| 2+6@1750 | centre | 0.7 | short_iron | b | 96 | -0.58 | -0.31 | -0.72 | 0.07 | 0.06 | 0.03 | 128 | 89 | 0.31 |
+| 2+6@1750 | centre-wide | 0.7 | driver | a | 93 | 0.55 | -0.29 | -0.83 | 0.15 | 0.06 | 0.09 | 248 | 172 | 0.31 |
+| 2+6@1750 | centre-wide | 0.7 | driver | b | 80 | -0.62 | -0.37 | -0.89 | 0.11 | 0.06 | 0.06 | 250 | 176 | 0.31 |
+| 2+6@1750 | centre-wide | 0.7 | short_iron | a | 96 | 0.60 | -0.28 | -0.77 | 0.10 | 0.04 | 0.04 | 251 | 178 | 0.31 |
+| 2+6@1750 | centre-wide | 0.7 | short_iron | b | 96 | -0.62 | -0.31 | -0.77 | 0.08 | 0.05 | 0.03 | 251 | 178 | 0.31 |
 | 2+6@1750 | enclosure | 0.5 | driver | a | 59 | 1.01 | 1.06 | -1.27 | 0.28 | 0.15 | 0.13 | 231 | 155 | 0.31 |
 | 2+6@1750 | enclosure | 0.5 | driver | b | 63 | -0.68 | 0.89 | -1.06 | 0.38 | 0.10 | 0.19 | 231 | 154 | 0.31 |
 | 2+6@1750 | enclosure | 0.5 | short_iron | a | 96 | 1.05 | 1.06 | -1.24 | 0.14 | 0.15 | 0.07 | 228 | 156 | 0.31 |
@@ -285,6 +307,14 @@ Only the flashes after the launch are rendered. The centres of the reference est
 
 | plan | strobe | distance_m | shot_class | shots | mean_used | speed_mean_pct | speed_std_pct | speed_p95_pct | vla_mean_deg | vla_std_deg | vla_p95_deg | hla_mean_deg | hla_std_deg | hla_p95_deg |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | centre | 0.5 | driver | 16 | 3.7 | -0.285 | 0.028 | 0.333 | -0.004 | 0.004 | 0.009 | -0.046 | 0.028 | 0.090 |
+| 2+6@1750 | centre | 0.5 | short_iron | 16 | 6.0 | -0.295 | 0.010 | 0.307 | -0.000 | 0.004 | 0.007 | -0.028 | 0.017 | 0.053 |
+| 2+6@1750 | centre | 0.6 | driver | 16 | 4.2 | -0.251 | 0.019 | 0.275 | -0.002 | 0.002 | 0.004 | -0.026 | 0.023 | 0.064 |
+| 2+6@1750 | centre | 0.6 | short_iron | 16 | 6.0 | -0.258 | 0.011 | 0.274 | -0.005 | 0.003 | 0.008 | 0.025 | 0.015 | 0.049 |
+| 2+6@1750 | centre | 0.7 | driver | 16 | 5.0 | -0.173 | 0.015 | 0.198 | -0.003 | 0.004 | 0.008 | -0.006 | 0.020 | 0.038 |
+| 2+6@1750 | centre | 0.7 | short_iron | 16 | 6.0 | -0.187 | 0.014 | 0.205 | -0.010 | 0.003 | 0.014 | 0.066 | 0.017 | 0.087 |
+| 2+6@1750 | centre-wide | 0.7 | driver | 16 | 5.0 | -0.248 | 0.012 | 0.265 | -0.000 | 0.003 | 0.006 | -0.008 | 0.015 | 0.029 |
+| 2+6@1750 | centre-wide | 0.7 | short_iron | 16 | 6.0 | -0.241 | 0.010 | 0.258 | -0.007 | 0.003 | 0.011 | 0.048 | 0.016 | 0.072 |
 | 2+6@1750 | enclosure | 0.5 | driver | 16 | 3.7 | -0.303 | 0.027 | 0.338 | 0.002 | 0.008 | 0.017 | -0.012 | 0.030 | 0.064 |
 | 2+6@1750 | enclosure | 0.5 | short_iron | 16 | 6.0 | -0.273 | 0.019 | 0.300 | 0.009 | 0.006 | 0.018 | 0.038 | 0.021 | 0.069 |
 | 2+6@1750 | enclosure | 0.6 | driver | 16 | 4.2 | -0.195 | 0.032 | 0.235 | 0.002 | 0.004 | 0.007 | -0.027 | 0.020 | 0.060 |
@@ -304,4 +334,4 @@ File: `accuracy.csv`.
 
 File: `rendered_images.csv`.
 
-1012 rows (CSV file only).
+2389 rows (CSV file only).
