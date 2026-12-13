@@ -106,7 +106,7 @@ from dataclasses import dataclass, replace
 import cv2
 import numpy as np
 
-from flopshot.analysis.detect import shading
+from flopshot.analysis.detect import overlap, shading
 from flopshot.analysis.detect.circlefit import SIGMA_MIN_PX, CircleFit, fit_circle
 from flopshot.analysis.detect.club import find_clubs
 from flopshot.analysis.detect.interface import DetectContext
@@ -123,8 +123,10 @@ DETECTOR_NAME = "classic"
 #: 1.3.0: the club head detector of section 7.3.2 (task V6-T1). The ball observations are the
 #: same as in 1.2.0. 1.4.0: step 11, a ball in the saturated core of a region that is lost (the
 #: ball at rest with a club in the frame, only in a frame with a club observation of 0.3 or
-#: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0.
-DETECTOR_VERSION = "1.4.0"
+#: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0. 1.5.0:
+#: step 12, the fit of ball images that overlap (issue #100), only for a region that steps 4
+#: to 10 do not explain.
+DETECTOR_VERSION = "1.5.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -205,6 +207,26 @@ SATURATED_CORE_CLUB_CONFIDENCE = 0.3
 #: Step 11: the part of the uncertainty of the centre and the radius, relative to ``r`` (the
 #: head on the edge pulls the circle: error up to 0.13 r on full-size frames, review J3).
 SATURATED_CORE_SIGMA_FRACTION = 0.07
+#: Step 12 (version 1.5.0, issue #100): it runs for a region of this many ball images or more
+#: (area, relative to pi x ``ball_r_min_px``^2) that steps 4 to 10 do not explain. The most
+#: images of one region without a flash count. The largest area of disagreement of the outline
+#: of the start (relative to pi r^2: a region that is not a chain of discs, for example a club
+#: head, stops there).
+OVERLAP_MIN_AREA_FACTOR = 1.3
+OVERLAP_N_MAX = 8
+OVERLAP_MISMATCH_MAX = 0.6
+#: Step 12: the smallest step between two ball images (ball diameters) for which a centre is
+#: in the limit of the design; below it see ``balls_in_chain``. The brightness ratio above which
+#: the brighter image of such a pair is the ball at rest (it has the light of 2 flashes or more).
+OVERLAP_STEP_MIN_D = 0.25
+OVERLAP_REST_RATIO = 1.5
+#: Step 12: the overlap part of the uncertainty of a centre, relative to ``r``: a base and a
+#: gain with the part of the disc that other discs cover.
+OVERLAP_SIGMA_FRACTION = 0.003
+#: Step 12: the largest fit ratio of the disc of one image (the residuals of the tee and of the
+#: saturated ball at rest are in the disc of the ball at rest).
+OVERLAP_BALL_RATIO_MAX = 6.0
+OVERLAP_SIGMA_GAIN = 0.006
 #: The boxes for the associate step (``occluder``): the rule of the club head of detector
 #: 1.2.0, 2 ball images or more, confidence 0.5.
 OCCLUDER_MIN_BALL_AREAS = 2.0
@@ -682,8 +704,19 @@ def _merged(obs: BallObservation, extra_px: float) -> BallObservation:
 def balls_in_region(
     image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
 ) -> tuple[BallObservation, ...]:
-    """Steps 4 to 8 and step 10 for one region: its ball observations (none, one, or one for
-    each ball image of a merged region)."""
+    """Steps 4 to 8, step 10 and step 12 for one region: its ball observations (none, one, or
+    one for each ball image of a merged region)."""
+    found = _balls_to_step_10(image, region, context, search)
+    if not _needs_overlap_fit(region, context, search, found):
+        return found
+    chain = balls_in_chain(image, region, context, search)
+    return found if chain is None else chain
+
+
+def _balls_to_step_10(
+    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
+) -> tuple[BallObservation, ...]:
+    """Steps 4 to 8 and step 10 for one region (detector 1.4.0)."""
     step5 = _edge_circle(image, region, context, search)
     if step5 is not None and not region.merged:
         fit5 = step5[1]
@@ -760,6 +793,150 @@ def balls_in_region(
     if outside_fraction(search, region, [(single.x, single.y, single.r)]) > MERGED_OUTSIDE_MAX:
         return (_merged(single, MERGED_SIGMA_FRACTION * single.r),)
     return (single,)
+
+
+# --- Step 12: the fit of ball images that overlap ------------------------------------------
+
+
+def _needs_overlap_fit(
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    found: tuple[BallObservation, ...],
+) -> bool:
+    """Step 12 runs for a region of 2 ball images or more (area) that the observations of
+    steps 4 to 10 do not explain: more than ``MERGED_OUTSIDE_MAX`` x pi r^2 of its pixels are
+    more than ``MERGED_OUTSIDE_PX`` outside each circle (r: the smallest radius of the circles,
+    else ``ball_r_min_px``). Thus a region that steps 4 to 10 explain does not change."""
+    if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
+        return False
+    if not found:
+        return True
+    circles = [(o.x, o.y, o.r) for o in found]
+    rest = _outside_pixels(search, region, circles)
+    if rest is None:
+        return False
+    r_ref = min(o.r for o in found)
+    return rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_ref * r_ref
+
+
+def overlap_sigma_px(
+    ball: overlap.OverlapBall, ratio: float, saturated: float
+) -> tuple[float, float]:
+    """Step 12, the uncertainty of the centre and of the radius of one ball image of the fit
+    (px): the fit part (inflated by the fit ratio of its disc, as step 7), the model part of
+    step 7, the saturated part of step 7, and the overlap part
+    ``(OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN x overlap) x r`` (a centre of an image that
+    other images cover depends more on the model)."""
+    known = math.isfinite(ratio)
+    excess = max(0.0, ratio - 1.0) if known else 0.0
+    inflate = max(1.0, ratio) if known else 1.0
+    model = MODEL_SIGMA_FRACTION * ball.r * (1.0 + FIT_RATIO_GAIN * excess)
+    sat = SATURATION_SIGMA_FRACTION * saturated * ball.r
+    part = (OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN * ball.overlap) * ball.r
+    centre = math.sqrt((ball.centre_sigma_px * inflate) ** 2 + model**2 + sat**2 + part**2)
+    radius = math.sqrt((ball.r_sigma_px * inflate) ** 2 + model**2 + sat**2 + part**2)
+    return max(SIGMA_MIN_PX, centre), max(SIGMA_MIN_PX, radius)
+
+
+def balls_in_chain(
+    image: np.ndarray, region: Region, context: DetectContext, search: RegionSearch
+) -> tuple[BallObservation, ...] | None:
+    """Step 12: the fit of ball images that overlap (``overlap.fit_overlap``) to one region.
+    ``None`` if the fit is not used (then the observations of steps 4 to 10 stay).
+
+    The fit is used if it has 2 images or more, the outline of the start fits the region
+    (``OVERLAP_MISMATCH_MAX``), each radius is in the range of the context, the model fits the
+    image (the fit ratio of the region ``FIT_RATIO_MAX`` or less, or not known), and the circles
+    explain the region (``MERGED_OUTSIDE_MAX``). An image of the fit whose own fit ratio (the
+    residuals in its disc) is more than ``OVERLAP_BALL_RATIO_MAX`` gives no observation (the
+    ball at rest with its tee: up to about 4; its uncertainty grows with the ratio). Two images
+    nearer than ``OVERLAP_STEP_MIN_D`` ball diameters are below the smallest step: the fainter
+    gives no observation, the brighter one (the ball at rest has the light of more flashes)
+    keeps its observation with the overlap part of its uncertainty; if their brightness is
+    nearly the same (less than ``OVERLAP_REST_RATIO`` times), neither gives an observation.
+    Each observation has ``merged`` true and ``refined`` true."""
+    labels = search.labels
+    assert labels is not None
+    mask = labels == region.label
+    use = (labels == 0) | mask
+    n_max = context.flash_count if context.flash_count > 0 else OVERLAP_N_MAX
+    fit = overlap.fit_overlap(
+        image,
+        mask,
+        r_min=context.ball_r_min_px,
+        r_max=context.ball_r_max_px,
+        n_max=n_max,
+        use=use,
+        background=search.background_level,
+        camera_model=context.camera_model,
+        mismatch_max=OVERLAP_MISMATCH_MAX,
+    )
+    if fit is None or len(fit.balls) < 2:
+        return None
+    ratio = fit.fit_ratio
+    if ratio > FIT_RATIO_MAX:
+        return None
+    if not all(context.ball_r_min_px <= b.r <= context.ball_r_max_px for b in fit.balls):
+        return None
+    circles = [(b.x, b.y, b.r) for b in fit.balls]
+    rest = _outside_pixels(search, region, circles)
+    r_ref = min(b.r for b in fit.balls)
+    if rest is not None and rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_ref * r_ref:
+        return None
+    drop = _below_smallest_step(fit.balls)
+    out: list[BallObservation] = []
+    background = search.background_level
+    for k, ball in enumerate(fit.balls):
+        if k in drop:
+            continue
+        own = ball.robust_dn / fit.noise_dn if fit.noise_dn > 0.0 else math.nan
+        if own > OVERLAP_BALL_RATIO_MAX:
+            continue
+        brightness, saturated = _disc_stats(image, ball.x, ball.y, ball.r)
+        c_sig, r_sig = overlap_sigma_px(ball, own, saturated)
+        contrast = max(0.0, brightness - background)
+        e = CONFIDENCE_RMS_PX * max(0.0, own - 1.0) if math.isfinite(own) else 0.0
+        confidence = (
+            (ball.free_arc_deg / 360.0)
+            * math.exp(-e / CONFIDENCE_RMS_PX)
+            * min(1.0, contrast / CONFIDENCE_CONTRAST)
+        )
+        out.append(
+            BallObservation(
+                camera=context.camera,
+                frame=context.frame,
+                x=ball.x,
+                y=ball.y,
+                r=ball.r,
+                confidence=float(min(1.0, max(0.0, confidence))),
+                centre_sigma_px=c_sig,
+                r_sigma_px=r_sig,
+                brightness=brightness,
+                saturated_fraction=saturated,
+                arc_deg=ball.free_arc_deg,
+                merged=True,
+                refined=True,
+            )
+        )
+    return tuple(out) if out else None
+
+
+def _below_smallest_step(balls: tuple[overlap.OverlapBall, ...]) -> set[int]:
+    """Step 12: the images that give no observation because an other image is nearer than
+    ``OVERLAP_STEP_MIN_D`` ball diameters (see ``balls_in_chain``)."""
+    drop: set[int] = set()
+    n = len(balls)
+    for i in range(n):
+        for j in range(i + 1, n):
+            bi, bj = balls[i], balls[j]
+            if math.hypot(bi.x - bj.x, bi.y - bj.y) >= OVERLAP_STEP_MIN_D * (bi.r + bj.r):
+                continue
+            hi, lo = (i, j) if bi.amplitude >= bj.amplitude else (j, i)
+            drop.add(lo)
+            if balls[hi].amplitude < OVERLAP_REST_RATIO * balls[lo].amplitude:
+                drop.add(hi)
+    return drop
 
 
 # --- Step 11: the saturated core of a lost region ------------------------------------------

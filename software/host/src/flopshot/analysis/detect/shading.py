@@ -195,6 +195,9 @@ class _Samples:
     owner: np.ndarray  # pixel index of each sample
     weight: np.ndarray  # 1 / samples of its pixel
     n_pixels: int
+    #: The samples across one pixel near the outline (the width of the smooth step of the
+    #: outline is one sample).
+    across: float = float(SUPERSAMPLE)
 
 
 def _sphere(lens: _Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
@@ -204,7 +207,23 @@ def _sphere(lens: _Lens, p: np.ndarray) -> tuple[np.ndarray, float, float]:
     return lens.direction(float(p[0]), float(p[1])) * dist, dist, alpha
 
 
-def _samples(lens: _Lens, px: np.ndarray, py: np.ndarray, p: np.ndarray) -> _Samples:
+def sub_grid(n: int) -> tuple[np.ndarray, np.ndarray]:
+    """The offsets of an ``n`` x ``n`` grid of samples in a pixel (x and y)."""
+    off = (np.arange(n) + 0.5) / n - 0.5
+    gx, gy = np.meshgrid(off, off)
+    return gx.ravel(), gy.ravel()
+
+
+def _samples(
+    lens: _Lens,
+    px: np.ndarray,
+    py: np.ndarray,
+    p: np.ndarray,
+    sub: tuple[np.ndarray, np.ndarray] | None = None,
+) -> _Samples:
+    """The samples of the pixels ``(px, py)`` for the sphere ``p``: a pixel near the outline is
+    ``sub`` (default: the grid of ``SUPERSAMPLE`` x ``SUPERSAMPLE``), the others its centre."""
+    sub_x, sub_y = (_SUB_X, _SUB_Y) if sub is None else sub
     c, dist, alpha = _sphere(lens, p)
     dx, dy, dz = lens.rays(px, py)
     cosg = (dx * c[0] + dy * c[1] + dz * c[2]) / dist
@@ -212,12 +231,12 @@ def _samples(lens: _Lens, px: np.ndarray, py: np.ndarray, p: np.ndarray) -> _Sam
     edge = np.abs(gamma - alpha) * lens.f <= EDGE_BAND_PX
     idx_c = np.flatnonzero(~edge)
     idx_e = np.flatnonzero(edge)
-    k = _SUB_X.size
-    sx = np.concatenate([px[idx_c], (px[idx_e, None] + _SUB_X[None, :]).ravel()])
-    sy = np.concatenate([py[idx_c], (py[idx_e, None] + _SUB_Y[None, :]).ravel()])
+    k = sub_x.size
+    sx = np.concatenate([px[idx_c], (px[idx_e, None] + sub_x[None, :]).ravel()])
+    sy = np.concatenate([py[idx_c], (py[idx_e, None] + sub_y[None, :]).ravel()])
     owner = np.concatenate([idx_c, np.repeat(idx_e, k)])
     weight = np.concatenate([np.ones(idx_c.size), np.full(idx_e.size * k, 1.0 / k)])
-    return _Samples(lens.rays(sx, sy), owner, weight, px.size)
+    return _Samples(lens.rays(sx, sy), owner, weight, px.size, math.sqrt(k))
 
 
 def _shade(
@@ -240,7 +259,7 @@ def _shade(
     ndot = nx * tx + ny * ty + nz * tz
     lit = ndot > 0.0
     gamma = np.arccos(np.clip(b / dist, -1.0, 1.0))
-    cover = np.clip(0.5 - (gamma - alpha) * lens.f * SUPERSAMPLE, 0.0, 1.0)
+    cover = np.clip(0.5 - (gamma - alpha) * lens.f * s.across, 0.0, 1.0)
     # value = cover * dist^2 * (n . t) / |t|^3 where the surface faces the light.
     scale = np.where(lit, cover * (dist * dist) * s.weight, 0.0)
     inv3 = inv * inv * inv
