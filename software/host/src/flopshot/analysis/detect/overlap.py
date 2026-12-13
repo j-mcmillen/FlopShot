@@ -9,12 +9,12 @@ two-camera result.
 Method: a model of the whole area, with one sphere for each ball image. All the images are
 images of one ball, thus:
 
-- The radius of each image comes from one law: ``rc = a + b x s``, with ``s`` the position of
-  the centre along the axis of the chain (in units of the first radius). For a pinhole camera
-  the image radius ``f R / Z`` of a point that moves on a straight line is a linear function
-  of its image position (1 / Z is linear in the image coordinate along the image of the line).
-  Thus the "same radius" of the method is a radius that changes linearly along the chain (the
-  perspective: up to 10 % over a chain at 0.5 m).
+- The radius of each image comes from one law (``_Law``): the inverse depth of the sphere
+  centres is linear along the axis of the chain, ``1 / Z = a + b s``. For a point that moves
+  on a straight line, ``1 / Z`` is an affine function of its pinhole image position along the
+  image of the line. Thus the "same radius" of the method is the radius of one ball at a depth
+  that changes along the chain (the perspective: up to 10 % over a chain at 0.5 m). A law that
+  is linear in the image radius gave errors of 0.3 px to 0.7 px at the ends of a chain.
 - The light is one point source at one place for all the images (camera frame, in units of the
   ball radius).
 - Each image has its own brightness ``A`` (the ball at rest gets the light of more than one
@@ -35,7 +35,11 @@ Stages:
    disc pixels outside the area) is not more than the best of all ``n`` plus
    ``COUNT_MARGIN_FRACTION`` x pi r^2.
 2. Fit (``_shading_fit``): Levenberg-Marquardt with the robust weight of step 6a (Huber,
-   ``shading.HUBER_DN``) on the grey levels of the pixels of the area and its border. The
+   ``shading.HUBER_DN``) on the grey levels of the pixels of the area and its border. First
+   with 2 x 2 samples in each pixel near an outline (``COARSE_GRID``), with the removal of a
+   sphere that the image does not need (a weak brightness, or the same image twice) and a new
+   fit without it; then at most ``FINE_ITERATIONS`` iterations with the 4 x 4 samples of step
+   6a. The
    parameters: the centre of each sphere (2 n), the radius law (2), the light (3), the
    brightness of each image (n), and the background plane (3). The model of one sphere is the
    model of step 6a (``shading._samples`` and ``shading._shade``).
@@ -277,9 +281,12 @@ def _outline_start(
     r_min: float,
     r_max: float,
     n_max: int,
+    shape: tuple[int, int] | None = None,
 ) -> tuple[list[tuple[float, float, float]], _Axis, float] | None:
     """Stage 1: the start circles, the axis and the area of disagreement (relative to pi r^2).
-    ``mask``: the area (bool) in a window whose top left pixel is ``(x0, y0)``."""
+    ``mask``: the area (bool) in a window whose top left pixel is ``(x0, y0)``. ``shape``: the
+    shape of the image; the outline points on its edge are not used (a chain cut by the edge
+    of the image: the edge is not the outline of a ball image)."""
     ys, xs = np.nonzero(mask)
     if xs.size < 50:
         return None
@@ -296,6 +303,12 @@ def _outline_start(
         pts = pts[np.linspace(0, len(pts) - 1, OUTLINE_POINTS_MAX).astype(int)]
     pts[:, 0] += x0
     pts[:, 1] += y0
+    if shape is not None:
+        h, w = shape
+        keep = (pts[:, 0] > 0) & (pts[:, 1] > 0) & (pts[:, 0] < w - 1) & (pts[:, 1] < h - 1)
+        if np.count_nonzero(keep) < 50:
+            return None
+        pts = pts[keep]
     t = (xs - axis.mx) * axis.ux + (ys - axis.my) * axis.uy
     t_lo, t_hi = float(t.min()) + r0, float(t.max()) - r0
     area = math.pi * r0 * r0
@@ -420,7 +433,7 @@ def fit_overlap(
     x0, x1 = max(0, int(xs.min()) - pad), min(w, int(xs.max()) + pad + 1)
     y0, y1 = max(0, int(ys.min()) - pad), min(h, int(ys.max()) + pad + 1)
     if start is None:
-        got = _outline_start(mask[y0:y1, x0:x1], x0, y0, r_min, r_max, n_max)
+        got = _outline_start(mask[y0:y1, x0:x1], x0, y0, r_min, r_max, n_max, (h, w))
         if got is None:
             return None
         circles, axis, mismatch = got

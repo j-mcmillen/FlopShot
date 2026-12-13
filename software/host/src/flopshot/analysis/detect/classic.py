@@ -87,6 +87,16 @@ Steps (all thresholds are first values):
    to 10 do not change (they come first, in the same order). With a new ball, step 9 runs
    again, so that the club pixels do not contain it.
 
+12. The fit of ball images that overlap (version 1.5.0, issue #100; ``overlap.py``). Runs in
+   ``balls_in_region`` after step 10 for a region of ``OVERLAP_MIN_AREA_FACTOR`` (1.3) x pi x
+   ``ball_r_min_px``^2 or more if steps 4 to 10 give no observation, 2 observations or more,
+   or do not explain the region. A joint fit of one lit sphere for each ball image (the model
+   of step 6a) with one radius law, one light and the light of the overlaps added and limited
+   to 255. If its gates pass (``balls_in_chain``), its observations replace those of step 10
+   for the region; else those of step 10 stay. An image nearer than ``OVERLAP_STEP_MIN_D``
+   (0.4) ball diameters to another one gives no observation, except the brighter one of a pair
+   (the ball at rest). Each observation has ``merged`` true.
+
 ``FrameDetections.occluders``: the box of each region (not a piece of step 3a) that gives no
 ball, by the rule of the club head of detector 1.2.0 (2 ball images or more, ``occluder``). The
 associate step uses these boxes, not the club observations, as the explanation of a missing
@@ -124,8 +134,9 @@ DETECTOR_NAME = "classic"
 #: same as in 1.2.0. 1.4.0: step 11, a ball in the saturated core of a region that is lost (the
 #: ball at rest with a club in the frame, only in a frame with a club observation of 0.3 or
 #: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0. 1.5.0:
-#: step 12, the fit of ball images that overlap (issue #100), only for a region that steps 4
-#: to 10 do not explain.
+#: step 12, the fit of ball images that overlap (issue #100), for a region of 2 ball images or
+#: more (area) with no observation, 2 observations or more, or pixels that the observations of
+#: steps 4 to 10 do not explain.
 DETECTOR_VERSION = "1.5.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
