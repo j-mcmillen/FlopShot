@@ -1789,6 +1789,8 @@ The confidence is a number from 0 to 1. It lets the user interface and the revie
 
 A value with the status `none` has no confidence: `null` in the file.
 
+**Good confidence** (task V4-T5, first value): a confidence of 0.8 or more (`quality.GOOD_CONFIDENCE`). The condition of issue #87: on the sets of difficult images (`difficult-glare`, `difficult-round`, `difficult-out`, `club-cover`, `two-images`), no value with a good confidence has an error of more than 3 times its target (`flopshot.benchmark.targets`). The test `tests/test_analysis_quality_difficult.py` compares with the truth (the analysis does not read it); by default it runs on the size `ci`, profile `study`, 0.5 m and 0.7 m, and the environment gives a larger size. A spin rate from the model never has a good confidence: its uncertainty (approximately 30 %, section 8.7.2) gives `c_u` ≤ 0.72. Measured results: see the end of this section.
+
 Example (section 9.8): the HLA has `σ` = 0.245°, thus `c_u` = 1. The flags `movement_not_known` and `level_not_confirmed` give 1 × 0.95 × 0.95 = 0.90. Second example: an HLA with `σ` = 0.62° gives `c_u` = 1 − 0.5 × (0.62 − 0.25) / (5 − 0.25) = 0.96. Status `estimated`.
 
 ## 11. Use of the calibration
