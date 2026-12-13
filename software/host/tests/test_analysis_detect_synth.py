@@ -132,7 +132,8 @@ def shot_frames(
     seed_base: int = 1000,
 ) -> list[Frame]:
     """The frames of the first ``shots`` of ``SHOTS`` (default profile: 1 flash before the
-    impact, 2 after it; study profile: 2 and 5). ``strobe_e_per_us``: another brightness of
+    impact, 2 after it; profile ``study``: 2 and 6; ``study-7``: 2 and 5). ``strobe_e_per_us``:
+    another brightness of
     the strobe (``Strobe.e_per_us_at_ref``, default 700). ``marked``: a ball with dots
     (``flopshot.synth.objects.marked``)."""
     key = (distance_m, profile, shots, strobe_e_per_us, marked, seed_base)
@@ -420,14 +421,16 @@ def test_a_saturated_ball_image_is_refined_to_the_design_value(distance_m: float
     assert z.max() <= 3.0
 
 
+@pytest.mark.parametrize("profile", ["study", "study-7"])
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_ball_images_of_the_study_profile_are_found_to_the_design_value(
-    distance_m: float,
+    distance_m: float, profile: str
 ) -> None:
-    # Review finding F3: toed cameras and 7 flashes. The ball images at the edge of the image
-    # are lit from the side: the RMS of the circle of step 5 is 1 px to 2 px, and the first
-    # version rejected them before the refinement.
-    err, balls, expected = _find(shot_frames(distance_m, profile="study", shots=2), "study")
+    # Review finding F3: toed cameras and 7 flashes (now the profile ``study-7``; the profile
+    # ``study`` has 8 flashes). The ball images at the edge of the image are lit from the side:
+    # the RMS of the circle of step 5 is 1 px to 2 px, and the first version rejected them
+    # before the refinement. The two flash patterns.
+    err, balls, expected = _find(shot_frames(distance_m, profile=profile, shots=2), profile)
     assert len(balls) == expected >= 10
     assert all(b.refined for b in balls)
     assert _rms(err[:, :2]) <= MOVING_LIMIT_PX
