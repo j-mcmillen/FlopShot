@@ -11,6 +11,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import dataclasses
 import json
 import shutil
 from collections.abc import Iterator
@@ -35,6 +36,7 @@ from ui_rig import process_events, qapp
 
 from flopshot.analysis import cli as analyse_cli
 from flopshot.core.outputs import AnalysisWritten
+from flopshot.dataset.analysis_index import stat_number
 from flopshot.dataset.export import export_manifest, read_manifest
 from flopshot.dataset.shotdata import MPS_PER_MPH
 from flopshot.storage.lock import SessionLock
@@ -44,7 +46,12 @@ from flopshot.synth.sets import DEFAULT_PROFILE
 from flopshot.ui import browser_shotdata as bs
 from flopshot.ui.browser_api import load_api
 from flopshot.ui.browser_model import COLUMNS
-from flopshot.ui.browser_stats import RESULT_ROWS
+from flopshot.ui.browser_stats import (
+    MAX_COLUMN_WIDTH,
+    RESULT_ROWS,
+    key_count_text,
+    key_mean_text,
+)
 from flopshot.ui.browser_window import BrowserWindow
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
@@ -213,14 +220,17 @@ def test_the_statistics_tab_shows_the_shot_data(browser: Browser) -> None:
     column = stats_column(window)
     assert [column[title] for title, _field, _tip in RESULT_ROWS] == ["1", "1", "1", "2", "1"]
     # The units of the files (m/s), as the CSV file and the report.
-    assert column["Ball speed (m/s)"] == "mean 52.30; 1 measured, 1 estimated"
-    assert column["Vertical launch angle (deg)"] == "mean 17.80; 1 measured, 1 estimated"
-    assert column["Horizontal launch angle (deg)"] == "0 measured, 2 estimated"
-    assert column["Spin rate (rpm)"] == "0 measured, 2 estimated"
-    assert column["Spin axis (deg)"] == "0 measured, 0 estimated"
+    assert column["Ball speed (m/s)"] == "mean 52.30"  # one measured value: no deviation
+    assert column["Ball speed: values"] == "1 measured, 1 estimated"
+    assert column["Vertical launch angle (deg)"] == "mean 17.80"
+    assert column["Horizontal launch angle (deg)"] == "-"
+    assert column["Horizontal launch angle: values"] == "0 measured, 2 estimated"
+    assert column["Spin rate (rpm)"] == "-"
+    assert column["Spin rate: values"] == "0 measured, 2 estimated"
+    assert column["Spin axis: values"] == "0 measured, 0 estimated"
     titles = list(column)
     assert titles.index("Shot data: ok") > titles.index("Failed checks")
-    assert titles.index("Spin axis (deg)") < titles.index("First record")
+    assert titles.index("Spin axis: values") < titles.index("First record")
     table = window.stats_panel.table
     row = titles.index("Ball speed (m/s)")
     assert "sample standard deviation, divisor n - 1" in table.verticalHeaderItem(row).toolTip()
@@ -247,13 +257,38 @@ def test_the_statistics_tab_gives_the_deviation_from_two_values(tmp_path: Path) 
     ]
     assert headers == ["All selected", "two", "one"]
     total, second, first = (stats_column(window, c) for c in range(3))
-    assert first["Ball speed (m/s)"] == "mean 52.00, SD 2.83; 2 measured, 0 estimated"
+    assert first["Ball speed (m/s)"] == "mean 52.00, SD 2.83"
+    assert first["Ball speed: values"] == "2 measured, 0 estimated"
     assert total["Ball speed (m/s)"] == first["Ball speed (m/s)"]
-    assert second["Ball speed (m/s)"] == "0 measured, 0 estimated"
+    assert second["Ball speed (m/s)"] == "-"
+    assert second["Ball speed: values"] == "0 measured, 0 estimated"
     assert (total["Shot data: ok"], total["Shot data: no result"]) == ("2", "1")
     assert (second["Shot data: ok"], second["Shot data: no result"]) == ("0", "1")
     window.close()
     process_events()
+
+
+def test_a_statistics_column_is_not_wider_than_the_limit_with_wide_characters(
+    browser: Browser,
+) -> None:
+    """The test platform of Windows has no fonts: each character is 1 em wide. A very large
+    font gives the same condition here. No column is wider than ``MAX_COLUMN_WIDTH`` (280),
+    and each text of the shot data rows is short."""
+    window = browser.window
+    assert MAX_COLUMN_WIDTH == 280
+    table = window.stats_panel.table
+    font = table.font()
+    font.setPointSize(40)
+    table.setFont(font)
+    window.stats_panel.show_stats([("live", window.stats_total)], window.stats_total)
+    process_events()
+    assert max(table.columnWidth(c) for c in range(table.columnCount())) == 280
+    stats = window.stats_total.shot_data
+    worst = dataclasses.replace(
+        stats.key("spin_rate_rpm"), measured=25000, estimated=25000, mean=12345.0, sd=12345.0
+    )
+    assert len(key_mean_text(worst, stat_number)) <= 21
+    assert len(key_count_text(worst)) <= 31
 
 
 # ---------------------------------------------------------------- a result that arrives later
@@ -282,7 +317,8 @@ def test_on_analysis_written_shows_the_new_shot_data(browser: Browser) -> None:
     assert panel.texts()["vla_deg"] == "17.8° | measured"
     column = stats_column(window)
     assert (column["Shot data: ok"], column["Shot data: no result"]) == ("2", "1")
-    assert column["Ball speed (m/s)"] == "mean 52.30, SD 0.00; 2 measured, 1 estimated"
+    assert column["Ball speed (m/s)"] == "mean 52.30, SD 0.00"
+    assert column["Ball speed: values"] == "2 measured, 1 estimated"
     assert len(window.selected_records()) == 1  # the selection stays
 
 
