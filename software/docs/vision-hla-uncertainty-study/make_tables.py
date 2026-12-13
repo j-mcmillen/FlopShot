@@ -373,7 +373,8 @@ def fit_positions(s: dict[str, Any]) -> list[dict[str, Any]]:
 def geom(s: dict[str, Any]) -> dict[str, float | None]:
     """The geometry of the positions of the fit: the count, the time span, the path length,
     the mean range from camera A, the mean angle between the two lines of sight, the mean
-    stated depth uncertainty (Z of the unit frame) and the real errors."""
+    stated depth uncertainty (Z of the unit frame) and the errors against the truth of the
+    synthetic images."""
     ps = fit_positions(s)
     if not ps:
         return {}
@@ -498,9 +499,9 @@ def table_terms(
             "range_m",
             "gamma_deg",
             "stated_sd_z_mm",
-            "real_err_z_rms_mm",
+            "synthetic_err_z_rms_mm",
             "detector_sigma_px",
-            "real_centre_err_rms_px",
+            "synthetic_centre_err_rms_px",
             "hla_fit_deg",
             "aim_deg",
             "tilt_deg",
@@ -514,8 +515,8 @@ def table_terms(
 
 
 def table_honesty_fit(data: list[dict[str, Any]], out: Path | None) -> None:
-    """The real error against the stated uncertainty of the fit (without the aim and the level,
-    which have no error in the synthetic sessions) and against the total."""
+    """The error against the truth, compared with the stated uncertainty of the fit (without the
+    aim and the level, which have no error in the synthetic sessions) and with the total."""
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
@@ -931,7 +932,8 @@ def table_chi2(data: list[dict[str, Any]], out: Path | None) -> None:
 
 
 def table_centres(data: list[dict[str, Any]], out: Path | None) -> None:
-    """The real error of the ball centres and of the depth of the positions of the fit,
+    """The error against the truth (synthetic images) of the ball centres and of the depth of
+    the positions of the fit,
     against the uncertainty that the detector reports and the floor. Only the two-camera shots
     without a cause of the quality step for the ball values (a cause such as
     `radius_contradiction` or an ambiguous association marks positions that are wrong by

@@ -1,4 +1,4 @@
-profile,set,record,speed_mps,n_fit,flashes_after_impact,visible_both,span_ms,path_mm,range_m,gamma_deg,stated_sd_z_mm,real_err_z_rms_mm,detector_sigma_px,real_centre_err_rms_px,hla_fit_deg,aim_deg,tilt_deg,hla_sigma_deg,hla_status,hla_error_deg,hla_fit_fixed_0.05_px_deg
+profile,set,record,speed_mps,n_fit,flashes_after_impact,visible_both,span_ms,path_mm,range_m,gamma_deg,stated_sd_z_mm,synthetic_err_z_rms_mm,detector_sigma_px,synthetic_centre_err_rms_px,hla_fit_deg,aim_deg,tilt_deg,hla_sigma_deg,hla_status,hla_error_deg,hla_fit_fixed_0.05_px_deg
 study,full-driver,93,47.0,6,6,6,8.75,411,0.708,20.1,0.683,0.084,0.180,0.042,0.087,0.10,0.017,0.133,measured,0.005,0.013
 study,full-driver,75,47.7,6,6,6,8.75,417,0.705,20.1,0.681,0.081,0.181,0.043,0.085,0.10,0.023,0.134,measured,0.008,0.013
 study,full-driver,28,71.1,4,6,4,5.25,373,0.719,19.8,0.793,0.107,0.244,0.049,0.129,0.10,0.017,0.164,measured,-0.014,0.017
