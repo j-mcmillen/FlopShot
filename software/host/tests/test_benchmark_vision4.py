@@ -37,6 +37,7 @@ from flopshot.benchmark.vision4 import (
     cell_rows,
     check,
     count_cause_rows,
+    image_cause_rows,
     markdown,
     part_counts,
     read_shots_csv,
@@ -270,7 +271,7 @@ def test_the_check_of_the_full_run_is_the_complete_when() -> None:
     lines = check(_full_shots({("study", 0.7, "full-irons"): 5}), "full")
     # Rule 0, rule 1, one line of rule 2 for each of the 24 cells and one line of rule 3 for
     # each of the 12 cells at 0.5 m.
-    assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12
+    assert [line.rule for line in lines] == ["0", "1"] + ["2"] * 24 + ["3"] * 12 + ["4"] * 12
     assert all(line.ok for line in lines)
     assert lines[0].text == "the shots of the part: 3000 of 3000"
     irons = next(line for line in lines if "study 0.70 m full-irons" in line.text)
@@ -397,13 +398,73 @@ def test_the_check_of_the_flash_count_of_the_full_run() -> None:
     )
     assert all(line.ok for line in lines)
     # The rule is for 0.5 m: 3 such shots in a cell at 0.7 m do not fail it.
+    # (Rule 4 of issue #241 counts them at 0.7 m.)
     lines = check(_with_reasons(("study", 0.7, "full-wedges"), ["rival"] * 3), "full")
-    assert all(line.ok for line in lines) and not any(
+    assert all(line.ok for line in lines if line.rule != "4") and not any(
         "0.70 m" in x.text for x in lines if x.rule == "3"
     )
+    assert [x.rule for x in lines if not x.ok] == ["4"]
     # The ``ci`` part has no rule for the flash count (2 shots for each cell).
     assert "3" in [x.rule for x in check(_ci_shots(), "ci")]  # its rule 3 is reading (b)
     assert not any("flash count" in x.text for x in check(_ci_shots(), "ci"))
+
+
+def _with_causes(cell: tuple[str, float, str], causes: list[str], **kw) -> list[Shot]:
+    """All the shots of the part ``full``; the first shots of ``cell`` are shots of the two
+    cameras with correct ``estimated`` values and these causes."""
+    out = []
+    for s in _full_shots():
+        if (s.profile, s.distance_m, s.set_name) == cell and s.record <= len(causes):
+            s = _shot(
+                status="estimated", causes=causes[s.record - 1], profile=s.profile,
+                d=s.distance_m, set_name=s.set_name, record=s.record, **kw,
+            )  # fmt: skip
+        out.append(s)
+    return out
+
+
+def test_the_table_and_the_check_of_the_image_causes_of_the_full_run() -> None:
+    # Issue #241: radius_contradiction and few_ball_images together, 2 of 100 or fewer in each
+    # cell at 0.7 m.
+    cell = ("study-7", 0.7, "full-driver")
+    name = "study-7 0.70 m full-driver"
+    two = ["radius_contradiction", "few_ball_images radius_contradiction"]
+    shots = _with_causes(cell, two)
+    row = next(r for r in image_cause_rows(shots) if (r.profile, r.distance_m, r.set_name) == cell)
+    assert (row.shots, row.radius_contradiction, row.few_ball_images, row.both) == (100, 1, 0, 1)
+    assert (row.total, row.allowed) == (2, 2)
+    lines = check(shots, "full")
+    assert all(line.ok for line in lines)
+    line = next(x for x in lines if x.rule == "4" and name in x.text)
+    assert line.text == (
+        f"{name}: radius_contradiction or few_ball_images is a cause in 2 of 100 shots, 2 permitted"
+    )
+    text = markdown(shots, {"part": "full"}, data_folder="data")
+    assert "| `study-7` | 0.7 m | `full-driver` | 100 | 1 | 0 | 1 | 2 | pass |" in text
+    assert "| `study-7` | 0.5 m | `full-driver` | 100 | 0 | 0 | 0 | 0 | - |" in text
+    # 3 of 100 fail.
+    lines = check(_with_causes(cell, [*two, "few_ball_images"]), "full")
+    assert [x.text for x in lines if not x.ok] == [
+        f"{name}: radius_contradiction or few_ball_images is a cause in 3 of 100 shots, 2 permitted"
+    ]
+    # Another cause (the uncertainty, calibration_scale_not_known) is not in the count, a shot
+    # of one camera is not in the count, and a shot inside by reading (b) is not in the count.
+    lines = check(_with_causes(cell, ["calibration_scale_not_known"] * 5), "full")
+    assert all(x.ok for x in lines if x.rule == "4")
+    one = _with_causes(cell, ["few_ball_images"] * 5, two=False)
+    assert all(x.ok for x in check(one, "full") if x.rule == "4")
+    inside = _shot(causes="radius_contradiction")
+    assert inside.all_b and not inside.image_cause
+    # The rule is for 0.7 m: 3 such shots in a cell at 0.5 m do not fail it (with the reason
+    # ``unused-on-path`` they are not in rule 3).
+    at_05 = _with_causes(
+        ("study", 0.5, "full-driver"), ["few_ball_images"] * 3, reasons="unused-on-path"
+    )
+    lines = check(at_05, "full")
+    assert all(line.ok for line in lines)
+    assert not any("0.50 m" in x.text for x in lines if x.rule == "4")
+    # The part ``ci`` has no such rule.
+    assert not any("radius_contradiction" in x.text for x in check(_ci_shots(), "ci"))
 
 
 def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> None:
