@@ -1,10 +1,14 @@
-"""Step 8 of the analysis, first version: the value status (vision-design.md sections 8.8 and 10).
+"""Step 8 of the analysis: the value status and the quality flags (vision-design.md sections
+8.8 and 10).
 
-Task V4-T4 (issue #86) gives the part of step 8 that the result needs now: the six values with
-their status (section 10.3), their uncertainty and the part ``c_u`` of the confidence (section
-10.4). Task V4-T5 (issue #87) adds the quality flags of section 10.1, their best status and their
-factors of the confidence. Until then ``Quality.flags`` and ``Quality.examined`` are empty: no
-flag was examined (shot record format, section 12.6).
+Task V4-T4 (issue #86) gives the six values with their status (section 10.3), their uncertainty
+and the part ``c_u`` of the confidence (section 10.4). Task V4-T5 (issue #87) adds the quality
+flags of section 10.1: ``flags_of`` examines each rule of the table and gives the flags that
+apply (``FlagResult``: the value, the text, the best status and the factor of the confidence of
+each key); ``club_overlap_flashes`` gives the value of ``club_overlap``. ``with_flags`` applies
+them as the last part of the step: the status can only go down, the confidence is ``c_u`` times
+the factors, ``Quality.flags`` are the flags that apply and ``Quality.examined`` is
+``FLAG_NAMES`` (shot record format, section 12.6).
 
 The status rule of section 10.3, with the limits of section 10.2, for each key:
 
@@ -14,10 +18,11 @@ The status rule of section 10.3, with the limits of section 10.2, for each key:
    limit ``sigma_m``.
 4. Else ``measured``.
 
-The rules of this version that limit a value to ``estimated`` (no flag yet; each is a
-``StatusCause`` in ``Quality.causes`` with the name of the flag that task V4-T5 makes of it):
+The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusCause`` in
+``Quality.causes``, in the memory only, and each has a flag of the same name in ``flags_of``):
 
-- ``one_camera``: the method ``radius`` (one camera) for the HLA (sections 5 and 9.5).
+- ``one_camera``: the method ``radius`` (one camera) for BS, VLA and HLA (sections 5 and 9.5;
+  owner decision of 12 December 2026, section 10.3).
 - ``no_camera_calibration``: the nominal lens (``BallPositions.nominal_lens``, section 11.4)
   for BS, VLA and HLA.
 - ``no_session_calibration``: the nominal orientation (section 11.3) for VLA and HLA.
@@ -30,25 +35,37 @@ The rules of this version that limit a value to ``estimated`` (no flag yet; each
   ``radius_contradiction``) for BS, VLA, HLA and the launch time;
   ``calibration_scale_not_known`` (``BallFit.scale_sigma_ratio`` is ``None``) for BS.
 
-The club speed (task V6-T1) and the spin axis (Vision 8) have no step yet: their status is
-``none``. ``quality`` gives the spin rate the status ``none`` as well; ``with_spin`` then adds
-the spin of step 7 (task V4-T8: the spin model, best status ``estimated``), because the spin
-model needs the status of the ball speed and the VLA first (section 8.7.2).
+``quality`` gives the club speed, the spin rate and the spin axis the status ``none``.
+``with_spin`` then adds the spin of step 7 (task V4-T8: the spin model, best status
+``estimated``), because the spin model needs the status of the ball speed and the VLA first
+(section 8.7.2). ``with_club`` adds the club speed of step 6 (task V6-T2, section 8.6) with
+its own causes (see ``with_club``). The spin axis has no step yet (Vision 8).
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
+import numpy as np
+
+from flopshot.analysis.calibration import CameraModel, SessionCalibration
+from flopshot.analysis.geometry import Pose, ball_circles
+from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.types import (
     SHOT_KEYS,
     Association,
     BallFit,
     BallPositions,
+    Camera,
+    ClubResult,
+    Flash,
+    FrameDetections,
     LaunchAngles,
     Quality,
+    QualityFlag,
+    RadarValues,
     ShotValue,
     SpinResult,
     StatusCause,
@@ -75,7 +92,8 @@ def causes_of(
         out.append(StatusCause(name, keys, "estimated", text))
 
     if fit.method == "radius":
-        add("one_camera", ("hla_deg",), "The positions come from one camera.")
+        # Owner decision of 12 December 2026 (section 10.3): BS, VLA and HLA estimated at best.
+        add("one_camera", _BALL, "The positions come from one camera.")
     if positions.nominal_lens:
         add("no_camera_calibration", _BALL, "The camera calibration does not apply.")
     if angles is not None and angles.orientation_source == "nominal":
@@ -257,13 +275,614 @@ def with_spin(q: Quality, spin: SpinResult | None) -> Quality:
     return replace(q, values=values, result=result_word(values))
 
 
+def _finite(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    v = float(value)
+    return v if math.isfinite(v) else None
+
+
+def _radar_disagrees(
+    club: ClubResult, radar: RadarValues | None, settings: AnalysisSettings
+) -> bool:
+    """The rule of the flag ``radar_disagrees`` (section 10.1) for the club speed. False
+    without the radar club speed or without one of the two uncertainties."""
+    speed, sigma = _finite(club.club_speed_mps), _finite(club.club_speed_sigma_mps)
+    r_speed = _finite(getattr(radar, "club_speed_mps", None))
+    r_sigma = _finite(getattr(radar, "club_speed_sigma_mps", None))
+    if speed is None or sigma is None or r_speed is None or r_sigma is None or r_speed <= 0.0:
+        return False
+    combined = math.hypot(sigma, r_sigma)
+    if not combined > 0.0:
+        return False
+    difference = (speed - r_speed) / r_speed
+    z = (speed - r_speed) / combined
+    return abs(difference) > settings.radar_difference_min and abs(z) > settings.radar_sigma_factor
+
+
+def club_cause_applies(club: ClubResult) -> bool:
+    """True if the frame of the ball at rest has a club observation: only then a failure of
+    the club step is a cause and a camera note (a shot without a club gets none)."""
+    return any(int(n) > 0 for n in club.club_images.values())
+
+
+def club_cause_name(reason: str) -> str:
+    """The name of the cause of a failure of the club step."""
+    return "few_club_images" if reason == "few_club_images" else f"club_{reason}"
+
+
+def with_club(
+    q: Quality,
+    club: ClubResult | None,
+    *,
+    nominal_lens: bool,
+    scale_known: bool,
+    settings: AnalysisSettings,
+    radar: RadarValues | None = None,
+) -> Quality:
+    """``q`` with the club speed of step 6 (section 8.6; task V6-T2).
+
+    The causes that limit the club speed (``StatusCause`` with the key ``club_speed_mps``):
+
+    - ``one_camera`` (``estimated``): the method ``ball_depth`` (one camera, the depth of the
+      ball at rest, assumption A8).
+    - ``no_camera_calibration`` (``estimated``): the nominal lens (section 11.4).
+    - ``calibration_scale_not_known`` (``estimated``): the calibration does not give the
+      uncertainty of its scale.
+    - ``radar_disagrees`` (``estimated``): the rule of section 10.1 with the radar club speed
+      of ``radar`` (the ``RadarValues`` of the input): a difference of more than
+      ``radar_difference_min`` of the radar speed and more than ``radar_sigma_factor``
+      combined standard uncertainties.
+    - A failure of the club step (``none``), only if the frame has a club observation (a shot
+      without a club gets no cause): ``few_club_images`` (fewer than 2 club images before
+      the impact in each camera; a new name, no flag of section 10.1 has it), else
+      ``club_<reason>`` with the reason of ``ClubResult`` (for example ``club_ambiguous``,
+      ``club_epipolar``, ``club_no_lens``, ``club_non_finite``). The text is
+      ``ClubResult.text``.
+
+    Then the status of section 10.3 with the limits of section 10.2 (``LIMITS``).
+    """
+    if club is None:
+        return q
+    key = ("club_speed_mps",)
+    causes: list[StatusCause] = []
+
+    def add(name: str, best: ValueStatus, text: str) -> None:
+        causes.append(StatusCause(name, key, best, text))
+
+    if club.method == "ball_depth":
+        add("one_camera", "estimated", "The club points come from one camera.")
+    if club.method != "none":
+        if nominal_lens:
+            add("no_camera_calibration", "estimated", "The camera calibration does not apply.")
+        if not scale_known:
+            add(
+                "calibration_scale_not_known",
+                "estimated",
+                "The calibration does not give the uncertainty of its scale.",
+            )
+        if _radar_disagrees(club, radar, settings):
+            add("radar_disagrees", "estimated", "The club speed disagrees with the radar.")
+    if club.method == "none" and club.reason is not None and club_cause_applies(club):
+        add(club_cause_name(club.reason), "none", club.text)
+    rank = {"none": 0, "estimated": 1, "measured": 2}
+    best: ValueStatus = "measured"
+    for cause in causes:
+        if rank[cause.best] < rank[best]:
+            best = cause.best
+    method = club.method if club.method != "none" else None
+    values = dict(q.values)
+    values["club_speed_mps"] = shot_value(
+        "club_speed_mps", club.club_speed_mps, club.club_speed_sigma_mps, method, best
+    )
+    return replace(q, values=values, causes=(*q.causes, *causes), result=result_word(values))
+
+
+# ---------------------------------------------------------------- the flags (task V4-T5)
+
+BS, VLA, HLA, CS, SR, SA = SHOT_KEYS
+
+#: The names of the flags that this version examines (``Quality.examined``), in the sequence
+#: of the table of section 10.1. The last five are additions of task V4-T5 (from the causes of
+#: tasks V4-T4 and V6-T2).
+FLAG_NAMES: tuple[str, ...] = (
+    "ball_not_found",
+    "one_camera",
+    "no_camera_calibration",
+    "few_ball_images",
+    "club_overlap",
+    "saturated",
+    "fit_rejected",
+    "no_session_calibration",
+    "unit_moved",
+    "movement_not_known",
+    "calibration_scale_warning",
+    "radar_disagrees",
+    "level_not_confirmed",
+    "radius_contradiction",
+    "launch_outside_window",
+    "mic_disagrees",
+    "calibration_scale_not_known",
+    "club_not_found",
+)
+
+#: A confidence of this value or more is a "good confidence" (section 10.4, first value). The
+#: condition of issue #87: on the difficult sets no value with a good confidence has an error
+#: of more than 3 times its target (the benchmark and the tests examine it, not the analysis).
+GOOD_CONFIDENCE = 0.8
+
+
+@dataclass(frozen=True, slots=True)
+class FlagResult:
+    """One flag that applies to a result (section 10.1): the flag of the file, and in the
+    memory the best status (``limits``) and the factor of the confidence (``factors``) of each
+    key. The keys of the flag in the file are the keys of the two mappings."""
+
+    name: str
+    value: float | int | str | None
+    text: str
+    limits: Mapping[str, ValueStatus] = field(default_factory=dict)
+    factors: Mapping[str, float] = field(default_factory=dict)
+
+    def flag(self) -> QualityFlag:
+        keys = tuple(k for k in SHOT_KEYS if k in self.limits or k in self.factors)
+        return QualityFlag(self.name, keys, self.value, self.text)
+
+
+def _limits(keys: tuple[str, ...], best: ValueStatus) -> dict[str, ValueStatus]:
+    return dict.fromkeys(keys, best)
+
+
+def _factors(keys: tuple[str, ...], factor: float) -> dict[str, float]:
+    return dict.fromkeys(keys, factor)
+
+
+def _fit_images(positions: BallPositions | None, fit: BallFit | None) -> list[object]:
+    """The moving ball images (``BallImage``) of the positions that the fit used."""
+    if positions is None or fit is None or not fit.ok:
+        return []
+    removed = set(fit.removed)
+    out: list[object] = []
+    for p in positions.moving:
+        if p.flash in removed:
+            continue
+        images = p.images if isinstance(p.images, Mapping) else {}
+        out.extend(images.values())
+    return out
+
+
+def _cover_fraction(circle: np.ndarray, boxes: list[tuple[float, float, float, float]]) -> float:
+    """The part of the area of the circle (x, y, r) inside the union of the boxes
+    (x_min, y_min, x_max, y_max): the share of 24 x 24 grid points in the circle that are in a
+    box."""
+    x, y, r = (float(v) for v in circle)
+    n = 24
+    s = (np.arange(n) + 0.5) / n * 2.0 - 1.0
+    gx, gy = np.meshgrid(s, s)
+    inside = gx * gx + gy * gy <= 1.0
+    px, py = x + r * gx[inside], y + r * gy[inside]
+    hit = np.zeros(px.shape, dtype=bool)
+    for x0, y0, x1, y1 in boxes:
+        hit |= (px >= x0) & (px <= x1) & (py >= y0) & (py <= y1)
+    return float(hit.mean()) if hit.size else 0.0
+
+
+def club_overlap_flashes(
+    fit: BallFit | None,
+    flashes: tuple[Flash, ...],
+    detections: tuple[FrameDetections, ...] | list[FrameDetections],
+    lenses: Mapping[Camera, tuple[CameraModel, Pose]],
+    settings: AnalysisSettings,
+) -> int:
+    """The number of flashes after ``launch_us`` (without a launch time: after ``t0_us`` less
+    one flash interval is not known, thus at ``t0_us`` or later) at which the box of a club
+    observation of the frame, made larger by ``club_overlap_margin_px``, covers more than
+    ``club_overlap_fraction`` of the projected circle of the fitted ball position, in one
+    camera or more (the rule of ``club_overlap``, section 10.1). The club observations of
+    ``club_confidence_min`` or more count, as in the club step."""
+    if fit is None or not fit.ok or fit.p_unit_m is None or fit.v_unit_mps is None:
+        return 0
+    if fit.t0_us is None:
+        return 0
+    start = fit.launch_us if fit.launch_us is not None else fit.t0_us
+    m = settings.club_overlap_margin_px
+    boxes: dict[tuple[Camera, int], list[tuple[float, float, float, float]]] = {}
+    for d in detections:
+        if d.status != "ok":
+            continue
+        for c in d.clubs:
+            conf = _finite(c.confidence)
+            if conf is None or conf < settings.club_confidence_min:
+                continue
+            box = (c.box_x_min - m, c.box_y_min - m, c.box_x_max + m, c.box_y_max + m)
+            if all(math.isfinite(v) for v in box):
+                boxes.setdefault((d.camera, d.frame), []).append(box)
+    if not boxes:
+        return 0
+    p0 = np.asarray(fit.p_unit_m, dtype=np.float64)
+    v = np.asarray(fit.v_unit_mps, dtype=np.float64)
+    count = 0
+    for f in flashes:
+        t = _finite(f.t_us)
+        if t is None or t < start:
+            continue
+        p = p0 + v * (t - fit.t0_us) * 1e-6
+        for cam, (model, pose) in lenses.items():
+            frame_boxes = boxes.get((cam, f.frame))
+            if not frame_boxes:
+                continue
+            circle = ball_circles(model, pose, p[None, :])[0]
+            if not np.all(np.isfinite(circle)) or circle[2] <= 0.0:
+                continue
+            if _cover_fraction(circle, frame_boxes) > settings.club_overlap_fraction:
+                count += 1
+                break
+    return count
+
+
+def flags_of(
+    *,
+    association: Association | None,
+    positions: BallPositions | None,
+    fit: BallFit | None,
+    angles: LaunchAngles | None,
+    club: ClubResult | None,
+    session_calibration: SessionCalibration | None,
+    movement: object,
+    radar: RadarValues | None,
+    settings: AnalysisSettings,
+    club_overlap: int = 0,
+    club_scale_known: bool = True,
+) -> tuple[FlagResult, ...]:
+    """The flags of section 10.1 that apply, in the sequence of ``FLAG_NAMES``.
+
+    ``movement``: the ``MovementStatus`` of the input (another object: not known).
+    ``club_overlap``: the number of flashes of ``club_overlap_flashes``.
+    ``club_scale_known``: the calibration gives the scale uncertainty of the club points (the
+    argument ``scale_known`` of ``with_club``).
+    """
+    out: list[FlagResult] = []
+    fit_ok = fit is not None and fit.ok
+    club_method = club.method if club is not None else "none"
+
+    # ball_not_found
+    moving = association.moving if association is not None else {}
+    counts = [len(v) for v in moving.values()] if isinstance(moving, Mapping) else []
+    largest = max(counts, default=0)
+    if largest < 2:
+        out.append(
+            FlagResult(
+                "ball_not_found",
+                largest,
+                "No camera has 2 or more moving ball images.",
+                {**_limits((BS, VLA, HLA, SR, SA), "none"), CS: "estimated"},
+            )
+        )
+
+    # one_camera: the ball positions (radius) or the club points (ball_depth) of one camera.
+    ball_one = fit_ok and fit is not None and fit.method == "radius"
+    club_one = club_method == "ball_depth"
+    if ball_one or club_one:
+        limits: dict[str, ValueStatus] = {}
+        factors: dict[str, float] = {}
+        if ball_one:
+            # Owner decision of 12 December 2026 (section 10.3): a result from one camera gives
+            # BS, VLA and HLA "estimated" at best, also below the measured limit of section 10.2.
+            limits.update(_limits((BS, VLA, HLA), "estimated"))
+            factors.update(_factors((BS, VLA), 0.8))
+        if club_one:
+            limits[CS] = "estimated"
+        cam = (fit.radius_camera if ball_one and fit is not None else None) or (
+            club.camera if club is not None else None
+        )
+        out.append(
+            FlagResult(
+                "one_camera",
+                None if cam is None else str(cam),
+                "The values come from one camera. The horizontal launch angle is not measured."
+                if ball_one
+                else "The club speed comes from one camera.",
+                limits,
+                factors,
+            )
+        )
+
+    # no_camera_calibration
+    if positions is not None and positions.nominal_lens:
+        keys = (BS, VLA, HLA, CS)
+        out.append(
+            FlagResult(
+                "no_camera_calibration",
+                None,
+                "No camera calibration applies: the analysis uses the nominal lens.",
+                _limits(keys, "estimated"),
+                _factors(keys, 0.5),
+            )
+        )
+
+    # few_ball_images
+    ambiguous = bool(association is not None and association.ambiguous) or bool(
+        positions is not None and positions.ambiguous
+    )
+    n_positions = int(fit.n_positions) if fit is not None else 0
+    if (fit_ok and n_positions < settings.flag_positions_min) or ambiguous:
+        out.append(
+            FlagResult(
+                "few_ball_images",
+                n_positions,
+                "The flash numbers of the ball images are not certain."
+                if ambiguous
+                else f"The fit uses {n_positions} ball positions.",
+                _limits((BS, VLA, HLA), "estimated") if ambiguous else {},
+                _factors((BS, VLA, HLA, SR, SA), 0.9),
+            )
+        )
+
+    # club_overlap
+    if club_overlap > 0:
+        out.append(
+            FlagResult(
+                "club_overlap",
+                int(club_overlap),
+                "The club head covers a part of a ball image.",
+                {},
+                _factors(SHOT_KEYS, 0.9),
+            )
+        )
+
+    # saturated
+    fractions: list[float] = []
+    for im in _fit_images(positions, fit):
+        sat = _finite(getattr(getattr(im, "obs", None), "saturated_fraction", None))
+        if sat is not None:
+            fractions.append(sat)
+    if fractions and max(fractions) > settings.saturated_fraction_max:
+        out.append(
+            FlagResult(
+                "saturated",
+                max(fractions),
+                "A moving ball image is saturated.",
+                _limits((SR, SA), "estimated"),
+                _factors((BS, VLA, HLA), 0.9),
+            )
+        )
+
+    # fit_rejected
+    if fit is not None and fit.status == "rejected":
+        out.append(
+            FlagResult(
+                "fit_rejected",
+                _finite(fit.chi2_per_dof),
+                "The fit of the ball path was rejected.",
+                _limits((BS, VLA, HLA, SR, SA), "none"),
+            )
+        )
+
+    # no_session_calibration and the flags of the session calibration
+    if session_calibration is None:
+        hla_best: ValueStatus = "none" if settings.nominal_aim_sigma_deg is None else "estimated"
+        out.append(
+            FlagResult(
+                "no_session_calibration",
+                None,
+                "No session calibration applies: the aim and the level of the unit are not "
+                "measured.",
+                {VLA: "estimated", HLA: hla_best, SA: "estimated"},
+                _factors((VLA, HLA, SA), 0.5),
+            )
+        )
+    move = getattr(movement, "movement", None)
+    if move == "moved":
+        out.append(
+            FlagResult(
+                "unit_moved",
+                None,
+                "The unit moved after the session calibration.",
+                _limits((VLA, HLA, SA), "estimated"),
+                _factors((VLA, HLA, SA), 0.5),
+            )
+        )
+    if session_calibration is not None and move in ("not_known", "not_run", None):
+        out.append(
+            FlagResult(
+                "movement_not_known",
+                None if move is None else str(move),
+                "The movement check cannot tell if the unit moved.",
+                {},
+                _factors((VLA, HLA, SA), 0.95),
+            )
+        )
+    if session_calibration is not None:
+        warn = [
+            r
+            for r in getattr(session_calibration, "reasons", ())
+            if r in ("scale_corrected", "scale_check_weak", "fixture_not_measured")
+        ]
+        if warn:
+            out.append(
+                FlagResult(
+                    "calibration_scale_warning",
+                    str(warn[0]),
+                    "The scale of the session calibration is not confirmed.",
+                    _limits((BS, CS), "estimated"),
+                    _factors((BS, CS), 0.7),
+                )
+            )
+
+    # radar_disagrees
+    radar_keys: list[str] = []
+    differences: list[float] = []
+    if fit_ok and fit is not None and fit.checks.radar_contradiction:
+        radar_keys.append(BS)
+        d = _finite(fit.checks.radar_ball_difference)
+        if d is not None:
+            differences.append(d)
+    if club is not None and club_method != "none" and _radar_disagrees(club, radar, settings):
+        radar_keys.append(CS)
+        r_speed = _finite(getattr(radar, "club_speed_mps", None))
+        speed = _finite(club.club_speed_mps)
+        if r_speed and speed is not None:
+            differences.append((speed - r_speed) / r_speed)
+    if radar_keys:
+        keys = tuple(radar_keys)
+        out.append(
+            FlagResult(
+                "radar_disagrees",
+                max(differences, key=abs) if differences else None,
+                "The radar speed disagrees with the speed from the images.",
+                _limits(keys, "estimated"),
+                _factors(keys, 0.7),
+            )
+        )
+
+    # level_not_confirmed
+    if session_calibration is not None:
+        level = getattr(session_calibration, "level_reference", None)
+        if level != "spirit_level_adjusted":
+            out.append(
+                FlagResult(
+                    "level_not_confirmed",
+                    None if level is None else str(level),
+                    "Nobody confirmed that the mat is level.",
+                    {},
+                    _factors((VLA, HLA, SA), 0.95),
+                )
+            )
+
+    # The additions of task V4-T5 (the causes of tasks V4-T4 and V6-T2).
+    if fit_ok and fit is not None:
+        c = fit.checks
+        n_radius = int(c.radius_contradictions) + (1 if c.rest_radius_contradiction else 0)
+        if n_radius > 0:
+            out.append(
+                FlagResult(
+                    "radius_contradiction",
+                    n_radius,
+                    "The radius of a ball image contradicts the distance of its position.",
+                    _limits((BS, VLA, HLA), "estimated"),
+                    _factors((BS, VLA, HLA), 0.5),
+                )
+            )
+        if c.launch_outside_window:
+            out.append(
+                FlagResult(
+                    "launch_outside_window",
+                    _finite(c.launch_window_z),
+                    "The launch time is outside the window of the flash timing.",
+                    _limits((BS,), "estimated"),
+                    _factors((BS,), 0.5),
+                )
+            )
+        if c.mic_contradiction:
+            out.append(
+                FlagResult(
+                    "mic_disagrees",
+                    _finite(c.mic_launch_z),
+                    "The launch time disagrees with the microphone.",
+                    _limits((BS,), "estimated"),
+                    _factors((BS,), 0.5),
+                )
+            )
+    scale_keys: list[str] = []
+    if fit_ok and fit is not None and fit.scale_sigma_ratio is None:
+        scale_keys.append(BS)
+    if club is not None and club_method != "none" and not club_scale_known:
+        scale_keys.append(CS)
+    if scale_keys:
+        keys = tuple(scale_keys)
+        out.append(
+            FlagResult(
+                "calibration_scale_not_known",
+                None,
+                "The calibration does not give the uncertainty of its scale.",
+                _limits(keys, "estimated"),
+                _factors(keys, 0.8),
+            )
+        )
+    if (
+        club is not None
+        and club_method == "none"
+        and club.reason is not None
+        and club_cause_applies(club)
+    ):
+        out.append(
+            FlagResult(
+                "club_not_found",
+                str(club.reason),
+                club.text or "The club step gave no club speed.",
+                {CS: "none"},
+            )
+        )
+    order = {n: i for i, n in enumerate(FLAG_NAMES)}
+    return tuple(sorted(out, key=lambda f: order[f.name]))
+
+
+_RANK: Mapping[str, int] = {"none": 0, "estimated": 1, "measured": 2}
+
+
+def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
+    """``q`` with the flags (section 10.1): the best status of each flag (section 10.3, rules
+    1 and 3) and the factors of the confidence (section 10.4). ``examined`` is ``FLAG_NAMES``.
+
+    The status of a value can only go down: the best status of a flag that is ``estimated``
+    changes ``measured`` to ``estimated``; ``none`` removes the value. The confidence of a
+    value is its ``c_u`` (from ``shot_value``) times the factors of the flags. Call it one time,
+    after ``with_spin`` and ``with_club``.
+
+    A second call is refused (``ValueError``): ``q.examined`` is not empty, and the confidence
+    of ``q`` already contains the factors, thus a second call would multiply them again. A
+    factor that is not a finite number from 0 to 1 is refused (``ValueError``).
+    """
+    if q.examined:
+        raise ValueError("with_flags: the flags were already applied (examined is not empty)")
+    for f in flags:
+        for key, x in f.factors.items():
+            if not (isinstance(x, (int, float)) and math.isfinite(x) and 0.0 <= x <= 1.0):
+                raise ValueError(
+                    f"with_flags: the factor of {f.name} for {key} is {x!r}, not in 0 to 1"
+                )
+    values = dict(q.values)
+    for key, v in q.values.items():
+        if v.status == "none":
+            continue
+        best = "measured"
+        factor = 1.0
+        for f in flags:
+            b = f.limits.get(key)
+            if b is not None and _RANK[b] < _RANK[best]:
+                best = b
+            factor *= float(f.factors.get(key, 1.0))
+        if best == "none":
+            values[key] = ShotValue(key)
+            continue
+        status: ValueStatus = v.status if _RANK[v.status] <= _RANK[best] else best  # type: ignore[assignment]
+        c_u = 1.0 if v.confidence is None else float(v.confidence)
+        values[key] = replace(v, status=status, confidence=c_u * factor)
+    return replace(
+        q,
+        flags=tuple(f.flag() for f in flags),
+        examined=FLAG_NAMES,
+        values=values,
+        result=result_word(values),  # type: ignore[arg-type]
+    )
+
+
 __all__ = [
+    "FLAG_NAMES",
+    "GOOD_CONFIDENCE",
+    "FlagResult",
     "LAUNCH_KEY",
     "LIMITS",
     "Limit",
     "causes_of",
+    "club_overlap_flashes",
+    "flags_of",
+    "with_flags",
     "quality",
     "result_word",
     "shot_value",
+    "club_cause_applies",
+    "club_cause_name",
+    "with_club",
     "with_spin",
 ]

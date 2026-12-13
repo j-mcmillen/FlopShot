@@ -89,7 +89,7 @@ from flopshot.sim.records import (
 if TYPE_CHECKING:
     from flopshot.sim.play import SessionPlayer
 
-FW_VERSION = "0.6.0-sim"
+FW_VERSION = "0.6.1-sim"
 PROTO = 4
 #: The firmware version of the protocol 3 simulator (``proto=3``: firmware 0.5.0).
 FW_VERSION_3 = "0.5.0-sim"

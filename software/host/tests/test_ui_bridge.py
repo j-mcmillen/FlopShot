@@ -8,17 +8,15 @@ from typing import Any
 
 import pytest
 from PySide6.QtCore import QThread
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
 from flopshot.core.app import SessionParams
 from flopshot.ui import bridge, fake
 from flopshot.ui.bridge import SIGNAL_FOR_TYPE, AppEnded, AppProxy, AppStarted, UiEvents
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 def make_proxy(**factory_args: Any) -> tuple[AppProxy, fake.FakeFactory]:

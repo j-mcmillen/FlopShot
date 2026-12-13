@@ -28,10 +28,12 @@ from typing import Any
 import pytest
 
 from flopshot.analysis import cli as analysis_cli
+from flopshot.analysis.spinmodel import MODEL_SIGMA_RATIO, model_spin
 from flopshot.output import session_send
 from flopshot.output.integration import MPS_PER_MPH
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
+from flopshot.storage.reader import read_labels
 from flopshot.storage.results import analysis_file_name, analysis_files, read_analysis_file
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
@@ -112,7 +114,17 @@ class FakeOpenGolfSim:
 def written(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The synthetic session without analysis results."""
     root = tmp_path_factory.mktemp("ogs-written")
-    spec = full_swing_session(seed=31, shots=SHOTS, scale=0.25, distance_m=0.6, name="ogs")
+    # The statuses that these tests expect come from the pattern of 3 flashes (1 + 2, 1500 us).
+    spec = full_swing_session(
+        seed=31,
+        shots=SHOTS,
+        scale=0.25,
+        distance_m=0.6,
+        name="ogs",
+        flashes_before=1,
+        flashes_after=2,
+        flash_period_us=1500,
+    )
     return write_session(spec, root).folder
 
 
@@ -252,7 +264,22 @@ def test_a_synthetic_shot_goes_through_the_analysis_to_opengolfsim_with_the_righ
         assert sent["verticalLaunchAngle"] == pytest.approx(truth["vla_deg"], abs=1.0)
         if hla is not None:
             assert sent["horizontalLaunchAngle"] == pytest.approx(truth["hla_deg"], abs=2.0)
-        assert sent["spinSpeed"] == pytest.approx(truth["spin_rate_rpm"], rel=0.25)
+        # The spin is the spin model of the club label: the exact check below proves that the
+        # command sends the value of the model. The synthetic truth spin of this session is
+        # random in the range of each club of ``flopshot.synth.cli`` ("first values for an
+        # amateur player", not measured; the driver 2000 RPM to 3200 RPM). It does not depend
+        # on the speed, and it is not the value of the model (the driver 3275 RPM, the
+        # TrackMan amateur data of issue #194). Thus the check against the truth proves only
+        # that the sent spin is of the right size and in the right unit (RPM, not rad/s or
+        # RPS). Its limit is 2 times the stated uncertainty (60 %). It depends on the seed
+        # (31): for seed 31 the ratios are DR +29.6 %, 7i +7.3 %, PW +14.1 %; a driver truth
+        # below about 2047 RPM (3.9 % of the range) would go over the limit.
+        club = read_labels(record_dir).club
+        model = model_spin(club, shot["ball_speed_mps"]["value"], shot["vla_deg"]["value"])
+        assert sent["spinSpeed"] == pytest.approx(model.spin_rate_rpm, rel=1e-12)
+        assert sent["spinSpeed"] == pytest.approx(
+            truth["spin_rate_rpm"], rel=2.0 * MODEL_SIGMA_RATIO
+        )
         number = int(record_dir.name[:4])
         assert f"record {number:04d}: sent analysis.json (origin replay" in out
         mps = shot["ball_speed_mps"]["value"]

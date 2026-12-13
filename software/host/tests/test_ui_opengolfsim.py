@@ -23,12 +23,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from test_opengolfsim_integration import _shot_record
-from ui_rig import (
-    UiRig,
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp, SessionParams
@@ -45,6 +40,8 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_panel import OpenGolfSimTab
 from flopshot.ui.preferences import Preferences
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 EXAMPLE_ANALYSIS = (
     Path(__file__).resolve().parents[2]
@@ -122,9 +119,8 @@ def test_the_tab_starts_off_with_the_defaults_and_the_app_connects_by_itself_nev
     assert tab.spin.currentText() == "Do not send"
     assert not tab.spin_rpm.isEnabled()
     assert not tab.test_button.isEnabled()
-    live = tab.findChild(type(tab.badge), "ogs_live_note")
-    assert live is not None and live.text() == ogs.LIVE_NOT_SENT_YET_TEXT
-    assert "flopshot-opengolfsim-send" in live.text()
+    # The app analyses each shot (issue #90): the note "live shots are not sent yet" is gone.
+    assert tab.findChild(type(tab.badge), "ogs_live_note") is None
     assert "Select a club" in tab.findChild(type(tab.badge), "ogs_spin_hint").text()
 
 

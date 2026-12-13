@@ -10,8 +10,8 @@
   "version": "0.1.0",
   "commit": null
  },
- "analysis_version": "0.1.0",
- "settings_version": "0.1.0",
+ "analysis_version": "0.4.0",
+ "settings_version": "0.7.0",
  "detector": "classic",
  "detector_version": "0.1.0",
  "calibration_id": "cam-2026-12-14-1",
@@ -112,9 +112,9 @@
   },
   "spin_rate_rpm": {
    "value": 7100,
-   "uncertainty": 1500,
+   "uncertainty": 2130,
    "status": "estimated",
-   "confidence": 0.82,
+   "confidence": 0.72,
    "method": "model"
   },
   "spin_axis_deg": {
@@ -157,9 +157,14 @@
    "no_session_calibration",
    "unit_moved",
    "movement_not_known",
-   "level_not_confirmed",
    "calibration_scale_warning",
-   "radar_disagrees"
+   "radar_disagrees",
+   "level_not_confirmed",
+   "radius_contradiction",
+   "launch_outside_window",
+   "mic_disagrees",
+   "calibration_scale_not_known",
+   "club_not_found"
   ],
   "flags": [
    {

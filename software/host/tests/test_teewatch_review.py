@@ -6,6 +6,7 @@ flash on every 2nd frame, a ball of 18 px radius.
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 
@@ -19,6 +20,9 @@ from flopshot.teewatch.finder import find_spots
 from flopshot.teewatch.hints import HINT_HAND, HINT_MOVING, HINT_NO_BALL
 from flopshot.teewatch.limits import checked_config
 
+#: The scenes of tee_scenes are kept for the module (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+
 P = 1 / 19  # watch frames at 19 Hz (contract section 7)
 #: The strobe light of a dark mat in the difference image (reviewer: mat 6).
 DARK_MAT = 6
@@ -28,11 +32,15 @@ Frames = Callable[[int, bool], np.ndarray]
 
 
 def _fin(img: np.ndarray) -> np.ndarray:
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    """8-bit grey of the float image ``img`` (changes ``img``: rounded and clipped in place)."""
+    np.rint(img, out=img)
+    np.clip(img, 0, 255, out=img)
+    return img.astype(np.uint8)
 
 
 def _base(i: int, lit: bool, mat: float = 15.0) -> np.ndarray:
-    return np.full((H, W), 4.0) + (mat if lit else 0.0) + _noise(i % 4)
+    # The same values as full(4.0) + light + noise, with fewer temporary arrays.
+    return _noise(i % 4) + (4.0 + (mat if lit else 0.0))
 
 
 def _feed(
@@ -110,7 +118,7 @@ def test_flicker_without_strobe_never_shows_the_flash(
 ) -> None:
     def frames(i: int, lit: bool) -> np.ndarray:
         t = (2 * i + (1 if lit else 0)) * P
-        return _fin(np.full((H, W), ambient * _flicker(t, depth, freq)) + _noise(i % 4))
+        return _fin(_noise(i % 4) + ambient * _flicker(t, depth, freq))
 
     _, seen, _ = _feed(TeeWatcher(config()), frames, pairs=40)
     assert True not in seen
@@ -119,7 +127,7 @@ def test_flicker_without_strobe_never_shows_the_flash(
 def test_flicker_on_a_ball_lit_by_room_light_without_strobe() -> None:
     def frames(i: int, lit: bool) -> np.ndarray:
         k = _flicker((2 * i + (1 if lit else 0)) * P, 0.5)
-        img = np.full((H, W), 10 * k) + _noise(i % 4)
+        img = _noise(i % 4) + 10 * k
         cv2.circle(img, (645, 417), BALL_R, 150 * k, -1, cv2.LINE_AA)
         return _fin(img)
 
@@ -131,7 +139,7 @@ def test_flicker_on_a_ball_lit_by_room_light_without_strobe() -> None:
 def test_flicker_with_a_working_strobe_and_a_ball() -> None:
     def frames(i: int, lit: bool) -> np.ndarray:
         k = _flicker((2 * i + (1 if lit else 0)) * P, 0.3)
-        img = np.full((H, W), 60 * k) + (15 if lit else 0) + _noise(i % 4)
+        img = _noise(i % 4) + (60 * k + (15 if lit else 0))
         cv2.circle(img, (645, 417), BALL_R, 60 * k + (150 if lit else 0), -1, cv2.LINE_AA)
         return _fin(img)
 
@@ -150,6 +158,20 @@ def _object(draw: Callable[[np.ndarray, bool], None]) -> Frames:
         return _fin(img)
 
     return frames
+
+
+def _kept(frames: Frames) -> Frames:
+    """``frames`` of a still object (``_object``): its frame changes only with the noise
+    (``i % 4``) and the light. Each of the 8 frames is made one time. The frames are read-only:
+    a write raises an error, which ``TeeWatcher.feed`` logs and changes into the state "dark"."""
+
+    @functools.lru_cache(maxsize=8)
+    def kept(noise_seed: int, lit: bool) -> np.ndarray:
+        frame = frames(noise_seed, lit)
+        frame.flags.writeable = False
+        return frame
+
+    return lambda i, lit: kept(i % 4, lit)
 
 
 def _disc(r: int) -> Frames:
@@ -185,14 +207,14 @@ SMALL_OBJECTS: list[tuple[str, Frames]] = [
 
 @pytest.mark.parametrize(("name", "frames"), SMALL_OBJECTS, ids=[n for n, _ in SMALL_OBJECTS])
 def test_small_objects_are_not_a_ball_with_a_reference_radius(name: str, frames: Frames) -> None:
-    states, _, _ = _feed(TeeWatcher(config(ball_r_ref_px=REF)), frames)
+    states, _, _ = _feed(TeeWatcher(config(ball_r_ref_px=REF)), _kept(frames))
     assert "placed" not in states, name
     assert "moving" not in states, name
 
 
 @pytest.mark.parametrize("side", [13, 15, 17, 21, 25, 27, 31, 37, 41])
 def test_squares_fail_the_ring_test_also_without_a_reference(side: int) -> None:
-    states, _, _ = _feed(TeeWatcher(config()), _square(side))
+    states, _, _ = _feed(TeeWatcher(config()), _kept(_square(side)))
     assert "placed" not in states
 
 

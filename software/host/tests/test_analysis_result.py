@@ -22,6 +22,7 @@ import pytest
 
 from flopshot.analysis import ANALYSIS_VERSION, SETTINGS_VERSION, analyse_record, record_input
 from flopshot.analysis.detect.classic import DETECTOR_VERSION
+from flopshot.analysis.quality import FLAG_NAMES
 from flopshot.analysis.result import (
     NO_VALUE_ERROR,
     current_versions,
@@ -207,8 +208,11 @@ def test_the_cameras_times_and_ball_at_rest_come_from_the_steps(analysed) -> Non
     assert times["flash_us"] == expected and len(expected) >= 2
     assert all(isinstance(t, int) for t in times["flash_us"])
     assert times["launch_us"] == pytest.approx(result.fit.launch_us)
-    # The club step (task V6-T1) does not exist: no impact time.
-    assert times["impact_us"] is None and times["impact_utc"] is None
+    # The club step (task V6-T2): the impact is 195 us before the launch. The synthetic
+    # record input has no sound delay (task V5-T1): no microphone difference.
+    assert times["impact_us"] == pytest.approx(result.club.impact_us)
+    assert times["impact_us"] == pytest.approx(result.fit.launch_us - 195.0)
+    assert (times["impact_utc"] is None) == (record.clock is None)
     assert times["mic_difference_us"] is None
     assert times["duration_ms"] == 123
     rest = obj["ball_at_rest"]
@@ -229,8 +233,19 @@ def test_radar_comparison_and_quality_without_their_steps(analysed) -> None:
     for key in RADAR_KEYS:
         assert obj["radar"][key]["status"] == "none"
     assert obj["comparison"] == {"radar_ball_difference": None, "radar_club_difference": None}
-    # Task V4-T5 adds the flags: no flag examined yet.
-    assert obj["quality"] == {"examined": [], "flags": []}
+    # Task V4-T5: each flag of section 10.1 is examined; the flags that apply are in "flags",
+    # with the fields of section 12.6, and each is in "examined".
+    assert obj["quality"]["examined"] == list(FLAG_NAMES)
+    flags = obj["quality"]["flags"]
+    assert flags == [
+        {"name": f.name, "keys": list(f.keys), "value": f.value, "text": f.text}
+        for f in result.quality.flags
+    ]
+    names = [f["name"] for f in flags]
+    # The synthetic calibration: a session calibration on the mat, no movement check.
+    assert "movement_not_known" in names and "level_not_confirmed" in names
+    assert names == [n for n in FLAG_NAMES if n in names]
+    assert check_analysis_object(obj) == []
 
 
 def test_a_radar_value_of_the_input_is_measured_without_confidence(analysed) -> None:

@@ -2,9 +2,9 @@
 
 - ``default``: the rig of the model (vision-frames.md section 14: camera B parallel to camera A,
   0.10 m toward the target), the unit placed with ``place_unit`` (camera A 0.10 m above the mat,
-  opposite the reference point), and the firmware default pattern: 3 flashes, 12 us wide,
-  1500 us apart (vision-design.md assumption A4). 1 flash before the impact and 2 after it, as
-  ``flopshot-synth session``.
+  opposite the reference point), and the firmware default pattern until 12 December 2026
+  (firmware 0.6.0 and earlier): 3 flashes, 12 us wide, 1500 us apart (vision-design.md
+  assumption A4). 1 flash before the impact and 2 after it.
 - ``study``: the camera arrangement that the owner decided on 10 December 2026 (baseline
   0.25 m, the cameras turned toward each other: the axes cross 0.60 m in front of the centre of
   the baseline, 11.8 degrees for each camera; camera-geometry-study.md revision 2), the
@@ -14,10 +14,12 @@
 - ``study-7``: the same arrangement and the alternative pattern of the study: 7 flashes,
   2000 us apart, 2 before the impact and 5 after it.
 
-The owner has not accepted a flash pattern yet. Thus ``default`` is the default profile. The two
-study patterns are in the range of the exposure calculation of docs/safety.md section 2.4
-(8 flashes or fewer, 1500 us or more apart). ``SAFETY_FLASHES_MAX`` and ``SAFETY_PERIOD_MIN_US``
-are the limits of that range: a set must not make a pattern outside it.
+The owner tests the pattern of 8 flashes first (12 December 2026). Thus ``study`` is the default
+profile (``DEFAULT_PROFILE``). The set names and the session names of the profile ``default``
+have no profile text (``PLAIN_NAME_PROFILE``): the names of the sessions of the manifest
+stay. The two study patterns are in the range of the exposure calculation of docs/safety.md
+section 2.4 (8 flashes or fewer, 1500 us or more apart). ``SAFETY_FLASHES_MAX`` and
+``SAFETY_PERIOD_MIN_US`` are the limits of that range: a set must not make a pattern outside it.
 
 ``unit(profile, distance_m, scale, along_m)`` gives the rig and the session geometry.
 ``along_m`` (None: the placement of the profile) puts camera A at this position along the
@@ -113,7 +115,10 @@ PROFILES: dict[str, Profile] = {
         note="The alternative pattern of camera-geometry-study.md section 7.4. " + _STUDY_NOTE,
     ),
 }
-DEFAULT_PROFILE = "default"
+#: The profile that ``flopshot-synth sets`` and ``jobs`` use if no profile is given.
+DEFAULT_PROFILE = "study"
+#: The profile whose set names and session names have no ``-<profile>`` at the end.
+PLAIN_NAME_PROFILE = "default"
 
 
 def unit(

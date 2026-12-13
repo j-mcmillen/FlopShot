@@ -26,8 +26,10 @@ from dataclasses import dataclass
 #: of 0.3.2; the launch window of the fit uses ``Association.flashes_at_rest_range``. 0.5.2: the
 #: 8 flashes of the study profile (1750 us apart, pull request #170): ``search_budget`` 400 to
 #: 900 and ``lines_evaluated_max`` 300 to 500 (the search of perfect detections needs up to 539
-#: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7).
-SETTINGS_VERSION = "0.5.2"
+#: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7). 0.6.0: the club step
+#: (task V6-T2); contact_half_us 225 -> 195. 0.7.0: the values of the quality flags (section
+#: 10.1, task V4-T5).
+SETTINGS_VERSION = "0.7.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,8 +129,11 @@ class AnalysisSettings:
     #: (``ambiguous``).
     ambiguity_score: float = 1.0
     #: Step 5: the impact time of the microphone gives the launch time: impact time + this
-    #: value (half the contact time, assumption A9 of section 8.6) (us).
-    contact_half_us: float = 225.0
+    #: value (us). The fit uses the same value for ``FitChecks.mic_launch_difference_us``. The
+    #: time from the impact to the launch is ``T e / (1 + e)``: 181 to 206 us for the contact
+    #: model of section 8.6 (assumption A9). 195 us since task V6-T2 (was 225 us, half the
+    #: contact time); the same value as ``impact_before_launch_us``.
+    contact_half_us: float = 195.0
     #: Step 5: the standard uncertainty of the launch time from the microphone (us). The step
     #: uses the window +-2 x this value.
     impact_sigma_us: float = 300.0
@@ -137,9 +142,11 @@ class AnalysisSettings:
     #: the path of the line gives a window of the launch time.
     rest_height_min_m: float = 0.018
     rest_height_max_m: float = 0.070
-    #: Step 5: the radar ball speed is a lower limit of the ball speed (the side radar measures
-    #: the part of the speed along its line of sight). A hypothesis below the radar speed by
-    #: more than this number of radar standard uncertainties is not selected.
+    #: Step 5: a hypothesis whose ball speed is below the radar ball speed by more than this
+    #: number of radar standard uncertainties is not selected. The radar ball speed of section
+    #: 8.10 is the full speed (the pass-by fit corrects for the direction); the step uses it
+    #: as a lower limit only, because the step cannot tell a direction error of the radar.
+    #: Also the factor of the flag ``radar_disagrees`` (section 10.1).
     radar_sigma_factor: float = 3.0
     #: Step 7: the largest distance of a pair from the epipolar line (px).
     epipolar_max_px: float = 2.0
@@ -228,3 +235,55 @@ class AnalysisSettings:
     #: designed mounting is at most 2.6 degrees (section 8.5).
     nominal_aim_sigma_deg: float | None = None
     nominal_level_sigma_deg: float | None = 3.0
+
+    # --- Step 6: club (section 8.6, task V6-T2) ---
+    #: The standard uncertainty of x and of y of a club point (px). The first value of the
+    #: design (section 8.6 step 4). The measured error of the club head detector (task V6-T1)
+    #: replaces it; never a value below the measured one.
+    club_point_sigma_px: float = 3.0
+    #: The method ``"ball_depth"`` puts a club point on the vertical plane through the ball at
+    #: rest along the target line (assumption A8, section 8.6 step 4). The standard
+    #: uncertainty of the offset of the club points from that plane at the ball (m): one value
+    #: for all the points.
+    club_depth_sigma_m: float = 0.020
+    #: The standard uncertainty of the change of that offset for each metre of distance of the
+    #: club point from the ball (m/m): the club arc leaves the plane. The club model gives
+    #: offset / distance with a standard deviation of 0.063 and at most 0.28 (section 15, A8).
+    club_depth_slope_sigma: float = 0.10
+    #: Without a session calibration the plane comes from the nominal orientation (section
+    #: 8.5): this uncertainty of its aim (degrees) adds to the slope (first value).
+    club_nominal_aim_sigma_deg: float = 5.0
+    #: A club observation with a smaller confidence is not used (the detector gives 0.1 for a
+    #: region with 2 or more club heads that it cannot separate).
+    club_confidence_min: float = 0.3
+    #: A club image is "before the impact" only if the leading edge of its box (the face side,
+    #: along the direction of the movement of the ball in the image) is more than this number
+    #: of radii of the ball at rest behind the centre of the ball at rest. After the impact the
+    #: face is ahead of the back of the ball.
+    club_before_margin_radii: float = 1.0
+    #: The smallest limit of the distance of a stereo club point in camera B from the epipolar
+    #: line of the club point in camera A (px). The limit is the larger of this value and
+    #: 4 sqrt(2) x ``club_point_sigma_px`` (the epipolar distance has the uncertainty of the
+    #: two points).
+    club_epipolar_max_px: float = 10.0
+    #: The spacing checks of section 8.6 step 3: the distance of the last club image from the
+    #: ball and the spacing of the club images must agree within this part of the spacing.
+    #: With 3 or more club points: the speeds of the two last intervals must agree within this
+    #: part of the larger speed, else the step uses the last 2 points only.
+    club_spacing_tolerance: float = 0.35
+    #: The time from the impact to the launch, ``T e / (1 + e)`` (us), and its standard
+    #: uncertainty: the club model gives a mean of 195 us and 199 us and a standard deviation
+    #: of 14.4 us and 16.9 us over the sets club-cover and two-images (section 8.6 step 7).
+    impact_before_launch_us: float = 195.0
+    impact_before_launch_sigma_us: float = 17.0
+
+    # --- Step 8: the quality flags (section 10.1, task V4-T5) ---
+    #: ``few_ball_images``: the fit uses fewer positions than this value.
+    flag_positions_min: int = 3
+    #: ``club_overlap``: the box of a club observation, made larger by this margin (px) on each
+    #: side, covers more than ``club_overlap_fraction`` of the area of the projected circle of
+    #: the fitted ball position at a flash after the launch.
+    club_overlap_margin_px: float = 2.0
+    club_overlap_fraction: float = 0.2
+    #: ``saturated``: a moving ball image that the fit uses has a larger saturated part.
+    saturated_fraction_max: float = 0.1

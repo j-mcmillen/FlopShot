@@ -8,10 +8,7 @@ from pathlib import Path
 import pytest
 from core_rig import S, reply
 from test_tee_core import TeeRig
-from ui_rig import (
-    UiRig,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -20,6 +17,8 @@ from flopshot.ui import fake, status, style
 from flopshot.ui import tee_settings as tee
 from flopshot.ui import tee_status as ts
 from flopshot.ui.keys import Action, KeyAction
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 #: The text of the firmware when a watch setting is refused (the reviewer's scene).
 REFUSED = "Refused: change the watch settings while the strobe is disarmed."

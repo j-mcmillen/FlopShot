@@ -14,11 +14,7 @@ import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 from test_core_safety import is_arm_command
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.__main__ import main
 from flopshot.core.app import SessionParams
@@ -30,13 +26,15 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
 
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
+
 
 @pytest.fixture(scope="module")
 def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out_dir = tmp_path_factory.mktemp("sets")
     args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
     assert synth_main(args) == 0
-    (folder,) = (out_dir / "default" / "full-driver" / "0.60m").iterdir()
+    (folder,) = (out_dir / "study" / "full-driver" / "0.60m").iterdir()
     return folder
 
 

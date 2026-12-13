@@ -284,8 +284,15 @@ static void test_settings(void)
     CHECK(settings_apply(&s, "auto_limit_s", "3600") == NULL && s.auto_limit_s == 3600);
     CHECK(settings_apply(&s, "auto_limit_s", "3601") != NULL && s.auto_limit_s == 3600);
     CHECK(settings_index("auto_limit_s") >= 0 && settings_index("nothing") < 0);
-    /* 0.6.0: mic_blank_after_us, default 1500 (the value of 0.5.0), 0 to 20000, at any time. */
-    CHECK(s.mic_blank_after_us == 1500);
+    /* 0.6.0: mic_blank_after_us, 0 to 20000, at any time. 0.6.1: default 0 (0.6.0: 1500, the value of 0.5.0). */
+    CHECK(s.mic_blank_after_us == 0);
+    /* 0.6.1: mic_blank, default 0 (the microphone is not blanked), 0 or 1, at any time. */
+    CHECK(s.mic_blank == 0);
+    CHECK(settings_apply(&s, "mic_blank", "1") == NULL && s.mic_blank == 1);
+    CHECK(settings_apply(&s, "mic_blank", "2") != NULL && s.mic_blank == 1);
+    CHECK(settings_apply(&s, "mic_blank", "0") == NULL && s.mic_blank == 0);
+    CHECK(settings_check_when("mic_blank", false, true) == NULL);   /* not a watch setting */
+    CHECK(settings_index("mic_blank") == settings_index("mic_blank_after_us") + 1);
     CHECK(settings_apply(&s, "mic_blank_after_us", "0") == NULL && s.mic_blank_after_us == 0);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20000") == NULL && s.mic_blank_after_us == 20000);
     CHECK(settings_apply(&s, "mic_blank_after_us", "20001") != NULL && s.mic_blank_after_us == 20000);
@@ -294,18 +301,19 @@ static void test_settings(void)
     char line[200];
     CHECK(settings_line(&s, (size_t)settings_index("mic_blank_after_us"), line, sizeof(line)) &&
           strstr(line, "(0 to 20000)") != NULL);
-    /* The JSON of the defaults is the same text as the example session (controller-link.md 7.3, 7.7). */
+    /* The JSON of the defaults. The example session (controller-link.md 7.3, 7.7) has the settings of 0.6.0:
+     * 3 flashes, 1500 us apart, mic_blank_after_us 1500 and no mic_blank. */
     settings_defaults(&s);
     jsonw_t w;
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_json(&w, &s);
-    CHECK_STR(s_buf, "{\"flash_count\":3,\"flash_width_us\":12,\"flash_period_us\":1500,\"flash_delay_us\":200,"
+    CHECK_STR(s_buf, "{\"flash_count\":8,\"flash_width_us\":12,\"flash_period_us\":1750,\"flash_delay_us\":200,"
                      "\"camera_sync\":\"strobe\",\"camera_delay_us\":2000,\"shutter_timeout_us\":20000,"
                      "\"shutter_open_level\":0,\"trigger_high_us\":1000,\"radar_enable\":1,\"radar_threshold\":6.0,"
                      "\"radar_blocks\":3,\"mic_enable\":1,\"mic_wait_ms\":50,\"radar_pre_ms\":50,"
                      "\"radar_post_ms\":100,\"lockout_ms\":500,\"auto_limit_s\":3600,\"watch_hz\":0,"
                      "\"watch_flash_div\":0,\"watch_flash_width_us\":12,\"ball_gate\":0,\"ball_hold_s\":120,"
-                     "\"mic_blank_after_us\":1500}");
+                     "\"mic_blank_after_us\":0,\"mic_blank\":0}");
     jsonw_init(&w, s_buf, sizeof(s_buf));
     settings_ranges_json(&w);
     CHECK(strstr(s_buf, "\"flash_count\":[1,16]") != NULL);
@@ -314,7 +322,7 @@ static void test_settings(void)
     CHECK(strstr(s_buf, "\"auto_limit_s\":[0,3600]") != NULL);
     CHECK(strstr(s_buf, "\"watch_hz\":[0,20],\"watch_flash_div\":[0,20],\"watch_flash_width_us\":[1,40],"
                         "\"ball_gate\":[0,1],\"ball_hold_s\":[10,600]") != NULL);
-    CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000]}") != NULL);   /* 0.6.0 */
+    CHECK(strstr(s_buf, "\"ball_hold_s\":[10,600],\"mic_blank_after_us\":[0,20000],\"mic_blank\":[0,1]}") != NULL);   /* 0.6.1 */
     CHECK(strlen(s_buf) <= SETTINGS_RANGES_JSON_MAX);
     printf("settings ranges JSON: %zu characters (limit %u)\n", strlen(s_buf), SETTINGS_RANGES_JSON_MAX);
     /* Worst case of the settings object: every number with 10 digits. */
@@ -666,6 +674,8 @@ static void test_lines(void)
     /* A realistic shot record (the example session) has the version 1 fields and the new fields. */
     memset(&r, 0, sizeof(r));
     settings_defaults(&r.set);
+    r.set.flash_count = 3;          /* the example session has the pattern of 3 flashes, 1500 us apart */
+    r.set.flash_period_us = 1500;
     r.id = 1;
     r.trigger = TRIG_RADAR;
     r.t_trigger_us = r.t_radar_us = 41203311;
@@ -1511,6 +1521,63 @@ static void test_evring_split(void)
     CHECK(n == 28 && na == 6 && nb == 6 && a[5] == 109 && bl[5] == 217);
 }
 
+/* 0.6.1: blank_mic_end_call(). blank.c calls it at each blank_end_after_strobe(); blank_begin() calls
+ * blank_mic_begin() only with mic_blank 1. No host test compiles blank.c (it needs ESP-IDF), so the rule is tested
+ * here with the pure functions: two overlapping flash calls A and B, each with mic_blank 0 or 1. */
+static void test_blank_mic_overlap(void)
+{
+    const int64_t T0 = 70000000;
+    const uint32_t W = 12;
+    blank_mic_t b;
+
+    /* No window since start-up: nothing to finish. */
+    blank_mic_init(&b);
+    CHECK(!blank_mic_open(&b));
+    CHECK(!blank_mic_end_call(&b, true, T0, T0 + W, T0 + 50));
+    CHECK(!blank_mic_open(&b) && blank_mic_end_us(&b) == INT64_MIN);
+
+    /* A begins at T0, B at T0 + 100. mic_blank of (A, B): (1, 0), (0, 1), (1, 1). The end of a call does not know
+     * its call, so the order of the two ends is the same for the pure logic: the first end, then the second. */
+    for (int order = 0; order < 3; order++) {
+        bool a_on = order != 1, b_on = order != 0;
+        blank_mic_init(&b);
+        if (a_on) blank_mic_begin(&b, T0, 300);
+        if (b_on) blank_mic_begin(&b, T0 + 100, 300);
+        CHECK(blank_mic_open(&b));
+        CHECK(blank_mic_check(&b, T0 + 5000) == BLANK_MIC_WHOLE);          /* open end */
+        /* The first end finishes the window (also if its call had mic_blank 0: the open end has no other end). */
+        CHECK(!blank_mic_end_call(&b, true, T0 + 1000, T0 + 1000 + W, T0 + 1100));
+        CHECK(!blank_mic_open(&b));
+        int64_t end1 = blank_mic_end_us(&b);
+        CHECK(end1 == T0 + 1000 + W + 300);
+        CHECK(blank_mic_check(&b, end1) == BLANK_MIC_WHOLE && blank_mic_check(&b, end1 + 1) == BLANK_MIC_NO);
+        /* The second end (a later flash) does not change the finished window. */
+        CHECK(!blank_mic_end_call(&b, true, T0 + 3000, T0 + 3000 + W, T0 + 3100));
+        CHECK(blank_mic_end_us(&b) == end1);
+        CHECK(blank_mic_check(&b, T0 + 3000 + W) == BLANK_MIC_NO);
+    }
+
+    /* (0, 0) after a finished per-flash window with a late start: the late start counts once (the open end), the
+     * two ends with mic_blank 0 do not change the window and do not count. */
+    const int64_t A = T0 + 700;
+    b = blank_seq(T0, A, 300, 8, W, 1750);
+    CHECK(blank_mic_end_call(&b, true, A + 350, A + 350 + 7 * 1750 + W, T0 + 15000));
+    CHECK(!blank_mic_open(&b) && b.plan && b.hi_us == A + 350);
+    blank_mic_t done = b;
+    int64_t end2 = blank_mic_end_us(&b);
+    CHECK(end2 == A + 350 + 7 * 1750 + W + 300);
+    CHECK(!blank_mic_end_call(&b, true, T0 + 40900, T0 + 40900 + 7 * 1750 + W, T0 + 55000));   /* 0.6.0: count */
+    CHECK(!blank_mic_end_call(&b, false, 0, 0, T0 + 56000));
+    CHECK(b.plan && b.hi_us == done.hi_us && b.until_us == done.until_us && blank_mic_end_us(&b) == end2);
+    CHECK(blank_mic_check(&b, T0 + 40900) == BLANK_MIC_NO);
+
+    /* A per-flash window with an open end and a start in the slack: the end gives the result of blank_mic_finish(). */
+    b = blank_seq(T0, A, 0, 8, W, 1750);
+    CHECK(!blank_mic_end_call(&b, true, A + 30, A + 30 + 7 * 1750 + W, T0 + 15000));
+    CHECK(!blank_mic_open(&b) && b.hi_us == A + BLANK_SLACK_US);
+    CHECK(blank_mic_end_us(&b) == A + BLANK_SLACK_US + 7 * 1750 + W);
+}
+
 int main(int argc, char **argv)
 {
     s_lines = (argc > 1) ? fopen(argv[1], "w") : NULL;
@@ -1534,6 +1601,7 @@ int main(int argc, char **argv)
     test_drift();
     test_sort();
     test_blank_mic();
+    test_blank_mic_overlap();
     test_evring_split();
     if (s_lines != NULL) fclose(s_lines);
     printf("%d checks passed, %d failed\n", s_pass, s_fail);
