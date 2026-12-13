@@ -156,28 +156,35 @@ def table_causes(shots: list[dict[str, str]], out: Path | None) -> None:
         "no two-camera result",
         "outside a limit",
         "only HLA: sigma",
-        "only HLA: flag",
+        "only HLA: a flag",
         "only VLA",
-        "only BS: sigma",
-        "only BS: flag",
-        "several, with a flag",
-        "several, sigma only",
+        "only BS",
+        "BS VLA HLA: few_ball_images",
+        "BS VLA HLA: radius_contradiction",
+        "BS VLA HLA: sigma and few_ball_images",
+        "several: sigma only",
+        "other",
     ]
 
     def col(cat: str) -> str:
+        """The column of a category (the table `causes_detail` keeps the category)."""
         if cat in cols[:3]:
             return cat
         if cat.startswith("only HLA"):
-            return "only HLA: flag"
+            return "only HLA: a flag"
         if cat.startswith("only VLA"):
             return "only VLA"
-        if cat == "only BS: sigma":
-            return cat
         if cat.startswith("only BS"):
-            return "only BS: flag"
-        if any(c in cat for c in CAUSE_KEYS) or "no cause" in cat:
-            return "several, with a flag"
-        return "several, sigma only"
+            return "only BS"
+        if "radius_contradiction" in cat:
+            return "BS VLA HLA: radius_contradiction"
+        if "few_ball_images" in cat and "sigma" in cat:
+            return "BS VLA HLA: sigma and few_ball_images"
+        if "few_ball_images" in cat:
+            return "BS VLA HLA: few_ball_images"
+        if not any(c in cat for c in CAUSE_KEYS) and "no cause" not in cat:
+            return "several: sigma only"
+        return "other"
 
     rows = []
     detail = Counter()
@@ -349,11 +356,26 @@ def geom(s: dict[str, Any]) -> dict[str, float | None]:
     }
 
 
-def again(s: dict[str, Any], floor: float) -> dict[str, Any] | None:
+def again(s: dict[str, Any], floor: float, sigma: float | None = None) -> dict[str, Any] | None:
+    """The result of steps 3 to 5 again (collect.py) with this floor, and with the detector
+    uncertainty replaced by ``sigma`` (``None``: the detector uncertainty of the run)."""
     for a in s.get("again", []):
-        if abs(a["floor_px"] - floor) < 1e-9:
+        sg = a.get("sigma_px")
+        if abs(a["floor_px"] - floor) < 1e-9 and ((sg is None) == (sigma is None)) and (sigma is None or abs(sg - sigma) < 1e-9):
             return a
     return None
+
+
+#: The variants of the calculation of option (a): (name, floor, sigma).
+VARIANTS = (
+    ("floor 0.25 (the run)", 0.25, None),
+    ("floor 0.15", 0.15, None),
+    ("floor 0.10", 0.10, None),
+    ("floor 0.05", 0.05, None),
+    ("no floor", 0.0, None),
+    ("fixed 0.10 px", 0.0, 0.10),
+    ("fixed 0.05 px", 0.0, 0.05),
+)
 
 
 def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None) -> None:
@@ -372,7 +394,7 @@ def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                 t, g = s["terms"], geom(s)
                 hv = s["values"]["hla_deg"]
                 err = None if hv.get("value") is None else hv["value"] - s["truth"]["hla_deg"]
-                a10 = again(s, 0.10)
+                a05 = again(s, 0.0, 0.05)
                 rows.append(
                     [
                         p, st, s["record"], fmt(s["truth"]["ball_speed_mps"], 1),
@@ -380,7 +402,7 @@ def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                         fmt(g["range_m"], 3), fmt(g["gamma_deg"], 1), fmt(g["sd_z_mm"], 3), fmt(g["err_z_rms_mm"], 3),
                         fmt(g["csig_mean_px"], 3), fmt(g["centre_err_rms_px"], 3),
                         fmt(t["hla_fit"], 3), fmt(t["aim"], 2), fmt(t["tilt"], 3), fmt(t["hla_sigma"], 3), hv.get("status"),
-                        fmt(err, 3), fmt(None if a10 is None else a10.get("hla_fit"), 3),
+                        fmt(err, 3), fmt(None if a05 is None else a05.get("hla_fit"), 3),
                     ]
                 )
     write(
@@ -390,7 +412,7 @@ def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
             "profile", "set", "record", "speed_mps", "n_fit", "flashes_after_impact", "visible_both", "span_ms",
             "path_mm", "range_m", "gamma_deg", "stated_sd_z_mm", "real_err_z_rms_mm", "detector_sigma_px",
             "real_centre_err_rms_px", "hla_fit_deg", "aim_deg", "tilt_deg", "hla_sigma_deg", "hla_status",
-            "hla_error_deg", "hla_fit_floor_0.10_deg",
+            "hla_error_deg", "hla_fit_fixed_0.05_px_deg",
         ],
         rows,
     )
@@ -533,62 +555,87 @@ def table_depends(data: list[dict[str, Any]], out: Path | None) -> None:
     )
 
 
+def passes(s: dict[str, Any], a: dict[str, Any] | None) -> bool:
+    """The strict rule for a result of steps 3 to 5 again."""
+    if a is None or a.get("method") != "stereo" or a.get("fit_status") != "ok" or a.get("hla") is None:
+        return False
+    if any(a["status"][k] != "measured" for k in KEYS):
+        return False
+    t = s["truth"]
+    eb = 100 * abs(a["speed"] - t["ball_speed_mps"]) / t["ball_speed_mps"]
+    return eb < 1.0 and abs(a["vla"] - t["vla_deg"]) < 0.5 and abs(a["hla"] - t["hla_deg"]) < 0.5
+
+
 def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None) -> None:
-    """Option (a), a calculation: steps 3 to 5 again with another floor of the centre
-    uncertainty. A shot passes the strict rule if it is a two-camera result, the three errors
-    are inside the targets, and the three statuses of the quality step are `measured`; the
-    flags of the run that are not in the causes cannot limit these three values."""
+    """Option (a), a calculation: steps 3 to 5 again with another uncertainty of the ball
+    centres, on the same association. A shot passes if it is a two-camera result, the three
+    errors are inside the targets, and the three statuses of the quality step (section 10.3
+    with the causes) are `measured`. The flags of the run that are not causes do not limit
+    these three values (`few_ball_images` without `ambiguous`, `saturated`, the warnings).
+    "worst": the largest error of a `measured` value, in targets (error / target)."""
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
             for st in SETS:
                 g = [s for s in data if s["d"] == d and s["profile"] == p and s["set_name"] == st]
+                if not g:
+                    continue
                 now = sum(1 for s in g if shots[key_of(s)]["inside_b"] == "yes")
                 row = [d, p, st, len(g), now]
-                for fl in (0.25, 0.15, 0.10, 0.05):
+                for _name, fl, sg in VARIANTS:
                     n_pass, worst = 0, 0.0
                     for s in g:
-                        a = again(s, fl)
-                        if a is None or a.get("method") != "stereo" or a.get("fit_status") != "ok" or a.get("hla") is None:
-                            continue
-                        if any(a["status"][k] != "measured" for k in KEYS):
+                        a = again(s, fl, sg)
+                        n_pass += passes(s, a)
+                        if a is None or a.get("hla") is None or a.get("method") != "stereo":
                             continue
                         t = s["truth"]
-                        eb = 100 * abs(a["speed"] - t["ball_speed_mps"]) / t["ball_speed_mps"]
-                        ev = abs(a["vla"] - t["vla_deg"])
-                        eh = abs(a["hla"] - t["hla_deg"])
-                        if eb < 1.0 and ev < 0.5 and eh < 0.5:
-                            n_pass += 1
-                        worst = max(worst, eh / 0.5, ev / 0.5, eb / 1.0)
+                        if a["status"]["hla_deg"] == "measured":
+                            worst = max(worst, abs(a["hla"] - t["hla_deg"]) / 0.5)
+                        if a["status"]["vla_deg"] == "measured":
+                            worst = max(worst, abs(a["vla"] - t["vla_deg"]) / 0.5)
+                        if a["status"]["ball_speed_mps"] == "measured":
+                            worst = max(worst, 100 * abs(a["speed"] - t["ball_speed_mps"]) / t["ball_speed_mps"])
                     row += [n_pass, fmt(worst, 3)]
                 rows.append(row)
-    write(
-        out,
-        "floor_option",
-        ["distance_m", "profile", "set", "shots", "pass_now", "pass_floor_0.25", "worst_measured_0.25", "pass_floor_0.15", "worst_measured_0.15", "pass_floor_0.10", "worst_measured_0.10", "pass_floor_0.05", "worst_measured_0.05"],
-        rows,
-    )
-    # The honesty of the stated fit uncertainty for each floor (0.7 m and 0.5 m, HLA).
+    head = ["distance_m", "profile", "set", "shots", "pass_now"]
+    for name, _fl, _sg in VARIANTS:
+        head += [f"pass, {name}", f"worst, {name}"]
+    write(out, "floor_option", head, rows)
+    # The honesty of the stated fit uncertainty of the HLA for each variant.
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
-            for fl in (0.25, 0.15, 0.10, 0.05, 0.0):
-                errs, sigs = [], []
+            for name, fl, sg in VARIANTS:
+                errs, sigs, over = [], [], 0
                 for s in data:
                     if s["d"] != d or s["profile"] != p:
                         continue
-                    a = again(s, fl)
+                    a = again(s, fl, sg)
                     if a is None or a.get("method") != "stereo" or a.get("fit_status") != "ok" or not a.get("hla_fit"):
                         continue
                     errs.append(a["hla"] - s["truth"]["hla_deg"])
                     sigs.append(a["hla_fit"])
-                rows.append([d, p, fmt(fl, 2), *honesty_row(errs, sigs)])
+                    over += (a.get("hla_sigma") or 0) > 0.25
+                rows.append([d, p, name, *honesty_row(errs, sigs), over])
     write(
         out,
         "floor_honesty",
-        ["distance_m", "profile", "floor_px", "shots", "rms_error_deg", "rms_fit_sigma_deg", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma"],
+        ["distance_m", "profile", "variant", "shots", "rms_error_deg", "rms_fit_sigma_deg", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma", "hla_sigma_over_0.25"],
         rows,
     )
+
+
+def table_chi2(data: list[dict[str, Any]], out: Path | None) -> None:
+    """The evidence inside the analysis: the chi-square of the fit per degree of freedom. With
+    an honest position covariance its mean is 1; its square root is the ratio of the scatter of
+    the positions about the path to the stated scatter."""
+    rows = []
+    for d in ("0.70", "0.50"):
+        for p in PROFILES:
+            c = [s["fit"]["chi2_per_dof"] for s in data if s["d"] == d and s["profile"] == p and is_two(s) and s["fit"].get("chi2_per_dof") is not None]
+            rows.append([d, p, len(c), fmt(sum(c) / len(c) if c else None, 4), fmt(quantile(c, 0.5), 4), fmt(quantile(c, 0.95), 4), fmt(max(c) if c else None, 3), fmt(math.sqrt(sum(c) / len(c)) if c else None, 3)])
+    write(out, "fit_chi2", ["distance_m", "profile", "fits", "mean_chi2_per_dof", "median", "p95", "max", "sqrt_mean"], rows)
 
 
 def table_centres(data: list[dict[str, Any]], out: Path | None) -> None:
@@ -611,15 +658,15 @@ def table_centres(data: list[dict[str, Any]], out: Path | None) -> None:
                         sz.append(ps["sd_mm"][2])
             rows.append(
                 [
-                    d, p, len(sg), fmt(rms(e), 3), fmt(quantile([abs(x) for x in e], 0.95), 3), fmt(max(abs(x) for x in e), 3),
-                    fmt(quantile(sg, 0.5), 3), fmt(max(sg), 3), len(ez), fmt(rms(ez), 3), fmt(rms(sz), 3),
+                    d, p, len(sg), fmt(rms(e), 3), fmt(quantile([abs(x) for x in e], 0.95), 3), fmt(max((abs(x) for x in e), default=None), 3),
+                    fmt(quantile(sg, 0.5), 3), pct(sum(1 for x in sg if x > 0.25), len(sg)), fmt(max(sg, default=None), 3), len(ez), fmt(rms(ez), 3), fmt(rms(sz), 3),
                     fmt(None if not sz else rms(ez) / rms(sz), 3),
                 ]
             )
     write(
         out,
         "centres",
-        ["distance_m", "profile", "images", "centre_err_rms_px", "centre_err_p95_px", "centre_err_max_px", "detector_sigma_median_px", "detector_sigma_max_px", "positions", "depth_err_rms_mm", "stated_depth_sd_rms_mm", "ratio"],
+        ["distance_m", "profile", "images", "centre_err_rms_px", "centre_err_p95_px", "centre_err_max_px", "detector_sigma_median_px", "pct_detector_sigma_over_floor", "detector_sigma_max_px", "positions", "depth_err_rms_mm", "stated_depth_sd_rms_mm", "ratio"],
         rows,
     )
 
@@ -653,6 +700,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         table_depends(data, out)
         table_centres(data, out)
         table_floor(data, by_key, out)
+        table_chi2(data, out)
     return 0
 
 

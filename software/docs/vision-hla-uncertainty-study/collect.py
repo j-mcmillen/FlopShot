@@ -38,6 +38,9 @@ import numpy as np
 #: The floors of the centre uncertainty (px) of the calculation of step 3. 0.25 is the value
 #: of the analysis (settings 0.7.0): its row must give the same HLA uncertainty as the run.
 FLOORS = (0.25, 0.15, 0.10, 0.05, 0.0)
+#: The fixed centre and radius uncertainties (px) of the calculation (floor 0): the uncertainty
+#: of the detector is replaced by this value for each moving ball image.
+SIGMAS = (0.10, 0.05)
 
 _SESSIONS: dict[str, Any] = {}
 
@@ -58,8 +61,22 @@ def _f(v: Any) -> float | None:
     return x if math.isfinite(x) else None
 
 
-def _again(res: Any, inp: Any, floor: float) -> dict[str, Any]:
-    """Steps 3 to 5 again with another floor of the centre uncertainty (same association)."""
+def _with_sigma(association: Any, sigma: float) -> Any:
+    """The association with the uncertainty of each moving ball image (centre and radius) set
+    to ``sigma`` (px). The ball at rest keeps its values."""
+
+    def im(image: Any) -> Any:
+        return replace(image, obs=replace(image.obs, centre_sigma_px=sigma, r_sigma_px=sigma))
+
+    moving = {c: tuple(im(i) for i in imgs) for c, imgs in association.moving.items()}
+    pairs = tuple(replace(p, a=im(p.a), b=im(p.b)) for p in association.pairs)
+    return replace(association, moving=moving, pairs=pairs)
+
+
+def _again(res: Any, inp: Any, floor: float, sigma: float | None = None) -> dict[str, Any]:
+    """Steps 3 to 5 again with another floor of the centre uncertainty (same association).
+    ``sigma``: also set the uncertainty that the detector reports for each moving image to this
+    value (with the floor 0 the uncertainty is then exactly ``sigma``)."""
     from flopshot.analysis import pipeline
     from flopshot.analysis.calibration import applicable_session_calibration
     from flopshot.analysis.fit import fit, nominal_r_unit_fixture
@@ -71,7 +88,8 @@ def _again(res: Any, inp: Any, floor: float) -> dict[str, Any]:
     cam = inp.camera_calibration
     ses = applicable_session_calibration(cam, inp.session_calibration)
     sizes = {"a": (1280, 800), "b": (1280, 800)}
-    pos = position(res.association, cam, ses, image_sizes=sizes, settings=settings)
+    association = res.association if sigma is None else _with_sigma(res.association, sigma)
+    pos = position(association, cam, ses, image_sizes=sizes, settings=settings)
     level = None if ses is None else ses.R_unit_fixture[:, 2]
     nominal = nominal_r_unit_fixture(cam.R_unit_cam_b, cam.t_unit_cam_b)
     record = inp.record
@@ -99,6 +117,7 @@ def _again(res: Any, inp: Any, floor: float) -> dict[str, Any]:
         "status": {k: q.values[k].status for k in ("ball_speed_mps", "vla_deg", "hla_deg")},
         "causes": [c.name for c in q.causes],
         "floor_px": floor,
+        "sigma_px": sigma,
         "method": pos.method,
         "n_moving": len(pos.moving),
         "fit_status": bf.status,
@@ -234,14 +253,26 @@ def one(task: tuple[str, int]) -> dict[str, Any]:
             }
         )
     out["positions"] = pos_out
-    out["again"] = [_again(res, inp, fl) for fl in FLOORS] if bf is not None else []
+    out["again"] = []
+    if bf is not None:
+        out["again"] = [_again(res, inp, fl) for fl in FLOORS]
+        out["again"] += [_again(res, inp, 0.0, sg) for sg in SIGMAS]
     return out
+
+
+def _init() -> None:
+    """One thread of OpenCV in each process (the computer is shared; the results are the same,
+    `make_tables.py` compares the status of each value with `shots.csv`)."""
+    import cv2
+
+    cv2.setNumThreads(1)
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--every", type=int, default=1, help="only the records 1, 1 + k, 1 + 2k, ...")
     ap.add_argument("sessions", nargs="+")
     args = ap.parse_args(argv)
     from flopshot.storage.reader import read_session
@@ -249,10 +280,10 @@ def main(argv: list[str] | None = None) -> int:
     tasks = []
     for s in args.sessions:
         d = read_session(Path(s))
-        tasks += [(str(Path(s)), r.number) for r in d.records]
+        tasks += [(str(Path(s)), r.number) for r in d.records if (r.number - 1) % args.every == 0]
     out = Path(args.out)
     done = 0
-    with out.open("w", encoding="utf-8") as fh, Pool(args.jobs) as pool:
+    with out.open("w", encoding="utf-8") as fh, Pool(args.jobs, initializer=_init) as pool:
         for row in pool.imap_unordered(one, tasks, chunksize=4):
             fh.write(json.dumps(row) + "\n")
             fh.flush()
