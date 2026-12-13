@@ -12,7 +12,8 @@ of 0.25 px.
 Method: a least-squares fit of a model image of a lit sphere to the pixels of the ball image,
 from the circle of step 5. The model is the image of a sphere through a pinhole camera:
 
-- The camera: the lens of the camera calibration (``DetectContext.camera_model``), with its
+- The camera: the lens of ``DetectContext.camera_model`` (the camera calibration, or the
+  default lens that the pipeline gives without a camera calibration, section 11.4), with its
   distortion. Without it, the nominal lens for the size of the image (``FOCAL_NOMINAL_PX`` x
   width / 1280, the principal point at the centre of the image, no distortion). The result
   depends on the lens: on ``flopshot.synth`` frames at 0.5 m, a focal length 5 % wrong moves a

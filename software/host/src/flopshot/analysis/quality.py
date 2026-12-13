@@ -23,7 +23,7 @@ The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusC
 
 - ``one_camera``: the method ``radius`` (one camera) for BS, VLA and HLA (sections 5 and 9.5;
   owner decision of 12 December 2026, section 10.3).
-- ``no_camera_calibration``: the nominal lens (``BallPositions.nominal_lens``, section 11.4)
+- ``no_camera_calibration``: the default lens (``BallPositions.nominal_lens``, section 11.4)
   for BS, VLA and HLA.
 - ``no_session_calibration``: the nominal orientation (section 11.3) for VLA and HLA.
 - ``few_ball_images``: an ambiguous association (``Association.ambiguous`` or
@@ -445,7 +445,7 @@ def with_club(
 
     - ``one_camera`` (``estimated``): the method ``ball_depth`` (one camera, the depth of the
       ball at rest, assumption A8).
-    - ``no_camera_calibration`` (``estimated``): the nominal lens (section 11.4).
+    - ``no_camera_calibration`` (``estimated``): the default lens (section 11.4).
     - ``calibration_scale_not_known`` (``estimated``): the calibration does not give the
       uncertainty of its scale.
     - ``radar_disagrees`` (``estimated``): the rule of section 10.1 with the radar club speed
@@ -716,7 +716,7 @@ def flags_of(
             FlagResult(
                 "no_camera_calibration",
                 None,
-                "No camera calibration applies: the analysis uses the nominal lens.",
+                "No camera calibration applies: the analysis uses the default lens.",
                 _limits(keys, "estimated"),
                 _factors(keys, 0.5),
             )
