@@ -332,6 +332,29 @@ Tasks V3-T6 and V3-T7 give the movement check and the flag in each record. The a
 | `movement` | text | `"not_moved"`: the check found no turn and no tilt after the session calibration. `"moved"`: the check found a turn or a tilt. `"not_known"`: the frames did not show a background. `"not_run"`: no check was done for this record. |
 | `session_calibration_id` | text or `None` | The session calibration that the check used as its reference |
 
+### 6.8 Movement check method
+
+Task V3-T6 (issue #80), `flopshot.calibration.movement`. The check compares the background of a frame with light (a watch frame or the first frame of a shot) with the reference frames of the session calibration.
+
+**Orientation of the images.** The camera layer turns each frame of a camera with `rotation` 180 directly after the capture ([shot record format](shot-record-format.md), section 5.4). Thus the stored frames, the reference frames and the calibrations use the turned image. For a camera that is mounted upside down and has the correct `rotation`, the scene is upright in these images. The fixture solver refuses a camera that is not upright (`not_upright`, [coordinate frames](vision-frames.md), section 12).
+
+**The reference.** With the reference frames, the session calibration keeps for each camera its `rotation` and the image size (`reference_geometry`: `rotation`, `width_px`, `height_px`). The check compares them with the current frames:
+
+| Difference | Result | Reason |
+| --- | --- | --- |
+| The rotation of a camera is different (a missing rotation is 0; a value other than 0 or 180 is a difference) | `"not_known"`, never `"moved"` | `rotation_mismatch_<camera>` |
+| The size of the reference image, its recorded size or the size of the current image are different | `"not_known"` | `size_mismatch_<camera>` |
+| The camera calibration has another image size than the frames (no geometric region) | that camera is not compared | `calibration_size_mismatch_<camera>` |
+
+**The region of the background.** The mat and the floor near the unit are not background: they can move without a movement of the unit ([vision plan](vision-plan.md), section 4.5).
+
+- With the camera calibration and the session calibration: a pixel is background if its line of sight does not meet the floor (the plane of the mat, fixture Z = 0) at a horizontal distance of 1.5 m or less (`FLOOR_EXCLUDE_RADIUS_M`, first value, not measured in a real room) from the reference point of the fixture. The region is calculated on a grid of 4 px. This region follows the orientation of the image: it is correct for an upright image, a turned image or a tilted camera.
+- Without these calibrations (a caller that does not give them): the upper 0.59 of the image height (`FALLBACK_BACKGROUND_FRACTION`). This is correct only for an image with the scene upright, which the paragraph "Orientation of the images" gives for a correct `rotation`. In the synthetic arrangement (cameras 0.10 m above the mat, 0.6 m from the tee) the far edge of a mat of 1 m starts at 0.61 of the image height. The app gives the calibrations; the fixed part is a fallback only.
+
+**The shift.** In each camera: patches of 64 px of the high-pass image in the region, not near a bright (foreground) object, with texture. Each patch is matched in the current frame (search ± 80 px). A patch gives a shift along an axis only if the peak of the correlation is unique along that axis: each value 4 px or more from the peak, on the same line, is lower by 0.05 or more. (A patch with one straight edge, for example the top of a wall, matches equally well along the edge; without this rule the noise gave shifts of up to 4 px with no movement.) The shift of the camera is the median of the patches. A shift of 4 px or more in one camera with 3 or more matched patches is `"moved"` (a turn of 0.2 degrees gives approximately 5 px). A camera with 4 or more textured patches and a smaller shift gives `"not_moved"`. Else `"not_known"`.
+
+**Synthetic results** (`tests/test_calibration_movement.py`, 0.6 m, upright and turned by 180 degrees, geometric and fixed region): no movement with 5 noise seeds, a player at 0.55 m and at 0.40 m, the mat edge moved 5 cm: `"not_moved"`, shift 0 px. Turn 0.2, 0.3, 0.5 degrees: shift 5, 7, 12 px; tilt 0.3, 0.5 degrees: 7, 12 px: `"moved"`. All-zero frames, a missing camera, another size: `"not_known"`, no exception.
+
 ## 7. Detector interface
 
 ### 7.1 Interface
