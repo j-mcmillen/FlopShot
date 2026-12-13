@@ -1030,23 +1030,53 @@ def test_the_texts_of_the_app_in_the_report_have_no_folder_of_the_computer(
 
 
 def test_a_folder_is_found_with_each_path_separator() -> None:
-    """Review S1: a Windows folder in a text, with ``\\``, with ``/`` and as in a ``repr``."""
+    r"""Review S1: a Windows folder in a text, with ``\``, with ``/`` and as in a ``repr``. The
+    rest of the path after the folder gets ``/``: the report texts are the same on each
+    system. The texts here are fixed (no ``Path``): the test is the same on each system."""
     home = "C:\\Users\\Some Name"
     patterns = lt.folder_names({"<output>": home + "\\FlopShot\\live-time\\run", "<home>": home})
-    hide = lambda text: lt.hide_folders(text, patterns)  # noqa: E731
-    assert hide("write C:\\Users\\Some Name\\FlopShot\\live-time\\run\\played\\link.log") == (
-        "write <output>\\played\\link.log"
-    )
+
+    def hide(text: str) -> str:
+        return lt.hide_folders(text, patterns)
+
+    assert hide(
+        "write C:\\Users\\Some Name\\FlopShot\\live-time\\run\\played\\x\\link.log now"
+    ) == ("write <output>/played/x/link.log now")
     assert hide("C:/Users/Some Name/FlopShot/live-time/run/played") == "<output>/played"
-    assert hide("'C:\\\\Users\\\\Some Name\\\\Documents'") == "'<home>\\\\Documents'"
-    assert hide("C:\\Users\\Some Name") == "<home>" and hide("no folder") == "no folder"
+    assert hide("'C:\\\\Users\\\\Some Name\\\\Documents\\\\a.txt'") == "'<home>/Documents/a.txt'"
+    assert hide("(C:\\Users\\Some Name)") == "(<home>)"
+    assert hide("C:\\Users\\Some Name\\a, C:\\Users\\Some Name\\b") == "<home>/a, <home>/b"
+    # A text without the folder does not change, also with a path separator.
+    for text in ("no folder", "records\\0001_shot\\a.png", "D:\\Data\\x", "a/b \\ c", ""):
+        assert hide(text) == text
+    # Another folder whose name starts with the name of the folder is not the folder.
+    assert hide("C:\\Users\\Some Name2\\x") == "C:\\Users\\Some Name2\\x"
     assert lt.hide_folders({"a": ["C:/Users/Some Name/x", 3, None]}, patterns) == {
         "a": ["<home>/x", 3, None]
     }
+    posix = lt.folder_names({"<home>": "/home/someone", "<output>": "/home/someone/out"})
+    assert lt.hide_folders("cannot write /home/someone/out/played/x (/home/someone)", posix) == (
+        "cannot write <output>/played/x (<home>)"
+    )
+    assert lt.hide_folders("/home/someone-else/x", posix) == "/home/someone-else/x"
     # A root folder and a name without a folder are not replaced.
     assert lt.folder_names({"<root>": "/", "<none>": None}) == []
     relative = lt.folder_names({"<output>": "out"})
     assert lt.hide_folders(f"output in {Path('out').absolute()}", relative) == "output in <output>"
+    assert lt.hide_folders("the output", relative) == "the output"
+
+
+def test_the_case_of_a_folder_does_not_matter_on_windows() -> None:
+    """Windows gives the same folder in upper or lower case (``ignore_case``; the default is
+    the rule of the system)."""
+    pairs = {"<home>": "C:\\Users\\Some Name"}
+    text = "c:\\users\\some name\\x\\y"
+    assert lt.hide_folders(text, lt.folder_names(pairs, ignore_case=True)) == "<home>/x/y"
+    assert lt.hide_folders(text, lt.folder_names(pairs, ignore_case=False)) == text
+    import os
+
+    expected = "<home>/x/y" if os.name == "nt" else text
+    assert lt.hide_folders(text, lt.folder_names(pairs)) == expected
 
 
 class Receiver:

@@ -1118,11 +1118,25 @@ def real_controller(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {"capture_s": [low, high], "sim_capture_median_ms": median, "longer_s": longer}
 
 
-def folder_names(pairs: Mapping[str, Path | str | None]) -> list[tuple[re.Pattern[str], str]]:
+#: One path separator in a text: ``/``, ``\\``, or ``\\\\`` (the ``repr`` of a text).
+_SEP = r"(?:\\{1,2}|/)"
+#: After a folder: not a character that continues its name.
+_NAME_END = r"(?![\w-])"
+#: The rest of a path after a folder: separators and names without a space, a quote or a
+#: bracket.
+_PATH_REST = r"((?:" + _SEP + r"[^\s\\/:*?\"'<>|()\[\]{},;]+)*)"
+
+
+def folder_names(
+    pairs: Mapping[str, Path | str | None], ignore_case: bool | None = None
+) -> list[tuple[re.Pattern[str], str]]:
     """The patterns that find the folders of the computer in a text. ``pairs``: the short
     name (for example ``<output>``) and its folder. Each folder is found with ``/`` and with
     ``\\`` (also doubled, as in the ``repr`` of a text), on Windows in upper or lower case.
-    The longest folder is first: the output folder is usually in the home folder."""
+    A pattern also takes the rest of the path after the folder (to the first space, quote or
+    bracket), so that ``hide_folders`` can write it with ``/``. A folder is not found in a
+    longer name (``/home/user`` is not in ``/home/username``). The longest folder is first:
+    the output folder is usually in the home folder."""
     found: dict[str, str] = {}
     for short, folder in pairs.items():
         if folder is None:
@@ -1140,21 +1154,27 @@ def folder_names(pairs: Mapping[str, Path | str | None]) -> list[tuple[re.Patter
             # Not a root folder ("/" or "C:"): too short to be the name of a user folder.
             if len(text) > 3:
                 found.setdefault(text, short)
-    flags = re.IGNORECASE if os.name == "nt" else 0
+    if ignore_case is None:
+        ignore_case = os.name == "nt"  # Windows gives a folder in upper or lower case
+    flags = re.IGNORECASE if ignore_case else 0
     out: list[tuple[re.Pattern[str], str]] = []
     for text in sorted(found, key=len, reverse=True):
         parts = [re.escape(part) for part in re.split(r"[/\\]+", text)]
-        out.append((re.compile(r"(?:\\{1,2}|/)".join(parts), flags), found[text]))
+        out.append((re.compile(_SEP.join(parts) + _NAME_END + _PATH_REST, flags), found[text]))
     return out
 
 
 def hide_folders(obj: Any, patterns: Sequence[tuple[re.Pattern[str], str]]) -> Any:
     """``obj`` (the report object) with each folder of ``patterns`` replaced by its short
-    name in each text. The report must not have a folder of the computer: the default
-    output folder is in the user folder, which has the name of the user."""
+    name in each text. The rest of a path after a replaced folder gets ``/`` as its separator:
+    the texts of the report are the same on each system. A text without such a folder does
+    not change. The report must not have a folder of the computer: the default output folder
+    is in the user folder, which has the name of the user."""
     if isinstance(obj, str):
         for pattern, short in patterns:
-            obj = pattern.sub(lambda _m, short=short: short, obj)
+            obj = pattern.sub(
+                lambda m, short=short: short + re.sub(r"\\{1,2}", "/", m.group(1)), obj
+            )
         return obj
     if isinstance(obj, Mapping):
         return {key: hide_folders(value, patterns) for key, value in obj.items()}
