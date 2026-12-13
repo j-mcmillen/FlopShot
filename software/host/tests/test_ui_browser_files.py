@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 from browser_rig import NEW, OLD, BrowserRig, make_data
 from PySide6.QtWidgets import QApplication
-from ui_rig import process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import process_events, qapp
 
 from flopshot.ui import style
 from flopshot.ui.browser_api import description_keyword
@@ -25,6 +25,8 @@ from flopshot.ui.browser_export import COPY_TEXT, MANIFEST_ONLY_TEXT, result_tex
 from flopshot.ui.browser_jobs import JobRunner
 from flopshot.ui.browser_stats import summary_text, value_text
 from flopshot.ui.browser_window import default_report_path, edit_result_text
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @pytest.fixture
