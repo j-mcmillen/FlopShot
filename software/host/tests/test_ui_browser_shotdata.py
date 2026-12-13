@@ -30,15 +30,17 @@ from dataset_rig import (
     add_shot,
     analysis_json,
     make_session,
+    value_object,
 )
 from PySide6.QtCore import QObject, Signal
 from ui_rig import process_events, qapp
 
 from flopshot.analysis import cli as analyse_cli
+from flopshot.analysis.quality import FLAG_NAMES
 from flopshot.core.outputs import AnalysisWritten
 from flopshot.dataset.analysis_index import stat_number
 from flopshot.dataset.export import export_manifest, read_manifest
-from flopshot.dataset.shotdata import MPS_PER_MPH
+from flopshot.dataset.shotdata import MPS_PER_MPH, SHOT_KEYS, shot_value
 from flopshot.storage.lock import SessionLock
 from flopshot.storage.results import write_analysis_file
 from flopshot.synth.cli import main as synth_main
@@ -210,6 +212,128 @@ def test_a_summary_without_the_field_has_no_shot_data() -> None:
     panel.show_summary(Old())
     assert panel.headline.text() == "No shot data" and set(panel.texts().values()) == {"- | "}
     panel.deleteLater()
+
+
+def test_a_note_about_a_result_file_shows_before_the_longest_list_of_flags(
+    tmp_path: Path,
+) -> None:
+    """R4: the note tells the user that a newer result exists (shot record format, section
+    12.2). The line is cut at its end, thus the note is first. All 18 flags of section 12.6."""
+    qapp()
+    root = tmp_path / "data"
+    session = make_session(root, "notes")
+    one = add_shot(session, 1)
+    assert len(FLAG_NAMES) == 18
+    flags = [{"name": n, "keys": [], "value": None, "text": f"Text of {n}."} for n in FLAG_NAMES]
+    add_analysis(one, quality={"examined": list(FLAG_NAMES), "flags": flags})
+    add_analysis(one, 2, format_version=99)  # a newer program wrote a newer result
+    add_analysis(add_shot(session, 2))
+    window = BrowserWindow(None, FakeProxy(), root, load_api())
+    window.show()  # the default size of the window
+    settle(window)
+    panel = window.detail.shot_data
+    select(window, 2)
+    height = panel.height()
+    assert panel.flags.text() == "Flags: movement_not_known, level_not_confirmed"
+    select(window, 1)
+    note = (
+        "later format: analysis_2.json has a later format_version; a newer program wrote it "
+        "and this program cannot read it"
+    )
+    full = panel.flags.text()
+    assert full == f"Note: {note}   Flags: {', '.join(FLAG_NAMES)}"
+    assert panel.flags.is_elided()  # the line is too long for the panel
+    shown = panel.flags.shown_text()
+    assert shown.startswith("Note: later format: analysis_2.json")  # the start of the note
+    assert full.startswith(shown[:-1]) and shown.endswith("…")  # the end of the line is cut
+    tip = panel.flags.tooltip_text()  # the full text
+    assert full in tip and note in tip.splitlines()
+    assert all(f"{n}: Text of {n}." in tip.splitlines() for n in FLAG_NAMES)
+    assert panel.height() == height  # the panel keeps its height
+    window.close()
+    process_events()
+
+
+def test_the_number_of_a_value_cell_has_the_priority_over_the_name() -> None:
+    """R7: in a narrow cell the name becomes the short name, then it is cut. The number and
+    its unit stay complete while the cell is wide enough for them."""
+    qapp()
+    cell = bs.ValueCell()
+    cell.show_value(shot_value("vla_deg", value_object(17.8)))
+    cell.show()
+    process_events()
+    gap = bs.NameNumberRow.SPACING
+    number = cell.number.sizeHint().width()
+    long, short = cell.name.sizeHint().width(), cell.name.short_width()
+    assert short < long
+    height = cell.sizeHint().height()
+    for width, name in (
+        (long + gap + number + 40, "Vertical launch angle"),
+        (long + gap + number, "Vertical launch angle"),
+        (long + gap + number - 1, "VLA"),
+        (short + gap + number, "VLA"),
+    ):
+        cell.resize(width, height)
+        process_events()
+        assert cell.name.shown_text() == name
+        assert cell.number.shown_text() == "17.8°" and not cell.number.is_elided()
+        # The number comes immediately after the name that shows.
+        assert cell.number.x() == cell.name.x() + cell.name.width() + gap
+    cell.resize(short + gap + number - 4, height)  # the short name does not fit
+    process_events()
+    assert cell.name.shown_text() not in ("VLA", "Vertical launch angle")
+    assert cell.number.shown_text() == "17.8°"
+    assert cell.name.text() == "Vertical launch angle"  # the full text, also for the tooltip
+    tip = cell.name.tooltip_text()
+    assert "Vertical launch angle" in tip.splitlines()[0]
+    assert "Vertical launch angle: 17.8°, measured" in tip
+    cell.resize(number // 2, height)  # the cell is too narrow for the number
+    process_events()
+    assert cell.number.is_elided()
+    cell.close()
+    cell.deleteLater()
+    process_events()
+
+
+def test_the_record_tab_shows_each_complete_number_with_a_large_font(tmp_path: Path) -> None:
+    """R7: an app font of 18 pt at the default window width. Before the correction, the long
+    names had their full width, and the cells of the two launch angles showed no number."""
+    app = qapp()
+    root = tmp_path / "data"
+    add_analysis(add_shot(make_session(root, "font"), 1))
+    old = app.font()
+    large = app.font()
+    large.setPointSize(18)
+    window = None
+    try:
+        app.setFont(large)  # before the window: the labels take the font when they are made
+        window = BrowserWindow(None, FakeProxy(), root, load_api())
+        window.show()
+        settle(window)
+        select(window, 1)
+        panel = window.detail.shot_data
+        gap = bs.NameNumberRow.SPACING
+        assert list(panel.cells) == [k.key for k in SHOT_KEYS]
+        for key, cell in panel.cells.items():
+            assert cell.name.font().pointSize() == 18
+            need = cell.number.sizeHint().width()
+            least = cell.name.minimumSizeHint().width()
+            # The number has its full width before the name has more than its minimum.
+            assert cell.number.width() >= min(need, cell.first.width() - gap - least), key
+            if cell.first.width() >= need + gap + least:  # the cell is wide enough
+                assert not cell.number.is_elided(), key
+                assert cell.number.shown_text() == panel.texts()[key].partition(" | ")[0]
+        mph = 52.3 / MPS_PER_MPH
+        assert panel.texts()["ball_speed_mps"] == f"{mph:.1f} mph (52.3 m/s) | measured"
+        for key in ("vla_deg", "hla_deg"):  # the cells that showed no number
+            cell = panel.cells[key]
+            assert not cell.number.is_elided(), key
+            assert cell.name.text() in cell.name.tooltip_text()
+    finally:
+        app.setFont(old)
+        if window is not None:
+            window.close()
+        process_events()
 
 
 # ---------------------------------------------------------------- the statistics tab

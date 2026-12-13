@@ -7,8 +7,12 @@ The panel shows the best analysis result of the record, which the index read
   (``ShotData.headline``); then the result file, the run, the origin and the analysis version.
 - All six shot data keys, each with its value, its status and the mark "low confidence". A
   speed shows in mph first, then in m/s. The texts come from ``flopshot.dataset.shotdata``,
-  the same module as the main window uses.
-- One line with the names of the quality flags. The tooltip gives the text of each flag.
+  the same module as the main window uses. In a narrow cell the number has the priority: the
+  name becomes the short name (``VLA``) first, and the number and its unit stay complete.
+- One line with the notes of the result files that do not count (for example a file of a
+  later format: a newer result exists), then the names of the quality flags. The notes are
+  first, so that a long list of flags never cuts them. The tooltip gives the full text and
+  the text of each flag.
 - ``No shot data`` for a record without a result (also for a missed-shot record). If a result
   file is there but cannot be read, the line gives the reason.
 
@@ -20,11 +24,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
+from PySide6.QtGui import QResizeEvent
+from PySide6.QtWidgets import QFrame, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
 from flopshot.ui import style
-from flopshot.ui.fit import ElidedLabel
+from flopshot.ui.fit import ElidedLabel, shown_text, text_width
 
 #: The cells of the values in one row of the panel (two rows for the six keys).
 COLUMNS = 3
@@ -63,17 +68,19 @@ def source_text(analysis: Any) -> str:
 
 def flags_text(analysis: Any) -> str:
     """``Flags: one_camera, club_overlap``. The notes of the result files that do not count
-    come after the flags."""
+    come before the flags (``Note: <text>   Flags: ...``): the line is cut at its end, and a
+    note tells the user that a newer result exists (shot record format, section 12.2)."""
     data = analysis.shot_data
     notes = [str(n) for n in analysis.notes]
     if data.result is None:
         return ""  # the headline gives the notes
     text = f"Flags: {', '.join(data.flags)}" if data.flags else NO_FLAGS_TEXT
-    return text + "".join(f"   Note: {n}" for n in notes)
+    return "".join(f"Note: {n}   " for n in notes) + text
 
 
 def flags_tip(analysis: Any) -> str:
-    """One line for each flag: the name and the text of the result file."""
+    """One line for each flag: the name and the text of the result file. Then one line for
+    each note."""
     data = analysis.shot_data
     texts = [*analysis.flag_texts, *([""] * len(data.flags))][: len(data.flags)]
     lines = [
@@ -98,30 +105,107 @@ def value_tip(value: Any) -> str:
     return "\n".join(lines)
 
 
+class NameNumberRow(QWidget):
+    """The first line of a value cell: the name, then the number.
+
+    The number has the priority: it gets its full width first. The name gets the width that
+    remains: the long name if it fits, else the short name, else the start of the short name.
+    The number comes immediately after the name that shows."""
+
+    SPACING = 6
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.name = NameLabel(self)
+        self.number = ElidedLabel(parent=self)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        name, number = self.name.sizeHint(), self.number.sizeHint()
+        return QSize(
+            name.width() + self.SPACING + number.width(), max(name.height(), number.height())
+        )
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        name, number = self.name.minimumSizeHint(), self.number.minimumSizeHint()
+        return QSize(
+            name.width() + self.SPACING + number.width(), max(name.height(), number.height())
+        )
+
+    def place(self) -> None:
+        """Give the width of the row to the number first, then to the name."""
+        width, height = self.width(), self.height()
+        least = self.name.minimumSizeHint().width()
+        number = min(self.number.sizeHint().width(), max(0, width - self.SPACING - least))
+        free = max(0, width - self.SPACING - number)
+        name = self.name.sizeHint().width()  # the long name
+        if name > free:
+            name = min(self.name.short_width(), free)
+        self.name.setGeometry(QRect(0, 0, name, height))
+        left = name + self.SPACING
+        self.number.setGeometry(QRect(left, 0, max(0, width - left), height))
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 (Qt name)
+        super().resizeEvent(event)
+        self.place()
+
+    def event(self, event: QEvent) -> bool:
+        if event.type() == QEvent.Type.LayoutRequest:  # a text or a font of a label changed
+            self.updateGeometry()
+            self.place()
+        return super().event(event)
+
+
+class NameLabel(ElidedLabel):
+    """The name of a shot data key. It shows the long name (``Vertical launch angle``) if the
+    width is sufficient, else the short name (``VLA``), else the start of the short name.
+    ``text()`` gives the long name. The size hint is for the long name."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        self.short = ""
+        super().__init__("", parent)
+
+    def set_names(self, long: str, short: str) -> None:
+        self.short = short
+        self.setText(long)
+
+    def short_width(self) -> int:
+        """The width that shows the complete short name."""
+        return self._padding() + text_width(self.fontMetrics(), self.short or self._full)
+
+    def _elide(self) -> None:
+        fm = self.fontMetrics()
+        width = self.width() - self._padding()
+        text = self._full
+        if text_width(fm, text) > width:
+            text = shown_text(fm, self.short or self._full, width)
+        if text != self._qt_text():
+            self._qt_set_text(text)
+
+
 class ValueCell(QWidget):
-    """One shot data key: the name and the value in the first line, the marks in the second."""
+    """One shot data key: the name and the value in the first line, the marks in the second.
+
+    The number has the priority in the first line (``NameNumberRow``)."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        first = QHBoxLayout()
-        first.setSpacing(6)
-        self.name = QLabel("")
+        self.first = NameNumberRow()
+        self.name = self.first.name
         self.name.setStyleSheet(f"color: {style.MUTED};")
-        self.number = ElidedLabel()
+        self.number = self.first.number
         style.set_font(self.number, 11, bold=True)
-        first.addWidget(self.name)
-        first.addWidget(self.number, 1)
-        layout.addLayout(first)
+        layout.addWidget(self.first)
         self.marks = ElidedLabel()
         layout.addWidget(self.marks)
 
     def show_value(self, value: Any) -> None:
-        self.name.setText(str(value.info.label))
+        self.name.set_names(str(value.info.label), str(value.info.short))
         # ``ShotValue.line`` is the number, then the marks: ``125.3 mph (56.0 m/s), estimated``.
         self.number.setText(value.line.partition(", ")[0])
+        self.first.place()
         self.marks.setText(", ".join(value.marks))
         colour = style.WARNING if value.low_confidence else style.MUTED
         self.marks.setStyleSheet(f"color: {colour};")
