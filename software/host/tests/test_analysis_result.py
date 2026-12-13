@@ -509,6 +509,93 @@ def test_one_camera_gives_no_measured_horizontal_launch_angle() -> None:
     assert check_analysis_object(two) == []  # two cameras: a measured HLA is permitted
 
 
+def _one_camera(version: Any, *measured: str) -> dict[str, Any]:
+    """The one-camera example of section 12.11 with an ``analysis_version`` and with the given
+    ball values as ``measured``. ``result`` follows the values (section 12.3)."""
+    one = _examples_of_12_11()[1]
+    assert one["cameras_used"] == ["a"]
+    if version is None:
+        del one["analysis_version"]
+    else:
+        one["analysis_version"] = version
+    for key in measured:
+        one["shot"][key]["status"] = "measured"
+        one["shot"][key]["uncertainty"] = 0.2
+    if "ball_speed_mps" in measured and "vla_deg" in measured:
+        one["result"] = "ok"
+    return one
+
+
+def _status_problems(data: dict[str, Any]) -> list[str]:
+    """The keys of ``shot`` whose status the check refuses."""
+    problems = check_analysis_object(data)
+    return sorted(p.split(".")[1] for p in problems if p.startswith("shot.") and ".status" in p)
+
+
+@pytest.mark.parametrize(
+    "version", ["0.4.0", "0.4", "0.4.1", "0.6.0", "0.10.0", "1.0.0", " 0.6.0 "]
+)
+def test_one_camera_gives_no_measured_ball_value_from_analysis_0_4_0(version: str) -> None:
+    # Section 12.8: from analysis 0.4.0 the ball speed, the VLA and the HLA of a result from
+    # one camera are "estimated" at best. "0.10.0" is later than "0.4.0": numbers, not text.
+    assert check_analysis_object(_one_camera(version)) == []
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        data = _one_camera(version, key)
+        assert _status_problems(data) == [key]
+        assert len(check_analysis_object(data)) == 1  # no second problem, for example result
+    data = _one_camera(version, "ball_speed_mps", "vla_deg", "hla_deg")
+    assert _status_problems(data) == ["ball_speed_mps", "hla_deg", "vla_deg"]
+    assert any("0.4.0 or later" in p for p in check_analysis_object(data))
+
+
+@pytest.mark.parametrize("version", ["0.3.0", "0.3.9", "0.3.10", "0.2.0", "0.0.1", "0"])
+def test_a_one_camera_file_before_analysis_0_4_0_stays_valid(version: str) -> None:
+    # Owner decision (issue #252): an analysis before 0.4.0 permitted a measured ball speed
+    # and a measured VLA from one camera. The rule for the HLA applies to each version.
+    assert check_analysis_object(_one_camera(version, "ball_speed_mps", "vla_deg")) == []
+    assert check_analysis_object(_one_camera(version, "vla_deg")) == []
+    assert _status_problems(_one_camera(version, "hla_deg")) == ["hla_deg"]
+    data = _one_camera(version, "ball_speed_mps", "vla_deg", "hla_deg")
+    assert _status_problems(data) == ["hla_deg"]
+
+
+@pytest.mark.parametrize("version", ["", "dev", "0.4.0-rc1", "v0.6.0", None, 6])
+def test_a_version_that_is_not_a_number_gets_the_rule_of_all_versions(version: Any) -> None:
+    # The check cannot tell the version, thus only the rule for the HLA applies. A missing
+    # analysis_version, or one that is not text, is a problem of that field as before.
+    data = _one_camera(version, "ball_speed_mps", "vla_deg")
+    assert _status_problems(data) == []
+    assert all(p.startswith("analysis_version") for p in check_analysis_object(data))
+    assert _status_problems(_one_camera(version, "hla_deg")) == ["hla_deg"]
+
+
+@pytest.mark.parametrize("version", ["0.3.0", "0.4.0", "0.6.0"])
+def test_two_cameras_permit_each_measured_ball_value(version: str) -> None:
+    two = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    assert two["cameras_used"] == ["a", "b"]
+    two["analysis_version"] = version
+    for key in ("ball_speed_mps", "vla_deg", "hla_deg"):
+        two["shot"][key]["status"] = "measured"
+    assert check_analysis_object(two) == []
+
+
+@pytest.mark.parametrize("used", [["a"], ["b"]])
+def test_the_one_camera_rule_follows_cameras_used_not_the_flag(used: list[str]) -> None:
+    # Section 12.8 and vision design, section 10.1: the flag one_camera also applies when only
+    # the club points come from one camera. Then cameras_used has the two cameras and the ball
+    # values can be measured.
+    one = _one_camera("0.6.0", "vla_deg")
+    one["cameras_used"] = used
+    one["quality"]["flags"] = []
+    assert _status_problems(one) == ["vla_deg"]  # one camera, also without the flag
+    two = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    flag = {"name": "one_camera", "keys": ["club_speed_mps"], "value": "a", "text": "club"}
+    two["quality"]["flags"].append(flag)
+    if "one_camera" not in two["quality"]["examined"]:
+        two["quality"]["examined"].append("one_camera")
+    assert check_analysis_object(two) == []
+
+
 def test_a_flag_that_applies_is_in_examined() -> None:
     # Section 12.6: a flag that is not in examined was not examined; a flag in flags applies.
     data = json.loads(EXAMPLE.read_text(encoding="utf-8"))

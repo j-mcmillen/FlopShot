@@ -227,6 +227,15 @@ _UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$")
 _CAMERAS = ("a", "b")
 
 
+ONE_CAMERA_KEYS = ("ball_speed_mps", "vla_deg", "hla_deg")
+"""The ball values that a result from one camera does not give as ``measured`` (section 12.8)."""
+
+ONE_CAMERA_ESTIMATED_SINCE = (0, 4, 0)
+"""The first ``analysis_version`` whose result from one camera has no measured ball speed and
+no measured vertical launch angle (section 12.8). The rule for the horizontal launch angle
+applies to each version."""
+
+
 def _is_int(v: Any) -> bool:
     return isinstance(v, int) and not isinstance(v, bool)
 
@@ -494,7 +503,8 @@ def check_analysis_object(data: Any) -> list[str]:
     ``times.impact_utc`` (4.2); ``times.flash_us`` not negative (4.2); ``times.impact_utc``
     only with ``times.impact_us`` (12.6); each flag of ``flags`` in ``examined`` (12.6); a
     ``comparison`` value only when the two values have a status (12.7); no measured
-    ``hla_deg`` with one camera in ``cameras_used`` (12.8)."""
+    ``hla_deg`` with one camera in ``cameras_used``, and from ``analysis_version`` 0.4.0 also
+    no measured ``ball_speed_mps`` and no measured ``vla_deg`` (12.8)."""
     c = _Checker()
     obj = c.obj(data, "(object)")
     if obj is None:
@@ -553,10 +563,25 @@ def check_analysis_object(data: Any) -> list[str]:
                 )
     _check_quality(c, obj)
 
-    # Section 12.8: a result from one camera has no measured horizontal launch angle.
+    # Section 12.8: a result from one camera (one camera in cameras_used: the ball positions
+    # come from the radius method) has no measured horizontal launch angle. From analysis
+    # 0.4.0, it also has no measured ball speed and no measured vertical launch angle. A file
+    # of an older analysis stays valid: its version permitted these two values.
     used = obj.get("cameras_used")
-    if isinstance(used, list) and len(used) == 1 and statuses.get("hla_deg") == "measured":
-        c.bad("shot.hla_deg.status", 'must not be "measured" when cameras_used has one camera')
+    if isinstance(used, list) and len(used) == 1:
+        version = version_key(obj.get("analysis_version"))
+        # An analysis_version that is not a version number gets the rule of all versions only.
+        # A missing part of the number is 0: "0.4" is "0.4.0".
+        every = version is not None and (*version, 0, 0)[:3] >= ONE_CAMERA_ESTIMATED_SINCE
+        for key in ONE_CAMERA_KEYS if every else ("hla_deg",):
+            if statuses.get(key) != "measured":
+                continue
+            text = 'must not be "measured" when cameras_used has one camera'
+            if key != "hla_deg":
+                text += (
+                    f" (analysis_version {'.'.join(map(str, ONE_CAMERA_ESTIMATED_SINCE))} or later)"
+                )
+            c.bad(f"shot.{key}.status", text)
 
     # The relations of section 12.3: result, error and the status of the values.
     word = obj.get("result")
