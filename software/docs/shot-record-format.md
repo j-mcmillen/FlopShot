@@ -1123,7 +1123,7 @@ If fewer than 2 flashes give a ball position in the two cameras, the analysis us
 - `cameras_used` contains one camera.
 - The flag `one_camera` applies.
 - The horizontal launch angle has no measured value: most of the movement for this angle is along the optical axis of the camera, thus the radius gives it with a large error. `shot.hla_deg` has the status `"estimated"` or `"none"`. If the method of the club speed is `"ball_depth"` (the club points of one camera), the club speed is `"estimated"` at best. A club speed with the method `"stereo"` is not limited by a ball fit from one camera (vision design, section 10.1, `one_camera`).
-- The vertical launch angle can be measured, with the method `"radius"`. The ball speed is `"estimated"` at best while the calibration does not give the uncertainty of the scale of the radius method: the flag `calibration_scale_not_known` applies (vision design, section 8.4 step 8).
+- With the flag `one_camera` for the ball (the method `radius`), the ball speed, the VLA and the HLA are never above `estimated` (owner decision of 12 December 2026; vision design, sections 10.1 and 10.3), also when the uncertainty is below the measured limit. The flag `calibration_scale_not_known` also applies to the ball speed: the calibration does not give the uncertainty of the scale of the radius method (vision design, section 8.4 step 8). Before the second correction of pull request #227, an analysis of version 0.4.0 could give the VLA of a one-camera result the status `"measured"`.
 - The flag `ball_not_found` does not apply when one camera has 2 or more moving ball images. A note in `cameras.<x>.text` tells why the other camera gave no position.
 - The benchmark of Vision 4 does not count a result from one camera.
 - What an output sends (owner decision, 12 December 2026; vision design, section 10.3): the shot with the ball speed, the vertical launch angle and the horizontal launch angle, with the status `"estimated"`. The output does not replace the horizontal launch angle with 0 and does not drop the shot.
@@ -1171,7 +1171,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
   "created_utc": "2026-12-20T19:30:36.238767Z",
   "app": {"version": "0.1.0", "commit": null},
   "analysis_version": "0.6.0",
-  "settings_version": "0.7.0",
+  "settings_version": "0.8.0",
   "detector": "classic",
   "detector_version": "0.1.0",
   "calibration_id": "cam-2026-12-14-1",
@@ -1251,7 +1251,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   "created_utc": "2026-12-20T19:40:47.178187Z",
   "app": {"version": "0.1.0", "commit": null},
   "analysis_version": "0.6.0",
-  "settings_version": "0.7.0",
+  "settings_version": "0.8.0",
   "detector": "classic",
   "detector_version": "0.1.0",
   "calibration_id": "cam-2026-12-14-1",
@@ -1283,7 +1283,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   },
   "shot": {
     "ball_speed_mps": {"value": 51.7, "uncertainty": 0.25, "status": "estimated", "confidence": 0.58, "method": "radius"},
-    "vla_deg": {"value": 18.4, "uncertainty": 0.22, "status": "measured", "confidence": 0.65, "method": "radius"},
+    "vla_deg": {"value": 18.4, "uncertainty": 0.22, "status": "estimated", "confidence": 0.65, "method": "radius"},
     "hla_deg": {"value": 2.9, "uncertainty": 4.0, "status": "estimated", "confidence": 0.49, "method": "radius"},
     "club_speed_mps": {"value": 37.6, "uncertainty": 1.4, "status": "estimated", "confidence": 0.54, "method": "ball_depth"},
     "spin_rate_rpm": {"value": 7300, "uncertainty": 2190, "status": "estimated", "confidence": 0.65, "method": "model"},
@@ -1310,7 +1310,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
 }
 ```
 
-The result is `"partial"`: the vertical launch angle (0.22 degrees) is measured, but the ball speed is estimated. Its uncertainty (0.48 percent) is less than the measured limit, but the calibration gives no uncertainty of the scale of the radius method (flag `calibration_scale_not_known`). The horizontal launch angle and the club speed are estimated. The flag `ball_not_found` does not apply, because camera A has 2 or more moving ball images. The confidence of the ball speed is 0.8 (`one_camera`) × 0.9 (`club_overlap`) × 0.8 (`calibration_scale_not_known`) = 0.58. The output sends the ball speed, the two angles and the spin rate (section 12.8).
+The result is `"partial"`: the ball speed, the vertical launch angle and the horizontal launch angle are estimated (flag `one_camera`, section 12.8). The uncertainties of the ball speed (0.48 percent) and of the vertical launch angle (0.22 degrees) are less than the measured limits, but a result from one camera is never `"measured"` for these values. The calibration also gives no uncertainty of the scale of the radius method (flag `calibration_scale_not_known`). The club speed is estimated. The flag `ball_not_found` does not apply, because camera A has 2 or more moving ball images. The confidence of the ball speed is 0.8 (`one_camera`) × 0.9 (`club_overlap`) × 0.8 (`calibration_scale_not_known`) = 0.58. The output sends the ball speed, the two angles and the spin rate (section 12.8).
 
 ## 13. Truth of a synthetic record (`truth.json`)
 

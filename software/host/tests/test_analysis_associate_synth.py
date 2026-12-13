@@ -4,12 +4,14 @@ balls, the step associates them, and the render truth checks each ball image.
 
 The shots are the shots of the ``ci`` size of the sets ``full-driver`` (56 and 60 m/s) and
 ``full-wedges`` (39.5 and 28 m/s), at the scale 0.25 of the ``ci`` size, for the default profile
-(3 flashes, 1 before the impact, parallel cameras 0.10 m apart) and the study profile (8
-flashes 1750 us apart since pull request #170, 7 flashes 2000 us apart before it; 2 before the
-impact, cameras 0.25 m apart and turned toward each other), at 0.5 m and 0.7 m. The counts
-``at_least`` were measured with 7 flashes; with 8 flashes each case gives the same number or
-more. A few cases also at the full size (2 to 3 s each for the render and the detector). The
-test uses the truth only to check the result.
+(3 flashes, 1 before the impact, parallel cameras 0.10 m apart) and the two flash patterns of
+the study (cameras 0.25 m apart and turned toward each other, 2 flashes before the impact): the
+profile ``study`` (8 flashes 1750 us apart since pull request #170) and the profile ``study-7``
+(7 flashes 2000 us apart, the profile ``study`` before pull request #170), at 0.5 m and 0.7 m.
+The choice of the pattern is open (vision-design.md section 5.1): the study cases run on the
+two profiles, each with the counts ``at_least`` measured on that profile (issue #190). A few
+cases also at the full size (2 to 3 s each for the render and the detector). The test uses the
+truth only to check the result.
 
 A ball image is correct if the step gives it the flash number of the truth (a moving image) or
 marks it as the ball at rest (the ball before the impact). Merged regions (two ball images in
@@ -203,6 +205,10 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
 # - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
 #   flashes at rest only) and the last images are outside the image: the flash numbers shifted
 #   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
+# The counts of the two study profiles are the present counts, measured on 12 December 2026
+# (settings 0.5.2); they are not calculated from the pattern. With 8 flashes each case has the
+# same count as with 7 flashes, or 1 or 2 more (one more image in each camera, if it is in the
+# image), and the same flags.
 CASES = [
     ("default", 0.5, "driver-56", 6, ()),
     ("default", 0.5, "driver-60", 5, ()),
@@ -214,12 +220,20 @@ CASES = [
     ("default", 0.7, "wedge-28", 6, ()),
     ("study", 0.5, "driver-56", 8, ("rival",)),
     ("study", 0.5, "driver-60", 9, ("rival",)),
-    ("study", 0.5, "wedge-40", 12, ()),
-    ("study", 0.5, "wedge-28", 11, ()),
-    ("study", 0.7, "driver-56", 11, ()),
-    ("study", 0.7, "driver-60", 11, ()),
-    ("study", 0.7, "wedge-40", 12, ()),
-    ("study", 0.7, "wedge-28", 12, ()),
+    ("study", 0.5, "wedge-40", 14, ()),
+    ("study", 0.5, "wedge-28", 13, ()),
+    ("study", 0.7, "driver-56", 13, ()),
+    ("study", 0.7, "driver-60", 12, ()),
+    ("study", 0.7, "wedge-40", 14, ()),
+    ("study", 0.7, "wedge-28", 13, ()),
+    ("study-7", 0.5, "driver-56", 8, ("rival",)),
+    ("study-7", 0.5, "driver-60", 9, ("rival",)),
+    ("study-7", 0.5, "wedge-40", 12, ()),
+    ("study-7", 0.5, "wedge-28", 11, ()),
+    ("study-7", 0.7, "driver-56", 11, ()),
+    ("study-7", 0.7, "driver-60", 11, ()),
+    ("study-7", 0.7, "wedge-40", 12, ()),
+    ("study-7", 0.7, "wedge-28", 12, ()),
 ]
 
 
@@ -235,8 +249,10 @@ def test_the_ball_images_get_the_flash_numbers_of_the_truth(
     [
         # Full size (2 s to 4.5 s each for the render and the detector).
         ("default", 0.5, "driver-56", 6, ()),
-        ("study", 0.5, "driver-56", 8, ("rival",)),
-        ("study", 0.7, "driver-56", 11, ()),
+        ("study", 0.5, "driver-56", 10, ("rival",)),
+        ("study", 0.7, "driver-56", 13, ()),
+        ("study-7", 0.5, "driver-56", 8, ("rival",)),
+        ("study-7", 0.7, "driver-56", 11, ()),
     ],
 )
 def test_the_rules_hold_at_the_full_size(profile, distance_m, shot_name, at_least, reasons):
@@ -244,35 +260,72 @@ def test_the_rules_hold_at_the_full_size(profile, distance_m, shot_name, at_leas
 
 
 @pytest.mark.parametrize(
-    ("shot_name", "at_least"),
-    [("driver-56", 8), ("driver-60", 9), ("wedge-40", 12), ("wedge-28", 11)],
+    ("profile", "shot_name", "at_least"),
+    [
+        ("study", "driver-56", 10),
+        ("study", "driver-60", 9),
+        ("study", "wedge-40", 14),
+        ("study", "wedge-28", 13),
+        ("study-7", "driver-56", 8),
+        ("study-7", "driver-60", 9),
+        ("study-7", "wedge-40", 12),
+        ("study-7", "wedge-28", 11),
+    ],
 )
-def test_the_study_profile_at_0_5_m_works_on_rendered_frames(shot_name, at_least):
+def test_the_study_profile_at_0_5_m_works_on_rendered_frames(profile, shot_name, at_least):
     # The purpose of the detector 1.2.0: the ball at rest in front of the bright mat is found in
     # the two cameras. Without a hint the wedges are correct without a flag, and the drivers
     # are correct with the flag "rival" only (see CASES). The impact time of the microphone
     # (225 us before the launch, a window of +-600 us) fixes the flash numbers of the drivers:
-    # all four shots correct without a flag.
-    out, result = _run("study", 0.5, shot_name)
+    # all four shots correct without a flag. The same with the two flash patterns. (With the
+    # limits of settings 0.5.1, wedge-28 of the profile ``study`` had ``search-limit``: pull
+    # request #185, item 7. Settings 0.5.2 removed it.)
+    out, result = _run(profile, 0.5, shot_name)
     assert out.at_rest == {"a": True, "b": True}
     assert set(result.reasons) <= {"rival"}
-    out, result = _run("study", 0.5, shot_name, impact=True)
+    out, result = _run(profile, 0.5, shot_name, impact=True)
     _check(out, result, at_least)
     assert out.good == out.total and not out.ambiguous, out.lines
 
 
-def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images():
-    out, result = _run("study", 0.7, "driver-56", drop=4)
-    _check(out, result, 10)
+@pytest.mark.parametrize("shot_name", ["driver-56", "driver-60"])
+def test_the_rivals_of_a_saturated_ball_at_rest_are_shifts_of_the_flash_numbers(shot_name):
+    # Issue #231 (section 8.8): the step gives the rival assignments in
+    # ``Association.rivals``. For the drivers of the study profile at 0.5 m each rival has the
+    # same images in each camera, each flash number moved by the same number of flashes (one
+    # or more flashes at rest more or less), and the same ball at rest.
+    _, result = _run("study", 0.5, shot_name)
+    assert result.reasons == ("rival",)
+    assert result.rivals and result.rivals_complete
+    for rival in result.rivals:
+        assert rival.flashes_at_rest is None and rival.rivals == ()
+        shifts = set()
+        for cam in ("a", "b"):
+            assert rival.at_rest[cam] is not None
+            assert rival.at_rest[cam].obs is result.at_rest[cam].obs
+            mine = {id(m.obs): m.flash for m in result.moving[cam]}
+            theirs = {id(m.obs): m.flash for m in rival.moving[cam]}
+            assert mine.keys() == theirs.keys()
+            shifts |= {theirs[k] - mine[k] for k in mine}
+        assert len(shifts) == 1 and shifts != {0}, shifts
+        (shift,) = shifts
+        assert {p.flash for p in rival.pairs} == {p.flash + shift for p in result.pairs}
+
+
+@pytest.mark.parametrize(("profile", "at_least"), [("study", 12), ("study-7", 10)])
+def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images(profile, at_least):
+    out, result = _run(profile, 0.7, "driver-56", drop=4)
+    _check(out, result, at_least)
     assert not out.ambiguous
 
 
 @pytest.mark.parametrize(
     # Measured with the detector 1.2.0: default 6 of 6 (flagged "unused-on-path": a merged
-    # circle of a sphere is near the path), study 10 of 10 (one ball image is covered by a
-    # sphere). The ball images merged with a sphere are merged circles: moving images now.
+    # circle of a sphere is near the path), study-7 10 of 10 (one ball image is covered by a
+    # sphere), study (8 flashes) 12 of 12. The ball images merged with a sphere are merged
+    # circles: moving images now.
     ("profile", "distance_m", "at_least"),
-    [("default", 0.5, 6), ("study", 0.7, 10)],
+    [("default", 0.5, 6), ("study", 0.7, 12), ("study-7", 0.7, 10)],
 )
 def test_round_bright_static_objects_are_not_ball_images_of_the_shot(profile, distance_m, at_least):
     # The background of the set ``difficult-round``: a wall, edges and five spheres, three of

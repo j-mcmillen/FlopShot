@@ -34,8 +34,9 @@ Steps (all thresholds are first values):
    - The circle of step 5: the uncertainty of the circle fit and the bias of the side light,
      ``sqrt(sigma_fit^2 + (0.02 r)^2)`` (the RMS of the error of step 5 for each axis is
      0.020 x ``r`` to 0.023 x ``r`` at 0.5 m and 0.014 x ``r`` to 0.017 x ``r`` at 0.7 m on
-     synthetic frames, default and study profiles, a normal and a saturated ball; the largest
-     error is 0.05 x ``r`` for the default profile and 0.09 x ``r`` for the study profile).
+     synthetic frames, the profile ``default`` and the study profile, a normal and a saturated
+     ball; the largest error is 0.05 x ``r`` for the profile ``default`` and 0.09 x ``r`` for
+     the study profile).
 8. ``confidence = (arc_deg / 360) x exp(-e / 0.5 px) x min(1, contrast / 80)``. ``e``: the
    RMS of the circle fit (step 5 circle), or ``0.5 px x max(0, q - 1)`` (refined circle: the
    edge points of a ball lit from the side are not on a circle, the fit of the refinement

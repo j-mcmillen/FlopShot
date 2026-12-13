@@ -99,11 +99,12 @@ PARTS: dict[str, Part] = {
 
 #: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
 #: the three values ``measured`` and inside the limits (reading (b)) must be this number or
-#: more. It is the present count (30 of 48, analysis 0.4.0, settings 0.7.0, the branch of task
-#: V4-T7) less a margin of 4. The margin is a choice, not a measured difference: the shots are
-#: fixed, and no difference between platforms was measured (vision-design.md section 12.5.2).
-#: Increase it when the analysis gives more ``measured`` values.
-CI_MEASURED_MIN = 26
+#: more. It is the present count (48 of 48, analysis 0.5.0, settings 0.8.0, issue #231; before:
+#: 30 of 48 with analysis 0.4.0) less a margin of 4. The margin is a choice, not a measured
+#: difference: the shots are fixed, and no difference between platforms was measured
+#: (vision-design.md section 12.5.2). Increase it when the analysis gives more ``measured``
+#: values.
+CI_MEASURED_MIN = 44
 #: The check of the uncertainty of the ``measured`` ball speeds (``Shot.speed_z``): a value
 #: with |error / uncertainty| more than this is counted (an honest uncertainty gives about 3 of
 #: 1000 for a normal error).

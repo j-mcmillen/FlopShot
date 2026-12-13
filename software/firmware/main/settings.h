@@ -43,6 +43,10 @@ typedef struct {
     /* 0.6.0 (controller-link.md section 9.1): the microphone is blanked for this time after each flash. It
      * changes at any time and applies from the next shot (or the next watch flash or test flash). */
     uint32_t mic_blank_after_us;
+    /* 0.6.1 (controller-link.md section 9.5): 1: the microphone is blanked near each flash (blank.h). 0: the
+     * microphone is not blanked. The radar detector does not use this setting. It changes at any time and applies
+     * from the next shot (or the next watch flash or test flash). */
+    uint32_t mic_blank;
 } settings_t;
 
 /* Pure functions (no hardware, no lock): settings_logic.c. */
@@ -71,8 +75,9 @@ void settings_ranges_json(jsonw_t *w);
 /* Upper limits of the two JSON values in characters. test/run_host_tests.sh checks them with the worst values.
  * 0.5.0: 625 (was 600) for the five new settings; the dump record keeps less than 4000 characters (link_fmt.c).
  * 0.6.0: 655 (was 625) for mic_blank_after_us; DUMP_IGNORED_MAX is 31 (was 32), so that the dump record keeps
- * less than 4000 characters. */
-#define SETTINGS_JSON_MAX         655u
+ * less than 4000 characters.
+ * 0.6.1: 680 (was 655) for mic_blank; DUMP_IGNORED_MAX is 30 (was 31), for the same reason. */
+#define SETTINGS_JSON_MAX         680u
 #define SETTINGS_RANGES_JSON_MAX  800u
 
 /*

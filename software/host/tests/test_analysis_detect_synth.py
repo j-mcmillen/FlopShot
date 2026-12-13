@@ -132,7 +132,8 @@ def shot_frames(
     seed_base: int = 1000,
 ) -> list[Frame]:
     """The frames of the first ``shots`` of ``SHOTS`` (default profile: 1 flash before the
-    impact, 2 after it; study profile: 2 and 5). ``strobe_e_per_us``: another brightness of
+    impact, 2 after it; profile ``study``: 2 and 6; ``study-7``: 2 and 5). ``strobe_e_per_us``:
+    another brightness of
     the strobe (``Strobe.e_per_us_at_ref``, default 700). ``marked``: a ball with dots
     (``flopshot.synth.objects.marked``)."""
     key = (distance_m, profile, shots, strobe_e_per_us, marked, seed_base)
@@ -253,7 +254,7 @@ def _moving_errors(
     pairs: list[tuple[BallObservation, BallProjection]] = []
     for frame in frames:
         image = frame.blurred if blurred else frame.image
-        out = DETECTOR.detect(image, frame.context)
+        out = DETECTOR.detect(image, frame.context) if blurred else _detect(frame)
         assert out.status == "ok"
         everything = [*frame.moving, *([frame.at_rest] if frame.at_rest else [])]
         for p in frame.moving:
@@ -295,7 +296,7 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_7_m_obeys_requirement_fx_1() ->
     pairs = []
     for frame in shot_frames(0.7):
         assert frame.at_rest is not None and _in_view(frame.at_rest, frame.image.shape)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         pairs.append((_match(out.balls, frame.at_rest), frame.at_rest))
     err = _errors(pairs)
     print(f"\nat rest, 0.7 m: {len(pairs)} images, RMS x/y {_rms(err[:, :2]):.3f} px")
@@ -322,6 +323,57 @@ def test_the_centre_error_of_a_fixture_ball_at_0_7_m_obeys_requirement_fx_1() ->
     assert _rms(err[:, :2]) <= FX1_LIMIT_PX
 
 
+#: Requirement FX-1 for the decided arrangement (b = 0.25 m, turned cameras) at 0.7 m
+#: (calibration-fixture-spec.md section 5.4, vision-design.md section 9.13, AC3).
+FX1_DECIDED_LIMIT_PX = 0.239
+
+
+@pytest.mark.parametrize("strobe_mode", ["centre", "enclosure"])
+def test_the_centre_error_of_a_fixture_ball_with_the_decided_arrangement_obeys_fx_1(
+    strobe_mode: str,
+) -> None:
+    # Issue #188, AC3: the arrangement of the camera geometry study (b250-toed, 0.7 m), the
+    # strobe of the study (0.05 m above the centre of the baseline) or of the enclosure
+    # (0.10 m below it), with the strobe energy of the study (220 DN at 0.5 m). One frame of
+    # one flash, with noise; the reference is the circle of the outline.
+    # This is not AC3 of vision-design.md section 9.13. AC3 uses the images of the study
+    # (python -m flopshot.synth.study --detector, table detector_fixture): 3 placements, the
+    # lens blur of the study, the mean of 8 frames, and the error of FX-1 (the centre after the
+    # correction of the sphere image against the image of the true centre). This test renders
+    # one placement with render_calibration_frames (seed 7, one frame), without the lens blur,
+    # and measures the circle against the outline circle. Neither has a sector for the seat.
+    from flopshot.synth.study import rendered
+    from flopshot.synth.study.arrangement import Arrangement, place
+    from flopshot.synth.study.montecarlo import FlashPlan
+
+    arrangement = Arrangement(0.25, "toed")
+    p = place(arrangement, 0.7)
+    plan = FlashPlan(2, 6, 1750)
+    energy = rendered.calibrate_strobe(place(arrangement, 0.5), strobe_mode, plan)
+    strobe = Strobe(
+        position_unit_m=rendered.strobe_position(p, strobe_mode),
+        e_per_us_at_ref=energy.e_per_us_at_ref,
+    )
+    fixture = make_fixture(p.geometry)
+    (frame,) = render_calibration_frames(
+        fixture, p.rig, first_us=1_000_000, frames=1, seed=7, strobe=strobe
+    )
+    pairs = []
+    for cam in ("a", "b"):
+        out = DETECTOR.detect(frame.images[cam], _context(p.rig, p.geometry, cam, 1))
+        for name in fixture.definition.ball_names:
+            proj = project_ball(p.rig, cam, fixture.ball_unit_m(name), fixture.radii_m[name])
+            assert _in_view(proj, frame.images[cam].shape)
+            pairs.append((_match(out.balls, proj), proj))
+    assert len(pairs) == 8
+    err = _errors(pairs)
+    print(
+        f"\nfixture, b250-toed, 0.7 m, strobe {strobe_mode}: RMS x/y {_rms(err[:, :2]):.3f} px, "
+        f"largest {np.abs(err[:, :2]).max():.3f} px"
+    )
+    assert _rms(err[:, :2]) <= FX1_DECIDED_LIMIT_PX
+
+
 # ------------------------------------------------------------- the cases of the review of #173
 
 
@@ -331,7 +383,7 @@ def _find(frames: list[Frame], label: str) -> tuple[np.ndarray, list[BallObserva
     pairs: list[tuple[BallObservation, BallProjection]] = []
     expected = 0
     for frame in frames:
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         everything = [*frame.moving, *([frame.at_rest] if frame.at_rest else [])]
         for p in frame.moving:
             if not (_in_view(p, frame.image.shape) and _alone(p, everything)):
@@ -369,14 +421,16 @@ def test_a_saturated_ball_image_is_refined_to_the_design_value(distance_m: float
     assert z.max() <= 3.0
 
 
+@pytest.mark.parametrize("profile", ["study", "study-7"])
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
 def test_the_ball_images_of_the_study_profile_are_found_to_the_design_value(
-    distance_m: float,
+    distance_m: float, profile: str
 ) -> None:
-    # Review finding F3: toed cameras and 7 flashes. The ball images at the edge of the image
-    # are lit from the side: the RMS of the circle of step 5 is 1 px to 2 px, and the first
-    # version rejected them before the refinement.
-    err, balls, expected = _find(shot_frames(distance_m, profile="study", shots=2), "study")
+    # Review finding F3: toed cameras and 7 flashes (now the profile ``study-7``; the profile
+    # ``study`` has 8 flashes). The ball images at the edge of the image are lit from the side:
+    # the RMS of the circle of step 5 is 1 px to 2 px, and the first version rejected them
+    # before the refinement. The two flash patterns.
+    err, balls, expected = _find(shot_frames(distance_m, profile=profile, shots=2), profile)
     assert len(balls) == expected >= 10
     assert all(b.refined for b in balls)
     assert _rms(err[:, :2]) <= MOVING_LIMIT_PX
@@ -407,7 +461,7 @@ def test_a_dim_ball_is_found_with_an_edge_threshold_relative_to_its_contrast() -
     missed = 0
     for frame in frames:
         search = find_regions(frame.image, frame.context)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         for p in frame.moving:
             found = any(
                 math.hypot(b.x - p.outline_x_px, b.y - p.outline_y_px) < 0.5 * p.outline_r_px
@@ -432,7 +486,7 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_5_m_obeys_requirement_fx_1() ->
     pairs = []
     for frame in shot_frames(0.5):
         assert frame.at_rest is not None and _in_view(frame.at_rest, frame.image.shape)
-        out = DETECTOR.detect(frame.image, frame.context)
+        out = _detect(frame)
         pairs.append((_match(out.balls, frame.at_rest), frame.at_rest))
     err = _errors(pairs)
     print(f"\nat rest, 0.5 m: {len(pairs)} images, RMS x/y {_rms(err[:, :2]):.3f} px")
@@ -583,14 +637,16 @@ def ci_frames(distance_m: float, profile: str, name: str) -> list[Frame]:
     return out
 
 
-_DETECTIONS: dict[int, FrameDetections] = {}
+_DETECTIONS: dict[int, tuple[Frame, FrameDetections]] = {}
 
 
 def _detect(frame: Frame) -> FrameDetections:
-    """The detections of the frame (sharp image), once for each frame."""
+    """The detections of the frame (sharp image), once for each frame. The cache keeps the
+    frame, thus the ``id`` of a frame is not used again by another frame. The tests only read
+    the detections."""
     if id(frame) not in _DETECTIONS:
-        _DETECTIONS[id(frame)] = DETECTOR.detect(frame.image, frame.context)
-    return _DETECTIONS[id(frame)]
+        _DETECTIONS[id(frame)] = (frame, DETECTOR.detect(frame.image, frame.context))
+    return _DETECTIONS[id(frame)][1]
 
 
 def _wholly_inside(p: BallProjection, shape: tuple[int, ...]) -> bool:

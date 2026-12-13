@@ -62,7 +62,9 @@ def test_runner_in_sim_mode_quits_cleanly(tmp_path: Path) -> None:
         pytest.fail(f"no line with {text!r}; output:\n{''.join(seen)}")
 
     try:
-        wait_line("does not arm the strobe")
+        # The first line comes after the start of Python and the imports: on a busy computer
+        # this took more than 20 s. A longer wait limit only (no time is checked).
+        wait_line("does not arm the strobe", timeout=60.0)
         wait_line(" PASS ")
         proc.stdin.write("m\n")
         proc.stdin.flush()
@@ -213,10 +215,11 @@ def test_blocked_console_does_not_stop_the_core(
 
     def blocking(event: object) -> None:
         if not written_while_blocked and " PASS " in (cli.describe(event) or ""):
-            # The console waits for 4 s; shots continue (the simulator and the trigger here).
+            # The console waits until 3 more records are written (at most 10 s); shots
+            # continue (the simulator and the trigger here). Before: a fixed wait of 4 s.
             before = finished()
-            end = time.monotonic() + 4.0
-            while time.monotonic() < end:
+            end = time.monotonic() + 10.0
+            while time.monotonic() < end and finished() - before < 3:
                 made["sim"].server.controller.test_ready()
                 made["app"].command(cmd.ManualTrigger())
                 time.sleep(0.5)

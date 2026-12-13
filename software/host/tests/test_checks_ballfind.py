@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 
 import cv2
 import numpy as np
@@ -240,17 +240,28 @@ def test_decode_image_of_an_empty_array_is_none(shape: tuple[int, ...]) -> None:
     assert decode_image(np.zeros(shape, np.uint8)) is None
 
 
+def best_time(run: Callable[[], object], limit_s: float, max_runs: int = 20) -> float:
+    """The shortest time of up to ``max_runs`` runs; stops at the first run under
+    ``limit_s``. Other processes on a busy computer make single runs slow: one run without
+    them is sufficient to show that the code is in its time limit."""
+    best = float("inf")
+    for _ in range(max_runs):
+        t0 = time.perf_counter()
+        run()
+        best = min(best, time.perf_counter() - t0)
+        if best < limit_s:
+            break
+    return best
+
+
 def test_time_for_one_1280x800_image() -> None:
-    """Design section 7.1: all checks in less than 0.1 s. Target for one image: 50 ms."""
+    """Design section 7.1: all checks in less than 0.1 s. Target for one image: 50 ms.
+    The best of up to 20 runs (``best_time``), for a busy computer."""
     img = frame(THREE, club=(450, 470))
     rng = np.random.default_rng(5)
     img = np.clip(img.astype(np.int16) + rng.integers(-5, 6, img.shape), 0, 255).astype(np.uint8)
     find_balls(img)  # warm up OpenCV (the first call loads code)
-    best = float("inf")
-    for _ in range(5):
-        t0 = time.perf_counter()
-        find_balls(img)
-        best = min(best, time.perf_counter() - t0)
+    best = best_time(lambda: find_balls(img), 0.050)
     assert best < 0.050, f"find_balls took {best * 1000:.1f} ms"
 
 
@@ -258,17 +269,15 @@ def test_time_with_very_many_blobs_that_fail_the_moment_test() -> None:
     """Worst case for the moment test: thousands of rotated ellipses pass the bounding-box
     limits, and each one gets the moment test (approximately 22 ms on the development PC; a
     normal image takes approximately 3 ms). Limit: the time budget of all checks, design
-    section 7.1, so that a slow CI machine does not fail the test."""
+    section 7.1, so that a slow CI machine does not fail the test. The best of up to 20 runs
+    (``best_time``): with 3 runs the test failed on a busy computer (138 ms). A computer
+    that is busy all the time (all cores at 100 %) can still make each run slow."""
     img = np.full((H, W), 6, np.uint8)
     for y in range(16, H - 16, 16):
         for x in range(16, W - 16, 16):
             cv2.ellipse(img, (x, y), (6, 3), 45, 0, 360, 200, thickness=-1)
-    find_balls(img)
-    best = float("inf")
-    for _ in range(3):
-        t0 = time.perf_counter()
-        result = find_balls(img)
-        best = min(best, time.perf_counter() - t0)
+    result = find_balls(img)
+    best = best_time(lambda: find_balls(img), 0.100)
     assert result.round_blobs > 3000
     assert result.count == 0
     assert best < 0.100, f"find_balls took {best * 1000:.1f} ms"

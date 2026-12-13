@@ -323,13 +323,29 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
     uv run flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
 
-The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+The command writes one new session folder of full swings with random shot data, in the shot record format. Each shot has 8 flashes, 1750 µs apart, 2 before the launch and 6 after it (`--flashes-before`, `--flashes-after`, `--flash-period`). `--flash-period` must be in the firmware range of `flash_period_us`, 401 µs to 100 000 µs; the pattern must also obey the strobe rules of the firmware (16 flashes or less, a gap of 400 µs or more after each flash, all flashes in 500 ms). The cameras are the rig of the model (camera B parallel to camera A, `--baseline` 0.10 m), not the decided arrangement: the shot sets with the profile `study` have the decided arrangement. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+
+**More processor cores (`--workers`).** The renderer uses one processor core (NumPy, no GPU). `--workers N` renders the records of the session in `N` worker processes at the same time; `--workers auto` uses the number of processor cores less one, at most 4. The default is 1: all in one process, as before. The largest value is 32 (a process pool on Windows can have 61 workers at most, and more workers than processor cores do not make it faster); the command refuses a larger value before it makes the session. The files of a complete session are the same, bit for bit, for each number of workers: each camera of each record is one unit of work, and its noise seed comes from the seed of the record and the camera, not from a shared random generator. The records are written in their order by the main process. After an error (or Ctrl+C) the session stays open in both cases, with the records before the error complete, but the files are not the same: in one process the record of the error was started (its lines are in `link.log` and its `.partial` folder is there); with workers the frames come before the record starts, thus that record has no lines and no folder. If a worker process ends without a result (for example no memory), the command shows a short message and stops; the session stays open. Each worker starts Python and NumPy again (1 s to 3 s) and uses memory: one worker that renders a full-size record with all the objects uses approximately 0.55 GiB (peak working set; peak commit approximately 0.77 GiB). Use more than one worker for many records or for large images. Ctrl+C stops the workers.
+
+The option `--unit` selects the cameras. The same seed gives the same shot data for each unit.
+
+| `--unit` | The cameras |
+| --- | --- |
+| `nominal` (the default) | The rig of the model: the nominal lens (f = 1333.3 px, the image centre in the middle, no distortion), camera B parallel to camera A, `--baseline` (0.10 m) toward the target, the unit placed with `place_unit`. |
+| `study` | The nominal lens in the arrangement of the shot set profile `study` (0.25 m between the cameras, each camera turned 11.8 degrees toward the other), placed as the study places it. Only the cameras and the placement come from the profile: the flashes come from the options of the command (`--flashes-before`, `--flashes-after`, `--flash-period`), not from the flash pattern of the profile `study`. |
+| `measured` | The measured unit of the owner (`flopshot.synth.measured`): the lens of each camera with its distortion (73 px to 138 px at the corners of the image) and the measured position of camera B (baseline 245.43 mm, camera A turned 11.66 degrees and camera B 10.73 degrees, 22.40 degrees between the optical axes). The values come from the stereo calibration of 12 December 2026 with the 850 nm filters and an infrared lamp, made with the rough tool `software/tools/bench/lens_calibrate.py`. The values with all their digits are in issue #219 (comment "The full values of the stereo calibration with the 850 nm filters, 12 December 2026"); issue #75 has the comparison with the calibration in room light. They are FIRST values: the camera calibration of the app will replace them. The unit is placed as the study places a rig (`place_rig`): the baseline level and along the target line, the mean direction of the two optical axes level, the left edge of the common view 0.08 m behind the tee. |
+
+A new measurement changes the values in `flopshot/synth/measured.py`, and also the values derived from them: the text of the row `measured` above (the distortion at the corners, the baseline, the turns of the cameras) and the expected values in `tests/test_synth_measured.py` (the values of the source, the baseline, the turns 11.66 and 10.73 degrees, the angle of 22.40 degrees between the axes, the limits from `t` and from the angle of the profile `study`, the undistorted radius at the corners). It does not change the shot sets.
+
+For `--unit study` and `--unit measured`, the notes of `session.json` tell the unit: `setup` ends with `camera unit study` or `camera unit measured`, and `text` has the unit after the seed (for `measured` also the source of the values). With `--unit nominal` (or without `--unit`) the notes do not change. `truth.json` has no field for the unit: its rig has the cameras.
+
+`--baseline` is only for `--unit nominal`. With `--scale`, the measured lenses scale with the image (the same view; the distortion coefficients do not change). `truth.json` keeps the rig with the lens of each camera (shot record format, section 13): `flopshot-analyse --calibration synthetic` and the benchmark then give the measured lens with its distortion to the analysis. `--unit` does not change the shot sets of `flopshot-synth sets`.
 
 ### Make the shot sets (flopshot-synth sets)
 
     uv run flopshot-synth sets <output folder> [--set NAME] [--distance 0.5,0.6,0.7]
                                [--profile default|study|study-7|all] [--size full|ci]
-                               [--scale S] [--count N]
+                               [--scale S] [--count N] [--workers N|auto]
     uv run flopshot-synth sets <output folder> --verify
     uv run flopshot-synth sets --list
 
@@ -337,12 +353,13 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 
 | Option | Meaning |
 | --- | --- |
-| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
+| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/study/chips/0.50m/`. |
 | `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
 | `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
-| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern (3 flashes, 1500 µs apart). `study`: the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
+| `--profile` | The camera arrangement and the flash pattern. `default`: the rig of the model and the pattern of 3 flashes, 1500 µs apart (the firmware default until 12 December 2026). The name stays, but this profile is not the default. `study` (the default; the owner tests this pattern first): the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
 | `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
 | `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
+| `--workers` | The number of processes that render the images: a number from 1 to 32, or `auto` (the processor cores less one, at most 4). Default: 1 (one process). One pool of workers renders the records of all the sessions of the run, one session after the other. The files and the hashes of the complete sessions are the same for each number of workers; after an error, see `flopshot-synth session`, option `--workers`. |
 | `--verify` | Check the sessions of the output folder. Make no sessions. |
 | `--manifest` | The manifest. Default: the manifest of the package (`flopshot/synth/sets/manifest.json`). |
 | `--write-manifest` | Put the hashes of the sessions of this run into the manifest. Only for the owner of the sets, after a change of the generator. |
@@ -369,6 +386,8 @@ Time to make the sets (one process on the build computer of issue #166, 2 cores)
 | `full` | `study-7` | approximately 3 hours (3 510 shots), estimate from samples |
 
 A full swing takes approximately 0.7 s to 1.2 s. A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 6 s (`default`), 15 s (`study-7`, 7 flashes) or 17 s (`study`, 8 flashes) in `club-cover`, and 5 s to 10 s in `two-images`. The club head is the largest part of the time: its image is large, and each pixel near it is cast at 8 times in each flash (the motion blur).
+
+With `--workers` the time decreases, but less than the number of workers: each worker starts Python again, and the sessions are made one after the other (the last records of a session wait for the slowest one). A measurement on a computer with 8 cores that another program kept at 100 % load (12 shots of the size `ci`: `--set club-cover,full-irons,chips --count 4 --distance 0.6`): 62 s to 64 s before this option, 49 s to 60 s with `--workers 1`, 32 s to 40 s with 2 workers, 26 s to 32 s with 4 workers. The images were the same in each run.
 
 #### The `full` hashes on Windows (issue #169)
 
@@ -532,6 +551,48 @@ Rules:
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a record had an error (an exception, a record that cannot be read, a write that failed), 2 for a bad argument, 3 when the session cannot be used (not a session folder, in use by an app, cannot be read), 130 after Ctrl-C.
 
+### Comparison report (flopshot-compare)
+
+    uv run flopshot-compare <session folder>... [--out <report folder>] [--mic-distance-m M] [--utc <time>]
+
+The comparison of the images and the radar (task V6-T4, issue #97). For each shot record, the command compares the club speed and the ball speed from the images with the speeds from the radar, and the impact time from the images with the microphone time and the radar detection. The design is in `../docs/vision-design.md`, section 12.7. `python -m flopshot.dataset.comparison` is the same command.
+
+The command only reads files: `session.json`, `shot.json` of each shot record, and the best analysis result of each shot record (shot record format, section 12.2: the highest `analysis_version`, then the highest `run`). It calls no analysis step and reads no `truth.json`: thus give each session to `flopshot-analyse` first. (The module does not import the analysis package itself, but the process loads it through `core.checks`.) It ignores the `.partial` folders and the missed-shot records. It does not take the session lock and writes nothing into a session folder.
+
+| Option | Meaning |
+| --- | --- |
+| `<session folder>...` | One or more session folders. Two different folders with the same name are refused. |
+| `--out` | The report folder. Default: `comparison` in the current folder. A folder in a session folder is refused (exit status 2): the files of a session do not change. |
+| `--mic-distance-m` | The distance from the ball to the microphone, in metres (0 or more). Default: 1.0 (the app constant `MIC_DISTANCE_M`). The sound delay is this distance divided by 343 m/s. |
+| `--utc` | A fixed time for the report (ISO 8601, for example `2026-12-21T10:00:00Z`). Two runs on the same files then give the same bytes. Without it, the HTML file has the time of the computer. |
+
+Exit status: 0 when each shot record has an analysis result that can be read, 1 when the files are written but a shot record has no result that can be read (or when the files cannot be written), 2 for a bad argument, 3 when a session folder cannot be read (then no file is written).
+
+Files in the report folder (the CSV files are UTF-8 with a byte order mark, as the statistics CSV; a header line, the separator `,`; an empty cell is a value that is not known; a number has 6 significant digits, except a controller time, which has its full value):
+
+`comparison_shots.csv`: one row for each shot record, sorted by the session folder name, then the record number.
+
+| Column | Meaning |
+| --- | --- |
+| `session`, `record` | The session folder name and the record number |
+| `analysis_file`, `analysis_version`, `result` | The best analysis result. Empty if the record has none that can be read. |
+| `club_speed_mps`, `club_speed_sigma_mps`, `club_speed_status`, `club_speed_method` | `shot.club_speed_mps` of the result: the value, the uncertainty, the status, the method |
+| `radar_club_speed_mps`, `radar_club_speed_status` | `radar.club_speed_mps` |
+| `radar_club_difference` | `comparison.radar_club_difference`: (images - radar) / radar |
+| `ball_speed_mps`, `ball_speed_status`, `radar_ball_speed_mps`, `radar_ball_speed_status`, `radar_ball_difference` | The same for the ball speed |
+| `launch_us`, `impact_us` | `times.launch_us` and `times.impact_us` of the result (controller us) |
+| `mic_us`, `radar_us` | The microphone time and the radar detection of the controller record (`shot.json`) |
+| `mic_distance_m`, `sound_delay_us` | The distance of `--mic-distance-m` and the sound delay |
+| `mic_impact_us` | `mic_us` - `sound_delay_us` |
+| `mic_difference_us` | `times.mic_difference_us` of the result. If it is null: `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay. |
+| `radar_lead_us` | `impact_us` - `radar_us`. Positive: the radar detection is before the impact. `radar_us` is the end of the last radar block of the detection (steps of about 5 ms): this is the lead of the trigger before the impact, not a second impact time. The analysis result has no field for an impact time from the radar. |
+| `first_flash_us` | The smallest flash start of the frames of `shot.json` |
+| `note` | Why values are missing, for example `no analysis result`, `later format: ...`, `<file> cannot be read (<error type>)` (no path), `radar none`, `club speed none: <the notes of the cameras>`, and `mic_difference_us from the analysis file, not calculated by the report` |
+
+`comparison_summary.csv`: one row for each session and quantity, then the rows of all sessions (`session` = `all`). The columns `shots` (the shot records), `with_result` (the shot records with a result), `quantity` (`radar_club_difference`, `radar_ball_difference`, `mic_difference_us` or `radar_lead_us`), `n` (the values in the statistics), `n_estimated` (for `radar_club_difference` and `radar_ball_difference`: the rows whose value from the images has the status `estimated`; they are not in the statistics, which use only `measured` image values, as the benchmark; 0 for the times), `mean`, `sd` (the sample standard deviation, empty for fewer than 2 values), `median`, `p95_abs` (the 95th percentile of the absolute values), `min`, `max`.
+
+`comparison.html`: one page without a script or a link to another file: the summary table, a chart of the speed from the images against the speed from the radar (club and ball, with the line of equal values), a chart of `mic_difference_us`, and the table of the shot records. When a quantity has no value, the page tells it ("no value"). The synthetic sessions have no radar values at this time: the signal of the simulated radar is a constant tone, which gives no speed.
+
 ### Play a synthetic session
 
 The simulated controller can play the records of a synthetic session to the app as live shots (task V2-T7, issue #131). The app then records a new session. Use it to test the app and, later, the analysis with known shots (vision plan, section 4.8).
@@ -642,7 +703,7 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.0, the microphone blank of issue #162), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 
@@ -781,11 +842,12 @@ Exit codes:
   - The port sends nothing: not one byte in the 5 s of the wait for the `hello` record.
 
   Then the command shows a warning before the question: it cannot read the strobe state, the reset by esptool takes the firmware off the pins, and fit the SAFE shunt. It sends no `stop`.
-- If the port sends text but no `hello` record (an old firmware such as 0.2.0, or an unknown program), the command refuses the update. Load the firmware in another way: fit the SAFE shunt, push the BOOT button and hold it, push and release the RESET button, release the BOOT button, then use the esptool-js page (the firmware README, section "Load the firmware without ESP-IDF").
+- If the port sends text but no `hello` record (an old firmware such as 0.1.0 or 0.2.0, or an unknown program), the command refuses the update. Load the firmware in another way: fit the SAFE shunt, push the BOOT button and hold it, push and release the RESET button, release the BOOT button, then use the esptool-js page (the firmware README, section "Load the firmware without ESP-IDF").
 - If the port is silent and it is not 303A:1001 (for example the UART connector of the board: it is silent while the firmware is armed on the USB connector), the command refuses the update. The text gives the description and the USB numbers of the port. Select the port of the connector marked USB, not UART.
 - If esptool cannot connect ("The chip does not answer"): hold the BOOT button, push and release the RESET button, then release the BOOT button. Then do the command again.
 - esptool resets the chip also after a failed write or a failed verification. Then the chip is not in the ROM download mode. If the write failed after it started, the flash possibly holds only a part of the file: the bootloader does not start the damaged application, and the controller sends no `hello` record. Do the command again. If the command then refuses the update (text without a `hello` record) or esptool cannot connect, do the BOOT and RESET steps above first. Only after a failure before the write (a wrong chip) or after a lost port is the chip probably still in the ROM download mode: the command says so.
 - If the version is not confirmed (code 4): push the RESET button and look at the link status. If the controller does not answer, do the command again.
+- First run on hardware (12 December 2026, the controller board alone, Windows 10): the controller had the bring-up build 0.1.0, which answers `info` with text. The command refused the update, as designed. Then the chip was put in the ROM download mode (the same state as after the BOOT and RESET steps). The command took the recovery path, wrote and verified the file of 0.6.0, and the controller came back and reported 0.6.0 (exit code 0). Thus, for an old firmware, the esptool-js page is not necessary: after the BOOT and RESET steps the port is silent, and the command continues. The tab "Firmware" of the app was not used in this run.
 
 ### The Firmware tab of the capture app
 
@@ -869,7 +931,34 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
     uv run ruff check
     uv run ruff format --check
 
-GitHub Actions does the same checks on Windows for each pull request that changes this folder.
+`uv run pytest` runs all tests. On one computer that takes 35 minutes or more, so the tests have three tiers.
+
+### The tiers of the tests
+
+| Tier | Command | What it runs | When |
+| --- | --- | --- | --- |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
+| Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
+
+The test files of the changes of your branch against `main`:
+
+    uv run python tests/tiers.py select --base origin/main
+
+The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. Each change of `src/flopshot` also selects `test_core_safety.py`, which reads all the sources (the scans of the safety rules). A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). Three files out of this folder that tests read select their test files: `software/docs/shot-record-format.md`, and `main/main.c` and `CMakeLists.txt` of the firmware. Other documents select no test. The top of `tests/tiers.py` gives the complete rules.
+
+The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
+
+The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
+
+    uv run pytest --junitxml=full.xml
+    uv run python tests/tiers.py times --junit full.xml
+
+The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests").
+
+A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
+
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder. The job `checks` is the result of all of them.
 
 ## Rules for the code
 

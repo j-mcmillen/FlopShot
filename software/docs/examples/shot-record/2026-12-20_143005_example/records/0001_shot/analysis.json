@@ -11,7 +11,7 @@
   "commit": null
  },
  "analysis_version": "0.6.0",
- "settings_version": "0.7.0",
+ "settings_version": "0.8.0",
  "detector": "classic",
  "detector_version": "0.1.0",
  "calibration_id": "cam-2026-12-14-1",

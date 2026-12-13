@@ -90,7 +90,7 @@ def test_ack_matching_with_concurrent_requests(sim: SimServer, make_client: Clie
     assert len(results) == 12
     assert len({req for _, req in results.values()}) == 12  # all request numbers differ
     for k, (text, _) in results.items():
-        assert text.startswith(["flash_count = 3", "lockout_ms = 500", "mic_wait_ms = 50"][k % 3])
+        assert text.startswith(["flash_count = 8", "lockout_ms = 500", "mic_wait_ms = 50"][k % 3])
 
 
 def test_refused_command_returns_ok_false(sim: SimServer, make_client: ClientFactory) -> None:

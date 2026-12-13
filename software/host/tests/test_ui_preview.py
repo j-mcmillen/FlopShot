@@ -17,12 +17,13 @@ import shiboken6
 from PySide6.QtCore import QObject, QRectF, Qt, Signal
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
-from ui_rig import qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
 
 from flopshot.cameras.interface import Frame
 from flopshot.core import commands
 from flopshot.core.outputs import CameraStatus, SessionEnded
 from flopshot.ui import preview_window as pw
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 class FakeEvents(QObject):
@@ -485,6 +486,20 @@ def test_focus_value_increases_for_a_sharper_image(parent: QWidget) -> None:
 # ----- timing ---------------------------------------------------------------------------------
 
 
+def slowest_best_update(times: list[float], images: int) -> float:
+    """The time limit value of the timing tests: the best update of each image of the cycle
+    (update i shows image i % ``images``), then the slowest of these values.
+
+    It finds: an update that is slow for one of the images, or for each n-th update with n
+    a divisor of ``images`` (for example each second update); then all the updates of that
+    image are slow. It does not find: a slowdown that comes only from time to time or in
+    another pattern (for example each third update of a cycle of 2 or 4 images): one fast
+    update of each image is sufficient. That is the price of a check that a busy computer
+    does not fail (other processes make single updates slow, not the code: the median of
+    the JPEG test was 126 ms on a busy computer)."""
+    return max(min(times[i::images]) for i in range(images))
+
+
 def test_one_update_with_two_1280x800_frames_takes_less_than_15_ms(parent: QWidget) -> None:
     proxy = FakeProxy()
     window = open_window(parent, proxy)
@@ -500,8 +515,8 @@ def test_one_update_with_two_1280x800_frames_takes_less_than_15_ms(parent: QWidg
         window.views["a"].repaint()
         window.views["b"].repaint()
         times.append(time.perf_counter() - start)
-    best = sorted(times)[len(times) // 2]  # the median, so one slow run does not fail
-    assert best < 0.015, f"median update {best * 1000:.1f} ms"
+    slowest = slowest_best_update(times, len(images))
+    assert slowest < 0.015, f"best update of the slowest image {slowest * 1000:.1f} ms"
 
 
 def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None:
@@ -520,7 +535,7 @@ def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None
         frames.append(data.tobytes())
     assert len(frames[0]) > 150_000
     times = []
-    for seq in range(12):
+    for seq in range(48):  # 12 updates of each frame
         data = frames[seq % len(frames)]
         proxy.frames = {
             c: Frame(c, seq, seq * 8_333_333, data, "jpeg", 1280, 800) for c in ("a", "b")
@@ -530,6 +545,6 @@ def test_one_update_with_two_noisy_1280x800_jpeg_frames(parent: QWidget) -> None
         window.views["a"].grab()  # grab() paints (repaint() can skip offscreen)
         window.views["b"].grab()
         times.append(time.perf_counter() - start)
-    median = sorted(times)[len(times) // 2]
     # About 15 updates in one second: an update must take much less than 66 ms.
-    assert median < 0.040, f"median update {median * 1000:.1f} ms"
+    slowest = slowest_best_update(times, len(frames))
+    assert slowest < 0.040, f"best update of the slowest frame {slowest * 1000:.1f} ms"

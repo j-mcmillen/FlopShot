@@ -37,6 +37,7 @@ from flopshot.synth.objects import (
     club_shot,
     record_spec,
 )
+from flopshot.synth.parallel import RenderPool, check_workers
 from flopshot.synth.projection import BallProjection
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
@@ -47,6 +48,7 @@ from flopshot.synth.session import (
 from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.profiles import (
     DEFAULT_PROFILE,
+    PLAIN_NAME_PROFILE,
     PROFILES,
     SAFETY_FLASHES_MAX,
     Profile,
@@ -68,8 +70,8 @@ Progress = Callable[[str], None]
 
 def set_label(set_name: str, profile: str) -> str:
     """The ``set`` text of the synthetic mark: the set name, with ``-<profile>`` for a profile
-    that is not the default profile."""
-    return set_name if profile == DEFAULT_PROFILE else f"{set_name}-{profile}"
+    that is not the profile ``default``."""
+    return set_name if profile == PLAIN_NAME_PROFILE else f"{set_name}-{profile}"
 
 
 def distance_text(distance_m: float) -> str:
@@ -80,7 +82,7 @@ def session_name(set_name: str, plan: plans.SessionPlan, profile: str, distance_
     parts = [set_name, distance_text(distance_m)]
     if plan.label:
         parts.append(plan.label)
-    if profile != DEFAULT_PROFILE:
+    if profile != PLAIN_NAME_PROFILE:
         parts.append(profile)
     return "-".join(parts)
 
@@ -375,10 +377,12 @@ def jobs(
     return out
 
 
-def write_job(job: Job, out: Path) -> SynthSession:
+def write_job(job: Job, out: Path, *, pool: RenderPool | None = None) -> SynthSession:
+    """Write the session of ``job``. ``pool``: render the records in these worker processes
+    (``flopshot.synth.parallel``; None: in this process). The files are the same."""
     root = job.folder(out)
     root.mkdir(parents=True, exist_ok=True)
-    return write_session(job.spec(), root)
+    return write_session(job.spec(), root, pool=pool)
 
 
 def write_sets(
@@ -387,14 +391,30 @@ def write_sets(
     *,
     progress: Progress | None = None,
     on_session: Callable[[Job, SynthSession, float], None] | None = None,
+    workers: int = 1,
 ) -> list[tuple[Job, SynthSession, float]]:
     """Write the sessions of ``todo``. ``on_session`` is called after each session with the
-    time in seconds."""
+    time in seconds. ``workers``: the number of render processes (1: all in this process; more:
+    one ``RenderPool`` for all the sessions). The files are the same for each number."""
+    check_workers(workers)
+    if workers == 1:
+        return _write_all(out, todo, progress, on_session, None)
+    with RenderPool(workers) as pool:
+        return _write_all(out, todo, progress, on_session, pool)
+
+
+def _write_all(
+    out: Path,
+    todo: Sequence[Job],
+    progress: Progress | None,
+    on_session: Callable[[Job, SynthSession, float], None] | None,
+    pool: RenderPool | None,
+) -> list[tuple[Job, SynthSession, float]]:
     say = progress or (lambda _t: None)
     done = []
     for job in todo:
         t0 = time.perf_counter()
-        session = write_job(job, out)
+        session = write_job(job, out, pool=pool)
         dt = time.perf_counter() - t0
         say(f"{job.key}: {len(session.records)} shots, {dt:.1f} s")
         if on_session is not None:
