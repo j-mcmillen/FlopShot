@@ -433,19 +433,15 @@ def unshaded(image: np.ndarray, circles: list[tuple[float, float, float]]) -> li
 
 
 def _places(circles: list[tuple[float, float, float]], idx: list[int]) -> int:
-    """The number of the places of the circles ``idx``: circles whose centres are nearer than
-    the radius are one place (stage 1 can start two circles on one saturated image)."""
-    groups: list[list[int]] = []
+    """The number of the places of the circles ``idx``: a circle whose centre is nearer than
+    its radius to the first circle of a place is in that place (stage 1 can start two circles
+    on one saturated image). Not a chain of places: the circles along a bar are many places."""
+    anchors: list[int] = []
     for k in idx:
         x, y, r = circles[k]
-        near = [
-            g
-            for g in groups
-            if any(math.hypot(x - circles[j][0], y - circles[j][1]) < r for j in g)
-        ]
-        merged = [k] + [j for g in near for j in g]
-        groups = [g for g in groups if g not in near] + [merged]
-    return len(groups)
+        if not any(math.hypot(x - circles[j][0], y - circles[j][1]) < r for j in anchors):
+            anchors.append(k)
+    return len(anchors)
 
 
 def fit_overlap(

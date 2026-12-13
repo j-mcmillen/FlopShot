@@ -425,8 +425,31 @@ def test_a_frame_with_twelve_saturated_bars_gives_no_observation_of_step_12(monk
     ):
         g = Frame(img, f.context, f.truth)
         img = bar(g, 6.0, 1.6, 1.0, centre=(cx, cy), seed=3 + k)
+    from flopshot.analysis.detect import overlap
+
+    stage_2 = []
+    original = overlap._shading_fit
+
+    def count(*args, **kwargs):
+        stage_2.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(overlap, "_shading_fit", count)
     results = chain_results(monkeypatch, img, f.context)
     assert all(got is None for got in results)
+    # The tests before stage 2 refuse the bars: the frame does not pay for 12 joint fits.
+    assert len(stage_2) <= 1
+
+
+def test_the_places_of_the_start_circles() -> None:
+    from flopshot.analysis.detect import overlap
+
+    # Two circles on one saturated image are one place; the circles along a bar are many
+    # places, also when each one is nearer than a radius to the next one.
+    assert overlap._places([(100.0, 50.0, 20.0), (108.0, 50.0, 20.0)], [0, 1]) == 1
+    along = [(100.0 + 15.0 * k, 50.0, 20.0) for k in range(7)]
+    assert overlap._places(along, list(range(7))) == 4
+    assert overlap._places(along, []) == 0
 
 
 # ---------------------------------------------------------------- ci size, slow wedges
