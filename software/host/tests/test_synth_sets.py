@@ -10,6 +10,7 @@ the movement of the unit), and run the benchmark with the empty analysis on the 
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import math
 import shutil
@@ -29,12 +30,14 @@ from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.build import INDEX_FILE, moved_geometry, session_spec, set_label, write_job
 from flopshot.synth.sets.clubs import CLUB_DATA, CLUB_GROUPS
 from flopshot.synth.sets.manifest import (
+    canonical,
     environment,
     files_digest,
     load_manifest,
     manifest_base,
     platform_key,
     read_json,
+    spec_digest,
 )
 from flopshot.synth.sets.profiles import (
     DEFAULT_PROFILE,
@@ -185,6 +188,55 @@ def test_the_spec_hashes_are_the_hashes_of_the_manifest() -> None:
     assert {k: v["spec"] for k, v in manifest["sessions"].items()} == {
         k: v["spec"] for k, v in base["sessions"].items()
     }
+
+
+#: The profiles that were in ``PROFILES`` before the measured profiles (issue #219), in their
+#: sequence. The index of a profile is in the seed of its sessions.
+FIRST_PROFILES = ("default", "study", "study-7")
+#: SHA-256 of ``canonical`` of the entry ``profiles`` of the manifest for ``FIRST_PROFILES``,
+#: and of the spec hash of each of their sessions (414 sessions, the sizes ``full`` and
+#: ``ci``), from the manifest of ``main`` at commit 8e52878 (13 December 2026).
+FIRST_PROFILES_JSON_SHA256 = "05573c70aa44f97b28badd338ba8ab17e475f82ad26c78eb732ce7dd551a59ce"
+FIRST_PROFILES_SPECS_SHA256 = "e6be78f1decd26c5da5a111a57f66168f7fa046f4d519981d6b1a8c2c9aac005"
+
+
+def test_the_first_three_profiles_do_not_change() -> None:
+    """Owner decision of 13 December 2026 (issue #219): a new profile does not change the
+    profiles ``default``, ``study`` and ``study-7``. Their place in ``PROFILES`` (thus their
+    seeds), their manifest entry and the spec hash of each of their sessions are those of the
+    manifest before the new profiles. The fixed hashes of this test do not come from the
+    code: ``--write-manifest`` cannot change them."""
+    assert tuple(PROFILES)[: len(FIRST_PROFILES)] == FIRST_PROFILES
+    assert DEFAULT_PROFILE == "study"
+    manifest = load_manifest()
+    profiles = {name: PROFILES[name].json() for name in FIRST_PROFILES}
+    assert profiles == {name: manifest["profiles"][name] for name in FIRST_PROFILES}
+    assert hashlib.sha256(canonical(profiles)).hexdigest() == FIRST_PROFILES_JSON_SHA256
+    for p in profiles.values():
+        assert sorted(p) == [
+            "baseline_m",
+            "cameras",
+            "flash_count",
+            "flash_period_us",
+            "flash_width_us",
+            "flashes_before_impact",
+            "height_m",
+            "note",
+        ]
+    specs = {}
+    for size in plans.SIZES:
+        for job in jobs(profiles=list(FIRST_PROFILES), size=size):
+            # The seed: the seed of the set, then the index of the profile, of the distance
+            # and of the session.
+            index = FIRST_PROFILES.index(job.profile)
+            assert job.seed // 1000 == SETS[job.set_name].seed * 10 + index, job.key
+            specs[job.key] = spec_digest(job)
+            assert specs[job.key] == manifest["sessions"][job.key]["spec"], job.key
+    assert len(specs) == 414
+    assert hashlib.sha256(canonical(specs)).hexdigest() == FIRST_PROFILES_SPECS_SHA256
+    assert jobs(sets=["chips"], profiles=["study-7"], size="ci", distances=[0.6])[0].seed == (
+        721012100
+    )
 
 
 # ---------------------------------------------------------------- the same bytes
