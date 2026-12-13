@@ -822,7 +822,8 @@ def _config(
 
 def one_mode_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """One mode, no output format tests and no tests with two cameras: for the tests whose
-    failure comes in the control tests, after these measurements."""
+    failure comes in the control tests. The mode and format measurements come before it;
+    a test that needs the tests with two cameras (after it) sets DUAL_MODES again."""
     monkeypatch.setattr(runner, "plan_modes", lambda _native: [PRIORITY_MODES[0]])
     monkeypatch.setattr(runner, "FORMAT_TEST_MODES", ())
     monkeypatch.setattr(runner, "DUAL_MODES", ())
@@ -962,11 +963,16 @@ def test_probe_restores_controls_after_a_failure(
         raise RuntimeError("test failure")
 
     monkeypatch.setattr(ctl, "exposure_gain_test", broken_test)
+    # The tests with two cameras come after the failure and change the exposure: only the
+    # final restore sets it back. Thus one dual mode stays.
+    dual = runner.DUAL_MODES[:1]
     one_mode_only(monkeypatch)
+    monkeypatch.setattr(runner, "DUAL_MODES", dual)
     config = _config(tmp_path, world, {"camera0": a, "camera1": b})
     config.backends = ["DSHOW"]
     results = runner.run_probe(config)
     assert results["status"] == "complete"
+    assert len(results["dual"]) == 1
     for cam in results["cameras"]:
         assert any("test failure" in e for e in cam["backends"]["DSHOW"]["errors"])
     assert a.state() == start["a"] and b.state() == start["b"]
