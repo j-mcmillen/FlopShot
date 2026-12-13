@@ -1058,7 +1058,7 @@ A quality flag applies to the full result. Fields of each object in `flags`:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name` | text | The name of the quality flag |
-| `keys` | list | The shot data keys that the flag affects |
+| `keys` | list | The shot data keys that the flag affects in this result: a part of the keys of the table below (for example only `club_speed_mps` for `one_camera` when only the club points come from one camera) |
 | `value` | number, text or `null` | A value that tells more, for example the number of positions of the fit. The vision design gives the `value` of each flag. |
 | `text` | text | The flag in words, for the user |
 
@@ -1069,12 +1069,12 @@ How to read the flags:
 - A flag that is not in `examined` was not examined. Its condition is not known.
 - A reader that does not know a name shows its `text`.
 
-The names of the quality flags are in the table below. The vision design gives the rule of each flag, its limit of the status and its factor of the confidence. The column `keys` gives the encoding of these keys in the file. If the two documents do not agree, the vision design applies.
+The names of the quality flags are in the table below, in the sequence of the vision design (section 10.1): `examined` and `flags` use this sequence. The vision design gives the rule of each flag, its limit of the status and its factor of the confidence. The column `keys` gives the keys that a flag can have in the file. If the two documents do not agree, the vision design applies.
 
 | Name | `keys` |
 | --- | --- |
 | `ball_not_found` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps`, `spin_rate_rpm`, `spin_axis_deg` |
-| `one_camera` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
+| `one_camera` | `ball_speed_mps`, `vla_deg`, `hla_deg` (the ball positions of one camera); `club_speed_mps` (the club points of one camera) |
 | `no_camera_calibration` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `club_speed_mps` |
 | `few_ball_images` | `ball_speed_mps`, `vla_deg`, `hla_deg`, `spin_rate_rpm`, `spin_axis_deg` |
 | `club_overlap` | All six keys |
@@ -1083,9 +1083,16 @@ The names of the quality flags are in the table below. The vision design gives t
 | `no_session_calibration` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `unit_moved` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `movement_not_known` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
-| `level_not_confirmed` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
 | `calibration_scale_warning` | `ball_speed_mps`, `club_speed_mps` |
 | `radar_disagrees` | The key that disagrees: `ball_speed_mps` or `club_speed_mps` |
+| `level_not_confirmed` | `vla_deg`, `hla_deg`, `spin_axis_deg` |
+| `radius_contradiction` | `ball_speed_mps`, `vla_deg`, `hla_deg` |
+| `launch_outside_window` | `ball_speed_mps` |
+| `mic_disagrees` | `ball_speed_mps` |
+| `calibration_scale_not_known` | `ball_speed_mps`, `club_speed_mps` |
+| `club_not_found` | `club_speed_mps` |
+
+The last five names are additions of task V4-T5 (issue #87). An analysis before `analysis_version` 0.4.0 examined no flag: `examined` and `flags` are empty.
 
 An author that needs a new flag adds its rule to the vision design and its name and keys to this table.
 
@@ -1116,9 +1123,10 @@ If fewer than 2 flashes give a ball position in the two cameras, the analysis us
 - `cameras_used` contains one camera.
 - The flag `one_camera` applies.
 - The horizontal launch angle has no measured value: most of the movement for this angle is along the optical axis of the camera, thus the radius gives it with a large error. `shot.hla_deg` has the status `"estimated"` or `"none"`. The club speed is `"estimated"` at best (method `"ball_depth"`).
-- The ball speed and the vertical launch angle can be measured, with the method `"radius"`.
+- The vertical launch angle can be measured, with the method `"radius"`. The ball speed is `"estimated"` at best while the calibration does not give the uncertainty of the scale of the radius method: the flag `calibration_scale_not_known` applies (vision design, section 8.4 step 8).
 - The flag `ball_not_found` does not apply when one camera has 2 or more moving ball images. A note in `cameras.<x>.text` tells why the other camera gave no position.
 - The benchmark of Vision 4 does not count a result from one camera.
+- What an output sends (owner decision, 12 December 2026; vision design, section 10.3): the shot with the ball speed, the vertical launch angle and the horizontal launch angle, with the status `"estimated"`. The output does not replace the horizontal launch angle with 0 and does not drop the shot.
 
 Section 12.11 gives an example.
 
@@ -1210,7 +1218,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
     "radar_club_difference": 0.016
   },
   "quality": {
-    "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "level_not_confirmed", "calibration_scale_warning", "radar_disagrees"],
+    "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "calibration_scale_warning", "radar_disagrees", "level_not_confirmed", "radius_contradiction", "launch_outside_window", "mic_disagrees", "calibration_scale_not_known", "club_not_found"],
     "flags": [
       {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "not_known", "text": "The frames show no background. The movement check cannot tell if the unit moved."},
       {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "mat", "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
@@ -1250,7 +1258,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   "session_calibration_id": "sess-2026-12-20-1",
   "level_reference": "mat",
   "pointing_sigma_deg": 0.4,
-  "result": "ok",
+  "result": "partial",
   "error": null,
   "cameras_used": ["a"],
   "cameras": {
@@ -1274,10 +1282,10 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
     "cameras": {"a": {"x": 590.0, "y": 436.0, "r": 47.3}, "b": {"x": 631.0, "y": 415.0, "r": 46.7}}
   },
   "shot": {
-    "ball_speed_mps": {"value": 51.7, "uncertainty": 0.25, "status": "measured", "confidence": 0.72, "method": "radius"},
+    "ball_speed_mps": {"value": 51.7, "uncertainty": 0.25, "status": "estimated", "confidence": 0.58, "method": "radius"},
     "vla_deg": {"value": 18.4, "uncertainty": 0.22, "status": "measured", "confidence": 0.65, "method": "radius"},
     "hla_deg": {"value": 2.9, "uncertainty": 4.0, "status": "estimated", "confidence": 0.49, "method": "radius"},
-    "club_speed_mps": {"value": 37.6, "uncertainty": 1.4, "status": "estimated", "confidence": 0.68, "method": "ball_depth"},
+    "club_speed_mps": {"value": 37.6, "uncertainty": 1.4, "status": "estimated", "confidence": 0.54, "method": "ball_depth"},
     "spin_rate_rpm": {"value": 7300, "uncertainty": 1500, "status": "estimated", "confidence": 0.74, "method": "model"},
     "spin_axis_deg": {"value": null, "uncertainty": null, "status": "none", "confidence": null, "method": null}
   },
@@ -1290,18 +1298,19 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
     "radar_club_difference": null
   },
   "quality": {
-    "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "level_not_confirmed", "calibration_scale_warning", "radar_disagrees"],
+    "examined": ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images", "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved", "movement_not_known", "calibration_scale_warning", "radar_disagrees", "level_not_confirmed", "radius_contradiction", "launch_outside_window", "mic_disagrees", "calibration_scale_not_known", "club_not_found"],
     "flags": [
       {"name": "one_camera", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"], "value": "a", "text": "Only camera A gave the ball positions. The horizontal launch angle is not measured."},
       {"name": "club_overlap", "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps", "spin_rate_rpm", "spin_axis_deg"], "value": 2, "text": "The club head covers the ball in camera B."},
       {"name": "movement_not_known", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "not_known", "text": "The frames show no background. The movement check cannot tell if the unit moved."},
-      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "mat", "text": "The fixture was on the mat. Nobody confirmed that the mat is level."}
+      {"name": "level_not_confirmed", "keys": ["vla_deg", "hla_deg", "spin_axis_deg"], "value": "mat", "text": "The fixture was on the mat. Nobody confirmed that the mat is level."},
+      {"name": "calibration_scale_not_known", "keys": ["ball_speed_mps", "club_speed_mps"], "value": null, "text": "The calibration does not give the uncertainty of its scale."}
     ]
   }
 }
 ```
 
-The result is `"ok"`: the ball speed (uncertainty 0.48 percent) and the vertical launch angle (0.22 degrees) are measured. The horizontal launch angle and the club speed are estimated. The flag `ball_not_found` does not apply, because camera A has 2 or more moving ball images.
+The result is `"partial"`: the vertical launch angle (0.22 degrees) is measured, but the ball speed is estimated. Its uncertainty (0.48 percent) is less than the measured limit, but the calibration gives no uncertainty of the scale of the radius method (flag `calibration_scale_not_known`). The horizontal launch angle and the club speed are estimated. The flag `ball_not_found` does not apply, because camera A has 2 or more moving ball images. The confidence of the ball speed is 0.8 (`one_camera`) × 0.9 (`club_overlap`) × 0.8 (`calibration_scale_not_known`) = 0.58. The output sends the ball speed, the two angles and the spin rate (section 12.8).
 
 ## 13. Truth of a synthetic record (`truth.json`)
 

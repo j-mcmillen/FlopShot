@@ -157,9 +157,14 @@
    "no_session_calibration",
    "unit_moved",
    "movement_not_known",
-   "level_not_confirmed",
    "calibration_scale_warning",
-   "radar_disagrees"
+   "radar_disagrees",
+   "level_not_confirmed",
+   "radius_contradiction",
+   "launch_outside_window",
+   "mic_disagrees",
+   "calibration_scale_not_known",
+   "club_not_found"
   ],
   "flags": [
    {

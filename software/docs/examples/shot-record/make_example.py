@@ -91,10 +91,12 @@ FLAG_TEXT = {
     "movement_not_known": "The frames show no background. The movement check cannot tell if the unit moved.",
     "level_not_confirmed": "The fixture was on the mat. Nobody confirmed that the mat is level.",
 }
+# The names of vision-design.md section 10.1, in its sequence (task V4-T5 added the last five).
 QUALITY_EXAMINED = ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images",
                     "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved",
-                    "movement_not_known", "level_not_confirmed", "calibration_scale_warning",
-                    "radar_disagrees"]
+                    "movement_not_known", "calibration_scale_warning", "radar_disagrees",
+                    "level_not_confirmed", "radius_contradiction", "launch_outside_window",
+                    "mic_disagrees", "calibration_scale_not_known", "club_not_found"]
 NONE_VALUE = {"value": None, "uncertainty": None, "status": "none", "confidence": None, "method": None}
 
 # Nominal lens (vision design): focal length 4 mm / 3 um = 1333.3 px, centre of the 1280 x 800 image.
