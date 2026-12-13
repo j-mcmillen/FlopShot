@@ -148,8 +148,9 @@ class ShotDataPanel(QFrame):
         self.source = ElidedLabel()
         self.source.setStyleSheet(f"color: {style.MUTED};")
         self.source.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        top.addWidget(self.headline, 3)
-        top.addWidget(self.source, 2)
+        top.setSpacing(12)
+        top.addWidget(self.headline, 1)
+        top.addWidget(self.source)  # its full width while the row has space
         layout.addLayout(top)
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
