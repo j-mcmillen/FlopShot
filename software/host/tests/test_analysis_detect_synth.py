@@ -162,7 +162,6 @@ def core_frames(names: list[str]) -> list[Frame]:
     return out
 
 
-
 def shot_frames(
     distance_m: float,
     *,
