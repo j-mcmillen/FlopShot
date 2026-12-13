@@ -321,3 +321,65 @@ def test_without_the_live_analysis_a_line_in_the_inbox_shows_at_the_session_end(
     last = rig.of(out.OpenGolfSimStatus)[-1]
     assert last.state == "closed"
     assert last.last_refusal == line
+
+
+def _ogs_warnings(rig: Rig) -> list[str]:
+    return [
+        e.text for e in rig.of(out.Message) if e.source == "opengolfsim" and e.level == "warning"
+    ]
+
+
+def test_a_flush_that_raises_gives_one_warning_and_the_output_still_closes(
+    tmp_path: Path, no_receiver: int, refused: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #257 (R6.3): a fault of ``flush`` does not stop the session end."""
+    rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetOpenGolfSim(_config(no_receiver, persistent=False)))
+    bridge = rig.core.opengolfsim
+    assert bridge is not None
+    real_close = bridge.close
+    closes: list[bool] = []
+
+    def flush(_timeout_s: float = 2.0) -> bool:
+        raise RuntimeError("the flush failed")
+
+    def close() -> bool:
+        closes.append(True)
+        return real_close()
+
+    monkeypatch.setattr(bridge, "flush", flush)
+    monkeypatch.setattr(bridge, "close", close)
+    rig.core._link = None  # no grace time at the end
+    rig.core.end_session()  # it does not raise
+    assert _ogs_warnings(rig) == ["OpenGolfSim output failed at the session end: the flush failed"]
+    assert closes == [True]
+    assert rig.of(out.OpenGolfSimStatus)[-1].state == "closed"
+
+
+def test_a_close_that_raises_gives_one_warning_and_the_session_ends(
+    tmp_path: Path, no_receiver: int, refused: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #257 (R6.3): a fault of ``close`` does not stop the session end."""
+    rig = Rig(tmp_path)
+    rig.core.handle(cmd.SetOpenGolfSim(_config(no_receiver, persistent=False)))
+    bridge = rig.core.opengolfsim
+    assert bridge is not None
+    real_close = bridge.close
+    flushes: list[float] = []
+
+    def flush(timeout_s: float = 2.0) -> bool:
+        flushes.append(timeout_s)
+        return True
+
+    def close() -> bool:
+        raise RuntimeError("the close failed")
+
+    monkeypatch.setattr(bridge, "flush", flush)
+    monkeypatch.setattr(bridge, "close", close)
+    rig.core._link = None  # no grace time at the end
+    try:
+        rig.core.end_session()  # it does not raise
+    finally:
+        real_close()
+    assert flushes == [1.0]  # OGS_END_FLUSH_S
+    assert _ogs_warnings(rig) == ["OpenGolfSim output did not close: the close failed"]
