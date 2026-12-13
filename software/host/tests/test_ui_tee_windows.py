@@ -13,11 +13,7 @@ import pytest
 from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication
-from ui_rig import (
-    UiRig,
-    process_events,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events
 
 from flopshot.cameras.interface import Frame
 from flopshot.core import commands as cmd
@@ -25,6 +21,8 @@ from flopshot.core import outputs as out
 from flopshot.teewatch.types import BallSpot, TeeView, TeeWatchConfig, TeeZone
 from flopshot.ui import fake, preview_window, settings_window, tee_zone
 from flopshot.ui import tee_settings as tee
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 S = 1_000_000_000
 WIDTH, HEIGHT = 1280, 800

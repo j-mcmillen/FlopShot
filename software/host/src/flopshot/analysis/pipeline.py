@@ -113,6 +113,7 @@ log = logging.getLogger(__name__)
 #: The version of the analysis (shot record format, section 12.3). It changes when a step
 #: changes its result. 0.1.0: the first full chain (tasks V4-T1 to V4-T4). 0.2.0: the spin
 #: rate from the model (task V4-T8). 0.3.0: the club step and the impact time (task V6-T2).
+#: 0.3.1: the spin rate model with the amateur numbers (issue #194).
 #: 0.4.0: the quality flags and the confidence factors (task V4-T5). 0.5.0: the check of the
 #: rival assignments of the flash numbers (issue #231, section 8.8).
 ANALYSIS_VERSION = "0.5.0"

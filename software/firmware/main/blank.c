@@ -17,7 +17,7 @@ static uint32_t s_gen;
 static bool s_per_flash;
 static uint32_t s_late;
 
-void blank_begin(uint32_t mic_after_us, bool per_flash)
+void blank_begin(bool mic_on, uint32_t mic_after_us, bool per_flash)
 {
     int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_mux);
@@ -27,9 +27,13 @@ void blank_begin(uint32_t mic_after_us, bool per_flash)
     }
     s_until_us = INT64_MAX;
     s_open = true;
-    blank_mic_begin(&s_mic, now, mic_after_us);
-    s_gen++;
-    s_per_flash = per_flash;
+    /* 0.6.1: with mic_blank 0, s_mic keeps the window of the call before: a finished window ends as planned, and
+     * an open end (an overlapping call with mic_blank 1) closes at the next blank_end_after_strobe(). */
+    if (mic_on) {
+        blank_mic_begin(&s_mic, now, mic_after_us);
+        s_gen++;
+    }
+    s_per_flash = mic_on && per_flash;
     portEXIT_CRITICAL(&s_mux);
 }
 
@@ -54,7 +58,10 @@ void blank_end_after_strobe(void)
     /* If the call was refused, the last sequence is older than the window: close the window now. */
     s_until_us = (any && end_us >= s_from_us) ? end_us : now;
     s_open = false;
-    if (blank_mic_finish(&s_mic, any, start_us, end_us, now)) {
+    /* 0.6.1: finish the microphone window only if its end is open. This end does not know if its call had
+     * mic_blank 1, and two flash calls can overlap: blank_mic_end_call() in blank_logic.h gives the rule for each
+     * order. A finished window does not change (its blank ends as planned, no wrong late count). */
+    if (blank_mic_end_call(&s_mic, any, start_us, end_us, now)) {
         s_late++;
     }
     s_per_flash = false;

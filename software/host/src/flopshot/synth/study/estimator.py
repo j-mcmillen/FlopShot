@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import Protocol
 
 import cv2
 import numpy as np
@@ -46,6 +47,27 @@ class CircleEstimate:
     rms_px: float
     n_points: int
     ok: bool
+
+
+class CentreEstimator(Protocol):
+    """An estimator that replaces ``estimate_circle`` in the rendered steps of the study (issue
+    #188: the first detector on the same images). The arguments are those of
+    ``estimate_circle``, and also ``camera`` (``"a"`` or ``"b"``) and ``flashes`` (the number of
+    flashes in the exposure of the frame). The same ``image`` object can come in more than one
+    call (one call for each ball image of a frame)."""
+
+    def __call__(
+        self,
+        image: np.ndarray,
+        start_xy: tuple[float, float],
+        r_expected_px: float,
+        *,
+        camera: str,
+        flashes: int,
+        n_rays: int = 64,
+        exclude_dir_deg: float | None = None,
+        exclude_half_deg: float = 60.0,
+    ) -> CircleEstimate: ...
 
 
 def background_level(image: np.ndarray) -> float:

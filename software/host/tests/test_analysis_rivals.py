@@ -338,17 +338,15 @@ def test_rivals_that_do_not_agree_keep_the_limit(study):
 
 
 def test_the_rule_also_applies_to_a_one_camera_result(study):
-    # Review of #235, F5. The rule does not look at the number of cameras. For a result of one
-    # camera (the method ``radius``) the flag ``one_camera`` keeps the HLA ``estimated``; BS and
-    # VLA follow section 10.3 (``one_camera`` gives them only the factor 0.8). Thus a one-camera
-    # result whose only reason is ``rival`` can have BS and VLA ``measured`` (the status rule of
-    # one-camera results is the one of the base, #227).
+    # Review of #235, F5. The rule does not look at the number of cameras, but for a result of
+    # one camera (the method ``radius``) the flag ``one_camera`` keeps BS, VLA and HLA
+    # ``estimated`` (section 10.3, the second correction of #227). Thus a one-camera result
+    # whose only reason is ``rival`` has no ``measured`` ball value.
     assoc, pos, check, q = _status_and_flag(
         study, fit_change={"method": "radius", "radius_camera": "a"}
     )
     assert count_independent(assoc, pos, check)
-    assert q.values[HLA].status == "estimated"
-    assert q.values[BS].status == "measured" and q.values[VLA].status == "measured"
+    assert all(q.values[k].status == "estimated" for k in (BS, VLA, HLA))
     assert {f.name for f in q.flags} >= {"one_camera", "few_ball_images"}
 
 

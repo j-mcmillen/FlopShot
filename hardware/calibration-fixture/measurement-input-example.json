@@ -1,0 +1,13 @@
+{
+  "fixture_id": "fixture-01-2026-12-20",
+  "date": "2026-12-20",
+  "temperature_degc": 20.5,
+  "ball_diameter_m": {"B1": 0.04268, "B2": 0.04271, "B3": 0.04269, "B4": 0.0427},
+  "ball_top_height_m": {"B1": 0.05335, "B2": 0.05351, "B3": 0.11121, "B4": 0.13635},
+  "pair_span_m": {
+    "B1-B2": 0.17272, "B1-B3": 0.14756, "B1-B4": 0.19215,
+    "B2-B3": 0.17949, "B2-B4": 0.16281, "B3-B4": 0.10781
+  },
+  "aim_offset_deg": 0.0,
+  "notes": "Example values from a simulated part (calibration fixture specification, section 13.3). Not a real measurement."
+}

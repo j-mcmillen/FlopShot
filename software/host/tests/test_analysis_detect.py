@@ -45,11 +45,18 @@ def disc_image(
     yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]].astype(np.float64)
     cover = np.zeros(shape)
     for x, y, r in discs:
-        inside = np.zeros(shape)
+        # Only the pixels in the box of the disc (and 1 px more) can have a sample inside it.
+        y0, y1 = max(math.floor(y - r) - 1, 0), min(math.ceil(y + r) + 2, shape[0])
+        x0, x1 = max(math.floor(x - r) - 1, 0), min(math.ceil(x + r) + 2, shape[1])
+        if y0 >= y1 or x0 >= x1:
+            continue
+        by, bx = yy[y0:y1, x0:x1], xx[y0:y1, x0:x1]
+        inside = np.zeros(by.shape)
         for oy in off:
             for ox in off:
-                inside += ((xx + ox - x) ** 2 + (yy + oy - y) ** 2 <= r * r).astype(np.float64)
-        cover = np.maximum(cover, inside / (n * n))
+                inside += ((bx + ox - x) ** 2 + (by + oy - y) ** 2 <= r * r).astype(np.float64)
+        box = cover[y0:y1, x0:x1]
+        cover[y0:y1, x0:x1] = np.maximum(box, inside / (n * n))
     img = background + (level - background) * cover
     return np.clip(np.rint(img), 0, 255).astype(np.uint8)
 

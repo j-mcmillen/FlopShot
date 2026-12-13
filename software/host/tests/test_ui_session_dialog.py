@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog
-from ui_rig import (
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import qapp
 
 from flopshot.core.app import SessionParams
 from flopshot.ui.keys import DEFAULT_CLUBS
 from flopshot.ui.preferences import Preferences, split_list
 from flopshot.ui.session_dialog import SessionDialog
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 def test_default_club_list_of_the_contract() -> None:
