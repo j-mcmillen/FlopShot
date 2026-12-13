@@ -378,7 +378,12 @@ Exit status:
 
 ### 10.1 The calibration store of the app
 
-The app keeps the camera calibrations in one folder, the calibration store (`flopshot.calibration.store`). At this time the store is the folder `FlopShot/calibrations` next to the data folder of the app (`default_calibration_root()`). The store does not use the data folder setting of the app (review of pull request #202, finding F9).
+The app keeps the camera calibrations in one folder, the calibration store (`flopshot.calibration.store`). The store is the folder `calibrations` in the data root of the app: `<data root>\calibrations` (`calibration_root_for(data_root)`; the data root: [shot record format](shot-record-format.md), section 4). The store follows the data root setting of the app (review of pull request #202, finding F9):
+
+- The app (the core, the calibration window, the main window) uses the store of the data root of the session. The analysis of a session (`RealCalibrationProvider`) uses the store of the data root that contains the session folder: `<session folder>\..\calibrations`.
+- `flopshot-calibrate --store` does not know the data root setting of the app. It uses the store of the default data root (`%USERPROFILE%\FlopShot\data\calibrations`, `default_calibration_root()`). If the data root of the app is another folder, give `--store-root <data root>\calibrations`. Else the app does not see the calibration.
+- The tests use a temporary store; a guard test makes sure that a core test does not use the store of the user home folder.
+- The store also keeps the fixture definition of the user, `fixture.json` ([calibration fixture specification](calibration-fixture-spec.md), section 13.1).
 
 - Each calibration is one file `<calibration_id>.json` with the content of section 8. The file name is the identifier. The store reads a file with the identifier check: a changed file, or a file whose identifier is not its name, is not used.
 - `active.json` has one field, `calibration_id`: the active camera calibration. If `active.json` names a calibration that cannot be read, the app uses no camera calibration (it does not use another one in its place). The start of a session, the session tab and the badge of the calibration show "The active camera calibration cannot be read" and the reason, not "No camera calibration stored".
@@ -420,5 +425,5 @@ The rotation of each camera (0 or 180) is an input of the window. The values com
 | 8 | The tolerance of the mechanical baseline (2 %, section 6.3) is an estimate: the bar is not printed and the optical centre is not measured. Decision for the owner. A smaller scale error must be found by the scale check of the fixture (task V3-T4). |
 | 9 | The limits of the bend (0.5 and 5 times the budget, section 6.4) and the quadratic model of the bend are not tested on a real board. Decision for the owner. |
 | 5 | The 850 nm lamp and the contrast of the board materials at 850 nm (issue #134). |
-| 6 | The store of section 10.1 comes from pull request #202. The location of the store (not the data folder setting) and the calibration identifier in each record stay open (task V3-T2, issue #76). |
+| 6 | The store of section 10.1 comes from pull request #202. It is in the data root of the app (`<data root>\calibrations`); each shot and missed-shot record has `calibration_id` when the session is linked (task V3-T2, issue #76). Open: `flopshot-calibrate --store` uses the store of the default data root, not the data root setting of the app (section 10.1). Decision for the owner: read the setting of the app in the command, or keep the option `--store-root`. |
 | 7 | When a record has a rotation that is not the rotation of the camera calibration, the analysis of the record fails (section 10.1). The other choice is an analysis with the nominal lens and a flag. Decision for the owner. |
