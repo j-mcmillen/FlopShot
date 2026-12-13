@@ -128,12 +128,19 @@ def build_parser() -> argparse.ArgumentParser:
         "--opengolfsim",
         action="store_true",
         help="turn on the live OpenGolfSim output. It sends the live analysis result of each "
-        "shot; the app runs no analysis after a capture yet (Vision 5), so today nothing is "
-        "sent and each shot record tells 'not sent: no live analysis result'. To send "
-        "recorded shots use flopshot-opengolfsim-send",
+        "shot (analysis.json, origin live), after the result is on the disk. With "
+        "--no-live-analysis nothing is sent and each shot record tells 'not sent: no live "
+        "analysis result'. To send recorded shots use flopshot-opengolfsim-send",
     )
     p.add_argument("--opengolfsim-host", default="127.0.0.1", help="OpenGolfSim host")
     p.add_argument("--opengolfsim-port", type=int, default=3111, help="OpenGolfSim TCP port")
+    p.add_argument(
+        "--no-live-analysis",
+        dest="live_analysis",
+        action="store_false",
+        help="no analysis of the shots during the session (default: each shot record that is "
+        "written gets its analysis.json with the origin live, issue #90)",
+    )
     return p
 
 
@@ -352,7 +359,14 @@ def main(argv: list[str] | None = None, keys: Any = None) -> int:
         if args.opengolfsim
         else None
     )
-    app = CaptureApp(params, transport, cameras, listeners=listeners, opengolfsim=ogs_config)
+    app = CaptureApp(
+        params,
+        transport,
+        cameras,
+        listeners=listeners,
+        opengolfsim=ogs_config,
+        live_analysis=args.live_analysis,
+    )
     if truth_writer is not None:
         truth_writer.bind(app)
     try:

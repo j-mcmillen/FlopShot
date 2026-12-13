@@ -70,14 +70,6 @@ SPIN_CHOICES: tuple[tuple[str, str], ...] = (
     (SPIN_IF_NONE_ZERO, "Send 0 rpm"),
 )
 
-#: The one line about the live shots. It goes when the app runs the analysis after a
-#: capture (Vision 5): remove this constant and its label in ui/opengolfsim_panel.py.
-LIVE_NOT_SENT_YET_TEXT = (
-    "Live shots are not sent yet: the app does not analyse a shot after the capture "
-    "(Vision 5). Today, send a shot with the button Send test shot, or send a recorded "
-    "session with the command flopshot-opengolfsim-send."
-)
-
 ESTIMATED_TIP = (
     "Also send estimated values (ball speed, launch angles, spin). Most shots are estimated "
     "today. Off: only measured values go."

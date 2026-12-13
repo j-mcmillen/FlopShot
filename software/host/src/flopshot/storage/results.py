@@ -59,6 +59,9 @@ ORIGINS = ("live", "replay", "benchmark")
 ORIGIN_REPLAY = "replay"
 """The ``origin`` of the replay tool ``flopshot-analyse`` (section 12.3)."""
 
+ORIGIN_LIVE = "live"
+"""The ``origin`` of the live analysis of the app (section 12.3, ``flopshot.core.analysis``)."""
+
 SHOT_DATA_KEYS = (
     "ball_speed_mps",
     "vla_deg",

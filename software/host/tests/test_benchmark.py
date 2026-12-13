@@ -267,6 +267,11 @@ def test_the_report_runs_with_the_empty_analysis_and_shows_0_of_n(
     rows = _all_rows(_summary(out))
     for key in SHOT_KEYS:
         r = rows[key]
+        if key == "club_speed_mps":
+            # The sessions have no club in the images (no objects.club in truth.json): the
+            # club speed has no shots (task V6-T2, the rule of benchmark.compare).
+            assert r["shots"] == "0" and r["result"] == "no shots"
+            continue
         assert r["inside"] == "0" and r["counted"] == "0" and r["result"] == "fail"
         assert r["none"] == r["shots"] and r["measured"] == "0"
     assert rows["ball_speed_mps"]["shots"] == str(total)
@@ -341,6 +346,10 @@ def test_a_perfect_analysis_gives_n_of_n(sessions: list[Path], tmp_path: Path) -
     total = FAR_SHOTS + NEAR_SHOTS
     for key in SHOT_KEYS:
         r = rows[key]
+        if key == "club_speed_mps":
+            # No club in the images: not in M (task V6-T2).
+            assert r["shots"] == "0" and r["result"] == "no shots"
+            continue
         assert r["shots"] == str(total), key
         assert r["inside"] == r["shots"] == r["counted"] == r["measured"]
         assert r["result"] == PASS
@@ -357,6 +366,12 @@ def test_a_perfect_analysis_gives_n_of_n(sessions: list[Path], tmp_path: Path) -
 def test_known_errors_status_counts_and_the_one_camera_rule(
     sessions: list[Path], tmp_path: Path
 ) -> None:
+    # The club speed counts only for a shot with a club in the images (objects.club in
+    # truth.json, task V6-T2). The copies of this test get a minimal club object.
+    for truth_file in (sessions[0] / names.RECORDS_DIR).rglob("truth.json"):
+        data = json.loads(truth_file.read_text(encoding="utf-8"))
+        data["objects"] = {"club": {"club_speed_mps": data["shot"]["club_speed_mps"]}}
+        truth_file.write_text(json.dumps(data), encoding="utf-8")
     run = run_benchmark([sessions[0]], _analysis(error_analysis, "errors"), write_results=False)
     by = {(r.record, r.key): r for r in run.rows}
     out = tmp_path / "report"

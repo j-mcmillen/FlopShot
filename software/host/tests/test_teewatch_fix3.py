@@ -28,7 +28,13 @@ def _ball(img: np.ndarray, at: tuple[float, float] = BALL, level: float = 160.0)
 
 
 def _fin(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
-    return np.clip(np.rint(img + rng.normal(0.0, 2.0, img.shape)), 0, 255).astype(np.uint8)
+    """``img`` with camera noise (sigma 2), as 8-bit grey. In place (fewer large temporary
+    arrays); the result is the same as ``clip(rint(img + noise))``."""
+    noisy = rng.normal(0.0, 2.0, img.shape)
+    noisy += img
+    np.rint(noisy, out=noisy)
+    np.clip(noisy, 0, 255, out=noisy)
+    return noisy.astype(np.uint8)
 
 
 def _stream(frames: Iterable[np.ndarray], seed: int = 1) -> list[str]:

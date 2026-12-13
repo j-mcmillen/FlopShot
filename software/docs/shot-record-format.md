@@ -1098,7 +1098,7 @@ The object `radar` contains the values that the analysis calculated from the sid
 | `club_speed_mps` | m/s | Speed of the club head immediately before the impact, from the radar |
 | `ball_speed_mps` | m/s | Speed of the ball after the impact, from the radar |
 
-Each key has a value object (section 12.4), with the method `"radar"`. The radar looks across the ball. Thus a radar value needs a correction for the direction of the radar. Task V6-T3 gives the method. Until that method exists, the two values have the status `"none"`. A radar value has the status `"measured"` or `"none"`, and its confidence is `null`. Task V6-T3 can change this rule.
+Each key has a value object (section 12.4), with the method `"radar"`. The radar looks across the ball. Thus a radar value needs a correction for the direction of the radar. Task V6-T3 gives the method ([vision design](vision-design.md), section 8.10: the fit of the pass-by of a moving point gives the full speed). A radar value has the status `"measured"` (a value that passed the gates of section 8.10) or `"none"`, and its confidence is `null`. The toy radar signal of the simulated controller gives no value: the synthetic sets have the status `"none"` for both.
 
 Fields of `comparison`:
 

@@ -8,6 +8,9 @@ from tee_scenes import IN_ZONE, MM_PER_PX, PERIOD_S, config, feed_pairs, scene
 from flopshot.teewatch import TeeStatus, TeeWatcher
 from flopshot.teewatch import watcher as watcher_module
 
+#: The scenes are kept for the module (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+
 # The core feeds the first 0.5 s of watch frames: 5 (unlit, lit) pairs, 5 lit frames for each
 # camera, 10 frames for the check.
 PAIRS = 5
