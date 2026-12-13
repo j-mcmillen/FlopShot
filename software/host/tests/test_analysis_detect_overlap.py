@@ -1,0 +1,476 @@
+"""Tests of step 12 of the first detector: the fit of ball images that overlap
+(vision-design.md section 7.3, issue #100).
+
+- Rendered frames with a known truth (``flopshot.synth``, full size, study profile): slow shots
+  whose ball images make one region. Chains of 2, 3 and 6 moving images; steps from 0.9 to 0.2
+  ball diameters; the saturated ball at rest of 0.5 m; a chain cut by the edge of the image; a
+  bright club head that touches the chain. The truth is the circle of the outline of each image
+  (``outline_x_px``, ``outline_y_px``), as in ``test_analysis_detect_synth.py``.
+- A single ball image (a fast shot): step 12 does not run.
+- Rendered records of the ``ci`` size of the set ``full-wedges``: slow wedges whose ball images
+  make one region for each camera get a result of two cameras.
+
+The limit of a centre is that of a moving ball image, 0.25 px RMS (vision-design.md section
+7.3). The frames are rendered once for each module (approximately 2 minutes in all).
+"""
+
+from __future__ import annotations
+
+import functools
+import math
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+
+from flopshot.analysis.calibration import ball_radius_range_px
+from flopshot.analysis.detect import ClassicDetector, DetectContext, classic, find_regions
+from flopshot.analysis.types import BallObservation
+from flopshot.synth import Renderer, ShotSpec, render_shot
+from flopshot.synth.calibration import (
+    synthetic_camera_calibration,
+    synthetic_session_calibration,
+)
+from flopshot.synth.sets import profiles
+
+BALL_D_M = 0.04267
+LIMIT_PX = 0.25
+
+
+@dataclass(frozen=True, eq=False)
+class Frame:
+    image: np.ndarray
+    context: DetectContext
+    #: The truth circles (x, y, r, at rest) of the ball images, the ball at rest first.
+    truth: tuple[tuple[float, float, float, bool], ...]
+
+
+@functools.cache
+def frame(
+    step_d: float,
+    cam: str = "a",
+    distance: float = 0.7,
+    after: int | None = None,
+    vla: float = 25.0,
+    hla: float = 0.0,
+    phase: float = 0.5,
+) -> Frame:
+    """One rendered frame of a slow shot: ``step_d`` ball diameters between two moving images
+    (study profile, 1750 us), ``after`` flashes after the impact (None: the profile)."""
+    prof = profiles.PROFILES["study"]
+    rig, geometry = profiles.unit(prof, distance)
+    launch = 1_000_000.0
+    speed = step_d * BALL_D_M / (prof.period_us * 1e-6)
+    shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=hla, launch_us=launch)
+    pattern = profiles.pattern(prof, launch, phase * prof.period_us, after=after)
+    frames = render_shot(shot, geometry, rig, pattern, seed=17, renderer=Renderer(rig))
+    cams = synthetic_camera_calibration(rig)
+    lo, hi = ball_radius_range_px(synthetic_session_calibration(geometry, rig), cams, cam)
+    ctx = DetectContext(cam, 0, len(pattern.flashes()), lo, hi, camera_model=cams.cameras[cam])
+    t = frames.truth
+    truth = [(t.at_rest_images[cam], True)] + [(f.images[cam], False) for f in t.moving()]
+    circles = tuple(
+        (p.outline_x_px, p.outline_y_px, p.outline_r_px, rest) for p, rest in truth if p.visible
+    )
+    return Frame(frames.images[cam], ctx, circles)
+
+
+@functools.cache
+def detected(f: Frame) -> tuple[BallObservation, ...]:
+    return ClassicDetector().detect(f.image, f.context).balls
+
+
+def inside(f: Frame) -> list[tuple[float, float, float, bool]]:
+    h, w = f.image.shape
+    return [t for t in f.truth if t[2] < t[0] < w - t[2] and t[2] < t[1] < h - t[2]]
+
+
+def step_of(f: Frame, t: tuple[float, float, float, bool]) -> float:
+    """The distance of a truth image to the nearest other one, in ball diameters."""
+    return min(math.hypot(t[0] - o[0], t[1] - o[1]) / (2.0 * t[2]) for o in f.truth if o is not t)
+
+
+def match(f: Frame) -> list[tuple[tuple[float, float, float, bool], BallObservation]]:
+    """Each observation with its nearest truth image (each observation once)."""
+    out = []
+    for b in detected(f):
+        t = min(f.truth, key=lambda t: math.hypot(t[0] - b.x, t[1] - b.y))
+        out.append((t, b))
+    return out
+
+
+def error(t, b) -> float:
+    return math.hypot(b.x - t[0], b.y - t[1])
+
+
+def assert_no_wrong_centre(f: Frame) -> None:
+    """Each observation is one ball image: within 3 x its uncertainty of the nearest truth
+    image (not a centre between two images)."""
+    for t, b in match(f):
+        assert error(t, b) < max(3.0 * b.centre_sigma_px, LIMIT_PX), (t, b)
+
+
+def assert_found_in_the_limit(f: Frame, images) -> None:
+    errs = []
+    for t in images:
+        near = [b for b in detected(f) if math.hypot(b.x - t[0], b.y - t[1]) < 0.25 * t[2]]
+        assert near, f"no observation for the image {t}"
+        errs.append(min(error(t, b) for b in near))
+    assert math.sqrt(np.mean(np.square(errs))) < LIMIT_PX, errs
+
+
+# ---------------------------------------------------------------- the fit of a chain
+
+
+@pytest.mark.parametrize("after", [2, 3, 6])
+def test_each_image_of_a_chain_gets_its_centre_inside_the_limit(after: int) -> None:
+    # The first moving image 0.63 ball diameters after the ball at rest: all the images make
+    # one region.
+    f = frame(0.7, after=after, phase=0.9)
+    moving = [t for t in inside(f) if not t[3]]
+    assert len(moving) == after
+    assert_found_in_the_limit(f, moving)
+    assert_no_wrong_centre(f)
+    assert all(b.merged and b.refined for b in detected(f))
+
+
+@pytest.mark.parametrize(("step_d", "cam"), [(0.9, "a"), (0.6, "b"), (0.45, "a")])
+def test_the_centres_are_inside_the_limit_down_to_the_smallest_step(
+    step_d: float, cam: str
+) -> None:
+    f = frame(step_d, cam=cam)
+    images = [t for t in inside(f) if step_of(f, t) >= classic.OVERLAP_STEP_MIN_D]
+    assert len(images) >= 4
+    assert_found_in_the_limit(f, images)
+    assert_no_wrong_centre(f)
+
+
+@pytest.mark.parametrize("step_d", [0.3, 0.2])
+def test_images_below_the_smallest_step_give_no_wrong_centre_of_step_12(step_d: float) -> None:
+    """Below ``OVERLAP_STEP_MIN_D`` step 12 gives no observation for an image whose neighbour
+    has nearly the same brightness (not one centre for two images), or it refuses the region.
+    (If it refuses, the observations of step 10 stay: see vision-design.md section 7.3, "Cases
+    that fail".)"""
+    assert step_d < classic.OVERLAP_STEP_MIN_D
+    f = frame(step_d)
+    search = find_regions(f.image, f.context)
+    for region in search.regions:
+        got = classic.balls_in_chain(f.image, region, f.context, search)
+        for b in got or ():
+            t = min(f.truth, key=lambda t: math.hypot(t[0] - b.x, t[1] - b.y))
+            assert t[3] or step_of(f, t) >= classic.OVERLAP_STEP_MIN_D, (t, b)
+            assert error(t, b) < max(3.0 * b.centre_sigma_px, LIMIT_PX), (t, b)
+
+
+def test_the_saturated_ball_at_rest_and_the_chain_at_0_5_m() -> None:
+    f = frame(0.7, cam="a", distance=0.5)
+    rest = f.truth[0]
+    # The first moving image is 0.36 ball diameters from the ball at rest: below the smallest
+    # step, it gives no observation; the ball at rest keeps its observation.
+    near = [b for b in detected(f) if math.hypot(b.x - rest[0], b.y - rest[1]) < 0.25 * rest[2]]
+    assert near and near[0].saturated_fraction > 0.0
+    first = f.truth[1]
+    assert step_of(f, first) < classic.OVERLAP_STEP_MIN_D
+    assert not [
+        b for b in detected(f) if math.hypot(b.x - first[0], b.y - first[1]) < 0.25 * first[2]
+    ]
+    assert_found_in_the_limit(
+        f, [t for t in inside(f) if step_of(f, t) >= classic.OVERLAP_STEP_MIN_D]
+    )
+    assert_no_wrong_centre(f)
+
+
+def test_noise_of_the_rendered_frame_is_in_the_uncertainty() -> None:
+    """The reported uncertainty of a centre is not smaller than its error (all the frames of
+    this module with a step of 0.45 or more)."""
+    z = []
+    for f in (frame(0.9), frame(0.6, cam="b"), frame(0.45), frame(0.7, after=6, phase=0.9)):
+        for t, b in match(f):
+            if step_of(f, t) >= classic.OVERLAP_STEP_MIN_D:
+                z += [(b.x - t[0]) / b.centre_sigma_px, (b.y - t[1]) / b.centre_sigma_px]
+    assert len(z) >= 30
+    assert math.sqrt(np.mean(np.square(z))) < 1.5
+
+
+def test_a_chain_cut_by_the_edge_of_the_image_gives_no_wrong_centre() -> None:
+    """The right part of the frame is cut away (the coordinates of the pixels stay): the last
+    image of the chain is cut by the edge. The cut image disturbs the common radius law (its
+    neighbour was 3.2 px wrong), thus step 12 refuses a fit with a disc cut by the edge and the
+    observations of step 10 stay. No observation is a wrong centre."""
+    f = frame(0.9, distance=0.5, vla=45.0, phase=0.9)
+    x_cut = int(f.truth[-1][0]) + 10
+    g = Frame(np.ascontiguousarray(f.image[:, :x_cut]), f.context, f.truth)
+    assert len(inside(g)) == len(f.truth) - 1
+    assert detected(g)
+    assert_no_wrong_centre(g)
+
+
+def test_a_club_head_that_touches_the_chain_gives_no_wrong_centre() -> None:
+    f = frame(0.7)
+    img = f.image.copy()
+    x, y, r, _ = f.truth[0]
+    # A bright head behind the ball at rest that touches it (the club in the frame).
+    img[int(y - 1.2 * r) : int(y + 0.6 * r), int(x + 0.9 * r) : int(x + 2.6 * r)] = 190
+    g = Frame(img, f.context, f.truth)
+    assert_no_wrong_centre(g)
+
+
+# ---------------------------------------------------------------- one image: no change
+
+
+def test_step_12_changes_nothing_for_ball_images_that_do_not_overlap(monkeypatch) -> None:
+    # Fast: 1.4 ball diameters between the images, the first one 1.3 after the ball at rest.
+    f = frame(1.4, phase=0.95)
+    before = detected(f)
+    results = []
+    original = classic.balls_in_chain
+
+    def spy(*args, **kwargs):
+        got = original(*args, **kwargs)
+        results.append(got)
+        return got
+
+    monkeypatch.setattr(classic, "balls_in_chain", spy)
+    again = ClassicDetector().detect(f.image, f.context).balls
+    # Step 12 runs only on the large region of the mat (a piece of step 3a), and refuses it.
+    assert results == [None] * len(results)
+    assert again == before
+    assert len(before) == len(inside(f))
+    assert not any(b.merged for b in before)
+
+
+# ---------------------------------------------------------------- the rules at their limits
+
+
+def ball(x: float, amplitude: float = 100.0, y: float = 300.0, r: float = 40.0):
+    from flopshot.analysis.detect.overlap import OverlapBall
+
+    return OverlapBall(
+        x=x,
+        y=y,
+        r=r,
+        centre_sigma_px=0.1,
+        r_sigma_px=0.1,
+        amplitude=amplitude,
+        overlap=0.3,
+        step_d=0.4,
+        robust_dn=1.0,
+        free_arc_deg=200.0,
+    )
+
+
+@pytest.mark.parametrize(("step_d", "dropped"), [(0.39, {0, 1}), (0.41, set())])
+def test_the_smallest_step_at_its_limit(step_d: float, dropped: set[int]) -> None:
+    # Two images of the same brightness: below the smallest step neither gives an observation.
+    assert classic.OVERLAP_STEP_MIN_D == 0.4
+    balls = (ball(500.0), ball(500.0 + step_d * 80.0))
+    assert classic._below_smallest_step(balls) == dropped
+
+
+@pytest.mark.parametrize(("ratio", "dropped"), [(1.49, {0, 1}), (1.51, {1})])
+def test_the_brightness_ratio_of_the_ball_at_rest_at_its_limit(
+    ratio: float, dropped: set[int]
+) -> None:
+    # Below the smallest step: the brighter image (the ball at rest) keeps its observation only
+    # if it is OVERLAP_REST_RATIO (1.5) times or more brighter.
+    assert classic.OVERLAP_REST_RATIO == 1.5
+    balls = (ball(500.0, amplitude=100.0 * ratio), ball(500.0 + 0.3 * 80.0))
+    assert classic._below_smallest_step(balls) == dropped
+
+
+@pytest.mark.parametrize(
+    ("x", "y", "cut"),
+    [
+        (40.0, 300.0, False),
+        (39.0, 300.0, True),
+        (1239.0, 300.0, False),
+        (1240.0, 300.0, True),
+        (500.0, 40.0, False),
+        (500.0, 39.0, True),
+        (500.0, 759.0, False),
+        (500.0, 760.0, True),
+    ],
+)
+def test_a_disc_cut_by_one_pixel_is_refused(x: float, y: float, cut: bool) -> None:
+    # A frame of 1280 x 800 px, r = 40 px: the disc touches the first or the last pixel, or it
+    # is cut by 1 px.
+    balls = (ball(x, y=y), ball(640.0, y=400.0))
+    assert classic._cut_by_the_edge(balls, (800, 1280)) is cut
+
+
+def chain_of(f: Frame):
+    """The search and the region of the chain of ``f`` that step 12 accepts."""
+    search = find_regions(f.image, f.context)
+    for region in search.regions:
+        if classic.balls_in_chain(f.image, region, f.context, search):
+            return search, region
+    raise AssertionError("no chain")
+
+
+def test_the_gate_of_the_fit_ratio_at_its_value(monkeypatch) -> None:
+    from dataclasses import replace
+
+    from flopshot.analysis.detect import overlap
+
+    f = frame(0.9)
+    search, region = chain_of(f)
+    original = overlap.fit_overlap
+    value = [0.0]
+
+    def with_ratio(*args, **kwargs):
+        fit = original(*args, **kwargs)
+        # The noise 1 grey level: the fit ratio of the region is exactly ``value``; the own
+        # ratio of each image does not change.
+        balls = tuple(replace(b, robust_dn=b.robust_dn / fit.noise_dn) for b in fit.balls)
+        return replace(fit, balls=balls, noise_dn=1.0, robust_dn=value[0])
+
+    monkeypatch.setattr(overlap, "fit_overlap", with_ratio)
+    assert classic.OVERLAP_FIT_RATIO_MAX == 3.5
+    value[0] = 3.5
+    assert classic.balls_in_chain(f.image, region, f.context, search)
+    value[0] = math.nextafter(3.5, 4.0)
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+    value[0] = math.nan
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+
+
+def test_the_gate_of_the_area_of_disagreement_at_its_value(monkeypatch) -> None:
+    from flopshot.analysis.detect import overlap
+
+    f = frame(0.9)
+    search, region = chain_of(f)
+    original = overlap._outline_start
+    value = [0.0]
+
+    def with_mismatch(*args, **kwargs):
+        circles, axis, _ = original(*args, **kwargs)
+        return circles, axis, value[0]
+
+    monkeypatch.setattr(overlap, "_outline_start", with_mismatch)
+    assert classic.OVERLAP_MISMATCH_MAX == 0.7
+    value[0] = 0.7
+    assert classic.balls_in_chain(f.image, region, f.context, search)
+    value[0] = math.nextafter(0.7, 1.0)
+    assert classic.balls_in_chain(f.image, region, f.context, search) is None
+
+
+# ---------------------------------------------------------------- saturated objects
+
+
+def bar(
+    f: Frame, length: float, width: float, angle: float, centre=None, seed: int = 1
+) -> np.ndarray:
+    """``f.image`` with a saturated bar (255, the edge blurred, noise of 2 grey levels in it):
+    ``length`` x ``width`` ball radii, at ``angle`` (radians), on the mat (review of pull
+    request #236, F2)."""
+    import cv2
+
+    base = f.image.astype(np.float64)
+    h, w = base.shape
+    r = f.truth[0][2]
+    cx, cy = (w / 2.0, 0.78 * h) if centre is None else centre
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float64)
+    c, s = math.cos(angle), math.sin(angle)
+    u = (xx - cx) * c + (yy - cy) * s
+    v = -(xx - cx) * s + (yy - cy) * c
+    inside = ((np.abs(u) <= length * r / 2) & (np.abs(v) <= width * r / 2)).astype(np.float64)
+    m = cv2.GaussianBlur(inside, (0, 0), 0.8) * 255.0
+    noise = np.random.default_rng(seed).normal(0.0, 2.0, base.shape) * (m > 5)
+    return np.clip(np.round(np.maximum(base, m) + noise), 0, 255).astype(np.uint8)
+
+
+def chain_results(monkeypatch, image: np.ndarray, context: DetectContext) -> list:
+    """The results of step 12 (``balls_in_chain``) for each region of one detection."""
+    results = []
+    original = classic.balls_in_chain
+
+    def spy(*args, **kwargs):
+        got = original(*args, **kwargs)
+        results.append(got)
+        return got
+
+    monkeypatch.setattr(classic, "balls_in_chain", spy)
+    ClassicDetector().detect(image, context)
+    return results
+
+
+# The bars that gave a chain of false observations of step 12 (detector 1.5.0 before the
+# shading test): length and width in ball radii, angle in radians.
+FALSE_CHAIN_BARS = [
+    (4.0, 1.6, 0.3),
+    (5.0, 1.6, 1.0),
+    (5.0, 2.0, 0.3),
+    (6.0, 1.6, 1.0),
+    (6.0, 2.0, 0.3),
+    (6.0, 2.0, 1.0),
+]
+
+
+@pytest.mark.parametrize(("length", "width", "angle"), FALSE_CHAIN_BARS)
+def test_a_saturated_bar_gives_no_observation_of_step_12(
+    monkeypatch, length: float, width: float, angle: float
+) -> None:
+    # A fast shot (step 12 finds no chain), with a saturated bar on the mat. Its saturated
+    # pixels fit a chain of spheres of any brightness; the shading test refuses it.
+    f = frame(1.4, phase=0.95)
+    img = bar(f, length, width, angle)
+    assert all(got is None for got in chain_results(monkeypatch, img, f.context))
+
+
+def test_a_frame_with_twelve_saturated_bars_gives_no_observation_of_step_12(monkeypatch) -> None:
+    f = frame(1.4, phase=0.95)
+    img = f.image
+    for k, (cx, cy) in enumerate(
+        (x, y) for y in (120.0, 330.0, 560.0) for x in (450.0, 650.0, 850.0, 1050.0)
+    ):
+        g = Frame(img, f.context, f.truth)
+        img = bar(g, 6.0, 1.6, 1.0, centre=(cx, cy), seed=3 + k)
+    from flopshot.analysis.detect import overlap
+
+    stage_2 = []
+    original = overlap._shading_fit
+
+    def count(*args, **kwargs):
+        stage_2.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(overlap, "_shading_fit", count)
+    results = chain_results(monkeypatch, img, f.context)
+    assert all(got is None for got in results)
+    # The tests before stage 2 refuse the bars: the frame does not pay for 12 joint fits.
+    assert len(stage_2) <= 1
+
+
+def test_the_places_of_the_start_circles() -> None:
+    from flopshot.analysis.detect import overlap
+
+    # Two circles on one saturated image are one place; the circles along a bar are many
+    # places, also when each one is nearer than a radius to the next one.
+    assert overlap._places([(100.0, 50.0, 20.0), (108.0, 50.0, 20.0)], [0, 1]) == 1
+    along = [(100.0 + 15.0 * k, 50.0, 20.0) for k in range(7)]
+    assert overlap._places(along, list(range(7))) == 4
+    assert overlap._places(along, []) == 0
+
+
+# ---------------------------------------------------------------- ci size, slow wedges
+
+
+def test_slow_wedges_of_the_ci_size_get_two_cameras(tmp_path_factory) -> None:
+    from flopshot.analysis import analyse_record, record_input
+    from flopshot.storage.reader import read_session, read_shot
+    from flopshot.synth.calibration import SyntheticCalibrationProvider
+    from flopshot.synth.sets.build import jobs, write_job
+
+    out = tmp_path_factory.mktemp("ci-wedges")
+    (job,) = jobs(sets=["full-wedges"], profiles=["study"], distances=[0.7], size="ci", count=12)
+    data = read_session(write_job(job, out).folder)
+    # Records 8 and 12: 19.0 m/s and 17.6 m/s, 0.76 and 0.70 ball diameters between the
+    # images. Detector 1.4.0 gave no ball image after the impact in either camera.
+    for ref in data.records:
+        if ref.number not in (8, 12):
+            continue
+        rec = read_shot(ref.path, load_images=True)
+        res = analyse_record(record_input(data, ref.path, rec, SyntheticCalibrationProvider()))
+        assert set(res.cameras_used) == {"a", "b"}, ref.number
+        for cam in "ab":
+            assert len(res.association.moving.get(cam, ())) >= 5, (ref.number, cam)

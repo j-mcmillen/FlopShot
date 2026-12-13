@@ -79,8 +79,17 @@ _SIDE_KEYS = {"hla_deg": ("R", "L"), "spin_axis_deg": ("L", "R")}  # (positive, 
 def _number(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:  # an integer that is too large for a float
+        return None
     return f if f == f and abs(f) != float("inf") else None
+
+
+def _fixed(v: float, digits: int) -> str:
+    """``v`` with ``digits`` decimals. A number that rounds to zero has no sign: ``0.0``."""
+    text = f"{v:.{digits}f}"
+    return text[1:] if text.startswith("-") and float(text) == 0.0 else text
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,7 +133,7 @@ class ShotValue:
         d = self.info.digits
         sides = _SIDE_KEYS.get(self.key)
         if sides is None:
-            return f"{v:.{d}f}"
+            return _fixed(v, d)
         shown = f"{abs(v):.{d}f}"
         if float(shown) == 0.0:
             return shown
@@ -141,7 +150,7 @@ class ShotValue:
         and without a value."""
         if not self.has_value or self.key not in _SPEED_KEYS:
             return ""
-        return f"{self.value:.1f} m/s"
+        return f"{_fixed(self.value, 1)} m/s"
 
     @property
     def status_text(self) -> str:

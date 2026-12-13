@@ -146,3 +146,56 @@ def test_the_main_window_keys_are_shot_data_keys():
     assert set(sd.MAIN_WINDOW_KEYS) <= set(sd.KEY_NAMES)
     with pytest.raises(KeyError):
         sd.no_shot_data().value("no_such_key")
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "text", "second", "line"),
+    [
+        ("vla_deg", -0.04, "0.0", "", "0.0°, measured"),
+        ("vla_deg", -0.0, "0.0", "", "0.0°, measured"),
+        ("hla_deg", -0.04, "0.0", "", "0.0°, measured"),
+        ("spin_axis_deg", -0.04, "0.0", "", "0.0°, measured"),
+        ("spin_rate_rpm", -0.4, "0", "", "0 rpm, measured"),
+        ("ball_speed_mps", -0.001, "0.0", "0.0 m/s", "0.0 mph (0.0 m/s), measured"),
+        ("club_speed_mps", -0.001, "0.0", "0.0 m/s", "0.0 mph (0.0 m/s), measured"),
+        # -0.03 m/s is -0.07 mph: the mph text keeps its sign, the m/s text rounds to zero.
+        ("ball_speed_mps", -0.03, "-0.1", "0.0 m/s", "-0.1 mph (0.0 m/s), measured"),
+    ],
+)
+def test_a_number_that_rounds_to_zero_has_no_sign(key, value, text, second, line):
+    v = sd.shot_value(key, _obj(value))
+    assert v.text == text
+    assert v.second_text == second
+    assert v.line == line
+
+
+def test_a_negative_number_that_does_not_round_to_zero_keeps_its_sign():
+    assert sd.shot_value("vla_deg", _obj(-0.06)).text == "-0.1"
+    assert sd.shot_value("vla_deg", _obj(-3.21)).line == "-3.2°, measured"
+    assert sd.shot_value("spin_rate_rpm", _obj(-0.6)).text == "-1"
+    assert sd.shot_value("ball_speed_mps", _obj(-2.0)).second_text == "-2.0 m/s"
+
+
+def test_a_number_that_is_too_large_for_a_float_gives_the_status_none():
+    huge = "1" + "0" * 400
+    text = (
+        '{"result": "ok", "cameras_used": ["a", "b"], "shot": {'
+        f'"ball_speed_mps": {{"value": {huge}, "status": "measured", "confidence": 0.9}},'
+        f'"vla_deg": {{"value": 12.5, "status": "measured", "confidence": {huge},'
+        f' "uncertainty": -{huge}}},'
+        f'"hla_deg": {{"value": -{huge}, "status": "estimated"}}'
+        "}}"
+    )
+    data = json.loads(text)
+    assert isinstance(data["shot"]["ball_speed_mps"]["value"], int)
+    shot = sd.shot_data_from_result(data, "analysis.json")  # does not raise
+    assert shot.result == "ok"
+    for key in ("ball_speed_mps", "hla_deg"):
+        v = shot.value(key)
+        assert (v.status, v.value, v.text, v.line) == ("none", None, "-", "-")
+    vla = shot.value("vla_deg")
+    assert (vla.status, vla.value) == ("measured", 12.5)
+    assert vla.confidence is None
+    assert vla.uncertainty is None
+    assert not vla.low_confidence
+    assert vla.line == "12.5°, measured"

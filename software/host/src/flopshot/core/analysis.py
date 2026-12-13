@@ -24,9 +24,11 @@ The flow of one shot record:
 
 Rules (owner decisions of 11 December 2026):
 
-- **Calibration.** The calibration files of Vision 3 do not exist yet. The rule is the rule of
-  ``flopshot-analyse --calibration auto``: a session with the synthetic mark (a played
-  session) uses the synthetic calibration. Each other session uses the nominal calibration
+- **Calibration.** A session with the synthetic mark (a played session) uses the synthetic
+  calibration, as ``flopshot-analyse --calibration auto``. Each other session uses the
+  nominal calibration: the live analysis does not use the camera calibration and the session
+  calibration of Vision 3 yet (``flopshot-analyse`` does, after the capture). The nominal
+  calibration is
   (no camera calibration, no session calibration: the nominal lens and one camera, vision
   design section 11.4). Then the values are "estimated" and ``calibration_id`` is ``null``.
   The app tells this one time for each session (a message).
