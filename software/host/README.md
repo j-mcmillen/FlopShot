@@ -46,11 +46,12 @@ With `--sim --play <session folder>`, the simulated controller plays the records
 | Status row | The controller (with the firmware version), camera A and camera B (with the mode), the arm state (with the time that remains), the time that remains for automatic extensions, the free disk space. Each "Connect" button connects the controller or a camera again. |
 | Session row | The session name and the counts of critical path stage 3: the ball images in a row (target 100), the first-trigger complete sets of the last 100 attempts (target 95 of 100), the false triggers, the attempts and the missed shots. If the app cannot arm, the reason. A new session starts with zero counts and an empty window. |
 | Verdict bar | PASS (green), FAIL (red) or MISSED (orange), the record number, the trigger source, the time, the club, the ball type, the player and the reports. During a missed-shot transfer: "Missed shot: receiving data" and the progress. |
+| Shot data | The shot data of the record that the window shows, from the live analysis: the ball speed (BALL), the vertical launch angle (VLA), the horizontal launch angle (HLA), the club speed (CLUB) and the spin rate (SPIN). Each number is large. A speed shows in mph, with the value in m/s next to it (the files keep m/s). `R` or `L` after the HLA is the side of the target line. Below each number: "measured" or "estimated", and "low confidence" when the confidence is below 0.8. An estimated number is orange and italic. A value with a low confidence has a broken orange border. A value that the analysis did not give shows "-". At the left: "Shot data: ok", "Shot data: partial" (with "one camera (a)" for a result from one camera), "Shot data: failed" or "No shot data", and below it the record number with the calibration and the time of the calculation, or with the reason. "Shot data: analysis..." shows while the analysis of the record runs. A missed-shot record has no shot data. With `--no-live-analysis` the row shows "No shot data". The tooltip of a value gives its full text and its method. |
 | Labels | The current club, ball type and player. A change applies to the next shot. The button "L" applies the current values to the last record. The note field: type a note for the last record, then push Enter. |
 | Images | The image of camera A and camera B. Turn the mouse wheel to zoom. Drag to move the image. Push "Fit images" to see all of each image. |
 | Checks | The result of each check. The checks that the verdict needs are in bold. |
 | Radar | Channel Q and channel I, and the detector value. The lines show the trigger, the radar detection, the impact (microphone), the camera trigger and the flashes. |
-| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary. |
+| History | The last 10 records. Click a record to see it again. The app keeps the images and the radar data of the last 3 records only. For an older record, it shows the summary and the shot data. |
 | Messages | The warnings and the errors of the app. Errors are red. |
 
 The menu "Tools" opens the settings window, the setup preview and the shot browser. The menu "Connection" connects the controller or a camera again.
@@ -186,12 +187,12 @@ Menu "Connection", "OpenGolfSim..." (or the tab "OpenGolfSim" of the settings wi
 
 ## Live analysis (issue #90)
 
-`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk.
+`flopshot` and `flopshot-record` analyse each shot record after it is written, in a thread of their own: the capture does not wait. The result is the file `analysis.json` of the record, with `origin` `"live"` (shot record format, section 12). One line in the log gives the result, for example `record 3 analysis (analysis.json): partial: ball 56.0 m/s (estimated), VLA 11.8 deg (estimated), HLA 2.1 deg (estimated)`. The OpenGolfSim output sends a shot only after its file is on the disk. The main window of `flopshot` shows the result in its shot data row (section "Main window").
 
 - Calibration: the calibration files do not exist yet. A played synthetic session uses the synthetic calibration. A real session uses the nominal calibration: the values are estimated. The log tells it one time.
 - Each shot gets its analysis, in sequence. When 5 shots wait, the log gives a warning. When 50 shots wait, the next shot gets no live result (the warning names it): use `flopshot-analyse` on the session later.
 - At the session end the app waits at most 10 s for the shots that wait; the last shots also go to OpenGolfSim. A warning names the shots that the wait did not cover.
-- `--no-live-analysis` switches it off.
+- `--no-live-analysis` switches it off. The shot data row of the main window then shows "No shot data".
 
 ## Camera probe (issue #26)
 
