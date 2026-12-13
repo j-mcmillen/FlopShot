@@ -17,12 +17,14 @@ from pathlib import Path
 
 import pytest
 from conftest import EXAMPLE
-from ui_rig import process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import process_events, qapp
 
 pytest.importorskip("flopshot.dataset")
 
 from flopshot.ui.browser_api import load_api  # noqa: E402
 from flopshot.ui.browser_window import BrowserWindow  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 class Proxy:
