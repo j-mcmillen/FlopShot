@@ -1,5 +1,5 @@
 """The analysis result files of a shot record: names, the write rule, the check of the fields
-and the rule for a newer analysis (shot record format, sections 12.1 to 12.7).
+and the rule for a newer analysis (shot record format, sections 12.1 to 12.8).
 
 The analysis makes the JSON object of a result (``flopshot.analysis.result``, task V4-T6; the
 benchmark has its own, ``flopshot.benchmark.resultfile``). This module owns only the file
@@ -18,7 +18,7 @@ use the same code:
 Task V4-T6 (issue #88) adds:
 
 - ``check_analysis_object``: the check of each field of an analysis result object against
-  sections 12.3 to 12.7 (also: no number that is not finite, section 3). The replay tool
+  sections 12.3 to 12.8 (also: no number that is not finite, section 3). The replay tool
   checks each object before the write (``write_analysis_file(..., check=True)``).
 - ``decide``: the rule for a newer analysis of the replay tool (section 12.2). A record without
   a result gets ``analysis.json``. A record with results gets ``analysis_<n>.json`` only if the
@@ -603,10 +603,14 @@ def check_analysis_object(data: Any) -> list[str]:
 
 def version_key(text: Any) -> tuple[int, ...] | None:
     """``MAJOR.MINOR.PATCH`` (or any number of parts) as a tuple of numbers, for a comparison
-    as version numbers (section 12.2). ``None`` if the text is not a version number."""
+    as version numbers (section 12.2). ``None`` if the text is not a version number, also for a
+    part with more digits than Python can change into a number."""
     if not isinstance(text, str) or not re.fullmatch(r"\d+(\.\d+)*", text.strip()):
         return None
-    return tuple(int(p) for p in text.strip().split("."))
+    try:
+        return tuple(int(p) for p in text.strip().split("."))
+    except ValueError:  # more than 4300 digits in one part
+        return None
 
 
 VERSION_FIELDS = ("analysis_version", "settings_version", "detector_version")

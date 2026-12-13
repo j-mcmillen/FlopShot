@@ -40,6 +40,7 @@ from flopshot.storage.results import (
     RADAR_KEYS,
     SHOT_DATA_KEYS,
     check_analysis_object,
+    version_key,
 )
 from flopshot.synth.calibration import SyntheticCalibrationProvider
 from flopshot.synth.cli import full_swing_session
@@ -567,6 +568,17 @@ def test_a_version_that_is_not_a_number_gets_the_rule_of_all_versions(version: A
     assert _status_problems(data) == []
     assert all(p.startswith("analysis_version") for p in check_analysis_object(data))
     assert _status_problems(_one_camera(version, "hla_deg")) == ["hla_deg"]
+
+
+@pytest.mark.parametrize("version", ["9" * 5000, "0." + "9" * 5000, "0.4." + "0" * 10000])
+def test_a_very_long_version_text_gives_no_exception(version: str) -> None:
+    # Python refuses to change more than 4300 digits into a number. Such a text is not a
+    # version number: the check gives a list, and only the rule for the HLA applies.
+    assert version_key(version) is None
+    assert check_analysis_object(_one_camera(version)) == []
+    assert check_analysis_object(_one_camera(version, "ball_speed_mps", "vla_deg")) == []
+    assert _status_problems(_one_camera(version, "hla_deg")) == ["hla_deg"]
+    assert version_key("0.4." + "0" * 4000) == (0, 4, 0)
 
 
 @pytest.mark.parametrize("version", ["0.3.0", "0.4.0", "0.6.0"])
