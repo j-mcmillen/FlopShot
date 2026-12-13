@@ -435,8 +435,10 @@ def _fit_values(moving, t, session: SessionCalibration):
     )
 
 
-MC_CASES = [(p, d) for p in ("default", "study") for d in (0.5, 0.7)]
-MC_SHOTS = {"default": 300, "study": 120}
+#: The two study profiles: ``study`` (8 flashes, 1750 us) and ``study-7`` (7 flashes, 2000 us);
+#: the choice is open (vision-design.md section 5.1, issue #190).
+MC_CASES = [(p, d) for p in ("default", "study", "study-7") for d in (0.5, 0.7)]
+MC_SHOTS = {"default": 300, "study": 120, "study-7": 120}
 
 
 @pytest.mark.parametrize(
@@ -528,12 +530,14 @@ def test_the_position_error_gives_these_shot_value_errors(profile, distance_m):
     assert p95[0] < 1.0 and p95[1] < 0.5
     # The spread of the HLA error is the prediction of the error model (section 9.4, first
     # order, with N and the interval of each shot): 0.94 to 0.98 of it for the default
-    # profile, 0.77 to 0.81 for the toed study profile (the model is a little pessimistic,
-    # section 9.1). For the default profile (0.10 m, 2 images after the impact) the model
-    # predicts more than the limit of 0.5 degrees for 95 of 100 shots; the study profile
-    # (0.25 m, toed, up to 5 images) less.
+    # profile; for the toed study profiles 0.96 (0.5 m) and 0.84 (0.7 m) with 8 flashes, 0.83
+    # and 0.85 with 7 flashes (measured 12 December 2026; 0.77 to 0.81 with 7 flashes before
+    # pull request #170, another sample). The model is a little pessimistic (section 9.1). For
+    # the default profile (0.10 m, 2 images after the impact) the model predicts more than the
+    # limit of 0.5 degrees for 95 of 100 shots; the study profiles (0.25 m, toed, up to 6
+    # images after the impact with 8 flashes, up to 5 with 7 flashes) less.
     assert 0.7 * design_rms < sd[2] < 1.05 * design_rms
-    if profile == "study":
+    if profile in ("study", "study-7"):
         assert p95[2] < 0.5
 
 
@@ -550,12 +554,19 @@ RENDER_CASES = [
     ("study", 0.5, "wedge-28", 0.25, ()),
     ("study", 0.7, "driver-56", 0.25, ()),
     ("study", 0.7, "wedge-40", 0.25, ()),
+    ("study-7", 0.5, "driver-56", 0.25, ("rival",)),
+    ("study-7", 0.5, "wedge-40", 0.25, ()),
+    ("study-7", 0.5, "wedge-28", 0.25, ()),
+    ("study-7", 0.7, "driver-56", 0.25, ()),
+    ("study-7", 0.7, "wedge-40", 0.25, ()),
     ("default", 0.5, "driver-56", 0.25, ()),
     ("default", 0.5, "wedge-40", 0.25, ()),
     ("default", 0.7, "driver-56", 0.25, ()),
     ("default", 0.7, "wedge-40", 0.25, ()),
     ("study", 0.5, "wedge-40", 1.0, ()),
     ("study", 0.7, "driver-56", 1.0, ()),
+    ("study-7", 0.5, "wedge-40", 1.0, ()),
+    ("study-7", 0.7, "driver-56", 1.0, ()),
     ("default", 0.5, "wedge-40", 1.0, ()),
 ]
 
@@ -1189,19 +1200,20 @@ def test_the_reprojection_gate_keeps_correct_pairs_with_a_large_honest_uncertain
     assert chi2.mean() / 3.0 == pytest.approx(1.0, abs=0.1)
 
 
-def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
+@pytest.mark.parametrize("profile", ["study", "study-7"])
+def test_a_wrong_pair_is_removed_or_marked_by_its_radius(profile):
     """Finding 5: a wrong pair (the images of A and B swapped, or the image of the next flash
     in camera B) can have a small reprojection error with the study profile. The chi-square
     gate removes more of them than the 2 px gate; the radius check marks the others
     (``radius_contradiction``). Correct pairs with 0.25 px of noise are kept and not marked,
-    except the rate of the two gates (1 in 1000 each)."""
+    except the rate of the two gates (1 in 1000 each). The two flash patterns of the study."""
     rng = np.random.default_rng(5)
     noise = np.random.default_rng(6)
     wrong = removed = marked = correct = false_marks = lost = 0
     escaped = {"next": 0, "swap": 0}
     for _ in range(100):
         shot = rig.Shot(
-            "study",
+            profile,
             float(rng.uniform(0.5, 0.7)),
             float(rng.uniform(35, 70)),
             float(rng.uniform(5, 30)),
@@ -1289,17 +1301,19 @@ def test_a_wrong_pair_is_removed_or_marked_by_its_radius():
     )
     # Each wrong pair of the next flash is removed or marked. A swapped pair of two nearly
     # equal circles can pass both checks (a known gap: see the test below). Measured rates of
-    # the escaped swapped pairs: 3 of 1546 wrong pairs (0.19 %) over 200 shots of this loop
-    # with the study profile of pull request #170 (8 flashes, 1750 us), 5 of 1306 (0.38 %)
-    # with the 7-flash pattern (``study-7``); the review of pull request #187 with other seeds
-    # 2 of 2332 and 2 of 1924 (0.09 % to 0.10 %). The limit 1 % is more than two times the
-    # largest measured rate. These 100 shots: 1 of 772 (study, 0.63 m, flash 4); with fewer
-    # shots 1 % is less than one pair and the rate does not mean much.
+    # the escaped swapped pairs (issue #190, 1000 shots of this loop for each profile, seeds 5,
+    # 105, 205, 305 and 405): 7 of 7842 wrong pairs (0.09 %) with the profile ``study`` (8
+    # flashes, 1750 us) and 13 of 6564 (0.20 %) with ``study-7`` (7 flashes, 2000 us); for
+    # one seed of 200 shots 0 to 3 (8 flashes) and 1 to 5 (7 flashes): 0.38 % at most. No pair
+    # of the next flash escaped. The limit 1 % is more than two times the largest rate of 200
+    # shots. These 100 shots: 1 of 772 (study, 0.63 m, flash 4) and 2 of 646 (study-7); with
+    # fewer shots 1 % is less than one pair and the rate does not mean much.
     assert removed + marked + escaped["swap"] == wrong and escaped["next"] == 0
     assert escaped["swap"] <= 0.01 * wrong
     # The chi-square gate removes 1 correct pair in 1000 if the uncertainties are honest
     # (``reprojection_chi2_max`` 10.83), the radius check marks 1 in 1000 (13.82). These 100
-    # shots: 1 of 486 removed, 0 marked (200 shots: 2 of 973 removed, 0 marked).
+    # shots: 1 of 486 removed, 0 marked (study-7: 0 of 423 removed, 1 marked). 1000 shots:
+    # 10 of 4921 removed and 7 marked (study), 7 of 4282 removed and 7 marked (study-7).
     assert lost <= 0.005 * (correct + lost)
     assert false_marks <= 1
 
@@ -1311,8 +1325,9 @@ def test_known_gap_a_swapped_pair_of_nearly_equal_circles_passes_the_gate_and_th
     and a radius chi-square of 12.2 (the limit is 13.82). The position step keeps it without
     a mark, 2.3 mm from the truth. What is lost: nothing in the position step finds such a
     pair; the associate step must not make it (its pairs come from the epipolar check of the
-    two cameras, section 8.2 step 7). The rate in the fuzz of the test above: 0.1 % to 0.4 %
-    of the wrong pairs."""
+    two cameras, section 8.2 step 7). The rate in the fuzz of the test above (1000 shots for
+    each profile, issue #190): 0.09 % of the wrong pairs with 8 flashes, 0.20 % with 7
+    flashes; the escaped pairs are 0.3 mm to 7.9 mm from the truth."""
     shot = rig.Shot("study", 0.6305, 43.21, 15.87, 5.69, 1267.0, 2)
     t, _, cal, session = rig.truth(shot)
     f = _flash(t, 4)
@@ -1394,12 +1409,16 @@ def _biases(profile: str, distance_m: float) -> dict[str, np.ndarray]:
 
 #: The HLA bias of a focal length of camera A 0.1 % too long, measured on 10 December 2026
 #: (vision-design.md section 8.3, results) plus 15 %: a later change that makes the geometry
-#: more sensitive fails this test.
+#: more sensitive fails this test. The limits of ``study-7`` are the limits of ``study`` (issue
+#: #190), because the measured bias is nearly the same for the two patterns. Measured on 12
+#: December 2026 (0.5 m / 0.7 m): study 0.118 / 0.159 degrees, study-7 0.117 / 0.159 degrees.
 HLA_FOCAL_BIAS_MAX = {
     ("default", 0.5): 0.33,
     ("default", 0.7): 0.46,
     ("study", 0.5): 0.14,
     ("study", 0.7): 0.19,
+    ("study-7", 0.5): 0.14,
+    ("study-7", 0.7): 0.19,
 }
 
 
