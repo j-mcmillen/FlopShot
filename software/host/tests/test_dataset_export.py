@@ -12,7 +12,14 @@ from typing import Any
 import numpy as np
 import pytest
 from conftest import EXAMPLE
-from dataset_rig import add_missed, add_shot, make_session, snapshot
+from dataset_rig import (
+    ONE_CAMERA_RESULT,
+    add_analysis,
+    add_missed,
+    add_shot,
+    make_session,
+    snapshot,
+)
 
 import flopshot.dataset.export as export_mod
 from flopshot.dataset.export import ExportError, export_manifest, read_manifest
@@ -319,3 +326,167 @@ def test_the_files_of_a_damaged_record_are_not_copied(
     assert [s.record for s in result.skipped] == [records[1]]
     copy = dest / records[1].session_folder.name / "records" / records[1].folder.name
     assert not copy.exists()
+
+
+# ---------------------------------------------------------------- shot data (issue #92)
+
+ANALYSIS_KEYS = [
+    "file",
+    "result",
+    "run",
+    "origin",
+    "analysis_version",
+    "cameras_used",
+    "error",
+    "flags",
+    "shot",
+]
+SHOT_KEYS = [
+    "ball_speed_mps",
+    "vla_deg",
+    "hla_deg",
+    "club_speed_mps",
+    "spin_rate_rpm",
+    "spin_axis_deg",
+]
+
+
+@pytest.fixture
+def results(tmp_path: Path) -> tuple[Path, list[RecordSummary]]:
+    """One session: record 1 with two results (the second is the best one), record 2 with a
+    result from one camera, record 3 with a failed result, record 4 without a result, record
+    5 with a damaged result file, record 6 a missed-shot record."""
+    root = tmp_path / "data"
+    root.mkdir()
+    s = make_session(root, "results")
+    one = add_shot(s, 1, payload=True)
+    add_analysis(one, 1, analysis_version="0.5.0")
+    add_analysis(one, 2, analysis_version="0.6.0", origin="replay")
+    (one / "analysis_3.json.1234abcd.tmp").write_text("x", encoding="utf-8")
+    add_analysis(add_shot(s, 2), **ONE_CAMERA_RESULT)
+    add_analysis(add_shot(s, 3), result="failed")
+    add_shot(s, 4)
+    (add_shot(s, 5) / "analysis.json").write_text("{not json", encoding="utf-8")
+    add_missed(s, 6)
+    return root, DataIndex(root).records([s])
+
+
+def _check_lines(lines: list[dict[str, Any]], path: Any) -> None:
+    """The shot data of the six records of ``results``. ``path(text)``: the path of a file of
+    the manifest on the disk."""
+    assert [x["record"] for x in lines] == [1, 2, 3, 4, 5, 6]
+    one, two, three, four, five, missed = lines
+    a = one["analysis"]
+    assert list(a) == ANALYSIS_KEYS and list(a["shot"]) == SHOT_KEYS
+    assert (a["file"], a["result"], a["run"], a["origin"], a["analysis_version"]) == (
+        "analysis_2.json",
+        "ok",
+        2,
+        "replay",
+        "0.6.0",
+    )
+    assert a["cameras_used"] == ["a", "b"] and a["error"] is None
+    assert a["flags"] == ["movement_not_known", "level_not_confirmed"]
+    assert a["shot"]["ball_speed_mps"] == {"value": 52.3, "status": "measured", "confidence": 1.0}
+    assert a["shot"]["hla_deg"] == {"value": -1.6, "status": "estimated", "confidence": 0.87}
+    assert a["shot"]["spin_axis_deg"] == {"value": None, "status": "none", "confidence": None}
+    files = one["files"]
+    assert Path(files["analysis_json"]).name == "analysis_2.json"
+    assert [Path(p).name for p in files["analysis_files"]] == ["analysis.json", "analysis_2.json"]
+    assert files["analysis_json"] == files["analysis_files"][1]
+    for text in files["analysis_files"]:  # the files are there, and the best one has the data
+        assert path(text).is_file()
+    best = json.loads(path(files["analysis_json"]).read_text("utf-8"))
+    assert best["run"] == 2 and best["shot"]["ball_speed_mps"]["value"] == 52.3
+    b = two["analysis"]
+    assert (b["result"], b["cameras_used"]) == ("partial", ["a"])
+    assert b["shot"]["ball_speed_mps"] == {"value": 51.7, "status": "estimated", "confidence": 0.58}
+    c = three["analysis"]
+    assert (c["result"], c["error"], c["cameras_used"]) == ("failed", "No moving ball image.", [])
+    assert all(
+        v == {"value": None, "status": "none", "confidence": None} for v in c["shot"].values()
+    )
+    assert Path(three["files"]["analysis_json"]).name == "analysis.json"
+    # No result: null and an empty list. A damaged file is in the list, with no shot data.
+    assert four["analysis"] is None and four["files"]["analysis_json"] is None
+    assert four["files"]["analysis_files"] == []
+    assert five["analysis"] is None and five["files"]["analysis_json"] is None
+    assert [Path(p).name for p in five["files"]["analysis_files"]] == ["analysis.json"]
+    assert missed["analysis"] is None and missed["files"]["analysis_json"] is None
+    assert missed["files"]["analysis_files"] == []
+
+
+def test_manifest_only_has_the_shot_data(
+    tmp_path: Path, results: tuple[Path, list[RecordSummary]]
+) -> None:
+    root, records = results
+    before = snapshot(root)
+    result = export_manifest(records, tmp_path / "export", False)
+    assert snapshot(root) == before
+    assert result.count == 6 and result.with_analysis == 3 and not result.skipped
+    lines = read_manifest(result.manifest)
+    _check_lines(lines, Path)
+    assert Path(lines[0]["files"]["analysis_json"]).is_absolute()
+    info = json.loads(result.export_json.read_text("utf-8"))
+    assert info["format_version"] == 1 and info["with_analysis"] == 3
+
+
+def test_copy_mode_has_the_shot_data_and_the_result_files(
+    tmp_path: Path, results: tuple[Path, list[RecordSummary]]
+) -> None:
+    root, records = results
+    dest = tmp_path / "export"
+    result = export_manifest(records, dest, True)
+    assert result.count == 6 and result.with_analysis == 3 and not result.skipped
+    lines = read_manifest(result.manifest)
+    _check_lines(lines, lambda text: dest / text)
+    assert lines[0]["files"]["analysis_json"] == (
+        "2026-12-20_143005_results/records/0001_shot/analysis_2.json"
+    )
+    # Each analysis result file of each record is in the copy, without change. The temporary
+    # file of a write that stopped is not.
+    copied = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("analysis*"))
+    originals = sorted(
+        p.relative_to(root).as_posix() for p in root.rglob("analysis*") if p.suffix != ".tmp"
+    )
+    assert copied == originals and len(copied) == 5
+    for name in copied:
+        assert (dest / name).read_bytes() == (root / name).read_bytes()
+
+
+def test_the_export_has_a_result_that_arrived_after_the_index(
+    tmp_path: Path, results: tuple[Path, list[RecordSummary]]
+) -> None:
+    """The index read record 4 without a result. The analysis then wrote one. The export reads
+    the files of the record, thus the line has the shot data."""
+    root, records = results
+    assert records[3].shot_data.result is None
+    add_analysis(records[3].folder, 1)
+    for copy in (False, True):
+        result = export_manifest(records, tmp_path / f"export-{copy}", copy)
+        line = read_manifest(result.manifest)[3]
+        assert line["record"] == 4 and line["analysis"]["result"] == "ok"
+        assert result.with_analysis == 4
+
+
+def test_the_export_of_a_session_contains_the_shot_data_of_each_record(tmp_path: Path) -> None:
+    """Complete when (issue #92): the export of a session contains the shot data of each
+    record."""
+    root = tmp_path / "data"
+    root.mkdir()
+    s = make_session(root, "all")
+    speeds = {n: 40.0 + n for n in range(1, 13)}
+    for n, speed in speeds.items():
+        folder = add_shot(s, n)
+        add_analysis(folder, shot={"ball_speed_mps": {"value": speed, "status": "measured"}})
+    records = DataIndex(root).records([s])
+    for copy in (False, True):
+        result = export_manifest(records, tmp_path / f"export-{copy}", copy)
+        lines = read_manifest(result.manifest)
+        assert result.with_analysis == len(lines) == 12
+        assert {x["record"]: x["analysis"]["shot"]["ball_speed_mps"]["value"] for x in lines} == (
+            speeds
+        )
+        for x in lines:
+            assert x["analysis"]["shot"]["ball_speed_mps"]["confidence"] is None  # not in the file
+            assert list(x["analysis"]["shot"]) == SHOT_KEYS

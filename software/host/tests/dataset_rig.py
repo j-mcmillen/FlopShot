@@ -211,3 +211,36 @@ def add_analysis(record: Path, run: int = 1, **changes: Any) -> Path:
     assert not path.exists()
     write_json(path, analysis_json(number, run, **changes))
     return path
+
+
+#: The changes of ``analysis_json`` for a result from one camera only (section 12.8; the
+#: values of the second example of section 12.11).
+ONE_CAMERA_RESULT: dict[str, Any] = {
+    "result": "partial",
+    "cameras_used": ["a"],
+    "shot": {
+        "ball_speed_mps": value_object(51.7, "estimated", 0.58, "radius"),
+        "vla_deg": value_object(18.4, "estimated", 0.65, "radius"),
+        "hla_deg": value_object(2.9, "estimated", 0.49, "radius"),
+        "club_speed_mps": value_object(37.6, "estimated", 0.54, "ball_depth"),
+        "spin_rate_rpm": value_object(7300, "estimated", 0.65, "model"),
+    },
+    "quality": {
+        "examined": ["one_camera", "club_overlap"],
+        "flags": [
+            {
+                "name": "one_camera",
+                "keys": ["ball_speed_mps", "vla_deg", "hla_deg", "club_speed_mps"],
+                "value": "a",
+                "text": "Only camera A gave the ball positions. The horizontal launch angle "
+                "is not measured.",
+            },
+            {
+                "name": "club_overlap",
+                "keys": ["ball_speed_mps", "vla_deg"],
+                "value": 2,
+                "text": "The club head covers the ball in camera B.",
+            },
+        ],
+    },
+}

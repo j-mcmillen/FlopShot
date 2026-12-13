@@ -11,6 +11,12 @@ Specification: software/docs/dataset-export.md.
   copied. The manifest then reads the copied files, so it agrees with them.
 - Manifest only: ``dest`` must not exist, or must be an empty folder. The paths in the
   manifest are the absolute paths of the original files.
+- Shot data (issue #92): each manifest line has the best analysis result of the record
+  (``analysis``, shot record format section 12.2) and the paths of its result files
+  (``files.analysis_json``, ``files.analysis_files``). They are read from the same folder as
+  the other files of the line (the copy, or the original), not from the index: a result that
+  arrived after the index read the record is in the export. The copy contains the result
+  files, because it copies each file of a record folder.
 - Free space: on the volume of the data root, ``WARN_FREE_BYTES`` (10 GB) must stay free
   after a copy, so that a running session can still arm; on another volume, 256 MiB.
 - A record that cannot be read, or whose files cannot be copied, is skipped (``skipped``,
@@ -34,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from flopshot import __version__
+from flopshot.dataset.analysis_index import NO_ANALYSIS, manifest_analysis, read_record_analysis
 from flopshot.dataset.index import (
     RecordSummary,
     failed_check_names,
@@ -78,6 +85,8 @@ class ExportResult:
     bytes_copied: int = 0
     files_copied: int = 0
     skipped: tuple[SkippedRecord, ...] = ()
+    #: The lines of the manifest with an analysis result (``analysis`` is not ``null``).
+    with_analysis: int = 0
 
 
 # ---------------------------------------------------------------- checks
@@ -210,6 +219,12 @@ def manifest_entry(
         "radar_npy": file_or_none(radar.get("file")),
         "truth_json": file_or_none(names.TRUTH_JSON),
     }
+    # The analysis result files of the folder (a missed-shot record has none, section 12.1).
+    analysis = read_record_analysis(folder) if record.kind == names.SHOT else NO_ANALYSIS
+    if analysis.transient:
+        raise OSError("an analysis result file cannot be read now")
+    files["analysis_json"] = file_or_none(analysis.shot_data.file)
+    files["analysis_files"] = [path_of(folder / name) for name in analysis.files]
     entry: dict[str, Any] = {
         "session": {
             "folder": record.session_folder.name,
@@ -298,6 +313,7 @@ def manifest_entry(
             {"trigger_us": None, "radar_us": None, "impact_us": None, "detection_lead_us": None}
         )
     entry["radar"] = radar_summary
+    entry["analysis"] = manifest_analysis(analysis)
     return entry
 
 
@@ -385,7 +401,7 @@ def export_manifest(
             progress(0, total)
         lines: list[str] = []
         skipped: list[SkippedRecord] = []
-        n_files = n_bytes = synthetic = 0
+        n_files = n_bytes = synthetic = with_analysis = 0
         copied_sessions: set[str] = set()
         path_text = _path_text(dest, copy_files)
         for k, record in enumerate(records):
@@ -414,6 +430,7 @@ def export_manifest(
             if entry is not None:
                 lines.append(json_line(entry) + "\n")
                 synthetic += 1 if entry["session"]["synthetic"] else 0
+                with_analysis += 1 if entry["analysis"] is not None else 0
             if progress is not None:
                 progress(k + 1, total)
         info = {
@@ -424,6 +441,7 @@ def export_manifest(
             "filter": description or "",
             "count": len(lines),
             "synthetic": synthetic,
+            "with_analysis": with_analysis,
             "copy_files": copy_files,
             "skipped": [
                 {
@@ -458,6 +476,7 @@ def export_manifest(
         n_bytes,
         n_files,
         tuple(skipped),
+        with_analysis,
     )
 
 
