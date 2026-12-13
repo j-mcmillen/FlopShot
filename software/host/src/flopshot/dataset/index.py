@@ -312,10 +312,15 @@ def _stat_sig(path: Path) -> tuple[int, int, int] | None:
 
 
 def _summarise(
-    meta: _SessionMeta, folder: Path, number: int, kind: str, has_result_files: bool = True
+    meta: _SessionMeta,
+    folder: Path,
+    number: int,
+    kind: str,
+    result_names: Sequence[str] | None = None,
 ) -> RecordSummary:
-    """The summary of one record. ``has_result_files`` false: the folder has no analysis
-    result file (the caller listed it), thus the function does not look for one."""
+    """The summary of one record. ``result_names``: the names of the analysis result files
+    of the folder, if the caller listed it (empty: the record has no result). None: the
+    function lists the folder."""
     main_name = names.SHOT_JSON if kind == names.SHOT else names.MISSED_JSON
     main_path = folder / main_name
     data = _load_json(main_path)
@@ -359,7 +364,7 @@ def _summarise(
             real_shot=is_real_shot(checks),
             status_a=_text(_mapping(cams.get("a")).get("status")),
             status_b=_text(_mapping(cams.get("b")).get("status")),
-            analysis=read_record_analysis(folder) if has_result_files else NO_ANALYSIS,
+            analysis=read_record_analysis(folder, result_names),
         )
     return RecordSummary(
         **common,
@@ -606,7 +611,8 @@ class DataIndex:
         ) -> _CachedRecord:
             _, rec_folder, number, kind, main_sig, labels_sig, result_sig = item
             try:
-                summary = _summarise(meta, rec_folder, number, kind, result_sig != ())
+                result_names = None if result_sig is None else [f[0] for f in result_sig]
+                summary = _summarise(meta, rec_folder, number, kind, result_names)
             except _Transient as exc:
                 return _CachedRecord(None, None, None, str(exc), transient=True)
             except _Damaged as exc:

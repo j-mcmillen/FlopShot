@@ -47,6 +47,7 @@ from flopshot.storage.results import (
     best_result,
     parse_analysis_file_name,
     read_analysis_file,
+    version_key,
 )
 
 KEY_LABELS: dict[str, str] = {k.key: k.label for k in SHOT_KEYS}
@@ -159,29 +160,51 @@ def _flag_texts(data: Any, flags: Sequence[str]) -> tuple[str, ...]:
     return tuple(texts.get(name, "") for name in flags)
 
 
-def read_record_analysis(record_dir: Path) -> RecordAnalysis:
+def read_record_analysis(record_dir: Path, names: Sequence[str] | None = None) -> RecordAnalysis:
     """The best analysis result of a record folder (section 12.2). It reads only the analysis
-    result files. It does not raise for a file that is damaged or missing."""
+    result files. It does not raise for a file that is damaged or missing.
+
+    ``names``: the names of the analysis result files of the folder, if the caller listed the
+    folder already (the index, ``analysis_signature``). None: the function lists the folder.
+    """
     record_dir = Path(record_dir)
-    try:
-        best = best_result(record_dir)
-    except OSError as exc:  # the folder cannot be listed now
-        note = f"the analysis result files cannot be read now ({type(exc).__name__})"
-        return RecordAnalysis(no_shot_data(note), notes=(note,), transient=True)
+    if names is None:
+        try:
+            names = [path.name for _, path in analysis_files(record_dir)]
+        except OSError as exc:  # the folder cannot be listed now
+            note = f"the analysis result files cannot be read now ({type(exc).__name__})"
+            return RecordAnalysis(no_shot_data(note), notes=(note,), transient=True)
     # All result files of the folder, in the sequence of ``run`` (also the files that count
     # but are not the best one).
-    try:
-        files = tuple(path.name for _, path in analysis_files(record_dir))
-    except OSError:
-        files = ()
+    files = tuple(sorted(names, key=lambda name: parse_analysis_file_name(name) or 0))
     if not files:
         return NO_ANALYSIS
+    if len(files) == 1:
+        # Most records have one result file. If the program can read it and its
+        # ``analysis_version`` is a version number, it is the best result. Each other
+        # condition goes to the rule of the storage (``best_result``) below.
+        try:
+            data = read_analysis_file(record_dir / files[0])
+        except (OSError, ValueError):  # also JSONDecodeError and UnicodeDecodeError
+            data = None
+        if data is not None and version_key(data.get("analysis_version")) is not None:
+            return _from_result(data, files[0], files, (), False)
+    try:
+        best = best_result(record_dir)
+    except OSError as exc:
+        note = f"the analysis result files cannot be read now ({type(exc).__name__})"
+        return RecordAnalysis(no_shot_data(note), (), files, (note,), True)
     notes = tuple(result_notes(best))
     transient = any(_cannot_open(f.path) for f in best.unreadable)
     if best.file is None:
         return RecordAnalysis(no_shot_data("; ".join(notes)), (), files, notes, transient)
-    data = best.file.data
-    shot_data = shot_data_from_result(data, best.file.path.name)
+    return _from_result(best.file.data, best.file.path.name, files, notes, transient)
+
+
+def _from_result(
+    data: Any, name: str, files: tuple[str, ...], notes: tuple[str, ...], transient: bool
+) -> RecordAnalysis:
+    shot_data = shot_data_from_result(data, name)
     return RecordAnalysis(shot_data, _flag_texts(data, shot_data.flags), files, notes, transient)
 
 
