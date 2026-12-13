@@ -183,17 +183,23 @@ FIT_RATIO_GAIN = 12.0
 SATURATION_SIGMA_FRACTION = 3.0e-3
 EDGE_BIAS_FRACTION = 0.02
 #: A ball image that the edge of the frame cuts (version 1.6.0, issue #241). The cut part is the
-#: part of the area of the circle outside the frame (``cut_part``).
+#: part of the area of the circle outside the frame (``cut_part``). The values come from own
+#: renders (1680 shots, other seeds than the benchmark: vision-design.md section 7.3, step 6a).
 #: The refinement of a cut circle that moves more than ``shading.MAX_SHIFT_FRACTION`` from the
-#: circle of step 5 is used if a second refinement from its result agrees with it: the centre
-#: and the radius within this value (px).
+#: circle of step 5 is used if it moves ``CUT_SHIFT_FRACTION_MAX`` x ``r`` of step 5 or less
+#: (measured: 0.15 to 0.23 for a cut of 75 % or less) and a second refinement from its result
+#: agrees with it: the centre and the radius within ``CUT_AGREE_PX`` (measured: 0.40 px or less).
+CUT_SHIFT_FRACTION_MAX = 0.30
 CUT_AGREE_PX = 0.5
-#: No observation for a circle with a cut part of more than this value.
+#: No observation for a circle with a cut part of more than this value (owner decision of 13
+#: December 2026: about 70 %). Measured: up to 70 % the centre error is 0.46 px or less (0.58 px
+#: in the benchmark sessions), above it up to 0.81 px (1.9 px), more than 3 x the uncertainty.
 CUT_PART_MAX = 0.70
 #: The part of the uncertainty of the centre and of the radius of a cut circle:
-#: ``CUT_SIGMA_FRACTION x cut part^CUT_SIGMA_POWER x r``.
-CUT_SIGMA_FRACTION = 0.0
-CUT_SIGMA_POWER = 2.0
+#: ``CUT_SIGMA_FRACTION x cut part x r``. With it, the RMS of error / stated uncertainty of the
+#: cut images (1.2, 0.9 and 0.8 for a cut of 0 to 30 %, 30 to 50 % and 50 to 70 %) is that of
+#: the images that are not cut (1.1); without it: 1.4, 1.5 and 1.8.
+CUT_SIGMA_FRACTION = 0.004
 #: Step 8: the scales of the confidence.
 CONFIDENCE_RMS_PX = 0.5
 CONFIDENCE_CONTRAST = 80.0
@@ -442,7 +448,7 @@ def cut_part(x: float, y: float, r: float, shape: tuple[int, ...]) -> float:
     """The part of the area of the circle ``(x, y, r)`` that is outside the frame (0 to 1).
     ``shape``: height, width. The frame contains the pixel centres 0 to width - 1 and 0 to
     height - 1: its edges are at -0.5 and width - 0.5 (height - 0.5). 0.0 exactly for a circle
-    that the frame does not cut."""
+    that the frame does not cut, and more than 0 for each circle that it cuts."""
     h, w = shape[0], shape[1]
     if not (r > 0.0 and math.isfinite(x + y + r)):
         return 0.0
@@ -453,7 +459,9 @@ def cut_part(x: float, y: float, r: float, shape: tuple[int, ...]) -> float:
     disc = gx * gx + gy * gy <= 1.0
     px, py = x + r * gx, y + r * gy
     inside = (px >= -0.5) & (px <= w - 0.5) & (py >= -0.5) & (py <= h - 0.5)
-    return float(1.0 - np.count_nonzero(inside & disc) / np.count_nonzero(disc))
+    part = 1.0 - np.count_nonzero(inside & disc) / np.count_nonzero(disc)
+    # More than 0 for each circle that the frame cuts, also by less than one sample.
+    return float(max(part, 1e-6))
 
 
 #: The samples across the circle of ``cut_part`` (the part is exact to about 0.002).
@@ -462,7 +470,7 @@ _CUT_GRID = 200
 
 def cut_sigma_px(part: float, r: float) -> float:
     """Step 7, the part of the uncertainty of a circle that the frame cuts (px)."""
-    return CUT_SIGMA_FRACTION * max(0.0, part) ** CUT_SIGMA_POWER * r
+    return CUT_SIGMA_FRACTION * max(0.0, part) * r
 
 
 #: ``_refine``: the circle gives no observation (a circle that the frame cuts by more than
@@ -485,10 +493,12 @@ def _refine(
     A circle that the frame cuts (version 1.6.0, issue #241). The circle of step 5 of a cut
     ball image is too small and its centre is inside the frame (6 px to 21 px wrong for a cut of
     50 % to 90 %), thus the gate of the shift refused a refinement that was correct, and the
-    detector gave the circle of step 5. Now, only if the frame cuts the circle of step 5 or the
-    refined circle: a refinement that the gate of the shift refuses runs a second time from its
-    own result (the window of the pixels is then around the right place), and it is used if the
-    second result agrees with the first (``CUT_AGREE_PX``). The other gates do not change. A
+    detector gave the circle of step 5. Now, only if the frame cuts the refined circle: a
+    refinement that the gate of the shift refuses, and that moves ``CUT_SHIFT_FRACTION_MAX`` x
+    ``r`` or less, runs a second time from its own result (the window of the pixels is then
+    around the right place), and it is used if the second result agrees with the first
+    (``CUT_AGREE_PX``). The other gates do not change, and a circle that the frame does not
+    cut keeps the gate of the shift. A
     circle with a cut part of more than ``CUT_PART_MAX`` gives no observation, and a cut circle
     without a refinement gives no observation (the circle of step 5 is not given: its error is
     far more than its uncertainty)."""
@@ -524,7 +534,8 @@ def _refine(
         math.hypot(shaded.x - fit.x, shaded.y - fit.y) <= limit and abs(shaded.r - fit.r) <= limit
     )
     part = cut_part(shaded.x, shaded.y, shaded.r, image.shape)
-    if not near and (cut5 > 0.0 or part > 0.0) and passes(shaded):
+    shift = max(math.hypot(shaded.x - fit.x, shaded.y - fit.y), abs(shaded.r - fit.r))
+    if not near and part > 0.0 and shift <= CUT_SHIFT_FRACTION_MAX * fit.r and passes(shaded):
         # The second run, from the result of the first.
         again = run(shaded.x, shaded.y, shaded.r)
         if (
@@ -536,7 +547,9 @@ def _refine(
             shaded, near = again, True
             part = cut_part(shaded.x, shaded.y, shaded.r, image.shape)
     if not (near and passes(shaded)):
-        return _NO_OBSERVATION if cut5 > 0.0 else None
+        # The frame cuts the circle (of step 5, or of a refinement that the other gates accept):
+        # the circle of step 5 is not given.
+        return _NO_OBSERVATION if cut5 > 0.0 or (part > 0.0 and passes(shaded)) else None
     if part > CUT_PART_MAX:
         return _NO_OBSERVATION
     _, saturated = _disc_stats(image, shaded.x, shaded.y, shaded.r)

@@ -200,8 +200,10 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
 # at 0.5 m. Why the flags:
 # - default 0.5 and 0.7 wedge-28: before detector 1.5.0, the images that overlap were missed
 #   ("unused-on-path" and "no-line"); step 12 of 1.5.0 finds them: 6 of 6, no flag.
-# - default 0.7 driver-60: the region of the ball at rest gives a third circle (2 px from the
-#   ball at rest, a smaller radius); the circle not used is on the path: "unused-on-path".
+# - default 0.7 driver-60: before detector 1.6.0, the region of the ball at rest gave a third
+#   circle (2 px from the ball at rest, a smaller radius); the circle not used was on the path:
+#   6 observations and "unused-on-path". Step 10 of 1.6.0 gives one observation for one ball
+#   image (issue #241): 5 of 5, no flag.
 # - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
 #   flashes at rest only) and the last images are outside the image: the flash numbers shifted
 #   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
@@ -215,7 +217,7 @@ CASES = [
     ("default", 0.5, "wedge-40", 6, ()),
     ("default", 0.5, "wedge-28", 6, ()),
     ("default", 0.7, "driver-56", 6, ()),
-    ("default", 0.7, "driver-60", 6, ("unused-on-path",)),
+    ("default", 0.7, "driver-60", 5, ()),
     ("default", 0.7, "wedge-40", 6, ()),
     ("default", 0.7, "wedge-28", 6, ()),
     ("study", 0.5, "driver-56", 8, ("rival",)),
