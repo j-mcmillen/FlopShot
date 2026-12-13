@@ -1,0 +1,6 @@
+model,turn_a_deg,turn_b_deg,depth_mm,more_depth_mm,baseline_mm,t_x_mm,t_z_mm
+design,11.7683,11.7683,10,0,250,244.745,50.9886
+"depth for the measured baseline, design turns",11.7683,11.7683,21.1945,11.1945,245.434,240.275,50.0572
+"depth for the measured baseline, measured turns",11.6634,10.7332,22.2592,12.2592,245.434,240.352,49.6859
+"design depth, measured turns",11.6634,10.7332,10,0,250.195,245.023,50.6107
+measured,11.6634,10.7332,-,-,245.434,240.353,49.6172

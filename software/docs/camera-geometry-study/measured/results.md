@@ -1,0 +1,251 @@
+# Camera geometry study: the tables of one unit (measured)
+
+Made by `python -m flopshot.synth.study --unit measured` (issue #218). Do not edit: run the command again. The document `software/docs/camera-geometry-study.md` explains the tables.
+
+Unit: stereo calibration of the unit of the owner, 12 December 2026, with the 850 nm filters and an infrared lamp; values: issue #219, comment 'The full values of the stereo calibration with the 850 nm filters, 12 December 2026'; comparison with room light: issue #75; first values (the camera calibration of the app will replace them).
+
+All numbers are calculations on a model and on synthetic images. They are not measurements of the accuracy of the unit. The Monte Carlo and the rendered images use the true lens of each camera: an error of the camera calibration is not in the numbers.
+
+The measured values are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. The camera calibration of the app will replace them, and these tables must then be made again.
+
+**This run is not complete. Stages that are not in these tables: rendered_2-6-1750_centre, rendered_2-6-1750_enclosure, rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
+
+## Summary (measured)
+
+File: `summary.csv`.
+
+Each value comes from the table that the item names.
+
+| item | value |
+| --- | --- |
+| baseline mm (unit) | 245.43 |
+| turn of camera A and camera B deg (unit) | 11.66 and 10.73 |
+| common view at 0.5 m along the target line m (views, true outline) | -0.085 to 0.380 |
+| common view at 0.7 m along the target line m (views, true outline) | -0.083 to 0.514 |
+| requirement FX-1 at 0.5 m px (fixture_fx1) | 0.321 |
+| requirement FX-1 at 0.6 m px (fixture_fx1) | 0.275 |
+| requirement FX-1 at 0.7 m px (fixture_fx1) | 0.241 |
+| 2+6@1750: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.71 |
+| 2+6@1750: largest sigma_c px, distances all (sigma_c_max) | 0.35 |
+| 2+6@1750: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.35 |
+| 2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.84 |
+| 2+5@2000: largest sigma_c px, distances all (sigma_c_max) | 0.30 |
+| 2+5@2000: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.30 |
+
+## The unit: measured
+
+File: `unit.csv`.
+
+Source: stereo calibration of the unit of the owner, 12 December 2026, with the 850 nm filters and an infrared lamp; values: issue #219, comment 'The full values of the stereo calibration with the 850 nm filters, 12 December 2026'; comparison with room light: issue #75; first values (the camera calibration of the app will replace them). The turn of each camera is toward the other camera, in the rig frame (x along the baseline, z the mean direction of the two optical axes). Distortion at the corners: the distance between a corner of the raw image and the pinhole position of the same line of sight (smallest and largest of the four corners).
+
+| item | camera_a | camera_b |
+| --- | --- | --- |
+| focal length fx px | 1372.5 | 1371.6 |
+| focal length fy px | 1372.7 | 1372.6 |
+| image centre x px | 703.0 | 689.4 |
+| image centre y px | 351.2 | 372.9 |
+| k1 | -0.3750 | -0.3764 |
+| k2 | 0.1764 | 0.1841 |
+| distortion at the corners px | 73 to 138 | 79 to 127 |
+| turn toward the other camera deg | 11.66 | 10.73 |
+| baseline mm | 245.43 |  |
+| angle between the optical axes deg | 22.40 |  |
+| the optical axes cross in front of the baseline m | 0.620 |  |
+
+## Placement and common view (measured)
+
+File: `views.csv`.
+
+The placement of the study: the unit level, the baseline along the target line, the centre of the baseline 0.1 m above the mat, the tee 0.08 m from the left edge of the view of the placement rule. Intervals along the target line (fixture X, 30 mm above the mat); camera A position in the fixture frame. rule: the rule of the placement, the image of the ball centre with a margin of the pinhole radius f R / Z in the two images (`common_view_x`; the rule of the design tables and of the shot set profiles). common: the full TRUE outline of the ball is in the two images (with the lens distortion the ball image is smaller near the edges; without distortion the two rules are the same). common_z: the interval of heights at the view centre (true outline). camera_a, camera_b: the interval of which each point is in the image of one camera.
+
+| distance_m | view_centre_x_m | cam_a_x_m | cam_a_y_m | rule_x_min_m | rule_x_max_m | rule_width_m | common_x_min_m | common_x_max_m | common_width_m | common_z_min_m | common_z_max_m | camera_a_x_min_m | camera_a_x_max_m | camera_b_x_min_m | camera_b_x_max_m |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 0.175 | 0.052 | -0.487 | -0.080 | 0.377 | 0.457 | -0.085 | 0.380 | 0.465 | -0.039 | 0.209 | -0.109 | 0.407 | -0.113 | 0.421 |
+| 0.55 | 0.194 | 0.071 | -0.536 | -0.080 | 0.427 | 0.508 | -0.084 | 0.430 | 0.514 | -0.054 | 0.221 | -0.107 | 0.461 | -0.135 | 0.452 |
+| 0.6 | 0.210 | 0.087 | -0.585 | -0.080 | 0.456 | 0.536 | -0.083 | 0.458 | 0.541 | -0.070 | 0.234 | -0.106 | 0.512 | -0.160 | 0.480 |
+| 0.65 | 0.225 | 0.102 | -0.634 | -0.080 | 0.484 | 0.564 | -0.084 | 0.486 | 0.570 | -0.085 | 0.247 | -0.107 | 0.563 | -0.185 | 0.508 |
+| 0.7 | 0.241 | 0.118 | -0.683 | -0.080 | 0.511 | 0.591 | -0.083 | 0.514 | 0.598 | -0.101 | 0.259 | -0.106 | 0.614 | -0.210 | 0.536 |
+
+## Field of view of each camera (measured)
+
+File: `lens_view.csv`.
+
+The angle from the optical axis to the middle of each edge of the image and to the corners, with the lens distortion (the line of sight of the edge of the outer pixel). horizontal = left + right, vertical = up + down. The window of the enclosure must not cut these angles.
+
+| camera | left_deg | right_deg | horizontal_deg | up_deg | down_deg | vertical_deg | corner_min_deg | corner_max_deg |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a | 29.7 | 24.3 | 54.0 | 14.7 | 18.8 | 33.5 | 28.6 | 35.3 |
+| b | 29.2 | 24.9 | 54.1 | 15.6 | 17.9 | 33.5 | 29.5 | 34.4 |
+
+## Ball image size (measured)
+
+File: `ball_size.csv`.
+
+radius_axis: the pinhole radius f R / D on the optical axis (D: the session distance, f: fx of the camera). radius_tee, radius_view_centre, radius_view_end: the radius of the true circle of the ball image (with the lens distortion) of a ball on the target line at the tee, at the centre and at the far end of the common view. one_px: D / f. motion_60: the movement during one flash of 12 us at 60 m/s, on the optical axis.
+
+| distance_m | camera | radius_axis_px | radius_tee_px | radius_view_centre_px | radius_view_end_px | one_px_mm | motion_60_px |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | a | 58.6 | 59.2 | 58.4 | 49.3 | 0.364 | 1.98 |
+| 0.5 | b | 58.5 | 50.8 | 56.9 | 58.6 | 0.365 | 1.98 |
+| 0.6 | a | 48.8 | 49.1 | 49.0 | 41.9 | 0.437 | 1.65 |
+| 0.6 | b | 48.8 | 43.2 | 48.2 | 48.5 | 0.437 | 1.65 |
+| 0.7 | a | 41.8 | 42.0 | 42.3 | 36.9 | 0.510 | 1.41 |
+| 0.7 | b | 41.8 | 37.6 | 41.7 | 41.6 | 0.510 | 1.41 |
+
+## The depth of the optical centre in the camera bar: a calculation
+
+File: `optical_centre.csv`.
+
+A CALCULATION, NOT A MEASUREMENT. No person measured the position of the optical centre, and this table does not change the design value. The model (function `bar_model`): the camera bar holds the centre of the rear face of each camera board at its design position, and the optical centre is `depth` in front of that point along the optical axis (`OPTICAL_CENTRE_DEPTH` of hardware/enclosure/make_enclosure.py, 10 mm, first value). With cameras that are turned toward each other, more depth gives a shorter baseline. Row `design`: the design values. Rows `depth for the measured baseline`: the depth at which the model gives the measured baseline, with the design turn of each camera, and with the measured turn of each camera. Row `measured`: the values of the calibration. t_x, t_z: camera B in camera frame A along x and along the optical axis; they show how much of the measured position the model gives (the model has one free value). Other causes give the same baseline: the print of the bar, the seat of the boards, the lens in its holder. The measured values are first values of a rough tool (one set of 20 pairs).
+
+| model | turn_a_deg | turn_b_deg | depth_mm | more_depth_mm | baseline_mm | t_x_mm | t_z_mm |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| design | 11.77 | 11.77 | 10.0 | 0.0 | 250.00 | 244.7 | 51.0 |
+| depth for the measured baseline, design turns | 11.77 | 11.77 | 21.2 | 11.2 | 245.43 | 240.3 | 50.1 |
+| depth for the measured baseline, measured turns | 11.66 | 10.73 | 22.3 | 12.3 | 245.43 | 240.4 | 49.7 |
+| design depth, measured turns | 11.66 | 10.73 | 10.0 | 0.0 | 250.20 | 245.0 | 50.6 |
+| measured | 11.66 | 10.73 | - | - | 245.43 | 240.4 | 49.6 |
+
+## Requirement FX-1 (measured; method of calibration-fixture-spec appendix A)
+
+File: `fixture_fx1.csv`.
+
+aim, level, scale and the distance error (1 sigma) for sigma_c = 0.1 px. FX-1: the largest sigma_c that gives aim and level of 0.1 degree or less and 3 x the scale uncertainty of 0.3 % or less. The placement of the study. The projection of each camera has its lens distortion.
+
+| distance_m | aim_deg | level_deg | scale_pct | distance_err_mm | fx1_px | limited_by |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 0.031 | 0.029 | 0.028 | 0.145 | 0.321 | aim |
+| 0.6 | 0.036 | 0.034 | 0.033 | 0.203 | 0.275 | aim |
+| 0.7 | 0.042 | 0.039 | 0.039 | 0.271 | 0.241 | aim |
+
+## Fixture in the view of the two cameras (measured)
+
+File: `fixture_view.csv`.
+
+The four balls of the fixture (design positions). height: the camera height. shift: the unit along the target line from its nominal place. min_gap_ratio: the smallest gap between two ball outlines / the smaller radius (requirement 0.20, calibration-fixture-spec 6.3). min_edge_px: the smallest distance of a ball outline from the edge of an image. With lens distortion: the true outline in the raw image.
+
+| distance_m | height_m | shift_m | all_in_view | min_gap_ratio | min_edge_px |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 | 0.05 | -0.1 | yes | 0.97 | 151 |
+| 0.5 | 0.05 | 0 | yes | 0.91 | 147 |
+| 0.5 | 0.05 | 0.1 | no | 0.74 | -51 |
+| 0.5 | 0.1 | -0.1 | yes | 0.99 | 179 |
+| 0.5 | 0.1 | 0 | yes | 0.86 | 152 |
+| 0.5 | 0.1 | 0.1 | no | 0.66 | -55 |
+| 0.5 | 0.2 | -0.1 | no | 0.94 | -110 |
+| 0.5 | 0.2 | 0 | no | 0.75 | -100 |
+| 0.5 | 0.2 | 0.1 | no | 0.48 | -125 |
+| 0.5 | 0.3 | -0.1 | no | 0.88 | -430 |
+| 0.5 | 0.3 | 0 | no | 0.61 | -434 |
+| 0.5 | 0.3 | 0.1 | no | 0.28 | -556 |
+| 0.6 | 0.05 | -0.1 | yes | 1.00 | 179 |
+| 0.6 | 0.05 | 0 | yes | 0.91 | 177 |
+| 0.6 | 0.05 | 0.1 | no | 0.76 | -50 |
+| 0.6 | 0.1 | -0.1 | yes | 0.98 | 222 |
+| 0.6 | 0.1 | 0 | yes | 0.87 | 180 |
+| 0.6 | 0.1 | 0.1 | no | 0.70 | -51 |
+| 0.6 | 0.2 | -0.1 | no | 0.93 | -12 |
+| 0.6 | 0.2 | 0 | no | 0.78 | -6 |
+| 0.6 | 0.2 | 0.1 | no | 0.56 | -53 |
+| 0.6 | 0.3 | -0.1 | no | 0.88 | -259 |
+| 0.6 | 0.3 | 0 | no | 0.67 | -264 |
+| 0.6 | 0.3 | 0.1 | no | 0.41 | -303 |
+| 0.7 | 0.05 | -0.1 | yes | 0.99 | 201 |
+| 0.7 | 0.05 | 0 | yes | 0.91 | 153 |
+| 0.7 | 0.05 | 0.1 | no | 0.78 | -44 |
+| 0.7 | 0.1 | -0.1 | yes | 0.97 | 252 |
+| 0.7 | 0.1 | 0 | yes | 0.87 | 154 |
+| 0.7 | 0.1 | 0.1 | no | 0.73 | -44 |
+| 0.7 | 0.2 | -0.1 | yes | 0.93 | 54 |
+| 0.7 | 0.2 | 0 | yes | 0.80 | 60 |
+| 0.7 | 0.2 | 0.1 | no | 0.62 | -44 |
+| 0.7 | 0.3 | -0.1 | no | 0.89 | -151 |
+| 0.7 | 0.3 | 0 | no | 0.72 | -155 |
+| 0.7 | 0.3 | 0.1 | no | 0.50 | -180 |
+
+## Limits of the camera height and of the place of the unit for the fixture (measured)
+
+File: `fixture_limits.csv`.
+
+The interval in which the four balls are fully in the two images. height: the camera height at the nominal place of the unit (grid 0 m to 0.30 m, steps of 0.01 m). shift: the unit along the target line from its nominal place, toward the target is positive, at the camera height 0.1 m (grid -0.30 m to 0.30 m, steps of 0.01 m). A value at the end of a grid means 'this value or more'. gap_ratio: the smallest gap between two ball outlines / the smaller radius in the interval (requirement 0.20). The design tables do not have this table: `--unit design` gives its values for the design.
+
+| distance_m | height_min_m | height_max_m | height_gap_ratio | shift_min_m | shift_max_m | shift_gap_ratio |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 0.00 | 0.16 | 0.80 | -0.22 | 0.07 | 0.73 |
+| 0.6 | 0.00 | 0.19 | 0.79 | -0.30 | 0.07 | 0.75 |
+| 0.7 | 0.00 | 0.22 | 0.78 | -0.30 | 0.07 | 0.78 |
+
+## Monte Carlo of the two patterns (measured): worst 95th percentile at each distance
+
+File: `accuracy_worst.csv`.
+
+Worst of the two shot classes, with and without a covered first image (table accuracy). worst_ratio: the largest part of a target that the worst 95th percentile uses. margin_pct: 100 x (1 - worst_ratio). passes_margin: worst_ratio less than 0.9. images_in_view: the images after the impact in the common view for the worst shot of the class (driver 60 m/s, and 35 m/s). all_in_view_up_to: the largest ball speed (driver launch angles) at which all the images after the impact stay in the common view. As table pattern_worst of the design.
+
+| plan | sigma_c_px | distance_m | speed_p95_pct | vla_p95_deg | hla_p95_deg | worst_ratio | margin_pct | passes | passes_margin | min_mean_used | images_in_view_fastest | images_in_view_35 | all_in_view_up_to_mps |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | 0.1 | 0.5 | 0.06 | 0.20 | 0.23 | 0.46 | 54 | yes | yes | 2.71 | 3 | 6 | 34.9 |
+| 2+6@1750 | 0.1 | 0.55 | 0.05 | 0.20 | 0.22 | 0.44 | 56 | yes | yes | 3.17 | 3 | 6 | 39.9 |
+| 2+6@1750 | 0.1 | 0.6 | 0.05 | 0.20 | 0.23 | 0.45 | 55 | yes | yes | 3.47 | 4 | 6 | 43.4 |
+| 2+6@1750 | 0.1 | 0.65 | 0.05 | 0.20 | 0.23 | 0.46 | 54 | yes | yes | 3.74 | 4 | 6 | 46.1 |
+| 2+6@1750 | 0.1 | 0.7 | 0.05 | 0.20 | 0.23 | 0.47 | 53 | yes | yes | 4.01 | 4 | 6 | 48.8 |
+| 2+6@1750 | 0.25 | 0.5 | 0.15 | 0.21 | 0.36 | 0.71 | 29 | yes | yes | 2.70 | 3 | 6 | 34.9 |
+| 2+6@1750 | 0.25 | 0.55 | 0.12 | 0.20 | 0.31 | 0.62 | 38 | yes | yes | 3.17 | 3 | 6 | 39.9 |
+| 2+6@1750 | 0.25 | 0.6 | 0.12 | 0.20 | 0.31 | 0.62 | 38 | yes | yes | 3.47 | 4 | 6 | 43.4 |
+| 2+6@1750 | 0.25 | 0.65 | 0.12 | 0.20 | 0.32 | 0.65 | 35 | yes | yes | 3.74 | 4 | 6 | 46.1 |
+| 2+6@1750 | 0.25 | 0.7 | 0.11 | 0.20 | 0.35 | 0.70 | 30 | yes | yes | 4.02 | 4 | 6 | 48.8 |
+| 2+6@1750 | 0.5 | 0.5 | 0.31 | 0.25 | 0.63 | 1.26 | -26 | no | no | 2.71 | 3 | 6 | 34.9 |
+| 2+6@1750 | 0.5 | 0.55 | 0.25 | 0.22 | 0.50 | 0.99 | 1 | yes | no | 3.17 | 3 | 6 | 39.9 |
+| 2+6@1750 | 0.5 | 0.6 | 0.24 | 0.22 | 0.52 | 1.05 | -5 | no | no | 3.46 | 4 | 6 | 43.4 |
+| 2+6@1750 | 0.5 | 0.65 | 0.23 | 0.22 | 0.53 | 1.06 | -6 | no | no | 3.74 | 4 | 6 | 46.1 |
+| 2+6@1750 | 0.5 | 0.7 | 0.23 | 0.22 | 0.60 | 1.21 | -21 | no | no | 4.01 | 4 | 6 | 48.8 |
+| 2+5@2000 | 0.1 | 0.5 | 0.07 | 0.20 | 0.24 | 0.48 | 52 | yes | yes | 2.25 | 3 | 5 | 36.6 |
+| 2+5@2000 | 0.1 | 0.55 | 0.06 | 0.20 | 0.24 | 0.48 | 52 | yes | yes | 2.65 | 3 | 5 | 41.9 |
+| 2+5@2000 | 0.1 | 0.6 | 0.06 | 0.20 | 0.24 | 0.47 | 53 | yes | yes | 2.91 | 3 | 5 | 45.6 |
+| 2+5@2000 | 0.1 | 0.65 | 0.05 | 0.20 | 0.25 | 0.49 | 51 | yes | yes | 3.14 | 4 | 5 | 48.4 |
+| 2+5@2000 | 0.1 | 0.7 | 0.06 | 0.20 | 0.26 | 0.51 | 49 | yes | yes | 3.39 | 4 | 5 | 51.2 |
+| 2+5@2000 | 0.25 | 0.5 | 0.18 | 0.21 | 0.40 | 0.80 | 20 | yes | yes | 2.25 | 3 | 5 | 36.6 |
+| 2+5@2000 | 0.25 | 0.55 | 0.16 | 0.21 | 0.38 | 0.77 | 23 | yes | yes | 2.65 | 3 | 5 | 41.9 |
+| 2+5@2000 | 0.25 | 0.6 | 0.14 | 0.21 | 0.34 | 0.68 | 32 | yes | yes | 2.91 | 3 | 5 | 45.6 |
+| 2+5@2000 | 0.25 | 0.65 | 0.13 | 0.21 | 0.38 | 0.76 | 24 | yes | yes | 3.15 | 4 | 5 | 48.4 |
+| 2+5@2000 | 0.25 | 0.7 | 0.14 | 0.21 | 0.42 | 0.84 | 16 | yes | yes | 3.39 | 4 | 5 | 51.2 |
+| 2+5@2000 | 0.5 | 0.5 | 0.36 | 0.26 | 0.73 | 1.45 | -45 | no | no | 2.25 | 3 | 5 | 36.6 |
+| 2+5@2000 | 0.5 | 0.55 | 0.33 | 0.24 | 0.68 | 1.36 | -36 | no | no | 2.65 | 3 | 5 | 41.9 |
+| 2+5@2000 | 0.5 | 0.6 | 0.28 | 0.23 | 0.59 | 1.18 | -18 | no | no | 2.91 | 3 | 5 | 45.6 |
+| 2+5@2000 | 0.5 | 0.65 | 0.27 | 0.23 | 0.66 | 1.32 | -32 | no | no | 3.15 | 4 | 5 | 48.4 |
+| 2+5@2000 | 0.5 | 0.7 | 0.29 | 0.24 | 0.75 | 1.50 | -50 | no | no | 3.39 | 4 | 5 | 51.2 |
+
+## Largest centre error that passes all targets (measured)
+
+File: `sigma_c_max.csv`.
+
+The largest value of the grid 0.05 px to 0.6 px at which all three targets pass for both shot classes, with and without a covered first image, with all the smaller values of the grid. distances `all`: at each distance of table accuracy (as sigma_c_max of table pattern_candidates of the design). distances `0.5 and 0.7`: at 0.5 m and 0.7 m only (as table required_sigma_c of the design). '<' the first value of the grid: no value passes.
+
+| plan | distances | trials | sigma_c_max_px |
+| --- | --- | --- | --- |
+| 2+6@1750 | all | 1000 | 0.35 |
+| 2+6@1750 | 0.5 and 0.7 | 1000 | 0.35 |
+| 2+5@2000 | all | 1000 | 0.30 |
+| 2+5@2000 | 0.5 and 0.7 | 1000 | 0.30 |
+
+## Largest session distance at which each first target passes (measured)
+
+File: `dmax.csv`.
+
+The largest distance of the grid 0.50 m to 1.00 m at which the target passes, with all the smaller distances of the grid, for both shot classes, with and without a covered first image (1000 trials). A value at the end of the grid means 'this value or more'. The range of the product is 0.5 m to 0.7 m: a larger value shows the margin only. '<0.50': fails at 0.5 m.
+
+| plan | sigma_c_px | speed_dmax_m | vla_dmax_m | hla_dmax_m |
+| --- | --- | --- | --- | --- |
+| 2+6@1750 | 0.1 | 1.00 | 1.00 | 1.00 |
+| 2+6@1750 | 0.25 | 1.00 | 1.00 | 0.90 |
+| 2+6@1750 | 0.5 | 1.00 | 1.00 | <0.50 |
+| 2+5@2000 | 0.1 | 1.00 | 1.00 | 1.00 |
+| 2+5@2000 | 0.25 | 1.00 | 1.00 | 0.75 |
+| 2+5@2000 | 0.5 | 1.00 | 1.00 | <0.50 |
+
+## Monte Carlo of the two patterns (measured): each case
+
+File: `accuracy.csv`.
+
+10000 trials each, with the calibration terms (aim and level 0.1 degree). p95: the 95th percentile of the absolute error. Targets (Vision 4): speed 1 %, VLA 0.5 degree, HLA 0.5 degree for 95 of 100 shots. mean_used: the mean number of images in the fit. The centre error sigma_c is in the raw image (with the lens distortion); the triangulation uses the lens of each camera without an error of the camera calibration.
+
+120 rows (CSV file only).

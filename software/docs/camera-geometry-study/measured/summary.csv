@@ -1,0 +1,14 @@
+item,value
+baseline mm (unit),245.43
+turn of camera A and camera B deg (unit),11.66 and 10.73
+"common view at 0.5 m along the target line m (views, true outline)",-0.085 to 0.380
+"common view at 0.7 m along the target line m (views, true outline)",-0.083 to 0.514
+requirement FX-1 at 0.5 m px (fixture_fx1),0.321
+requirement FX-1 at 0.6 m px (fixture_fx1),0.275
+requirement FX-1 at 0.7 m px (fixture_fx1),0.241
+"2+6@1750: largest part of a target, sigma_c 0.25 px (accuracy_worst)",0.71
+"2+6@1750: largest sigma_c px, distances all (sigma_c_max)",0.35
+"2+6@1750: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max)",0.35
+"2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst)",0.84
+"2+5@2000: largest sigma_c px, distances all (sigma_c_max)",0.30
+"2+5@2000: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max)",0.30
