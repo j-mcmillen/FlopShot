@@ -222,10 +222,15 @@ SATURATED_CORE_SIGMA_FRACTION = 0.07
 #: (area, relative to pi x ``ball_r_min_px``^2) that steps 4 to 10 do not explain. The most
 #: images of one region without a flash count. The largest area of disagreement of the outline
 #: of the start (relative to pi r^2: a region that is not a chain of discs, for example a club
-#: head, stops there).
+#: head, stops there). The largest fit ratio of the region. The two limits come from own renders
+#: of slow shots (120 shots, study profile, 0.5 m and 0.7 m): the centres of fits with a fit
+#: ratio of 3 to 3.5 (25 regions) and with an area of disagreement of 0.6 to 0.7 (3 regions)
+#: have the same errors as the others; the ratio of camera B at 0.5 m is 2.5 to 3.3 (the dark
+#: side of the ball, below the threshold of the regions, shifts the outline).
 OVERLAP_MIN_AREA_FACTOR = 1.3
 OVERLAP_N_MAX = 8
-OVERLAP_MISMATCH_MAX = 0.6
+OVERLAP_MISMATCH_MAX = 0.7
+OVERLAP_FIT_RATIO_MAX = 3.5
 #: Step 12: the smallest step between two ball images (ball diameters) for which a centre is
 #: in the limit of the design (measured on rendered slow shots: RMS 0.08 px to 0.19 px from 0.4
 #: diameters up, 0.29 px at 0.35 to 0.4, 0.5 px to 4 px below); below it see ``balls_in_chain``.
@@ -863,16 +868,19 @@ def balls_in_chain(
     ``None`` if the fit is not used (then the observations of steps 4 to 10 stay).
 
     The fit is used if it has 2 images or more, the outline of the start fits the region
-    (``OVERLAP_MISMATCH_MAX``), each radius is in the range of the context, the model fits the
-    image (the fit ratio of the region ``FIT_RATIO_MAX`` or less, or not known), and the circles
-    explain the region (``MERGED_OUTSIDE_MAX``). An image of the fit whose own fit ratio (the
-    residuals in its disc) is more than ``OVERLAP_BALL_RATIO_MAX`` gives no observation (the
-    ball at rest with its tee: up to about 4; its uncertainty grows with the ratio). Two images
-    nearer than ``OVERLAP_STEP_MIN_D`` ball diameters are below the smallest step: the fainter
-    gives no observation, the brighter one (the ball at rest has the light of more flashes)
-    keeps its observation with the overlap part of its uncertainty; if their brightness is
-    nearly the same (less than ``OVERLAP_REST_RATIO`` times), neither gives an observation.
-    Each observation has ``merged`` true and ``refined`` true."""
+    (``OVERLAP_MISMATCH_MAX``), each radius is in the range of the context, the model fits
+    the image (the fit ratio of the region ``OVERLAP_FIT_RATIO_MAX`` or less, or not known),
+    and the circles explain the region (``MERGED_OUTSIDE_MAX``), and no disc is cut by the
+    edge of the frame (a cut image disturbs the common radius law: in a rendered chain it
+    was 3 px wrong, and its neighbour 3.2 px with an uncertainty of 0.6 px). An image of the
+    fit whose own fit ratio (the residuals in its disc) is more than
+    ``OVERLAP_BALL_RATIO_MAX`` gives no observation (the ball at rest with its tee: up to
+    about 4; its uncertainty grows with the ratio). Two images nearer than
+    ``OVERLAP_STEP_MIN_D`` ball diameters are below the smallest step: the fainter gives no
+    observation, the brighter one (the ball at rest has the light of more flashes) keeps its
+    observation with the overlap part of its uncertainty; if their brightness is nearly the
+    same (less than ``OVERLAP_REST_RATIO`` times), neither gives an observation. Each
+    observation has ``merged`` true and ``refined`` true."""
     labels = search.labels
     assert labels is not None
     mask = labels == region.label
@@ -892,7 +900,7 @@ def balls_in_chain(
     if fit is None or len(fit.balls) < 2:
         return None
     ratio = fit.fit_ratio
-    if ratio > FIT_RATIO_MAX:
+    if ratio > OVERLAP_FIT_RATIO_MAX:
         return None
     if not all(context.ball_r_min_px <= b.r <= context.ball_r_max_px for b in fit.balls):
         return None
@@ -900,6 +908,9 @@ def balls_in_chain(
     rest = _outside_pixels(search, region, circles)
     r_ref = min(b.r for b in fit.balls)
     if rest is not None and rest[2] > MERGED_OUTSIDE_MAX * math.pi * r_ref * r_ref:
+        return None
+    h, w = image.shape[:2]
+    if not all(b.r <= b.x <= w - 1 - b.r and b.r <= b.y <= h - 1 - b.r for b in fit.balls):
         return None
     drop = _below_smallest_step(fit.balls)
     out: list[BallObservation] = []

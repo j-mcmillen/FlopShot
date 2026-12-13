@@ -194,9 +194,9 @@ def test_noise_of_the_rendered_frame_is_in_the_uncertainty() -> None:
 
 def test_a_chain_cut_by_the_edge_of_the_image_gives_no_wrong_centre() -> None:
     """The right part of the frame is cut away (the coordinates of the pixels stay): the last
-    image of the chain is cut by the edge. The edge is not the outline of a ball image; the
-    cut image disturbs the common radius law, and in this case the fit is refused (fit ratio
-    3.4), thus the observations of step 10 stay. No observation is a wrong centre."""
+    image of the chain is cut by the edge. The cut image disturbs the common radius law (its
+    neighbour was 3.2 px wrong), thus step 12 refuses a fit with a disc cut by the edge and the
+    observations of step 10 stay. No observation is a wrong centre."""
     f = frame(0.9, distance=0.5, vla=45.0, phase=0.9)
     x_cut = int(f.truth[-1][0]) + 10
     g = Frame(np.ascontiguousarray(f.image[:, :x_cut]), f.context, f.truth)
