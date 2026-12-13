@@ -72,7 +72,7 @@ class ImageView(QGraphicsView):
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # The main window fits a 1366 x 768 screen, with the shot data row (issue #91).
-        self.setMinimumSize(200, 90)
+        self.setMinimumSize(200, 84)
         self.fit_mode = True
         self.zoom = 1.0
         self.has_image = False

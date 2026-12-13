@@ -4,8 +4,9 @@ The row is below the verdict bar. It shows the shot data of the record that the 
 five tiles (BALL, VLA, HLA, CLUB, SPIN) with a large number, the unit and, below the number,
 the marks ("measured", "estimated", "low confidence"). A speed shows in mph (large) and in m/s
 (small). At the left, the row gives one line about the result ("Shot data: ok", "Shot data:
-partial, one camera (b)", "No shot data: ...") and, below it, the record number, the
-calibration and the time of the calculation.
+partial, one camera (b)", "Shot data: failed", "No shot data") and, below it, the record
+number with the calibration and the time of the calculation, or with the reason why the record
+has no values.
 
 All the texts of the values come from ``flopshot.dataset.shotdata``: the shot browser uses the
 same texts. This module adds only the states that the browser does not have: no record, and
@@ -19,10 +20,9 @@ does not rely on a colour alone.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
 
@@ -58,15 +58,16 @@ STATUS_COLOURS = {MEASURED: style.TEXT, ESTIMATED: style.WARNING, NONE: style.MU
 MARKS_COLOURS = {MEASURED: style.OK, ESTIMATED: style.WARNING, NONE: style.MUTED}
 LOW_CONFIDENCE_COLOUR = style.MISSED
 
-#: The part of the row width of the result text and of each tile (the speeds and the side
-#: letter of the HLA need more width than the VLA).
-HEAD_STRETCH = 13
+#: The part of the row width of the result text and of each tile: the pixels at a window
+#: width of 1366. A speed needs more width (the m/s value), and the spin rate has five
+#: digits. Each tile shows "estimated, low confidence" in one line.
+HEAD_STRETCH = 330
 TILE_STRETCH = {
-    "ball_speed_mps": 12,
-    "vla_deg": 8,
-    "hla_deg": 10,
-    "club_speed_mps": 12,
-    "spin_rate_rpm": 10,
+    "ball_speed_mps": 213,
+    "vla_deg": 180,
+    "hla_deg": 185,
+    "club_speed_mps": 213,
+    "spin_rate_rpm": 195,
 }
 
 
@@ -223,6 +224,7 @@ class ShotDataRow(QFrame):
         super().__init__(parent)
         self.number: int | None = None
         self.entry: ShotDataEntry | None = None
+        self._headline = ""
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(6)
@@ -247,7 +249,8 @@ class ShotDataRow(QFrame):
 
     @property
     def headline(self) -> str:
-        return self.headline_label.text()
+        """The result text of the row: the first line, with the reason of the second line."""
+        return self._headline
 
     @property
     def pending(self) -> bool:
@@ -267,25 +270,31 @@ class ShotDataRow(QFrame):
         if entry.data is None:
             self._show(no_shot_data(), ANALYSIS_RUNS_TEXT, detail, style.TEXT)
             return
-        if entry.detail:
-            detail += f", {entry.detail}"
         data = entry.data
         colour = style.TEXT
         if data.result is None:
             colour = style.MUTED
         elif data.result == "failed":
             colour = style.LEVEL_COLOURS["error"]
+        if data.error:
+            # The reason is long: it goes in the second line. The tooltip gives all of it.
+            headline = replace(data, error=None).headline
+            self._show(data, headline, f"{detail}: {data.error}", colour, data.headline)
+            return
+        if entry.detail:
+            detail += f", {entry.detail}"
         self._show(data, data.headline, detail, colour)
 
-    def _show(self, data: ShotData, headline: str, detail: str, colour: str) -> None:
+    def _show(self, data: ShotData, headline: str, detail: str, colour: str, tip: str = "") -> None:
+        self._headline = tip or headline
         self.headline_label.setText(headline)
         self.headline_label.setStyleSheet(f"color: {colour};")
-        self.headline_label.setToolTip(headline)
+        self.headline_label.setToolTip(tip or headline)
         self.detail_label.setText(detail)
+        self.detail_label.setToolTip(tip or detail)
         for key, tile in self.tiles.items():
             value = data.value(key)
             tile.show_value(value, value.info.short)
-        self.headline_label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
 
     def texts(self) -> dict[str, tuple[str, str, str, str]]:
         """For tests: the texts of each tile (``ShotTile.texts``)."""
