@@ -868,8 +868,9 @@ class RivalCheck:
 
     #: The number of rival assignments that the step fitted.
     rivals: int
-    #: The number of rivals whose fit is not ``"ok"`` (the positions do not fit one path, or
-    #: the speed or the direction is not possible): not a possible assignment.
+    #: The number of rivals whose fit has the status ``"rejected"`` (the positions do not fit
+    #: one path, or the speed or the direction is not possible): not a possible assignment. A
+    #: rival without a velocity (status ``"none"``) is not rejected: it makes ``agree`` false.
     rejected: int
     #: For BS, VLA and HLA: the largest difference (the unit of the key) between the selected
     #: value and the value of a rival that is not rejected. 0 if all rivals are rejected.

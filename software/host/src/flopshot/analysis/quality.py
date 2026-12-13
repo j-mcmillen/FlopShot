@@ -227,7 +227,9 @@ def rival_check(
 
     ``fit`` and ``angles``: the values of the selected assignment. ``rivals``: the fit and the
     angles of each rival assignment (``Association.rivals``), made with the same steps. A rival
-    whose fit is not ``"ok"`` is not a possible assignment (``rejected``). For each other rival
+    whose fit has the status ``"rejected"`` (``chi2``, ``speed``, ``direction``) is not a
+    possible assignment (``rejected``). A rival without a velocity (the status ``"none"``: fewer
+    than 2 positions) gives no values: the values do not agree. For each other rival
     and each of BS, VLA and HLA the difference to the selected value. The values agree if each
     difference is ``rival_agreement_part`` of the measured limit (section 10.2) or less, and
     each rival that is not rejected gives each value that the selected fit gives.
@@ -237,8 +239,15 @@ def rival_check(
     rejected = 0
     agree = bool(rivals) and fit.ok
     for alt_fit, alt_angles in rivals:
-        if not alt_fit.ok:
+        if alt_fit.status == "rejected":
+            # A check of the fit rejected the velocity (``chi2``, ``speed``, ``direction``): the
+            # positions of this assignment are not one possible path.
             rejected += 1
+            continue
+        if not alt_fit.ok:
+            # No velocity (fewer than 2 positions, or the fit is not defined): the values of
+            # this assignment are not known, thus they cannot agree.
+            agree = False
             continue
         other = _ball_values(alt_fit, alt_angles)
         for key, value in selected.items():

@@ -182,6 +182,20 @@ def test_a_rival_whose_fit_is_rejected_is_not_a_possible_assignment(study):
     assert check.rejected == 1 and check.agree and check.differences[BS] == 0.0
 
 
+def test_a_rival_without_a_velocity_does_not_agree(study):
+    # A rival with one image in each camera has no velocity (status "none", few_positions): its
+    # values are not known. It is not rejected, and the values do not agree (measured on the
+    # kept sessions: full-wedges, study, 0.5 m, record 39 has 36 such rivals).
+    assoc, flashes, cal, session, numbers = study
+    selected, _ = _selected_and_shift(study)
+    _, f, angles = _values(selected, cal, session)
+    one = _renumber(assoc, flashes, {numbers[0]: numbers[0] + 1})
+    _, of, oa = _values(one, cal, session)
+    assert of.status == "none" and of.reason == "few_positions"
+    check = rival_check(f, angles, [(of, oa)], S)
+    assert check.rejected == 0 and not check.agree
+
+
 def test_a_rival_without_an_angle_does_not_agree(study):
     _, _, cal, session, _ = study
     selected, rival = _selected_and_shift(study)
