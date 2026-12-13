@@ -86,8 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--opengolfsim",
         action="store_true",
         help="turn on the OpenGolfSim output at the start (without it: off until Connect in "
-        "the OpenGolfSim tab of the settings window). The app runs no analysis after a "
-        "capture yet (Vision 5), so live shots are not sent; the tab sends a test shot",
+        "the OpenGolfSim tab of the settings window). It sends the live analysis result of "
+        "each shot after the result is on the disk; the tab also sends a test shot",
     )
     p.add_argument(
         "--opengolfsim-host",
@@ -99,6 +99,13 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         help="--opengolfsim: OpenGolfSim TCP port (default: the value of the OpenGolfSim tab, "
         "first 3111)",
+    )
+    p.add_argument(
+        "--no-live-analysis",
+        dest="live_analysis",
+        action="store_false",
+        help="no analysis of the shots during the session (default: each shot record that is "
+        "written gets its analysis.json with the origin live, issue #90)",
     )
     return p
 
@@ -226,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
         opengolfsim=args.opengolfsim,
         opengolfsim_host=args.opengolfsim_host,
         opengolfsim_port=args.opengolfsim_port,
+        live_analysis=args.live_analysis,
     )
     from flopshot.sim.play import PlayError
 

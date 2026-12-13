@@ -4,6 +4,7 @@ exp/e2_hand.py and exp/e1_light.py, app-verify exp_club.py)."""
 
 from __future__ import annotations
 
+import functools
 import math
 from collections.abc import Callable
 
@@ -15,6 +16,9 @@ from tee_scenes import BALL_R, IN_ZONE, config, scene
 from flopshot.teewatch import TeeWatchConfig, TeeWatcher, TeeZone
 from flopshot.teewatch.hints import HINT_HAND
 from flopshot.teewatch.still import StillTimer
+
+#: The scenes of tee_scenes are kept for the module (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
 
 P = 1 / 19  # watch frames at 19 Hz
 #: The scenes made here use smaller frames than tee_scenes (the detector uses only the region
@@ -28,7 +32,13 @@ Make = Callable[[int, bool | None], np.ndarray]
 
 
 def _fin(img: np.ndarray, rng: np.random.Generator, sigma: float) -> np.ndarray:
-    return np.clip(np.rint(img + rng.normal(0.0, sigma, img.shape)), 0, 255).astype(np.uint8)
+    """``img`` with camera noise, as 8-bit grey. The operations are in place (fewer large
+    temporary arrays); the result is the same as ``clip(rint(img + noise))``."""
+    noisy = rng.normal(0.0, sigma, img.shape)
+    noisy += img
+    np.rint(noisy, out=noisy)
+    np.clip(noisy, 0, 255, out=noisy)
+    return noisy.astype(np.uint8)
 
 
 def _ball(
@@ -125,6 +135,19 @@ def _noisy_ball(sigma: float, *, stream: bool) -> Make:
     return make
 
 
+@functools.lru_cache(maxsize=1)
+def _noisy_ball_frames(sigma: float, stream: bool) -> tuple[np.ndarray, ...]:
+    """The frames of ``_noisy_ball`` for 40 pairs (or 40 stream frames), in the order of
+    ``_run``. The two cases of ``ref`` (one after the other) use the same frames."""
+    make = _noisy_ball(sigma, stream=stream)
+    frames = tuple(
+        make(i, lit) for i in range(40) for lit in ((None,) if stream else (False, True))
+    )
+    for frame in frames:
+        frame.flags.writeable = False
+    return frames
+
+
 @pytest.mark.parametrize("ref", [{}, {"a": 18.0}], ids=["global", "reference"])
 @pytest.mark.parametrize("stream", [False, True], ids=["lit", "stream"])
 @pytest.mark.parametrize("sigma", [2, 6, 8, 10])
@@ -134,7 +157,12 @@ def test_a_still_ball_is_placed_with_camera_noise(
     """N3: the fixed scene change level (25) gave "hand" for each frame with a noise sigma of
     5 or more (lit) or 6 or more (stream): never placed."""
     w = TeeWatcher(TeeWatchConfig(zones={"a": ZONE}, ball_r_ref_px=ref, lit=not stream))
-    states, _ = _run(w, _noisy_ball(sigma, stream=stream), 40, stream=stream)
+    frames = _noisy_ball_frames(sigma, stream)
+
+    def make(i: int, lit: bool | None) -> np.ndarray:
+        return frames[i] if stream else frames[2 * i + int(bool(lit))]
+
+    states, _ = _run(w, make, 40, stream=stream)
     first = states.index("placed") if "placed" in states else len(states)
     step = P if stream else 2 * P
     # Placed after the still time (1 s) and the first frames, and placed from then on.
@@ -227,11 +255,12 @@ def _club_scene(club: Callable[[int], tuple[int, int] | None], ball_at=None) -> 
     def make(i: int, lit: bool | None) -> np.ndarray:
         at = ball_at(i) if ball_at is not None else IN_ZONE
         img = scene([at] if at is not None else [], lit=False, seed=i, ambient=60, ball_ambient=200)
-        out = img.astype(np.float64)
         head = club(i)
-        if head is not None:
-            cv2.ellipse(out, head, (22, 16), 0, 0, 360, 190.0, -1)
-        return np.clip(out, 0, 255).astype(np.uint8)
+        if head is None:
+            return img
+        out = img.copy()  # the kept scene is read-only
+        cv2.ellipse(out, head, (22, 16), 0, 0, 360, 190, -1)  # a level: no clip needed
+        return out
 
     return make
 
@@ -330,8 +359,11 @@ def _flicker_frames(room: float, depth: float, freq: float, mat: float, strobe: 
     def make(i: int, lit: bool | None) -> np.ndarray:
         t = (2 * i + (1 if lit else 0)) * P
         k = 1.0 - depth * 0.5 * (1.0 + math.cos(2.0 * math.pi * freq * t))
-        img = np.full((H, W), room * k) + (mat if lit and strobe else 0.0) + noise[i % 4]
-        return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+        # The same values as full(room * k) + light + noise, with fewer temporary arrays.
+        img = noise[i % 4] + (room * k + (mat if lit and strobe else 0.0))
+        np.rint(img, out=img)
+        np.clip(img, 0, 255, out=img)
+        return img.astype(np.uint8)
 
     return make
 
@@ -373,7 +405,9 @@ def test_flicker_without_strobe_light_is_never_a_flash(
 def test_a_lamp_that_goes_on_is_not_a_flash() -> None:
     def make(i: int, lit: bool | None) -> np.ndarray:
         t = (2 * i + (1 if lit else 0)) * P
-        img = np.full((H, W), 10.0 if t < 2.0 else 160.0)
-        return np.clip(img + np.random.default_rng(i).normal(0, 2, (H, W)), 0, 255).astype(np.uint8)
+        img = np.random.default_rng(i).normal(0, 2, (H, W))
+        img += 10.0 if t < 2.0 else 160.0
+        np.clip(img, 0, 255, out=img)
+        return img.astype(np.uint8)
 
     assert True not in _seen(make)
