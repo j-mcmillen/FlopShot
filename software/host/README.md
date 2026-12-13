@@ -377,6 +377,8 @@ Time to make the sets (one process on the build computer of issue #166, 2 cores)
 
 A full swing takes approximately 0.7 s to 1.2 s. A shot with a background takes 2 s to 2.8 s. A shot with the club head takes approximately 6 s (`default`), 15 s (`study-7`, 7 flashes) or 17 s (`study`, 8 flashes) in `club-cover`, and 5 s to 10 s in `two-images`. The club head is the largest part of the time: its image is large, and each pixel near it is cast at 8 times in each flash (the motion blur).
 
+With `--workers` the time decreases, but less than the number of workers: each worker starts Python again, and the sessions are made one after the other (the last records of a session wait for the slowest one). A measurement on a computer with 8 cores that another program kept at 100 % load (12 shots of the size `ci`: `--set club-cover,full-irons,chips --count 4 --distance 0.6`): 62 s to 64 s before this option, 49 s to 60 s with `--workers 1`, 32 s to 40 s with 2 workers, 26 s to 32 s with 4 workers. The images were the same in each run.
+
 #### The `full` hashes on Windows (issue #169)
 
 The manifest has the `pixels` and `files` hashes of the `ci` size on Linux only. The owner makes the hashes of the `full` size on the Windows computer. Do these steps in PowerShell, from the folder `software\host` of the repository, on a branch for the change:
