@@ -349,9 +349,10 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_7_m_obeys_requirement_fx_1() ->
 
 
 def test_the_centre_error_of_a_fixture_ball_at_0_7_m_obeys_requirement_fx_1() -> None:
-    rig, geometry = profiles.unit(profiles.PROFILES["default"], 0.7)
-    fixture = make_fixture(geometry)
-    (frame,) = render_calibration_frames(fixture, rig, first_us=1_000_000, frames=1, seed=5)
+    # The frame pair comes from the core set of frames (no render).
+    frame = core_set.scene("fixture-default-d07")
+    setup = core_set.fixture_setup(frame.params)
+    rig, geometry, fixture = setup.rig, setup.geometry, setup.fixture
     pairs = []
     for cam in ("a", "b"):
         out = DETECTOR.detect(frame.images[cam], _context(rig, geometry, cam, 1))
@@ -540,9 +541,10 @@ def test_the_centre_error_of_a_ball_at_rest_at_0_5_m_obeys_requirement_fx_1() ->
 
 def test_the_centre_error_of_a_fixture_ball_at_0_5_m_obeys_requirement_fx_1() -> None:
     # Review finding F3: the first version found 6 of 8 at 0.5 m.
-    rig, geometry = profiles.unit(profiles.PROFILES["default"], 0.5)
-    fixture = make_fixture(geometry)
-    (frame,) = render_calibration_frames(fixture, rig, first_us=1_000_000, frames=1, seed=5)
+    # The frame pair comes from the core set of frames (no render).
+    frame = core_set.scene("fixture-default-d05")
+    setup = core_set.fixture_setup(frame.params)
+    rig, geometry, fixture = setup.rig, setup.geometry, setup.fixture
     pairs = []
     for cam in ("a", "b"):
         out = DETECTOR.detect(frame.images[cam], _context(rig, geometry, cam, 1))

@@ -22,6 +22,8 @@ import tee_scenes
 import tiers
 
 SHOTS = core_set.names("shot")
+#: The scenes of the ray tracer: the comparison with a new render is for these.
+RENDERED = [n for n in core_set.names() if n not in core_set.names("tee")]
 TEES = core_set.names("tee")
 
 
@@ -63,6 +65,12 @@ def test_the_manifest_has_the_parameters_the_truth_and_the_files_of_each_scene()
         if entry["kind"] == "tee":
             assert keys == {"frame"}
             assert set(entry["truth"]) == {"balls", "radius_px", "zone"}
+        elif entry["kind"] == "fixture":
+            assert keys == {"a", "b"}
+            for cam in ("a", "b"):
+                assert len(entry["truth"]["cameras"][cam]) == 4, name
+        elif entry["kind"] == "room":
+            assert keys == {"a", "b"} and entry["truth"]["fixture"] is False
         else:
             blur = entry["params"].get("lens_blur_px") is not None
             assert keys == ({"a", "b", "a_blur", "b_blur"} if blur else {"a", "b"})
@@ -82,6 +90,8 @@ def test_the_manifest_has_the_parameters_the_truth_and_the_files_of_each_scene()
     assert any(p.get("marked") for p in params)
     assert any(p.get("objects") == "club" for p in params)
     assert any(p.get("objects") == "glare" for p in params)
+    # The calibration fixture and the room (the tests of the calibration).
+    assert len(core_set.names("fixture")) >= 6 and core_set.names("room")
 
 
 def test_the_manifest_is_not_a_part_of_the_app() -> None:
@@ -200,7 +210,7 @@ def test_the_comparison_finds_a_frame_that_is_not_the_scene() -> None:
     )
 
 
-@pytest.mark.parametrize("name", SHOTS)
+@pytest.mark.parametrize("name", RENDERED)
 def test_a_new_render_agrees_with_the_stored_frames(name: str, request) -> None:
     if not full_tier(request.config):
         pytest.skip("only in the full tier (all tests, or FLOPSHOT_TESTS_TIER=full)")

@@ -13,6 +13,11 @@ Kinds of scenes:
     The two frames of a shot of ``flopshot.synth`` (cameras ``a`` and ``b``): a ball in flight,
     with or without a marked ball, a club head or glare. With the parameter ``lens_blur_px``
     there are two more files (``a_blur``, ``b_blur``): the same frames through a lens blur.
+``fixture``
+    One calibration frame pair of the calibration fixture on the mat, with or without the
+    room behind the mat, at the first place or at a second place of the fixture.
+``room``
+    The same view without the fixture: the room and a ball on the tee.
 ``tee``
     One frame of ``tee_scenes.scene`` (the pictures of the tee watcher tests).
 
@@ -292,6 +297,105 @@ def _build_shot(params: dict[str, Any]) -> Built:
     return Built(images, _shot_truth(s), electrons, sensors)
 
 
+# ------------------------------------------------------------- kinds "fixture" and "room"
+
+#: The shot of a ``room`` scene (the room with a ball on the tee, no fixture), as the
+#: calibration tests use it: speed (m/s), VLA and HLA (degrees).
+ROOM_SHOT = (45.0, 15.0, 0.0)
+POSES = ("turn5", "shift6", "shift10")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class FixtureSetup:
+    """The objects of a scene of the kind ``fixture`` or ``room`` (no render). ``fixture`` is
+    None for a ``room`` scene."""
+
+    rig: Any
+    geometry: Any
+    fixture: Any
+    extra: tuple[Any, ...]
+
+
+def fixture_setup(params: dict[str, Any]) -> FixtureSetup:
+    """Parameters of a ``fixture`` scene (one calibration frame pair of the calibration
+    fixture) and of a ``room`` scene (the same view without the fixture, with a ball on the
+    tee): ``rig`` (``{"profile", "distance_m"}`` of the sets, or ``{"baseline_m", "mode",
+    "distance_m"}`` of ``flopshot.synth.study.arrangement``), ``seed`` (the noise). Optional:
+    ``background`` (the room behind the mat), ``pose`` (the fixture at a second place:
+    ``turn5``, ``shift6`` or ``shift10``, as ``test_calibration_presence_state.py``)."""
+    from flopshot.synth.geometry import SessionGeometry
+    from flopshot.synth.objects import BackgroundOptions, make_background, make_fixture
+    from flopshot.synth.sets import profiles
+    from flopshot.synth.sets.build import moved_geometry
+    from flopshot.synth.study.arrangement import Arrangement, place
+
+    r = params["rig"]
+    if "profile" in r:
+        rig, geometry = profiles.unit(profiles.PROFILES[r["profile"]], float(r["distance_m"]))
+    else:
+        p = place(Arrangement(float(r["baseline_m"]), r["mode"]), float(r["distance_m"]))
+        rig, geometry = p.rig, p.geometry
+    pose = params.get("pose")
+    if pose == "turn5":
+        geometry = moved_geometry(geometry, "turn", 5.0)
+    elif pose is not None:
+        shift = {"shift6": 0.06, "shift10": 0.10}[pose]
+        geometry = SessionGeometry(
+            geometry.R_unit_fixture,
+            geometry.t_unit_fixture + geometry.R_unit_fixture[:, 0] * shift,
+        )
+    extra: tuple[Any, ...] = ()
+    if params.get("background"):
+        extra = (make_background(geometry, BackgroundOptions()),)
+    return FixtureSetup(rig, geometry, make_fixture(geometry), extra)
+
+
+def _build_fixture(params: dict[str, Any]) -> Built:
+    from flopshot.synth import project_ball
+    from flopshot.synth.objects import render_calibration_frames
+
+    s = fixture_setup(params)
+    (frame,) = render_calibration_frames(
+        s.fixture,
+        s.rig,
+        first_us=int(LAUNCH_US),
+        frames=1,
+        count=1,
+        width_us=16,
+        seed=int(params["seed"]),
+        extra=s.extra,
+    )
+    balls = {}
+    for cam in ("a", "b"):
+        balls[cam] = {}
+        for name in s.fixture.definition.ball_names:
+            p = project_ball(s.rig, cam, s.fixture.ball_unit_m(name), s.fixture.radii_m[name])
+            balls[cam][name] = {
+                "x": p.outline_x_px,
+                "y": p.outline_y_px,
+                "r": p.outline_r_px,
+                "visible": bool(p.visible),
+            }
+    electrons = {cam: frame.electrons[cam].astype(np.float64) for cam in ("a", "b")}
+    sensors = {cam: s.rig.sensor(cam) for cam in ("a", "b")}
+    return Built(dict(frame.images), {"flashes": 1, "cameras": balls}, electrons, sensors)
+
+
+def _build_room(params: dict[str, Any]) -> Built:
+    from flopshot.synth import FlashPattern, ShotSpec, build_scene, render_frames
+
+    s = fixture_setup(params)
+    speed, vla, hla = ROOM_SHOT
+    shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=hla, launch_us=LAUNCH_US)
+    flashes = FlashPattern(first_us=int(LAUNCH_US), count=1, width_us=16).flashes()
+    frames = render_frames(
+        build_scene(shot, s.geometry, extra=s.extra), s.rig, flashes, seed=int(params["seed"])
+    )
+    electrons = {cam: frames.electrons[cam].astype(np.float64) for cam in ("a", "b")}
+    sensors = {cam: s.rig.sensor(cam) for cam in ("a", "b")}
+    return Built(dict(frames.images), {"flashes": 1, "fixture": False}, electrons, sensors)
+
+
 # --------------------------------------------------------------------------- kind "tee"
 
 
@@ -338,7 +442,12 @@ def tee_image(balls: Any, lit: bool, **changes: Any) -> np.ndarray | None:
 
 # --------------------------------------------------------------------------- make and compare
 
-BUILDERS = {"shot": _build_shot, "tee": _build_tee}
+BUILDERS = {
+    "shot": _build_shot,
+    "fixture": _build_fixture,
+    "room": _build_room,
+    "tee": _build_tee,
+}
 
 
 def build(kind: str, params: dict[str, Any]) -> Built:
@@ -355,8 +464,9 @@ def compare_scene(name: str) -> list[str]:
     (the Poisson generator of NumPy uses a different number of them for each value). Then all
     the noise of a frame is different, with the same statistics.
 
-    Kind ``shot``. The expected frame is the mean of ``COMPARE_SAMPLES`` frames with different
-    noise from the new signal. The stored frame and the expected frame are blurred with a
+    Kinds ``shot``, ``fixture`` and ``room``. The expected frame is the mean of
+    ``COMPARE_SAMPLES`` frames with different noise from the new signal. The stored frame
+    and the expected frame are blurred with a
     Gaussian of ``COMPARE_BLUR_PX``; the largest difference must be ``COMPARE_LIMIT_DN`` (2.5
     grey levels) or less. Reason: the blur makes the noise of a pixel approximately 10 times
     smaller (the largest noise of a pixel is 2.7 grey levels at the full well, thus 0.27 after
@@ -400,7 +510,7 @@ def compare_scene(name: str) -> list[str]:
 
 
 def shot_difference(stored: np.ndarray, electrons: np.ndarray, sensor: Any, seed: int = 0) -> float:
-    """The statistic of ``compare_scene`` for one frame of a shot (grey levels)."""
+    """The statistic of ``compare_scene`` for one rendered frame (grey levels)."""
     from flopshot.synth import expose
 
     rng = np.random.default_rng([20261213, seed])

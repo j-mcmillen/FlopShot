@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 import core_rig
+import core_set
 import numpy as np
 import pytest
 from core_rig import S, make_hello
@@ -217,19 +218,10 @@ def _write_test_fixture(root: Path) -> Path:
 def _fixture_scene() -> tuple[object, object, object]:
     """The rig, the exact camera calibration file and one fixture frame pair at 0.60 m."""
     p = place(Arrangement(0.25, "toed"), 0.60)
-    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
     cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
-    bg0 = make_background(p.geometry, BackgroundOptions())
-    fix_fr = render_calibration_frames(
-        make_fixture(p.geometry, fdef),
-        p.rig,
-        first_us=1_000_000,
-        frames=1,
-        count=1,
-        width_us=16,
-        seed=10,
-        extra=(bg0,),
-    )[0]
+    # The frame pair comes from the core set of frames (tests/core_set.py): the scene
+    # ``fixture-room`` has this rig, this fixture, the room behind the mat and the seed 10.
+    fix_fr = core_set.scene("fixture-room")
     return p, cam_cal, fix_fr
 
 
@@ -396,16 +388,9 @@ def _calibrated_rig(tmp_path: Path) -> tuple[core_rig.Rig, object, object]:
 
 def _absent_frames(p: object) -> dict[str, np.ndarray]:
     """A lit frame pair without the fixture (a shot scene)."""
-    bg0 = make_background(p.geometry, BackgroundOptions())  # type: ignore[attr-defined]
-    pat = FlashPattern(first_us=1_000_000, count=1, width_us=16).flashes()
-    shot = ShotSpec(ball_speed_mps=45.0, vla_deg=15.0, hla_deg=0.0, launch_us=1_000_000.0)
-    fr = render_frames(
-        build_scene(shot, p.geometry, extra=(bg0,)),  # type: ignore[attr-defined]
-        p.rig,  # type: ignore[attr-defined]
-        pat,
-        seed=12,
-    )
-    return dict(fr.images)
+    # From the core set of frames: the scene ``room-no-fixture`` has the rig of
+    # ``_fixture_scene``, the room behind the mat and a ball on the tee (seed 12).
+    return dict(core_set.scene("room-no-fixture").images)
 
 
 def test_a_refused_session_calibration_leaves_the_gate_as_it_was(tmp_path: Path) -> None:
