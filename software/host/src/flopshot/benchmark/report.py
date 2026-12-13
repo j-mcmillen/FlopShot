@@ -9,6 +9,9 @@ Files in the report folder:
   the image is in the contact phase of the club, shot record format section 13.2).
 - ``centre_check.csv``: the check of the reported centre uncertainty (vision-design.md
   section 7.3), for all centres and for each set.
+- ``calibration.csv`` (only with ``calibration_rows``, the option ``--calibration-cases`` of
+  the command): the synthetic cases of the session calibration and the movement check (task
+  V3-T8, ``flopshot.calibration.benchmark``).
 - ``report.html``: the same results as tables. It opens without a network: no external
   scripts, styles or fonts.
 
@@ -54,6 +57,16 @@ LIMIT_TEXT = (
     "from a model. A real ball that moves has no second source at this time. A real camera, a "
     "real strobe and a real time error can give errors that this report does not show "
     "(vision plan, section 7)."
+)
+
+#: The text of the calibration part of the report (task V3-T8, issue #82).
+CALIBRATION_TEXT = (
+    "The synthetic cases of task V3-T8 (they do not use the sessions of the report). Limits: "
+    "aim, level and +Y axis 0.2 degrees; distance and positions 5 mm; the scale check finds "
+    "a scale error of 0.5 percent; the movement check finds a turn of 0.5 degrees with a "
+    "background. The rows charuco use a camera calibration that the ChArUco tool calculated "
+    "from rendered board pictures; the rows exact use the exact camera calibration. The "
+    "columns sigma are the uncertainties that the fixture solver reported."
 )
 
 RULES_TEXT = (
@@ -609,22 +622,25 @@ def report_html(
             out.append(_error_table(rows))
     out.append(_centre_section(run, checks))
     if calibration_rows:
-        out.append("<h2>Vision 3 calibration first targets</h2>")
-        out.append("<table><tr><th>Case</th><th>Kind</th><th>Pass</th><th>Detail</th></tr>")
+        from flopshot.calibration.benchmark import CALIBRATION_HEADER, calibration_cells
+
+        out.append("<h2>Vision 3: session calibration and movement check (synthetic)</h2>")
+        out.append(f"<p>{_e(CALIBRATION_TEXT)}</p>")
+        numeric = set(range(4, 15))
+        cells = []
         for r in calibration_rows:
-            verdict = "yes" if getattr(r, "passed", False) else "no"
-            out.append(
-                f"<tr><td>{_e(str(r.case))}</td><td>{_e(str(r.kind))}</td>"
-                f"<td>{verdict}</td><td>{_e(str(r.detail or r.movement_got or ''))}</td></tr>"
-            )
-        out.append("</table>")
+            row = calibration_cells(r)
+            row[3] = "pass" if r.passed else "fail"
+            cells.append(row)
+        out.append(_table(CALIBRATION_HEADER, cells, numeric))
+    files = [SHOTS_CSV, SUMMARY_CSV, CENTRES_CSV, CENTRE_CHECK_CSV]
+    if calibration_rows is not None:
+        files.append(CALIBRATION_CSV)
+    files.append(REPORT_HTML)
     out += [
         "<h2>Files</h2>",
         "<ul>",
-        *(
-            f"<li>{f}</li>"
-            for f in (SHOTS_CSV, SUMMARY_CSV, CENTRES_CSV, CENTRE_CHECK_CSV, REPORT_HTML)
-        ),
+        *(f"<li>{f}</li>" for f in files),
         "</ul>",
         f'<p class="limit">{_e(LIMIT_TEXT)}</p>',
         "</body>",
@@ -678,6 +694,7 @@ def target_lines(run: BenchmarkRun) -> list[str]:
 
 
 __all__ = [
+    "CALIBRATION_CSV",
     "CENTRES_CSV",
     "CENTRE_CHECK_CSV",
     "LIMIT_TEXT",

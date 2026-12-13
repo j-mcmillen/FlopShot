@@ -68,6 +68,14 @@ def test_fixture_solver_study_arrangement_limits(distance_m: float) -> None:
     assert abs(sc.distance_m - p.geometry.distance_m) * 1000.0 < 5.0
     assert abs(sc.scale_error_ratio) * 100.0 <= 0.3
     assert len(res.matched_balls) == 4
+    # Directions and positions against the truth (issue #82; review of #202, F11): the +Y
+    # axis, the reference point and each fixture ball in the unit frame.
+    assert _angle_deg(sc.R_unit_fixture[:, 1], p.geometry.R_unit_fixture[:, 1]) < 0.1
+    assert np.linalg.norm(sc.t_unit_fixture - p.geometry.t_unit_fixture) * 1000.0 < 5.0
+    truth = fdef.positions_m()
+    for ball in res.matched_balls:
+        err_mm = np.linalg.norm(ball.p_unit_m - p.geometry.fixture_to_unit(truth[ball.name]))
+        assert err_mm * 1000.0 < 5.0, ball.name
 
 
 def test_fixture_solver_scale_correction_mirror_and_range() -> None:
@@ -209,11 +217,19 @@ def test_movement_check_background_and_plain() -> None:
 
 
 def test_v3_t8_calibration_benchmark_passes_and_writes_report(tmp_path: Path) -> None:
-    rows = run_calibration_benchmark(distances_m=(0.5, 0.7))
+    rows = run_calibration_benchmark(distances_m=(0.5, 0.7), camera_calibrations=("exact",))
     assert rows
     assert all(r.passed for r in rows), f"benchmark rows failed: {rows}"
+    for r in rows:
+        if r.case.startswith("fixture_exact"):
+            # The directions and the positions are compared with the truth (issue #82).
+            assert r.y_axis_err_deg is not None and r.y_axis_err_deg < 0.2
+            assert r.position_err_mm is not None and r.position_err_mm < 5.0
+            assert r.ball_position_err_max_mm is not None and r.ball_position_err_max_mm < 5.0
+            assert r.aim_sigma_deg is not None and r.distance_sigma_mm is not None
     csv_path = write_calibration_report(rows, tmp_path / "bench_out")
     text = csv_path.read_text(encoding="utf-8")
-    assert "fixture_d0.5" in text
+    assert "fixture_exact_d0.5" in text
+    assert "ball_position_err_max_mm" in text.splitlines()[0]
     assert "fixture_scale_0.5pct" in text
     assert "movement_turn_0.5deg_background" in text
