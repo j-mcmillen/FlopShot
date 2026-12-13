@@ -264,10 +264,16 @@ def test_a_synthetic_shot_goes_through_the_analysis_to_opengolfsim_with_the_righ
         assert sent["verticalLaunchAngle"] == pytest.approx(truth["vla_deg"], abs=1.0)
         if hla is not None:
             assert sent["horizontalLaunchAngle"] == pytest.approx(truth["hla_deg"], abs=2.0)
-        # The spin is the spin model of the club label. The synthetic truth spin of this
-        # session is random in a tour-like range for each club (``flopshot.synth.cli``, the
-        # driver 2000 RPM to 3200 RPM); the model uses amateur data for the driver (3275 RPM,
-        # issue #194). Thus the limit against the truth is 2 times the stated uncertainty.
+        # The spin is the spin model of the club label: the exact check below proves that the
+        # command sends the value of the model. The synthetic truth spin of this session is
+        # random in the range of each club of ``flopshot.synth.cli`` ("first values for an
+        # amateur player", not measured; the driver 2000 RPM to 3200 RPM). It does not depend
+        # on the speed, and it is not the value of the model (the driver 3275 RPM, the
+        # TrackMan amateur data of issue #194). Thus the check against the truth proves only
+        # that the sent spin is of the right size and in the right unit (RPM, not rad/s or
+        # RPS). Its limit is 2 times the stated uncertainty (60 %). It depends on the seed
+        # (31): for seed 31 the ratios are DR +29.6 %, 7i +7.3 %, PW +14.1 %; a driver truth
+        # below about 2047 RPM (3.9 % of the range) would go over the limit.
         club = read_labels(record_dir).club
         model = model_spin(club, shot["ball_speed_mps"]["value"], shot["vla_deg"]["value"])
         assert sent["spinSpeed"] == pytest.approx(model.spin_rate_rpm, rel=1e-12)

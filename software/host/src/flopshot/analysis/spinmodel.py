@@ -39,8 +39,10 @@ The model, first version
      because a better player has less spin loft. The model does not use a negative exponent:
      it has no data below 111 mph, and the spin would rise with no limit at low speeds. The
      exponent 0 gives the spin of the reference group at all speeds. Against the nine amateur
-     groups the error is −0.4 % to +15.7 %. At the PGA Tour average (167 mph, 2686 RPM) the
-     model is 22 % high: the user of this product is an amateur.
+     groups the error is −0.4 % to +15.7 %. The data cover 111 mph to 161 mph only; outside
+     that range the model also gives 3275 RPM. Near tour speeds the model is high: 22 % above
+     the old PGA Tour average (167 mph, 2686 RPM) and 28.7 % above the PGA Tour average of
+     2023 (171 mph, 2545 RPM). The user of this product is an amateur.
 
    The exponents of the other rows are first values. No data in the repo supports them; they
    are not fitted to data. Change them when real data (issue #138) is available.
@@ -149,10 +151,12 @@ SOURCES: Mapping[SourceKind, str] = {
     "tour_average": (
         "TrackMan, PGA Tour averages, the table before the update of 2 May 2024"
         " (https://support.trackmangolf.com/hc/en-us/article_attachments/7349801987483 and"
-        " .../7349802113051). The driver row (113 mph, 167 mph, 10.9 degrees, 2686 rpm) is"
+        " .../7349802113051). The table gives no date and no data year; the values are public"
+        " since 2019 or earlier. The driver row (113 mph, 167 mph, 10.9 degrees, 2686 rpm) is"
         " also in R&A report R07 'Analysis of Trackman data gathered at World Long Drive"
         " events', November 2019; the 12 spin rates are also in Golf Monthly, 'What is the"
-        " average spin rate of a PGA Tour pro with every club?', 28 December 2023."
+        " average spin rate of a PGA Tour pro with every club?', 28 December 2023 (it calls"
+        " them the averages of 2022)."
     ),
     "derived": (
         "Interpolated or extrapolated from the tour_average rows by task V4-T8 (issue #150,"
