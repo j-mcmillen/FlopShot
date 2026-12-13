@@ -21,9 +21,9 @@ Task V4-T4 (issue #86). ``analyse_record(inp, detector=None)`` runs the steps on
    else the spin model (``flopshot.analysis.spinmodel``, task V4-T8) from the club label, the
    ball speed and the VLA. The model runs only if the ball speed and the VLA do not have the
    status ``none`` (section 8.7.2), thus after the first part of step 8.
-8. Quality, first version (``flopshot.analysis.quality``): the values and their status, then
-   the spin values (``with_spin``) and the club speed (``with_club``). Task V4-T5 adds the
-   flags.
+8. Quality (``flopshot.analysis.quality``): the values and their status, then the spin values
+   (``with_spin``), the club speed (``with_club``) and the flags of section 10.1 with their
+   best status and their factors of the confidence (``flags_of``, ``with_flags``; task V4-T5).
 
 A failure is a result (section 4.3): a missing or bad frame, a record without flashes, no ball
 image, no position or no fit gives the status ``none`` for the values and a note in
@@ -72,8 +72,16 @@ from flopshot.analysis.calibration import (
 from flopshot.analysis.club import club, club_differences
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
-from flopshot.analysis.position import position
-from flopshot.analysis.quality import club_cause_applies, quality, with_club, with_spin
+from flopshot.analysis.position import camera_lenses, position
+from flopshot.analysis.quality import (
+    club_cause_applies,
+    club_overlap_flashes,
+    flags_of,
+    quality,
+    with_club,
+    with_flags,
+    with_spin,
+)
 from flopshot.analysis.radar import radar_input
 from flopshot.analysis.reference import reference
 from flopshot.analysis.settings import AnalysisSettings
@@ -105,7 +113,8 @@ log = logging.getLogger(__name__)
 #: changes its result. 0.1.0: the first full chain (tasks V4-T1 to V4-T4). 0.2.0: the spin
 #: rate from the model (task V4-T8). 0.3.0: the club step and the impact time (task V6-T2).
 #: 0.3.1: the spin rate model with the amateur numbers (issue #194).
-ANALYSIS_VERSION = "0.3.1"
+#: 0.4.0: the quality flags and the confidence factors (task V4-T5).
+ANALYSIS_VERSION = "0.4.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -522,6 +531,20 @@ def _club_notes(notes: dict[Camera, str], club_result: ClubResult) -> dict[Camer
     return out
 
 
+def mic_possibly_late(record: object) -> bool:
+    """True if the impact time from the microphone is possibly late (vision-design.md section
+    8.6 and open item 8 of section 14, task V4-T5): ``mic_blank_us`` of the controller record
+    is a number and ``mic_us`` is later. Firmware 0.6.0 ignored an edge of the microphone near
+    a flash before ``mic_us``: the impact sound possibly started in a blanked interval."""
+    rec = getattr(record, "controller_record", None)
+    if not isinstance(rec, Mapping):
+        return False
+    mic, blank = rec.get("mic_us"), rec.get("mic_blank_us")
+    if not (_finite_number(mic) and _finite_number(blank)):
+        return False
+    return float(mic) > float(blank)  # type: ignore[arg-type]
+
+
 def measured_spin(inp: AnalysisInput) -> SpinResult | None:
     """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3): not yet.
 
@@ -576,6 +599,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
+    # Open item 8 (task V4-T5): a microphone time that is possibly late is not evidence of the
+    # launch time. The associate step and the fit do not get it; the club step keeps it for
+    # the comparison ``mic_difference_us``.
+    evidence = None if mic_possibly_late(record) else impact
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
@@ -584,7 +611,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         camera_cal,
         tee_zones=_zones(inp),
         radar_ball_speed_mps=radar_speed,
-        impact_us=impact,
+        impact_us=evidence,
         image_sizes=sizes,
         settings=settings,
         radar_ball_speed_sigma_mps=radar_sigma,
@@ -605,7 +632,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         level,
         R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
         flashes=association.flashes,
-        mic_impact_us=impact,
+        mic_impact_us=evidence,
         radar=radar,
         settings=settings,
         scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
@@ -627,14 +654,36 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
     q = quality(association, positions, ball_fit, angles)
     spin = select_spin(measured_spin(inp), _model_spin(inp, q))
     q = with_spin(q, spin)
+    club_scale_known = _scale_sigma(session_cal, club_result.method) is not None
     q = with_club(
         q,
         club_result,
         nominal_lens=positions.nominal_lens,
-        scale_known=_scale_sigma(session_cal, club_result.method) is not None,
+        scale_known=club_scale_known,
         settings=settings,
         radar=radar,
     )
+    overlap = club_overlap_flashes(
+        ball_fit,
+        association.flashes,
+        detections,
+        camera_lenses(camera_cal, session_cal, sizes),
+        settings,
+    )
+    flags = flags_of(
+        association=association,
+        positions=positions,
+        fit=ball_fit,
+        angles=angles,
+        club=club_result,
+        session_calibration=session_cal,
+        movement=inp.movement,
+        radar=radar,
+        settings=settings,
+        club_overlap=overlap,
+        club_scale_known=club_scale_known,
+    )
+    q = with_flags(q, flags)
     club_result = club_differences(club_result, q, ball_fit, radar)
 
     cameras_used: tuple[Camera, ...] = ()
@@ -676,5 +725,6 @@ __all__ = [
     "analyse_record",
     "detect_frames",
     "measured_spin",
+    "mic_possibly_late",
     "record_input",
 ]

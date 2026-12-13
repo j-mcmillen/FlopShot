@@ -27,8 +27,9 @@ from dataclasses import dataclass
 #: 8 flashes of the study profile (1750 us apart, pull request #170): ``search_budget`` 400 to
 #: 900 and ``lines_evaluated_max`` 300 to 500 (the search of perfect detections needs up to 539
 #: nodes and 316 lines with 8 flashes, 355 nodes and 232 lines with 7). 0.6.0: the club step
-#: (task V6-T2); contact_half_us 225 -> 195.
-SETTINGS_VERSION = "0.6.0"
+#: (task V6-T2); contact_half_us 225 -> 195. 0.7.0: the values of the quality flags (section
+#: 10.1, task V4-T5).
+SETTINGS_VERSION = "0.7.0"
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,3 +276,14 @@ class AnalysisSettings:
     #: of 14.4 us and 16.9 us over the sets club-cover and two-images (section 8.6 step 7).
     impact_before_launch_us: float = 195.0
     impact_before_launch_sigma_us: float = 17.0
+
+    # --- Step 8: the quality flags (section 10.1, task V4-T5) ---
+    #: ``few_ball_images``: the fit uses fewer positions than this value.
+    flag_positions_min: int = 3
+    #: ``club_overlap``: the box of a club observation, made larger by this margin (px) on each
+    #: side, covers more than ``club_overlap_fraction`` of the area of the projected circle of
+    #: the fitted ball position at a flash after the launch.
+    club_overlap_margin_px: float = 2.0
+    club_overlap_fraction: float = 0.2
+    #: ``saturated``: a moving ball image that the fit uses has a larger saturated part.
+    saturated_fraction_max: float = 0.1

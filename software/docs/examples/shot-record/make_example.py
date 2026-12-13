@@ -91,10 +91,12 @@ FLAG_TEXT = {
     "movement_not_known": "The frames show no background. The movement check cannot tell if the unit moved.",
     "level_not_confirmed": "The fixture was on the mat. Nobody confirmed that the mat is level.",
 }
+# The names of vision-design.md section 10.1, in its sequence (task V4-T5 added the last five).
 QUALITY_EXAMINED = ["ball_not_found", "one_camera", "no_camera_calibration", "few_ball_images",
                     "club_overlap", "saturated", "fit_rejected", "no_session_calibration", "unit_moved",
-                    "movement_not_known", "level_not_confirmed", "calibration_scale_warning",
-                    "radar_disagrees"]
+                    "movement_not_known", "calibration_scale_warning", "radar_disagrees",
+                    "level_not_confirmed", "radius_contradiction", "launch_outside_window",
+                    "mic_disagrees", "calibration_scale_not_known", "club_not_found"]
 NONE_VALUE = {"value": None, "uncertainty": None, "status": "none", "confidence": None, "method": None}
 
 # Nominal lens (vision design): focal length 4 mm / 3 um = 1333.3 px, centre of the 1280 x 800 image.
@@ -141,7 +143,7 @@ def analysis_result(record: int, session_id: str, app: dict, created_utc: str, c
     return {
         "format": "flopshot-analysis", "format_version": 1, "record": record, "session_id": session_id,
         "run": 1, "origin": "live", "created_utc": created_utc, "app": app,
-        "analysis_version": "0.1.0", "settings_version": "0.1.0", "detector": "classic",
+        "analysis_version": "0.4.0", "settings_version": "0.7.0", "detector": "classic",
         "detector_version": "0.1.0",
         "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
         "level_reference": "mat", "pointing_sigma_deg": 0.4,
@@ -168,7 +170,8 @@ def two_camera_example(session_id: str, app: dict, end_us: int, trigger_us: int,
         "vla_deg": shot_value("vla_deg", 17.8, 0.20, "measured", "stereo", flags),
         "hla_deg": shot_value("hla_deg", -1.6, 0.62, "estimated", "stereo", flags),
         "club_speed_mps": shot_value("club_speed_mps", 38.1, 0.50, "measured", "stereo", flags),
-        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 1500, "estimated", "model", flags),
+        # The spin model gives an uncertainty of 30 % (MODEL_SIGMA_RATIO).
+        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 2130, "estimated", "model", flags),
         "spin_axis_deg": NONE_VALUE,
     }
     result = analysis_result(
