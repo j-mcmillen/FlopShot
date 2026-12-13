@@ -372,6 +372,36 @@ class OpenGolfSimStatus:
     last_test_shot: OpenGolfSimShotOutcome | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CalibrationStatusEvent:
+    """Camera calibration, session calibration, gate lock, and movement status (V3-T5..T10)."""
+
+    t_ns: int
+    camera_calibration_id: str | None
+    session_cal_active: bool
+    session_calibration_id: str | None
+    status: str | None
+    distance_m: float | None = None
+    aim_sigma_deg: float | None = None
+    level_sigma_deg: float | None = None
+    level_reference: str | None = None
+    scale_error_ratio: float | None = None
+    reasons: tuple[str, ...] = ()
+    movement: str = "not_run"
+    text: str = ""
+    #: The optics state of the active camera calibration (``"final"`` or ``"provisional"``),
+    #: or None without a camera calibration (review I4 of pull request #201).
+    camera_optics: str | None = None
+    #: Why the active camera calibration is not used: it cannot be read, or it does not apply
+    #: to the rotation of the cameras (review I1, I2). Empty: no problem.
+    camera_problem: str = ""
+    #: The aim and the level of the session calibration (review F12 of #202): the angle in
+    #: degrees of the aim (column 1 of ``R_unit_fixture``) from the X axis of camera A, and of
+    #: the level (column 3) from the up direction of camera A (-Y). None without a result.
+    aim_deg: float | None = None
+    level_deg: float | None = None
+
+
 CoreEvent = (
     LinkStatus
     | ControllerRestarted
@@ -396,4 +426,5 @@ CoreEvent = (
     | SessionCountsEvent
     | TeeEvent
     | OpenGolfSimStatus
+    | CalibrationStatusEvent
 )

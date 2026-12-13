@@ -288,6 +288,26 @@ A camera of an unknown model: the software does not guess.
 - The probe measures the meaning. In the first mode of its plan, with DSHOW, it sets Focus Auto, then Focus Manual, and counts the frames for 2 s with each flag. If exactly one flag gives frames, that flag is the stream flag. The summary shows the result ("Focus flag: ... from the measurement of the probe"). If both flags or no flag give frames, there is no result: the probe does not do the trigger check, and at the end it sets the flags that Focus had at the start.
 - The capture app (`flopshot`, `flopshot-record`) does not open the camera. Its message names the VID:PID. Give the stream flag with the option `--camera-stream-focus auto` or `--camera-stream-focus manual` (the result of the probe), or add the model to the table. The option applies only to a camera of an unknown model: for a camera of the table, a value that differs from the table is refused.
 
+## Camera calibration (flopshot-calibrate)
+
+The command `flopshot-calibrate` calibrates the two cameras with a ChArUco board (issue #75). [Camera calibration](../docs/calibration.md) gives the method, the board, the pictures, the limits and the safety rules.
+
+    uv run flopshot-calibrate board --out board
+    uv run flopshot-calibrate capture <new folder> [--rotation-a 180] [--rotation-b 180] [--square-mm 17.95]
+    uv run flopshot-calibrate solve <folder> [--exclude pair_0007]
+
+1. `board` writes `board.svg`, `board.png` and `board.json`, with a label of the board numbers (`--grip-mm` adds white areas to hold the board). Only the SVG has an exact scale (1 unit = 1 mm). The command refuses a board that the tool cannot use and warns when the sheet is larger than the print bed (`--bed-mm`, default 220 x 220). Make the board flat (0.05 mm or better, on a stiff flat backing), then measure a row of squares with calipers and give the measured sizes (`--square-mm`, `--marker-mm`) to `capture` and `solve`. The print method: [camera calibration](../docs/calibration.md), section 3.2.
+2. `capture` opens the two cameras in stream mode (YUY2, 1280 x 800, 10 frames each second). Close the capture app first. Connect the two cameras to two different USB host controllers: 1280 x 800 uncompressed on both cameras needs two controllers. Hold the board still for each picture and move it between the pictures. The console tells the state of each camera and what is missing. The capture stops when the pictures are enough (approximately 20 pairs and a trial calculation that accepts them), then it calculates. A camera that gives no frame for 10 s (`--no-frame-seconds`) stops the capture with the probable causes; then use `flopshot-camera-probe`.
+3. `solve` calculates again from a folder of pictures (`<name>_a.png`, `<name>_b.png`), for example without a bad picture (`--exclude`).
+
+The result is `camera_calibration_<calibration_id>.json` in the folder (shot record format, section 6.6): a second calculation gives a second file. Its status is `ok`, `warning` or `refused`, with the reasons. Exit status: 0 ok or warning, 3 refused, 1 error of the input (a file, a camera), 2 bad argument, 130 Ctrl+C during the calculation.
+
+- The calibration is provisional unless `--optics final --filters-installed --focus-locked`. The infrared filters are now fitted: with the focus locked, do the calibration with these options to get a final calibration.
+- The calibration is valid only for the rotation of each camera at the pictures. Without `--rotation-a` and `--rotation-b`, `capture` uses the rotation that the capture app stored.
+- Disconnect the USB-C power supply of the strobe board during the camera calibration. The command does not talk to the controller.
+- `--store` (with `solve` or `capture`) also keeps a result that is not refused in the calibration store of the app and makes it the active camera calibration. The calibration window of the app (Tools, Calibration, tab "Camera calibration") does the same from a folder of pictures. The store and the rules for its use: [camera calibration](../docs/calibration.md), section 10.1.
+- The analysis (`--calibration real`) and the session calibration do not use a camera calibration for frames of another rotation or another image size: the analysis of such a record fails with the reason.
+
 ## Data folder
 
 The app keeps the sessions in the data root. The default data root is `%USERPROFILE%\FlopShot\data`. The settings can give a different folder. [The shot record format](../docs/shot-record-format.md) gives the folders and the files.
@@ -433,7 +453,7 @@ The manifest then has the platform `win32-amd64` with the versions of the progra
     uv run flopshot-benchmark <session folder>... [--out <report folder>] [--records 3-10]
                               [--analysis auto|empty|<module>:<function>]
                               [--write-results | --no-write-results] [--copy-to <folder>]
-                              [--utc <time>]
+                              [--utc <time>] [--calibration-cases]
 
 The command does the analysis on each shot record of the sessions. It compares each value with `truth.json` and writes a report. The design is in `../docs/vision-design.md`, section 12.5.
 
@@ -447,6 +467,7 @@ The command does the analysis on each shot record of the sessions. It compares e
 | `--no-write-results` | Write no result files. |
 | `--copy-to` | Copy each session into this folder first, and use the copy. The command writes only into synthetic sessions or into copies. A session that is not synthetic needs this option. |
 | `--utc` | The time for the report and for `created_utc` of the result files (ISO 8601, for example `2026-12-21T10:00:00Z`). Without it, the report has no time, and the result files have the time of the computer. |
+| `--calibration-cases` | Also run the synthetic cases of the session calibration and of the movement check (task V3-T8, issue #82; `flopshot.calibration.benchmark`), and add `calibration.csv` and its table to the report. The cases do not use the sessions of the command. They take some minutes. |
 
 The command takes the session lock while it writes result files. It does not write into a session that an app has open. Exit status: 0 when the report is written (also if a target is not met), 1 when a session cannot be used or a file cannot be written, 2 for a bad argument.
 
@@ -491,6 +512,8 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 `centre_check.csv`: the check of vision design section 7.3, for all centres (`all`) and for each set. `zx_mean`, `zx_sd`, `zy_mean`, `zy_sd`, `zr_mean`, `zr_sd`, `error_xy_rms`, `error_r_rms`, `floor_px` (the `centre_sigma_floor_px` that the analysis used), `result`, and `suggested_floor_px` (the new value of `centre_sigma_floor_px` if the check fails: the RMS of the errors of x, y and r).
 
+`calibration.csv` (only with `--calibration-cases`): one row for each synthetic case of task V3-T8. `case`: `fixture_exact_d<d>` (the exact camera calibration), `fixture_charuco_d<d>` (the camera calibration that the ChArUco tool calculated from rendered board pictures of the rig of `flopshot.synth.camcal`, a lens with distortion; the fixture images are rendered with the true lens), `fixture_scale_0.5pct` (a baseline 0.5 % too long), `movement_turn_0.5deg_background` and `movement_turn_0.5deg_plain`. `kind` (`fixture` or `movement`), `camera_calibration`, `passed`. The errors against the truth: `aim_err_deg`, `level_err_deg`, `y_axis_err_deg` (the angles between the columns 1, 3 and 2 of `R_unit_fixture` and the truth), `distance_err_mm`, `position_err_mm` (the reference point, `t_unit_fixture`), `ball_position_err_max_mm` (the largest error of the matched fixture balls in the unit frame), `scale_err_pct` (for `fixture_scale_0.5pct` the scale found, with its sign). The uncertainties that the fixture solver reported: `aim_sigma_deg`, `level_sigma_deg`, `distance_sigma_mm`, `scale_sigma_pct`. `movement_got`, `movement_expected`, `detail`. A fixture row passes when the status is not `fail`, the angles are below 0.2 degrees, the distance and the positions below 5 mm and the scale below 0.3 %.
+
 `report.html`: the same results as tables, and the versions of the analysis, the settings, the detector and the generator, and the seed of each session. It opens without a network.
 
 ### Benchmark of Vision 4 (flopshot-benchmark-v4)
@@ -527,7 +550,7 @@ The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (s
 ### Analysis of a recorded session (flopshot-analyse)
 
     uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]
-                            [--calibration auto|synthetic|none] [--force] [--utc <time>] [--debug]
+                            [--calibration auto|real|synthetic|none] [--force] [--utc <time>] [--debug]
 
 The replay tool (task V4-T6, issue #88). The command does the analysis on each shot record of a recorded session, without the app, and adds an analysis result file to each record: `analysis.json` if the record has no result, else `analysis_<n>.json` (shot record format, section 12). The result has the origin `replay`. The design is in `../docs/vision-design.md`, section 12.4. `python -m flopshot.analysis.cli` is the same command.
 
@@ -536,7 +559,7 @@ The replay tool (task V4-T6, issue #88). The command does the analysis on each s
 | `<session folder>` | One session folder. The command ignores the `.partial` folders. A missed-shot record gets no result. |
 | `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
 | `--detector` | The detector of the ball images. Only `classic` (the first detector) at this time. |
-| `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark, else `none`. `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration (the calibration files of Vision 3 do not exist yet); the analysis uses the nominal lens and one camera, the result has `calibration_id` `null`, and the horizontal launch angle has no value. |
+| `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark (also when its `session.json` names a camera calibration), else `real` when the session names a camera calibration or has session calibrations, else `none`. `real`: the camera calibration of the calibration store and the session calibrations of the session ([camera calibration](../docs/calibration.md), section 10.1). `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration; the analysis uses the nominal lens and one camera, the result has `calibration_id` `null`, and the horizontal launch angle has no value. |
 | `--force` | Add a result also to a record that has a result of the same versions, or a result with versions that cannot be compared. `--force` never adds a file when a result of a newer analysis, or a file of a later `format_version`, is there (section 12.2: an older analysis writes outside the record folder); the line of the record tells why. |
 | `--utc` | The time for `created_utc` of the result files (ISO 8601). Default: the time of the computer when each result is complete. |
 | `--debug` | Show the debug messages and the traceback of each error. Without it, each error is one line: the type and the text of the error. |
