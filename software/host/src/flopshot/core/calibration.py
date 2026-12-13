@@ -33,8 +33,10 @@ from flopshot.calibration.store import (
     save_record_movement,
     save_session_calibration,
     session_calibration_id_for,
+    session_calibration_state_active,
     session_calibration_to_json,
     update_session_calibration_info,
+    update_session_calibration_state,
 )
 from flopshot.cameras.interface import CameraId
 from flopshot.core import commands as cmd
@@ -119,7 +121,15 @@ class CalibrationManager:
         self._camera_values: CameraCalibration | None = None
         # The calibration that this run wrote into session.json (None: none yet).
         self._linked_id: str | None = None
-        self.session_cal_active = False
+        # Review F5 (b) of #202: the state "session calibration" is kept in session.json. A
+        # session that the app opens again starts with the ball gate locked when the state was
+        # active (the fixture can still be on the mat).
+        self.session_cal_active = session_calibration_state_active(core.session.info.extra)
+        #: True when the state came from session.json (a warning at the start).
+        self.state_restored = self.session_cal_active
+        # Review F5 (c): each start and each end of the state gets a new epoch. A presence
+        # result of an earlier epoch is not used.
+        self._state_epoch = 0
         self.solve_result: FixtureSolveResult | None = None
         #: The fixture definition of the newest session calibration (for the presence check).
         self.fixture_definition: FixtureDefinition | None = None
@@ -164,6 +174,14 @@ class CalibrationManager:
             )
         elif self.camera_problem:
             self.core.warn("calibration", self._problem_warning())
+        if self.state_restored:
+            self.core.warn(
+                "calibration",
+                "The session calibration state of this session is active (session.json): the "
+                "ball gate stays locked until the fixture is not in the image (10 lit watch "
+                "frames without it in 2 s), or until you leave the state in the calibration "
+                "window.",
+            )
 
     def publish(self, text: str = "") -> None:
         sc = self.session_calibration
@@ -190,16 +208,31 @@ class CalibrationManager:
         )
 
     def set_state(self, active: bool) -> None:
-        self.session_cal_active = bool(active)
-        if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
-            self.core.arm.ball_absent("session calibration")
-        elif not active:
-            self.core.tee._gate_decision()
+        self._change_state(bool(active))
         self.publish(
             "Session calibration active: ball gate locked."
             if self.session_cal_active
             else "Session calibration idle."
         )
+
+    def _change_state(self, active: bool) -> None:
+        """Enter or leave the state "session calibration": a new epoch (F5 c), the gate, and
+        the state in session.json (F5 b) when it changes."""
+        changed = active != self.session_cal_active
+        self.session_cal_active = active
+        self._state_epoch += 1
+        if active and (self.core.tee.gate == "open" or self.core.arm.gate_open_out):
+            self.core.arm.ball_absent("session calibration")
+        elif not active:
+            self.state_restored = False
+            self.core.tee._gate_decision()
+        if changed:
+            session = self.core.session
+            utc = self.core.utc_text()
+            self.core.write_task(
+                "session.json session_calibration_state",
+                lambda: update_session_calibration_state(session, active, utc),
+            )
 
     def _set_camera_result(self, result: CalibrationResult | None) -> None:
         """Keep the stored camera calibration and check it against the cameras."""
@@ -529,15 +562,19 @@ class CalibrationManager:
                 last_scal = self.session_calibration
                 cam_cal = self._camera_values
                 fdef = self.fixture_definition
+                epoch = self._state_epoch
                 self.core._disk_jobs.submit(
                     TAG_CAL_PRESENCE,
-                    lambda: fixture_presence(
-                        fa_use,
-                        fb_use,
-                        last_scal,
-                        camera_calibration=cam_cal,
-                        fixture_definition=fdef,
-                        min_frames=PRESENCE_MIN_FRAMES,
+                    lambda: (
+                        epoch,
+                        fixture_presence(
+                            fa_use,
+                            fb_use,
+                            last_scal,
+                            camera_calibration=cam_cal,
+                            fixture_definition=fdef,
+                            min_frames=PRESENCE_MIN_FRAMES,
+                        ),
                     ),
                 )
             return
@@ -659,9 +696,11 @@ class CalibrationManager:
             self._presence_in_flight = False
             if done.error is not None:
                 return
-            if done.result == "absent" and self.session_cal_active:
-                self.session_cal_active = False
-                self.core.tee._gate_decision()
+            epoch, presence = done.result
+            if epoch != self._state_epoch:
+                return  # a result of an earlier state (review F5 c of #202)
+            if presence == "absent" and self.session_cal_active:
+                self._change_state(False)
                 self.core.info(
                     "calibration",
                     "Calibration fixture removed: ball gate may open again.",

@@ -411,6 +411,77 @@ def test_the_state_ends_only_with_10_lit_frames_in_2_s(tmp_path: Path) -> None:
     assert rig.core.calibration.session_cal_active is False
 
 
+def test_the_state_survives_a_restart_of_the_app(tmp_path: Path) -> None:
+    """Review F5 (b) of #202: the state is in session.json. A new CalibrationManager of the
+    same session (the app opens the session again) starts with the ball gate locked."""
+    from flopshot.storage.reader import read_session
+
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()
+    rig.writer.flush()
+    sess_json = json.loads((rig.session.folder / names.SESSION_JSON).read_text(encoding="utf-8"))
+    assert sess_json["session_calibration_state"]["active"] is True
+    assert read_session(rig.session.folder).info.extra["session_calibration_state"]["active"]
+
+    again = CalibrationManager(rig.core)
+    assert again.session_cal_active is True
+    rig.core.calibration = again
+    assert rig.core.tee_may_open() != ""
+    rig.core.calibration.warn_at_start()
+    assert any(
+        "session calibration state of this session is active" in m for m in rig.messages("warning")
+    )
+
+    rig.core.handle(cmd.SetSessionCalibrationState(False))
+    rig.run_jobs()
+    rig.writer.flush()
+    assert CalibrationManager(rig.core).session_cal_active is False
+
+
+def test_a_presence_result_of_an_earlier_state_does_not_end_a_new_state(
+    tmp_path: Path,
+) -> None:
+    """Review F5 (c) of #202: the presence job has an epoch."""
+    rig, p, fix_fr = _calibrated_rig(tmp_path)
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    absent = _absent_frames(p)
+    t0 = rig.clock.now_ns()
+    for k in range(10):
+        tk = t0 + k * 100_000_000
+        rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
+    # The state ends and starts again before the presence job runs.
+    rig.core.handle(cmd.SetSessionCalibrationState(False))
+    rig.core.handle(cmd.SetSessionCalibrationState(True))
+    rig.run_jobs()  # the presence job of the first state gives "absent"
+    assert rig.core.calibration.session_cal_active is True
+    assert rig.core.tee_may_open() != ""
+
+
+def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
+    """Review F5 (a) of #202: the button ends the state only after the user confirms that the
+    fixture is off the mat."""
+    from ui_rig import UiRig
+
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    rig = UiRig(tmp_path / "ui")
+    rig.start()
+    win = CalibrationWindow(rig.proxy, calibration_root=tmp_path / "store")
+    asked: list[str] = []
+    win.confirm_leave = lambda text: asked.append(text) or False  # type: ignore[method-assign]
+    rig.clear_sent()
+    assert win.leave_calibration_state() is False
+    assert "SetSessionCalibrationState" not in rig.sent()
+    assert "off the mat" in asked[0]
+    win.confirm_leave = lambda text: True  # type: ignore[method-assign]
+    assert win.leave_calibration_state() is True
+    assert rig.sent().count("SetSessionCalibrationState") == 1
+    win.close()
+    rig.close()
+
+
 def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     """Review F6 of #202: the session tab tells what ends the state and how to leave it, and
     that the session calibration uses the watch frames and sends no command."""

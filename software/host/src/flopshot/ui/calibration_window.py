@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTabWidget,
@@ -77,6 +78,16 @@ GATE_LOCKED_TEXT = (
     "then switch the tee watch on and arm the strobe. With the tee watch off, the strobe not "
     "armed, or dark frames (presence 'unknown'), the state stays. To leave it without this "
     "check: remove the fixture, then push 'Leave calibration state'."
+)
+
+
+#: The question of the button "Leave calibration state" (review F5 a of #202).
+LEAVE_CONFIRM_TEXT = (
+    "Is the calibration fixture off the mat?\n\n"
+    "When you leave the calibration state, the ball gate opens again with the rules of the "
+    "tee watch: the tee watch can see the ball B1 of the fixture as a ball on the tee. Remove "
+    "the fixture first (with the strobe not armed). Normally the state ends without this "
+    "button, when 10 lit watch frames in 2 s do not show the fixture."
 )
 
 
@@ -415,9 +426,7 @@ class CalibrationWindow(QDialog):
         self.run_sess_btn = QPushButton("Run session calibration")
         self.run_sess_btn.clicked.connect(self.run_session_calibration)
         self.unlock_gate_btn = QPushButton("Leave calibration state")
-        self.unlock_gate_btn.clicked.connect(
-            lambda: self.proxy.command(cmd.SetSessionCalibrationState(False))
-        )
+        self.unlock_gate_btn.clicked.connect(self.leave_calibration_state)
         btn_row.addWidget(self.lock_gate_btn)
         btn_row.addWidget(self.run_sess_btn)
         btn_row.addWidget(self.unlock_gate_btn)
@@ -714,6 +723,25 @@ class CalibrationWindow(QDialog):
         self._camera_job_ended()
         self.cam_result_label.setText(f"The calculation stopped: {exc}")
         self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
+
+    def confirm_leave(self, text: str) -> bool:
+        """Ask the user (Yes/No, default No). The tests replace this method."""
+        answer = QMessageBox.question(
+            self,
+            "Leave the calibration state",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def leave_calibration_state(self) -> bool:
+        """The button "Leave calibration state" (review F5 a of #202; a decision of the owner
+        is open): the state ends only after the user confirms that the fixture is off the mat.
+        Returns True if the command was sent."""
+        if not self.confirm_leave(LEAVE_CONFIRM_TEXT):
+            return False
+        return bool(self.proxy.command(cmd.SetSessionCalibrationState(False)))
 
     def run_session_calibration(self) -> None:
         if not self.proxy.running:

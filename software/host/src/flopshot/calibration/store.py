@@ -554,6 +554,25 @@ def update_session_calibration_info(
     session.update(extra=extra)
 
 
+#: The key of session.json that keeps the state "session calibration" (review F5 b of #202).
+SESSION_CAL_STATE_KEY = "session_calibration_state"
+
+
+def session_calibration_state_active(session_info_extra: Mapping[str, Any]) -> bool:
+    """True if ``session.json`` says that the state "session calibration" is active (the
+    ball gate stays locked). A value that is not an object with ``active`` true gives False."""
+    state = session_info_extra.get(SESSION_CAL_STATE_KEY)
+    return isinstance(state, Mapping) and state.get("active") is True
+
+
+def update_session_calibration_state(session: Session, active: bool, utc: str) -> None:
+    """Write the state "session calibration" into ``session.json``:
+    ``{"active": true|false, "utc": <time of the change>}`` (shot-record-format.md 6.1)."""
+    extra = dict(session.info.extra)
+    extra[SESSION_CAL_STATE_KEY] = {"active": bool(active), "utc": utc}
+    session.update(extra=extra)
+
+
 def read_session_calibration_id(session_info_extra: Mapping[str, Any]) -> str | None:
     """Return ``calibration_id`` from ``SessionInfo.extra`` if present. The text is not
     checked here: the provider gives it to ``check_camera_id`` before it reads the store, so
