@@ -335,6 +335,12 @@ def test_the_centre_error_of_a_fixture_ball_with_the_decided_arrangement_obeys_f
     # strobe of the study (0.05 m above the centre of the baseline) or of the enclosure
     # (0.10 m below it), with the strobe energy of the study (220 DN at 0.5 m). One frame of
     # one flash, with noise; the reference is the circle of the outline.
+    # This is not AC3 of vision-design.md section 9.13. AC3 uses the images of the study
+    # (python -m flopshot.synth.study --detector, table detector_fixture): 3 placements, the
+    # lens blur of the study, the mean of 8 frames, and the error of FX-1 (the centre after the
+    # correction of the sphere image against the image of the true centre). This test renders
+    # one placement with render_calibration_frames (seed 7, one frame), without the lens blur,
+    # and measures the circle against the outline circle. Neither has a sector for the seat.
     from flopshot.synth.study import rendered
     from flopshot.synth.study.arrangement import Arrangement, place
     from flopshot.synth.study.montecarlo import FlashPlan

@@ -38,7 +38,7 @@ The command `python -m flopshot.synth.study` calculates each number of this docu
 | 2 | 10 December 2026 | The owner decided the arrangement (0.25 m, cameras turned toward each other) and a maximum of 8 flashes. New: the comparison of 7 and 8 flashes for this arrangement and the selected pattern (section 7.4), the turn angle (section 6.3), the mount bar (section 13.1), the rendered check of the selected pattern (section 9.4), the ball at rest with the tee and the mat (section 9.5). The tables of revision 1 do not change. |
 | 2 (addition) | 12 December 2026 | Section 19: the first detector on the images of the study (issue #188). New tables in `camera-geometry-study/detector/`. The tables of revisions 1 and 2 do not change. |
 
-This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). The first detector (task V4-T1) does not exist. Thus the study uses a reference estimator for the centres of the rendered ball images (section 4.3). The result of the real detector can be different. Tasks V4-T1 and V4-T7 must measure the centre error again.
+This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). At the time of revisions 1 and 2 the first detector (task V4-T1) did not exist. Thus the study uses a reference estimator for the centres of the rendered ball images (section 4.3). Section 19 (12 December 2026, issue #188) gives the result of the first detector on the same images. Task V4-T7 measures it on the sets of the benchmark.
 
 This document does not change the Vision 1 documents. Section 15 lists the numbers and statements of the Vision 1 documents that this study does not agree with.
 
@@ -321,7 +321,7 @@ The rule of the selection (function `select_pattern`):
 4. Order: the largest centre error `σc` at which it passes all targets at all distances (grid of 0.05 px, 1000 trials), then the smallest part of the targets that it uses, then the fewest flashes, then the shortest sequence.
 5. The alternative: the first candidate of this order with the other number of flashes.
 
-Why the centre error is first in the order: the real detector does not exist. Its centre error is the largest unknown of the study (section 9.1: the reference estimator has a spread of 0.248 px and a bias of approximately 1 px). Safety section 2.4 covers 7 and 8 flashes. Thus the study selects the pattern that permits the largest centre error. Revision 1 selected the fewest flashes first (section 6.1). That rule gave 7 flashes.
+Why the centre error is first in the order: the real detector did not exist at the time of revision 2 (section 19 gives its result now). Its centre error is the largest unknown of the study (section 9.1: the reference estimator has a spread of 0.248 px and a bias of approximately 1 px). Safety section 2.4 covers 7 and 8 flashes. Thus the study selects the pattern that permits the largest centre error. Revision 1 selected the fewest flashes first (section 6.1). That rule gave 7 flashes.
 
 #### 7.4.2 Accuracy
 
@@ -848,6 +848,9 @@ Results (tables `detector_centres`, `detector_e2e`, `detector_fixture`, `detecto
 - With the strobe below the cameras, the bias of the reference estimator changes direction: it moves down in the image (`y` +0.15 px to +0.84 px) and stays in `x`. The detector has no bias with either strobe.
 - The fixture balls with the strobe `enclosure` have a larger error (`y` −0.14 px to −0.24 px, all toward the top of the image). The total error 0.216 px at 0.7 m is 0.90 of FX-1 (0.239 px). The detector has no rule for the seat of a fixture ball. The fixture solver (task V3-T4) must measure this with its own outline fit.
 - With the strobe `enclosure` the reference estimator finds the ball at rest at 0.5 m (4 of 4): the light on the mat near the tee is different. Section 9.5 and O17 are for the strobe `centre`.
+- What the detector gets: the exact lens of the synthetic provider (`flopshot.synth.calibration`, no calibration error). Thus the margins do not include an error of the lens calibration. The light parameters are fitted by the detector; it gets no strobe position or energy.
+- What the frames contain: the frames of the moving ball have only the flashes after the launch (no ball at rest, no tee, no club), as in section 9.4. The frames of the ball at rest have the ball, the tee, the mat and the moving images. The fixture result for AC3 is the mean of 8 frames (the result of 1 frame is nearly the same, table `detector_fixture`).
+- The limit of AC3 in table `detector_fixture` (column `fx1_px`) is FX-1 of each distance: 0.321 px at 0.5 m, 0.273 px at 0.6 m, 0.239 px at 0.7 m. The column `fx1_px` of table `fixture_rendered` gives 0.239 px at each distance. Against 0.239 px at each distance the detector also passes (largest value 0.216 px). The limit at 0.5 m and 0.6 m is a decision for the owner (vision-design 9.13).
 - Time: the detector took 1.7 s to 1.9 s for each full frame (384 frames of the moving images for each strobe, a computer with other processes; vision-design 7.3 gives a mean of 0.38 s on its test frames). The full run took approximately 43 minutes (two processes, one for each strobe).
 
 From `software/host`:

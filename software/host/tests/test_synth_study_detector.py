@@ -103,3 +103,43 @@ def test_pooled_spread() -> None:
     groups = [rng.normal(m, 0.3, size=(400, 2)) for m in (0.0, 5.0)]
     assert pooled_spread(groups) == pytest.approx(0.3, rel=0.06)
     assert np.isnan(pooled_spread([np.zeros((1, 2))]))
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--out", "my_folder"], "my_folder"),
+        (["--out=my_folder"], "my_folder"),
+        ([], "camera-geometry-study-detector"),
+    ],
+)
+def test_the_detector_option_uses_an_explicit_out_in_each_form(
+    monkeypatch: pytest.MonkeyPatch, args: list[str], expected: str
+) -> None:
+    # Review finding F2: "--out=PATH" was ignored. A stub in place of the study.
+    from flopshot.synth.study import detector
+    from flopshot.synth.study.__main__ import main
+
+    got: list[Path] = []
+    monkeypatch.setattr(detector, "run_detector_study", lambda out, **_kw: got.append(out))
+    assert main(["--detector", "--quick", *args]) == 0
+    assert got == [Path(expected)]
+
+
+@pytest.mark.parametrize("args", [["--out", "my_folder"], ["--out=my_folder"], []])
+def test_the_study_uses_an_explicit_out_in_each_form(
+    monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    from types import SimpleNamespace
+
+    from flopshot.synth.study import __main__ as cli
+
+    got: list[Path] = []
+
+    def stub(out: Path, **_kw: object) -> dict:
+        got.append(out)
+        return {"arrangement": SimpleNamespace(label="a"), "plan": SimpleNamespace(label="p")}
+
+    monkeypatch.setattr(cli, "run_study", stub)
+    assert cli.main(["--quick", *args]) == 0
+    assert got == [Path("my_folder" if args else "camera-geometry-study")]

@@ -20,8 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--out",
         type=Path,
-        default=Path("camera-geometry-study"),
-        help="output folder (default: ./camera-geometry-study)",
+        default=None,
+        help="output folder (default: ./camera-geometry-study, with --detector "
+        "./camera-geometry-study-detector)",
     )
     ap.add_argument(
         "--quick", action="store_true", help="a small subset (for tests; not the results)"
@@ -48,9 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.detector:
         from flopshot.synth.study.detector import run_detector_study
 
-        out = args.out
-        if "--out" not in (argv if argv is not None else sys.argv[1:]):
-            out = Path("camera-geometry-study-detector")
+        out = args.out if args.out is not None else Path("camera-geometry-study-detector")
         run_detector_study(
             out,
             quick=args.quick,
@@ -60,11 +59,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"tables: {out / 'results.md'}")
         return 0
+    out = args.out if args.out is not None else Path("camera-geometry-study")
     result = run_study(
-        args.out, quick=args.quick, log=lambda s: print(s, flush=True), cache_dir=args.cache
+        out, quick=args.quick, log=lambda s: print(s, flush=True), cache_dir=args.cache
     )
     print(f"recommended: {result['arrangement'].label}, plan {result['plan'].label}")
-    print(f"tables: {args.out / 'results.md'}")
+    print(f"tables: {out / 'results.md'}")
     return 0
 
 
