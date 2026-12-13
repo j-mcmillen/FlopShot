@@ -173,7 +173,24 @@ def _peak_unique(line: np.ndarray, at: int, peak: float) -> bool:
     return float(np.max(line[far])) <= peak - _PEAK_MARGIN
 
 
-def _single_camera_shift(
+@dataclass(frozen=True, slots=True)
+class _PatchShift:
+    """The shift of one matched patch: ``dx`` / ``dy`` None when the peak of the correlation is
+    not unique along that axis (or the patch has no structure along it)."""
+
+    dx: float | None
+    dy: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class _CameraPatches:
+    textured: int
+    #: The number of positions of a complete patch in the region (before the texture test).
+    in_region: int
+    patches: tuple[_PatchShift, ...]
+
+
+def _camera_patches(
     ref_u8: np.ndarray,
     cur_u8: np.ndarray,
     region: np.ndarray | None = None,
@@ -185,20 +202,20 @@ def _single_camera_shift(
     min_patch_std: float = 0.30,
     min_edge_grad: float = 0.16,
     min_corr: float = 0.45,
-) -> tuple[int, int, tuple[float, float] | None]:
-    """Measure rigid background shift ignoring bright foreground objects and the floor near the
-    unit. ``region``: the background pixels (bool, the shape of the image); None: the upper
-    ``FALLBACK_BACKGROUND_FRACTION`` of the image."""
+) -> _CameraPatches:
+    """The shift of each textured background patch (bright foreground objects and the floor
+    near the unit are not used). ``region``: the background pixels (bool, the shape of the
+    image); None: the upper ``FALLBACK_BACKGROUND_FRACTION`` of the image."""
+    empty = _CameraPatches(0, 0, ())
     if ref_u8.ndim != 2 or cur_u8.ndim != 2 or ref_u8.shape != cur_u8.shape or ref_u8.size == 0:
-        return 0, 0, None
-
+        return empty
     h, w = ref_u8.shape
     if region is None:
         region = _fixed_mask((w, h))
     if region.shape != ref_u8.shape:
-        return 0, 0, None
+        return empty
     if h < patch_size + 24 or w < patch_size + 2 * search_pad:
-        return 0, 0, None
+        return empty
 
     # High-pass filtering removes stationary strobe vignetting gradients while keeping
     # subtle walls, corners, furniture, and room textures.
@@ -211,9 +228,8 @@ def _single_camera_shift(
     valid = ((1 - cv2.dilate(fg, np.ones((45, 45), np.uint8))) > 0) & region
 
     textured = 0
-    dx_vals: list[float] = []
-    dy_vals: list[float] = []
-    matched = 0
+    in_region = 0
+    out: list[_PatchShift] = []
     for y in range(24, h - patch_size - 24 + 1, step):
         y_lo = max(0, y - search_pad)
         y_hi = min(h, y + patch_size + search_pad)
@@ -221,6 +237,7 @@ def _single_camera_shift(
         for x in range(search_pad, w - patch_size - search_pad, step):
             if not valid[y : y + patch_size, x : x + patch_size].all():
                 continue
+            in_region += 1
             tpl = hp_ref[y : y + patch_size, x : x + patch_size]
             if float(np.std(tpl)) < min_patch_std:
                 continue
@@ -229,27 +246,111 @@ def _single_camera_shift(
             if max(gx, gy) < min_edge_grad:
                 continue
             textured += 1
-            search = hp_cur[
-                y_lo:y_hi,
-                x - search_pad : x + patch_size + search_pad,
-            ]
+            search = hp_cur[y_lo:y_hi, x - search_pad : x + patch_size + search_pad]
             res = cv2.matchTemplate(search, tpl, cv2.TM_CCOEFF_NORMED)
             _, max_val, _, max_loc = cv2.minMaxLoc(res)
-            if max_val >= min_corr:
-                matched += 1
-                # A shift is used only along an axis on which the peak is unique: a patch with
-                # one straight edge (the top of a wall) matches equally well at any place along
-                # the edge, and noise then chooses the place.
-                if gx >= min_edge_grad and _peak_unique(res[max_loc[1], :], max_loc[0], max_val):
-                    dx_vals.append(float(max_loc[0] - search_pad))
-                if gy >= min_edge_grad and _peak_unique(res[:, max_loc[0]], max_loc[1], max_val):
-                    dy_vals.append(float(max_loc[1] - pad_top))
+            if max_val < min_corr:
+                continue
+            # A shift is used only along an axis on which the peak is unique: a patch with one
+            # straight edge (the top of a wall) matches equally well at any place along the
+            # edge, and noise then chooses the place.
+            dx = dy = None
+            if gx >= min_edge_grad and _peak_unique(res[max_loc[1], :], max_loc[0], max_val):
+                dx = float(max_loc[0] - search_pad)
+            if gy >= min_edge_grad and _peak_unique(res[:, max_loc[0]], max_loc[1], max_val):
+                dy = float(max_loc[1] - pad_top)
+            out.append(_PatchShift(dx, dy))
+    return _CameraPatches(textured, in_region, tuple(out))
 
-    if not dx_vals and not dy_vals:
-        return textured, 0, None
-    dx = float(np.median(dx_vals)) if len(dx_vals) >= 2 else 0.0
-    dy = float(np.median(dy_vals)) if len(dy_vals) >= 2 else 0.0
-    return textured, matched, (dx, dy)
+
+def _single_camera_shift(
+    ref_u8: np.ndarray,
+    cur_u8: np.ndarray,
+    region: np.ndarray | None = None,
+    **kwargs: Any,
+) -> tuple[int, int, tuple[float, float] | None]:
+    """``(textured, matched, (dx, dy))``: the median shift of the patches (0 for an axis with
+    fewer than 2 unique values; None without a unique value). For diagnostics: the decision
+    uses ``_camera_decision``."""
+    cp = _camera_patches(ref_u8, cur_u8, region, **kwargs)
+    dxs = [p.dx for p in cp.patches if p.dx is not None]
+    dys = [p.dy for p in cp.patches if p.dy is not None]
+    if not dxs and not dys:
+        return cp.textured, 0, None
+    dx = float(np.median(dxs)) if len(dxs) >= 2 else 0.0
+    dy = float(np.median(dys)) if len(dys) >= 2 else 0.0
+    return cp.textured, len(cp.patches), (dx, dy)
+
+
+#: The decision of one camera (vision-design.md section 6.8).
+#: An axis needs this number of patches with a unique shift along it.
+MIN_AXIS_PATCHES = 2
+#: A patch agrees with a shift if each of its known components is within this distance (px).
+AGREE_PX = 2.0
+#: "moved" needs this fraction of the informative patches in agreement with the median shift,
+#: and at most ``ZERO_SUPPORT_MAX`` of them in agreement with no shift.
+MOVE_SUPPORT_MIN = 0.6
+ZERO_SUPPORT_MAX = 0.2
+
+
+@dataclass(frozen=True, slots=True)
+class _CameraDecision:
+    state: MovementValue
+    shift: tuple[float, float] | None
+    reason: str | None
+
+
+def _camera_decision(
+    cam: str,
+    cp: _CameraPatches,
+    *,
+    move_threshold_px: float,
+    min_textured_patches: int,
+    min_matched_patches: int,
+) -> _CameraDecision:
+    if cp.in_region == 0:
+        return _CameraDecision("not_known", None, f"no_background_region_{cam}")
+    if cp.textured < min_textured_patches:
+        return _CameraDecision("not_known", None, f"no_texture_{cam}")
+    if len(cp.patches) < min_matched_patches:
+        return _CameraDecision("not_known", None, f"few_matched_patches_{cam}")
+    dxs = [p.dx for p in cp.patches if p.dx is not None]
+    dys = [p.dy for p in cp.patches if p.dy is not None]
+    known_x = len(dxs) >= MIN_AXIS_PATCHES
+    known_y = len(dys) >= MIN_AXIS_PATCHES
+    mx = float(np.median(dxs)) if known_x else 0.0
+    my = float(np.median(dys)) if known_y else 0.0
+    shift = (mx, my)
+    if math.hypot(mx, my) >= move_threshold_px:
+        # A movement of the unit shifts all the background the same way. A patch is
+        # informative if its known components tell the median shift from no shift.
+        agree_move = agree_zero = other = 0
+        for p in cp.patches:
+            comps = [
+                (v, m)
+                for v, m, k in ((p.dx, mx, known_x), (p.dy, my, known_y))
+                if v is not None and k
+            ]
+            if not comps or all(abs(m) < 2.0 * AGREE_PX for _v, m in comps):
+                continue
+            if all(abs(v - m) <= AGREE_PX for v, m in comps):
+                agree_move += 1
+            elif all(abs(v) <= AGREE_PX for v, _m in comps):
+                agree_zero += 1
+            else:
+                other += 1
+        n = agree_move + agree_zero + other
+        if (
+            agree_move >= min_matched_patches
+            and agree_move >= MOVE_SUPPORT_MIN * n
+            and agree_zero <= ZERO_SUPPORT_MAX * n
+        ):
+            return _CameraDecision("moved", shift, None)
+        return _CameraDecision("not_known", shift, f"inconsistent_shift_{cam}")
+    if not (known_x and known_y):
+        axes = "".join(a for a, k in (("x", known_x), ("y", known_y)) if not k)
+        return _CameraDecision("not_known", shift, f"no_unique_shift_{axes}_{cam}")
+    return _CameraDecision("not_moved", shift, None)
 
 
 def _mismatch_reasons(
@@ -304,9 +405,11 @@ def check_movement(
 ) -> MovementCheckResult:
     """Detect camera/unit movement from static background texture (V3-T6).
 
-    Returns ``"moved"`` when any camera sees a consistent background shift ``>= 4.0 px``
-    (well below a 0.5 deg turn/tilt ~11.6 px at nominal focal length), ``"not_moved"`` when
-    textured background confirms alignment, or ``"not_known"`` when background lacks texture.
+    Returns ``"moved"`` when a camera sees a consistent background shift ``>= 4.0 px`` (a
+    0.5 deg turn or tilt gives about 12 px) and no camera clearly sees no shift,
+    ``"not_moved"`` when the textured background confirms the alignment along both axes, else
+    ``"not_known"`` with the reasons (vision-design.md section 6.8: the decision of one camera,
+    the agreement of the patches and of the two cameras).
 
     Optional arguments (vision-design.md section 6.8):
 
@@ -342,7 +445,7 @@ def check_movement(
         return result("not_known", mismatch)
 
     notes: list[str] = []
-    saw_known_stationary = False
+    states: dict[str, MovementValue] = {}
     for cam in CAMERAS:
         ref = reference_images.get(cam)
         cur = current_images.get(cam)
@@ -359,21 +462,35 @@ def check_movement(
             region_out[cam] = "geometry"
         else:
             region_out[cam] = "fixed"
-        tex, matched, shift = _single_camera_shift(ref, cur, region)
-        textured_out[cam] = tex
-        matched_out[cam] = matched
-        if shift is not None:
-            shifts_out[cam] = shift
+        cp = _camera_patches(ref, cur, region)
+        textured_out[cam] = cp.textured
+        matched_out[cam] = len(cp.patches)
+        dec = _camera_decision(
+            cam,
+            cp,
+            move_threshold_px=move_threshold_px,
+            min_textured_patches=min_textured_patches,
+            min_matched_patches=min_matched_patches,
+        )
+        if dec.shift is not None:
+            shifts_out[cam] = dec.shift
+        if dec.reason:
+            notes.append(dec.reason)
+        states[cam] = dec.state
 
-        if tex < min_textured_patches:
-            continue
-        if matched >= min_matched_patches and shift is not None:
-            dist = math.hypot(shift[0], shift[1])
-            if dist >= move_threshold_px:
-                return result("moved", notes)
-            saw_known_stationary = True
-
-    return result("not_moved" if saw_known_stationary else "not_known", notes)
+    moved = [c for c, s in states.items() if s == "moved"]
+    still = [c for c, s in states.items() if s == "not_moved"]
+    # A movement of the unit moves both cameras. A camera that sees clearly no shift (less than
+    # half of the threshold) contradicts a camera that sees a movement. A shift between half the
+    # threshold and the threshold does not contradict (a small turn near the threshold).
+    clearly_still = [
+        c for c in still if math.hypot(*shifts_out.get(c, (0.0, 0.0))) < 0.5 * move_threshold_px
+    ]
+    if moved and clearly_still:
+        return result("not_known", [*notes, "cameras_disagree"])
+    if moved:
+        return result("moved", notes)
+    return result("not_moved" if still else "not_known", notes)
 
 
 def evaluate_record_movement(
