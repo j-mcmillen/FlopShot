@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tiers
 
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.transport import TcpTransport
@@ -17,6 +18,16 @@ from flopshot.sim import SimServer
 
 # The Qt tests (test_ui_*) run without a screen, also on the Windows runner of CI.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Gives the marker ``light`` to each test of the light list (``tests/tiers.py``; README,
+    section "The tiers of the tests"). ``pytest -m light`` runs only these tests."""
+    light = tiers.light_ids()
+    for item in items:
+        if tiers.node_id(item.nodeid) in light:
+            item.add_marker(pytest.mark.light)
+
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2]

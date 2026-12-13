@@ -842,7 +842,32 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
     uv run ruff check
     uv run ruff format --check
 
-GitHub Actions does the same checks on Windows for each pull request that changes this folder.
+`uv run pytest` runs all tests. On one computer that takes 35 minutes or more, so the tests have three tiers.
+
+### The tiers of the tests
+
+| Tier | Command | What it runs | When |
+| --- | --- | --- | --- |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and at least the 3 fastest tests of each test file. Approximately 2000 tests. | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
+| Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
+
+The test files of the changes of your branch against `main`:
+
+    uv run python tests/tiers.py select --base origin/main
+
+The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). A change of a document selects no test. The top of `tests/tiers.py` gives the complete rules.
+
+The selection does not see an import by name at run time or a subprocess. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
+
+The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
+
+    uv run pytest --junitxml=full.xml
+    uv run python tests/tiers.py times --junit full.xml
+
+A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
+
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder. The job `checks` is the result of all of them.
 
 ## Rules for the code
 
