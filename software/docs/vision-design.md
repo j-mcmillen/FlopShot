@@ -1979,6 +1979,33 @@ The milestone "Reference data: Rapsodo MLM2PRO comparison" (issues #138 and #140
 - A test that runs `analyse_record` and the writer on a copy of the example session. It examines that the files of the record have the same content and time as before (except the new result file), and that no file goes into a `.partial` folder.
 - A test of the error formulas of `errors.py` against a Monte Carlo simulation with fixed seeds (section 9).
 
+### 12.7 Comparison report (task V6-T4)
+
+The comparison report shows how well the images and the radar agree (issue #97). It is the command `flopshot-compare` (module `flopshot.dataset.comparison`; `software/host/README.md` gives the options and the columns).
+
+    flopshot-compare SESSION [SESSION ...] [--out DIR] [--mic-distance-m M] [--utc TEXT]
+
+Rules:
+
+- **Files only.** The report reads `session.json`, `shot.json` of each shot record and the best analysis result of each shot record (shot record format, section 12.2, `flopshot.storage.results.best_result`). It calls no analysis step and does not read `truth.json`. The module does not import the analysis package itself; the process loads it all the same, through `flopshot.dataset` and `core.checks` (`core.ballfind` imports `analysis.detect`). It examines the result with `check_analysis_object`; a result that does not agree with the format is not used. A file of a later `format_version` is not read; the note of the record tells it. The note of a file that cannot be read has the file name and the type of the error only: the text of the error can contain the path of a user folder.
+- **No write into a session.** The report takes no session lock and writes nothing into a session folder: the hashes of the synthetic shot sets depend on the files of the sessions. The default report folder is `./comparison`. A report folder in a session folder is refused.
+- **The values.** The speeds come from `shot` and `radar` of the result, the differences from `comparison` (shot record format, section 12.7). The report does not calculate a difference of the speeds again: a difference that the analysis did not give (a status `"none"`) stays empty.
+- **The times.** `mic_us` and `radar_us` come from the controller record of `shot.json`. The report calculates only these values:
+  - `sound_delay_us` = `--mic-distance-m` / 343 m/s (default 1.0 m, the app constant `MIC_DISTANCE_M`);
+  - `mic_impact_us` = `mic_us` - `sound_delay_us`;
+  - `mic_difference_us` = `times.mic_difference_us` of the result, or, if it is null, `impact_us` - `mic_impact_us`. When the value of the result is used, the note tells it: the analysis used its own sound delay, thus the value can differ from `impact_us` - `mic_impact_us` of the same row;
+  - `radar_lead_us` = `impact_us` - `radar_us` (positive: the radar detection is before the impact). `radar_us` is the end of the last radar block of the detection, in steps of about 5 ms (controller link, section 4.3). Thus `radar_lead_us` is the lead of the trigger before the impact, not a comparison of two impact times. A radar impact time has no field in `analysis.json` (a decision for the owner);
+  - `first_flash_us` = the smallest flash start of the frames of `shot.json`.
+- **The summary.** For each session and for all sessions: the number of values, the mean, the sample standard deviation, the median, the 95th percentile of the absolute values, the minimum and the maximum of `radar_club_difference`, `radar_ball_difference`, `mic_difference_us` and `radar_lead_us`. The statistics of the two speed differences use only the rows whose value from the images has the status `"measured"` (as the benchmark); `n_estimated` gives the rows with an `"estimated"` image value that are left out. The columns: `session`, `shots`, `with_result`, `quantity`, `n`, `n_estimated`, `mean`, `sd`, `median`, `p95_abs`, `min`, `max`. The SD of equal values is exactly 0.
+- **The files.** `comparison_shots.csv` (one row for each shot record), `comparison_summary.csv`, and `comparison.html`: one page with inline CSS and SVG, no script, light and dark colours. It has a chart of the image speed against the radar speed (club and ball, with the line of equal values) and a chart of `mic_difference_us`. A quantity without a value shows the text "no value". The CSV files are UTF-8 with a byte order mark (as the statistics CSV). A number in a CSV file has 6 significant digits. A controller time has its full value: 6 significant digits give only 100 us at 3·10^7 us. `--utc` gives a fixed time, so that two runs give the same bytes.
+- **Exit status** (the same values as `flopshot-analyse`): 0 when each shot record has a result that can be read; 1 when the files are written, but a shot record has no result that can be read; 2 for a bad argument; 3 when a session folder cannot be read.
+
+Limits:
+
+- The synthetic sessions give no radar values: the signal of the simulated radar is a constant tone, and the radar step gives no speed for it. Thus the radar part of a report of a synthetic session is empty until the simulator has a physical radar signal.
+- `times.mic_difference_us` is null while the analysis has no sound delay. Then the report calculates the value from `shot.json` with `--mic-distance-m`.
+- The report is a command only. A view in the capture app is a later decision of the owner.
+
 ## 13. Left-handed players
 
 This design is for right-handed players only. For a left-handed player, the unit is on the other side of the ball and the ball moves in the other direction in the image ([coordinate frames](vision-frames.md), section 13). The associate step, the search for the ball at rest, the club step and the nominal orientation must then take the direction from the hand of the player of the session, not from a fixed value. The other steps do not change.
