@@ -204,8 +204,9 @@ def test_core_session_calibration_gate_and_movement_warning(
     rig.session.end()
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
-    from ui_rig import UiRig, qt_objects_end_in_the_ui_thread  # noqa: F401
+    from ui_rig import UiRig
 
     from flopshot.core.outputs import CalibrationStatusEvent
     from flopshot.ui.calibration_window import CalibrationWindow
