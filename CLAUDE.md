@@ -82,10 +82,34 @@ and confirmed it on 11 December 2026. A small correction or a documentation chan
 6. **Corrections.** Agents make the corrections on the same branch. Post the report of the fix
    agent as a comment on the pull request: each finding, what was changed, and what was not changed.
 7. **Final check.** The main session runs the tests and the checks of the reviewer on the corrected
-   branch. Before it tells that the pull request is ready, it makes sure that the branch contains
-   the current `main`: a green check can be from an old base.
+   branch. For the capture app, the tests are the tier "Light" and the tier "Changed" (the test
+   files that the change selects), see "The tiers of the tests" in `software/host/README.md`. The
+   tier "Full" runs each day on GitHub; run it by hand only when a change is wide. Before the main
+   session tells that the pull request is ready, it makes sure that the branch contains the current
+   `main`: a green check can be from an old base.
 8. **Report.** There is one round of corrections. If the final check finds a fault after that round,
    do not start a second round. Write the fault in the pull request description and tell your user.
+
+## Work with more than one build agent at the same time
+
+The owner decided this on 13 December 2026, after a trial. Use it when the work has 3 or more parts
+that can be made apart. For smaller work, one build agent is sufficient.
+
+- Each agent has its own worktree and its own branch. The main session gives each agent a group of
+  files. Two agents do not change the same file. If an agent must change a file of another group,
+  it changes as little as possible and tells it in its report.
+- **Contract first.** If the parts share an interface (a function, a file format, a record field),
+  the main session writes that interface down before the agents start, and gives it to each agent.
+- **Push after each part.** Each agent commits and pushes its branch after each working part. This
+  rule has no exception: a lost session must not lose more than one part.
+- The main session joins the branches into the branch of the pull request, one after the other. It
+  resolves the conflicts and runs the tests of the joined state. A part that needs the work of
+  another part (for example the caller of a new function) is made after the join, as a join step.
+- The review is on the joined state, by one agent or by more than one agent with different angles.
+  The rules of the flow do not change: a reviewer never built a part of the feature, there is one
+  round of corrections, and each report is a comment that tells who wrote it.
+- A time or a number that an agent measured while other agents used the computer is possibly
+  wrong. The report tells the load, and the main session measures the important numbers again.
 
 ## Rules that go with the flow
 
