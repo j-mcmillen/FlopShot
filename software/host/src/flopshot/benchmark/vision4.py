@@ -1035,14 +1035,16 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
                 if c is None:
                     lines.append(CheckLine("3", False, f"{profile} {d:.2f} m {name}: no shots"))
                     continue
-                text = (
-                    f"{profile} {d:.2f} m {name}: the flash count is a cause in {c.rival} of "
-                    f"{n} shots, {allowed} permitted"
-                )
                 if c.not_known:
-                    text += (
-                        f" ({c.not_known} failed shots with few_ball_images have no reasons: "
-                        f"the file has no column {REASONS_COLUMN})"
+                    text = (
+                        f"{profile} {d:.2f} m {name}: the flash count as a cause is not known: "
+                        f"{c.not_known} failed shots with few_ball_images have no reasons (the "
+                        f"file has no column {REASONS_COLUMN})"
+                    )
+                else:
+                    text = (
+                        f"{profile} {d:.2f} m {name}: the flash count is a cause in {c.rival} "
+                        f"of {n} shots, {allowed} permitted"
                     )
                 lines.append(CheckLine("3", c.rival <= allowed and not c.not_known, text))
     return lines
