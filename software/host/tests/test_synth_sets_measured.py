@@ -43,7 +43,12 @@ from flopshot.synth.sets.manifest import (
     read_json,
     spec_digest,
 )
-from flopshot.synth.sets.profiles import Profile, unit
+from flopshot.synth.sets.profiles import (
+    SAFETY_FLASHES_MAX,
+    SAFETY_PERIOD_MIN_US,
+    Profile,
+    unit,
+)
 from flopshot.synth.study.arrangement import TEE_MARGIN_M, common_view_x, place_rig
 from flopshot.synth.truth import read_truth, rig_from_json
 
@@ -93,6 +98,47 @@ def test_a_measured_profile_has_the_flash_pattern_of_its_study_profile(
             assert x.shot == y.shot
             assert x.pattern.offsets() == y.pattern.offsets()
             assert x.pattern.first_us == y.pattern.first_us
+
+
+@pytest.mark.parametrize(("name", "like"), list(MEASURED.items()))
+def test_a_set_of_full_swings_has_the_shots_and_patterns_of_the_study_profile(
+    name: str, like: str
+) -> None:
+    """All the shots of ``full-irons`` (size ``full``, 100 shots, the three distances; the plan
+    only, no render): the shot data and the flashes are those of the profile with the same
+    pattern. The cameras do not change them."""
+    for d in DISTANCES_M:
+        (a,) = jobs(sets=["full-irons"], profiles=[name], size="full", distances=[d])
+        (b,) = jobs(sets=["full-irons"], profiles=[like], size="full", distances=[d])
+        items, others = a.spec().items, b.spec().items
+        assert len(items) == SETS["full-irons"].counts["full"]
+        for x, y in zip(items, others, strict=True):
+            assert x.shot == y.shot
+            assert x.pattern.offsets() == y.pattern.offsets()
+            assert x.pattern.first_us == y.pattern.first_us
+            assert x.pattern.width_us == y.pattern.width_us
+
+
+@pytest.mark.parametrize("name", list(MEASURED))
+def test_the_patterns_of_difficult_out_are_in_the_safety_range(name: str) -> None:
+    """The set ``difficult-out`` depends on the view of the cameras (more flashes, then a
+    longer time between the flashes, until a ball image leaves an image). Thus its patterns
+    with the measured unit are not exactly those of the study profile. Each pattern (size
+    ``full``, the three distances; the plan only) must be in the range of docs/safety.md
+    section 2.4: 8 flashes or fewer, 1500 us or more between two flashes."""
+    prof = PROFILES[name]
+    for d in DISTANCES_M:
+        todo = jobs(sets=["difficult-out"], profiles=[name], size="full", distances=[d])
+        shots = 0
+        for job in todo:
+            for item in job.spec().items:
+                offsets = item.pattern.offsets()
+                where = (job.key, shots)
+                assert prof.count <= len(offsets) <= SAFETY_FLASHES_MAX, where
+                assert min(np.diff(offsets)) >= SAFETY_PERIOD_MIN_US, where
+                assert min(np.diff(offsets)) >= prof.period_us, where
+                shots += 1
+        assert shots == SETS["difficult-out"].counts["full"]
 
 
 def test_the_manifest_entry_tells_the_unit_and_the_source() -> None:
