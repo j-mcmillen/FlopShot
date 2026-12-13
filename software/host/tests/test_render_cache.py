@@ -561,7 +561,10 @@ def test_writers_at_the_same_time_leave_a_good_file(tmp_path: Path) -> None:
     kept = cache.load(key)
     assert kept is not None and any(np.array_equal(kept, a) for a in arrays)
     assert [p.name for p in cache.path(key).parent.iterdir()] == [f"{key}.bin"]
-    assert cache.counts.written == 40
+    # On Windows a rename onto a file that a different thread replaces at that moment is
+    # refused: that write is dropped (its temporary file is removed), and the file of the
+    # other thread stays. On Linux each of the 40 renames is done.
+    assert 1 <= cache.counts.written <= 40
 
 
 def test_a_run_that_writes_leaves_the_mark_for_the_workflow(
