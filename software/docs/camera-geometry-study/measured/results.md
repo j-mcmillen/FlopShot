@@ -8,7 +8,7 @@ All numbers are calculations on a model and on synthetic images. They are not me
 
 The measured values are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. The camera calibration of the app will replace them, and these tables must then be made again.
 
-**This run is not complete. Stages that are not in these tables: rendered_2-6-1750_centre, rendered_2-6-1750_enclosure, rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
+**This run is not complete. Stages that are not in these tables: rendered_2-6-1750_centre, rendered_2-5-2000_centre, rendered_2-5-2000_enclosure, fixture_rendered_centre, fixture_rendered_enclosure, rest_2-6-1750, rest_2-5-2000, spread.**
 
 ## Summary (measured)
 
@@ -28,6 +28,8 @@ Each value comes from the table that the item names.
 | 2+6@1750: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.71 |
 | 2+6@1750: largest sigma_c px, distances all (sigma_c_max) | 0.35 |
 | 2+6@1750: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.35 |
+| 2+6@1750, strobe enclosure: spread of a moving ball centre px (rendered_centres, all distances) | 0.167 |
+| 2+6@1750, strobe enclosure: strobe energy for 220 DN at 0.5 m (e_per_us_at_ref) | 626.3 |
 | 2+5@2000: largest part of a target, sigma_c 0.25 px (accuracy_worst) | 0.84 |
 | 2+5@2000: largest sigma_c px, distances all (sigma_c_max) | 0.30 |
 | 2+5@2000: largest sigma_c px, distances 0.5 and 0.7 (sigma_c_max) | 0.30 |
@@ -242,6 +244,54 @@ The largest distance of the grid 0.50 m to 1.00 m at which the target passes, wi
 | 2+5@2000 | 0.25 | 1.00 | 1.00 | 0.75 |
 | 2+5@2000 | 0.5 | 1.00 | 1.00 | <0.50 |
 
+## Rendered moving ball images (measured): centre error of the reference estimator at each distance
+
+File: `rendered_centres.csv`.
+
+spread: the pooled standard deviation of the x and y errors about the mean of each camera and shot class. bias_x, bias_y: the mean error of each camera (both classes). bias_r: the mean radius error. As table pattern_rendered_centres of the design.
+
+| plan | strobe | distance_m | images | spread_px | bias_x_a_px | bias_x_b_px | bias_y_a_px | bias_y_b_px | bias_r_px |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | enclosure | 0.5 | 314 | 0.222 | 1.033 | -0.695 | 1.061 | 0.834 | -1.141 |
+| 2+6@1750 | enclosure | 0.6 | 333 | 0.143 | 0.721 | -0.548 | 0.736 | 0.600 | -0.884 |
+| 2+6@1750 | enclosure | 0.7 | 365 | 0.128 | 0.451 | -0.319 | 0.533 | 0.390 | -0.676 |
+
+## Rendered moving ball images (measured): bias and spread of the centre (reference estimator)
+
+File: `rendered_summary.csv`.
+
+bias: the mean error (the estimated circle centre minus the true circle centre in the raw image; with lens distortion the true circle is the circle of the distorted outline). std: the standard deviation about the bias. psf: the lens blur for one focus at 0.583 m and F2.0 with the focal length of the unit. strobe `centre`: between the cameras, 0.05 m above the baseline (the strobe of the design tables). `enclosure`: 0.10 m below the centre of the baseline (the strobe board of the enclosure). `centre-wide`: `centre` with a flash width of 12 us x (D / 0.5)^2. For each strobe position the brightest moving ball pixel is 220 DN at 0.5 m without noise; the energy is the same at all distances.
+
+| plan | strobe | distance_m | shot_class | camera | n | bias_x_px | bias_y_px | bias_r_px | std_x_px | std_y_px | std_r_px | peak_dn | mean_dn | psf_px |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | enclosure | 0.5 | driver | a | 59 | 1.01 | 1.06 | -1.27 | 0.28 | 0.15 | 0.13 | 231 | 155 | 0.31 |
+| 2+6@1750 | enclosure | 0.5 | driver | b | 63 | -0.68 | 0.89 | -1.06 | 0.38 | 0.10 | 0.19 | 231 | 154 | 0.31 |
+| 2+6@1750 | enclosure | 0.5 | short_iron | a | 96 | 1.05 | 1.06 | -1.24 | 0.14 | 0.15 | 0.07 | 228 | 156 | 0.31 |
+| 2+6@1750 | enclosure | 0.5 | short_iron | b | 96 | -0.70 | 0.80 | -1.02 | 0.31 | 0.14 | 0.17 | 230 | 156 | 0.31 |
+| 2+6@1750 | enclosure | 0.6 | driver | a | 73 | 0.69 | 0.75 | -0.94 | 0.15 | 0.10 | 0.08 | 160 | 108 | 0.24 |
+| 2+6@1750 | enclosure | 0.6 | driver | b | 68 | -0.49 | 0.60 | -0.81 | 0.31 | 0.12 | 0.18 | 161 | 110 | 0.24 |
+| 2+6@1750 | enclosure | 0.6 | short_iron | a | 96 | 0.75 | 0.72 | -0.93 | 0.06 | 0.11 | 0.04 | 158 | 110 | 0.24 |
+| 2+6@1750 | enclosure | 0.6 | short_iron | b | 96 | -0.59 | 0.60 | -0.85 | 0.15 | 0.08 | 0.08 | 157 | 111 | 0.24 |
+| 2+6@1750 | enclosure | 0.7 | driver | a | 93 | 0.43 | 0.56 | -0.73 | 0.10 | 0.13 | 0.06 | 118 | 79 | 0.31 |
+| 2+6@1750 | enclosure | 0.7 | driver | b | 80 | -0.24 | 0.38 | -0.59 | 0.27 | 0.08 | 0.15 | 117 | 81 | 0.31 |
+| 2+6@1750 | enclosure | 0.7 | short_iron | a | 96 | 0.47 | 0.51 | -0.71 | 0.08 | 0.13 | 0.06 | 115 | 82 | 0.31 |
+| 2+6@1750 | enclosure | 0.7 | short_iron | b | 96 | -0.38 | 0.40 | -0.65 | 0.09 | 0.05 | 0.05 | 116 | 82 | 0.31 |
+
+## Rendered shots (measured): shot values from the reference estimator (end to end)
+
+File: `rendered_e2e.csv`.
+
+Only the flashes after the launch are rendered. The centres of the reference estimator, the correction of the sphere image (vision-design 8.3 step 1; with lens distortion the inversion of the analysis, `flopshot.analysis.geometry.sphere_from_circles`), the triangulation and the fit with the true lens of each camera. 16 shots for each row. No calibration terms (the true aim and level, no error of the camera calibration).
+
+| plan | strobe | distance_m | shot_class | shots | mean_used | speed_mean_pct | speed_std_pct | speed_p95_pct | vla_mean_deg | vla_std_deg | vla_p95_deg | hla_mean_deg | hla_std_deg | hla_p95_deg |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2+6@1750 | enclosure | 0.5 | driver | 16 | 3.7 | -0.303 | 0.027 | 0.338 | 0.002 | 0.008 | 0.017 | -0.012 | 0.030 | 0.064 |
+| 2+6@1750 | enclosure | 0.5 | short_iron | 16 | 6.0 | -0.273 | 0.019 | 0.300 | 0.009 | 0.006 | 0.018 | 0.038 | 0.021 | 0.069 |
+| 2+6@1750 | enclosure | 0.6 | driver | 16 | 4.2 | -0.195 | 0.032 | 0.235 | 0.002 | 0.004 | 0.007 | -0.027 | 0.020 | 0.060 |
+| 2+6@1750 | enclosure | 0.6 | short_iron | 16 | 6.0 | -0.222 | 0.009 | 0.234 | 0.012 | 0.005 | 0.018 | 0.027 | 0.015 | 0.055 |
+| 2+6@1750 | enclosure | 0.7 | driver | 16 | 5.0 | -0.119 | 0.021 | 0.147 | 0.006 | 0.005 | 0.012 | -0.001 | 0.024 | 0.045 |
+| 2+6@1750 | enclosure | 0.7 | short_iron | 16 | 6.0 | -0.155 | 0.017 | 0.179 | 0.014 | 0.006 | 0.023 | 0.045 | 0.025 | 0.080 |
+
 ## Monte Carlo of the two patterns (measured): each case
 
 File: `accuracy.csv`.
@@ -249,3 +299,9 @@ File: `accuracy.csv`.
 10000 trials each, with the calibration terms (aim and level 0.1 degree). p95: the 95th percentile of the absolute error. Targets (Vision 4): speed 1 %, VLA 0.5 degree, HLA 0.5 degree for 95 of 100 shots. mean_used: the mean number of images in the fit. The centre error sigma_c is in the raw image (with the lens distortion); the triangulation uses the lens of each camera without an error of the camera calibration.
 
 120 rows (CSV file only).
+
+## Rendered moving ball images (measured): the error of each centre
+
+File: `rendered_images.csv`.
+
+1012 rows (CSV file only).
