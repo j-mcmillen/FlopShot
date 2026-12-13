@@ -169,6 +169,20 @@ def test_full_ball_in_image_without_distortion_is_the_margin_rule() -> None:
     assert (float(xs[idx[0]]), float(xs[idx[-1]])) == common_view_x(p.rig, p.geometry)
 
 
+def test_the_monte_carlo_of_the_measured_unit_agrees_with_its_linear_model() -> None:
+    """As ``test_monte_carlo_agrees_with_the_linear_model`` of the design: the errors of the
+    Monte Carlo divided by the linear uncertainty (which uses the Jacobian with distortion)
+    have a standard deviation of 1."""
+    p = unit.get_unit("measured").placement(0.6)
+    r = simulate(p, unit.PLANS[1], SHOT_CLASSES[1], 0.25, trials=4000)
+    assert r.valid == r.trials
+    assert r.speed_norm_std == pytest.approx(1.0, abs=0.08)
+    assert r.hla_norm_std == pytest.approx(1.0, abs=0.08)
+    assert abs(r.hla_mean_deg) < 0.02 and abs(r.speed_mean_pct) < 0.02
+    # The seed has the label of the unit: the same numbers each time.
+    assert simulate(p, unit.PLANS[1], SHOT_CLASSES[1], 0.25, trials=4000) == r
+
+
 # ----------------------------------------------------------------- the units
 
 
@@ -324,7 +338,13 @@ def test_unit_design_gives_the_numbers_of_the_design_path(tmp_path: Path) -> Non
 def test_the_design_path_gives_the_committed_design_tables() -> None:
     """The design path (the nominal lens) still gives the numbers of the committed tables:
     the Monte Carlo of the two patterns (10 000 trials), the views, FX-1 and the fixture view.
-    The tables that need the renderer are not in this test (they take minutes)."""
+    The tables that need the renderer are not in this test (they take minutes). The files
+    have 6 digits and come from Linux: the comparison permits a difference in the last digit.
+    """
+
+    def same(text: str, value: float) -> bool:
+        return float(text) == pytest.approx(value, rel=2e-5, abs=2e-6)
+
     arr = run.OWNER_ARRANGEMENT
     committed = [
         r
@@ -345,22 +365,22 @@ def test_the_design_path_gives_the_committed_design_tables() -> None:
             aim_sigma_deg=run.AIM_SIGMA_DEG,
             level_sigma_deg=run.LEVEL_SIGMA_DEG,
         )
-        assert row["speed_p95_pct"] == _text(r.speed_p95_pct), row
-        assert row["vla_p95_deg"] == _text(r.vla_cal_p95_deg), row
-        assert row["hla_p95_deg"] == _text(r.hla_cal_p95_deg), row
-        assert row["mean_used"] == _text(r.mean_used), row
+        assert same(row["speed_p95_pct"], r.speed_p95_pct), row
+        assert same(row["vla_p95_deg"], r.vla_cal_p95_deg), row
+        assert same(row["hla_p95_deg"], r.hla_cal_p95_deg), row
+        assert same(row["mean_used"], r.mean_used), row
     views = [r for r in _csv(DESIGN_TABLES / "views.csv") if r["arrangement"] == arr.label]
     assert len(views) == 5
     for row in views:
         p = place(arr, float(row["distance_m"]))
         lo, hi = common_view_x(p.rig, p.geometry)
-        assert (row["common_x_min_m"], row["common_x_max_m"]) == (_text(lo), _text(hi))
-        assert row["view_centre_x_m"] == _text(p.view_centre_x_m)
+        assert same(row["common_x_min_m"], lo) and same(row["common_x_max_m"], hi)
+        assert same(row["view_centre_x_m"], p.view_centre_x_m)
     fx1 = [r for r in _csv(DESIGN_TABLES / "fixture_fx1.csv") if r["arrangement"] == arr.label]
     assert len(fx1) == 2
     for row in fx1:
         p = place(arr, float(row["distance_m"]))
-        assert row["fx1_px"] == _text(fx.fixture_accuracy(p.rig, p.geometry).fx1_px())
+        assert same(row["fx1_px"], fx.fixture_accuracy(p.rig, p.geometry).fx1_px())
     view = _csv(DESIGN_TABLES / "fixture_view.csv")
     ref = fx.arrangement_view_check(arr)
     assert len(view) == len(ref) == 36
@@ -370,8 +390,8 @@ def test_the_design_path_gives_the_committed_design_tables() -> None:
             _text(h),
             _text(s),
         )
-        assert row["min_gap_ratio"] == _text(v.min_gap_ratio)
-        assert row["min_edge_px"] == _text(v.min_edge_px)
+        assert same(row["min_gap_ratio"], v.min_gap_ratio)
+        assert same(row["min_edge_px"], v.min_edge_px)
 
 
 def test_unit_measured_quick_writes_tables_and_is_repeatable(tmp_path: Path) -> None:

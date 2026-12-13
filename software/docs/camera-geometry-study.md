@@ -804,6 +804,12 @@ From `software/host`:
 
 The command uses fixed seeds. The same command gives the same files. It takes approximately 20 minutes (2 processor cores). With the option `--cache <folder>`, the command keeps each stage in the folder. A new run with the same folder continues from the last stage that is complete. Thus the command can run in parts of a few minutes. The files are the same with and without the cache. Delete the folder after a change of the code. It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
 
+**The tables of the measured unit (issue #218).** From `software/host`:
+
+    uv run python -m flopshot.synth.study --unit measured --out ../docs/camera-geometry-study/measured --cache <folder> --jobs <processes>
+
+This command does not make the design tables again and does not change them. It runs the steps that apply to one fixed unit (the views, the fixture in the view, requirement FX-1, the Monte Carlo of the two flash patterns, the rendered images, the rendered fixture, the ball at rest and the calculation of the depth of the optical centre) for the measured lens and camera arrangement of `flopshot.synth.measured`. It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/measured/`. The seeds are fixed. Each stage is independent: with `--cache <folder>` a stage that is complete is kept and the tables are written after each stage, and `--jobs` runs the stages in more than one process (the files are the same for each number of processes). `--stage <name>` runs one stage; `--list-stages` gives the names. `--unit design` runs the same steps for the decided arrangement with the nominal lens; with the same seeds it gives the numbers of the design tables (test `test_unit_design_gives_the_numbers_of_the_design_path`).
+
 | Module | Contents |
 | --- | --- |
 | `flopshot/analysis/errors.py` | The formulas of vision-design section 9 |
@@ -817,9 +823,10 @@ The command uses fixed seeds. The same command gives the same files. It takes ap
 | `flopshot/synth/study/printed.py` | The printed numbers of the Vision 1 documents |
 | `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, the ball at rest, mount bar |
 | `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4), `step_pattern_rendered` and `step_rest` give sections 9.4 and 9.5 |
+| `flopshot/synth/study/unit.py` | The steps for one fixed unit (option `--unit`, issue #218): the measured unit of `flopshot/synth/measured.py`, or the decided arrangement with the nominal lens |
 | `flopshot/synth/study/detector.py` | The first detector on the images of three steps (option `--detector`, section 19) |
 
-The tests are in `software/host/tests/test_synth_study.py`. They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
+The tests are in `software/host/tests/test_synth_study.py` and `software/host/tests/test_synth_study_unit.py` (the steps for one fixed unit). They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
 
 ## 19. The first detector on the images of the study (issue #188)
 
