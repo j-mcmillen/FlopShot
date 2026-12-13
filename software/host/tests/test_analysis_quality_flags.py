@@ -20,6 +20,7 @@ import numpy as np
 import pytest
 from test_analysis_position import _association
 
+from flopshot.analysis import analyse_record, pipeline, record_input
 from flopshot.analysis.calibration import MovementStatus
 from flopshot.analysis.fit import fit
 from flopshot.analysis.geometry import ball_circles
@@ -46,6 +47,10 @@ from flopshot.analysis.types import (
     RadarValues,
     SpinResult,
 )
+from flopshot.storage.reader import read_session, read_shot
+from flopshot.synth.calibration import SyntheticCalibrationProvider
+from flopshot.synth.cli import full_swing_session
+from flopshot.synth.session import write_session
 from flopshot.synth.sets import profiles
 
 BS, VLA, HLA, CS, SR, SA = SHOT_KEYS
@@ -524,3 +529,75 @@ def test_with_club_and_the_flags_agree(shot):
     flags = _flags(shot, club=club)
     q3 = with_flags(q2, flags)
     assert q2.values[CS].status == q3.values[CS].status == "estimated"
+
+
+# ---------------------------------------------------------------- the pipeline
+
+
+@pytest.fixture(scope="module")
+def small(tmp_path_factory: pytest.TempPathFactory):
+    """(input, result) of one shot of a small synthetic session (320 x 200)."""
+    root = tmp_path_factory.mktemp("flags-small")
+    session = write_session(
+        full_swing_session(seed=21, shots=1, scale=0.25, distance_m=0.6, name="flags"), root
+    )
+    data = read_session(session.folder)
+    ref = data.records[0]
+    inp = record_input(data, ref.path, read_shot(ref.path), SyntheticCalibrationProvider())
+    return inp, analyse_record(inp)
+
+
+def test_the_pipeline_writes_the_flags_and_the_confidence(small):
+    _, res = small
+    q = res.quality
+    assert q.examined == FLAG_NAMES
+    names = [f.name for f in q.flags]
+    # The synthetic calibration: a session calibration on the mat, the movement check not run.
+    assert "movement_not_known" in names and "level_not_confirmed" in names
+    for k, v in q.values.items():
+        if v.status == "none":
+            assert v.confidence is None
+            continue
+        factor = 1.0
+        for f in q.flags:
+            if k in f.keys and f.name in ("movement_not_known", "level_not_confirmed"):
+                factor *= 0.95
+        assert 0.0 < v.confidence <= factor + 1e-12, k
+
+
+def test_a_microphone_time_that_is_possibly_late_is_not_evidence(small, monkeypatch):
+    # Open item 8 (vision-design.md section 14): mic_blank_us before mic_us.
+    inp, _ = small
+    seen: dict[str, list] = {"associate": [], "fit": [], "club": []}
+    real_associate, real_fit, real_club = pipeline.associate, pipeline.fit, pipeline.club
+
+    def associate(*args, **kwargs):
+        seen["associate"].append(kwargs.get("impact_us"))
+        return real_associate(*args, **kwargs)
+
+    def fit_spy(*args, **kwargs):
+        seen["fit"].append(kwargs.get("mic_impact_us"))
+        return real_fit(*args, **kwargs)
+
+    def club_spy(*args, **kwargs):
+        seen["club"].append(kwargs.get("mic_impact_us"))
+        return real_club(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "associate", associate)
+    monkeypatch.setattr(pipeline, "fit", fit_spy)
+    monkeypatch.setattr(pipeline, "club", club_spy)
+    rec = dict(inp.record.controller_record or {})
+    mic = 1_000_000.0
+    for blank, late in ((mic - 500.0, True), (mic + 500.0, False), (None, False)):
+        record = replace(
+            inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": blank}
+        )
+        assert pipeline.mic_possibly_late(record) is late
+        analyse_record(replace(inp, record=record, sound_delay_us=2915.0))
+        expected = None if late else mic - 2915.0
+        assert seen["associate"][-1] == expected
+        assert seen["fit"][-1] == expected
+        assert seen["club"][-1] == mic - 2915.0
+    assert pipeline.mic_possibly_late(None) is False
+    bad = replace(inp.record, controller_record={"mic_us": "x", "mic_blank_us": 1})
+    assert pipeline.mic_possibly_late(bad) is False

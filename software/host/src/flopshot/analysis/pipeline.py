@@ -530,6 +530,20 @@ def _club_notes(notes: dict[Camera, str], club_result: ClubResult) -> dict[Camer
     return out
 
 
+def mic_possibly_late(record: object) -> bool:
+    """True if the impact time from the microphone is possibly late (vision-design.md section
+    8.6 and open item 8 of section 14, task V4-T5): ``mic_blank_us`` of the controller record
+    is a number and ``mic_us`` is later. Firmware 0.6.0 ignored an edge of the microphone near
+    a flash before ``mic_us``: the impact sound possibly started in a blanked interval."""
+    rec = getattr(record, "controller_record", None)
+    if not isinstance(rec, Mapping):
+        return False
+    mic, blank = rec.get("mic_us"), rec.get("mic_blank_us")
+    if not (_finite_number(mic) and _finite_number(blank)):
+        return False
+    return float(mic) > float(blank)  # type: ignore[arg-type]
+
+
 def measured_spin(inp: AnalysisInput) -> SpinResult | None:
     """Step 7 from a marked ball (section 8.7.1, Vision 8 tasks V8-T2 and V8-T3): not yet.
 
@@ -584,6 +598,10 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
 
     radar = _radar(inp)
     impact = impact_from_microphone(record, inp.sound_delay_us) if record is not None else None
+    # Open item 8 (task V4-T5): a microphone time that is possibly late is not evidence of the
+    # launch time. The associate step and the fit do not get it; the club step keeps it for
+    # the comparison ``mic_difference_us``.
+    evidence = None if mic_possibly_late(record) else impact
     radar_speed = radar.ball_speed_mps if radar is not None else None
     radar_sigma = radar.ball_speed_sigma_mps if radar is not None else None
     association = associate(
@@ -592,7 +610,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         camera_cal,
         tee_zones=_zones(inp),
         radar_ball_speed_mps=radar_speed,
-        impact_us=impact,
+        impact_us=evidence,
         image_sizes=sizes,
         settings=settings,
         radar_ball_speed_sigma_mps=radar_sigma,
@@ -613,7 +631,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
         level,
         R_unit_fixture=nominal if session_cal is None else session_cal.R_unit_fixture,
         flashes=association.flashes,
-        mic_impact_us=impact,
+        mic_impact_us=evidence,
         radar=radar,
         settings=settings,
         scale_sigma_ratio=_scale_sigma(session_cal, positions.method),
@@ -706,5 +724,6 @@ __all__ = [
     "analyse_record",
     "detect_frames",
     "measured_spin",
+    "mic_possibly_late",
     "record_input",
 ]
