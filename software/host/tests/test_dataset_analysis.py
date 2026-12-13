@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import EXAMPLE
 from dataset_rig import (
+    ANALYSIS_JSON,
     add_analysis,
     add_missed,
     add_shot,
@@ -59,7 +60,7 @@ def test_example_record_has_its_shot_data() -> None:
         "ok",
         1,
         "live",
-        "0.5.0",
+        ANALYSIS_JSON["analysis_version"],
         "analysis.json",
     )
     assert d.cameras_used == ("a", "b") and not d.one_camera
@@ -429,7 +430,7 @@ def test_manifest_analysis() -> None:
         "ok",
         1,
         "live",
-        "0.5.0",
+        ANALYSIS_JSON["analysis_version"],
     )
     assert m["cameras_used"] == ["a", "b"] and m["error"] is None
     assert m["flags"] == ["movement_not_known", "level_not_confirmed"]

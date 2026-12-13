@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 from browser_rig import FakeEvents, FakeProxy, FakeSession
 from dataset_rig import (
+    ANALYSIS_JSON,
     ONE_CAMERA_RESULT,
     add_analysis,
     add_missed,
@@ -56,6 +57,9 @@ from flopshot.ui.browser_stats import (
     key_mean_text,
 )
 from flopshot.ui.browser_window import BrowserWindow
+
+EXAMPLE_VERSION = ANALYSIS_JSON["analysis_version"]
+"""The analysis version of the example result (it changes with the analysis)."""
 
 pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
@@ -133,7 +137,7 @@ def test_the_record_tab_shows_a_result_from_two_cameras(browser: Browser) -> Non
     panel = window.detail.shot_data
     assert panel.isVisible()
     assert panel.headline.text() == "Shot data: ok"
-    assert panel.source.text() == "analysis.json   run 1   live   analysis 0.5.0"
+    assert panel.source.text() == f"analysis.json   run 1   live   analysis {EXAMPLE_VERSION}"
     mph = 52.3 / MPS_PER_MPH
     assert panel.texts() == {  # all six keys; a speed in mph first, then in m/s
         "ball_speed_mps": f"{mph:.1f} mph (52.3 m/s) | measured",
@@ -462,7 +466,7 @@ def test_on_analysis_written_shows_the_new_shot_data(
     assert window.detail.summary.number == 4 and window._detail_state == "shown"
     assert panel.headline.text() == "Shot data: ok"
     assert panel.texts()["vla_deg"] == "17.8° | measured"
-    assert panel.source.text() == "analysis.json   run 1   live   analysis 0.5.0"
+    assert panel.source.text() == f"analysis.json   run 1   live   analysis {EXAMPLE_VERSION}"
     # The shot data came through ``update_summary``. The images were not read again and the
     # image widgets were not filled again.
     assert counts["update_summary"] > updates
