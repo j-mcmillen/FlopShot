@@ -54,16 +54,25 @@ def _frames(t: TeeRig, seconds: float, make: Callable[[int, bool, float], np.nda
             t.tick(ts)
 
 
+def _noise(img: np.ndarray, seed: int) -> np.ndarray:
+    """``img`` with camera noise (sigma 2, seed ``seed``), as 8-bit grey. In place (fewer
+    large temporary arrays); the result is the same as ``clip(rint(img + noise))``."""
+    noisy = np.random.default_rng(seed).normal(0.0, 2.0, img.shape)
+    noisy += img
+    np.rint(noisy, out=noisy)
+    np.clip(noisy, 0, 255, out=noisy)
+    return noisy.astype(np.uint8)
+
+
 def _scene(
     i: int, lit: bool, tt: float, *, room: float, depth: float, f: float, ball: bool, strobe: bool
 ) -> np.ndarray:
     k = 1.0 - depth * 0.5 * (1.0 + math.cos(2.0 * math.pi * f * tt))
-    img = np.full((H, W), room * k) + (15.0 if lit and strobe else 0.0)
+    img = np.full((H, W), room * k + (15.0 if lit and strobe else 0.0))
     if ball:
         level = room * 1.5 * k + (150.0 if lit and strobe else 0.0)
         cv2.circle(img, (322 * 16, 198 * 16), R * 16, level, -1, cv2.LINE_AA, 4)
-    img += np.random.default_rng(i).normal(0.0, 2.0, img.shape)
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    return _noise(img, i)
 
 
 CASES = [(0, 0.0, 100.0), (60, 0.1, 100.0), (60, 0.3, 120.0), (100, 0.1, 100.0)]
@@ -108,8 +117,7 @@ def _club_image(club_x: float | None, seed: int) -> np.ndarray:
         x0 = round(ball[0] - R - 10 - 60 - club_x)
         cv2.rectangle(img, (x0, ball[1] - 10), (x0 + 60, ball[1] + 28), 110.0, -1)
     cv2.circle(img, (ball[0] * 16, ball[1] * 16), R * 16, 160.0, -1, cv2.LINE_AA, 4)
-    img += np.random.default_rng(seed).normal(0.0, 2.0, img.shape)
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    return _noise(img, seed)
 
 
 def test_the_takeaway_does_not_close_the_gate_in_stream_mode(tmp_path: Path) -> None:

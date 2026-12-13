@@ -84,3 +84,16 @@ bool blank_mic_finish(blank_mic_t *b, bool any, int64_t start_us, int64_t end_us
     b->until_us = (any && end_us >= b->from_us) ? end_us : now_us;
     return false;
 }
+
+bool blank_mic_open(const blank_mic_t *b)
+{
+    return b->from_us != INT64_MAX && b->until_us == INT64_MAX;
+}
+
+bool blank_mic_end_call(blank_mic_t *b, bool any, int64_t start_us, int64_t end_us, int64_t now_us)
+{
+    if (!blank_mic_open(b)) {
+        return false;   /* no window, or a finished window: do not change it (blank_logic.h) */
+    }
+    return blank_mic_finish(b, any, start_us, end_us, now_us);
+}

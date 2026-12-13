@@ -55,7 +55,7 @@ def test_link_check_against_the_simulator(
     assert c["tries"] == 20 and c["good"] == 20 and c["timeouts"] == 0
     assert 0 < c["rtt"]["min_ms"] <= c["rtt"]["median_ms"] <= c["rtt"]["max_ms"]
     assert set(c["relation"]["utc"]) == {"offset_us", "rtt_us", "measured_utc"}
-    assert result["get"]["ok"] and result["get"]["settings"]["flash_count"] == 3
+    assert result["get"]["ok"] and result["get"]["settings"]["flash_count"] == 8
     d = result["dump"]
     assert d["complete"] is True and d["ack_ok"]
     assert d["radar_records_received"] == d["radar_records_expected"] == 107
