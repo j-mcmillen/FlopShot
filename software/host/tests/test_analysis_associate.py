@@ -251,8 +251,12 @@ def test_the_sphere_correction_is_needed_for_the_epipolar_check():
         # the launch at the time of the first flash, the ball at rest and the two images have
         # equal spaces: then the ball at rest fits as the image of flash 0.)
         ("default slow wedge", 3, 1500, 0, 0.15, 35.0, 0.0, 0.7),
-        ("study fast driver", 7, 2000, 1, 0.25, 70.0, 8.0, 0.7),
-        ("study slow wedge", 7, 2000, 1, 0.25, 30.0, 8.0, 0.5),
+        # The two flash patterns of the study (vision-design.md section 5.1): 8 flashes 1750
+        # us apart (profile ``study``) and 7 flashes 2000 us apart (``study-7``), 2 at rest.
+        ("study fast driver", 8, 1750, 1, 0.25, 70.0, 8.0, 0.7),
+        ("study slow wedge", 8, 1750, 1, 0.25, 30.0, 8.0, 0.5),
+        ("study-7 fast driver", 7, 2000, 1, 0.25, 70.0, 8.0, 0.7),
+        ("study-7 slow wedge", 7, 2000, 1, 0.25, 30.0, 8.0, 0.5),
     ],
 )
 def test_the_flash_numbers_the_ball_at_rest_and_the_pairs_are_correct(
@@ -389,9 +393,10 @@ def _relit(obs: list[BallObservation], rest_brightness: float, fall: float, **re
 
 
 def test_the_count_of_flashes_at_rest_uses_the_nearest_moving_image():
-    # Rendered study frames at 0.7 m (full driver records 6 and 19, full woods 8): the moving
-    # images had 80, 70, 60, 50 and the ball at rest 164 (2 flashes). The median gave 2.53, thus
-    # 3; the first (nearest) moving image gives 2.05.
+    # Rendered study frames at 0.7 m with the 7-flash pattern (full driver records 6 and 19,
+    # full woods 8; now the profile ``study-7``): the moving images had 80, 70, 60, 50 and the
+    # ball at rest 164 (2 flashes). The median gave 2.53, thus 3; the first (nearest) moving
+    # image gives 2.05. The scene below is a hand-made scene, not a profile.
     cal = calibration(8.0)
     sc = scene(6, 2000, 1, 30.0, rest=(-0.07, 0.05, 0.6))
     dets = [
@@ -412,8 +417,9 @@ def test_a_count_of_flashes_at_rest_that_is_not_exact_is_a_range():
         (2.5 * MOVING_BRIGHTNESS, {}, (2, 3)),
         # A saturated ball at rest: a lower limit only (up to all the flashes without an image).
         (2.1 * MOVING_BRIGHTNESS, {"saturated_fraction": 0.4}, (2, 2)),
-        # Rendered study frames at 0.5 m: 2 flashes, saturated, ratio 1.4 to 1.9. One flash does
-        # not saturate the moving images, thus 2 or more (round(1.5) gave 1 or 2).
+        # Rendered study frames at 0.5 m (the 7-flash pattern): 2 flashes, saturated, ratio
+        # 1.4 to 1.9. One flash does not saturate the moving images, thus 2 or more (round(1.5)
+        # gave 1 or 2).
         (1.45 * MOVING_BRIGHTNESS, {"saturated_fraction": 0.7}, (2, 2)),
     ):
         # The last image is out of the frame: the count is not limited to 2 by the flashes
@@ -561,15 +567,17 @@ def test_the_fuzz_gives_no_wrong_flash_number_without_the_flag():
     assert silent == []
 
 
+@pytest.mark.parametrize("profile", ["study", "study-7"])
 @pytest.mark.parametrize("split_radii", [rig.SPLIT_RADII, None])
-def test_a_merged_moving_image_beside_the_ball_at_rest_gets_its_flash_number(split_radii):
+def test_a_merged_moving_image_beside_the_ball_at_rest_gets_its_flash_number(split_radii, profile):
     # Detector 1.2.0 (section 7.3 step 10): the region of the ball at rest and the first image
     # after the impact (0.65 radii apart) gives a merged circle for each. The merged image is a
     # moving image with its larger uncertainty; the light of the overlap in the brightness of
     # the ball at rest does not count as one more flash at rest (the old step shifted the flash
     # numbers by one with the flag ``rival``). ``None``: one circle for the region (detector
-    # 1.1.0, or two centres too near).
-    shot = rig.Shot("study", 0.5, 48.28, 23.19, -4.99, 285.0, 2)
+    # 1.1.0, or two centres too near). The case of the review, on the two flash patterns (the
+    # first image after the impact is 285 us after the launch in the two: the same place).
+    shot = rig.Shot(profile, 0.5, 48.28, 23.19, -4.99, 285.0, 2)
     t, flashes, cal, _ = rig.truth(shot)
     dets, want = rig.perfect(t, cal, split_radii=split_radii)
     sizes = {c: (cal.cameras[c].width_px, cal.cameras[c].height_px) for c in ("a", "b")}
@@ -597,15 +605,16 @@ def test_one_flash_at_rest_at_the_launch_is_not_a_silent_moving_image():
         assert "launch-at-flash" in result.reasons
 
 
-def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
+@pytest.mark.parametrize("profile", ["study", "study-7"])
+def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone(profile):
     # Finding (2) of the fit build: a moving image some radii along the path was the ball at
     # rest. With a tee zone the ball at rest is in the zone (half a radius of margin); with
-    # the session calibration its height above the mat permits a ball at rest. Study profile
-    # at 0.5 m, with and without the ball at rest found.
+    # the session calibration its height above the mat permits a ball at rest. The two study
+    # patterns at 0.5 m, with and without the ball at rest found.
     rng = np.random.default_rng(5)
     for _ in range(12):
-        shot = rig.draw_shot(rng, "study")
-        shot = rig.Shot("study", 0.5, shot.speed_mps, shot.vla_deg, shot.hla_deg,
+        shot = rig.draw_shot(rng, profile)
+        shot = rig.Shot(profile, 0.5, shot.speed_mps, shot.vla_deg, shot.hla_deg,
                         shot.first_after_us, shot.before)  # fmt: skip
         t, flashes, cal, session = rig.truth(shot)
         zones = rig.tee_zones(t, rng)
@@ -624,10 +633,12 @@ def test_with_a_tee_zone_the_ball_at_rest_is_in_the_zone():
             assert rig.classify(result, dets, want)[0] != "silent", shot
 
 
-def test_the_step_is_correct_with_a_strong_lens_distortion():
-    # F4 of the review: the pairs and the lines use the exact inversion with distortion.
+@pytest.mark.parametrize("profile", ["study", "study-7"])
+def test_the_step_is_correct_with_a_strong_lens_distortion(profile):
+    # F4 of the review: the pairs and the lines use the exact inversion with distortion. The
+    # review found it with the 7-flash pattern; the property holds for the two patterns.
     for k1, dist_m in ((-0.12, 0.5), (-0.3, 0.7)):
-        shot = rig.Shot("study", dist_m, 45.0, 15.0, 3.0, 700.0, 2, dist=(k1, 0.05, 0.0, 0.0, 0.0))
+        shot = rig.Shot(profile, dist_m, 45.0, 15.0, 3.0, 700.0, 2, dist=(k1, 0.05, 0.0, 0.0, 0.0))
         (kind, wrong), result = _rig_run(shot)
         assert (kind, wrong) == ("correct", []), k1
         assert result.pairs and max(p.epipolar_px for p in result.pairs) < 0.05
@@ -720,11 +731,11 @@ def _best_time(run, limit_s: float, tries: int = 3):
     return result, best
 
 
-def _crowded_frame(layout: str, n: int, seed: int):
+def _crowded_frame(layout: str, n: int, seed: int, profile: str = "study"):
     """``n`` equal ball images between the ball at rest and the last image of a study shot at
-    0.5 m (8 flashes), in each camera, and the ball at rest: on the image line of the path
-    (``line``), or scattered 2 radii across it (``cloud``)."""
-    t, flashes, cal, session = rig.truth(rig.Shot("study", 0.5, 40.0, 15.0, 0.0, 700.0, 2))
+    0.5 m (``study``: 8 flashes; ``study-7``: 7 flashes), in each camera, and the ball at rest:
+    on the image line of the path (``line``), or scattered 2 radii across it (``cloud``)."""
+    t, flashes, cal, session = rig.truth(rig.Shot(profile, 0.5, 40.0, 15.0, 0.0, 700.0, 2))
     rng = np.random.default_rng(seed)
     dets = []
     for cam in ("a", "b"):
@@ -750,23 +761,32 @@ def _crowded_frame(layout: str, n: int, seed: int):
     return dets, flashes, cal, session, sizes
 
 
+@pytest.mark.parametrize("profile", ["study", "study-7"])
 @pytest.mark.parametrize(("layout", "n", "seed"), [("line", 9, 0), ("cloud", 9, 0)])
-def test_the_slowest_input_of_the_search_is_flagged_inside_its_time(layout, n, seed):
+def test_the_slowest_input_of_the_search_is_flagged_inside_its_time(layout, n, seed, profile):
     # The review of pull request #187 (probe ``adv2``): with the limits of settings 0.5.2 (900
     # nodes, 500 lines) the slowest input is not 16 images (the search stops at its limit
     # early) but 8 to 10 images on the image line or in a cloud near the path: the search
     # completes under 900 nodes and step 5 evaluates up to 500 lines. Measured on the
     # development PC with the session calibration: 1.03 s to 1.11 s (line, 9 images) and
     # 1.00 s to 1.02 s (cloud, 9 images); 0.2 s with the limits 400 and 300 of settings
-    # 0.5.1. The bound 4 s is a margin for a loaded test machine; the live target of the
-    # whole analysis is 2 s (vision-design.md section 8.2 step 3). The time is the best of up
-    # to 3 runs (``_best_time``). The result is flagged.
-    dets, flashes, cal, session, sizes = _crowded_frame(layout, n, seed)
-    result, seconds = _best_time(
-        lambda: associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session), 4.0
-    )
-    assert seconds < 4.0
-    assert result.ambiguous and "rival" in result.reasons
+    # 0.5.1. The live target of the whole analysis is 2 s (vision-design.md section 8.2 step
+    # 3). The bound is 4 s of CPU time of this process (``time.process_time``, not wall time:
+    # the load of other processes changes it less). Issue #190 measured these four cases on
+    # the development PC at 100 % load (5 runs each, CPU time): study 2.45 s to 2.89 s,
+    # study-7 2.14 s to 2.72 s. Thus the bound is a guard against a very large regression
+    # only: on a free computer it lets a slowdown of about 3.6 times through, and it would not
+    # have found the change from settings 0.5.1 to 0.5.2 (0.34 s to 0.52 s of CPU time at
+    # load with the limits of 0.5.1, the review of pull request #228). The result is flagged.
+    # The same input on the 7-flash pattern (``study-7``) is flagged too; on the line its
+    # reasons are ``launch-at-flash`` and ``unused-on-path``, not ``rival``.
+    dets, flashes, cal, session, sizes = _crowded_frame(layout, n, seed, profile)
+    start = time.process_time()
+    result = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
+    assert time.process_time() - start < 4.0
+    assert result.ambiguous and result.reasons
+    if profile == "study":
+        assert "rival" in result.reasons
 
 
 # ---------------------------------------------------------------- the flashes of a record
@@ -903,7 +923,7 @@ def test_the_analysis_input_has_the_defaults_of_section_6_4():
 
 def test_the_settings_have_the_benchmark_fields():
     s = AnalysisSettings()
-    assert SETTINGS_VERSION == "0.5.2"
+    assert SETTINGS_VERSION == "0.6.0"
     assert s.centre_sigma_floor_px > 0.0
     assert s.ambiguity_score > s.first_missing_penalty
     # A missed image and one more flash at rest are equally probable: equal penalties, thus
