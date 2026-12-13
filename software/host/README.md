@@ -485,11 +485,11 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 
 The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #89). The design, the two parts and the rules of the check are in `../docs/vision-design.md`, section 12.5.2. The committed report of the full run is `../docs/vision-benchmark-vision-4.md`.
 
-`run` makes the sessions of the shot sets of the part (full size, `flopshot.synth.sets`) in the work folder, runs the benchmark on each session (the real analysis, no result files) and writes the data tables into the data folder: `shots.csv` (one row for each shot), `cells.csv` (one row for each set, profile and distance) and `run.json` (the versions, the commit, the seeds, the times). A session that the index of the work folder (`sets.json`) has is not made again: a stopped run continues. `report` makes the Markdown report again from the data tables. `check` is the check of the targets.
+`run` makes the sessions of the shot sets of the part (full size, `flopshot.synth.sets`) in the work folder, runs the benchmark on each session (the real analysis, no result files) and writes the data tables into the data folder after each session: `shots.csv` (one row for each shot), `cells.csv` (one row for each set, profile and distance) and `run.json` (the versions, the commit, the seeds, the times, the number of sessions done). A session that the index of the work folder (`sets.json`) has with the same size, count and spec hash is not made again: a stopped run continues. Each session has its own folder `<work>/<size>-<count>-<spec hash>/`, thus a session of another count is not deleted. Only the main process reads and writes the index. `report` makes the Markdown report again from the data tables. `check` is the check of the targets.
 
 | Option | Meaning |
 | --- | --- |
-| `--part` | `ci` (the default): the first 2 shots of each set of full swings, 48 shots, the check of each pull request (91 s on 4 processes of the development PC, the sets included). `full`: all the shots of the sets of full swings and of the difficult sets (3000 shots for the two profiles and the two distances). |
+| `--part` | `ci` (the default): the first 2 shots of each set of full swings, 48 shots, the check of each pull request (on 4 processes of the development PC with other work at the same time, the sets included: see `../docs/vision-design.md`, section 12.5.2). `full`: all the shots of the sets of full swings and of the difficult sets (3000 shots for the two profiles and the two distances). |
 | `--profile`, `--distance` | The profiles and the distances. Default: `study,study-7` and `0.5,0.7`. |
 | `--set`, `--count` | Other sets and another number of shots of each set (for a partial run by hand). |
 | `--size` | `full` (the default). `ci` (320 x 200 pixels) is only for the tests of the command: the targets are for the full size. |
@@ -503,7 +503,7 @@ To make the committed report again (on the development PC with other work at the
 
     uv run flopshot-benchmark-v4 run --part full --work <empty folder> --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md --jobs 4
 
-The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (started by hand or once a week) and pushes the report to a new branch `benchmark/vision-4-<run number>`. A person opens the pull request.
+The workflow `.github/workflows/vision-benchmark.yml` does the same on GitHub (started by hand only; it has no schedule) and pushes the report to a new branch `benchmark/vision-4-<run number>`. A person opens the pull request.
 
 ### Analysis of a recorded session (flopshot-analyse)
 
