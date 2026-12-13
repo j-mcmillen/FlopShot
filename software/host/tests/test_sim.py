@@ -468,9 +468,9 @@ def test_replay_sends_the_received_lines_with_timing(make_client: ClientFactory)
             got += [i.line for i in drain(c.items) if isinstance(i, LineReceived)]
             time.sleep(0.01)
         assert got == expected
-        # 30.5 s of log at speed 20: 1.53 s (the lower limit is 95 % of it); a wide upper bound
-        # for CI.
-        assert 1.45 < elapsed < 15.0
+        # 30.5 s of log at speed 20: 1.53 s. The lower limit is 95 % of it. The upper limit is
+        # 4.9 times it (the same ratio as with speed 10 and 15 s), for a busy computer.
+        assert 1.45 < elapsed < 7.5
     finally:
         replay.close()
 
