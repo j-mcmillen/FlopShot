@@ -48,6 +48,34 @@ def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(trigger, "RESUME_S", 2.0)
 
 
+@pytest.fixture
+def quick_msmf_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same CAP_MSMF BGR frames from the fake, made in less CPU time.
+
+    FakeCapture._msmf_frame makes a BGR frame with np.dstack: about 6 ms for 1280x800. Then
+    the fake gives at most about 150 fps, and on a busy computer less than 108 fps (90 % of
+    120 fps): the verdict of the 120 fps mode becomes "slow". np.full gives the same frame
+    in about 2 ms (the CAP_DSHOW frames of the fake). The fixture checks that the two
+    frames are equal; the other output formats keep the code of the fake.
+    """
+    from fake_camera import FakeCapture
+
+    real = FakeCapture._msmf_frame
+    bgr_outputs = {fourcc_code("BGR3"), fourcc_code("RGB3")}
+
+    def quick(self: FakeCapture, level: int, marker: int) -> np.ndarray:
+        if not self.convert or self.output not in bgr_outputs:
+            return real(self, level, marker)
+        frame = np.full((self.height, self.width, 3), level, dtype=np.uint8)
+        frame[0, 0, :] = marker
+        return frame
+
+    check = FakeCapture(FakeDevice("check"), msmf=True)
+    check.width, check.height = 8, 5
+    assert np.array_equal(quick(check, 7, 3), real(check, 7, 3))
+    monkeypatch.setattr(FakeCapture, "_msmf_frame", quick)
+
+
 # The two camera models of models.py. Each fake camera gives frames only with the stream flag
 # of its model: the old code (stream mode = Focus Auto for each camera) fails the 0C45:636D
 # cases.
@@ -792,7 +820,17 @@ def _config(
     )
 
 
-def test_probe_end_to_end_with_fake_cameras(fast: None, tmp_path: Path) -> None:
+def one_mode_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One mode, no output format tests and no tests with two cameras: for the tests whose
+    failure comes in the control tests, after these measurements."""
+    monkeypatch.setattr(runner, "plan_modes", lambda _native: [PRIORITY_MODES[0]])
+    monkeypatch.setattr(runner, "FORMAT_TEST_MODES", ())
+    monkeypatch.setattr(runner, "DUAL_MODES", ())
+
+
+def test_probe_end_to_end_with_fake_cameras(
+    fast: None, quick_msmf_frames: None, tmp_path: Path
+) -> None:
     a, b = FakeDevice("a", speedup=10), FakeDevice("b", speedup=10)
     world = FakeWorld({"MSMF": {1: a, 0: b}, "DSHOW": {0: a, 1: b}})
     start = {"a": a.state(), "b": b.state()}
@@ -924,6 +962,7 @@ def test_probe_restores_controls_after_a_failure(
         raise RuntimeError("test failure")
 
     monkeypatch.setattr(ctl, "exposure_gain_test", broken_test)
+    one_mode_only(monkeypatch)
     config = _config(tmp_path, world, {"camera0": a, "camera1": b})
     config.backends = ["DSHOW"]
     results = runner.run_probe(config)
@@ -950,6 +989,7 @@ def test_probe_interrupted_sets_the_cameras_back_and_keeps_the_results(
         raise KeyboardInterrupt  # Ctrl+C
 
     monkeypatch.setattr(ctl, "exposure_gain_test", interrupted_test)
+    one_mode_only(monkeypatch)
     seen: dict[str, object] = {}
     real_final_restore = runner.Probe.final_restore
 
