@@ -70,6 +70,8 @@ jobs:
         env:
           FILES: ${{ matrix.files }}
           FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
+          # The tests of the tier "Full" only (the new render of the core set) run here.
+          FLOPSHOT_TESTS_TIER: full
         run: uv run pytest ($env:FILES -split ' ') --junitxml=junit.xml
       - name: Render cache (save)
         if: always() && hashFiles('software/host/.render-cache/written.txt') != ''
