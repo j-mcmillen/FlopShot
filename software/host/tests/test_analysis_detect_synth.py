@@ -323,6 +323,57 @@ def test_the_centre_error_of_a_fixture_ball_at_0_7_m_obeys_requirement_fx_1() ->
     assert _rms(err[:, :2]) <= FX1_LIMIT_PX
 
 
+#: Requirement FX-1 for the decided arrangement (b = 0.25 m, turned cameras) at 0.7 m
+#: (calibration-fixture-spec.md section 5.4, vision-design.md section 9.13, AC3).
+FX1_DECIDED_LIMIT_PX = 0.239
+
+
+@pytest.mark.parametrize("strobe_mode", ["centre", "enclosure"])
+def test_the_centre_error_of_a_fixture_ball_with_the_decided_arrangement_obeys_fx_1(
+    strobe_mode: str,
+) -> None:
+    # Issue #188, AC3: the arrangement of the camera geometry study (b250-toed, 0.7 m), the
+    # strobe of the study (0.05 m above the centre of the baseline) or of the enclosure
+    # (0.10 m below it), with the strobe energy of the study (220 DN at 0.5 m). One frame of
+    # one flash, with noise; the reference is the circle of the outline.
+    # This is not AC3 of vision-design.md section 9.13. AC3 uses the images of the study
+    # (python -m flopshot.synth.study --detector, table detector_fixture): 3 placements, the
+    # lens blur of the study, the mean of 8 frames, and the error of FX-1 (the centre after the
+    # correction of the sphere image against the image of the true centre). This test renders
+    # one placement with render_calibration_frames (seed 7, one frame), without the lens blur,
+    # and measures the circle against the outline circle. Neither has a sector for the seat.
+    from flopshot.synth.study import rendered
+    from flopshot.synth.study.arrangement import Arrangement, place
+    from flopshot.synth.study.montecarlo import FlashPlan
+
+    arrangement = Arrangement(0.25, "toed")
+    p = place(arrangement, 0.7)
+    plan = FlashPlan(2, 6, 1750)
+    energy = rendered.calibrate_strobe(place(arrangement, 0.5), strobe_mode, plan)
+    strobe = Strobe(
+        position_unit_m=rendered.strobe_position(p, strobe_mode),
+        e_per_us_at_ref=energy.e_per_us_at_ref,
+    )
+    fixture = make_fixture(p.geometry)
+    (frame,) = render_calibration_frames(
+        fixture, p.rig, first_us=1_000_000, frames=1, seed=7, strobe=strobe
+    )
+    pairs = []
+    for cam in ("a", "b"):
+        out = DETECTOR.detect(frame.images[cam], _context(p.rig, p.geometry, cam, 1))
+        for name in fixture.definition.ball_names:
+            proj = project_ball(p.rig, cam, fixture.ball_unit_m(name), fixture.radii_m[name])
+            assert _in_view(proj, frame.images[cam].shape)
+            pairs.append((_match(out.balls, proj), proj))
+    assert len(pairs) == 8
+    err = _errors(pairs)
+    print(
+        f"\nfixture, b250-toed, 0.7 m, strobe {strobe_mode}: RMS x/y {_rms(err[:, :2]):.3f} px, "
+        f"largest {np.abs(err[:, :2]).max():.3f} px"
+    )
+    assert _rms(err[:, :2]) <= FX1_DECIDED_LIMIT_PX
+
+
 # ------------------------------------------------------------- the cases of the review of #173
 
 
