@@ -143,7 +143,7 @@ def analysis_result(record: int, session_id: str, app: dict, created_utc: str, c
     return {
         "format": "flopshot-analysis", "format_version": 1, "record": record, "session_id": session_id,
         "run": 1, "origin": "live", "created_utc": created_utc, "app": app,
-        "analysis_version": "0.5.0", "settings_version": "0.8.0", "detector": "classic",
+        "analysis_version": "0.6.0", "settings_version": "0.8.0", "detector": "classic",
         "detector_version": "0.1.0",
         "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
         "level_reference": "mat", "pointing_sigma_deg": 0.4,
