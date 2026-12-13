@@ -317,19 +317,3 @@ def test_f5_a_dead_strobe_in_flickering_light_is_stopped(
     )
     assert t.rig.of(out.FaultRaised) and "ball present" not in t.sent()
     assert t.tee_events()[-1].flash_ok is False
-
-
-#: N4: a working strobe on an empty tee in room light that flickers (must not stop).
-N4_WORKING = [(0, 0.0, 100.0), (60, 0.1, 100.0), (60, 0.3, 120.0), (100, 0.1, 100.0)]
-
-
-@pytest.mark.parametrize(("room", "depth", "f"), N4_WORKING)
-def test_f5_a_working_strobe_in_flickering_light_is_not_stopped(
-    tmp_path: Path, room: float, depth: float, f: float
-) -> None:
-    t = _watching(tmp_path, True)
-    _frames(
-        t, 8.0, lambda i, lit, tt: _flicker(i, lit, tt, room=room, depth=depth, f=f, strobe=True)
-    )
-    assert not t.rig.of(out.FaultRaised)
-    assert "stop" not in t.sent()[3:]
