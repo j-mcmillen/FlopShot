@@ -145,7 +145,7 @@ def analysis_result(record: int, session_id: str, app: dict, created_utc: str, c
         "run": 1, "origin": "live", "created_utc": created_utc, "app": app,
         "analysis_version": "0.6.0", "settings_version": "0.8.0", "detector": "classic",
         "detector_version": "0.1.0",
-        "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
+        "calibration_id": "cam-5f1c2e7a9b3d4c60", "session_calibration_id": "sc-2026-12-20-1",
         "level_reference": "mat", "pointing_sigma_deg": 0.4,
         "result": "ok" if all(shot[k]["status"] == "measured" for k in ("ball_speed_mps", "vla_deg")) else "partial",
         "error": None, "cameras_used": cameras_used, "cameras": cams, "times": times,
