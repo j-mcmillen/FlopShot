@@ -376,31 +376,36 @@ def test_club_cover_reaches_the_ball_image(ci_out: Path) -> None:
     assert max(covers[0.7]) < max(covers[0.5])
 
 
-def test_club_cover_of_the_full_size_plan() -> None:
+def test_club_cover_of_the_full_size_plan(monkeypatch: pytest.MonkeyPatch) -> None:
     """The covered fraction for each tenth shot of the full set at each distance, from the object
     truth of the plan (no render). The pull request of issue #166 gives the numbers of all the
     shots: camera A covers a part of each first image after the impact (up to approximately
     0.7 at 0.5 m), never the full image; camera B of the decided arrangement (in front of the
-    face) covers only the part that the face cuts from the compressed ball."""
-    from flopshot.synth.objects import ClubOptions, SceneOptions, record_objects
+    face) covers only the part that the face cuts from the compressed ball.
+
+    The spec is made only for the shots 0, 10, ..., 90 of the full plan (the object truth of
+    each shot costs time). ``launch_us`` gives each of these shots the launch time of its index
+    in the full plan, so the items are the same as ``items[::10]`` of the full spec. The object
+    truth is the truth of the items (``record_spec`` makes it with ``record_objects``): it is the
+    truth that the set writes to ``truth.json``."""
+    from dataclasses import replace
+
+    from flopshot.synth.sets import build
 
     (session,) = plan_set("club-cover", "full")
+    assert len(session.shots) == 100 and session.move_after is None
+    tenth = replace(session, shots=session.shots[::10])
+    full_launch_us = build.launch_us
+    monkeypatch.setattr(build, "launch_us", lambda k: full_launch_us(10 * k))
     for profile in ("default", "study"):
         for d in DISTANCES_M:
             spec = session_spec(
-                "club-cover", session, profile=profile, distance_m=d, scale=0.25, seed=1
+                "club-cover", tenth, profile=profile, distance_m=d, scale=0.25, seed=1
             )
+            assert len(spec.items) == 10
             a_values, b_values = [], []
-            for item in spec.items[::10]:
-                objs = record_objects(
-                    SceneOptions(club=ClubOptions()),
-                    item.shot,
-                    item.geometry,
-                    spec.rig,
-                    item.pattern,
-                    club_label=item.club,
-                )
-                flashes = objs.objects_truth["club"]["flashes"]
+            for item in spec.items:
+                flashes = item.objects_truth["club"]["flashes"]
                 after = [f for f in flashes if not f["before_impact"]]
                 a_values.append(max(f["cameras"]["a"]["ball_covered"] for f in after))
                 b_values.append(max(f["cameras"]["b"]["ball_covered"] for f in after))
