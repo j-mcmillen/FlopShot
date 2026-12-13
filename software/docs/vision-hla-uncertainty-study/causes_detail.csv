@@ -1,0 +1,73 @@
+distance_m,profile,set,cause,shots
+0.50,study,full-driver,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",87
+0.50,study,full-driver,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",5
+0.50,study,full-woods,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",76
+0.50,study,full-woods,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",4
+0.50,study,full-woods,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",2
+0.50,study,full-hybrids,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",65
+0.50,study,full-hybrids,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",4
+0.50,study,full-hybrids,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",1
+0.50,study,full-irons,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",59
+0.50,study,full-irons,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",2
+0.50,study,full-irons,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.50,study,full-wedges,no two-camera result,19
+0.50,study,full-wedges,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",8
+0.50,study,full-wedges,only HLA: sigma,3
+0.50,study,full-wedges,"several: BS (sigma few_ball_images), VLA (sigma few_ball_images), HLA (sigma few_ball_images)",2
+0.50,study,full-wedges,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.50,study,full-wedges,"several: BS (few_ball_images), VLA (few_ball_images), HLA (sigma few_ball_images)",1
+0.50,study,full-wedges,"several: BS (sigma), VLA (sigma), HLA (sigma)",1
+0.50,study,tee-offset,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",55
+0.50,study,tee-offset,no two-camera result,4
+0.50,study,tee-offset,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.50,study,tee-offset,only HLA: sigma,1
+0.50,study-7,full-driver,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",74
+0.50,study-7,full-driver,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",4
+0.50,study-7,full-driver,outside a limit,3
+0.50,study-7,full-driver,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",3
+0.50,study-7,full-woods,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",64
+0.50,study-7,full-woods,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",2
+0.50,study-7,full-hybrids,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",57
+0.50,study-7,full-hybrids,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.50,study-7,full-irons,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",42
+0.50,study-7,full-irons,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",2
+0.50,study-7,full-wedges,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",5
+0.50,study-7,full-wedges,no two-camera result,4
+0.50,study-7,full-wedges,"several: BS (sigma few_ball_images), VLA (sigma few_ball_images), HLA (sigma few_ball_images)",3
+0.50,study-7,full-wedges,outside a limit,2
+0.50,study-7,full-wedges,"several: BS (sigma), VLA (sigma), HLA (sigma)",1
+0.50,study-7,tee-offset,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",39
+0.50,study-7,tee-offset,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",2
+0.50,study-7,tee-offset,only HLA: sigma,2
+0.50,study-7,tee-offset,no two-camera result,1
+0.50,study-7,tee-offset,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.70,study,full-driver,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",4
+0.70,study,full-driver,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",3
+0.70,study,full-driver,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",1
+0.70,study,full-woods,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",3
+0.70,study,full-woods,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",1
+0.70,study,full-hybrids,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.70,study,full-irons,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",3
+0.70,study,full-irons,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.70,study,full-wedges,no two-camera result,20
+0.70,study,full-wedges,only HLA: sigma,6
+0.70,study,tee-offset,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",8
+0.70,study,tee-offset,no two-camera result,4
+0.70,study,tee-offset,only HLA: sigma,3
+0.70,study-7,full-driver,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",6
+0.70,study-7,full-driver,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",3
+0.70,study-7,full-woods,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",1
+0.70,study-7,full-woods,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",1
+0.70,study-7,full-woods,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",1
+0.70,study-7,full-hybrids,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",2
+0.70,study-7,full-irons,"several: BS (radius_contradiction), VLA (radius_contradiction), HLA (radius_contradiction)",2
+0.70,study-7,full-irons,only HLA: sigma,2
+0.70,study-7,full-irons,"several: BS (few_ball_images radius_contradiction), VLA (few_ball_images radius_contradiction), HLA (few_ball_images radius_contradiction)",1
+0.70,study-7,full-irons,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",1
+0.70,study-7,full-wedges,only HLA: sigma,31
+0.70,study-7,full-wedges,no two-camera result,5
+0.70,study-7,full-wedges,"several: BS (sigma few_ball_images), VLA (sigma few_ball_images), HLA (sigma few_ball_images)",2
+0.70,study-7,full-wedges,outside a limit,1
+0.70,study-7,tee-offset,only HLA: sigma,10
+0.70,study-7,tee-offset,"several: BS (few_ball_images), VLA (few_ball_images), HLA (few_ball_images)",9
+0.70,study-7,tee-offset,no two-camera result,1

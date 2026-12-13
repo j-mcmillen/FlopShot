@@ -1,2 +1,5 @@
 # Example data: keep the bytes the same on all systems
 software/docs/examples/** -text
+
+# The tables of the HLA uncertainty study: LF on all systems (make_tables.py writes LF)
+software/docs/vision-hla-uncertainty-study/*.csv text eol=lf
