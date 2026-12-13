@@ -18,6 +18,9 @@
  *   blank_seq_start() immediately before the RMT starts. From then on, the microphone is blanked only near each
  *   flash. Until then (the wait for the mutex of the strobe module), and if strobe_flash() refuses, the microphone
  *   is blanked as in the whole form.
+ * 0.6.1: the setting mic_blank. blank_begin(false, ...) opens the radar window only: the microphone is not blanked
+ * by this flash call (a blank of a call before it stays until its end). If the call overlaps a call with mic_blank 1,
+ * the first blank_end_after_strobe() of the two calls ends that blank (blank_mic_end_call() in blank_logic.h).
  * The 1.5 ms are FIRST VALUES. Measure the false signals on the first board (hardware-interface.md, section 7).
  *
  * Owner of the state: this module. Protection: one spinlock (portMUX), so blank_overlaps() and blank_mic_key() are
@@ -34,11 +37,13 @@
 #define BLANK_MERGE_US         20000
 
 /*
- * Opens a window that starts now and has no end. mic_after_us: the setting mic_blank_after_us (the time after each
- * flash for the microphone). per_flash: true for the flashes of a shot (strobe_flash() from the sequencer).
+ * Opens a window that starts now and has no end. mic_on: the setting mic_blank (0.6.1); false: the window is for the
+ * radar detector only, and mic_after_us and per_flash have no effect. mic_after_us: the setting mic_blank_after_us
+ * (the time after each flash for the microphone). per_flash: true for the flashes of a shot (strobe_flash() from
+ * the sequencer).
  * Preconditions: none.
  */
-void blank_begin(uint32_t mic_after_us, bool per_flash);
+void blank_begin(bool mic_on, uint32_t mic_after_us, bool per_flash);
 
 /*
  * 0.6.0: called by strobe_flash() under the mutex of the strobe module, after all its checks, immediately before

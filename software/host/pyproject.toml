@@ -24,6 +24,7 @@ flopshot-link-check = "flopshot.link.check:main"
 flopshot-record = "flopshot.runner.cli:main"
 flopshot-opengolfsim-test = "flopshot.output.cli:main"
 flopshot-opengolfsim-send = "flopshot.output.session_send:main"
+flopshot-compare = "flopshot.dataset.comparison:main"
 flopshot-synth = "flopshot.synth.cli:main"
 flopshot-benchmark = "flopshot.benchmark.cli:main"
 flopshot-benchmark-v4 = "flopshot.benchmark.vision4_cli:main"
@@ -54,3 +55,6 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = [
+    "light: a fast test of the light tier (the list tests/light_tests.txt, made by tests/tiers.py)",
+]

@@ -19,11 +19,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 from test_core_safety import is_arm_command
-from ui_rig import (
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp
@@ -34,6 +30,8 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.preferences import Preferences
 from flopshot.ui.session_dialog import SessionDialog
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 K = Qt.Key
 #: The waits of ``start_from_the_dialog`` (s): long for a loaded machine. A failed start

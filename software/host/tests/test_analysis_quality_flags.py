@@ -27,6 +27,7 @@ from flopshot.analysis.geometry import ball_circles
 from flopshot.analysis.position import camera_lenses, position
 from flopshot.analysis.quality import (
     FLAG_NAMES,
+    LIMITS,
     FlagResult,
     club_overlap_flashes,
     flags_of,
@@ -211,10 +212,11 @@ def test_one_camera_for_the_ball_and_for_the_club(shot):
     flags = _flags(shot, fit=radius)
     flag = _named(flags, "one_camera")
     assert flag is not None and flag.value == "b"
-    assert flag.limits == {HLA: "estimated"} and flag.factors == {BS: 0.8, VLA: 0.8}
+    # Owner decision of 12 December 2026 (section 10.3): BS, VLA and HLA estimated at best.
+    assert flag.limits == dict.fromkeys((BS, VLA, HLA), "estimated")
+    assert flag.factors == {BS: 0.8, VLA: 0.8}
     q = _q(shot, flags)
-    assert q.values[HLA].status == "estimated"
-    assert q.values[BS].status == "measured"
+    assert all(q.values[k].status == "estimated" for k in (BS, VLA, HLA))
     assert q.values[BS].confidence == pytest.approx(0.8)
     club = ClubResult(
         club_speed_mps=40.0, club_speed_sigma_mps=0.4, method="ball_depth", camera="a"
@@ -225,6 +227,59 @@ def test_one_camera_for_the_ball_and_for_the_club(shot):
     assert _named(_flags(shot), "one_camera") is None
     stereo_club = replace(club, method="stereo", camera=None)
     assert _named(_flags(shot, club=stereo_club), "one_camera") is None
+
+
+@pytest.mark.parametrize("key", [BS, VLA, HLA])
+def test_one_camera_makes_a_measured_ball_value_estimated(shot, key):
+    # The second correction of pull request #227: before it, the flag limited only the HLA, and
+    # a one-camera VLA (or BS) below its measured limit stayed "measured".
+    f = shot[2]
+    q0 = _q0(shot)
+    assert q0.values[key].status == "measured"
+    flag = _named(_flags(shot, fit=replace(f, method="radius", radius_camera="a")), "one_camera")
+    assert flag is not None and flag.limits[key] == "estimated"
+    q = with_flags(q0, (flag,))
+    v, v0 = q.values[key], q0.values[key]
+    assert v.status == "estimated"
+    # The value and the uncertainty do not change.
+    assert (v.value, v.uncertainty, v.method) == (v0.value, v0.uncertainty, v0.method)
+    # The cause of the first quality step gives the same best status.
+    q1 = quality(shot[0], shot[1], replace(f, method="radius", radius_camera="a"), shot[3])
+    assert q1.values[key].status == "estimated"
+    assert any(c.name == "one_camera" and key in c.keys for c in q1.causes)
+
+
+def test_a_one_camera_shot_below_the_measured_limits_has_no_measured_ball_value(shot):
+    # A constructed one-camera shot: the association of the clean shot without the images of
+    # camera B, then the real position and fit steps (the radius method). Its VLA uncertainty is
+    # below the measured limit: before the second correction of pull request #227 the VLA was
+    # "measured" (the fault of the benchmark of #235: study-7, 0.7 m, full-wedges, record 63).
+    assoc, _, _, _, flashes, cal, session = shot
+    one = replace(assoc, moving={"a": assoc.moving["a"], "b": ()}, pairs=())
+    pos = position(one, cal, session)
+    # A known scale uncertainty (0): thus no other rule limits the ball speed either.
+    f = fit(
+        pos,
+        session.R_unit_fixture[:, 2],
+        R_unit_fixture=session.R_unit_fixture,
+        flashes=flashes,
+        scale_sigma_ratio=0.0,
+    )
+    assert f.ok and f.method == "radius" and f.radius_camera == "a"
+    angles = reference(f, session)
+    q = quality(one, pos, f, angles)
+    flags = _flags(shot, association=one, positions=pos, fit=f, angles=angles)
+    q = with_flags(q, flags)
+    names = {x.name for x in flags}
+    assert "one_camera" in names
+    for key in (BS, VLA, HLA):
+        v = q.values[key]
+        assert v.status == "estimated", (key, v)
+    # The VLA is below its measured limit, and only one_camera limits it.
+    vla = q.values[VLA]
+    assert vla.uncertainty < LIMITS[VLA].bounds(vla.value)[0]
+    assert [x.name for x in flags if VLA in x.limits] == ["one_camera"]
+    assert q.result == "partial"
 
 
 def test_no_camera_calibration(shot):

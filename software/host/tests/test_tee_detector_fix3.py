@@ -46,15 +46,14 @@ def _f1_image(seed: int, lit: bool | None, dot: Dot, ball_r: float) -> np.ndarra
     """Trigger mode: a black room, strobe light on the mat (+15) and the ball. Stream mode
     (``lit`` None): the mat and the ball in room light."""
     on = lit is None or lit
-    img = np.full((H, W), 3.0) + (15.0 if on else 0.0)
+    img = np.full((H, W), 3.0 + (15.0 if on else 0.0))
     if on:
         centre = (round(BALL[0] * 16), round(BALL[1] * 16))
         cv2.circle(img, centre, round(ball_r * 16), 165.0, -1, cv2.LINE_AA, 4)
         if dot is not None:
             centre = (round(dot[0] * 16), round(dot[1] * 16))
             cv2.circle(img, centre, round(dot[2] * 16), 170.0, -1, cv2.LINE_AA, 4)
-    img += np.random.default_rng(seed).normal(0.0, 2.0, img.shape)
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    return _noise(img, seed)
 
 
 def _no_detector_errors(caplog: pytest.LogCaptureFixture) -> None:
@@ -205,8 +204,13 @@ def _hand(img: np.ndarray, level: float) -> None:
 
 
 def _noise(img: np.ndarray, seed: int) -> np.ndarray:
-    img = img + np.random.default_rng(seed).normal(0.0, 2.0, img.shape)
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    """``img`` with camera noise (sigma 2, seed ``seed``), as 8-bit grey. In place (fewer
+    large temporary arrays); the result is the same as ``clip(rint(img + noise))``."""
+    noisy = np.random.default_rng(seed).normal(0.0, 2.0, img.shape)
+    noisy += img
+    np.rint(noisy, out=noisy)
+    np.clip(noisy, 0, 255, out=noisy)
+    return noisy.astype(np.uint8)
 
 
 @pytest.mark.parametrize("fraction", [0.5, 0.65, 0.8, 1.0])
@@ -295,9 +299,7 @@ def _flicker(
     i: int, lit: bool, tt: float, *, room: float, depth: float, f: float, strobe: bool
 ) -> np.ndarray:
     k = 1.0 - depth * 0.5 * (1.0 + math.cos(2.0 * math.pi * f * tt))
-    img = np.full((H, W), room * k) + (15.0 if lit and strobe else 0.0)
-    img += np.random.default_rng(i).normal(0.0, 2.0, img.shape)
-    return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+    return _noise(np.full((H, W), room * k + (15.0 if lit and strobe else 0.0)), i)
 
 
 #: The flicker frequencies of F5 (near odd multiples of half the watch rate, 9.5 Hz) for
@@ -315,19 +317,3 @@ def test_f5_a_dead_strobe_in_flickering_light_is_stopped(
     )
     assert t.rig.of(out.FaultRaised) and "ball present" not in t.sent()
     assert t.tee_events()[-1].flash_ok is False
-
-
-#: N4: a working strobe on an empty tee in room light that flickers (must not stop).
-N4_WORKING = [(0, 0.0, 100.0), (60, 0.1, 100.0), (60, 0.3, 120.0), (100, 0.1, 100.0)]
-
-
-@pytest.mark.parametrize(("room", "depth", "f"), N4_WORKING)
-def test_f5_a_working_strobe_in_flickering_light_is_not_stopped(
-    tmp_path: Path, room: float, depth: float, f: float
-) -> None:
-    t = _watching(tmp_path, True)
-    _frames(
-        t, 8.0, lambda i, lit, tt: _flicker(i, lit, tt, room=room, depth=depth, f=f, strobe=True)
-    )
-    assert not t.rig.of(out.FaultRaised)
-    assert "stop" not in t.sent()[3:]

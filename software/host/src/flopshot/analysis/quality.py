@@ -21,7 +21,8 @@ The status rule of section 10.3, with the limits of section 10.2, for each key:
 The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusCause`` in
 ``Quality.causes``, in the memory only, and each has a flag of the same name in ``flags_of``):
 
-- ``one_camera``: the method ``radius`` (one camera) for the HLA (sections 5 and 9.5).
+- ``one_camera``: the method ``radius`` (one camera) for BS, VLA and HLA (sections 5 and 9.5;
+  owner decision of 12 December 2026, section 10.3).
 - ``no_camera_calibration``: the nominal lens (``BallPositions.nominal_lens``, section 11.4)
   for BS, VLA and HLA.
 - ``no_session_calibration``: the nominal orientation (section 11.3) for VLA and HLA.
@@ -91,7 +92,8 @@ def causes_of(
         out.append(StatusCause(name, keys, "estimated", text))
 
     if fit.method == "radius":
-        add("one_camera", ("hla_deg",), "The positions come from one camera.")
+        # Owner decision of 12 December 2026 (section 10.3): BS, VLA and HLA estimated at best.
+        add("one_camera", _BALL, "The positions come from one camera.")
     if positions.nominal_lens:
         add("no_camera_calibration", _BALL, "The camera calibration does not apply.")
     if angles is not None and angles.orientation_source == "nominal":
@@ -564,7 +566,9 @@ def flags_of(
         limits: dict[str, ValueStatus] = {}
         factors: dict[str, float] = {}
         if ball_one:
-            limits[HLA] = "estimated"
+            # Owner decision of 12 December 2026 (section 10.3): a result from one camera gives
+            # BS, VLA and HLA "estimated" at best, also below the measured limit of section 10.2.
+            limits.update(_limits((BS, VLA, HLA), "estimated"))
             factors.update(_factors((BS, VLA), 0.8))
         if club_one:
             limits[CS] = "estimated"

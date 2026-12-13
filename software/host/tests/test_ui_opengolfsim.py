@@ -23,12 +23,7 @@ import pytest
 from PySide6.QtCore import QSettings, Qt
 from PySide6.QtTest import QTest
 from test_opengolfsim_integration import _shot_record
-from ui_rig import (
-    UiRig,
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core.app import CaptureApp, SessionParams
@@ -45,6 +40,8 @@ from flopshot.ui.bridge import AppProxy
 from flopshot.ui.main_window import MainWindow
 from flopshot.ui.opengolfsim_panel import OpenGolfSimTab
 from flopshot.ui.preferences import Preferences
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 EXAMPLE_ANALYSIS = (
     Path(__file__).resolve().parents[2]
