@@ -28,7 +28,7 @@ from typing import Literal
 
 import numpy as np
 
-from flopshot.synth.camera import SensorModel, StereoRig, stereo_rig
+from flopshot.synth.camera import CameraModel, SensorModel, StereoRig, stereo_rig
 from flopshot.synth.constants import BALL_RADIUS_M, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.geometry import SessionGeometry
 
@@ -73,6 +73,10 @@ class Placement:
     cam_a_fixture_m: np.ndarray
     cam_b_fixture_m: np.ndarray
     view_centre_x_m: float
+    #: The up direction (fixture +Z) in the unit frame. ``None``: the cameras of an
+    #: ``Arrangement`` are level, thus up is -y of camera A. A rig that is not an
+    #: ``Arrangement`` (a measured unit, ``flopshot.synth.study.unit``) gives the direction.
+    up_unit_m: np.ndarray | None = None
 
 
 def _camera_axes(z: np.ndarray, y_rig: np.ndarray) -> np.ndarray:
@@ -112,6 +116,57 @@ def _place(
     return Placement(arr, distance_m, rig, geom, a, bb, x_c)
 
 
+#: The points of the outline of a ball image for ``full_ball_in_image`` with lens distortion.
+_OUTLINE_CHECK_POINTS = 16
+
+
+def full_ball_in_image(model: CameraModel, p_cam_m: np.ndarray) -> np.ndarray:
+    """Is the full image of a ball with its centre at ``p_cam_m`` (N, 3, camera frame) in the
+    image of the camera? A bool array (N,).
+
+    Without lens distortion: the rule of the study, the image of the centre with a margin of
+    one pinhole ball radius ``f R / Z`` at each edge. With lens distortion: ``n`` points of the
+    true outline (the rays that touch the sphere, with the points of the largest and the
+    smallest x and y of the camera frame) are projected with the distortion, and each point
+    must be in the image. The distortion of a wide lens makes the ball image smaller near the
+    edges, thus the pinhole margin is too large there."""
+    pc = np.atleast_2d(np.asarray(p_cam_m, dtype=np.float64))
+    w, h = model.width_px, model.height_px
+    if not model.has_distortion:
+        uv = model.project_cam(pc)
+        r_px = model.fx_px * BALL_RADIUS_M / pc[:, 2]
+        return (
+            (pc[:, 2] > 0.05)
+            & (uv[:, 0] >= r_px - 0.5)
+            & (uv[:, 0] <= w - 0.5 - r_px)
+            & (uv[:, 1] >= r_px - 0.5)
+            & (uv[:, 1] <= h - 0.5 - r_px)
+        )
+    rng = np.linalg.norm(pc, axis=1)
+    front = (pc[:, 2] > 0.05) & (rng > BALL_RADIUS_M)
+    safe = np.where(front[:, None], pc, np.array([0.0, 0.0, 1.0]))
+    rng = np.linalg.norm(safe, axis=1)
+    c = safe / rng[:, None]
+    sin_a = BALL_RADIUS_M / rng
+    cos_a = np.sqrt(1.0 - sin_a * sin_a)
+    # e1: the x axis of the camera, made perpendicular to the line of sight; e2 = c x e1.
+    e1 = np.array([1.0, 0.0, 0.0]) - c[:, :1] * c
+    e1 /= np.linalg.norm(e1, axis=1, keepdims=True)
+    e2 = np.cross(c, e1)
+    ok = front.copy()
+    for phi in np.linspace(0.0, 2.0 * math.pi, _OUTLINE_CHECK_POINTS, endpoint=False):
+        d = cos_a[:, None] * c + sin_a[:, None] * (math.cos(phi) * e1 + math.sin(phi) * e2)
+        uv = model.project_cam(d)
+        ok &= (
+            (d[:, 2] > 0.0)
+            & (uv[:, 0] >= -0.5)
+            & (uv[:, 0] <= w - 0.5)
+            & (uv[:, 1] >= -0.5)
+            & (uv[:, 1] <= h - 0.5)
+        )
+    return ok
+
+
 def common_view_x(
     rig: StereoRig,
     geometry: SessionGeometry,
@@ -122,7 +177,11 @@ def common_view_x(
 ) -> tuple[float, float]:
     """The interval of the line (X, ``y_m``, ``z_m``) of the fixture frame in which the centre
     of a ball is in the two images with a margin of one ball radius (the full ball in each
-    image). The line is the target line for ``y_m`` = 0."""
+    image). The line is the target line for ``y_m`` = 0.
+
+    The margin is the pinhole radius ``f R / Z`` (or ``margin_px``), also for a lens with
+    distortion: ``place_rig`` and the shot set profiles of the measured unit use this rule, thus
+    it does not change. ``full_ball_in_image`` gives the rule with the true outline."""
     xs = np.linspace(-1.5, 1.5, 6001)
     pts = np.stack([xs, np.full_like(xs, y_m), np.full_like(xs, z_m)], axis=1)
     p_unit = geometry.fixture_to_unit(pts)
