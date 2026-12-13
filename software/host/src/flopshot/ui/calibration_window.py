@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QTabWidget,
@@ -44,8 +45,12 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.store import (
+    default_calibration_root,
+    default_fixture_file,
     get_active_calibration_result,
+    load_fixture_definition,
     save_camera_calibration,
+    save_fixture_definition,
     scan_camera_calibrations,
     set_active_camera_calibration,
 )
@@ -63,6 +68,27 @@ CAMERA_LANE = "files"
 #: The file name of the result in the picture folder (the identifier is in the name, so a
 #: second calculation does not replace the first file).
 RESULT_FILE = "camera_calibration_{calibration_id}.json"
+
+
+#: What the state "session calibration" waits for, and how to leave it (review F6 of #202,
+#: calibration-fixture-spec.md section 14.6).
+GATE_LOCKED_TEXT = (
+    "Locked (session calibration state). The state ends when 10 lit watch frames of each "
+    "camera in 2 s do not show the fixture: remove the fixture with the strobe not armed, "
+    "then switch the tee watch on and arm the strobe. With the tee watch off, the strobe not "
+    "armed, or dark frames (presence 'unknown'), the state stays. To leave it without this "
+    "check: remove the fixture, then push 'Leave calibration state'."
+)
+
+
+#: The question of the button "Leave calibration state" (review F5 a of #202).
+LEAVE_CONFIRM_TEXT = (
+    "Is the calibration fixture off the mat?\n\n"
+    "When you leave the calibration state, the ball gate opens again with the rules of the "
+    "tee watch: the tee watch can see the ball B1 of the fixture as a ball on the tee. Remove "
+    "the fixture first (with the strobe not armed). Normally the state ends without this "
+    "button, when 10 lit watch frames in 2 s do not show the fixture."
+)
 
 
 def _camera_job_owner() -> CalibrationWindow | None:
@@ -215,7 +241,11 @@ class CalibrationWindow(QDialog):
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
-        self.calibration_root = calibration_root
+        #: The calibration store: that of the data root of the app (``calibration_root_for``;
+        #: review F9 of #202). None: the store of the default data root.
+        self.calibration_root: Path = (
+            Path(calibration_root) if calibration_root is not None else default_calibration_root()
+        )
         #: The preference store of the main window (the stored rotation of the cameras).
         self.store = store
         self.jobs = JobRunner(self)
@@ -240,6 +270,7 @@ class CalibrationWindow(QDialog):
 
         self.proxy.events.calibration_status.connect(self.on_calibration_status)
         self.refresh_camera_list()
+        self.refresh_fixture_state()
         self.on_calibration_status(self.proxy.calibration_status)
 
     # ------------------------------------------------------------------ tabs
@@ -358,13 +389,29 @@ class CalibrationWindow(QDialog):
             "1. Put the 4-ball calibration fixture on the mat within 0.50 m to 0.70 m, "
             "pointed along the target line.\n"
             "2. Check if you made the mat level with the fixture spirit level.\n"
-            "3. Safety (docs/safety.md): keep hands and eyes clear of the strobe emitters "
-            "during normal illumination frames."
+            "3. Switch the tee watch on and arm the strobe (Ready key). The session calibration "
+            "uses the lit watch frames (watch flashes) of the last 3 s. The app sends no "
+            "command to the controller for it: there are no calibration flashes yet "
+            "(issues #79 and #132).\n"
+            "4. Safety (docs/safety.md): point, move or remove the fixture only when the strobe "
+            "is not armed. Keep hands and eyes clear of the strobe emitters."
         )
         notice.setWordWrap(True)
+        #: The instructions of the session tab (review F6 of #202).
+        self.session_notice = notice
         layout.addWidget(notice)
 
         form = QFormLayout()
+        # The fixture definition of the app: fixture.json in the calibration store (review F1
+        # of #202). Without it a session calibration gives no_fixture_definition.
+        fixture_row = QHBoxLayout()
+        self.fixture_label = QLabel("-")
+        self.fixture_label.setWordWrap(True)
+        self.fixture_btn = QPushButton("Select fixture file...")
+        self.fixture_btn.clicked.connect(lambda: self.select_fixture_file())
+        fixture_row.addWidget(self.fixture_label, 1)
+        fixture_row.addWidget(self.fixture_btn)
+        form.addRow("Fixture definition:", fixture_row)
         self.level_combo = QComboBox()
         self.level_combo.addItem("Mat not adjusted (mat)", "mat")
         self.level_combo.addItem("Mat levelled with spirit level", "spirit_level_adjusted")
@@ -379,9 +426,7 @@ class CalibrationWindow(QDialog):
         self.run_sess_btn = QPushButton("Run session calibration")
         self.run_sess_btn.clicked.connect(self.run_session_calibration)
         self.unlock_gate_btn = QPushButton("Leave calibration state")
-        self.unlock_gate_btn.clicked.connect(
-            lambda: self.proxy.command(cmd.SetSessionCalibrationState(False))
-        )
+        self.unlock_gate_btn.clicked.connect(self.leave_calibration_state)
         btn_row.addWidget(self.lock_gate_btn)
         btn_row.addWidget(self.run_sess_btn)
         btn_row.addWidget(self.unlock_gate_btn)
@@ -397,9 +442,11 @@ class CalibrationWindow(QDialog):
         self.sess_status_label = QLabel("-")
         self.sess_id_label = QLabel("-")
         self.sess_metrics_label = QLabel("-")
+        self.sess_metrics_label.setWordWrap(True)
         self.sess_reasons_label = QLabel("-")
         self.sess_reasons_label.setWordWrap(True)
         self.sess_gate_label = QLabel("-")
+        self.sess_gate_label.setWordWrap(True)
         self.sess_movement_label = QLabel("-")
         sl.addRow("Status:", self.sess_status_label)
         sl.addRow("Calibration ID:", self.sess_id_label)
@@ -444,6 +491,54 @@ class CalibrationWindow(QDialog):
             item = QListWidgetItem(calibration_line(result, active_id))
             item.setData(1000, result.calibration_id)
             self.cam_list.addItem(item)
+
+    def refresh_fixture_state(self) -> None:
+        """Show the fixture definition of the store, or tell the user that there is none."""
+        path = default_fixture_file(self.calibration_root)
+        try:
+            fdef = load_fixture_definition(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            text, color = f"{path} is not valid: {exc}", style.FAIL
+        else:
+            if fdef is None:
+                text = (
+                    f"None. A session calibration gives the fail no_fixture_definition. Select "
+                    "the fixture definition file of your fixture (measured: "
+                    "calibration-fixture-spec.md section 12; the design file "
+                    "hardware/calibration-fixture/fixture-definition-design.json gives the "
+                    f"warning fixture_not_measured). The app keeps it as {path}."
+                )
+                color = style.FAIL
+            elif fdef.measured_positions_m is None:
+                text = (
+                    f"{fdef.fixture_id}: design positions only (warning fixture_not_measured: "
+                    f"the scale of the cameras is not checked). File: {path}"
+                )
+                color = style.WARNING
+            else:
+                text, color = f"{fdef.fixture_id}: measured positions. File: {path}", style.OK
+        self.fixture_label.setText(text)
+        self.fixture_label.setStyleSheet(f"color: {color};")
+
+    def select_fixture_file(self, source: Path | None = None) -> bool:
+        """Copy a fixture definition file into the store (``fixture.json``). ``source`` None:
+        the user selects the file. Returns True if the file is kept."""
+        if source is None:
+            picked, _ = QFileDialog.getOpenFileName(
+                self, "Select the fixture definition", "", "Fixture definition (*.json)"
+            )
+            if not picked:
+                return False
+            source = Path(picked)
+        try:
+            save_fixture_definition(source, self.calibration_root)
+        except (OSError, ValueError) as exc:
+            self.refresh_fixture_state()
+            self.fixture_label.setText(f"{source} is not kept: {exc}")
+            self.fixture_label.setStyleSheet(f"color: {style.FAIL};")
+            return False
+        self.refresh_fixture_state()
+        return True
 
     def activate_selected_camera_calibration(self) -> None:
         item = self.cam_list.currentItem()
@@ -630,6 +725,25 @@ class CalibrationWindow(QDialog):
         self.cam_result_label.setText(f"The calculation stopped: {exc}")
         self.cam_result_label.setStyleSheet(f"color: {style.FAIL};")
 
+    def confirm_leave(self, text: str) -> bool:
+        """Ask the user (Yes/No, default No). The tests replace this method."""
+        answer = QMessageBox.question(
+            self,
+            "Leave the calibration state",
+            text,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
+    def leave_calibration_state(self) -> bool:
+        """The button "Leave calibration state" (review F5 a of #202; a decision of the owner
+        is open): the state ends only after the user confirms that the fixture is off the mat.
+        Returns True if the command was sent."""
+        if not self.confirm_leave(LEAVE_CONFIRM_TEXT):
+            return False
+        return bool(self.proxy.command(cmd.SetSessionCalibrationState(False)))
+
     def run_session_calibration(self) -> None:
         if not self.proxy.running:
             self.sess_reasons_label.setText("Start a session first to run session calibration.")
@@ -678,18 +792,14 @@ class CalibrationWindow(QDialog):
         self.sess_status_label.setText(str(event.status or "not run"))
         self.sess_id_label.setText(str(event.session_calibration_id or "-"))
         if event.distance_m is not None:
-            aim_txt = f"{event.aim_sigma_deg:.3f}" if event.aim_sigma_deg is not None else "-"
-            lvl_txt = f"{event.level_sigma_deg:.3f}" if event.level_sigma_deg is not None else "-"
-            self.sess_metrics_label.setText(
-                f"dist={event.distance_m:.3f} m | aim_sigma={aim_txt} deg | lvl_sigma={lvl_txt} deg"
-            )
+            self.sess_metrics_label.setText(metrics_text(event))
         else:
             self.sess_metrics_label.setText("-")
         self.sess_reasons_label.setText(
             ", ".join(event.reasons) if event.reasons else (event.text or "-")
         )
         self.sess_gate_label.setText(
-            "Locked (session calibration state)" if event.session_cal_active else "Normal"
+            GATE_LOCKED_TEXT if event.session_cal_active else "Normal (the tee rules apply)"
         )
         mv = str(event.movement)
         self.sess_movement_label.setText(mv)
@@ -701,15 +811,40 @@ class CalibrationWindow(QDialog):
             self.sess_movement_label.setStyleSheet("")
 
 
+def metrics_text(event: Any) -> str:
+    """The aim, the level and the distance of a session calibration, with their sigmas
+    (review F12 of #202: the values, not only the sigmas)."""
+
+    def deg(value: Any) -> str:
+        return "-" if value is None else f"{float(value):.2f}"
+
+    def sig(value: Any) -> str:
+        return "-" if value is None else f"{float(value):.3f}"
+
+    aim, level = getattr(event, "aim_deg", None), getattr(event, "level_deg", None)
+    return (
+        f"aim {deg(aim)} deg from the X axis of camera A (sigma {sig(event.aim_sigma_deg)}) | "
+        f"level {deg(level)} deg from the up direction of camera A "
+        f"(sigma {sig(event.level_sigma_deg)}) | distance {event.distance_m:.3f} m"
+    )
+
+
 def open_calibration(
-    parent: QWidget | None, proxy: AppProxy, store: Any = None
+    parent: QWidget | None,
+    proxy: AppProxy,
+    store: Any = None,
+    *,
+    calibration_root: Path | None = None,
 ) -> CalibrationWindow:
     """Show the calibration window. The open window, or a closed window whose camera
-    calculation still runs, is shown again: never a second calculation (review I6 of #201)."""
+    calculation still runs, is shown again: never a second calculation (review I6 of #201).
+    ``calibration_root``: the calibration store of the data root of the app."""
     global _DIALOG
     keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
     if not keep:
-        _DIALOG = CalibrationWindow(proxy, store=store, parent=parent)
+        _DIALOG = CalibrationWindow(
+            proxy, calibration_root=calibration_root, store=store, parent=parent
+        )
     assert _DIALOG is not None
     _DIALOG.show()
     _DIALOG.raise_()

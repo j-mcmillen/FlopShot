@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from flopshot.calibration.store import calibration_root_for
 from flopshot.cameras.interface import CameraId, CameraMode, Frame
 from flopshot.cameras.rotation import rotations_differ_text
 from flopshot.cameras.service import CameraEvent, FrameExpired
@@ -306,7 +307,14 @@ class Core:
         # The tee watcher (issues #53 and #54): its detector runs in its own job thread.
         self.tee = TeeManager(self, factory=tee_factory, jobs=tee_jobs)
         self.tee.load()  # a session that the app opens again keeps its settings
-        self.calibration = CalibrationManager(self, calibration_root=calibration_root)
+        # The calibration store follows the data root of the session (review F9 of #202): the
+        # folder ``calibrations`` in the data root, the folder above the session folder.
+        self.calibration = CalibrationManager(
+            self,
+            calibration_root=calibration_root
+            if calibration_root is not None
+            else calibration_root_for(session.folder.parent),
+        )
         self._shot_analyzer = shot_analyzer
         self._ogs_pending: dict[int, ShotRecord] = {}
         # The live analysis (issue #90, core/analysis.py): True makes it for this session;
@@ -708,6 +716,7 @@ class Core:
         open (design 8.2).
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
+        self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
         try:
             self._writer.submit(record)
         except Exception as exc:
@@ -823,6 +832,8 @@ class Core:
             self.assembly.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Watch):
             self.tee.on_watch(item.t_ns, rec)
+            # The watch lines go into link.txt of a calibration record (format section 6.5).
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Dump | DumpRadar | DumpDet | DumpEnd | DumpGated):
             self.dumps.on_line(self.boot_id, item.t_ns, item.line, rec)
         elif isinstance(rec, Ack):
@@ -831,6 +842,7 @@ class Core:
             self._jsonl("state", dict(rec.raw))
             self.arm.on_state(item.t_ns, rec.state, rec.mode, rec.seconds, rec.fault, rec.reason)
             self.tee.on_state(item.t_ns, rec)
+            self.calibration.on_link_line(item.t_ns, item.line, rec)
         elif isinstance(rec, Fault):
             self._jsonl("fault", dict(rec.raw))
             self.arm.on_fault(item.t_ns, rec.text or "fault (no text)")

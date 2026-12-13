@@ -7,7 +7,7 @@ import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 
@@ -40,6 +40,9 @@ from flopshot.synth.objects.fixture import (
 SOLVER_VERSION = "0.2.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 FIXTURE_DISTANCE_MAX_M = 0.70
+#: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
+#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.70 m passes with
+#: the fit noise of the distance. Decision for the owner.
 FIXTURE_DISTANCE_TOL_M = 0.002
 PAIR_DEPTH_MIN_M = 0.40
 PAIR_DEPTH_MAX_M = 0.90
@@ -87,6 +90,46 @@ class FixtureSolveResult:
     distance_sigma_m: float
     frames_used: Mapping[str, int]
     reference_images: Mapping[str, np.ndarray]
+
+    def result_fields(self, fixture_definition: FixtureDefinition | None) -> dict[str, Any]:
+        """The fields of spec section 14.5 that ``SessionCalibration`` does not have (review
+        F4 of #202): ``solver_version``, ``ball_diameter_m``, ``distance_sigma_m``,
+        ``centre_sigma_px``, ``epipolar_rms_px``, ``fit_rms_px``, ``ball_residual_max_m``,
+        ``frames_used`` and ``balls``. A number that is not finite (a failed result) is None
+        (JSON ``null``)."""
+
+        def num(value: float) -> float | None:
+            v = float(value)
+            return v if math.isfinite(v) else None
+
+        fdef = fixture_definition
+        names = () if fdef is None else fdef.ball_names
+        diam = None if fdef is None else fdef.ball_diameter_m
+        n_frames = {c: int(n) for c, n in self.frames_used.items()}
+        balls: list[dict[str, Any]] = []
+        for ball in self.matched_balls:
+            for cam, obs in (("a", ball.a), ("b", ball.b)):
+                balls.append(
+                    {
+                        "name": ball.name,
+                        "camera": cam,
+                        "x": num(obs.x),
+                        "y": num(obs.y),
+                        "r": num(obs.r),
+                        "n_frames": n_frames.get(cam, 0),
+                    }
+                )
+        return {
+            "solver_version": SOLVER_VERSION,
+            "ball_diameter_m": {n: (None if diam is None else float(diam[n])) for n in names},
+            "distance_sigma_m": num(self.distance_sigma_m),
+            "centre_sigma_px": num(self.centre_sigma_px),
+            "epipolar_rms_px": num(self.epipolar_rms_px),
+            "fit_rms_px": num(self.rms_px),
+            "ball_residual_max_m": num(self.ball_residual_max_m),
+            "frames_used": n_frames,
+            "balls": balls,
+        }
 
 
 def _coerce_frames(frames: np.ndarray | Sequence[np.ndarray]) -> list[np.ndarray]:
@@ -661,7 +704,7 @@ def _fit_pose(
 
 def _failed_result(
     cam_cal: CameraCalibration,
-    fdef: FixtureDefinition,
+    fdef: FixtureDefinition | None,
     session_calibration_id: str,
     created_utc: datetime,
     reasons: tuple[str, ...],
@@ -672,7 +715,7 @@ def _failed_result(
     scal = SessionCalibration(
         session_calibration_id=session_calibration_id,
         calibration_id=cam_cal.calibration_id,
-        fixture_id=fdef.fixture_id,
+        fixture_id="" if fdef is None else fdef.fixture_id,
         created_utc=created_utc,
         status="fail",
         reasons=reasons,
@@ -713,7 +756,10 @@ def solve_fixture(
     created_utc: datetime | None = None,
     level_reference: str | None = "mat",
 ) -> FixtureSolveResult:
-    """Solve session fixture pose, scale check, and uncertainties (spec section 14)."""
+    """Solve session fixture pose, scale check, and uncertainties (spec section 14).
+
+    ``fixture_definition`` None gives the result ``fail`` with the reason
+    ``no_fixture_definition`` (spec section 14.3)."""
     now_dt = created_utc or datetime.now(UTC)
     if now_dt.tzinfo is None:
         now_dt = now_dt.replace(tzinfo=UTC)
@@ -722,12 +768,10 @@ def solve_fixture(
     fb_list = _coerce_frames(frames_b)
     frames_used = {"a": len(fa_list), "b": len(fb_list)}
 
-    if fixture_definition is None:
-        fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
-        no_def = False
-    else:
-        fdef = fixture_definition
-        no_def = False
+    # Spec 14.3: no fixture definition gives the fail ``no_fixture_definition``. The example of
+    # spec 13.3 is never used in its place (review F1 of #202).
+    no_def = fixture_definition is None
+    fdef = fixture_definition
 
     mean_fa, u8_a = _mean_frames(fa_list)
     mean_fb, u8_b = _mean_frames(fb_list)
@@ -737,6 +781,17 @@ def solve_fixture(
     if u8_b is not None:
         ref_images["b"] = u8_b
 
+    if no_def or fdef is None:
+        return _failed_result(
+            camera_calibration,
+            fdef,
+            session_calibration_id,
+            now_dt,
+            ("no_fixture_definition",),
+            level_reference,
+            ref_images,
+            frames_used,
+        )
     if mean_fa is None or mean_fb is None or u8_a is None or u8_b is None:
         return _failed_result(
             camera_calibration,
@@ -744,17 +799,6 @@ def solve_fixture(
             session_calibration_id,
             now_dt,
             ("ball_missing",),
-            level_reference,
-            ref_images,
-            frames_used,
-        )
-    if no_def:
-        return _failed_result(
-            camera_calibration,
-            fdef,
-            session_calibration_id,
-            now_dt,
-            ("no_fixture_definition",),
             level_reference,
             ref_images,
             frames_used,

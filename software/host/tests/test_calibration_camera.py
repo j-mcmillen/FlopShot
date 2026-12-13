@@ -294,14 +294,16 @@ def test_the_provider_refuses_frames_of_another_rotation(tmp_path: Path) -> None
 
 @pytest.fixture
 def home_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A temporary folder in place of the calibration store of the user home: the core of
-    ``core_rig`` reads ``default_calibration_root()`` (review F9 of #202). No test reads or
-    writes the real store."""
+    """The calibration store of the core of ``core_rig.Rig(tmp_path / "rig")``: the folder
+    ``calibrations`` of its temporary data root (review F9 of #202). The store of the user
+    home is blocked: no test reads or writes the real store."""
     from flopshot.calibration import store
 
-    root = tmp_path / "home_store"
-    monkeypatch.setattr(store, "default_calibration_root", lambda: root)
-    return root
+    def blocked() -> Path:
+        raise AssertionError("a test must not use the store of the user home")
+
+    monkeypatch.setattr(store, "default_calibration_root", blocked)
+    return store.calibration_root_for(tmp_path / "rig")
 
 
 def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_rotation(
@@ -325,6 +327,8 @@ def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_ro
     res = exact_result(synthetic_camera_calibration(p.rig, calibration_id="truth"))  # rotation 0
     root = tmp_path / "cal_root"
     save_camera_calibration(res, root)
+    # The example of the spec as the fixture file of the test store (test data only).
+    (root / "fixture.json").write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
     fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
     frames = render_calibration_frames(
         make_fixture(p.geometry, fdef),

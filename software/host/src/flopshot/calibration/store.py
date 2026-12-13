@@ -47,7 +47,7 @@ from flopshot.link.clock import format_utc_us, parse_utc
 from flopshot.storage.fileio import write_json_atomic
 from flopshot.storage.names import CALIBRATIONS_DIR, FIXTURE_JSON, SESSION_JSON
 from flopshot.storage.session import default_data_root
-from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.objects.fixture import FixtureDefinition
 
 if TYPE_CHECKING:
     from flopshot.storage.model import ShotRecord
@@ -82,14 +82,26 @@ def _iso_to_dt(value: Any) -> datetime:
     return datetime.fromtimestamp(ns / 1e9, tz=UTC)
 
 
+def calibration_root_for(data_root: Path | None) -> Path:
+    """The calibration store of the app for a data root: the folder ``calibrations`` in the
+    data root (calibration.md section 10.1; review F9 of pull request #202). None: the default
+    data root. The app (core and calibration window) and the analysis of a session use this
+    rule, thus the store follows the data root setting of the app."""
+    root = Path(data_root) if data_root is not None else default_data_root()
+    return root / CALIBRATIONS_DIR
+
+
 def default_calibration_root() -> Path:
-    """Default directory holding host camera calibration files."""
-    return default_data_root().parent / CALIBRATIONS_DIR
+    """The calibration store of the default data root. Only for a program that does not know
+    the data root of the app (``flopshot-calibrate --store`` without ``--store-root``)."""
+    return calibration_root_for(None)
 
 
-def default_fixture_file() -> Path:
-    """Default host path for a measured calibration fixture JSON."""
-    return default_calibration_root() / FIXTURE_JSON
+def default_fixture_file(root: Path | None = None) -> Path:
+    """The place of the fixture definition of the app: ``fixture.json`` in the calibration
+    store ``root`` (None: the store of the default data root)."""
+    base = Path(root) if root is not None else default_calibration_root()
+    return base / FIXTURE_JSON
 
 
 def check_camera_id(calibration_id: object) -> str:
@@ -283,12 +295,46 @@ def record_frames(record: Any) -> tuple[dict[str, int], dict[str, tuple[int, int
     return rotations, sizes
 
 
-def load_fixture_definition(path: Path | None = None) -> FixtureDefinition:
-    """Load a measured fixture definition if present, else ``DEFAULT_FIXTURE_DEFINITION``."""
-    target = Path(path) if path is not None else default_fixture_file()
-    if target.is_file():
-        return FixtureDefinition.from_json(json.loads(target.read_text(encoding="utf-8")))
-    return FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+def load_fixture_definition(
+    path: Path | None = None, *, root: Path | None = None
+) -> FixtureDefinition | None:
+    """The fixture definition of the app (calibration-fixture-spec.md section 13): the file
+    ``path``, else ``fixture.json`` in the calibration store ``root`` (``default_fixture_file``).
+
+    None when the file is not there: the session calibration then gives the fail
+    ``no_fixture_definition`` (spec section 14.3; review F1 of #202). The example of spec
+    section 13.3 (``DEFAULT_FIXTURE_DEFINITION``) is for the tests and the synthetic data only:
+    the app never uses it in place of a fixture file. A file that is not valid raises
+    ``ValueError`` (or ``OSError``)."""
+    target = Path(path) if path is not None else default_fixture_file(root)
+    if not target.is_file():
+        return None
+    return FixtureDefinition.from_json(json.loads(target.read_text(encoding="utf-8")))
+
+
+def save_fixture_definition(source: Path, root: Path | None = None) -> Path:
+    """Copy the fixture definition file ``source`` into the calibration store ``root`` as
+    ``fixture.json`` (the place where the app finds it). The file is checked first
+    (``FixtureDefinition.from_json``) and copied without change (atomic). A calibration record
+    keeps its own copy (shot-record-format.md section 6.5), thus a new file does not change an
+    earlier session calibration. Raises ``ValueError`` for a file that is not valid."""
+    raw = Path(source).read_bytes()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"{Path(source).name} is not a JSON file: {exc}") from exc
+    if not isinstance(data, Mapping):
+        raise ValueError(f"{Path(source).name} is not a fixture definition")
+    try:
+        FixtureDefinition.from_json(data)
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"{Path(source).name} is not a valid fixture definition: {exc}") from exc
+    target = default_fixture_file(root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(raw)
+    tmp.replace(target)
+    return target
 
 
 def session_calibration_to_json(
@@ -351,8 +397,25 @@ def session_calibration_from_json(data: Mapping[str, Any]) -> SessionCalibration
     )
 
 
+def session_calibration_id_for(calibration_number: int, created: datetime) -> str:
+    """The ``session_calibration_id`` of the calibration record ``calibration_number``:
+    ``sc-YYYY-MM-DD-N`` with the UTC date of ``created`` and N = ``calibration_number``.
+
+    The core makes it on its thread from the number that ``Session.allocate_calibration``
+    gave (review F3 of #202). The number is never used again in a session, thus two session
+    calibrations of a session never get the same identifier, and the identifier gives the
+    record folder (shot-record-format.md section 6.5)."""
+    if calibration_number < 1:
+        raise ValueError("calibration_number must be 1 or more")
+    utc = created.astimezone(UTC) if created.tzinfo is not None else created
+    return f"sc-{utc:%Y-%m-%d}-{int(calibration_number)}"
+
+
 def allocate_session_calibration_id(session_folder: Path, *, now: datetime | None = None) -> str:
-    """Return the next ``sc-YYYY-MM-DD-N`` identifier inside a session."""
+    """The next ``sc-YYYY-MM-DD-N`` identifier from the files ``calibrations/sc-*.json`` of a
+    session folder. Not for the core: a file that a job writes later is not seen, thus two
+    calls can give the same identifier (review F3 of #202). The core uses
+    ``session_calibration_id_for``."""
     cal_dir = Path(session_folder) / CALIBRATIONS_DIR
     day = (now or datetime.now(UTC)).strftime("%Y-%m-%d")
     max_n = 0
@@ -491,6 +554,25 @@ def update_session_calibration_info(
     session.update(extra=extra)
 
 
+#: The key of session.json that keeps the state "session calibration" (review F5 b of #202).
+SESSION_CAL_STATE_KEY = "session_calibration_state"
+
+
+def session_calibration_state_active(session_info_extra: Mapping[str, Any]) -> bool:
+    """True if ``session.json`` says that the state "session calibration" is active (the
+    ball gate stays locked). A value that is not an object with ``active`` true gives False."""
+    state = session_info_extra.get(SESSION_CAL_STATE_KEY)
+    return isinstance(state, Mapping) and state.get("active") is True
+
+
+def update_session_calibration_state(session: Session, active: bool, utc: str) -> None:
+    """Write the state "session calibration" into ``session.json``:
+    ``{"active": true|false, "utc": <time of the change>}`` (shot-record-format.md 6.1)."""
+    extra = dict(session.info.extra)
+    extra[SESSION_CAL_STATE_KEY] = {"active": bool(active), "utc": utc}
+    session.update(extra=extra)
+
+
 def read_session_calibration_id(session_info_extra: Mapping[str, Any]) -> str | None:
     """Return ``calibration_id`` from ``SessionInfo.extra`` if present. The text is not
     checked here: the provider gives it to ``check_camera_id`` before it reads the store, so
@@ -550,38 +632,46 @@ class RealCalibrationProvider:
     """``CalibrationProvider`` for real sessions stored on disk (V3-T2, V3-T5, V3-T7)."""
 
     def __init__(self, calibration_root: Path | None = None) -> None:
-        self.calibration_root = (
-            Path(calibration_root) if calibration_root is not None else default_calibration_root()
-        )
-        self._cam_cache: dict[str, CalibrationResult | None] = {}
+        #: The store. None: the store of the data root of each session (the folder above the
+        #: session folder, ``calibration_root_for``), as the app uses it (review F9 of #202).
+        self.calibration_root = Path(calibration_root) if calibration_root is not None else None
+        self._cam_cache: dict[tuple[Path, str], CalibrationResult | None] = {}
         self._sc_cache: dict[Path, list[SessionCalibration]] = {}
 
-    def _camera_result(self, calibration_id: str | None) -> CalibrationResult | None:
+    def store_for(self, session_folder: Path) -> Path:
+        """The calibration store for a session folder."""
+        if self.calibration_root is not None:
+            return self.calibration_root
+        return calibration_root_for(Path(session_folder).parent)
+
+    def _camera_result(
+        self, calibration_id: str | None, root: Path | None = None
+    ) -> CalibrationResult | None:
         """The stored camera calibration, or None if its file is not there (a warning in the
         log). An identifier that is not valid (``check_camera_id``: from ``session.json`` or
         from a session calibration file), a file that is not valid or a changed file raises
         ``CalibrationFileError``: the analysis of the record then fails with this message."""
         if not calibration_id:
             return None
-        if calibration_id not in self._cam_cache:
-            path = camera_calibration_file(calibration_id, self.calibration_root)
+        base = root if root is not None else (self.calibration_root or default_calibration_root())
+        key = (base, calibration_id)
+        if key not in self._cam_cache:
+            path = camera_calibration_file(calibration_id, base)
             if path.is_file():
-                self._cam_cache[calibration_id] = load_calibration_result(
-                    calibration_id, self.calibration_root
-                )
+                self._cam_cache[key] = load_calibration_result(calibration_id, base)
             else:
                 log.warning("the camera calibration %s is not in the store", calibration_id)
-                self._cam_cache[calibration_id] = None
-        return self._cam_cache[calibration_id]
+                self._cam_cache[key] = None
+        return self._cam_cache[key]
 
     def _camera_calibration(
-        self, calibration_id: str | None, record: ShotRecord
+        self, calibration_id: str | None, record: ShotRecord, root: Path | None = None
     ) -> CameraCalibration | None:
         """The camera calibration for the frames of ``record``: the rotation and the image size
         of each camera must be those of the calibration, else ``CalibrationMismatch`` (the
         analysis of the record fails with the message; it never uses a calibration of another
         rotation)."""
-        result = self._camera_result(calibration_id)
+        result = self._camera_result(calibration_id, root)
         if result is None:
             return None
         rotations, sizes = record_frames(record)
@@ -624,7 +714,7 @@ class RealCalibrationProvider:
             if scal is not None
             else read_session_calibration_id(session.info.extra)
         )
-        cam_cal = self._camera_calibration(cid, record)
+        cam_cal = self._camera_calibration(cid, record, self.store_for(Path(session.folder)))
         mv = load_record_movement(record_dir)
         if mv is None and scal is not None:
             mv = MovementStatus("not_run", session_calibration_id=scal.session_calibration_id)
