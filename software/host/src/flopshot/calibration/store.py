@@ -47,7 +47,7 @@ from flopshot.link.clock import format_utc_us, parse_utc
 from flopshot.storage.fileio import write_json_atomic
 from flopshot.storage.names import CALIBRATIONS_DIR, FIXTURE_JSON, SESSION_JSON
 from flopshot.storage.session import default_data_root
-from flopshot.synth.objects.fixture import DEFAULT_FIXTURE_DEFINITION, FixtureDefinition
+from flopshot.synth.objects.fixture import FixtureDefinition
 
 if TYPE_CHECKING:
     from flopshot.storage.model import ShotRecord
@@ -295,12 +295,46 @@ def record_frames(record: Any) -> tuple[dict[str, int], dict[str, tuple[int, int
     return rotations, sizes
 
 
-def load_fixture_definition(path: Path | None = None) -> FixtureDefinition:
-    """Load a measured fixture definition if present, else ``DEFAULT_FIXTURE_DEFINITION``."""
-    target = Path(path) if path is not None else default_fixture_file()
-    if target.is_file():
-        return FixtureDefinition.from_json(json.loads(target.read_text(encoding="utf-8")))
-    return FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+def load_fixture_definition(
+    path: Path | None = None, *, root: Path | None = None
+) -> FixtureDefinition | None:
+    """The fixture definition of the app (calibration-fixture-spec.md section 13): the file
+    ``path``, else ``fixture.json`` in the calibration store ``root`` (``default_fixture_file``).
+
+    None when the file is not there: the session calibration then gives the fail
+    ``no_fixture_definition`` (spec section 14.3; review F1 of #202). The example of spec
+    section 13.3 (``DEFAULT_FIXTURE_DEFINITION``) is for the tests and the synthetic data only:
+    the app never uses it in place of a fixture file. A file that is not valid raises
+    ``ValueError`` (or ``OSError``)."""
+    target = Path(path) if path is not None else default_fixture_file(root)
+    if not target.is_file():
+        return None
+    return FixtureDefinition.from_json(json.loads(target.read_text(encoding="utf-8")))
+
+
+def save_fixture_definition(source: Path, root: Path | None = None) -> Path:
+    """Copy the fixture definition file ``source`` into the calibration store ``root`` as
+    ``fixture.json`` (the place where the app finds it). The file is checked first
+    (``FixtureDefinition.from_json``) and copied without change (atomic). A calibration record
+    keeps its own copy (shot-record-format.md section 6.5), thus a new file does not change an
+    earlier session calibration. Raises ``ValueError`` for a file that is not valid."""
+    raw = Path(source).read_bytes()
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"{Path(source).name} is not a JSON file: {exc}") from exc
+    if not isinstance(data, Mapping):
+        raise ValueError(f"{Path(source).name} is not a fixture definition")
+    try:
+        FixtureDefinition.from_json(data)
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"{Path(source).name} is not a valid fixture definition: {exc}") from exc
+    target = default_fixture_file(root)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(target.name + ".tmp")
+    tmp.write_bytes(raw)
+    tmp.replace(target)
+    return target
 
 
 def session_calibration_to_json(
@@ -363,8 +397,25 @@ def session_calibration_from_json(data: Mapping[str, Any]) -> SessionCalibration
     )
 
 
+def session_calibration_id_for(calibration_number: int, created: datetime) -> str:
+    """The ``session_calibration_id`` of the calibration record ``calibration_number``:
+    ``sc-YYYY-MM-DD-N`` with the UTC date of ``created`` and N = ``calibration_number``.
+
+    The core makes it on its thread from the number that ``Session.allocate_calibration``
+    gave (review F3 of #202). The number is never used again in a session, thus two session
+    calibrations of a session never get the same identifier, and the identifier gives the
+    record folder (shot-record-format.md section 6.5)."""
+    if calibration_number < 1:
+        raise ValueError("calibration_number must be 1 or more")
+    utc = created.astimezone(UTC) if created.tzinfo is not None else created
+    return f"sc-{utc:%Y-%m-%d}-{int(calibration_number)}"
+
+
 def allocate_session_calibration_id(session_folder: Path, *, now: datetime | None = None) -> str:
-    """Return the next ``sc-YYYY-MM-DD-N`` identifier inside a session."""
+    """The next ``sc-YYYY-MM-DD-N`` identifier from the files ``calibrations/sc-*.json`` of a
+    session folder. Not for the core: a file that a job writes later is not seen, thus two
+    calls can give the same identifier (review F3 of #202). The core uses
+    ``session_calibration_id_for``."""
     cal_dir = Path(session_folder) / CALIBRATIONS_DIR
     day = (now or datetime.now(UTC)).strftime("%Y-%m-%d")
     max_n = 0

@@ -45,8 +45,11 @@ from PySide6.QtWidgets import (
 
 from flopshot.calibration.store import (
     default_calibration_root,
+    default_fixture_file,
     get_active_calibration_result,
+    load_fixture_definition,
     save_camera_calibration,
+    save_fixture_definition,
     scan_camera_calibrations,
     set_active_camera_calibration,
 )
@@ -245,6 +248,7 @@ class CalibrationWindow(QDialog):
 
         self.proxy.events.calibration_status.connect(self.on_calibration_status)
         self.refresh_camera_list()
+        self.refresh_fixture_state()
         self.on_calibration_status(self.proxy.calibration_status)
 
     # ------------------------------------------------------------------ tabs
@@ -370,6 +374,16 @@ class CalibrationWindow(QDialog):
         layout.addWidget(notice)
 
         form = QFormLayout()
+        # The fixture definition of the app: fixture.json in the calibration store (review F1
+        # of #202). Without it a session calibration gives no_fixture_definition.
+        fixture_row = QHBoxLayout()
+        self.fixture_label = QLabel("-")
+        self.fixture_label.setWordWrap(True)
+        self.fixture_btn = QPushButton("Select fixture file...")
+        self.fixture_btn.clicked.connect(lambda: self.select_fixture_file())
+        fixture_row.addWidget(self.fixture_label, 1)
+        fixture_row.addWidget(self.fixture_btn)
+        form.addRow("Fixture definition:", fixture_row)
         self.level_combo = QComboBox()
         self.level_combo.addItem("Mat not adjusted (mat)", "mat")
         self.level_combo.addItem("Mat levelled with spirit level", "spirit_level_adjusted")
@@ -449,6 +463,54 @@ class CalibrationWindow(QDialog):
             item = QListWidgetItem(calibration_line(result, active_id))
             item.setData(1000, result.calibration_id)
             self.cam_list.addItem(item)
+
+    def refresh_fixture_state(self) -> None:
+        """Show the fixture definition of the store, or tell the user that there is none."""
+        path = default_fixture_file(self.calibration_root)
+        try:
+            fdef = load_fixture_definition(path)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            text, color = f"{path} is not valid: {exc}", style.FAIL
+        else:
+            if fdef is None:
+                text = (
+                    f"None. A session calibration gives the fail no_fixture_definition. Select "
+                    "the fixture definition file of your fixture (measured: "
+                    "calibration-fixture-spec.md section 12; the design file "
+                    "hardware/calibration-fixture/fixture-definition-design.json gives the "
+                    f"warning fixture_not_measured). The app keeps it as {path}."
+                )
+                color = style.FAIL
+            elif fdef.measured_positions_m is None:
+                text = (
+                    f"{fdef.fixture_id}: design positions only (warning fixture_not_measured: "
+                    f"the scale of the cameras is not checked). File: {path}"
+                )
+                color = style.WARNING
+            else:
+                text, color = f"{fdef.fixture_id}: measured positions. File: {path}", style.OK
+        self.fixture_label.setText(text)
+        self.fixture_label.setStyleSheet(f"color: {color};")
+
+    def select_fixture_file(self, source: Path | None = None) -> bool:
+        """Copy a fixture definition file into the store (``fixture.json``). ``source`` None:
+        the user selects the file. Returns True if the file is kept."""
+        if source is None:
+            picked, _ = QFileDialog.getOpenFileName(
+                self, "Select the fixture definition", "", "Fixture definition (*.json)"
+            )
+            if not picked:
+                return False
+            source = Path(picked)
+        try:
+            save_fixture_definition(source, self.calibration_root)
+        except (OSError, ValueError) as exc:
+            self.refresh_fixture_state()
+            self.fixture_label.setText(f"{source} is not kept: {exc}")
+            self.fixture_label.setStyleSheet(f"color: {style.FAIL};")
+            return False
+        self.refresh_fixture_state()
+        return True
 
     def activate_selected_camera_calibration(self) -> None:
         item = self.cam_list.currentItem()

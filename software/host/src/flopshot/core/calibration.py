@@ -48,6 +48,7 @@ from flopshot.storage.model import (
     FrameRecord,
     ShotRecord,
 )
+from flopshot.synth.objects.fixture import FixtureDefinition
 
 if TYPE_CHECKING:
     from flopshot.core.core import Core
@@ -118,6 +119,8 @@ class CalibrationManager:
         self._linked_id: str | None = None
         self.session_cal_active = False
         self.solve_result: FixtureSolveResult | None = None
+        #: The fixture definition of the newest session calibration (for the presence check).
+        self.fixture_definition: FixtureDefinition | None = None
         self.session_calibration: SessionCalibration | None = None
         self.reference_images: dict[str, np.ndarray] = {}
         self.movement_status: MovementStatus = MovementStatus("not_run")
@@ -323,6 +326,38 @@ class CalibrationManager:
         self._link_if_checked()
         self.publish(f"Camera calibration {result.calibration_id} selected.")
 
+    def fixture_file(self, command: cmd.RunSessionCalibration | None = None) -> Path:
+        """The fixture definition file: that of the command, else ``fixture.json`` in the
+        calibration store (calibration.md section 10.1)."""
+        if command is not None and command.fixture_path:
+            return Path(command.fixture_path)
+        return default_fixture_file(self.calibration_root)
+
+    def _fixture_definition(self, command: cmd.RunSessionCalibration) -> FixtureDefinition | None:
+        """The fixture definition for a session calibration, or None after a warning: no file
+        (the fail ``no_fixture_definition`` of spec section 14.3) or a file that is not valid.
+        The example definition of the spec is never used in its place (review F1 of #202)."""
+        path = self.fixture_file(command)
+        try:
+            fdef = load_fixture_definition(path)
+        except Exception as exc:
+            text = (
+                f"Session calibration not started: the fixture definition {path} is not "
+                f"valid: {exc}"
+            )
+            self.core.error("calibration", text)
+            self.publish(text)
+            return None
+        if fdef is None:
+            text = (
+                "Session calibration not started: no_fixture_definition. There is no fixture "
+                f"definition at {path}. Select the fixture definition file of your fixture in "
+                "the calibration window (calibration-fixture-spec.md section 13)."
+            )
+            self.core.warn("calibration", text)
+            self.publish(text)
+        return fdef
+
     def run_session_calibration(self, command: cmd.RunSessionCalibration) -> None:
         if command.camera_calibration_id:
             self.reload_camera_calibration(command.camera_calibration_id)
@@ -335,7 +370,6 @@ class CalibrationManager:
             self.core.warn("calibration", text)
             self.publish(text)
             return
-        self.set_state(True)
         cam_cal = self.camera_calibration
         if cam_cal is None:
             self.core.warn(
@@ -344,6 +378,10 @@ class CalibrationManager:
             )
             self.publish(self.camera_error or "No camera calibration exists.")
             return
+        fdef = self._fixture_definition(command)
+        if fdef is None:
+            return
+        self.set_state(True)
 
         now_ns = self.core.clock.now_ns()
         fa: list[np.ndarray] = []
@@ -381,18 +419,6 @@ class CalibrationManager:
             )
             self.core.warn("calibration", text)
             self.publish(text)
-            return
-
-        fixture_path = (
-            Path(command.fixture_path)
-            if command.fixture_path
-            else default_fixture_file(self.calibration_root)
-        )
-        try:
-            fdef = load_fixture_definition(fixture_path)
-        except Exception as exc:
-            self.core.error("calibration", f"Fixture definition error: {exc}")
-            self.publish(f"Fixture definition error: {exc}")
             return
 
         sc_id = allocate_session_calibration_id(self.core.session.folder)
@@ -468,7 +494,7 @@ class CalibrationManager:
                 calibration_number=cal_num,
                 update_session_json=False,
             )
-            return res, cal_num
+            return res, cal_num, fdef
 
         self.core._disk_jobs.submit(TAG_CAL_SOLVE, job)
 
@@ -491,6 +517,7 @@ class CalibrationManager:
                 fb_use = list(fb[-PRESENCE_MIN_FRAMES:])
                 last_scal = self.session_calibration
                 cam_cal = self._camera_values
+                fdef = self.fixture_definition
                 self.core._disk_jobs.submit(
                     TAG_CAL_PRESENCE,
                     lambda: fixture_presence(
@@ -498,6 +525,7 @@ class CalibrationManager:
                         fb_use,
                         last_scal,
                         camera_calibration=cam_cal,
+                        fixture_definition=fdef,
                         min_frames=PRESENCE_MIN_FRAMES,
                     ),
                 )
@@ -580,8 +608,9 @@ class CalibrationManager:
                 self.core.error("calibration", f"Session calibration failed: {done.error}")
                 self.publish(f"Session calibration error: {done.error}")
                 return
-            res, cal_num = done.result
+            res, cal_num, fdef_used = done.result
             self.solve_result = res
+            self.fixture_definition = fdef_used
             self.session_calibration = res.calibration
             self.reference_images = dict(res.reference_images)
             sc = res.calibration

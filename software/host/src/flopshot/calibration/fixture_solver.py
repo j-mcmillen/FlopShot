@@ -661,7 +661,7 @@ def _fit_pose(
 
 def _failed_result(
     cam_cal: CameraCalibration,
-    fdef: FixtureDefinition,
+    fdef: FixtureDefinition | None,
     session_calibration_id: str,
     created_utc: datetime,
     reasons: tuple[str, ...],
@@ -672,7 +672,7 @@ def _failed_result(
     scal = SessionCalibration(
         session_calibration_id=session_calibration_id,
         calibration_id=cam_cal.calibration_id,
-        fixture_id=fdef.fixture_id,
+        fixture_id="" if fdef is None else fdef.fixture_id,
         created_utc=created_utc,
         status="fail",
         reasons=reasons,
@@ -713,7 +713,10 @@ def solve_fixture(
     created_utc: datetime | None = None,
     level_reference: str | None = "mat",
 ) -> FixtureSolveResult:
-    """Solve session fixture pose, scale check, and uncertainties (spec section 14)."""
+    """Solve session fixture pose, scale check, and uncertainties (spec section 14).
+
+    ``fixture_definition`` None gives the result ``fail`` with the reason
+    ``no_fixture_definition`` (spec section 14.3)."""
     now_dt = created_utc or datetime.now(UTC)
     if now_dt.tzinfo is None:
         now_dt = now_dt.replace(tzinfo=UTC)
@@ -722,12 +725,10 @@ def solve_fixture(
     fb_list = _coerce_frames(frames_b)
     frames_used = {"a": len(fa_list), "b": len(fb_list)}
 
-    if fixture_definition is None:
-        fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
-        no_def = False
-    else:
-        fdef = fixture_definition
-        no_def = False
+    # Spec 14.3: no fixture definition gives the fail ``no_fixture_definition``. The example of
+    # spec 13.3 is never used in its place (review F1 of #202).
+    no_def = fixture_definition is None
+    fdef = fixture_definition
 
     mean_fa, u8_a = _mean_frames(fa_list)
     mean_fb, u8_b = _mean_frames(fb_list)
@@ -737,6 +738,17 @@ def solve_fixture(
     if u8_b is not None:
         ref_images["b"] = u8_b
 
+    if no_def or fdef is None:
+        return _failed_result(
+            camera_calibration,
+            fdef,
+            session_calibration_id,
+            now_dt,
+            ("no_fixture_definition",),
+            level_reference,
+            ref_images,
+            frames_used,
+        )
     if mean_fa is None or mean_fb is None or u8_a is None or u8_b is None:
         return _failed_result(
             camera_calibration,
@@ -744,17 +756,6 @@ def solve_fixture(
             session_calibration_id,
             now_dt,
             ("ball_missing",),
-            level_reference,
-            ref_images,
-            frames_used,
-        )
-    if no_def:
-        return _failed_result(
-            camera_calibration,
-            fdef,
-            session_calibration_id,
-            now_dt,
-            ("no_fixture_definition",),
             level_reference,
             ref_images,
             frames_used,

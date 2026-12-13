@@ -327,6 +327,8 @@ def test_the_core_refuses_a_session_calibration_with_a_calibration_of_another_ro
     res = exact_result(synthetic_camera_calibration(p.rig, calibration_id="truth"))  # rotation 0
     root = tmp_path / "cal_root"
     save_camera_calibration(res, root)
+    # The example of the spec as the fixture file of the test store (test data only).
+    (root / "fixture.json").write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
     fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
     frames = render_calibration_frames(
         make_fixture(p.geometry, fdef),

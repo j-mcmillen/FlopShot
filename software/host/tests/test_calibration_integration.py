@@ -118,6 +118,7 @@ def test_core_session_calibration_gate_and_movement_warning(
     cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
     cal_root = tmp_path / "cal_root"
     save_camera_calibration(cam_cal, cal_root, active=True)
+    _write_test_fixture(cal_root)
 
     bg0 = make_background(p.geometry, BackgroundOptions())
     fix0 = make_fixture(p.geometry, fdef)
@@ -202,6 +203,120 @@ def test_core_session_calibration_gate_and_movement_warning(
     assert sess_json["calibration_id"] == cam_cal.calibration_id
     assert len(sess_json["session_calibrations"]) == 2
     rig.session.end()
+
+
+def _write_test_fixture(root: Path) -> Path:
+    """The example definition of the spec (section 13.3) as the fixture file of a test store.
+    Test data only: the app never uses the example in place of a fixture file."""
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / "fixture.json"
+    path.write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
+    return path
+
+
+def _fixture_scene() -> tuple[object, object, object]:
+    """The rig, the exact camera calibration file and one fixture frame pair at 0.60 m."""
+    p = place(Arrangement(0.25, "toed"), 0.60)
+    fdef = FixtureDefinition.from_json(DEFAULT_FIXTURE_DEFINITION)
+    cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
+    bg0 = make_background(p.geometry, BackgroundOptions())
+    fix_fr = render_calibration_frames(
+        make_fixture(p.geometry, fdef),
+        p.rig,
+        first_us=1_000_000,
+        frames=1,
+        count=1,
+        width_us=16,
+        seed=10,
+        extra=(bg0,),
+    )[0]
+    return p, cam_cal, fix_fr
+
+
+def test_no_fixture_definition_gives_the_fail_and_never_the_example(tmp_path: Path) -> None:
+    """Review F1 of #202 (spec 14.3): no fixture file gives no_fixture_definition; the
+    example of the spec is not used in its place."""
+    from flopshot.calibration.fixture_solver import solve_fixture
+    from flopshot.calibration.store import load_fixture_definition, save_fixture_definition
+
+    p, cam_cal, fix_fr = _fixture_scene()
+    res = solve_fixture(
+        [fix_fr.images["a"]], [fix_fr.images["b"]], cam_cal.camera_calibration(), None
+    )
+    assert res.calibration.status == "fail"
+    assert res.calibration.reasons == ("no_fixture_definition",)
+    assert res.calibration.fixture_id == ""
+
+    store_root = tmp_path / "store"
+    assert load_fixture_definition(root=store_root) is None
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"format": "other"}', encoding="utf-8")
+    with pytest.raises(ValueError):
+        save_fixture_definition(bad, store_root)
+    assert load_fixture_definition(root=store_root) is None
+    good = tmp_path / "my_fixture.json"
+    data = dict(DEFAULT_FIXTURE_DEFINITION, fixture_id="fixture-real-1")
+    good.write_text(json.dumps(data), encoding="utf-8")
+    assert save_fixture_definition(good, store_root) == store_root / "fixture.json"
+    fdef = load_fixture_definition(root=store_root)
+    assert fdef is not None and fdef.fixture_id == "fixture-real-1"
+
+
+def test_the_core_refuses_without_a_fixture_file_and_keeps_the_gate(tmp_path: Path) -> None:
+    """Review F1 of #202: without a fixture file the core does no session calibration (the
+    reason no_fixture_definition), does not lock the ball gate and writes no record. With the
+    file of the store, the record keeps its fixture_id."""
+    p, cam_cal, fix_fr = _fixture_scene()
+    store_root = tmp_path / "rig" / "calibrations"
+    save_camera_calibration(cam_cal, store_root, active=True)
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    run = cmd.RunSessionCalibration(
+        level_reference="mat", frames_a=(fix_fr.images["a"],), frames_b=(fix_fr.images["b"],)
+    )
+    rig.core.handle(run)
+    rig.run_jobs()
+    rig.writer.flush()
+    assert rig.core.calibration.session_cal_active is False
+    assert rig.core.tee_may_open() == rig.core.tee.may_open()
+    assert any("no_fixture_definition" in m for m in rig.messages("warning"))
+    assert not (rig.session.folder / "calibrations").exists()
+    assert rig.core.calibration.session_calibration is None
+
+    data = dict(DEFAULT_FIXTURE_DEFINITION, fixture_id="fixture-test-store")
+    (store_root / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
+    rig.core.handle(run)
+    rig.run_jobs()
+    rig.writer.flush()
+    sc = rig.core.calibration.session_calibration
+    assert sc is not None and sc.fixture_id == "fixture-test-store"
+    rec = json.loads(
+        (rig.session.folder / "calibrations" / "0001_calibration" / "calibration.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert rec["fixture_id"] == "fixture-test-store"
+
+
+def test_the_window_shows_the_fixture_file_and_selects_one(tmp_path: Path) -> None:
+    from ui_rig import UiRig
+
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    rig = UiRig(tmp_path / "ui")
+    store_root = tmp_path / "store"
+    win = CalibrationWindow(rig.proxy, calibration_root=store_root)
+    assert "no_fixture_definition" in win.fixture_label.text()
+    src = tmp_path / "design.json"
+    src.write_text(
+        json.dumps(dict(DEFAULT_FIXTURE_DEFINITION, measured_positions_m=None, measurement=None)),
+        encoding="utf-8",
+    )
+    assert win.select_fixture_file(src)
+    assert "fixture_not_measured" in win.fixture_label.text()
+    assert (store_root / "fixture.json").read_bytes() == src.read_bytes()
+    win.close()
+    rig.close()
 
 
 def _block_default_store(monkeypatch: pytest.MonkeyPatch) -> list[str]:
