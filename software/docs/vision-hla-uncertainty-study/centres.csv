@@ -1,0 +1,5 @@
+distance_m,profile,shots,images,excluded_over_2px,centre_err_rms_px,centre_err_p95_px,centre_err_max_px,detector_sigma_median_px,pct_detector_sigma_over_floor,detector_sigma_max_px,positions,depth_err_rms_mm,stated_depth_sd_rms_mm,ratio
+0.70,study,551,6132,0,0.036,0.080,0.523,0.050,9,0.960,3066,0.083,0.693,0.120
+0.70,study-7,564,5311,1,0.034,0.076,0.718,0.050,9,0.957,2655,0.080,0.689,0.116
+0.50,study,39,432,0,0.056,0.130,0.239,0.058,9,1.288,216,0.067,0.396,0.170
+0.50,study-7,64,593,1,0.053,0.125,0.213,0.058,8,1.323,296,0.065,0.400,0.162
