@@ -1369,13 +1369,16 @@ def _select(
     radar_ball_speed_mps: float | None,
     radar_ball_speed_sigma_mps: float | None,
     settings: AnalysisSettings,
-) -> tuple[_Joint, bool]:
+) -> tuple[_Joint, bool, list[_Joint]]:
     """Step 5: the best joint assignment. If an assignment with other flash numbers is almost
     equally good (a difference of ``ambiguity_score`` or less), ``ambiguous``. Then the radar
     ball speed (with its uncertainty) removes the assignments that are too slow: the side radar
     measures a part of the speed, thus its value is a lower limit only. Of the rest, the best
     score, then consecutive flash numbers, then the later flash numbers (without a launch time
-    the last image is most probably of the last flash)."""
+    the last image is most probably of the last flash).
+
+    The third part: the rival assignments that the selected one does not use (all of them,
+    also the ones that the radar removed; section 8.8, issue #231)."""
     best = joints[0]
     margin = settings.ambiguity_score
     if any(h.count_open for h in best.hyps.values()):
@@ -1385,8 +1388,9 @@ def _select(
     near = [j for j in joints if j.total <= best.total + margin]
     rivals = [j for j in near[1:] if _conflict(best, j)]
     if not rivals:
-        return best, False
+        return best, False, []
     group = [best, *rivals]
+    every = list(group)
     radar = _number(radar_ball_speed_mps)
     sigma = _number(radar_ball_speed_sigma_mps)
     if radar is not None and sigma is not None and radar > 0.0 and sigma > 0.0:
@@ -1403,7 +1407,8 @@ def _select(
         rest = any(h.rest is not None for h in j.hyps.values())
         return round(j.total, 3), not j.consecutive(), j.first() if rest else -j.first()
 
-    return min(group, key=key), True
+    chosen = min(group, key=key)
+    return chosen, True, [j for j in every if j is not chosen and _conflict(chosen, j)]
 
 
 # ---------------------------------------------------------------- step 8: the club
@@ -1492,6 +1497,65 @@ def _moved(
     return False
 
 
+@dataclass(frozen=True, slots=True)
+class _Part:
+    """The images of one frame of one joint assignment: the ball at rest and the moving images
+    of each camera, and the pairs."""
+
+    rest: Mapping[Camera, BallImage | None]
+    moving: Mapping[Camera, tuple[BallImage, ...]]
+    pairs: tuple[StereoPair, ...]
+
+
+def _part(joint: _Joint, frames: Mapping[Camera, _Frame], frame_flashes: Sequence[Flash]) -> _Part:
+    """The images of one frame of ``joint`` (as the selected assignment gives them)."""
+    rest: dict[Camera, BallImage | None] = {}
+    moving: dict[Camera, tuple[BallImage, ...]] = {}
+    images: dict[Camera, dict[int, BallImage]] = {}
+    for cam in CAMERAS:
+        h = joint.hyps[cam]
+        fr = frames[cam]
+        images[cam] = {}
+        for k, j in sorted(h.assignment.items(), key=lambda kv: kv[1]):
+            f = frame_flashes[j]
+            images[cam][k] = BallImage(fr.imgs[k].obs, False, f.flash, f.t_us)
+        moving[cam] = tuple(images[cam].values())
+        rest[cam] = None if h.rest is None else BallImage(h.rest.obs, True, None, None)
+    pairs = tuple(
+        StereoPair(
+            frame_flashes[j].frame,
+            frame_flashes[j].flash,
+            frame_flashes[j].t_us,
+            images["a"][ka],
+            images["b"][kb],
+            e,
+        )
+        for j, ka, kb, e in joint.pairs
+    )
+    return _Part(rest, moving, pairs)
+
+
+def _assemble(
+    parts: Sequence[_Part],
+) -> tuple[dict[Camera, BallImage | None], dict[Camera, tuple[BallImage, ...]], tuple]:
+    """The ball at rest (the first frame that has one), the moving images and the pairs of all
+    the frames, as ``associate`` gives them."""
+    rest: dict[Camera, BallImage | None] = {c: None for c in CAMERAS}
+    moving: dict[Camera, list[BallImage]] = {c: [] for c in CAMERAS}
+    pairs: list[StereoPair] = []
+    for p in parts:
+        for cam in CAMERAS:
+            if rest[cam] is None and p.rest[cam] is not None:
+                rest[cam] = p.rest[cam]
+            moving[cam].extend(p.moving[cam])
+        pairs.extend(p.pairs)
+    return (
+        rest,
+        {c: tuple(sorted(moving[c], key=lambda i: i.t_us or 0.0)) for c in CAMERAS},
+        tuple(pairs),
+    )
+
+
 def associate(
     detections: Sequence[FrameDetections],
     flashes: Sequence[Flash],
@@ -1553,6 +1617,10 @@ def associate(
     rest_ranges: dict[Camera, tuple[int, int]] = {}
     ambiguous = False
     reasons: list[str] = []
+    # The images of each frame for the rival associations (issue #231).
+    parts: list[_Part] = []
+    rival_parts: list[tuple[int, _Part]] = []
+    rivals_complete = True
 
     for frame_no in sorted({f for _, f in dets} | set(by_frame)):
         frame_flashes = by_frame.get(frame_no, [])
@@ -1607,8 +1675,15 @@ def associate(
             width = 2.0 * settings.impact_sigma_us * 1e-6
             impact_window = (launch - width, launch + width)
         joints = _joint(frames, hyps, epipolar, impact_window, settings, cal)
-        best, rival = _select(joints, radar_ball_speed_mps, radar_ball_speed_sigma_mps, settings)
+        best, rival, others = _select(
+            joints, radar_ball_speed_mps, radar_ball_speed_sigma_mps, settings
+        )
         why: list[str] = ["rival"] if rival else []
+        parts.append(_part(best, frames, frame_flashes))
+        if len(others) > settings.rival_check_max:
+            rivals_complete = False
+        else:
+            rival_parts.extend((len(parts) - 1, _part(j, frames, frame_flashes)) for j in others)
         chosen = best.hyps
         has_line = any(h.line is not None for h in chosen.values())
         has_label = any(h.assignment for h in chosen.values())
@@ -1720,6 +1795,24 @@ def associate(
         if rest_ranges
         else None
     )
+    rivals: list[Association] = []
+    if rivals_complete:
+        for index, part in rival_parts:
+            alt = [part if i == index else p for i, p in enumerate(parts)]
+            r_rest, r_moving, r_pairs = _assemble(alt)
+            rivals.append(
+                Association(
+                    flashes=all_flashes,
+                    at_rest=r_rest,
+                    flashes_at_rest=None,
+                    moving=r_moving,
+                    pairs=r_pairs,
+                    club={c: () for c in CAMERAS},
+                    rejected=(),
+                    ambiguous=True,
+                    reasons=("rival",),
+                )
+            )
     return Association(
         flashes=all_flashes,
         at_rest=at_rest,
@@ -1731,4 +1824,6 @@ def associate(
         rejected=rejected,
         ambiguous=ambiguous,
         reasons=tuple(reasons),
+        rivals=tuple(rivals),
+        rivals_complete=rivals_complete,
     )

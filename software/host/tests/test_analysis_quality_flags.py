@@ -671,10 +671,13 @@ def test_a_microphone_time_that_is_possibly_late_is_not_evidence(small, monkeypa
             inp.record, controller_record={**rec, "mic_us": mic, "mic_blank_us": blank}
         )
         assert pipeline.mic_possibly_late(record) is late
+        first_fit = len(seen["fit"])
         analyse_record(replace(inp, record=record, sound_delay_us=2915.0))
         expected = None if late else mic - 2915.0
         assert seen["associate"][-1] == expected
-        assert seen["fit"][-1] == expected
+        # The first fit of a record is the fit of the selected assignment. The fits of the
+        # rival assignments (issue #231) come after it and get no microphone time.
+        assert seen["fit"][first_fit] == expected
         assert seen["club"][-1] == mic - 2915.0
     assert pipeline.mic_possibly_late(None) is False
     bad = replace(inp.record, controller_record={"mic_us": "x", "mic_blank_us": 1})

@@ -10,8 +10,8 @@
   "version": "0.1.0",
   "commit": null
  },
- "analysis_version": "0.4.0",
- "settings_version": "0.7.0",
+ "analysis_version": "0.5.0",
+ "settings_version": "0.8.0",
  "detector": "classic",
  "detector_version": "0.1.0",
  "calibration_id": "cam-5f1c2e7a9b3d4c60",
