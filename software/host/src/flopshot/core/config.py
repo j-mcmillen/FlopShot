@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from flopshot.cameras.interface import CameraMode
+from flopshot.core.analysis import LIVE_CLOSE_WAIT_S
 
 # --- Frame matching (design section 7, step 4) -------------------------------------------------
 
@@ -89,6 +90,8 @@ class CoreConfig:
     default_radar_pre_ms: int = DEFAULT_RADAR_PRE_MS
     end_grace_s: float = END_GRACE_S
     arm_time_s: int = ARM_TIME_S
+    #: The longest wait of the session end for the live analysis (issue #90).
+    live_analysis_close_s: float = LIVE_CLOSE_WAIT_S
 
     def window_ms(self, mode: CameraMode) -> tuple[float, float]:
         return self.trigger_window_ms if mode == "trigger" else self.stream_window_ms
