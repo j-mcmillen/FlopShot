@@ -82,14 +82,26 @@ def _iso_to_dt(value: Any) -> datetime:
     return datetime.fromtimestamp(ns / 1e9, tz=UTC)
 
 
+def calibration_root_for(data_root: Path | None) -> Path:
+    """The calibration store of the app for a data root: the folder ``calibrations`` in the
+    data root (calibration.md section 10.1; review F9 of pull request #202). None: the default
+    data root. The app (core and calibration window) and the analysis of a session use this
+    rule, thus the store follows the data root setting of the app."""
+    root = Path(data_root) if data_root is not None else default_data_root()
+    return root / CALIBRATIONS_DIR
+
+
 def default_calibration_root() -> Path:
-    """Default directory holding host camera calibration files."""
-    return default_data_root().parent / CALIBRATIONS_DIR
+    """The calibration store of the default data root. Only for a program that does not know
+    the data root of the app (``flopshot-calibrate --store`` without ``--store-root``)."""
+    return calibration_root_for(None)
 
 
-def default_fixture_file() -> Path:
-    """Default host path for a measured calibration fixture JSON."""
-    return default_calibration_root() / FIXTURE_JSON
+def default_fixture_file(root: Path | None = None) -> Path:
+    """The place of the fixture definition of the app: ``fixture.json`` in the calibration
+    store ``root`` (None: the store of the default data root)."""
+    base = Path(root) if root is not None else default_calibration_root()
+    return base / FIXTURE_JSON
 
 
 def check_camera_id(calibration_id: object) -> str:
@@ -550,38 +562,46 @@ class RealCalibrationProvider:
     """``CalibrationProvider`` for real sessions stored on disk (V3-T2, V3-T5, V3-T7)."""
 
     def __init__(self, calibration_root: Path | None = None) -> None:
-        self.calibration_root = (
-            Path(calibration_root) if calibration_root is not None else default_calibration_root()
-        )
-        self._cam_cache: dict[str, CalibrationResult | None] = {}
+        #: The store. None: the store of the data root of each session (the folder above the
+        #: session folder, ``calibration_root_for``), as the app uses it (review F9 of #202).
+        self.calibration_root = Path(calibration_root) if calibration_root is not None else None
+        self._cam_cache: dict[tuple[Path, str], CalibrationResult | None] = {}
         self._sc_cache: dict[Path, list[SessionCalibration]] = {}
 
-    def _camera_result(self, calibration_id: str | None) -> CalibrationResult | None:
+    def store_for(self, session_folder: Path) -> Path:
+        """The calibration store for a session folder."""
+        if self.calibration_root is not None:
+            return self.calibration_root
+        return calibration_root_for(Path(session_folder).parent)
+
+    def _camera_result(
+        self, calibration_id: str | None, root: Path | None = None
+    ) -> CalibrationResult | None:
         """The stored camera calibration, or None if its file is not there (a warning in the
         log). An identifier that is not valid (``check_camera_id``: from ``session.json`` or
         from a session calibration file), a file that is not valid or a changed file raises
         ``CalibrationFileError``: the analysis of the record then fails with this message."""
         if not calibration_id:
             return None
-        if calibration_id not in self._cam_cache:
-            path = camera_calibration_file(calibration_id, self.calibration_root)
+        base = root if root is not None else (self.calibration_root or default_calibration_root())
+        key = (base, calibration_id)
+        if key not in self._cam_cache:
+            path = camera_calibration_file(calibration_id, base)
             if path.is_file():
-                self._cam_cache[calibration_id] = load_calibration_result(
-                    calibration_id, self.calibration_root
-                )
+                self._cam_cache[key] = load_calibration_result(calibration_id, base)
             else:
                 log.warning("the camera calibration %s is not in the store", calibration_id)
-                self._cam_cache[calibration_id] = None
-        return self._cam_cache[calibration_id]
+                self._cam_cache[key] = None
+        return self._cam_cache[key]
 
     def _camera_calibration(
-        self, calibration_id: str | None, record: ShotRecord
+        self, calibration_id: str | None, record: ShotRecord, root: Path | None = None
     ) -> CameraCalibration | None:
         """The camera calibration for the frames of ``record``: the rotation and the image size
         of each camera must be those of the calibration, else ``CalibrationMismatch`` (the
         analysis of the record fails with the message; it never uses a calibration of another
         rotation)."""
-        result = self._camera_result(calibration_id)
+        result = self._camera_result(calibration_id, root)
         if result is None:
             return None
         rotations, sizes = record_frames(record)
@@ -624,7 +644,7 @@ class RealCalibrationProvider:
             if scal is not None
             else read_session_calibration_id(session.info.extra)
         )
-        cam_cal = self._camera_calibration(cid, record)
+        cam_cal = self._camera_calibration(cid, record, self.store_for(Path(session.folder)))
         mv = load_record_movement(record_dir)
         if mv is None and scal is not None:
             mv = MovementStatus("not_run", session_calibration_id=scal.session_calibration_id)

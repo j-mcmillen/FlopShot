@@ -639,7 +639,12 @@ class MainWindow(QMainWindow):
             self.messages.add("info", "", "No session: the setup preview did not open.")
 
     def open_calibration(self) -> None:
-        calibration_window.open_calibration(self, self.proxy, self.store)
+        # The calibration store of the data root of the app (review F9 of #202).
+        from flopshot.calibration.store import calibration_root_for
+
+        calibration_window.open_calibration(
+            self, self.proxy, self.store, calibration_root=calibration_root_for(self.data_root)
+        )
 
     def on_calibration_status(self, event: Any) -> None:
         self.status_row.set_calibration(event)

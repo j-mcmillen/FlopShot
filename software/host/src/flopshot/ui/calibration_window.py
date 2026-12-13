@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 )
 
 from flopshot.calibration.store import (
+    default_calibration_root,
     get_active_calibration_result,
     save_camera_calibration,
     scan_camera_calibrations,
@@ -215,7 +216,11 @@ class CalibrationWindow(QDialog):
     ) -> None:
         super().__init__(parent)
         self.proxy = proxy
-        self.calibration_root = calibration_root
+        #: The calibration store: that of the data root of the app (``calibration_root_for``;
+        #: review F9 of #202). None: the store of the default data root.
+        self.calibration_root: Path = (
+            Path(calibration_root) if calibration_root is not None else default_calibration_root()
+        )
         #: The preference store of the main window (the stored rotation of the cameras).
         self.store = store
         self.jobs = JobRunner(self)
@@ -702,14 +707,21 @@ class CalibrationWindow(QDialog):
 
 
 def open_calibration(
-    parent: QWidget | None, proxy: AppProxy, store: Any = None
+    parent: QWidget | None,
+    proxy: AppProxy,
+    store: Any = None,
+    *,
+    calibration_root: Path | None = None,
 ) -> CalibrationWindow:
     """Show the calibration window. The open window, or a closed window whose camera
-    calculation still runs, is shown again: never a second calculation (review I6 of #201)."""
+    calculation still runs, is shown again: never a second calculation (review I6 of #201).
+    ``calibration_root``: the calibration store of the data root of the app."""
     global _DIALOG
     keep = _DIALOG is not None and (_DIALOG.isVisible() or _DIALOG.camera_job_running)
     if not keep:
-        _DIALOG = CalibrationWindow(proxy, store=store, parent=parent)
+        _DIALOG = CalibrationWindow(
+            proxy, calibration_root=calibration_root, store=store, parent=parent
+        )
     assert _DIALOG is not None
     _DIALOG.show()
     _DIALOG.raise_()

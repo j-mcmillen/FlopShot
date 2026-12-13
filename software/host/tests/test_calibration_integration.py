@@ -204,8 +204,84 @@ def test_core_session_calibration_gate_and_movement_warning(
     rig.session.end()
 
 
+def _block_default_store(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The store of the default data root (in the user home) cannot be used: each call is in
+    the list that this function gives (review F9 of #202)."""
+    from flopshot.calibration import store
+
+    calls: list[str] = []
+
+    def blocked(name: str):  # type: ignore[no-untyped-def]
+        def fn(*args: object, **kwargs: object) -> Path:
+            calls.append(name)
+            raise AssertionError(f"{name}: a test must not use the store of the user home")
+
+        return fn
+
+    monkeypatch.setattr(store, "default_calibration_root", blocked("default_calibration_root"))
+    monkeypatch.setattr(store, "default_data_root", blocked("default_data_root"))
+    return calls
+
+
+def test_the_store_follows_the_data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review F9 of #202: the calibration store is the folder ``calibrations`` in the data root
+    of the session, for the core, the window and the analysis."""
+    from flopshot.calibration.store import RealCalibrationProvider, calibration_root_for
+    from flopshot.storage.reader import read_session
+
+    calls = _block_default_store(monkeypatch)
+    data_root = tmp_path / "data"
+    assert calibration_root_for(data_root) == data_root / "calibrations"
+    arr = Arrangement(0.25, "toed")
+    cam_cal = exact_result(synthetic_camera_calibration(place(arr, 0.60).rig, calibration_id="x"))
+    save_camera_calibration(cam_cal, data_root / "calibrations", active=True)
+
+    rig = core_rig.Rig(data_root)
+    assert rig.core.calibration.calibration_root == data_root / "calibrations"
+    assert rig.core.calibration.camera_result is not None
+    assert rig.core.calibration.camera_result.calibration_id == cam_cal.calibration_id
+    # The provider of the analysis without a root: the store of the data root of the session.
+    rig.session.end()
+    sdata = read_session(rig.session.folder)
+    assert RealCalibrationProvider().store_for(sdata.folder) == data_root / "calibrations"
+    assert calls == []
+
+
+def test_guard_a_core_test_never_reads_the_store_of_the_user_home(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Guard (review F9 of #202): ``core_rig.Rig`` and the calibration commands use only the
+    store of the temporary data root. A call of the default store fails this test."""
+    from ui_rig import UiRig
+
+    from flopshot.ui.calibration_window import CalibrationWindow
+
+    calls = _block_default_store(monkeypatch)
+    p = place(Arrangement(0.25, "toed"), 0.60)
+    cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="x"))
+    save_camera_calibration(cam_cal, tmp_path / "rig" / "calibrations", active=True)
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.core.start()
+    lens = cam_cal.cameras["a"]
+    dark = np.zeros((lens.height_px, lens.width_px), dtype=np.uint8)
+    rig.core.handle(cmd.RunSessionCalibration(level_reference="mat"))
+    rig.core.handle(
+        cmd.RunSessionCalibration(level_reference="mat", frames_a=(dark,), frames_b=(dark,))
+    )
+    rig.core.handle(cmd.ReloadCameraCalibration(None))
+    rig.run_jobs()
+    rig.writer.flush()
+    assert calls == []
+    assert rig.core.calibration.calibration_root == tmp_path / "rig" / "calibrations"
+    ui = UiRig(tmp_path / "ui")
+    win = CalibrationWindow(ui.proxy, calibration_root=tmp_path / "ui_store")
+    win.close()
+    ui.close()
+    assert calls == []
+
+
 def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
-    from ui_rig import UiRig, qt_objects_end_in_the_ui_thread  # noqa: F401
+    from ui_rig import UiRig
 
     from flopshot.core.outputs import CalibrationStatusEvent
     from flopshot.ui.calibration_window import CalibrationWindow

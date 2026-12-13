@@ -26,6 +26,8 @@ from flopshot.calibration.movement import check_movement
 from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
     allocate_session_calibration_id,
+    calibration_root_for,
+    default_fixture_file,
     get_active_calibration_result,
     load_calibration_result,
     load_fixture_definition,
@@ -87,7 +89,14 @@ class CalibrationManager:
 
     def __init__(self, core: Core, *, calibration_root: Path | None = None) -> None:
         self.core = core
-        self.calibration_root = calibration_root
+        #: The calibration store: the folder ``calibrations`` in the data root of the session
+        #: when not given (review F9 of #202). Never the store of the default data root when
+        #: the session is in another data root.
+        self.calibration_root: Path = (
+            Path(calibration_root)
+            if calibration_root is not None
+            else calibration_root_for(core.session.folder.parent)
+        )
         #: The active camera calibration of the store (task V3-T1), or None.
         self.camera_result: CalibrationResult | None = None
         #: Its values for the analysis, checked against the rotation of each camera that the
@@ -374,7 +383,11 @@ class CalibrationManager:
             self.publish(text)
             return
 
-        fixture_path = Path(command.fixture_path) if command.fixture_path else None
+        fixture_path = (
+            Path(command.fixture_path)
+            if command.fixture_path
+            else default_fixture_file(self.calibration_root)
+        )
         try:
             fdef = load_fixture_definition(fixture_path)
         except Exception as exc:
