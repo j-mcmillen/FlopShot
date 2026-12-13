@@ -51,8 +51,9 @@
 #define BLANK_GUARD_US            20
 /* Latest start of the first flash after lo_us that the per-flash form permits during the sequence. First value. */
 #define BLANK_SLACK_US            200
-/* The setting mic_blank_after_us: default (the value of 0.5.0) and range. First value, measure it. */
-#define BLANK_MIC_AFTER_DEFAULT_US 1500u
+/* The setting mic_blank_after_us: default and range. 0.6.1: the default is 0 (0.6.0: 1500, the value of 0.5.0).
+ * First value, measure it. */
+#define BLANK_MIC_AFTER_DEFAULT_US 0u
 #define BLANK_MIC_AFTER_MAX_US     20000u
 
 /* Results of blank_mic_check(): not blanked, or the interval that blanks the time. */
@@ -148,6 +149,29 @@ bool blank_mic_plan(blank_mic_t *b, int64_t anchor_us, uint32_t count, uint32_t 
  * Returns false in all cases except the first.
  */
 bool blank_mic_finish(blank_mic_t *b, bool any, int64_t start_us, int64_t end_us, int64_t now_us);
+
+/* 0.6.1: true while the window has an open end: blank_mic_begin() was called and blank_mic_finish() was not called
+ * after it. False if there is no window. */
+bool blank_mic_open(const blank_mic_t *b);
+
+/*
+ * 0.6.1: blank_end_after_strobe() (the end of each flash call, with mic_blank 0 or 1). Calls blank_mic_finish() only
+ * if the window has an open end (blank_mic_open()), and returns its result (true: count a late start). A window that
+ * is already finished does not change: its blank ends as planned, and the result is false.
+ * Why: the end of a flash call does not know if its call opened the window (mic_blank 1) or not (mic_blank 0), and
+ * two flash calls can overlap (for example a shot and the console command 'flash'). An open end always has a call
+ * that runs, and one end is sufficient to close it. Two overlapping calls, the ends in either order:
+ * - mic_blank 1, then 0, or 0, then 1: the first end finishes the window of the call with mic_blank 1; the second end
+ *   does not change it. (Without this rule, the microphone stayed blanked with no end after the order 1, then 0.)
+ * - 1, then 1: the first end finishes the window of the second blank_begin(); the second end does not change it.
+ * - 0, then 0: the window of an earlier call (if any) is already finished; no end changes it.
+ * Thus the first end of two overlapping calls can close the window while the other call still runs, as in 0.6.0
+ * (which called blank_mic_finish() at each end). Unlike 0.6.0, the second end does not finish the window again: that
+ * moved the end of a finished window and could count a late start of the wrong call.
+ * The per-flash form: blank.c sets the plan only while its window is open (blank_mic_plan() refuses a finished
+ * window), so the rule is the same for both forms.
+ */
+bool blank_mic_end_call(blank_mic_t *b, bool any, int64_t start_us, int64_t end_us, int64_t now_us);
 
 /*
  * End of the blank of the window (the last time that blank_mic_check() blanks for this window): per-flash form

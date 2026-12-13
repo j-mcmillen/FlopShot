@@ -101,7 +101,7 @@ def test_the_update_writes_the_file_and_confirms_the_new_version(
     assert result.outcome is Outcome.UPDATED, result.text
     assert result.stage is Stage.CONFIRM
     assert result.after_fw == "0.7.0" and result.after_proto == 4
-    assert result.before is not None and result.before.fw == "0.6.0-sim"
+    assert result.before is not None and result.before.fw == "0.6.1-sim"
     assert result.before.simulated and result.stop_sent and not result.recovery
     assert result.verified is True
     # The written bytes are the checked bytes, on the given port.
@@ -137,7 +137,7 @@ def test_the_update_is_refused_while_the_strobe_is_armed(
 
 def test_read_controller_reports_the_version_and_the_state(server: SimServer) -> None:
     info = read_controller("COM5", transport_factory=_tcp(server), timing=FAST)
-    assert info.answered and info.fw == "0.6.0-sim" and info.proto == 4 and info.simulated
+    assert info.answered and info.fw == "0.6.1-sim" and info.proto == 4 and info.simulated
     assert info.strobe == "disarmed" and info.sequencer == "idle"
     assert info.refusal() is None
     assert "stop" not in _commands(server)

@@ -38,6 +38,8 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [timing-strobe-board/generator/](timing-strobe-board/generator/) | Python scripts that make the schematic and the board |
 | [timing-strobe-board/archive/](timing-strobe-board/archive/) | Revision F (2 layers) to revision M, for reference only |
 | [timing-strobe-board/README.md](timing-strobe-board/README.md) | Engineering record of the board. This file is not in Simplified Technical English. |
+| [calibration-target/](calibration-target/) | Print files for the flat target of the camera calibration: a ChArUco board for white and black filament, with the pattern on the bottom face or on the top face. |
+| [calibration-target-holder/](calibration-target-holder/) | Print file for a foot that holds the camera calibration target at 10 degrees from the vertical. No person printed the foot at this time. |
 | [enclosure/](enclosure/) | Print files for the enclosure, version 1: an open frame that holds the board and the two cameras. No person printed the parts at this time. |
 | [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
 

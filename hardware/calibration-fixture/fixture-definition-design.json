@@ -1,0 +1,39 @@
+{
+  "format": "flopshot-fixture-definition",
+  "format_version": 1,
+  "fixture_id": "fixture-design-unmeasured",
+  "design": "four-ball-v1",
+  "spirit_level": true,
+  "ball_names": [
+    "B1",
+    "B2",
+    "B3",
+    "B4"
+  ],
+  "design_positions_m": {
+    "B1": [
+      0.0,
+      0.0,
+      0.032
+    ],
+    "B2": [
+      0.13,
+      0.0,
+      0.032
+    ],
+    "B3": [
+      0.035,
+      0.08,
+      0.09
+    ],
+    "B4": [
+      0.095,
+      0.08,
+      0.115
+    ]
+  },
+  "measured_positions_m": null,
+  "measurement": null,
+  "aim_offset_deg": 0.0,
+  "notes": "Design positions only. The part is not measured."
+}

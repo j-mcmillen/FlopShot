@@ -113,6 +113,37 @@ class CameraModel:
         return d / np.linalg.norm(d, axis=-1, keepdims=True)
 
 
+def scaled_image_size(scale: float) -> tuple[int, int]:
+    """The image size (width, height) for an image scale (more than 0 to 1): 1280 x 800
+    multiplied by ``scale``, rounded (16 x 10 or more)."""
+    if not 0.0 < scale <= 1.0:
+        raise ValueError("the scale must be more than 0 and 1 or less")
+    return max(16, round(IMAGE_WIDTH_PX * scale)), max(10, round(IMAGE_HEIGHT_PX * scale))
+
+
+def scaled_lens(model: CameraModel, width_px: int, height_px: int) -> CameraModel:
+    """The lens ``model`` for an image of another size with the same view.
+
+    The image coordinates scale about the outer edge of the image: pixel (0, 0) has its centre
+    at 0 (vision-frames.md section 4.1), thus ``x' = k (x + 0.5) - 0.5`` with
+    ``k = width_px / model.width_px`` (``height_px`` for y). ``fx_px`` and ``fy_px`` scale with
+    ``k``. The distortion coefficients do not change: they apply to normalised coordinates.
+    """
+    if (width_px, height_px) == (model.width_px, model.height_px):
+        return model
+    kx = width_px / model.width_px
+    ky = height_px / model.height_px
+    return CameraModel(
+        fx_px=model.fx_px * kx,
+        fy_px=model.fy_px * ky,
+        cx_px=kx * (model.cx_px + 0.5) - 0.5,
+        cy_px=ky * (model.cy_px + 0.5) - 0.5,
+        dist=model.dist,
+        width_px=width_px,
+        height_px=height_px,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class SensorModel:
     """Sensor of one camera: size, pixel pitch, 8-bit output, saturation and noise.

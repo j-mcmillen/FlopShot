@@ -32,7 +32,7 @@ from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import build_scene, render_frames, shot_truth
 from flopshot.synth.study import stereo
 from flopshot.synth.study.arrangement import Placement
-from flopshot.synth.study.estimator import estimate_circle
+from flopshot.synth.study.estimator import CentreEstimator, estimate_circle
 from flopshot.synth.study.montecarlo import FlashPlan, ShotClass
 
 #: The brightest pixel of a moving ball image at 0.5 m (first value of the study: no
@@ -41,16 +41,22 @@ from flopshot.synth.study.montecarlo import FlashPlan, ShotClass
 PEAK_TARGET_DN = 220.0
 #: The strobe between the two cameras, this distance above the optical centres (first value).
 STROBE_ABOVE_M = 0.05
+#: The strobe of the enclosure (camera bar of pull request #183, hardware/enclosure/README.md):
+#: approximately this distance below the centre of the baseline (issue #188).
+STROBE_BELOW_M = 0.10
 LAUNCH_US = 1_000_000.0
 
 
 def strobe_position(placement: Placement, mode: str) -> np.ndarray:
     """``"centre"``: at the centre of the baseline, ``STROBE_ABOVE_M`` above it. ``"side"``:
     0.10 m from camera A away from camera B and 0.08 m above it (the default of
-    ``flopshot.synth.scene.Strobe``)."""
+    ``flopshot.synth.scene.Strobe``). ``"enclosure"``: at the centre of the baseline,
+    ``STROBE_BELOW_M`` below it (in the plane of the optical centres)."""
     up = np.array([0.0, -1.0, 0.0])  # the cameras are level: up is -y of camera A
     if mode == "centre":
         return 0.5 * placement.rig.t_unit_cam_b + STROBE_ABOVE_M * up
+    if mode == "enclosure":
+        return 0.5 * placement.rig.t_unit_cam_b - STROBE_BELOW_M * up
     if mode == "side":
         return np.array([-0.10, -0.08, 0.0])
     raise ValueError(f"unknown strobe mode {mode!r}")
@@ -119,10 +125,12 @@ def moving_ball(
     strobe: Strobe,
     psf_sigma_px: float,
     settings: RenderSettings | None = None,
+    estimator: CentreEstimator | None = None,
 ) -> tuple[list[ImageError], list[ShotError]]:
     """Render ``shots`` shots of the class with the moving images of ``plan`` (only the
     flashes after the launch: no ball at rest in the frame, no tee) and measure each ball
-    image that is fully in the image. The mat is in the scene."""
+    image that is fully in the image. The mat is in the scene. ``estimator``: in place of the
+    reference estimator (``None``), for example the first detector (issue #188)."""
     rng = np.random.default_rng(seed)
     renderer = Renderer(placement.rig, settings or RenderSettings())
     rig, geom = placement.rig, placement.geometry
@@ -159,7 +167,16 @@ def moving_ball(
                 r_true = pr.nominal_r_px
                 if not _in_view(e_true.x_px, e_true.y_px, r_true + 2.0):
                     continue
-                est = estimate_circle(images[c], (e_true.x_px, e_true.y_px), r_true)
+                if estimator is None:
+                    est = estimate_circle(images[c], (e_true.x_px, e_true.y_px), r_true)
+                else:
+                    est = estimator(
+                        images[c],
+                        (e_true.x_px, e_true.y_px),
+                        r_true,
+                        camera=c,
+                        flashes=plan.after,
+                    )
                 if not est.ok:
                     continue
                 y0, y1 = int(max(0, e_true.y_px - r_true)), int(e_true.y_px + r_true + 1)
@@ -238,6 +255,7 @@ def fixture_balls(
     psf_sigma_px: float,
     width_us: int,
     settings: RenderSettings | None = None,
+    estimator: CentreEstimator | None = None,
 ) -> list[FixtureBallError]:
     """Render the calibration fixture (``make_fixture``, the example definition of
     calibration-fixture-spec.md section 13.3) and measure each ball in the mean of ``frames``
@@ -247,7 +265,10 @@ def fixture_balls(
     ``dx_px``, ``dy_px``: circle centre minus ellipse centre (the fit part). ``dx_corr_px``,
     ``dy_corr_px``: the centre after the correction of the sphere image (vision-design.md 8.3
     step 1, calibration-fixture-spec.md 14.2 step 4) minus the image of the true centre: the
-    "total" error of requirement FX-1 (without the errors of the camera calibration)."""
+    "total" error of requirement FX-1 (without the errors of the camera calibration).
+
+    ``estimator``: in place of the reference estimator (``None``), with the same arguments
+    (issue #188). It gets the mean of the frames (float values)."""
     fixture = make_fixture(placement.geometry)
     renderer = Renderer(placement.rig, settings or RenderSettings())
     cal = render_calibration_frames(
@@ -273,14 +294,17 @@ def fixture_balls(
             e = pr.ellipse
             if not _in_view(e.x_px, e.y_px, pr.nominal_r_px + 2.0):
                 continue
-            est = estimate_circle(
-                mean,
-                (e.x_px, e.y_px),
-                pr.nominal_r_px,
-                n_rays=128,
-                exclude_dir_deg=_down_direction_deg(placement, cam, p_u),
-                exclude_half_deg=60.0,
-            )
+            kwargs = {
+                "n_rays": 128,
+                "exclude_dir_deg": _down_direction_deg(placement, cam, p_u),
+                "exclude_half_deg": 60.0,
+            }
+            if estimator is None:
+                est = estimate_circle(mean, (e.x_px, e.y_px), pr.nominal_r_px, **kwargs)
+            else:
+                est = estimator(
+                    mean, (e.x_px, e.y_px), pr.nominal_r_px, camera=cam, flashes=1, **kwargs
+                )
             if not est.ok:
                 continue
             cx, cy = stereo.sphere_corrected_centre(

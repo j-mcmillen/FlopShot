@@ -16,6 +16,9 @@ from flopshot.cameras.interface import Frame
 from flopshot.teewatch import TeeView, TeeWatchConfig, TeeWatcher, TeeZone
 from flopshot.teewatch import watcher as watcher_module
 
+#: The scenes are kept for the module (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+
 
 @pytest.mark.parametrize(
     "image",

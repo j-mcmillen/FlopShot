@@ -266,7 +266,7 @@ def test_multi_frame_shot(tmp_path: Any) -> None:
         assert [f.file_name(c) for f in cam.frames] == [f"cam_{c}_0.png", f"cam_{c}_1.png"]
         assert cam.frames[1].flash_us == [f + 100_000 for f in cam.frames[0].flash_us]
     flash = next(r for r in rec.checks["results"] if r["name"] == "flash_count")
-    assert flash["pass"] is True and flash["value"] == 6
+    assert flash["pass"] is True and flash["value"] == 16  # 2 frames x 8 flashes (the default)
 
 
 def test_multi_frame_window_ends_at_the_next_camera_trigger(tmp_path: Any) -> None:
@@ -392,7 +392,7 @@ def test_restart_in_the_middle_of_a_shot(tmp_path: Any) -> None:
             "type": "settings",
             "target": "controller",
             "name": "flash_count",
-            "old": 3,
+            "old": 8,  # the default of the simulated controller (firmware 0.6.1)
             "new": 4,
         }
     ]

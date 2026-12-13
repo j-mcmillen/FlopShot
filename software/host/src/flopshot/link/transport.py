@@ -131,9 +131,11 @@ class SerialTransport(Transport):
     the lines have the given state from the first moment. On the ESP32-S3 USB Serial/JTAG,
     the DTR and RTS lines are connected to the reset logic of the chip.
 
-    NOT CONFIRMED ON HARDWARE: it is not known if this prevents a reset of the controller
-    when the port opens (issue #24). The tool ``flopshot-link-check`` measures it. The
-    states of DTR and RTS are parameters so the owner can try the combinations.
+    Measured on 12 December 2026 (issue #24, Windows 10 with ``usbser.sys``, firmware 0.6.0):
+    with DTR 0 and RTS 0 the open does not reset the controller. Other systems are not
+    measured. The tool ``flopshot-link-check`` measures it. The states of DTR and RTS are
+    parameters so the owner can try the combinations. On Windows, ``usbser.sys`` sends a
+    change of RTS to the chip only together with a write of DTR.
 
     After the open, on Windows, the transport asks the driver for a larger receive buffer
     (``set_buffer_size``). ``buffer_size_set`` tells the result: None if the port class has

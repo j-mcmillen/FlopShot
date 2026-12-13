@@ -17,6 +17,9 @@ from tee_scenes import (
 from flopshot.teewatch import TeeView, TeeWatchConfig, TeeWatcher, TeeZone
 from flopshot.teewatch.types import TeeWatcherLike
 
+#: The scenes are kept for the module (tests/conftest.py).
+pytestmark = pytest.mark.usefixtures("cached_tee_scenes")
+
 
 def watcher(**changes: object) -> TeeWatcher:
     return TeeWatcher(config(**changes))
