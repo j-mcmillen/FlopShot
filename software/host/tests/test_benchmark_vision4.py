@@ -196,6 +196,10 @@ def test_the_check_of_the_small_part(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_check_requires_each_set_profile_distance_and_shot_of_the_part() -> None:
     # F8 of the review of pull request #229.
     shots = _ci_shots()
+    # The distance of a shot comes from its truth: a rounding error of the floating point
+    # numbers is not a missing cell.
+    near = [replace(s, distance_m=s.distance_m + 1e-12) for s in shots]
+    assert all(line.ok for line in check(near, "ci")[:3])
     # A missing set: rule 0 fails, and rule 2 counts the 48 shots of the part.
     no_wedges = [s for s in shots if s.set_name != "full-wedges"]
     lines = check(no_wedges, "ci")

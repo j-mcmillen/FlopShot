@@ -754,18 +754,24 @@ def part_counts(part: str) -> dict[str, int]:
     return {name: p.count if p.count is not None else SETS[name].counts["full"] for name in p.sets}
 
 
+def _mm(d: float) -> float:
+    """A distance in metres rounded to 1 mm: the distance of a shot comes from its truth and can
+    differ from 0.7 by a rounding error of the floating point numbers."""
+    return round(float(d), 3)
+
+
 def complete_line(shots: Sequence[Shot], part: str) -> CheckLine:
     """Rule 0: the shots are the part: each set of the part at each profile of ``PROFILES`` and
     each distance of ``DISTANCES_M``, with the number of shots of the part, and no other shot."""
     want = part_counts(part)
     have: dict[tuple[str, float, str], set[int]] = {}
     for s in shots:
-        have.setdefault((s.profile, s.distance_m, s.set_name), set()).add(s.record)
+        have.setdefault((s.profile, _mm(s.distance_m), s.set_name), set()).add(s.record)
     wrong = []
     for profile in PROFILES:
         for d in DISTANCES_M:
             for name, n in want.items():
-                got = len(have.pop((profile, d, name), ()))
+                got = len(have.pop((profile, _mm(d), name), ()))
                 if got != n:
                     wrong.append(f"{profile} {d:.2f} m {name}: {got} of {n} shots")
     wrong += [f"{p} {d:.2f} m {n}: not in the part" for (p, d, n) in sorted(have)]
@@ -835,13 +841,13 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
             )
         )
         return lines
-    rows = {(r.profile, r.distance_m, r.group): r for r in cell_rows(full)}
+    rows = {(r.profile, _mm(r.distance_m), r.group): r for r in cell_rows(full)}
     for profile in PROFILES:
         for d in DISTANCES_M:
             for name in MILESTONE_SETS:
                 n = want.get(name, 0)
                 req = required_of(n)
-                r = rows.get((profile, d, name))
+                r = rows.get((profile, _mm(d), name))
                 b = r.inside_b if r is not None else 0
                 lines.append(
                     CheckLine(
