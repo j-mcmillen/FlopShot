@@ -1,10 +1,14 @@
-"""Step 8 of the analysis, first version: the value status (vision-design.md sections 8.8 and 10).
+"""Step 8 of the analysis: the value status and the quality flags (vision-design.md sections
+8.8 and 10).
 
-Task V4-T4 (issue #86) gives the part of step 8 that the result needs now: the six values with
-their status (section 10.3), their uncertainty and the part ``c_u`` of the confidence (section
-10.4). Task V4-T5 (issue #87) adds the quality flags of section 10.1, their best status and their
-factors of the confidence. Until then ``Quality.flags`` and ``Quality.examined`` are empty: no
-flag was examined (shot record format, section 12.6).
+Task V4-T4 (issue #86) gives the six values with their status (section 10.3), their uncertainty
+and the part ``c_u`` of the confidence (section 10.4). Task V4-T5 (issue #87) adds the quality
+flags of section 10.1: ``flags_of`` examines each rule of the table and gives the flags that
+apply (``FlagResult``: the value, the text, the best status and the factor of the confidence of
+each key); ``club_overlap_flashes`` gives the value of ``club_overlap``. ``with_flags`` applies
+them as the last part of the step: the status can only go down, the confidence is ``c_u`` times
+the factors, ``Quality.flags`` are the flags that apply and ``Quality.examined`` is
+``FLAG_NAMES`` (shot record format, section 12.6).
 
 The status rule of section 10.3, with the limits of section 10.2, for each key:
 
@@ -14,8 +18,8 @@ The status rule of section 10.3, with the limits of section 10.2, for each key:
    limit ``sigma_m``.
 4. Else ``measured``.
 
-The rules of this version that limit a value to ``estimated`` (no flag yet; each is a
-``StatusCause`` in ``Quality.causes`` with the name of the flag that task V4-T5 makes of it):
+The rules of task V4-T4 that limit a value to ``estimated`` (each is a ``StatusCause`` in
+``Quality.causes``, in the memory only, and each has a flag of the same name in ``flags_of``):
 
 - ``one_camera``: the method ``radius`` (one camera) for the HLA (sections 5 and 9.5).
 - ``no_camera_calibration``: the nominal lens (``BallPositions.nominal_lens``, section 11.4)
@@ -820,7 +824,19 @@ def with_flags(q: Quality, flags: tuple[FlagResult, ...]) -> Quality:
     changes ``measured`` to ``estimated``; ``none`` removes the value. The confidence of a
     value is its ``c_u`` (from ``shot_value``) times the factors of the flags. Call it one time,
     after ``with_spin`` and ``with_club``.
+
+    A second call is refused (``ValueError``): ``q.examined`` is not empty, and the confidence
+    of ``q`` already contains the factors, thus a second call would multiply them again. A
+    factor that is not a finite number from 0 to 1 is refused (``ValueError``).
     """
+    if q.examined:
+        raise ValueError("with_flags: the flags were already applied (examined is not empty)")
+    for f in flags:
+        for key, x in f.factors.items():
+            if not (isinstance(x, (int, float)) and math.isfinite(x) and 0.0 <= x <= 1.0):
+                raise ValueError(
+                    f"with_flags: the factor of {f.name} for {key} is {x!r}, not in 0 to 1"
+                )
     values = dict(q.values)
     for key, v in q.values.items():
         if v.status == "none":

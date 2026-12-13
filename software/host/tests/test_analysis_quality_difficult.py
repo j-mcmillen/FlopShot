@@ -17,7 +17,25 @@ The size runs in the test suite by default: the size ``ci`` (320 x 200), the pro
 - ``FLOPSHOT_DIFFICULT_DISTANCES``: for example ``0.5,0.6,0.7``.
 - ``FLOPSHOT_DIFFICULT_SESSIONS``: a folder that keeps the written sessions between runs.
 
-Run with ``pytest -s`` to see the numbers.
+Run with ``pytest -s`` to see the numbers: for each set, the number of values and of good values.
+
+**What the test does not show.** The condition is shown only for ``difficult-glare``,
+``difficult-round`` and ``difficult-out``: on these sets the test asserts a smallest number of
+good values (``GOOD_MIN``). The detector of the base (pull request #207) finds few or no fits on
+``club-cover`` and ``two-images`` (open item 18 of #207), thus these two sets give almost no
+values, on ``ci`` and on ``full`` (vision-design.md section 10.4, the table). Measured
+(12 and 13 December 2026), values / good values:
+
+- ``ci``, the default case of this test: ``club-cover`` 0 / 0, ``two-images`` 1 / 0 (the three
+  other sets: 8 / 6 each).
+- ``ci``, ``study`` and ``study-7``, 0.5 m, 0.6 m, 0.7 m: ``club-cover`` 1 / 0,
+  ``two-images`` 2 / 0.
+- ``ci``, the same with 4 records for each case (the reviewer): 17 / 0 and 17 / 4.
+- ``full``, ``study``, 0.5 m and 0.7 m, 3 shots: 0 / 0 and 0 / 0.
+- ``full``, ``study-7``, 0.7 m, 5 shots: 12 / 3 and 5 / 2.
+
+For these two sets the test asserts only that no good value has an error of more than 3
+targets; with 0 good values that is not a proof.
 """
 
 from __future__ import annotations
@@ -47,6 +65,20 @@ PROFILES = os.environ.get("FLOPSHOT_DIFFICULT_PROFILES", "study").split(",")
 DISTANCES = [float(d) for d in os.environ.get("FLOPSHOT_DIFFICULT_DISTANCES", "0.5,0.7").split(",")]
 #: The error of a value with a good confidence must be at most this number of targets.
 TARGETS_MAX = 3.0
+#: The sets on which the test shows the condition: the smallest number of good values in the
+#: default case (``ci``, ``study``, 0.5 m and 0.7 m, 1 shot for each case). The measured number
+#: (13 December 2026, analysis 0.4.0) is MEASURED_GOOD; the minimum is half of it, rounded down:
+#: a change of the detector or of a factor can change some values, but a set that loses half of
+#: its good values no longer shows the condition and must be examined again. In another case
+#: (the environment) the minimum is 1 for each of these sets.
+MEASURED_GOOD = {"difficult-glare": 6, "difficult-round": 6, "difficult-out": 6}
+GOOD_MIN = {name: n // 2 for name, n in MEASURED_GOOD.items()}
+DEFAULT_CASE = (
+    SIZE == "ci"
+    and PROFILES == ["study"]
+    and DISTANCES == [0.5, 0.7]
+    and "FLOPSHOT_DIFFICULT_COUNT" not in os.environ
+)
 
 
 def _error_in_targets(key: str, value: float, truth: float) -> float:
@@ -82,6 +114,7 @@ def values(tmp_path_factory: pytest.TempPathFactory) -> list[dict]:
                     continue
                 out.append(
                     {
+                        "set": job.set_name,
                         "where": f"{job.key} record {ref.number}",
                         "key": key,
                         "status": v.status,
@@ -112,7 +145,14 @@ def test_no_value_with_a_good_confidence_has_an_error_of_more_than_3_targets(val
             f"{len(large)} with more than {TARGETS_MAX:g} targets, their confidence "
             f"{sorted(round(v['confidence'], 2) for v in large)}"
         )
+    for name in SETS:
+        rows = [v for v in values if v["set"] == name]
+        g = [v for v in rows if v["confidence"] >= GOOD_CONFIDENCE]
+        shown = "condition shown" if name in GOOD_MIN else "condition NOT shown (open item 18)"
+        print(f"  set {name}: {len(rows)} values, {len(g)} good ({shown})")
     bad = [v for v in good if abs(v["error"]) > TARGETS_MAX]
     assert not bad, bad
-    # The test is not empty: the small images give some values with a good confidence.
-    assert len(good) >= 5
+    # The sets that show the condition give enough good values.
+    for name, n in GOOD_MIN.items():
+        g = [v for v in good if v["set"] == name]
+        assert len(g) >= (n if DEFAULT_CASE else 1), (name, len(g))
