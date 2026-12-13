@@ -151,7 +151,9 @@ def qt_garbage_ends_in_the_ui_thread(qt_garbage_of_the_module: None) -> Iterator
     run). Thus the objects that exist before the test are frozen (``gc.freeze``): the
     collection after the test examines only the objects that were made after the freeze, the
     objects of the test. A frozen object is never collected by the garbage collector (in no
-    thread) until the end of the module (``qt_garbage_of_the_module``)."""
+    thread) until the end of the module (``qt_garbage_of_the_module``). This fixture replaces
+    the autouse fixture ``qt_objects_end_in_the_ui_thread`` of ui_rig.py, which made two full
+    collections after each test."""
     gc.freeze()
     yield
     _delete_qt_garbage_in_this_thread()
