@@ -36,6 +36,7 @@ from flopshot.dataset.shotdata import (
     ESTIMATED,
     KEY_NAMES,
     MEASURED,
+    SHOT_KEYS,
     ShotData,
     no_shot_data,
     shot_data_from_result,
@@ -47,6 +48,8 @@ from flopshot.storage.results import (
     parse_analysis_file_name,
     read_analysis_file,
 )
+
+KEY_LABELS: dict[str, str] = {k.key: k.label for k in SHOT_KEYS}
 
 NOTE_LATER_FORMAT = "later format"
 """The start of the note of a result file with a later ``format_version``."""
@@ -282,6 +285,30 @@ class ShotDataStats:
         raise KeyError(name)
 
 
+FILE_UNITS: dict[str, tuple[str, int]] = {
+    "ball_speed_mps": ("m/s", 2),
+    "vla_deg": ("deg", 2),
+    "hla_deg": ("deg", 2),
+    "club_speed_mps": ("m/s", 2),
+    "spin_rate_rpm": ("rpm", 0),
+    "spin_axis_deg": ("deg", 2),
+}
+"""The unit of each shot data key in the files (section 12.5), and the decimal places of a mean
+value in the statistics tab and in the report. The statistics keep the units of the files."""
+
+SD_TEXT = "sample standard deviation, divisor n - 1"
+
+
+def key_title(key: str) -> str:
+    """The name of a key with the unit of the file, for example ``Ball speed (m/s)``."""
+    return f"{KEY_LABELS[key]} ({FILE_UNITS[key][0]})"
+
+
+def stat_number(key: str, value: float | None) -> str:
+    """A mean value or a standard deviation of a key as text. Empty for None."""
+    return "" if value is None else f"{value:.{FILE_UNITS[key][1]}f}"
+
+
 def mean_and_sd(values: Sequence[float]) -> tuple[float | None, float | None]:
     """The mean (None without a value) and the sample standard deviation with the divisor
     n - 1 (None with fewer than 2 values)."""
@@ -330,6 +357,7 @@ def shot_data_stats(shot_records: Iterable[Any]) -> ShotDataStats:
 
 
 __all__ = [
+    "FILE_UNITS",
     "NOTE_LATER_FORMAT",
     "NO_ANALYSIS",
     "RESULT_WORDS",
@@ -339,6 +367,8 @@ __all__ = [
     "ShotDataStats",
     "analysis_of",
     "analysis_signature",
+    "key_title",
+    "stat_number",
     "manifest_analysis",
     "mean_and_sd",
     "read_record_analysis",
