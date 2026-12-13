@@ -1,0 +1,13 @@
+distance_m,profile,value,sigma,shots,rms_error,rms_sigma,ratio,rms_z,pct_below_1_sigma,pct_below_2_sigma
+0.70,study,HLA,fit only,576,0.0111,0.1132,0.098,0.102,100,100
+0.70,study,VLA,fit only,576,0.0014,0.0225,0.061,0.063,100,100
+0.70,study,BS,fit only,576,0.0118,0.0507,0.233,0.245,99,100
+0.70,study-7,HLA,fit only,594,0.0322,0.3609,0.089,0.086,100,100
+0.70,study-7,VLA,fit only,594,0.0040,0.0593,0.067,0.066,100,100
+0.70,study-7,BS,fit only,594,0.0340,0.1366,0.249,0.272,98,100
+0.50,study,HLA,fit only,147,0.0118,0.0781,0.151,0.164,100,100
+0.50,study,VLA,fit only,147,0.0017,0.0211,0.081,0.086,100,100
+0.50,study,BS,fit only,147,0.0123,0.0452,0.271,0.272,98,100
+0.50,study-7,HLA,fit only,150,0.0554,0.0985,0.563,0.270,99,99
+0.50,study-7,VLA,fit only,150,0.0291,0.0259,1.125,0.224,99,99
+0.50,study-7,BS,fit only,150,0.2859,0.0618,4.628,0.671,99,99

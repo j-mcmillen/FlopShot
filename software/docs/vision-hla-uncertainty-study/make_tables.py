@@ -199,12 +199,22 @@ def table_causes(shots: list[dict[str, str]], out: Path | None) -> None:
             [key[0], key[1], key[2], len(rs), len(rs) - len(fails), len(fails)]
             + [c.get(x, 0) for x in cols]
         )
-    write(out, "causes_cells", ["profile", "distance_m", "set", "shots", "pass_b", "fail_b", *cols], rows)
+    write(
+        out,
+        "causes_cells",
+        ["profile", "distance_m", "set", "shots", "pass_b", "fail_b", *cols],
+        rows,
+    )
     write(
         out,
         "causes_detail",
         ["distance_m", "profile", "set", "cause", "shots"],
-        [[*k, n] for k, n in sorted(detail.items(), key=lambda kv: (kv[0][0], kv[0][1], SETS.index(kv[0][2]), -kv[1]))],
+        [
+            [*k, n]
+            for k, n in sorted(
+                detail.items(), key=lambda kv: (kv[0][0], kv[0][1], SETS.index(kv[0][2]), -kv[1])
+            )
+        ],
     )
 
 
@@ -259,7 +269,18 @@ def table_honesty_total(shots: list[dict[str, str]], out: Path | None) -> None:
     write(
         out,
         "honesty_total",
-        ["distance_m", "profile", "value", "shots", "rms_error", "rms_sigma", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma"],
+        [
+            "distance_m",
+            "profile",
+            "value",
+            "shots",
+            "rms_error",
+            "rms_sigma",
+            "ratio",
+            "rms_z",
+            "pct_below_1_sigma",
+            "pct_below_2_sigma",
+        ],
         rows,
     )
 
@@ -286,16 +307,42 @@ def table_limit(shots: list[dict[str, str]], out: Path | None) -> None:
         for d in ("0.70", "0.50"):
             for p in PROFILES:
                 for s in SETS:
-                    rs = [r for r in shots if r["profile"] == p and dist(r["distance_m"]) == d and r["set"] == s]
+                    rs = [
+                        r
+                        for r in shots
+                        if r["profile"] == p and dist(r["distance_m"]) == d and r["set"] == s
+                    ]
                     now = sum(1 for r in rs if r["inside_b"] == "yes")
                     new = [r for r in rs if strict_pass(r, limit)]
                     gained = [r for r in new if r["inside_b"] != "yes"]
                     worst = max((abs(num(r["hla_deg_error"]) or 0.0) for r in gained), default=None)
-                    rows.append([fmt(hla_limit, 2), d, p, s, len(rs), now, len(new), len(gained), fmt(worst, 3)])
+                    rows.append(
+                        [
+                            fmt(hla_limit, 2),
+                            d,
+                            p,
+                            s,
+                            len(rs),
+                            now,
+                            len(new),
+                            len(gained),
+                            fmt(worst, 3),
+                        ]
+                    )
     write(
         out,
         "limit_option",
-        ["hla_limit_deg", "distance_m", "profile", "set", "shots", "pass_now", "pass_calculated", "recovered", "max_abs_hla_error_recovered_deg"],
+        [
+            "hla_limit_deg",
+            "distance_m",
+            "profile",
+            "set",
+            "shots",
+            "pass_now",
+            "pass_calculated",
+            "recovered",
+            "max_abs_hla_error_recovered_deg",
+        ],
         rows,
     )
 
@@ -361,7 +408,11 @@ def again(s: dict[str, Any], floor: float, sigma: float | None = None) -> dict[s
     uncertainty replaced by ``sigma`` (``None``: the detector uncertainty of the run)."""
     for a in s.get("again", []):
         sg = a.get("sigma_px")
-        if abs(a["floor_px"] - floor) < 1e-9 and ((sg is None) == (sigma is None)) and (sigma is None or abs(sg - sigma) < 1e-9):
+        if (
+            abs(a["floor_px"] - floor) < 1e-9
+            and ((sg is None) == (sigma is None))
+            and (sigma is None or abs(sg - sigma) < 1e-9)
+        ):
             return a
     return None
 
@@ -378,13 +429,23 @@ VARIANTS = (
 )
 
 
-def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None) -> None:
+def table_terms(
+    data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None
+) -> None:
     """The terms of the HLA uncertainty for a sample: at 0.7 m, `full-driver` and `tee-offset`,
     both profiles, the 3 shots with the largest HLA uncertainty and 2 shots near the median."""
     rows = []
     for p in PROFILES:
         for st in ("full-driver", "tee-offset"):
-            group = [s for s in data if s["profile"] == p and s["set_name"] == st and s["d"] == "0.70" and is_two(s) and s.get("terms")]
+            group = [
+                s
+                for s in data
+                if s["profile"] == p
+                and s["set_name"] == st
+                and s["d"] == "0.70"
+                and is_two(s)
+                and s.get("terms")
+            ]
             group.sort(key=lambda s: s["terms"]["hla_sigma"])
             if not group:
                 continue
@@ -397,22 +458,56 @@ def table_terms(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                 a05 = again(s, 0.0, 0.05)
                 rows.append(
                     [
-                        p, st, s["record"], fmt(s["truth"]["ball_speed_mps"], 1),
-                        g["n"], s["flashes_after"], s["flashes_after_both"], fmt(g["span_ms"], 2), fmt(g["path_mm"], 0),
-                        fmt(g["range_m"], 3), fmt(g["gamma_deg"], 1), fmt(g["sd_z_mm"], 3), fmt(g["err_z_rms_mm"], 3),
-                        fmt(g["csig_mean_px"], 3), fmt(g["centre_err_rms_px"], 3),
-                        fmt(t["hla_fit"], 3), fmt(t["aim"], 2), fmt(t["tilt"], 3), fmt(t["hla_sigma"], 3), hv.get("status"),
-                        fmt(err, 3), fmt(None if a05 is None else a05.get("hla_fit"), 3),
+                        p,
+                        st,
+                        s["record"],
+                        fmt(s["truth"]["ball_speed_mps"], 1),
+                        g["n"],
+                        s["flashes_after"],
+                        s["flashes_after_both"],
+                        fmt(g["span_ms"], 2),
+                        fmt(g["path_mm"], 0),
+                        fmt(g["range_m"], 3),
+                        fmt(g["gamma_deg"], 1),
+                        fmt(g["sd_z_mm"], 3),
+                        fmt(g["err_z_rms_mm"], 3),
+                        fmt(g["csig_mean_px"], 3),
+                        fmt(g["centre_err_rms_px"], 3),
+                        fmt(t["hla_fit"], 3),
+                        fmt(t["aim"], 2),
+                        fmt(t["tilt"], 3),
+                        fmt(t["hla_sigma"], 3),
+                        hv.get("status"),
+                        fmt(err, 3),
+                        fmt(None if a05 is None else a05.get("hla_fit"), 3),
                     ]
                 )
     write(
         out,
         "terms_sample",
         [
-            "profile", "set", "record", "speed_mps", "n_fit", "flashes_after_impact", "visible_both", "span_ms",
-            "path_mm", "range_m", "gamma_deg", "stated_sd_z_mm", "real_err_z_rms_mm", "detector_sigma_px",
-            "real_centre_err_rms_px", "hla_fit_deg", "aim_deg", "tilt_deg", "hla_sigma_deg", "hla_status",
-            "hla_error_deg", "hla_fit_fixed_0.05_px_deg",
+            "profile",
+            "set",
+            "record",
+            "speed_mps",
+            "n_fit",
+            "flashes_after_impact",
+            "visible_both",
+            "span_ms",
+            "path_mm",
+            "range_m",
+            "gamma_deg",
+            "stated_sd_z_mm",
+            "real_err_z_rms_mm",
+            "detector_sigma_px",
+            "real_centre_err_rms_px",
+            "hla_fit_deg",
+            "aim_deg",
+            "tilt_deg",
+            "hla_sigma_deg",
+            "hla_status",
+            "hla_error_deg",
+            "hla_fit_fixed_0.05_px_deg",
         ],
         rows,
     )
@@ -424,7 +519,11 @@ def table_honesty_fit(data: list[dict[str, Any]], out: Path | None) -> None:
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
-            for key, fitkey in (("hla_deg", "hla_fit"), ("vla_deg", "vla_fit"), ("ball_speed_mps", "speed_fit")):
+            for key, fitkey in (
+                ("hla_deg", "hla_fit"),
+                ("vla_deg", "vla_fit"),
+                ("ball_speed_mps", "speed_fit"),
+            ):
                 errs, sigs = [], []
                 for s in data:
                     if s["profile"] != p or s["d"] != d or not is_two(s):
@@ -448,7 +547,19 @@ def table_honesty_fit(data: list[dict[str, Any]], out: Path | None) -> None:
     write(
         out,
         "honesty_fit",
-        ["distance_m", "profile", "value", "sigma", "shots", "rms_error", "rms_sigma", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma"],
+        [
+            "distance_m",
+            "profile",
+            "value",
+            "sigma",
+            "shots",
+            "rms_error",
+            "rms_sigma",
+            "ratio",
+            "rms_z",
+            "pct_below_1_sigma",
+            "pct_below_2_sigma",
+        ],
         rows,
     )
 
@@ -456,14 +567,57 @@ def table_honesty_fit(data: list[dict[str, Any]], out: Path | None) -> None:
 Binner = tuple[str, Callable[[dict[str, Any]], float | None], Sequence[tuple[float, float, str]]]
 
 
-def table_honesty_bins(data: list[dict[str, Any]], tees: dict[tuple, tuple[float, float]], out: Path | None) -> None:
+def table_honesty_bins(
+    data: list[dict[str, Any]], tees: dict[tuple, tuple[float, float]], out: Path | None
+) -> None:
     inf = math.inf
     binners: list[Binner] = [
-        ("stated HLA sigma (fit), deg", lambda s: s["terms"]["hla_fit"], [(0, 0.1, "below 0.10"), (0.1, 0.15, "0.10 to 0.15"), (0.15, 0.2, "0.15 to 0.20"), (0.2, 0.23, "0.20 to 0.23"), (0.23, inf, "0.23 or more")]),
-        ("ball speed, m/s", lambda s: s["truth"]["ball_speed_mps"], [(0, 40, "below 40"), (40, 55, "40 to 55"), (55, 65, "55 to 65"), (65, inf, "65 or more")]),
-        ("positions in the fit", lambda s: geom(s).get("n"), [(0, 3.5, "2 or 3"), (3.5, 4.5, "4"), (4.5, 5.5, "5"), (5.5, inf, "6")]),
-        ("tee X, mm", lambda s: tees.get(key_of(s), (None, None))[0], [(-inf, -40, "below -40"), (-40, 0, "-40 to 0"), (0, 40, "0 to 40"), (40, inf, "40 or more")]),
-        ("tee Y, mm", lambda s: tees.get(key_of(s), (None, None))[1], [(-inf, -25, "below -25"), (-25, 0, "-25 to 0"), (0, 25, "0 to 25"), (25, inf, "25 or more")]),
+        (
+            "stated HLA sigma (fit), deg",
+            lambda s: s["terms"]["hla_fit"],
+            [
+                (0, 0.1, "below 0.10"),
+                (0.1, 0.15, "0.10 to 0.15"),
+                (0.15, 0.2, "0.15 to 0.20"),
+                (0.2, 0.23, "0.20 to 0.23"),
+                (0.23, inf, "0.23 or more"),
+            ],
+        ),
+        (
+            "ball speed, m/s",
+            lambda s: s["truth"]["ball_speed_mps"],
+            [
+                (0, 40, "below 40"),
+                (40, 55, "40 to 55"),
+                (55, 65, "55 to 65"),
+                (65, inf, "65 or more"),
+            ],
+        ),
+        (
+            "positions in the fit",
+            lambda s: geom(s).get("n"),
+            [(0, 3.5, "2 or 3"), (3.5, 4.5, "4"), (4.5, 5.5, "5"), (5.5, inf, "6")],
+        ),
+        (
+            "tee X, mm",
+            lambda s: tees.get(key_of(s), (None, None))[0],
+            [
+                (-inf, -40, "below -40"),
+                (-40, 0, "-40 to 0"),
+                (0, 40, "0 to 40"),
+                (40, inf, "40 or more"),
+            ],
+        ),
+        (
+            "tee Y, mm",
+            lambda s: tees.get(key_of(s), (None, None))[1],
+            [
+                (-inf, -25, "below -25"),
+                (-25, 0, "-25 to 0"),
+                (0, 25, "0 to 25"),
+                (25, inf, "25 or more"),
+            ],
+        ),
     ]
     rows = []
     for d in ("0.70", "0.50"):
@@ -481,11 +635,25 @@ def table_honesty_bins(data: list[dict[str, Any]], tees: dict[tuple, tuple[float
                     errs.append(s["values"]["hla_deg"]["value"] - s["truth"]["hla_deg"])
                     sigs.append(s["terms"]["hla_fit"])
                     tot.append(s["terms"]["hla_sigma"])
-                rows.append([d, name, label, *honesty_row(errs, sigs), sum(1 for t in tot if t > 0.25)])
+                rows.append(
+                    [d, name, label, *honesty_row(errs, sigs), sum(1 for t in tot if t > 0.25)]
+                )
     write(
         out,
         "honesty_bins",
-        ["distance_m", "bin_of", "bin", "shots", "rms_error_deg", "rms_fit_sigma_deg", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma", "shots_hla_sigma_over_0.25"],
+        [
+            "distance_m",
+            "bin_of",
+            "bin",
+            "shots",
+            "rms_error_deg",
+            "rms_fit_sigma_deg",
+            "ratio",
+            "rms_z",
+            "pct_below_1_sigma",
+            "pct_below_2_sigma",
+            "shots_hla_sigma_over_0.25",
+        ],
         rows,
     )
 
@@ -501,7 +669,15 @@ def table_depends(data: list[dict[str, Any]], out: Path | None) -> None:
     for d in ("0.70", "0.50"):
         for p in PROFILES:
             for st in SETS:
-                g = [s for s in data if s["d"] == d and s["profile"] == p and s["set_name"] == st and is_two(s) and s.get("terms")]
+                g = [
+                    s
+                    for s in data
+                    if s["d"] == d
+                    and s["profile"] == p
+                    and s["set_name"] == st
+                    and is_two(s)
+                    and s.get("terms")
+                ]
                 if not g:
                     continue
                 fits = [s["terms"]["hla_fit"] for s in g]
@@ -509,21 +685,41 @@ def table_depends(data: list[dict[str, Any]], out: Path | None) -> None:
                 nc = Counter(x["n"] for x in gs)
                 rows.append(
                     [
-                        d, p, st, len(g),
+                        d,
+                        p,
+                        st,
+                        len(g),
                         fmt(sum(s["truth"]["ball_speed_mps"] for s in g) / len(g), 1),
                         fmt(sum(x["n"] for x in gs) / len(gs), 2),
                         " ".join(f"{k}:{nc[k]}" for k in sorted(nc)),
                         fmt(sum(x["path_mm"] for x in gs) / len(gs), 0),
                         fmt(sum(x["range_m"] for x in gs) / len(gs), 3),
                         fmt(sum(x["sd_z_mm"] for x in gs) / len(gs), 3),
-                        fmt(quantile(fits, 0.5), 3), fmt(quantile(fits, 0.95), 3), fmt(max(fits), 3),
+                        fmt(quantile(fits, 0.5), 3),
+                        fmt(quantile(fits, 0.95), 3),
+                        fmt(max(fits), 3),
                         sum(1 for s in g if s["terms"]["hla_sigma"] > 0.25),
                     ]
                 )
     write(
         out,
         "depends_set",
-        ["distance_m", "profile", "set", "two_camera_shots", "mean_speed_mps", "mean_n_fit", "n_fit_counts", "mean_path_mm", "mean_range_m", "mean_stated_sd_z_mm", "hla_fit_median_deg", "hla_fit_p95_deg", "hla_fit_max_deg", "hla_sigma_over_0.25"],
+        [
+            "distance_m",
+            "profile",
+            "set",
+            "two_camera_shots",
+            "mean_speed_mps",
+            "mean_n_fit",
+            "n_fit_counts",
+            "mean_path_mm",
+            "mean_range_m",
+            "mean_stated_sd_z_mm",
+            "hla_fit_median_deg",
+            "hla_fit_p95_deg",
+            "hla_fit_max_deg",
+            "hla_sigma_over_0.25",
+        ],
         rows,
     )
     # By the count of positions and the profile (0.7 m, all sets).
@@ -540,24 +736,53 @@ def table_depends(data: list[dict[str, Any]], out: Path | None) -> None:
                 gs = [geom(s) for s in g]
                 rows.append(
                     [
-                        d, p, n, len(g),
+                        d,
+                        p,
+                        n,
+                        len(g),
                         fmt(sum(s["truth"]["ball_speed_mps"] for s in g) / len(g), 1),
                         fmt(sum(x["path_mm"] for x in gs) / len(gs), 0),
-                        fmt(quantile(fits, 0.5), 3), fmt(max(fits), 3),
+                        fmt(quantile(fits, 0.5), 3),
+                        fmt(max(fits), 3),
                         sum(1 for s in g if s["terms"]["hla_sigma"] > 0.25),
                     ]
                 )
     write(
         out,
         "depends_n",
-        ["distance_m", "profile", "n_fit", "two_camera_shots", "mean_speed_mps", "mean_path_mm", "hla_fit_median_deg", "hla_fit_max_deg", "hla_sigma_over_0.25"],
+        [
+            "distance_m",
+            "profile",
+            "n_fit",
+            "two_camera_shots",
+            "mean_speed_mps",
+            "mean_path_mm",
+            "hla_fit_median_deg",
+            "hla_fit_max_deg",
+            "hla_sigma_over_0.25",
+        ],
         rows,
     )
 
 
+def sigma_only(r: dict[str, str]) -> bool:
+    """A shot of `shots.csv` that fails the strict rule only because of the uncertainty: a
+    two-camera result inside the three targets, each value not `measured` has `sigma` as its
+    only reason."""
+    if r["two_cameras"] != "yes" or r["inside_a"] != "yes":
+        return False
+    est = [k for k in KEYS if r[f"{k}_status"] != "measured"]
+    return bool(est) and all(reasons(r, k) == ["sigma"] for k in est)
+
+
 def passes(s: dict[str, Any], a: dict[str, Any] | None) -> bool:
     """The strict rule for a result of steps 3 to 5 again."""
-    if a is None or a.get("method") != "stereo" or a.get("fit_status") != "ok" or a.get("hla") is None:
+    if (
+        a is None
+        or a.get("method") != "stereo"
+        or a.get("fit_status") != "ok"
+        or a.get("hla") is None
+    ):
         return False
     if any(a["status"][k] != "measured" for k in KEYS):
         return False
@@ -566,7 +791,9 @@ def passes(s: dict[str, Any], a: dict[str, Any] | None) -> bool:
     return eb < 1.0 and abs(a["vla"] - t["vla_deg"]) < 0.5 and abs(a["hla"] - t["hla_deg"]) < 0.5
 
 
-def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None) -> None:
+def table_floor(
+    data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], out: Path | None
+) -> None:
     """Option (a), a calculation: steps 3 to 5 again with another uncertainty of the ball
     centres, on the same association. A shot passes if it is a two-camera result, the three
     errors are inside the targets, and the three statuses of the quality step (section 10.3
@@ -583,10 +810,20 @@ def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                 now = sum(1 for s in g if shots[key_of(s)]["inside_b"] == "yes")
                 row = [d, p, st, len(g), now]
                 for _name, fl, sg in VARIANTS:
-                    n_pass, worst = 0, 0.0
+                    n_pass, n_other, worst = 0, 0, 0.0
                     for s in g:
                         a = again(s, fl, sg)
-                        n_pass += passes(s, a)
+                        r = shots[key_of(s)]
+                        if passes(s, a):
+                            # Counted only if the run failed for the uncertainty alone (or
+                            # passed). A shot whose cause of the run (for example
+                            # `radius_contradiction`) is gone in the calculation is counted
+                            # apart: a smaller uncertainty makes the reprojection gate of
+                            # step 3 remove the wrong pair; that is not a correct status.
+                            if r["inside_b"] == "yes" or sigma_only(r):
+                                n_pass += 1
+                            else:
+                                n_other += 1
                         if a is None or a.get("hla") is None or a.get("method") != "stereo":
                             continue
                         t = s["truth"]
@@ -595,12 +832,15 @@ def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                         if a["status"]["vla_deg"] == "measured":
                             worst = max(worst, abs(a["vla"] - t["vla_deg"]) / 0.5)
                         if a["status"]["ball_speed_mps"] == "measured":
-                            worst = max(worst, 100 * abs(a["speed"] - t["ball_speed_mps"]) / t["ball_speed_mps"])
-                    row += [n_pass, fmt(worst, 3)]
+                            worst = max(
+                                worst,
+                                100 * abs(a["speed"] - t["ball_speed_mps"]) / t["ball_speed_mps"],
+                            )
+                    row += [n_pass, n_other, fmt(worst, 3)]
                 rows.append(row)
     head = ["distance_m", "profile", "set", "shots", "pass_now"]
     for name, _fl, _sg in VARIANTS:
-        head += [f"pass, {name}", f"worst, {name}"]
+        head += [f"pass, {name}", f"other cause gone, {name}", f"worst, {name}"]
     write(out, "floor_option", head, rows)
     # The honesty of the stated fit uncertainty of the HLA for each variant.
     rows = []
@@ -612,7 +852,12 @@ def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
                     if s["d"] != d or s["profile"] != p:
                         continue
                     a = again(s, fl, sg)
-                    if a is None or a.get("method") != "stereo" or a.get("fit_status") != "ok" or not a.get("hla_fit"):
+                    if (
+                        a is None
+                        or a.get("method") != "stereo"
+                        or a.get("fit_status") != "ok"
+                        or not a.get("hla_fit")
+                    ):
                         continue
                     errs.append(a["hla"] - s["truth"]["hla_deg"])
                     sigs.append(a["hla_fit"])
@@ -621,7 +866,19 @@ def table_floor(data: list[dict[str, Any]], shots: dict[tuple, dict[str, str]], 
     write(
         out,
         "floor_honesty",
-        ["distance_m", "profile", "variant", "shots", "rms_error_deg", "rms_fit_sigma_deg", "ratio", "rms_z", "pct_below_1_sigma", "pct_below_2_sigma", "hla_sigma_over_0.25"],
+        [
+            "distance_m",
+            "profile",
+            "variant",
+            "shots",
+            "rms_error_deg",
+            "rms_fit_sigma_deg",
+            "ratio",
+            "rms_z",
+            "pct_below_1_sigma",
+            "pct_below_2_sigma",
+            "hla_sigma_over_0.25",
+        ],
         rows,
     )
 
@@ -633,40 +890,116 @@ def table_chi2(data: list[dict[str, Any]], out: Path | None) -> None:
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
-            c = [s["fit"]["chi2_per_dof"] for s in data if s["d"] == d and s["profile"] == p and is_two(s) and s["fit"].get("chi2_per_dof") is not None]
-            rows.append([d, p, len(c), fmt(sum(c) / len(c) if c else None, 4), fmt(quantile(c, 0.5), 4), fmt(quantile(c, 0.95), 4), fmt(max(c) if c else None, 3), fmt(math.sqrt(sum(c) / len(c)) if c else None, 3)])
-    write(out, "fit_chi2", ["distance_m", "profile", "fits", "mean_chi2_per_dof", "median", "p95", "max", "sqrt_mean"], rows)
+            c = [
+                s["fit"]["chi2_per_dof"]
+                for s in data
+                if s["d"] == d
+                and s["profile"] == p
+                and is_two(s)
+                and s["fit"].get("chi2_per_dof") is not None
+            ]
+            med = quantile(c, 0.5)
+            rows.append(
+                [
+                    d,
+                    p,
+                    len(c),
+                    fmt(sum(c) / len(c) if c else None, 4),
+                    fmt(med, 4),
+                    fmt(quantile(c, 0.95), 4),
+                    fmt(max(c) if c else None, 3),
+                    fmt(None if med is None else math.sqrt(med), 3),
+                    sum(1 for x in c if x > 1.0),
+                ]
+            )
+    write(
+        out,
+        "fit_chi2",
+        [
+            "distance_m",
+            "profile",
+            "fits",
+            "mean_chi2_per_dof",
+            "median",
+            "p95",
+            "max",
+            "sqrt_median",
+            "fits_over_1",
+        ],
+        rows,
+    )
 
 
 def table_centres(data: list[dict[str, Any]], out: Path | None) -> None:
-    """The real error of the ball centres of the positions of the fit, against the uncertainty
-    that the detector reports and the floor."""
+    """The real error of the ball centres and of the depth of the positions of the fit,
+    against the uncertainty that the detector reports and the floor. Only the two-camera shots
+    without a cause of the quality step for the ball values (a cause such as
+    `radius_contradiction` or an ambiguous association marks positions that are wrong by
+    design). A centre with an error of more than 2 px is counted apart (`excluded`): such an
+    image is not the image of that flash in the truth."""
     rows = []
     for d in ("0.70", "0.50"):
         for p in PROFILES:
-            e, sg, ez, sz = [], [], [], []
+            e, sg, ez, sz, excl, shots_n = [], [], [], [], 0, 0
             for s in data:
                 if s["d"] != d or s["profile"] != p or not is_two(s):
                     continue
+                if any(c in CAUSE_KEYS for c in s["causes"]):
+                    continue
+                shots_n += 1
                 for ps in fit_positions(s):
+                    bad = False
                     for im in ps["images"].values():
-                        if im.get("dx") is not None:
-                            e += [im["dx"], im["dy"]]
-                            sg.append(im["csig"])
-                    if ps.get("err_mm"):
+                        if im.get("dx") is None:
+                            continue
+                        if max(abs(im["dx"]), abs(im["dy"])) > 2.0:
+                            excl += 1
+                            bad = True
+                            continue
+                        e += [im["dx"], im["dy"]]
+                        sg.append(im["csig"])
+                    if ps.get("err_mm") and not bad:
                         ez.append(ps["err_mm"][2])
                         sz.append(ps["sd_mm"][2])
             rows.append(
                 [
-                    d, p, len(sg), fmt(rms(e), 3), fmt(quantile([abs(x) for x in e], 0.95), 3), fmt(max((abs(x) for x in e), default=None), 3),
-                    fmt(quantile(sg, 0.5), 3), pct(sum(1 for x in sg if x > 0.25), len(sg)), fmt(max(sg, default=None), 3), len(ez), fmt(rms(ez), 3), fmt(rms(sz), 3),
+                    d,
+                    p,
+                    shots_n,
+                    len(sg),
+                    excl,
+                    fmt(rms(e), 3),
+                    fmt(quantile([abs(x) for x in e], 0.95), 3),
+                    fmt(max((abs(x) for x in e), default=None), 3),
+                    fmt(quantile(sg, 0.5), 3),
+                    pct(sum(1 for x in sg if x > 0.25), len(sg)),
+                    fmt(max(sg, default=None), 3),
+                    len(ez),
+                    fmt(rms(ez), 3),
+                    fmt(rms(sz), 3),
                     fmt(None if not sz else rms(ez) / rms(sz), 3),
                 ]
             )
     write(
         out,
         "centres",
-        ["distance_m", "profile", "images", "centre_err_rms_px", "centre_err_p95_px", "centre_err_max_px", "detector_sigma_median_px", "pct_detector_sigma_over_floor", "detector_sigma_max_px", "positions", "depth_err_rms_mm", "stated_depth_sd_rms_mm", "ratio"],
+        [
+            "distance_m",
+            "profile",
+            "shots",
+            "images",
+            "excluded_over_2px",
+            "centre_err_rms_px",
+            "centre_err_p95_px",
+            "centre_err_max_px",
+            "detector_sigma_median_px",
+            "pct_detector_sigma_over_floor",
+            "detector_sigma_max_px",
+            "positions",
+            "depth_err_rms_mm",
+            "stated_depth_sd_rms_mm",
+            "ratio",
+        ],
         rows,
     )
 
@@ -683,8 +1016,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     table_limit(shots, out)
     if args.shots:
         data = read_jsonl(args.shots)
-        by_key = {(r["profile"], dist(r["distance_m"]), r["set"], int(r["record"])): r for r in shots}
-        tees = {k: (1000 * (num(r["tee_x_m"]) or 0.0), 1000 * (num(r["tee_y_m"]) or 0.0)) for k, r in by_key.items()}
+        by_key = {
+            (r["profile"], dist(r["distance_m"]), r["set"], int(r["record"])): r for r in shots
+        }
+        tees = {
+            k: (1000 * (num(r["tee_x_m"]) or 0.0), 1000 * (num(r["tee_y_m"]) or 0.0))
+            for k, r in by_key.items()
+        }
         # The run must give the values of the committed table.
         diff = 0
         for s in data:
