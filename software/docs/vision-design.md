@@ -1974,13 +1974,15 @@ The benchmark of the ball speed and the two launch angles: the module `flopshot.
 - **The report** (made from the data tables; `flopshot-benchmark-v4 report` makes it again): the versions of the analysis, the settings and the detector, the commit, the profiles, the seeds of each set and session, the times; for each set, profile and distance the counts of two-camera results, one-camera results, no result, reading (a), reading (b) and the result against "95 of 100"; the status counts and the errors of each value; the errors in bins of the true ball speed and of the tee position (set `tee-offset`); the causes of the shots that are not inside by reading (b) (the causes and the flags of the quality step; `sigma_<value>`: the uncertainty is more than the "measured" limit of section 10.2); the list of the shots that are not inside by reading (a).
 - **Two parts** (owner decision of 12 December 2026). Part `ci`: the first 2 shots of each set of full swings, for the two profiles and the two distances (48 shots), in the workflow of each pull request (`.github/workflows/host.yml`). Part `full`: all the shots (100 of each set of full swings, 50 of each difficult set; 3000 shots), in the workflow `.github/workflows/vision-benchmark.yml`, started by hand or once a week. Its report goes to a new branch; a person merges it into this document folder.
 
+**The first full run** (12 December 2026, analysis 0.4.0, settings 0.7.0, detector 1.4.0; the report): the "Complete when" (reading (b)) is not met. Reading (b) obeys "95 of 100" in 5 of 24 rows (sets × profiles × distances); reading (a) in 20 of 24 (all the `full-wedges` rows fail). No `measured` value is outside its limit (3000 shots). The main causes: at 0.5 m the flag `few_ball_images` (the count of the flashes at rest is a range, section 8.2) makes most values `estimated`; slow wedges (below approximately 24 m/s) give no ball or one camera only.
+
 The check of the targets (`vision4.check`):
 
 | Rule | Part `ci` (48 shots) | Part `full` |
 | --- | --- | --- |
 | 1 | No `measured` value from the two cameras outside its limit. | The same. |
 | 2 | Reading (a) of all the shots: "95 of 100" of 48, thus 46 or more. | Reading (b) of each set of full swings, each profile and each distance: 95 of 100 or more (the "Complete when"). |
-| 3 | Reading (b) of all the shots: `CI_MEASURED_MIN` or more (the count of the branch of task V4-T7 less a margin). | — |
+| 3 | Reading (b) of all the shots: `CI_MEASURED_MIN` or more: 26 (the count of the branch of task V4-T7, 30 of 48, less a margin of 4 for a difference of the platform). | — |
 
 What a small part can show, and what it cannot show:
 
@@ -1989,6 +1991,8 @@ What a small part can show, and what it cannot show:
 - Rule 1 needs only one shot: a `measured` value outside its limit shows a wrong uncertainty or a wrong rule of the status. Earlier measurements had no such value in 400 shots (section 9.10).
 - Rule 3 finds a change of the status (all values `estimated` passes rules 1 and 2). Its limit is a number of this branch: increase it when the analysis gives more `measured` values.
 - Only the full run shows "95 of 100" for each set.
+- The 48 shots of part `ci` are the first 2 shots of each set of part `full` (the same seeds): on the branch of task V4-T7 the values of the 48 shots were the same in the two parts.
+- Time of part `ci` on the development PC (8 threads, other work at the same time): 91 s with 4 processes, the sets included. The time on the GitHub runner was not measured.
 
 ### 12.6 Tests
 

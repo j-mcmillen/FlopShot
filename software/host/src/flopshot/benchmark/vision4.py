@@ -99,9 +99,10 @@ PARTS: dict[str, Part] = {
 
 #: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
 #: the three values ``measured`` and inside the limits (reading (b)) must be this number or
-#: more. It is the count of the branch of task V4-T7 less a margin (vision-design.md section
-#: 12.5.2). Increase it when the analysis gives more ``measured`` values.
-CI_MEASURED_MIN = 0
+#: more. It is the count of the branch of task V4-T7 (30 of 48, analysis 0.4.0, settings 0.7.0)
+#: less a margin of 4 for a difference of the platform (vision-design.md section 12.5.2).
+#: Increase it when the analysis gives more ``measured`` values.
+CI_MEASURED_MIN = 26
 
 
 # ---------------------------------------------------------------- one shot
@@ -206,8 +207,8 @@ class Shot:
         if self.all_a:
             # The causes limit the status; a flag can only lower the confidence (for example
             # movement_not_known). The flags only when the result gives no causes.
-            given = self.causes or self.flags
-            names = " ".join(dict.fromkeys((given + " " + self.sigma_names()).split()))
+            names = " ".join(dict.fromkeys((self.causes + " " + self.sigma_names()).split()))
+            names = names or " ".join(dict.fromkeys(self.flags.split()))
             return f"estimated: {names}" if names else "estimated, no cause given"
         if any(self.value(k).value is None for k in KEYS):
             return "no value"
@@ -867,6 +868,15 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         '- Complete when: "yes" for the sets of full swings; the difficult sets are reported only.',
         "",
     ]
+    goal = [r for r in rows if r.milestone and r.group != ALL_FULL]
+    outside = sum(r.measured_outside for r in rows)
+    lines += [
+        f'**Result:** reading (b) obeys "95 of 100" in {sum(r.verdict_b == "pass" for r in goal)} '
+        f'of {len(goal)} rows of the "Complete when" (reading (a): '
+        f"{sum(r.verdict_a == 'pass' for r in goal)} of {len(goal)}). Shots with a `measured` "
+        f"value outside its limit: {outside}.",
+        "",
+    ]
     lines.append(
         _md_table(
             (
@@ -1004,9 +1014,10 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         "",
         "The shots of the sets of full swings that are not inside by reading (b), by cause. "
         '"estimated: <names>": the three errors are inside the limits, but a value has the '
-        "status `estimated`; the names are the causes of the quality step (`quality.causes`; "
-        "the flags if the result gives no causes) and `sigma_<value>` (the uncertainty is more "
-        'than the "measured" limit of vision-design.md section 10.2). '
+        "status `estimated`; the names are the causes of the quality step (`quality.causes`) "
+        "and `sigma_<value>` (the uncertainty is more than the "
+        '"measured" limit of vision-design.md section 10.2); the flags only if there is no '
+        "cause of these two kinds. "
         '"estimated, no cause given": the result gives no cause.',
         "",
         _md_table(

@@ -287,6 +287,8 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
         "## 6. Why shots are not inside",
         "| `study` | 0.5 m | **all full swings** | 12 | 11 | 1 | 0 | 11 | 11 |",
         "| `study` | 0.5 m | one camera | 1 |",
+        '**Result:** reading (b) obeys "95 of 100" in 23 of 24 rows of the "Complete when" '
+        "(reading (a): 23 of 24). Shots with a `measured` value outside its limit: 0.",
     ):
         assert part in text, part
 

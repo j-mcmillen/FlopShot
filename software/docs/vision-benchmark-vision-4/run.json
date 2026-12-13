@@ -1,0 +1,115 @@
+{
+ "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 4",
+ "commit": "e8d5fdfb1ddd82620f56d1af34c20218547e7aa4",
+ "count": null,
+ "created_utc": "2026-12-13T02:32:14Z",
+ "distances_m": [
+  0.5,
+  0.7
+ ],
+ "image_size": "1280 x 800",
+ "jobs": 4,
+ "part": "full",
+ "platform": "Windows AMD64, Python 3.13.18",
+ "profiles": [
+  "study",
+  "study-7"
+ ],
+ "sets": {
+  "difficult-glare": {
+   "seed": 72105,
+   "session_seeds": [
+    721051000,
+    721051200,
+    721052000,
+    721052200
+   ]
+  },
+  "difficult-out": {
+   "seed": 72107,
+   "session_seeds": [
+    721071000,
+    721071200,
+    721072000,
+    721072200
+   ]
+  },
+  "difficult-round": {
+   "seed": 72106,
+   "session_seeds": [
+    721061000,
+    721061200,
+    721062000,
+    721062200
+   ]
+  },
+  "full-driver": {
+   "seed": 72001,
+   "session_seeds": [
+    720011000,
+    720011200,
+    720012000,
+    720012200
+   ]
+  },
+  "full-hybrids": {
+   "seed": 72003,
+   "session_seeds": [
+    720031000,
+    720031200,
+    720032000,
+    720032200
+   ]
+  },
+  "full-irons": {
+   "seed": 72004,
+   "session_seeds": [
+    720041000,
+    720041200,
+    720042000,
+    720042200
+   ]
+  },
+  "full-wedges": {
+   "seed": 72005,
+   "session_seeds": [
+    720051000,
+    720051200,
+    720052000,
+    720052200
+   ]
+  },
+  "full-woods": {
+   "seed": 72002,
+   "session_seeds": [
+    720021000,
+    720021200,
+    720022000,
+    720022200
+   ]
+  },
+  "tee-offset": {
+   "seed": 72102,
+   "session_seeds": [
+    721021000,
+    721021200,
+    721022000,
+    721022200
+   ]
+  }
+ },
+ "time_s": {
+  "analysis": 13871.3,
+  "render": 0.0,
+  "wall": 3488.0
+ },
+ "versions": [
+  {
+   "analysis_version": "0.4.0",
+   "detector": "classic",
+   "detector_version": "1.4.0",
+   "settings_version": "0.7.0",
+   "shots": 3000
+  }
+ ]
+}

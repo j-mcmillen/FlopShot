@@ -489,7 +489,7 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 
 | Option | Meaning |
 | --- | --- |
-| `--part` | `ci` (the default): the first 2 shots of each set of full swings, 48 shots, the check of each pull request. `full`: all the shots of the sets of full swings and of the difficult sets (3000 shots for the two profiles and the two distances). |
+| `--part` | `ci` (the default): the first 2 shots of each set of full swings, 48 shots, the check of each pull request (91 s on 4 processes of the development PC, the sets included). `full`: all the shots of the sets of full swings and of the difficult sets (3000 shots for the two profiles and the two distances). |
 | `--profile`, `--distance` | The profiles and the distances. Default: `study,study-7` and `0.5,0.7`. |
 | `--set`, `--count` | Other sets and another number of shots of each set (for a partial run by hand). |
 | `--size` | `full` (the default). `ci` (320 x 200 pixels) is only for the tests of the command: the targets are for the full size. |
@@ -499,7 +499,7 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 
 Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
 
-To make the committed report again (approximately 1 hour on 4 processes of the development PC, the sets included; the sessions need approximately 5 GB):
+To make the committed report again (on the development PC with other work at the same time: the sets approximately 1 hour 50 minutes on 4 processes, the analysis 58 minutes on 4 processes; the sessions need approximately 2 GB):
 
     uv run flopshot-benchmark-v4 run --part full --work <empty folder> --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md --jobs 4
 
