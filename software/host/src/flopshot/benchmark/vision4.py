@@ -227,9 +227,17 @@ def _num(v: Any) -> float | None:
 
 def cause_names(result: Any) -> str:
     """The names of the rules that limited the status of a value (``quality.causes``, the
-    review of task V4-T4). Task V4-T5 turns them into flags; then they are in the flags."""
+    review of task V4-T4). Task V4-T5 turns them into flags; then they are in the flags. Only
+    the causes that limit BS, VLA or HLA (issue #231: ``few_ball_images`` can limit the launch
+    time only, which is not a value of the report)."""
     causes = getattr(getattr(result, "quality", None), "causes", None) or ()
-    return " ".join(dict.fromkeys(str(getattr(c, "name", "")) for c in causes if c))
+    return " ".join(
+        dict.fromkeys(
+            str(getattr(c, "name", ""))
+            for c in causes
+            if c and set(getattr(c, "keys", None) or KEYS) & set(KEYS)
+        )
+    )
 
 
 def shot_of(
