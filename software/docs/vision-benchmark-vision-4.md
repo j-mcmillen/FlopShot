@@ -16,8 +16,9 @@ Limit: synthetic shot data proves the calculations only. The images and the trut
 | Distances | 0.5 m, 0.7 m |
 | Image size | 1280 x 800 |
 | Shots | 3000 |
+| Sessions | 36 of 36 |
 | Sets and seeds (set seed, session seeds) | `difficult-glare` 72105 (sessions 721051000, 721051200, 721052000, 721052200); `difficult-out` 72107 (sessions 721071000, 721071200, 721072000, 721072200); `difficult-round` 72106 (sessions 721061000, 721061200, 721062000, 721062200); `full-driver` 72001 (sessions 720011000, 720011200, 720012000, 720012200); `full-hybrids` 72003 (sessions 720031000, 720031200, 720032000, 720032200); `full-irons` 72004 (sessions 720041000, 720041200, 720042000, 720042200); `full-wedges` 72005 (sessions 720051000, 720051200, 720052000, 720052200); `full-woods` 72002 (sessions 720021000, 720021200, 720022000, 720022200); `tee-offset` 72102 (sessions 721021000, 721021200, 721022000, 721022200) |
-| Time | 3488 s on 4 processes (render 0 s, analysis 13871 s, the sum of the processes) |
+| Time | 3488 s on 4 processes (analysis 13871 s; render 23891 s, of which 0 s in this run (the other sessions were made by an earlier run: the time is from the index of the work folder); the analysis and the render are sums of the processes) |
 | Platform | Windows AMD64, Python 3.13.18 |
 | Command | `flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 4` |
 
@@ -39,42 +40,42 @@ The targets (vision-plan.md section 5, Vision 4): ball speed error less than 1 %
 | `study` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 18 | 18 / 18 / 18 | 0 | 95 | pass | fail | yes |
 | `study` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 30 | 30 / 30 / 30 | 0 | 95 | pass | fail | yes |
 | `study` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 38 | 38 / 38 / 38 | 0 | 95 | pass | fail | yes |
-| `study` | 0.5 m | `full-wedges` | 100 | 81 | 16 | 3 | 81 | 65 | 68 / 68 / 65 | 0 | 95 | fail | fail | yes |
+| `study` | 0.5 m | `full-wedges` | 100 | 81 | 11 | 8 | 81 | 65 | 68 / 68 / 65 | 0 | 95 | fail | fail | yes |
 | `study` | 0.5 m | `tee-offset` | 100 | 96 | 2 | 2 | 96 | 39 | 40 / 40 / 39 | 0 | 95 | pass | fail | yes |
 | `study` | 0.5 m | `difficult-glare` | 50 | 47 | 3 | 0 | 47 | 17 | 21 / 21 / 17 | 0 | 48 | fail | fail | no |
 | `study` | 0.5 m | `difficult-round` | 50 | 46 | 3 | 1 | 46 | 22 | 24 / 24 / 22 | 0 | 48 | fail | fail | no |
 | `study` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 15 | 15 / 15 / 15 | 0 | 48 | pass | fail | no |
-| `study` | 0.5 m | **all full swings** | 600 | 577 | 18 | 5 | 577 | 198 | 202 / 202 / 198 | 0 | 570 | pass | fail | yes |
+| `study` | 0.5 m | **all full swings** | 600 | 577 | 13 | 10 | 577 | 198 | 202 / 202 / 198 | 0 | 570 | pass | fail | yes |
 | `study` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 92 | 92 / 92 / 92 | 0 | 95 | pass | fail | yes |
 | `study` | 0.7 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 96 | 96 / 96 / 96 | 0 | 95 | pass | pass | yes |
 | `study` | 0.7 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 99 | 99 / 99 / 99 | 0 | 95 | pass | pass | yes |
 | `study` | 0.7 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 96 | 96 / 96 / 96 | 0 | 95 | pass | pass | yes |
-| `study` | 0.7 m | `full-wedges` | 100 | 80 | 11 | 9 | 80 | 74 | 80 / 80 / 74 | 0 | 95 | fail | fail | yes |
-| `study` | 0.7 m | `tee-offset` | 100 | 96 | 4 | 0 | 96 | 85 | 88 / 88 / 85 | 0 | 95 | pass | fail | yes |
+| `study` | 0.7 m | `full-wedges` | 100 | 80 | 7 | 13 | 80 | 74 | 80 / 80 / 74 | 0 | 95 | fail | fail | yes |
+| `study` | 0.7 m | `tee-offset` | 100 | 96 | 3 | 1 | 96 | 85 | 88 / 88 / 85 | 0 | 95 | pass | fail | yes |
 | `study` | 0.7 m | `difficult-glare` | 50 | 49 | 1 | 0 | 49 | 38 | 49 / 49 / 38 | 0 | 48 | pass | fail | no |
-| `study` | 0.7 m | `difficult-round` | 50 | 47 | 2 | 1 | 47 | 34 | 41 / 41 / 34 | 0 | 48 | fail | fail | no |
+| `study` | 0.7 m | `difficult-round` | 50 | 47 | 1 | 2 | 47 | 34 | 41 / 41 / 34 | 0 | 48 | fail | fail | no |
 | `study` | 0.7 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 47 | 47 / 47 / 47 | 0 | 48 | pass | fail | no |
-| `study` | 0.7 m | **all full swings** | 600 | 576 | 15 | 9 | 576 | 542 | 551 / 551 / 542 | 0 | 570 | pass | fail | yes |
+| `study` | 0.7 m | **all full swings** | 600 | 576 | 10 | 14 | 576 | 542 | 551 / 551 / 542 | 0 | 570 | pass | fail | yes |
 | `study-7` | 0.5 m | `full-driver` | 100 | 100 | 0 | 0 | 97 | 16 | 16 / 16 / 16 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.5 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 34 | 34 / 34 / 34 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.5 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 42 | 42 / 42 / 42 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.5 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 56 | 56 / 56 / 56 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.5 m | `full-wedges` | 100 | 96 | 4 | 0 | 94 | 85 | 85 / 85 / 85 | 0 | 95 | fail | fail | yes |
+| `study-7` | 0.5 m | `full-wedges` | 100 | 96 | 3 | 1 | 94 | 85 | 85 / 85 / 85 | 0 | 95 | fail | fail | yes |
 | `study-7` | 0.5 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 55 | 57 / 57 / 55 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.5 m | `difficult-glare` | 50 | 50 | 0 | 0 | 50 | 25 | 28 / 28 / 25 | 0 | 48 | pass | fail | no |
 | `study-7` | 0.5 m | `difficult-round` | 50 | 49 | 1 | 0 | 47 | 23 | 27 / 27 / 23 | 0 | 48 | fail | fail | no |
 | `study-7` | 0.5 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 17 | 17 / 17 / 17 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.5 m | **all full swings** | 600 | 595 | 5 | 0 | 590 | 288 | 290 / 290 / 288 | 0 | 570 | pass | fail | yes |
+| `study-7` | 0.5 m | **all full swings** | 600 | 595 | 4 | 1 | 590 | 288 | 290 / 290 / 288 | 0 | 570 | pass | fail | yes |
 | `study-7` | 0.7 m | `full-driver` | 100 | 100 | 0 | 0 | 100 | 91 | 91 / 91 / 91 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.7 m | `full-woods` | 100 | 100 | 0 | 0 | 100 | 97 | 97 / 97 / 97 | 0 | 95 | pass | pass | yes |
 | `study-7` | 0.7 m | `full-hybrids` | 100 | 100 | 0 | 0 | 100 | 98 | 98 / 98 / 98 | 0 | 95 | pass | pass | yes |
 | `study-7` | 0.7 m | `full-irons` | 100 | 100 | 0 | 0 | 100 | 94 | 96 / 96 / 94 | 0 | 95 | pass | fail | yes |
-| `study-7` | 0.7 m | `full-wedges` | 100 | 95 | 4 | 1 | 94 | 61 | 92 / 92 / 61 | 0 | 95 | fail | fail | yes |
+| `study-7` | 0.7 m | `full-wedges` | 100 | 95 | 2 | 3 | 94 | 61 | 92 / 92 / 61 | 0 | 95 | fail | fail | yes |
 | `study-7` | 0.7 m | `tee-offset` | 100 | 99 | 1 | 0 | 99 | 80 | 90 / 90 / 80 | 0 | 95 | pass | fail | yes |
 | `study-7` | 0.7 m | `difficult-glare` | 50 | 50 | 0 | 0 | 50 | 35 | 49 / 49 / 35 | 0 | 48 | pass | fail | no |
 | `study-7` | 0.7 m | `difficult-round` | 50 | 50 | 0 | 0 | 50 | 33 | 45 / 45 / 33 | 0 | 48 | pass | fail | no |
 | `study-7` | 0.7 m | `difficult-out` | 50 | 50 | 0 | 0 | 50 | 46 | 46 / 46 / 46 | 0 | 48 | pass | fail | no |
-| `study-7` | 0.7 m | **all full swings** | 600 | 594 | 5 | 1 | 593 | 521 | 564 / 564 / 521 | 0 | 570 | pass | fail | yes |
+| `study-7` | 0.7 m | **all full swings** | 600 | 594 | 3 | 3 | 593 | 521 | 564 / 564 / 521 | 0 | 570 | pass | fail | yes |
 
 ## 3. Status and errors of each value
 
@@ -174,66 +175,74 @@ The set `tee-offset`, in bins of the position of the ball at rest in the fixture
 
 ## 6. Why shots are not inside
 
-The shots of the sets of full swings that are not inside by reading (b), by cause. "estimated: <names>": the three errors are inside the limits, but a value has the status `estimated`; the names are the causes of the quality step (`quality.causes`) and `sigma_<value>` (the uncertainty is more than the "measured" limit of vision-design.md section 10.2); the flags only if there is no cause of these two kinds. "estimated, no cause given": the result gives no cause.
+The shots of the sets of full swings that are not inside by reading (b), by cause. "estimated: <names>": the three errors are inside the limits, but a value has the status `estimated`; the names are the causes of the quality step (`quality.causes`) of the ball speed, the VLA and the HLA (not the causes of the club speed, for example `few_club_images`) and `sigma_<value>` (the uncertainty is more than the "measured" limit of vision-design.md section 10.2); the flags only if there is no cause of these two kinds. "estimated, no cause given": the result gives no cause. "one camera": a result from one camera with values. "no result": no result, a result `failed` or no value.
 
 | Profile | D | Cause | Shots |
 | --- | --- | --- | --- |
-| `study` | 0.5 m | estimated: few_ball_images | 344 |
-| `study` | 0.5 m | one camera | 18 |
+| `study` | 0.5 m | estimated: few_ball_images | 350 |
+| `study` | 0.5 m | one camera | 13 |
 | `study` | 0.5 m | estimated: radius_contradiction | 11 |
 | `study` | 0.5 m | estimated: few_ball_images radius_contradiction | 10 |
-| `study` | 0.5 m | estimated: few_ball_images few_club_images | 6 |
-| `study` | 0.5 m | no result | 5 |
+| `study` | 0.5 m | no result | 10 |
+| `study` | 0.5 m | estimated: sigma_HLA | 4 |
 | `study` | 0.5 m | estimated: few_ball_images sigma_speed sigma_VLA sigma_HLA | 2 |
-| `study` | 0.5 m | estimated: few_club_images sigma_HLA | 2 |
-| `study` | 0.5 m | estimated: sigma_HLA | 2 |
 | `study` | 0.5 m | estimated: few_ball_images sigma_HLA | 1 |
 | `study` | 0.5 m | estimated: sigma_speed sigma_VLA sigma_HLA | 1 |
 | `study` | 0.7 m | estimated: few_ball_images | 16 |
-| `study` | 0.7 m | one camera | 15 |
+| `study` | 0.7 m | no result | 14 |
+| `study` | 0.7 m | one camera | 10 |
 | `study` | 0.7 m | estimated: sigma_HLA | 9 |
-| `study` | 0.7 m | no result | 9 |
 | `study` | 0.7 m | estimated: radius_contradiction | 8 |
 | `study` | 0.7 m | estimated: few_ball_images radius_contradiction | 1 |
 | `study-7` | 0.5 m | estimated: few_ball_images | 281 |
 | `study-7` | 0.5 m | estimated: radius_contradiction | 9 |
 | `study-7` | 0.5 m | estimated: few_ball_images radius_contradiction | 6 |
-| `study-7` | 0.5 m | one camera | 5 |
+| `study-7` | 0.5 m | one camera | 4 |
 | `study-7` | 0.5 m | estimated: few_ball_images sigma_speed sigma_VLA sigma_HLA | 3 |
 | `study-7` | 0.5 m | outside the limit | 3 |
 | `study-7` | 0.5 m | estimated: sigma_HLA | 2 |
 | `study-7` | 0.5 m | no value | 2 |
 | `study-7` | 0.5 m | estimated: sigma_speed sigma_VLA sigma_HLA | 1 |
+| `study-7` | 0.5 m | no result | 1 |
 | `study-7` | 0.7 m | estimated: sigma_HLA | 43 |
 | `study-7` | 0.7 m | estimated: few_ball_images | 14 |
 | `study-7` | 0.7 m | estimated: radius_contradiction | 11 |
-| `study-7` | 0.7 m | one camera | 5 |
+| `study-7` | 0.7 m | no result | 3 |
+| `study-7` | 0.7 m | one camera | 3 |
 | `study-7` | 0.7 m | estimated: few_ball_images radius_contradiction | 2 |
 | `study-7` | 0.7 m | estimated: few_ball_images sigma_speed sigma_VLA sigma_HLA | 2 |
-| `study-7` | 0.7 m | no result | 1 |
 | `study-7` | 0.7 m | outside the limit | 1 |
+
+The cause `few_ball_images` in the sets of full swings, counted in three ways: "only cause": the row "estimated: few_ball_images" above; "with an estimated value": the cause is in the result and a value of the three is `estimated`; "flag": the flag `few_ball_images` is in the result.
+
+| Profile | D | Only cause | With an estimated value | Flag |
+| --- | --- | --- | --- | --- |
+| `study` | 0.5 m | 350 | 372 | 378 |
+| `study` | 0.7 m | 16 | 24 | 30 |
+| `study-7` | 0.5 m | 281 | 293 | 299 |
+| `study-7` | 0.7 m | 14 | 20 | 22 |
 
 Shots of the sets of full swings that are not inside by reading (a):
 
 | Profile | D | Set | Record | Club | Ball speed, m/s | Source | Status speed / VLA / HLA | Error speed % / VLA ° / HLA ° | Flags and causes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `study` | 0.5 m | `full-wedges` | 8 | LW | 19.0 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.5 m | `full-wedges` | 8 | LW | 19.0 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 12 | LW | 17.6 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 19 | SW | 19.7 | one camera | none / estimated / none | - / -0.307 / - | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.5 m | `full-wedges` | 24 | LW | 18.1 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 35 | SW | 22.8 | one camera | estimated / estimated / estimated | -0.120 / -0.021 / -0.097 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.5 m | `full-wedges` | 40 | LW | 24.2 | one camera | estimated / estimated / estimated | -0.094 / 0.013 / -0.033 | one_camera few_ball_images saturated movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.5 m | `full-wedges` | 44 | LW | 23.5 | one camera | estimated / estimated / estimated | -0.103 / -0.054 / 0.020 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known club_not_found club_no_ball_at_rest |
+| `study` | 0.5 m | `full-wedges` | 44 | LW | 23.5 | one camera | estimated / estimated / estimated | -0.103 / -0.054 / 0.020 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known club_not_found |
 | `study` | 0.5 m | `full-wedges` | 50 | GW | 22.4 | one camera | estimated / estimated / estimated | 0.009 / -0.066 / 0.115 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.5 m | `full-wedges` | 54 | GW | 24.3 | one camera | estimated / estimated / estimated | -0.141 / -0.035 / -0.023 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.5 m | `full-wedges` | 60 | LW | 17.2 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 61 | PW | 22.7 | one camera | estimated / measured / estimated | -0.108 / -0.070 / -0.038 | one_camera movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
-| `study` | 0.5 m | `full-wedges` | 63 | SW | 20.5 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
-| `study` | 0.5 m | `full-wedges` | 69 | PW | 22.2 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.5 m | `full-wedges` | 63 | SW | 20.5 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.5 m | `full-wedges` | 69 | PW | 22.2 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 74 | GW | 24.0 | one camera | estimated / measured / estimated | -0.113 / -0.077 / 0.038 | one_camera movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
-| `study` | 0.5 m | `full-wedges` | 79 | SW | 21.0 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.5 m | `full-wedges` | 79 | SW | 21.0 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 84 | LW | 21.0 | one camera | none / estimated / none | - / 0.409 / - | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.5 m | `full-wedges` | 87 | SW | 19.1 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.5 m | `full-wedges` | 87 | SW | 19.1 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.5 m | `full-wedges` | 96 | LW | 24.0 | one camera | estimated / estimated / estimated | -0.060 / 0.009 / -0.011 | one_camera few_ball_images saturated movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.5 m | `full-wedges` | 97 | PW | 23.4 | one camera | estimated / measured / estimated | -0.130 / -0.065 / 0.002 | one_camera saturated movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study` | 0.5 m | `tee-offset` | 15 | PW | 23.6 | one camera | estimated / estimated / estimated | -0.075 / 0.005 / 0.011 | one_camera few_ball_images saturated movement_not_known level_not_confirmed calibration_scale_not_known |
@@ -246,37 +255,37 @@ Shots of the sets of full swings that are not inside by reading (a):
 | `study` | 0.7 m | `full-wedges` | 24 | LW | 18.1 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 27 | SW | 23.9 | one camera | estimated / estimated / estimated | -0.008 / 0.012 / 0.020 | one_camera few_ball_images saturated movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.7 m | `full-wedges` | 35 | SW | 22.8 | one camera | estimated / estimated / estimated | -0.138 / -0.020 / -0.040 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.7 m | `full-wedges` | 39 | SW | 21.4 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.7 m | `full-wedges` | 39 | SW | 21.4 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 44 | LW | 23.5 | one camera | estimated / estimated / estimated | -0.097 / -0.026 / -0.003 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.7 m | `full-wedges` | 50 | GW | 22.4 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.7 m | `full-wedges` | 50 | GW | 22.4 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 60 | LW | 17.2 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 61 | PW | 22.7 | one camera | estimated / estimated / estimated | -0.013 / -0.004 / -0.142 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.7 m | `full-wedges` | 63 | SW | 20.5 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.7 m | `full-wedges` | 63 | SW | 20.5 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 69 | PW | 22.2 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 74 | GW | 24.0 | one camera | estimated / measured / estimated | -0.122 / -0.040 / -0.094 | one_camera saturated movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study` | 0.7 m | `full-wedges` | 76 | LW | 22.2 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
-| `study` | 0.7 m | `full-wedges` | 79 | SW | 21.0 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.7 m | `full-wedges` | 79 | SW | 21.0 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 84 | LW | 21.0 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 87 | SW | 19.1 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `full-wedges` | 96 | LW | 24.0 | one camera | estimated / measured / estimated | -0.035 / -0.058 / 0.059 | one_camera movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study` | 0.7 m | `full-wedges` | 97 | PW | 23.4 | one camera | estimated / estimated / estimated | 0.074 / -0.001 / 0.140 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.7 m | `tee-offset` | 15 | PW | 23.6 | one camera | estimated / estimated / estimated | 0.042 / 0.004 / 0.092 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study` | 0.7 m | `tee-offset` | 40 | SW | 20.1 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study` | 0.7 m | `tee-offset` | 40 | SW | 20.1 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study` | 0.7 m | `tee-offset` | 64 | SW | 22.9 | one camera | estimated / estimated / estimated | -0.019 / 0.006 / 0.050 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study` | 0.7 m | `tee-offset` | 80 | SW | 21.7 | one camera | none / estimated / none | - / 0.441 / - | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study-7` | 0.5 m | `full-driver` | 19 | DR | 71.7 | two cameras | none / none / none | - / - / - | few_ball_images fit_rejected movement_not_known level_not_confirmed |
 | `study-7` | 0.5 m | `full-driver` | 73 | DR | 65.9 | two cameras | estimated / estimated / estimated | -3.498 / 0.356 / 0.627 | few_ball_images movement_not_known level_not_confirmed radius_contradiction launch_outside_window |
 | `study-7` | 0.5 m | `full-driver` | 98 | DR | 69.9 | two cameras | none / none / none | - / - / - | few_ball_images fit_rejected movement_not_known level_not_confirmed |
-| `study-7` | 0.5 m | `full-wedges` | 12 | LW | 17.6 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study-7` | 0.5 m | `full-wedges` | 12 | LW | 17.6 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study-7` | 0.5 m | `full-wedges` | 24 | LW | 18.1 | two cameras | estimated / estimated / estimated | 0.959 / 0.223 / 1.319 | few_ball_images movement_not_known level_not_confirmed |
 | `study-7` | 0.5 m | `full-wedges` | 60 | LW | 17.2 | two cameras | estimated / estimated / estimated | 1.295 / 0.031 / 1.847 | few_ball_images movement_not_known level_not_confirmed |
 | `study-7` | 0.5 m | `full-wedges` | 63 | SW | 20.5 | one camera | estimated / measured / estimated | -0.159 / -0.073 / -0.041 | one_camera movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study-7` | 0.5 m | `full-wedges` | 79 | SW | 21.0 | one camera | estimated / estimated / estimated | -0.142 / -0.039 / -0.079 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study-7` | 0.5 m | `full-wedges` | 84 | LW | 21.0 | one camera | estimated / measured / estimated | -0.125 / -0.076 / 0.047 | one_camera saturated movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study-7` | 0.5 m | `tee-offset` | 40 | SW | 20.1 | one camera | estimated / estimated / estimated | -0.078 / -0.071 / 0.049 | one_camera few_ball_images movement_not_known level_not_confirmed calibration_scale_not_known |
-| `study-7` | 0.7 m | `full-wedges` | 12 | LW | 17.6 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study-7` | 0.7 m | `full-wedges` | 12 | LW | 17.6 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study-7` | 0.7 m | `full-wedges` | 24 | LW | 18.1 | no result | none / none / none | - / - / - | ball_not_found movement_not_known level_not_confirmed |
-| `study-7` | 0.7 m | `full-wedges` | 60 | LW | 17.2 | one camera | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
+| `study-7` | 0.7 m | `full-wedges` | 60 | LW | 17.2 | no result | none / none / none | - / - / - | ball_not_found few_ball_images movement_not_known level_not_confirmed |
 | `study-7` | 0.7 m | `full-wedges` | 63 | SW | 20.5 | one camera | estimated / measured / estimated | 1.603 / -0.862 / 5.960 | one_camera movement_not_known level_not_confirmed launch_outside_window calibration_scale_not_known |
 | `study-7` | 0.7 m | `full-wedges` | 79 | SW | 21.0 | one camera | estimated / estimated / estimated | 0.030 / -0.009 / 0.126 | one_camera few_ball_images saturated movement_not_known level_not_confirmed calibration_scale_not_known |
 | `study-7` | 0.7 m | `full-wedges` | 87 | SW | 19.1 | two cameras | estimated / estimated / estimated | 0.589 / -0.085 / 0.526 | few_ball_images movement_not_known level_not_confirmed |

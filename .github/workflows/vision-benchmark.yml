@@ -3,7 +3,10 @@ name: Vision 4 benchmark (full run)
 # The full run of the benchmark of Vision 4: 100 shots of each set of full swings and 50 of each
 # difficult set, profiles study and study-7, at 0.5 m and 0.7 m (task V4-T7, issue #89; owner
 # decision of 12 December 2026; vision-design.md section 12.5.2). It does not run on a push or
-# on a pull request: start it by hand (Actions, "Run workflow"), or it runs once a week.
+# on a pull request, and it has no schedule: start it by hand (Actions, "Run workflow").
+# The weekly schedule was removed in the review of pull request #229: the check of the full
+# part fails until the "Complete when" is met, and the time on a GitHub runner is not known.
+# The owner can put a schedule back.
 # A run started by hand pushes the report to a new branch benchmark/vision-4-<run number>. A
 # person opens the pull request and merges it.
 
@@ -16,10 +19,9 @@ on:
         default: true
       jobs:
         description: "Number of processes"
-        type: string
+        type: choice
+        options: ["1", "2", "4", "8"]
         default: "4"
-  schedule:
-    - cron: "23 4 * * 1"
 
 permissions:
   contents: write
@@ -41,12 +43,16 @@ jobs:
       - name: Install
         run: uv sync --locked
       - name: Full run
-        run: >-
-          uv run flopshot-benchmark-v4 run --part full
-          --jobs ${{ inputs.jobs || '4' }}
-          --work "${{ runner.temp }}/v4-sets"
-          --data ../docs/vision-benchmark-vision-4
-          --doc ../docs/vision-benchmark-vision-4.md
+        # Less than the time of the job: the upload step runs after a stop. The command writes
+        # the data tables after each session, thus a stopped run keeps its data.
+        timeout-minutes: 340
+        env:
+          JOBS: ${{ inputs.jobs }}
+          WORK: ${{ runner.temp }}/v4-sets
+        run: |
+          if ($env:JOBS -notmatch '^[1-9][0-9]?$') { throw "jobs must be a number from 1 to 99" }
+          uv run flopshot-benchmark-v4 run --part full --jobs $env:JOBS --work $env:WORK `
+            --data ../docs/vision-benchmark-vision-4 --doc ../docs/vision-benchmark-vision-4.md
       - name: Upload the report
         if: always()
         uses: actions/upload-artifact@v4
@@ -57,14 +63,16 @@ jobs:
             software/docs/vision-benchmark-vision-4/
           if-no-files-found: ignore
       - name: Push the report to a new branch
-        if: github.event_name == 'workflow_dispatch' && inputs.push_report
+        if: inputs.push_report
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          $branch = "benchmark/vision-4-${{ github.run_number }}"
+          $branch = "benchmark/vision-4-$env:RUN_NUMBER"
           git switch -c $branch
           git add ../docs/vision-benchmark-vision-4.md ../docs/vision-benchmark-vision-4
-          git commit -m "Benchmark of Vision 4: full run ${{ github.run_number }} (#89)"
+          git commit -m "Benchmark of Vision 4: full run $env:RUN_NUMBER (#89)"
           git push origin $branch
       - name: Check of the targets
         run: uv run flopshot-benchmark-v4 check --part full --data ../docs/vision-benchmark-vision-4

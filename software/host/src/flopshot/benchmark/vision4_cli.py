@@ -10,9 +10,12 @@ vision-design.md section 12.5.2).
 ``run`` makes the sessions of the sets of the part (``flopshot.synth.sets``, full size) in the
 work folder, runs the benchmark on each session (``flopshot.benchmark.runner``, the analysis
 of ``flopshot.analysis``, no result files), and writes the data tables (``shots.csv``,
-``cells.csv``, ``run.json``) into the data folder and, with ``--doc``, the Markdown report. A
-session that the index of the work folder (``sets.json``) has is not made again. ``report``
-makes the Markdown report again from the data tables. ``check`` is the check of the targets
+``cells.csv``, ``run.json``) into the data folder after each session and, with ``--doc``, the
+Markdown report at the end. A session that the index of the work folder (``sets.json``) has
+with the same size, count and spec hash is not made again. Each session has its own folder
+``<work>/<size>-<count>-<spec hash>/``: a session of another count or spec is not deleted. Only
+the main process reads and writes the index. ``report`` makes ``cells.csv`` and the Markdown
+report again from ``shots.csv`` and ``run.json``. ``check`` is the check of the targets
 (``vision4.check``).
 
 Exit status: 0; 1 when the check fails or a file cannot be written; 2 for a bad argument.
@@ -80,7 +83,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     r.add_argument("--jobs", type=int, default=1, help="processes (1)")
     r.add_argument("--check", action="store_true", help="do the check of the targets")
-    rep = sub.add_parser("report", help="make the Markdown report from the data tables")
+    rep = sub.add_parser(
+        "report", help="make cells.csv and the Markdown report from shots.csv and run.json"
+    )
     rep.add_argument("--data", type=Path, required=True)
     rep.add_argument("--doc", type=Path, required=True)
     c = sub.add_parser("check", help="the check of the targets on the data tables")
@@ -92,42 +97,76 @@ def build_parser() -> argparse.ArgumentParser:
 # ---------------------------------------------------------------- one session (a process)
 
 
-def _job(
-    work: str, set_name: str, profile: str, distance: float, count: int | None, size: str
-) -> tuple[Any, dict[str, Any]]:
-    """The job of the set (each set of the part has one session) and the index of ``work``."""
-    from flopshot.synth.sets.build import INDEX_FILE, jobs
-    from flopshot.synth.sets.manifest import read_json
+def _job(set_name: str, profile: str, distance: float, count: int | None, size: str) -> Any:
+    """The job of the set (each set of the part has one session)."""
+    from flopshot.synth.sets.build import jobs
 
     (job,) = jobs(sets=[set_name], profiles=[profile], distances=[distance], size=size, count=count)
-    path = Path(work) / INDEX_FILE
-    index = (read_json(path).get("sessions") or {}) if path.is_file() else {}
-    return job, index
+    return job
+
+
+def session_base(work: Path, job: Any) -> Path:
+    """The folder in ``work`` for the session of ``job``: its size, count and spec hash are in
+    the name, thus two sessions of a different count or spec never use the same folder."""
+    from flopshot.synth.sets.manifest import spec_digest
+
+    return Path(work) / f"{job.size}-{job.count}-{spec_digest(job)[:12]}"
+
+
+def usable_entry(work: Path, job: Any, entry: Any) -> dict[str, Any] | None:
+    """``entry`` (of the index of ``work``) if the session of ``job`` can be used again: the
+    same size, count and spec hash, and its folder exists. Else None."""
+    from flopshot.synth.sets.manifest import spec_digest
+
+    if not isinstance(entry, dict):
+        return None
+    if (
+        entry.get("size") != job.size
+        or entry.get("count") != job.count
+        or entry.get("spec") != spec_digest(job)
+    ):
+        return None
+    folder = str(entry.get("folder") or "")
+    return entry if folder and (Path(work) / folder).is_dir() else None
 
 
 def one_session(
-    work: str, set_name: str, profile: str, distance: float, count: int | None, size: str
+    work: str,
+    set_name: str,
+    profile: str,
+    distance: float,
+    count: int | None,
+    size: str,
+    old: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Make (or find) the session of one set, profile and distance, and run the benchmark on
-    it. Runs in a process of the pool: it returns only plain data."""
+    """Make (or use again) the session of one set, profile and distance, and run the benchmark
+    on it. Runs in a process of the pool: it returns only plain data.
+
+    ``old``: the entry of the index for this session that the main process found usable
+    (``usable_entry``), or None. This function does not read or write the index ``sets.json``:
+    only the main process does that (on Windows a file that one process reads cannot be
+    replaced by another process)."""
     from flopshot.synth.sets.build import write_job
     from flopshot.synth.sets.manifest import index_entry
 
-    job, index = _job(work, set_name, profile, distance, count, size)
+    job = _job(set_name, profile, distance, count, size)
     out = Path(work)
-    old = index.get(job.key)
     entry = None
     render_s = 0.0
-    if old is not None and (out / str(old.get("folder", ""))).is_dir():
+    if old is not None:
         folder = out / str(old["folder"])
+        made_s = old.get("seconds")
     else:
-        root = job.folder(out)
+        base = session_base(out, job)
+        root = job.folder(base)
         if root.is_dir():
-            # A session of a stopped run: not in the index, made again.
+            # A session of a stopped run with the same spec hash: not in the index, made again.
+            # A session of another count or spec is in another folder and stays.
             shutil.rmtree(root)
         t0 = time.perf_counter()
-        session = write_job(job, out)
+        session = write_job(job, base)
         render_s = time.perf_counter() - t0
+        made_s = render_s
         folder = session.folder
         entry = index_entry(job, out, folder, render_s)
     t0 = time.perf_counter()
@@ -155,6 +194,8 @@ def one_session(
             for k, n in run.versions.items()
         ],
         "render_s": render_s,
+        # The render time of the run that made the session (None: not known).
+        "made_s": None if made_s is None else float(made_s),
         "analysis_s": analysis_s,
     }
 
@@ -214,7 +255,7 @@ def _merge_versions(results: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
 
 def do_run(args: argparse.Namespace) -> int:
     from flopshot.synth.sets.build import INDEX_FILE
-    from flopshot.synth.sets.manifest import add_to_index
+    from flopshot.synth.sets.manifest import add_to_index, read_json
     from flopshot.synth.sets.plan import SCALES, SETS
     from flopshot.synth.sets.profiles import PROFILES
 
@@ -231,81 +272,113 @@ def do_run(args: argparse.Namespace) -> int:
     work: Path = args.work
     work.mkdir(parents=True, exist_ok=True)
     todo = [(s, p, d) for p in args.profile for s in sets for d in args.distance]
+    try:
+        # The index is read here one time. The processes of the pool get the entry of their
+        # session and do not open the index: only this process writes it (finding F1 of the
+        # review of pull request #229).
+        index = read_json(work / INDEX_FILE).get("sessions") or {}
+        olds = []
+        for s, p, d in todo:
+            job = _job(s, p, d, count, args.size)
+            olds.append(usable_entry(work, job, index.get(job.key)))
+    except (OSError, ValueError) as exc:
+        print(f"flopshot-benchmark-v4: {exc}", file=sys.stderr)
+        return 1
     t_all = time.perf_counter()
     results: list[dict[str, Any]] = []
+    scale = SCALES[args.size]
+
+    def meta_of(complete: bool) -> dict[str, Any]:
+        made = [r["made_s"] for r in results]
+        return {
+            "part": part.name,
+            "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "commit": commit_text(),
+            "versions": _merge_versions(results),
+            "profiles": list(args.profile),
+            "distances_m": list(args.distance),
+            "count": count,
+            "image_size": f"{round(1280 * scale)} x {round(800 * scale)}",
+            "sets": {
+                name: {
+                    "seed": _set_seed(name),
+                    "session_seeds": sorted(
+                        {r["session_seed"] for r in results if r["set"] == name}
+                    ),
+                }
+                for name in sets
+            },
+            "jobs": args.jobs,
+            "complete": complete,
+            "sessions_done": len(results),
+            "sessions_total": len(todo),
+            "time_s": {
+                "wall": round(time.perf_counter() - t_all, 1),
+                # The render of the run that made each session (an earlier run: the time of
+                # the index); None if a time is not known.
+                "render": None if any(m is None for m in made) else round(sum(made), 1),
+                "render_in_run": round(sum(r["render_s"] for r in results), 1),
+                "analysis": round(sum(r["analysis_s"] for r in results), 1),
+            },
+            "platform": (
+                f"{platform.system()} {platform.machine()}, Python {platform.python_version()}"
+            ),
+            "command": "flopshot-benchmark-v4 run --part "
+            + part.name
+            + (f" --count {args.count}" if args.count is not None else "")
+            + (f" --set {','.join(args.sets)}" if args.sets else "")
+            + f" --profile {','.join(args.profile)} --distance "
+            + ",".join(f"{d:g}" for d in args.distance)
+            + f" --jobs {args.jobs}",
+        }
+
+    def write_tables(complete: bool) -> tuple[list[vision4.Shot], dict[str, Any]]:
+        shots = sorted((s for r in results for s in r["shots"]), key=vision4.sort_key)
+        meta = meta_of(complete)
+        vision4.write_data(args.data, shots)
+        (args.data / RUN_JSON).write_text(
+            json.dumps(meta, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
+        return shots, meta
 
     def done(r: dict[str, Any]) -> None:
         if r["entry"] is not None:
             add_to_index(work, r["key"], r["entry"])
         results.append(r)
+        # The tables after each session: a stopped run keeps the data of its sessions.
+        write_tables(False)
         n = len(r["shots"])
         a = sum(1 for s in r["shots"] if s.all_a)
         b = sum(1 for s in r["shots"] if s.all_b)
         print(
             f"{r['key']}: {n} shots, (a) {a}, (b) {b}; render {r['render_s']:.0f} s, "
-            f"analysis {r['analysis_s']:.0f} s",
+            f"analysis {r['analysis_s']:.0f} s ({len(results)} of {len(todo)})",
             flush=True,
         )
 
     try:
         if args.jobs == 1:
-            for s, p, d in todo:
-                done(one_session(str(work), s, p, d, count, args.size))
+            for (s, p, d), old in zip(todo, olds, strict=True):
+                done(one_session(str(work), s, p, d, count, args.size, old))
         else:
             with ProcessPoolExecutor(max_workers=args.jobs) as pool:
                 futures = [
-                    pool.submit(one_session, str(work), s, p, d, count, args.size)
-                    for s, p, d in todo
+                    pool.submit(one_session, str(work), s, p, d, count, args.size, old)
+                    for (s, p, d), old in zip(todo, olds, strict=True)
                 ]
                 for f in as_completed(futures):
                     done(f.result())
     except (BenchmarkError, OSError, ValueError) as exc:
         print(f"flopshot-benchmark-v4: {exc}", file=sys.stderr)
         return 1
-    wall = time.perf_counter() - t_all
-    shots = sorted((s for r in results for s in r["shots"]), key=vision4.sort_key)
-    scale = SCALES[args.size]
-    meta = {
-        "part": part.name,
-        "created_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "commit": commit_text(),
-        "versions": _merge_versions(results),
-        "profiles": list(args.profile),
-        "distances_m": list(args.distance),
-        "count": count,
-        "image_size": f"{round(1280 * scale)} x {round(800 * scale)}",
-        "sets": {
-            name: {
-                "seed": _set_seed(name),
-                "session_seeds": sorted({r["session_seed"] for r in results if r["set"] == name}),
-            }
-            for name in sets
-        },
-        "jobs": args.jobs,
-        "time_s": {
-            "wall": round(wall, 1),
-            "render": round(sum(r["render_s"] for r in results), 1),
-            "analysis": round(sum(r["analysis_s"] for r in results), 1),
-        },
-        "platform": f"{platform.system()} {platform.machine()}, Python {platform.python_version()}",
-        "command": "flopshot-benchmark-v4 run --part "
-        + part.name
-        + (f" --count {args.count}" if args.count is not None else "")
-        + (f" --set {','.join(args.sets)}" if args.sets else "")
-        + f" --profile {','.join(args.profile)} --distance "
-        + ",".join(f"{d:g}" for d in args.distance)
-        + f" --jobs {args.jobs}",
-    }
     try:
-        vision4.write_data(args.data, shots)
-        (args.data / RUN_JSON).write_text(
-            json.dumps(meta, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
-        )
+        shots, meta = write_tables(True)
         if args.doc is not None:
             _write_doc(args.data, args.doc, shots, meta)
     except OSError as exc:
         print(f"flopshot-benchmark-v4: a file cannot be written: {exc}", file=sys.stderr)
         return 1
+    wall = meta["time_s"]["wall"]
     print(f"{len(shots)} shots in {wall:.0f} s. Data: {args.data}. Index: {work / INDEX_FILE}")
     if args.check:
         return _print_check(shots, part.name)
@@ -344,6 +417,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     if args.command == "report":
         try:
+            # cells.csv is made from shots.csv; shots.csv and run.json do not change.
+            (args.data / "cells.csv").write_text(
+                vision4.cells_csv(vision4.cell_rows(shots)), encoding="utf-8", newline="\n"
+            )
             _write_doc(args.data, args.doc, shots, meta)
         except OSError as exc:
             print(f"flopshot-benchmark-v4: a file cannot be written: {exc}", file=sys.stderr)

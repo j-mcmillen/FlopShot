@@ -99,8 +99,9 @@ PARTS: dict[str, Part] = {
 
 #: The check of the ``ci`` part, rule 3: the number of shots of the ``ci`` part (48 shots) with
 #: the three values ``measured`` and inside the limits (reading (b)) must be this number or
-#: more. It is the count of the branch of task V4-T7 (30 of 48, analysis 0.4.0, settings 0.7.0)
-#: less a margin of 4 for a difference of the platform (vision-design.md section 12.5.2).
+#: more. It is the present count (30 of 48, analysis 0.4.0, settings 0.7.0, the branch of task
+#: V4-T7) less a margin of 4. The margin is a choice, not a measured difference: the shots are
+#: fixed, and no difference between platforms was measured (vision-design.md section 12.5.2).
 #: Increase it when the analysis gives more ``measured`` values.
 CI_MEASURED_MIN = 26
 
@@ -191,10 +192,19 @@ class Shot:
 
     @property
     def source(self) -> str:
-        """``two cameras``, ``one camera`` or ``no result``."""
+        """``two cameras``, ``one camera`` or ``no result``. "No result": an analysis error,
+        the result ``failed``, or no value of the three. ``cameras_used`` alone is not enough:
+        a ``failed`` result can name a camera and have no values."""
         if self.two_cameras:
             return "two cameras"
-        return "one camera" if self.cameras else "no result"
+        if (
+            self.analysis_error
+            or not self.cameras
+            or self.result == "failed"
+            or all(self.value(k).value is None for k in KEYS)
+        ):
+            return "no result"
+        return "one camera"
 
     def cause(self) -> str:
         """Why the shot is not inside by reading (b) ("" if it is)."""
@@ -207,7 +217,8 @@ class Shot:
         if self.all_a:
             # The causes limit the status; a flag can only lower the confidence (for example
             # movement_not_known). The flags only when the result gives no causes.
-            names = " ".join(dict.fromkeys((self.causes + " " + self.sigma_names()).split()))
+            ball = " ".join(n for n in self.causes.split() if not club_cause(n))
+            names = " ".join(dict.fromkeys((ball + " " + self.sigma_names()).split()))
             names = names or " ".join(dict.fromkeys(self.flags.split()))
             return f"estimated: {names}" if names else "estimated, no cause given"
         if any(self.value(k).value is None for k in KEYS):
@@ -225,11 +236,17 @@ def _num(v: Any) -> float | None:
     return f if math.isfinite(f) else None
 
 
+def club_cause(name: str) -> bool:
+    """A cause that only the club speed has (``quality.club_cause_name``: ``few_club_images``
+    and ``club_<reason>``). The other names of the club causes are also names of ball causes;
+    ``cause_names`` removes them by their keys."""
+    return name == "few_club_images" or name.startswith("club_")
+
+
 def cause_names(result: Any) -> str:
-    """The names of the rules that limited the status of a value (``quality.causes``, the
-    review of task V4-T4). Task V4-T5 turns them into flags; then they are in the flags. Only
-    the causes that limit BS, VLA or HLA (issue #231: ``few_ball_images`` can limit the launch
-    time only, which is not a value of the report)."""
+    """The names of the rules that limited the status of the ball speed, the VLA or the HLA
+    (``quality.causes`` with one of these keys; the causes of the club speed and of the spin
+    are not here)."""
     causes = getattr(getattr(result, "quality", None), "causes", None) or ()
     return " ".join(
         dict.fromkeys(
@@ -693,6 +710,31 @@ def cause_rows(shots: Sequence[Shot]) -> list[tuple[str, float, str, int]]:
     return out
 
 
+def few_ball_rows(shots: Sequence[Shot]) -> list[tuple[str, float, int, int, int]]:
+    """For each profile and distance, the shots of the sets of full swings with the cause
+    ``few_ball_images``: as the only cause (``Shot.cause``), with an ``estimated`` value, and
+    with the flag."""
+    out = []
+    full = [s for s in shots if s.set_name in MILESTONE_SETS]
+    for profile, d in cells(full):
+        mine = [s for s in full if s.profile == profile and s.distance_m == d]
+        out.append(
+            (
+                profile,
+                d,
+                sum(1 for s in mine if s.cause() == "estimated: few_ball_images"),
+                sum(
+                    1
+                    for s in mine
+                    if "few_ball_images" in s.causes.split()
+                    and any(s.value(k).status == "estimated" for k in KEYS)
+                ),
+                sum(1 for s in mine if "few_ball_images" in s.flags.split()),
+            )
+        )
+    return out
+
+
 # ---------------------------------------------------------------- the check of the targets
 
 
@@ -703,10 +745,51 @@ class CheckLine:
     text: str
 
 
+def part_counts(part: str) -> dict[str, int]:
+    """The number of shots of each set of a part, at each profile and distance (``PARTS``; for
+    a part without a count, the ``full`` size of ``flopshot.synth.sets.plan``)."""
+    from flopshot.synth.sets.plan import SETS
+
+    p = PARTS[part]
+    return {name: p.count if p.count is not None else SETS[name].counts["full"] for name in p.sets}
+
+
+def _mm(d: float) -> float:
+    """A distance in metres rounded to 1 mm: the distance of a shot comes from its truth and can
+    differ from 0.7 by a rounding error of the floating point numbers."""
+    return round(float(d), 3)
+
+
+def complete_line(shots: Sequence[Shot], part: str) -> CheckLine:
+    """Rule 0: the shots are the part: each set of the part at each profile of ``PROFILES`` and
+    each distance of ``DISTANCES_M``, with the number of shots of the part, and no other shot."""
+    want = part_counts(part)
+    have: dict[tuple[str, float, str], set[int]] = {}
+    for s in shots:
+        have.setdefault((s.profile, _mm(s.distance_m), s.set_name), set()).add(s.record)
+    wrong = []
+    for profile in PROFILES:
+        for d in DISTANCES_M:
+            for name, n in want.items():
+                got = len(have.pop((profile, _mm(d), name), ()))
+                if got != n:
+                    wrong.append(f"{profile} {d:.2f} m {name}: {got} of {n} shots")
+    wrong += [f"{p} {d:.2f} m {n}: not in the part" for (p, d, n) in sorted(have)]
+    total = len(PROFILES) * len(DISTANCES_M) * sum(want.values())
+    return CheckLine(
+        "0",
+        not wrong and len(shots) == total,
+        f"the shots of the part: {len(shots)} of {total}"
+        + (f" ({'; '.join(wrong[:10])})" if wrong else ""),
+    )
+
+
 def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     """The check of the targets of a part (vision-design.md section 12.5.2).
 
-    Both parts: rule 1, no ``measured`` value from the two cameras outside its limit.
+    Both parts: rule 0, the shots are all the shots of the part and no other (each set, profile
+    and distance of the part, with its number of shots; ``complete_line``); rule 1, no
+    ``measured`` value from the two cameras outside its limit.
 
     ``ci`` (the small fixed part, 48 shots): rule 2, reading (a) of all the shots together
     obeys the rule "95 of 100" (46 of 48); rule 3, reading (b) of all the shots together is
@@ -717,7 +800,7 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     """
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
-    lines: list[CheckLine] = []
+    lines: list[CheckLine] = [complete_line(shots, part)]
     bad = [
         f"{s.profile} {s.distance_m:.2f} m {s.set_name} record {s.record} {KEY_NAMES[k]}"
         for s in shots
@@ -735,8 +818,10 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
         )
     )
     full = [s for s in shots if s.set_name in MILESTONE_SETS]
+    want = part_counts(part)
     if part == "ci":
-        n = len(full)
+        # The count of the part, not the count of the shots that exist (rule 0).
+        n = len(PROFILES) * len(DISTANCES_M) * sum(want.get(m, 0) for m in MILESTONE_SETS)
         a = sum(1 for s in full if s.all_a)
         b = sum(1 for s in full if s.all_b)
         req = required_of(n)
@@ -756,19 +841,22 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
             )
         )
         return lines
-    for r in cell_rows(full):
-        if r.group == ALL_FULL:
-            continue
-        lines.append(
-            CheckLine(
-                "2",
-                r.verdict_b == "pass",
-                f"{r.profile} {r.distance_m:.2f} m {r.group}: reading (b) {r.inside_b} of "
-                f"{r.shots}, {r.required} required (reading (a) {r.inside_a})",
-            )
-        )
-    if not full:
-        lines.append(CheckLine("2", False, "no shots of the sets of full swings"))
+    rows = {(r.profile, _mm(r.distance_m), r.group): r for r in cell_rows(full)}
+    for profile in PROFILES:
+        for d in DISTANCES_M:
+            for name in MILESTONE_SETS:
+                n = want.get(name, 0)
+                req = required_of(n)
+                r = rows.get((profile, _mm(d), name))
+                b = r.inside_b if r is not None else 0
+                lines.append(
+                    CheckLine(
+                        "2",
+                        r is not None and b >= req,
+                        f"{profile} {d:.2f} m {name}: reading (b) {b} of {n}, {req} required "
+                        f"(reading (a) {r.inside_a if r is not None else 0})",
+                    )
+                )
     return lines
 
 
@@ -828,6 +916,20 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         for n, d in sets.items()
     )
     times = meta.get("time_s") or {}
+    render = times.get("render")
+    in_run = times.get("render_in_run")
+    render_text = "render not known" if render is None else f"render {render:.0f} s"
+    if render is not None and in_run is not None and in_run < render:
+        render_text += (
+            f", of which {in_run:.0f} s in this run (the other sessions were made by an earlier "
+            "run: the time is from the index of the work folder)"
+        )
+    if meta.get("sessions_total") is not None:
+        done_text = f"{meta.get('sessions_done')} of {meta.get('sessions_total')}" + (
+            "" if meta.get("complete") else " (the run is not complete)"
+        )
+    else:
+        done_text = "not given"
     lines.append(
         _md_table(
             ("Item", "Value"),
@@ -845,12 +947,13 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                 ("Distances", ", ".join(_d(d) for d in meta.get("distances_m", []))),
                 ("Image size", meta.get("image_size", "")),
                 ("Shots", str(len(shots))),
+                ("Sessions", done_text),
                 ("Sets and seeds (set seed, session seeds)", seeds),
                 (
                     "Time",
-                    f"{times.get('wall', 0):.0f} s on {meta.get('jobs')} processes (render "
-                    f"{times.get('render', 0):.0f} s, analysis {times.get('analysis', 0):.0f} s, "
-                    "the sum of the processes)",
+                    f"{times.get('wall', 0):.0f} s on {meta.get('jobs')} processes (analysis "
+                    f"{times.get('analysis', 0):.0f} s; {render_text}; the analysis and the "
+                    "render are sums of the processes)",
                 ),
                 ("Platform", meta.get("platform", "")),
                 ("Command", f"`{meta.get('command', '')}`"),
@@ -1023,14 +1126,26 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         "The shots of the sets of full swings that are not inside by reading (b), by cause. "
         '"estimated: <names>": the three errors are inside the limits, but a value has the '
         "status `estimated`; the names are the causes of the quality step (`quality.causes`) "
-        "and `sigma_<value>` (the uncertainty is more than the "
+        "of the ball speed, the VLA and the HLA (not the causes of the club speed, for example "
+        "`few_club_images`) and `sigma_<value>` (the uncertainty is more than the "
         '"measured" limit of vision-design.md section 10.2); the flags only if there is no '
         "cause of these two kinds. "
-        '"estimated, no cause given": the result gives no cause.',
+        '"estimated, no cause given": the result gives no cause. "one camera": a result from '
+        'one camera with values. "no result": no result, a result `failed` or no value.',
         "",
         _md_table(
             ("Profile", "D", "Cause", "Shots"),
             [(f"`{p}`", _d(d), c, n) for p, d, c, n in cause_rows(shots)],
+        ),
+        "",
+        "The cause `few_ball_images` in the sets of full swings, counted in three ways: "
+        '"only cause": the row "estimated: few_ball_images" above; "with an estimated value": '
+        'the cause is in the result and a value of the three is `estimated`; "flag": the '
+        "flag `few_ball_images` is in the result.",
+        "",
+        _md_table(
+            ("Profile", "D", "Only cause", "With an estimated value", "Flag"),
+            [(f"`{p}`", _d(d), a, b, c) for p, d, a, b, c in few_ball_rows(shots)],
         ),
         "",
         "Shots of the sets of full swings that are not inside by reading (a):",
@@ -1063,7 +1178,11 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                         s.source,
                         " / ".join(s.value(k).status for k in KEYS),
                         " / ".join(_e(s.value(k).error) or "-" for k in KEYS),
-                        " ".join(dict.fromkeys((s.flags + " " + s.causes).split()))
+                        " ".join(
+                            dict.fromkeys(
+                                s.flags.split() + [n for n in s.causes.split() if not club_cause(n)]
+                            )
+                        )
                         or (s.analysis_error or "-"),
                     )
                     for s in fails
@@ -1104,7 +1223,11 @@ __all__ = [
     "cell_rows",
     "cells_csv",
     "check",
+    "club_cause",
+    "complete_line",
+    "few_ball_rows",
     "markdown",
+    "part_counts",
     "read_shots_csv",
     "shot_of",
     "shots_csv",
