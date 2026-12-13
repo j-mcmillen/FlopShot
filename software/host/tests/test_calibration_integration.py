@@ -262,10 +262,15 @@ def test_no_fixture_definition_gives_the_fail_and_never_the_example(tmp_path: Pa
     assert fdef is not None and fdef.fixture_id == "fixture-real-1"
 
 
-def test_the_core_refuses_without_a_fixture_file_and_keeps_the_gate(tmp_path: Path) -> None:
-    """Review F1 of #202: without a fixture file the core does no session calibration (the
-    reason no_fixture_definition), does not lock the ball gate and writes no record. With the
-    file of the store, the record keeps its fixture_id."""
+def test_without_a_fixture_file_the_core_writes_a_failed_session_calibration(
+    tmp_path: Path,
+) -> None:
+    """Owner decision of 13 December 2026 (spec 14.3): without a fixture file the session
+    calibration writes its calibration record and the result with the fail
+    no_fixture_definition, as each other fail, with a warning that names the path. The gate
+    does what it does for each other fail: it stays locked until the fixture is not in the
+    image, or until the user leaves the state. With the file of the store, the next record
+    keeps its fixture_id."""
     p, cam_cal, fix_fr = _fixture_scene()
     store_root = tmp_path / "rig" / "calibrations"
     save_camera_calibration(cam_cal, store_root, active=True)
@@ -277,11 +282,34 @@ def test_the_core_refuses_without_a_fixture_file_and_keeps_the_gate(tmp_path: Pa
     rig.core.handle(run)
     rig.run_jobs()
     rig.writer.flush()
+    fixture_path = str(store_root / "fixture.json")
+    assert any("no_fixture_definition" in m and fixture_path in m for m in rig.messages("warning"))
+    sc = rig.core.calibration.session_calibration
+    assert sc is not None and sc.status == "fail"
+    assert sc.reasons == ("no_fixture_definition",)
+    cal_dir = rig.session.folder / "calibrations"
+    rec = json.loads((cal_dir / "0001_calibration" / "calibration.json").read_text("utf-8"))
+    assert rec["fixture_id"] == "" and rec["session_calibration_id"] == sc.session_calibration_id
+    assert not (cal_dir / "0001_calibration" / "fixture.json").exists()
+    result = json.loads((cal_dir / f"{sc.session_calibration_id}.json").read_text("utf-8"))
+    assert result["status"] == "fail" and result["reasons"] == ["no_fixture_definition"]
+    entries = json.loads((rig.session.folder / names.SESSION_JSON).read_text("utf-8"))[
+        "session_calibrations"
+    ]
+    assert entries[-1]["reasons"] == ["no_fixture_definition"]
+    # The gate: as for each other fail, locked while the state is active.
+    assert rig.core.calibration.session_cal_active is True
+    assert rig.core.tee_may_open() != ""
+    # A fail result gives no movement check.
+    assert rig.core.calibration.movement_status.movement == "not_run"
+    # The way out: 10 lit frames without the fixture in 2 s end the state.
+    absent = _absent_frames(p)
+    t0 = rig.clock.now_ns()
+    for k in range(10):
+        tk = t0 + k * 100_000_000
+        rig.core.on_lit_watch_images((("a", tk, absent["a"]), ("b", tk, absent["b"])))
+    rig.run_jobs()
     assert rig.core.calibration.session_cal_active is False
-    assert rig.core.tee_may_open() == rig.core.tee.may_open()
-    assert any("no_fixture_definition" in m for m in rig.messages("warning"))
-    assert not (rig.session.folder / "calibrations").exists()
-    assert rig.core.calibration.session_calibration is None
 
     data = dict(DEFAULT_FIXTURE_DEFINITION, fixture_id="fixture-test-store")
     (store_root / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
@@ -290,12 +318,27 @@ def test_the_core_refuses_without_a_fixture_file_and_keeps_the_gate(tmp_path: Pa
     rig.writer.flush()
     sc = rig.core.calibration.session_calibration
     assert sc is not None and sc.fixture_id == "fixture-test-store"
-    rec = json.loads(
-        (rig.session.folder / "calibrations" / "0001_calibration" / "calibration.json").read_text(
-            encoding="utf-8"
+    rec = json.loads((cal_dir / "0002_calibration" / "calibration.json").read_text("utf-8"))
+    assert rec["fixture_id"] == "fixture-test-store"
+
+
+def test_a_fixture_file_that_is_not_valid_refuses_before_the_gate_lock(tmp_path: Path) -> None:
+    """A fixture file that is not valid is an error of the user's file: the session
+    calibration does not start and the gate stays as it was."""
+    p, cam_cal, fix_fr = _fixture_scene()
+    store_root = tmp_path / "rig" / "calibrations"
+    save_camera_calibration(cam_cal, store_root, active=True)
+    (store_root / "fixture.json").write_text('{"format": "other"}', encoding="utf-8")
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    rig.core.handle(
+        cmd.RunSessionCalibration(
+            level_reference="mat", frames_a=(fix_fr.images["a"],), frames_b=(fix_fr.images["b"],)
         )
     )
-    assert rec["fixture_id"] == "fixture-test-store"
+    rig.run_jobs()
+    assert rig.core.calibration.session_cal_active is False
+    assert not (rig.session.folder / "calibrations" / "0001_calibration").exists()
 
 
 def test_two_session_calibrations_before_the_jobs_get_two_identifiers(tmp_path: Path) -> None:

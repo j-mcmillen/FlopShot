@@ -480,6 +480,43 @@ def load_session_calibrations(session_folder: Path) -> list[SessionCalibration]:
     return out
 
 
+def load_session_calibration_payload(
+    session_folder: Path, session_calibration_id: str
+) -> dict[str, Any] | None:
+    """The JSON object of ``calibrations/<session_calibration_id>.json``, or None (no file, or
+    a file that cannot be read)."""
+    if not _SC_ID_RE.match(str(session_calibration_id)):
+        return None
+    path = Path(session_folder) / CALIBRATIONS_DIR / f"{session_calibration_id}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def reference_geometry_from_json(value: Any) -> dict[str, dict[str, int]]:
+    """The record ``reference_geometry`` of a session calibration result (vision-design.md
+    section 6.8): ``{camera: {"rotation", "width_px", "height_px"}}``. A camera with a value
+    that is not valid is left out. An older result without the record gives ``{}``: the
+    movement check then uses rotation 0 for the reference and the size of the image."""
+    out: dict[str, dict[str, int]] = {}
+    if not isinstance(value, Mapping):
+        return out
+    for cam in CAMERAS:
+        item = value.get(cam)
+        if not isinstance(item, Mapping):
+            continue
+        try:
+            rot = int(item["rotation"])
+            w = int(item["width_px"])
+            h = int(item["height_px"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        out[cam] = {"rotation": rot, "width_px": w, "height_px": h}
+    return out
+
+
 def load_reference_images(
     session_folder: Path, session_calibration_id: str
 ) -> dict[str, np.ndarray]:

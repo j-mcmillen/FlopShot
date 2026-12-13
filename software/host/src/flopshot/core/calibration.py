@@ -22,7 +22,11 @@ from flopshot.calibration.fixture_solver import (
     fixture_presence,
     solve_fixture,
 )
-from flopshot.calibration.movement import check_movement
+from flopshot.calibration.movement import (
+    MovementCheckResult,
+    check_movement,
+    reference_geometry,
+)
 from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
     calibration_root_for,
@@ -30,6 +34,10 @@ from flopshot.calibration.store import (
     get_active_calibration_result,
     load_calibration_result,
     load_fixture_definition,
+    load_reference_images,
+    load_session_calibration_payload,
+    load_session_calibrations,
+    reference_geometry_from_json,
     save_record_movement,
     save_session_calibration,
     session_calibration_id_for,
@@ -102,6 +110,19 @@ def _angle_deg(v: Any, axis: tuple[float, float, float]) -> float | None:
     return float(np.degrees(np.arccos(c)))
 
 
+def movement_detail(res: MovementCheckResult) -> dict[str, Any]:
+    """The values of a movement check for ``movement.json`` (shot-record-format.md section
+    6.5): the shift, the patches, the reasons (for example ``rotation_mismatch_a``) and the
+    source of the background region of each camera."""
+    return {
+        "shift_px_by_cam": {k: list(v) for k, v in res.shift_px_by_cam.items()},
+        "matched_patches_by_cam": dict(res.matched_patches_by_cam),
+        "textured_patches_by_cam": dict(res.textured_patches_by_cam),
+        "reasons": list(res.reasons),
+        "region_by_cam": dict(res.region_by_cam),
+    }
+
+
 def _iso_utc(dt: datetime) -> str:
     utc = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
     return utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -153,6 +174,9 @@ class CalibrationManager:
         self.fixture_definition: FixtureDefinition | None = None
         self.session_calibration: SessionCalibration | None = None
         self.reference_images: dict[str, np.ndarray] = {}
+        #: The rotation and the size of each reference image (``reference_geometry``,
+        #: vision-design.md section 6.8). ``{}`` for an older result without the record.
+        self.reference_geometry: dict[str, dict[str, int]] = {}
         self.movement_status: MovementStatus = MovementStatus("not_run")
         self._lit_watch: dict[CameraId, deque[tuple[int, np.ndarray]]] = {
             "a": deque(maxlen=16),
@@ -166,6 +190,61 @@ class CalibrationManager:
         self._move_in_flight = False
         self._last_move_check_ns = 0
         self._load_initial_camera_calibration()
+        self._restore_session_calibration()
+
+    def _restore_session_calibration(self) -> None:
+        """A session that the app opens again: the newest session calibration of the session,
+        its reference images and its reference record (join step of #202), so that the
+        movement check continues with the same reference."""
+        folder = self.core.session.folder
+        try:
+            scals = load_session_calibrations(folder)
+        except Exception:
+            log.debug("calibration: session calibrations not read", exc_info=True)
+            return
+        if not scals:
+            return
+        scal = scals[-1]
+        self.session_calibration = scal
+        sc_id = scal.session_calibration_id
+        payload = load_session_calibration_payload(folder, sc_id) or {}
+        self.reference_geometry = reference_geometry_from_json(payload.get("reference_geometry"))
+        try:
+            self.reference_images = load_reference_images(folder, sc_id)
+        except Exception:
+            log.debug("calibration: reference images not read", exc_info=True)
+            self.reference_images = {}
+        number = payload.get("calibration_number")
+        if isinstance(number, int) and number > 0:
+            fix = names.calibration_path(folder, number) / names.FIXTURE_JSON
+            try:
+                self.fixture_definition = load_fixture_definition(fix)
+            except Exception:
+                self.fixture_definition = None
+        if scal.status != "fail":
+            # Not checked yet in this run: the checks of the watch frames and of the shots
+            # give the value.
+            self.movement_status = MovementStatus("not_run", session_calibration_id=sc_id)
+
+    def _movement_arguments(
+        self, current_rotations: Mapping[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """The arguments of ``check_movement`` for the reference of this session calibration
+        (vision-design.md section 6.8): the rotation and the size of each reference image, the
+        current rotation of each camera, and the calibrations for the background region. A
+        reference without the record (an older result) has rotation 0 and the size of its
+        image."""
+        geom = self.reference_geometry
+        return {
+            "reference_rotations": {c: g["rotation"] for c, g in geom.items()},
+            "reference_sizes": {c: (g["width_px"], g["height_px"]) for c, g in geom.items()}
+            or None,
+            "current_rotations": dict(
+                self.frame_rotations() if current_rotations is None else current_rotations
+            ),
+            "camera_calibration": self.camera_calibration,
+            "session_calibration": self.session_calibration,
+        }
 
     def _load_initial_camera_calibration(self) -> None:
         """The active camera calibration at the start. The warnings come with
@@ -392,10 +471,17 @@ class CalibrationManager:
             return Path(command.fixture_path)
         return default_fixture_file(self.calibration_root)
 
-    def _fixture_definition(self, command: cmd.RunSessionCalibration) -> FixtureDefinition | None:
-        """The fixture definition for a session calibration, or None after a warning: no file
-        (the fail ``no_fixture_definition`` of spec section 14.3) or a file that is not valid.
-        The example definition of the spec is never used in its place (review F1 of #202)."""
+    def _fixture_definition(
+        self, command: cmd.RunSessionCalibration
+    ) -> tuple[FixtureDefinition | None, bool]:
+        """The fixture definition for a session calibration and True, or ``(None, True)``
+        when there is no file, or ``(None, False)`` after an error for a file that is not
+        valid (a refusal before the gate lock).
+
+        No file: the owner decision of 13 December 2026 (spec section 14.3): the session
+        calibration continues, writes its calibration record, and the fixture solver gives
+        the fail ``no_fixture_definition``, as each other fail. The example definition of the
+        spec is never used in its place (review F1 of #202)."""
         path = self.fixture_file(command)
         try:
             fdef = load_fixture_definition(path)
@@ -406,16 +492,18 @@ class CalibrationManager:
             )
             self.core.error("calibration", text)
             self.publish(text)
-            return None
-        if fdef is None:
-            text = (
-                "Session calibration not started: no_fixture_definition. There is no fixture "
-                f"definition at {path}. Select the fixture definition file of your fixture in "
-                "the calibration window (calibration-fixture-spec.md section 13)."
-            )
-            self.core.warn("calibration", text)
-            self.publish(text)
-        return fdef
+            return None, False
+        return fdef, True
+
+    def _warn_no_fixture(self, command: cmd.RunSessionCalibration) -> None:
+        text = (
+            "Session calibration fails: no_fixture_definition. There is no fixture definition "
+            f"at {self.fixture_file(command)}. Select the fixture definition file of your "
+            "fixture in the calibration window (calibration-fixture-spec.md section 13), then "
+            "do the session calibration again."
+        )
+        self.core.warn("calibration", text)
+        self.publish(text)
 
     def run_session_calibration(self, command: cmd.RunSessionCalibration) -> None:
         if command.camera_calibration_id:
@@ -437,8 +525,8 @@ class CalibrationManager:
             )
             self.publish(self.camera_error or "No camera calibration exists.")
             return
-        fdef = self._fixture_definition(command)
-        if fdef is None:
+        fdef, fixture_ok = self._fixture_definition(command)
+        if not fixture_ok:
             return
 
         # Review F6 of #202: each check that can refuse runs before the ball gate is locked.
@@ -484,8 +572,15 @@ class CalibrationManager:
             return
 
         # All checks passed: the fixture is on the mat. The ball gate stays closed until the
-        # presence check gives "absent" (spec section 14.6).
+        # presence check gives "absent" (spec section 14.6). Without a fixture definition the
+        # result is the fail no_fixture_definition; the gate does the same as for each other
+        # fail: it stays locked until the fixture is not in the image, or until the user
+        # leaves the state with the button of the calibration window (owner decision of
+        # 13 December 2026). The gate never opens earlier than before.
         self.set_state(True)
+        if fdef is None:
+            self._warn_no_fixture(command)
+        rotations = self.frame_rotations()
         created_dt = datetime.now(UTC)
         start_iso = _iso_utc(created_dt)
         # Review F3 of #202: the identifier comes from the calibration number, which the core
@@ -538,7 +633,7 @@ class CalibrationManager:
             if relation is None
             else ClockInfo.from_relation(relation, self.core.clock_for_records()),
             calibration_id=cam_cal.calibration_id,
-            fixture_id=fdef.fixture_id,
+            fixture_id="" if fdef is None else fdef.fixture_id,
             level_reference=command.level_reference,
             cameras=cam_records,
             controller_settings=dict(self.core.controller_settings)
@@ -546,7 +641,7 @@ class CalibrationManager:
             else None,
             camera_settings=dict(self.core._camera_settings),
             status="ok",
-            fixture_data=fdef.data,
+            fixture_data={} if fdef is None else fdef.data,
             link_lines=self._record_link_lines(first_ns),
         )
         try:
@@ -556,7 +651,7 @@ class CalibrationManager:
 
         session_folder = self.core.session.folder
 
-        def job() -> tuple[FixtureSolveResult, int, FixtureDefinition]:
+        def job() -> tuple[FixtureSolveResult, int, FixtureDefinition | None, dict[str, Any]]:
             res = solve_fixture(
                 fa,
                 fb,
@@ -566,15 +661,18 @@ class CalibrationManager:
                 created_utc=created_dt,
                 level_reference=command.level_reference,
             )
+            # The rotation and the size of each reference image, with the reference
+            # (vision-design.md section 6.8): the movement check compares them.
+            geom = reference_geometry(res.reference_images, rotations)
             save_session_calibration(
                 session_folder,
                 res.calibration,
                 reference_images=res.reference_images,
                 calibration_number=cal_num,
-                extra=res.result_fields(fdef),
+                extra={**res.result_fields(fdef), "reference_geometry": geom},
                 update_session_json=False,
             )
-            return res, cal_num, fdef
+            return res, cal_num, fdef, geom
 
         self.core._disk_jobs.submit(TAG_CAL_SOLVE, job)
 
@@ -660,9 +758,10 @@ class CalibrationManager:
                 refs = dict(self.reference_images)
                 sc_id = self.session_calibration.session_calibration_id
                 cur = {"a": la, "b": lb}
+                kwargs = self._movement_arguments()
                 self.core._disk_jobs.submit(
                     TAG_CAL_MOVE,
-                    lambda: check_movement(refs, cur, session_calibration_id=sc_id),
+                    lambda: check_movement(refs, cur, session_calibration_id=sc_id, **kwargs),
                 )
 
     def on_shot_record(self, record: ShotRecord) -> None:
@@ -681,6 +780,17 @@ class CalibrationManager:
                 payloads[cam_name] = cam_rec.frames[0].image
         refs = dict(self.reference_images)
         sc_id = scal.session_calibration_id
+        # The rotation of each camera of the record (settings.cameras, shot-record-format.md
+        # section 5.4; no field: 0). A record without camera settings: the present rotations.
+        rec_settings = getattr(record, "camera_settings", None) or {}
+        rotations: dict[str, int] | None = None
+        if rec_settings:
+            rotations = {
+                c: int((s or {}).get("rotation") or 0)
+                for c, s in rec_settings.items()
+                if s is None or isinstance(s, Mapping)
+            }
+        kwargs = self._movement_arguments(rotations)
 
         def job() -> tuple[int, str, Any]:
             cur: dict[str, np.ndarray] = {}
@@ -688,7 +798,7 @@ class CalibrationManager:
                 im = _decode_payload_u8(p)
                 if im is not None:
                     cur[c] = im
-            res = check_movement(refs, cur, session_calibration_id=sc_id)
+            res = check_movement(refs, cur, session_calibration_id=sc_id, **kwargs)
             return record.number, record.kind, res
 
         self.core._disk_jobs.submit(TAG_CAL_SHOT_MOVE, job)
@@ -720,15 +830,21 @@ class CalibrationManager:
                 self.core.error("calibration", f"Session calibration failed: {done.error}")
                 self.publish(f"Session calibration error: {done.error}")
                 return
-            res, cal_num, fdef_used = done.result
+            res, cal_num, fdef_used, geom = done.result
             self.solve_result = res
             self.fixture_definition = fdef_used
             self.session_calibration = res.calibration
             self.reference_images = dict(res.reference_images)
+            self.reference_geometry = reference_geometry_from_json(geom)
             sc = res.calibration
             session = self.core.session
             entry = session_calibration_to_json(
-                sc, extra={"calibration_number": cal_num, **res.result_fields(fdef_used)}
+                sc,
+                extra={
+                    "calibration_number": cal_num,
+                    **res.result_fields(fdef_used),
+                    "reference_geometry": geom,
+                },
             )
             self.core.write_task(
                 "session.json session_calibration",
@@ -798,14 +914,5 @@ class CalibrationManager:
                     "Unit movement detected on shot frames. Run session calibration again.",
                 )
                 self.publish("Unit moved: run session calibration again.")
-            self._queue_write_movement(
-                number,
-                kind,
-                mv,
-                {
-                    "shift_px_by_cam": {k: list(v) for k, v in res.shift_px_by_cam.items()},
-                    "matched_patches_by_cam": dict(res.matched_patches_by_cam),
-                    "textured_patches_by_cam": dict(res.textured_patches_by_cam),
-                },
-            )
+            self._queue_write_movement(number, kind, mv, movement_detail(res))
             self.publish()
