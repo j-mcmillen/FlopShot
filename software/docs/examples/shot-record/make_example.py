@@ -143,7 +143,7 @@ def analysis_result(record: int, session_id: str, app: dict, created_utc: str, c
     return {
         "format": "flopshot-analysis", "format_version": 1, "record": record, "session_id": session_id,
         "run": 1, "origin": "live", "created_utc": created_utc, "app": app,
-        "analysis_version": "0.1.0", "settings_version": "0.1.0", "detector": "classic",
+        "analysis_version": "0.4.0", "settings_version": "0.7.0", "detector": "classic",
         "detector_version": "0.1.0",
         "calibration_id": "cam-2026-12-14-1", "session_calibration_id": "sess-2026-12-20-1",
         "level_reference": "mat", "pointing_sigma_deg": 0.4,
@@ -170,7 +170,7 @@ def two_camera_example(session_id: str, app: dict, end_us: int, trigger_us: int,
         "vla_deg": shot_value("vla_deg", 17.8, 0.20, "measured", "stereo", flags),
         "hla_deg": shot_value("hla_deg", -1.6, 0.62, "estimated", "stereo", flags),
         "club_speed_mps": shot_value("club_speed_mps", 38.1, 0.50, "measured", "stereo", flags),
-        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 1500, "estimated", "model", flags),
+        "spin_rate_rpm": shot_value("spin_rate_rpm", 7100, 2130, "estimated", "model", flags),  # 30 %: MODEL_SIGMA_RATIO
         "spin_axis_deg": NONE_VALUE,
     }
     result = analysis_result(

@@ -1122,7 +1122,7 @@ If fewer than 2 flashes give a ball position in the two cameras, the analysis us
 
 - `cameras_used` contains one camera.
 - The flag `one_camera` applies.
-- The horizontal launch angle has no measured value: most of the movement for this angle is along the optical axis of the camera, thus the radius gives it with a large error. `shot.hla_deg` has the status `"estimated"` or `"none"`. The club speed is `"estimated"` at best (method `"ball_depth"`).
+- The horizontal launch angle has no measured value: most of the movement for this angle is along the optical axis of the camera, thus the radius gives it with a large error. `shot.hla_deg` has the status `"estimated"` or `"none"`. If the method of the club speed is `"ball_depth"` (the club points of one camera), the club speed is `"estimated"` at best. A club speed with the method `"stereo"` is not limited by a ball fit from one camera (vision design, section 10.1, `one_camera`).
 - The vertical launch angle can be measured, with the method `"radius"`. The ball speed is `"estimated"` at best while the calibration does not give the uncertainty of the scale of the radius method: the flag `calibration_scale_not_known` applies (vision design, section 8.4 step 8).
 - The flag `ball_not_found` does not apply when one camera has 2 or more moving ball images. A note in `cameras.<x>.text` tells why the other camera gave no position.
 - The benchmark of Vision 4 does not count a result from one camera.
@@ -1170,8 +1170,8 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
   "origin": "live",
   "created_utc": "2026-12-20T19:30:36.238767Z",
   "app": {"version": "0.1.0", "commit": null},
-  "analysis_version": "0.1.0",
-  "settings_version": "0.1.0",
+  "analysis_version": "0.4.0",
+  "settings_version": "0.7.0",
   "detector": "classic",
   "detector_version": "0.1.0",
   "calibration_id": "cam-2026-12-14-1",
@@ -1206,7 +1206,7 @@ The example session has this file: [records/0001_shot/analysis.json](examples/sh
     "vla_deg": {"value": 17.8, "uncertainty": 0.2, "status": "measured", "confidence": 0.9, "method": "stereo"},
     "hla_deg": {"value": -1.6, "uncertainty": 0.62, "status": "estimated", "confidence": 0.87, "method": "stereo"},
     "club_speed_mps": {"value": 38.1, "uncertainty": 0.5, "status": "measured", "confidence": 1.0, "method": "stereo"},
-    "spin_rate_rpm": {"value": 7100, "uncertainty": 1500, "status": "estimated", "confidence": 0.82, "method": "model"},
+    "spin_rate_rpm": {"value": 7100, "uncertainty": 2130, "status": "estimated", "confidence": 0.72, "method": "model"},
     "spin_axis_deg": {"value": null, "uncertainty": null, "status": "none", "confidence": null, "method": null}
   },
   "radar": {
@@ -1232,7 +1232,7 @@ The field `_example` is only in the example. Notes on the values:
 
 - `hla_deg` has an uncertainty of 0.62 degrees. This is more than the limit for a measured value (0.25 degrees), thus the status is `"estimated"`.
 - The fixture was on the mat as it is (`level_reference` `"mat"`), thus the flag `level_not_confirmed` applies. The frames show no background, thus the flag `movement_not_known` applies. Each flag multiplies the confidence of `vla_deg`, `hla_deg` and `spin_axis_deg` by 0.95 (first value). They do not change the status.
-- The spin rate is from the spin model. The spin axis has no value.
+- The spin rate is from the spin model. Its uncertainty is 30 % of the value (`MODEL_SIGMA_RATIO`, vision design section 8.7.2), thus its confidence is 0.72: a spin rate from the model never has a good confidence (vision design, section 10.4). The spin axis has no value.
 - `times.mic_difference_us` is `null`: the sound delay from the ball to the microphone is not known at this time (capture app design, section 17).
 - The radar values show the fields after task V6-T3.
 
@@ -1250,8 +1250,8 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
   "origin": "live",
   "created_utc": "2026-12-20T19:40:47.178187Z",
   "app": {"version": "0.1.0", "commit": null},
-  "analysis_version": "0.1.0",
-  "settings_version": "0.1.0",
+  "analysis_version": "0.4.0",
+  "settings_version": "0.7.0",
   "detector": "classic",
   "detector_version": "0.1.0",
   "calibration_id": "cam-2026-12-14-1",
@@ -1286,7 +1286,7 @@ Camera B shows no moving ball image: the club head covers the ball images. Camer
     "vla_deg": {"value": 18.4, "uncertainty": 0.22, "status": "measured", "confidence": 0.65, "method": "radius"},
     "hla_deg": {"value": 2.9, "uncertainty": 4.0, "status": "estimated", "confidence": 0.49, "method": "radius"},
     "club_speed_mps": {"value": 37.6, "uncertainty": 1.4, "status": "estimated", "confidence": 0.54, "method": "ball_depth"},
-    "spin_rate_rpm": {"value": 7300, "uncertainty": 1500, "status": "estimated", "confidence": 0.74, "method": "model"},
+    "spin_rate_rpm": {"value": 7300, "uncertainty": 2190, "status": "estimated", "confidence": 0.65, "method": "model"},
     "spin_axis_deg": {"value": null, "uncertainty": null, "status": "none", "confidence": null, "method": null}
   },
   "radar": {

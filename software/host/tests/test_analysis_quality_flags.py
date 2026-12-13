@@ -106,13 +106,17 @@ def _named(flags, name) -> FlagResult | None:
     return found[0] if found else None
 
 
-def _q(shot, flags=(), *, f=None, pos=None):
+def _q0(shot, *, f=None, pos=None):
+    """The quality before ``with_flags``."""
     assoc, p, fit_, angles, _, _, session = shot
     fit_ = fit_ if f is None else f
     p = p if pos is None else pos
     q = quality(assoc, p, fit_, angles if fit_.ok else None)
-    q = with_spin(q, SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model"))
-    return with_flags(q, tuple(flags))
+    return with_spin(q, SpinResult(spin_rate_rpm=3000.0, spin_rate_sigma_rpm=300.0, method="model"))
+
+
+def _q(shot, flags=(), *, f=None, pos=None):
+    return with_flags(_q0(shot, f=f, pos=pos), tuple(flags))
 
 
 # ---------------------------------------------------------------- the clean shot
@@ -132,7 +136,7 @@ def test_a_clean_shot_has_no_flag_and_its_values_are_measured(shot):
 
 def test_with_flags_multiplies_the_factors_and_only_lowers_the_status(shot):
     _, _, f, _, _, _, _ = shot
-    q0 = _q(shot)
+    q0 = _q0(shot)
     a = FlagResult("x", None, "", {BS: "estimated"}, {BS: 0.5, VLA: 0.8})
     b = FlagResult("y", None, "", {VLA: "none"}, {BS: 0.5})
     q = with_flags(q0, (a, b))
@@ -161,6 +165,25 @@ def test_with_flags_multiplies_the_factors_and_only_lowers_the_status(shot):
     assert f.ok
 
 
+def test_with_flags_refuses_a_second_call(shot):
+    # A second call would multiply the factors again (review N4): it is refused.
+    q = with_flags(_q0(shot), (FlagResult("movement_not_known", None, "", {}, {VLA: 0.95}),))
+    assert q.values[VLA].confidence == pytest.approx(_q0(shot).values[VLA].confidence * 0.95)
+    with pytest.raises(ValueError, match="already applied"):
+        with_flags(q, ())
+
+
+@pytest.mark.parametrize("factor", [math.nan, math.inf, -0.1, 1.5, None, "0.5"])
+def test_with_flags_refuses_a_factor_that_is_not_in_0_to_1(shot, factor):
+    q0 = _q0(shot)
+    with pytest.raises(ValueError, match="not in 0 to 1"):
+        with_flags(q0, (FlagResult("x", None, "", {}, {BS: factor}),))
+    # The limits 0 and 1 are factors.
+    q = with_flags(q0, (FlagResult("x", None, "", {}, {BS: 0.0, VLA: 1.0}),))
+    assert q.values[BS].confidence == 0.0
+    assert q.values[VLA].confidence == pytest.approx(q0.values[VLA].confidence)
+
+
 # ---------------------------------------------------------------- each flag
 
 
@@ -174,7 +197,7 @@ def test_ball_not_found(shot):
         (BS, VLA, HLA, SR, SA), "none"
     )
     assert flag.limits[CS] == "estimated" and flag.flag().keys == SHOT_KEYS
-    q = with_flags(_q(shot), flags)
+    q = with_flags(_q0(shot), flags)
     assert all(q.values[k].status == "none" for k in (BS, VLA, HLA, SR, SA))
     assert q.result == "failed"
     assert _named(_flags(shot), "ball_not_found") is None
@@ -521,7 +544,7 @@ def test_the_flags_come_in_the_sequence_of_the_table_and_each_is_examined(shot):
 
 def test_with_club_and_the_flags_agree(shot):
     # The causes of with_club (task V6-T2) and the flags give the same status for the club speed.
-    q = _q(shot)
+    q = _q0(shot)
     club = ClubResult(
         club_speed_mps=40.0, club_speed_sigma_mps=0.4, method="ball_depth", camera="a"
     )
