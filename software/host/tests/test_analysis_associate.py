@@ -757,9 +757,11 @@ def test_the_slowest_input_of_the_search_is_flagged_inside_its_time(layout, n, s
     # development PC with the session calibration: 1.03 s to 1.11 s (line, 9 images) and
     # 1.00 s to 1.02 s (cloud, 9 images); 0.2 s with the limits 400 and 300 of settings
     # 0.5.1. The bound 4 s is a margin for a loaded test machine; the live target of the
-    # whole analysis is 2 s (vision-design.md section 8.2 step 3). The result is flagged. The
-    # same input on the 7-flash pattern (``study-7``, issue #190) is flagged too; on the line
-    # its reasons are ``launch-at-flash`` and ``unused-on-path``, not ``rival``.
+    # whole analysis is 2 s (vision-design.md section 8.2 step 3). Issue #190 measured these
+    # four cases on the development PC at 100 % load (5 runs each, CPU time): study 2.45 s to
+    # 2.89 s, study-7 2.14 s to 2.72 s. The result is flagged. The same input on the 7-flash
+    # pattern (``study-7``) is flagged too; on the line its reasons are ``launch-at-flash``
+    # and ``unused-on-path``, not ``rival``.
     dets, flashes, cal, session, sizes = _crowded_frame(layout, n, seed, profile)
     start = time.perf_counter()
     result = associate(dets, flashes, cal, image_sizes=sizes, session_calibration=session)
