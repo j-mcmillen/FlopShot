@@ -146,7 +146,7 @@ RANGE = [
 ]
 EXACT_CASES = [
     pytest.param(p, d, *v, id=f"{p}-{d}m-{v[0]:g}-{v[1]:g}-{v[2]:g}")
-    for p in ("default", "study")
+    for p in ("default", "study", "study-7")
     for d in (0.5, 0.7)
     for v in RANGE
 ]
@@ -183,8 +183,9 @@ def test_exact_positions_give_the_exact_values_and_launch_time(
     assert f.launch_sigma_us > 0.0 and f.ball_speed_sigma_mps > 0.0
 
 
-def test_a_slow_chip_needs_gravity_in_the_model():
-    t, _, _, session = rig.truth(_shot("study", 0.5, 5.0, 45.0, 0.0))
+@pytest.mark.parametrize("profile", ["study", "study-7"])
+def test_a_slow_chip_needs_gravity_in_the_model(profile):
+    t, _, _, session = rig.truth(_shot(profile, 0.5, 5.0, 45.0, 0.0))
     pos = _exact_positions(t)
     with_g = reference(fit(pos, session.R_unit_fixture[:, 2]), session)
     without = fit(pos, None)
@@ -192,9 +193,14 @@ def test_a_slow_chip_needs_gravity_in_the_model():
     no_g = reference(without, session)
     e_with = abs(with_g.vla_deg - 45.0)
     e_without = abs(no_g.vla_deg - 45.0)
-    print(f"\nslow chip 5 m/s 45 deg: VLA error {e_with:.2e} deg with gravity, {e_without:.3f}")
+    print(
+        f"\n{profile} slow chip 5 m/s 45 deg: VLA error {e_with:.2e} deg with gravity, "
+        f"{e_without:.3f}"
+    )
     assert e_with < 1e-6
-    assert e_without > 0.2  # gravity changes the slope in the 9 ms of the study pattern
+    # Gravity changes the slope in the time of the moving images: 8.75 ms (8 flashes, 6 after
+    # the impact, 1750 us apart) or 8.0 ms (7 flashes, 5 after the impact, 2000 us apart).
+    assert e_without > 0.2
 
 
 @pytest.mark.parametrize("profile", ["default", "study"])
@@ -314,7 +320,9 @@ def test_the_worked_example_of_vision_frames_gives_its_angles():
 
 # ---------------------------------------------------------------- Monte Carlo
 
-MC_CASES = [(p, d) for p in ("default", "study") for d in (0.5, 0.7)]
+#: The two study profiles: ``study`` (8 flashes, 1750 us) and ``study-7`` (7 flashes, 2000 us);
+#: the choice is open (vision-design.md section 5.1, issue #190).
+MC_CASES = [(p, d) for p in ("default", "study", "study-7") for d in (0.5, 0.7)]
 MC_SHOTS = 160
 
 
@@ -379,7 +387,7 @@ def test_the_reported_uncertainty_agrees_with_the_error(profile, distance_m):
     # The study profile is predicted far inside the milestone limits (1 %, 0.5 degrees): it
     # must meet them. The default profile does not for the HLA (section 9.4: 2 images after
     # the impact, 0.10 m).
-    if profile == "study":
+    if profile in ("study", "study-7"):
         assert p95[0] < 1.0 and p95[1] < 0.5 and p95[2] < 0.5
 
 
@@ -546,12 +554,16 @@ def test_the_flash_checks_count_the_flashes_before_the_launch():
 # launch time are not ``measured``) or a known gap (the test name says it, and the test
 # asserts the behaviour of today).
 
-#: (profile, distance, speed, VLA, HLA) of the probe.
+#: (profile, distance, speed, VLA, HLA) of the probe. The probe used the 7-flash pattern (now
+#: ``study-7``); the cases run on the two study profiles (issue #190).
 HONESTY_SHOTS = {
     "study-0.7": ("study", 0.7, 60.0, 12.0, 3.0),
     "default-0.5": ("default", 0.5, 60.0, 12.0, 3.0),
     "study-0.5": ("study", 0.5, 30.0, 30.0, -4.0),
+    "study-7-0.7": ("study-7", 0.7, 60.0, 12.0, 3.0),
+    "study-7-0.5": ("study-7", 0.5, 30.0, 30.0, -4.0),
 }
+STUDY_CASES = ["study-0.7", "study-0.5", "study-7-0.7", "study-7-0.5"]
 
 
 def _renumber(pos, tmap, numbers):
@@ -646,7 +658,9 @@ def test_a_correct_shot_passes_the_independent_checks(case):
 
 
 @pytest.mark.parametrize(
-    ("case", "k"), [("study-0.7", 1), ("study-0.7", -1), ("default-0.5", -1), ("study-0.5", -1)]
+    ("case", "k"),
+    [("study-0.7", 1), ("study-0.7", -1), ("default-0.5", -1), ("study-0.5", -1)]
+    + [("study-7-0.7", 1), ("study-7-0.7", -1), ("study-7-0.5", -1)],
 )
 def test_a_flash_number_shift_of_one_is_caught_by_the_launch_window(case, k):
     """The speed is correct, but the launch time is wrong by one period: the launch is then
@@ -661,13 +675,14 @@ def test_a_flash_number_shift_of_one_is_caught_by_the_launch_window(case, k):
     assert _causes(q) == ["launch_outside_window"]
 
 
-def test_the_microphone_catches_a_shift_of_one_flash():
+@pytest.mark.parametrize("case", ["study-0.7", "study-7-0.7"])
+def test_the_microphone_catches_a_shift_of_one_flash(case):
     # A shift of one flash moves the launch time by one flash period. The microphone sees it
     # with z = period / hypot(launch sigma, impact sigma): 5.8 for the 1750 us of the study
-    # profile (6.7 for 2000 us), more than the limit ``mic_launch_z_max`` (3).
-    f, q, _ = _honesty("study-0.7", _shift(1), mic=True)
+    # profile, 6.7 for the 2000 us of ``study-7``, more than the limit ``mic_launch_z_max`` (3).
+    f, q, _ = _honesty(case, _shift(1), mic=True)
     s = AnalysisSettings()
-    period = profiles.PROFILES["study"].period_us
+    period = profiles.PROFILES[HONESTY_SHOTS[case][0]].period_us
     expected = period / math.hypot(f.launch_sigma_us, s.impact_sigma_us)
     assert f.checks.mic_contradiction is True
     assert f.checks.mic_launch_z == pytest.approx(expected, rel=0.02)
@@ -675,14 +690,13 @@ def test_the_microphone_catches_a_shift_of_one_flash():
     assert "mic_disagrees" in _causes(q) and q.launch_status == "estimated"
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+@pytest.mark.parametrize("case", STUDY_CASES)
 def test_known_gap_a_spacing_error_without_the_radar_is_measured(case):
     """Images of the flashes 3, 4, 5 numbered 3, 5, 7: the speed is 50 % low, the launch is
-    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period of
-    1.75 ms of the study profile)
-    and the path in space is correct (``rest_miss_m`` is normal). Without the radar and with
-    a launch error (0.7 ms) of less than 3 sigma of the microphone (0.3 ms) nothing finds it:
-    the gap of section 8.4."""
+    still inside its window (the lead doubles, 0.7 ms to 1.4 ms, less than the period: 1.75 ms
+    of the profile ``study``, 2 ms of ``study-7``) and the path in space is correct
+    (``rest_miss_m`` is normal). Without the radar and with a launch error (0.7 ms) of less
+    than 3 sigma of the microphone (0.3 ms) nothing finds it: the gap of section 8.4."""
     f, q, speed = _honesty(case, _spacing_x2, mic=True)
     assert _speed_error_pct(f, speed) < -49.0
     assert f.checks.launch_outside_window is False and f.checks.flashes_skipped == 0
@@ -691,7 +705,7 @@ def test_known_gap_a_spacing_error_without_the_radar_is_measured(case):
     assert q.values["ball_speed_mps"].status == "measured"
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+@pytest.mark.parametrize("case", STUDY_CASES)
 def test_the_radar_catches_a_spacing_error(case):
     f, q, speed = _honesty(case, _spacing_x2, radar=True)
     assert _speed_error_pct(f, speed) < -49.0
@@ -713,7 +727,15 @@ def test_known_gap_a_merged_first_image_without_the_radar_is_measured():
     assert q.values["ball_speed_mps"].status == "estimated"
 
 
-@pytest.mark.parametrize(("case", "outcome"), [("study-0.7", "rejected"), ("study-0.5", "removed")])
+@pytest.mark.parametrize(
+    ("case", "outcome"),
+    [
+        ("study-0.7", "rejected"),
+        ("study-0.5", "removed"),
+        ("study-7-0.7", "rejected"),
+        ("study-7-0.5", "rejected"),
+    ],
+)
 def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(case, outcome):
     """With 4 or more positions the residual finds the merged first position: the fit is
     rejected (chi2), or, with enough positions after it (the 8 flashes of the study profile
@@ -730,12 +752,12 @@ def test_a_merged_first_image_with_more_positions_is_rejected_by_the_residual(ca
     if outcome == "rejected":
         assert f.status == "rejected" and f.reason == "chi2" and q.result == "failed"
     else:
-        first = profiles.PROFILES["study"].before  # the first flash after the launch
+        first = profiles.PROFILES[HONESTY_SHOTS[case][0]].before  # the first flash after it
         assert f.ok and f.removed == (first,) and f.n_positions >= 4
         assert abs(_speed_error_pct(f, speed)) < 0.1
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+@pytest.mark.parametrize("case", STUDY_CASES)
 def test_a_moving_image_taken_as_the_ball_at_rest_is_caught_by_the_launch_window(case):
     """The brightness of a moving image is that of one flash: ``flashes_at_rest`` 1. The
     launch (at the time of that image) is then one period after the window."""
@@ -744,7 +766,7 @@ def test_a_moving_image_taken_as_the_ball_at_rest_is_caught_by_the_launch_window
     assert q.launch_status == "estimated" and "launch_outside_window" in _causes(q)
 
 
-@pytest.mark.parametrize("case", ["study-0.7", "study-0.5"])
+@pytest.mark.parametrize("case", STUDY_CASES)
 def test_known_gap_a_moving_image_as_the_ball_at_rest_with_the_true_count_is_measured(case):
     """If the count of the flashes at rest is the true count (2), the launch time (0.7 ms
     late, at the time of the first moving image) is at the end of the window: the check does
