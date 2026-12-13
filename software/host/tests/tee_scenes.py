@@ -107,17 +107,6 @@ def scene(
 IN_ZONE = (ZONE.cx + 5.0, ZONE.cy - 3.0)
 
 
-def stored_scene(
-    balls: Sequence[tuple[float, float]], lit: bool, **changes: object
-) -> np.ndarray | None:
-    """The frame of ``scene(balls, lit=lit, **changes)`` from the core set of frames
-    (``core_set.py``, ``tests/data/core``), read-only, or None if the set does not have this
-    scene. The fixture ``cached_tee_scenes`` of conftest.py uses it."""
-    import core_set
-
-    return core_set.tee_image(balls, lit, **changes)
-
-
 PERIOD_S = 0.05  # watch frames at 20 Hz, a watch flash on every 2nd frame
 
 

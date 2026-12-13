@@ -119,7 +119,7 @@ def test_the_truth_of_a_shot_gives_the_circles_of_the_ball_images() -> None:
     assert scene.truth["flashes"] == 3
     for cam in ("a", "b"):
         rest = scene.at_rest(cam)
-        assert rest is not None and rest.visible and 20.0 < rest.outline_r_px < 60.0
+        assert rest is not None and rest.visible and 40.0 < rest.outline_r_px < 70.0
         moving = scene.moving(cam)
         assert len(moving) == 2
         # The ball moves to the target: to the right in the image of the default rig.
@@ -152,6 +152,10 @@ def test_a_stored_tee_scene_is_the_scene_that_the_helper_draws(name: str) -> Non
     assert core_set.compare_scene(name) == []
 
 
+#: The fixture ``cached_tee_scenes`` of conftest.py takes the stored frames through this name.
+STORED_TEE_SCENES = core_set.tee_image
+
+
 def test_the_fixture_of_the_tee_scenes_gives_the_stored_frames(cached_tee_scenes) -> None:
     image = tee_scenes.scene([tee_scenes.IN_ZONE], lit=True, seed=6)
     assert image is core_set.scene("tee-ball-lit-2").images["frame"]
@@ -159,6 +163,13 @@ def test_the_fixture_of_the_tee_scenes_gives_the_stored_frames(cached_tee_scenes
     # A scene that is not in the set is drawn, and it is also read-only.
     other = tee_scenes.scene([tee_scenes.IN_ZONE], lit=True, seed=6, strobe=120)
     assert not other.flags.writeable and not np.array_equal(other, image)
+
+
+def test_each_test_file_of_the_tee_watcher_with_kept_scenes_uses_the_stored_frames() -> None:
+    for path in sorted(tiers.TESTS.glob("test_*.py")):
+        text = path.read_text(encoding="utf-8")
+        if 'usefixtures("cached_tee_scenes")' in text:
+            assert "STORED_TEE_SCENES = core_set.tee_image" in text, path.name
 
 
 # --------------------------------------------------------------------------- the comparison

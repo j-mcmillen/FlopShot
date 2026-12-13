@@ -218,7 +218,8 @@ def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
     catches that error, logs it and gives the state "dark", so a test that only examines that
     a state is absent does not find such a write.
     The most frequent scenes (no ball or one ball in the zone, with the default values) are
-    in the core set of frames: their images come from the files of ``tests/data/core``.
+    in the core set of frames: their images come from the files of ``tests/data/core``, if
+    the test module has the line ``STORED_TEE_SCENES = core_set.tee_image``.
     The noise of a scene comes from ``seed % 4``; the key uses ``seed % 4`` only after a check
     that this is true, else the full seed.
     """
@@ -228,12 +229,16 @@ def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
     import tee_scenes
 
     original = tee_scenes.scene
+    # ``STORED_TEE_SCENES`` of the test module: ``core_set.tee_image``. The module imports
+    # ``core_set`` itself, so that a change of the core set selects that test file and not
+    # each test file (tests/tiers.py).
+    stored = getattr(request.module, "STORED_TEE_SCENES", None)
     by_four = np.array_equal(original(lit=True, seed=1), original(lit=True, seed=5))
 
     @functools.lru_cache(maxsize=64)
     def kept(balls: tuple[tuple[float, float], ...], lit: bool, items: tuple) -> Any:
-        # A scene of the core set comes from its file (tee_scenes.stored_scene), also read-only.
-        image = tee_scenes.stored_scene(balls, lit, **dict(items))
+        # A scene of the core set comes from its file (``stored``), also read-only.
+        image = None if stored is None else stored(balls, lit, **dict(items))
         if image is None:
             image = original(balls, lit=lit, **dict(items))
             image.flags.writeable = False

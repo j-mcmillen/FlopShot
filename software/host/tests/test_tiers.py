@@ -187,7 +187,7 @@ def test_a_data_file_of_the_tests_selects_the_test_files_of_its_reader() -> None
     # The core set of frames: the files of tests/data, read by core_set.py.
     files, reason = tiers.select(["software/host/tests/data/core/manifest.json"])
     assert "test_core_set.py" in files and "test_analysis_detect_synth.py" in files
-    assert "test_teewatch_watcher.py" in files  # through tee_scenes.py
+    assert "test_teewatch_watcher.py" in files
     assert "test_link_protocol.py" not in files and not reason.startswith("all")
     assert files == tiers.select(["software/host/tests/core_set.py"])[0]
 
