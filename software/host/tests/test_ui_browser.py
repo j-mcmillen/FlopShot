@@ -26,7 +26,7 @@ from browser_rig import (
 )
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from ui_rig import process_events, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import LabelsChanged, RecordWritten
@@ -35,6 +35,8 @@ from flopshot.ui import browser_window as bw
 from flopshot.ui import fake
 from flopshot.ui.browser_detail import Detail
 from flopshot.ui.browser_model import COL_NUMBER, COL_VERDICT
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 K = Qt.Key
 

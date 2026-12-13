@@ -464,14 +464,16 @@ def test_open_removes_stale_temporary_files(tmp_path: Path) -> None:
 def test_a_slow_session_json_write_does_not_stop_allocate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D5 / proof P8: the record numbers have their own lock."""
+    """D5 / proof P8: the record numbers have their own lock. The write of session.json
+    waits until the test has its record number (at most 5 s): allocate runs during it."""
     s = make(tmp_path)
     started = threading.Event()
+    release = threading.Event()
     real = session_mod.write_json_atomic
 
     def slow(path: Path, obj: object) -> None:
         started.set()
-        threading.Event().wait(1.0)
+        release.wait(5.0)
         real(path, obj)
 
     monkeypatch.setattr(session_mod, "write_json_atomic", slow)
@@ -481,6 +483,8 @@ def test_a_slow_session_json_write_does_not_stop_allocate(
     t0 = time.perf_counter()
     assert s.allocate_record("shot") == 1
     assert time.perf_counter() - t0 < 0.5
+    assert t.is_alive()  # the write of session.json still waits
+    release.set()
     t.join()
     assert s.info.players == ["A", "B"]
     s.close()

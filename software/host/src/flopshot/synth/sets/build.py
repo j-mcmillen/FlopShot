@@ -47,6 +47,7 @@ from flopshot.synth.session import (
 from flopshot.synth.sets import plan as plans
 from flopshot.synth.sets.profiles import (
     DEFAULT_PROFILE,
+    PLAIN_NAME_PROFILE,
     PROFILES,
     SAFETY_FLASHES_MAX,
     Profile,
@@ -68,8 +69,8 @@ Progress = Callable[[str], None]
 
 def set_label(set_name: str, profile: str) -> str:
     """The ``set`` text of the synthetic mark: the set name, with ``-<profile>`` for a profile
-    that is not the default profile."""
-    return set_name if profile == DEFAULT_PROFILE else f"{set_name}-{profile}"
+    that is not the profile ``default``."""
+    return set_name if profile == PLAIN_NAME_PROFILE else f"{set_name}-{profile}"
 
 
 def distance_text(distance_m: float) -> str:
@@ -80,7 +81,7 @@ def session_name(set_name: str, plan: plans.SessionPlan, profile: str, distance_
     parts = [set_name, distance_text(distance_m)]
     if plan.label:
         parts.append(plan.label)
-    if profile != DEFAULT_PROFILE:
+    if profile != PLAIN_NAME_PROFILE:
         parts.append(profile)
     return "-".join(parts)
 

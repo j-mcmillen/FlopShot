@@ -323,7 +323,21 @@ The vision plan (`../docs/vision-plan.md`, Vision 2) gives these tools. **Synthe
 
     uv run flopshot-synth session <data root> --seed 7 --shots 5 --distance 0.6
 
-The command writes one new session folder of full swings with random shot data, in the shot record format. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+The command writes one new session folder of full swings with random shot data, in the shot record format. Each shot has 8 flashes, 1750 µs apart, 2 before the launch and 6 after it (`--flashes-before`, `--flashes-after`, `--flash-period`). `--flash-period` must be in the firmware range of `flash_period_us`, 401 µs to 100 000 µs; the pattern must also obey the strobe rules of the firmware (16 flashes or less, a gap of 400 µs or more after each flash, all flashes in 500 ms). The cameras are the rig of the model (camera B parallel to camera A, `--baseline` 0.10 m), not the decided arrangement: the shot sets with the profile `study` have the decided arrangement. Each record has the file `truth.json` (shot record format, section 13). `session.json` has the synthetic mark. The same arguments give the same files. Do the command `uv run flopshot-synth session --help` for all the options. For a quick run, `--scale 0.25` makes images of 320 x 200 pixels.
+
+The option `--unit` selects the cameras. The same seed gives the same shot data for each unit.
+
+| `--unit` | The cameras |
+| --- | --- |
+| `nominal` (the default) | The rig of the model: the nominal lens (f = 1333.3 px, the image centre in the middle, no distortion), camera B parallel to camera A, `--baseline` (0.10 m) toward the target, the unit placed with `place_unit`. |
+| `study` | The nominal lens in the arrangement of the shot set profile `study` (0.25 m between the cameras, each camera turned 11.8 degrees toward the other), placed as the study places it. Only the cameras and the placement come from the profile: the flashes come from the options of the command (`--flashes-before`, `--flashes-after`, `--flash-period`), not from the flash pattern of the profile `study`. |
+| `measured` | The measured unit of the owner (`flopshot.synth.measured`): the lens of each camera with its distortion (73 px to 138 px at the corners of the image) and the measured position of camera B (baseline 245.43 mm, camera A turned 11.66 degrees and camera B 10.73 degrees, 22.40 degrees between the optical axes). The values come from the stereo calibration of 12 December 2026 with the 850 nm filters and an infrared lamp, made with the rough tool `software/tools/bench/lens_calibrate.py`. The values with all their digits are in issue #219 (comment "The full values of the stereo calibration with the 850 nm filters, 12 December 2026"); issue #75 has the comparison with the calibration in room light. They are FIRST values: the camera calibration of the app will replace them. The unit is placed as the study places a rig (`place_rig`): the baseline level and along the target line, the mean direction of the two optical axes level, the left edge of the common view 0.08 m behind the tee. |
+
+A new measurement changes the values in `flopshot/synth/measured.py`, and also the values derived from them: the text of the row `measured` above (the distortion at the corners, the baseline, the turns of the cameras) and the expected values in `tests/test_synth_measured.py` (the values of the source, the baseline, the turns 11.66 and 10.73 degrees, the angle of 22.40 degrees between the axes, the limits from `t` and from the angle of the profile `study`, the undistorted radius at the corners). It does not change the shot sets.
+
+For `--unit study` and `--unit measured`, the notes of `session.json` tell the unit: `setup` ends with `camera unit study` or `camera unit measured`, and `text` has the unit after the seed (for `measured` also the source of the values). With `--unit nominal` (or without `--unit`) the notes do not change. `truth.json` has no field for the unit: its rig has the cameras.
+
+`--baseline` is only for `--unit nominal`. With `--scale`, the measured lenses scale with the image (the same view; the distortion coefficients do not change). `truth.json` keeps the rig with the lens of each camera (shot record format, section 13): `flopshot-analyse --calibration synthetic` and the benchmark then give the measured lens with its distortion to the analysis. `--unit` does not change the shot sets of `flopshot-synth sets`.
 
 ### Make the shot sets (flopshot-synth sets)
 
@@ -337,10 +351,10 @@ The command makes the fixed shot sets of the benchmark (task V2-T4). The vision 
 
 | Option | Meaning |
 | --- | --- |
-| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/default/chips/0.50m/`. |
+| `<output folder>` | The command writes each session into `<output>/<profile>/<set>/<distance>/`, for example `out/study/chips/0.50m/`. |
 | `--set` | Only this set. Give the option again, or names with commas, for more sets. Default: all the sets. |
 | `--distance` | The distances in metres, with commas. Default: `0.5,0.6,0.7`. |
-| `--profile` | The camera arrangement and the flash pattern. `default` (the default): the rig of the model and the firmware default pattern (3 flashes, 1500 µs apart). `study`: the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
+| `--profile` | The camera arrangement and the flash pattern. `default`: the rig of the model and the pattern of 3 flashes, 1500 µs apart (the firmware default until 12 December 2026). The name stays, but this profile is not the default. `study` (the default; the owner tests this pattern first): the arrangement that the owner decided on 10 December 2026 (0.25 m between the cameras, each camera turned toward the other) and the pattern that the camera geometry study selects (8 flashes, 1750 µs apart, 2 before the impact and 6 after it). `study-7`: the same arrangement and the alternative pattern (7 flashes, 2000 µs apart, 2 before and 5 after). `all`: the three profiles. Each pattern is in the range of the exposure calculation of `../../docs/safety.md`, section 2.4. |
 | `--size` | `full` (the default): the counts of the benchmark, 1280 x 800 pixels. `ci`: 1 to 3 shots for each set and distance, 320 x 200 pixels. |
 | `--scale`, `--count` | Another image scale (more than 0 to 1) or another count (shots; sessions for the moved sets). The manifest has no hashes for such a run. |
 | `--verify` | Check the sessions of the output folder. Make no sessions. |
@@ -611,7 +625,7 @@ The end of the session writes `session.json` with the counts. The last line in t
 
 ## Simulated controller
 
-**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.0, the microphone blank of issue #162), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
+**The simulated controller is not the firmware.** It follows [the controller link document](../docs/controller-link.md): protocol version 4 (firmware 0.6.1: the microphone blank of issue #162, the setting `mic_blank` and the default pattern of 8 flashes, 1750 µs apart), protocol version 3 (firmware 0.5.0, the tee watcher of issues #53 and #54) with `--proto 3`, or protocol version 2 (firmware 0.4.0) with `--proto 2`. The simulators of protocol 3 and 2 keep the default pattern of their firmware: 3 flashes, 1500 µs apart. The simulated controller has no strobe. It never ignores an edge of the microphone: the fields `mic_blank_us` and `mic_blanked` are always `null` and 0. A test that passes with the simulated controller does not prove that the firmware operates the same. Do the test again with the controller board.
 
 The simulated controller is a TCP server on the computer. The capture app and the link check tool connect to it in place of the serial port.
 
@@ -750,11 +764,12 @@ Exit codes:
   - The port sends nothing: not one byte in the 5 s of the wait for the `hello` record.
 
   Then the command shows a warning before the question: it cannot read the strobe state, the reset by esptool takes the firmware off the pins, and fit the SAFE shunt. It sends no `stop`.
-- If the port sends text but no `hello` record (an old firmware such as 0.2.0, or an unknown program), the command refuses the update. Load the firmware in another way: fit the SAFE shunt, push the BOOT button and hold it, push and release the RESET button, release the BOOT button, then use the esptool-js page (the firmware README, section "Load the firmware without ESP-IDF").
+- If the port sends text but no `hello` record (an old firmware such as 0.1.0 or 0.2.0, or an unknown program), the command refuses the update. Load the firmware in another way: fit the SAFE shunt, push the BOOT button and hold it, push and release the RESET button, release the BOOT button, then use the esptool-js page (the firmware README, section "Load the firmware without ESP-IDF").
 - If the port is silent and it is not 303A:1001 (for example the UART connector of the board: it is silent while the firmware is armed on the USB connector), the command refuses the update. The text gives the description and the USB numbers of the port. Select the port of the connector marked USB, not UART.
 - If esptool cannot connect ("The chip does not answer"): hold the BOOT button, push and release the RESET button, then release the BOOT button. Then do the command again.
 - esptool resets the chip also after a failed write or a failed verification. Then the chip is not in the ROM download mode. If the write failed after it started, the flash possibly holds only a part of the file: the bootloader does not start the damaged application, and the controller sends no `hello` record. Do the command again. If the command then refuses the update (text without a `hello` record) or esptool cannot connect, do the BOOT and RESET steps above first. Only after a failure before the write (a wrong chip) or after a lost port is the chip probably still in the ROM download mode: the command says so.
 - If the version is not confirmed (code 4): push the RESET button and look at the link status. If the controller does not answer, do the command again.
+- First run on hardware (12 December 2026, the controller board alone, Windows 10): the controller had the bring-up build 0.1.0, which answers `info` with text. The command refused the update, as designed. Then the chip was put in the ROM download mode (the same state as after the BOOT and RESET steps). The command took the recovery path, wrote and verified the file of 0.6.0, and the controller came back and reported 0.6.0 (exit code 0). Thus, for an old firmware, the esptool-js page is not necessary: after the BOOT and RESET steps the port is silent, and the command continues. The tab "Firmware" of the app was not used in this run.
 
 ### The Firmware tab of the capture app
 
@@ -838,7 +853,34 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
     uv run ruff check
     uv run ruff format --check
 
-GitHub Actions does the same checks on Windows for each pull request that changes this folder.
+`uv run pytest` runs all tests. On one computer that takes 35 minutes or more, so the tests have three tiers.
+
+### The tiers of the tests
+
+| Tier | Command | What it runs | When |
+| --- | --- | --- | --- |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
+| Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
+
+The test files of the changes of your branch against `main`:
+
+    uv run python tests/tiers.py select --base origin/main
+
+The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. Each change of `src/flopshot` also selects `test_core_safety.py`, which reads all the sources (the scans of the safety rules). A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). Three files out of this folder that tests read select their test files: `software/docs/shot-record-format.md`, and `main/main.c` and `CMakeLists.txt` of the firmware. Other documents select no test. The top of `tests/tiers.py` gives the complete rules.
+
+The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
+
+The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
+
+    uv run pytest --junitxml=full.xml
+    uv run python tests/tiers.py times --junit full.xml
+
+The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests").
+
+A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
+
+GitHub Actions runs lint, format, the tier "Light" and the tier "Changed" on Windows for each pull request that changes this folder. The job `checks` is the result of all of them.
 
 ## Rules for the code
 

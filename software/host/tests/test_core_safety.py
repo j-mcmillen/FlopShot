@@ -10,6 +10,7 @@ fixture; the arm tests use ``arm_sim_setup``).
 from __future__ import annotations
 
 import ast
+import functools
 import re
 from pathlib import Path
 from typing import Any
@@ -121,6 +122,35 @@ def test_allowed_commands() -> None:
     assert rec.sent == ["stop"]
 
 
+@functools.cache
+def _parsed(text: str) -> ast.Module:
+    """The tree of a module text. The scans of this file read each module of the package
+    more than one time (also at the collection, for the parameters): one parse for each
+    text. No scan changes a tree. The key is the text, not the path: a test that writes a
+    file again gets the tree of the new text."""
+    return ast.parse(text)
+
+
+def _tree(path: Path) -> ast.Module:
+    return _parsed(path.read_text(encoding="utf-8"))
+
+
+def _walk(tree: ast.AST) -> list[ast.AST]:
+    """The nodes of a tree in the order of ``ast.walk``. The list is kept on the tree: the
+    scans walk each tree more than one time, and ``ast.walk`` is the largest cost."""
+    nodes: list[ast.AST] | None = getattr(tree, "_walked", None)
+    if nodes is None:
+        nodes = list(ast.walk(tree))
+        tree._walked = nodes  # type: ignore[attr-defined]
+    return nodes
+
+
+@functools.cache
+def _key_names_of(text: str) -> dict[str, str]:
+    """``_data_key_names`` of a module text, made one time. The callers do not change it."""
+    return _data_key_names(_parsed(text))
+
+
 def _string_constants(path: Path) -> list[tuple[int, str]]:
     """The text constants of a module that could be sent. Not: the direct operands of
     comparisons (for example ``rec.state == "ready"`` reads a state record), the docstrings,
@@ -133,13 +163,19 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     and ``%`` of constants, an f-string of constants, and bytes constants
     (``b"ball present"``). A name that the module gives one text constant counts as that
     constant in these forms (``W = "present"; f"ball {W}"``)."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    return list(_string_constants_of(path.read_text(encoding="utf-8")))
+
+
+@functools.cache
+def _string_constants_of(text: str) -> tuple[tuple[int, str], ...]:
+    """``_string_constants`` of a module text, made one time for each text."""
+    tree = _parsed(text)
     # A data key constant counts as its text (``FLASH_KEY`` is "flash"), through each import
     # path and each local name (review F2 item 1): thus f"{FLASH_KEY} 1" is found as
     # "flash 1" in each module. Where a name can have both, the data key wins (strict).
-    names = {**_constant_names(tree), **_data_key_names(tree)}
+    names = {**_constant_names(tree), **_key_names_of(text)}
     skipped: set[int] = set()
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Compare):
             for operand in (node.left, *node.comparators):
                 if isinstance(operand, ast.Constant):
@@ -156,7 +192,7 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
                 skipped.add(id(first.value))
     found = [
         (node.lineno, node.value)
-        for node in ast.walk(tree)
+        for node in _walk(tree)
         if isinstance(node, ast.Constant)
         and isinstance(node.value, str)
         and id(node) not in skipped
@@ -164,10 +200,10 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
     # Bytes constants (review N18): a line written to the port without the client.
     found += [
         (node.lineno, node.value.decode("utf-8", errors="replace").strip())
-        for node in ast.walk(tree)
+        for node in _walk(tree)
         if isinstance(node, ast.Constant) and isinstance(node.value, bytes)
     ]
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Tuple | ast.List) and id(node) not in skipped:
             words = [_text(e, names) for e in node.elts]
             if len(words) >= 2 and all(w is not None for w in words):
@@ -177,7 +213,7 @@ def _string_constants(path: Path) -> list[tuple[int, str]]:
             if text is not None:
                 found.append((node.lineno, text))
                 skipped.update(id(n) for n in ast.walk(node))  # not its parts again
-    return found
+    return tuple(found)
 
 
 def _data_key_names(tree: ast.AST) -> dict[str, str]:
@@ -188,7 +224,7 @@ def _data_key_names(tree: ast.AST) -> dict[str, str]:
     (``KEY = FLASH_KEY``, ``KEY = fields.FLASH_KEY``, also in a function and through more
     than one step). ``x.FLASH_KEY`` of any ``x`` counts as the text in ``_text``."""
     found: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 if alias.name in DATA_KEYS:
@@ -196,7 +232,7 @@ def _data_key_names(tree: ast.AST) -> dict[str, str]:
     changed = True
     while changed:
         changed = False
-        for node in ast.walk(tree):
+        for node in _walk(tree):
             if isinstance(node, ast.Assign):
                 targets, value = node.targets, node.value
             elif isinstance(node, ast.AnnAssign | ast.NamedExpr) and node.value is not None:
@@ -234,10 +270,10 @@ def _data_key_import_problems(path: Path, where: str) -> list[str]:
     """The imports of a data key constant that are not from flopshot.storage.fields (review
     F2 item 1): ``from <other module> import FLASH_KEY``, a star import of the fields module,
     and ``<x>.FLASH_KEY`` where ``<x>`` is not a name of the fields module."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _tree(path)
     problems: list[str] = []
     fields_names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.ImportFrom):
             module = _absolute_module(node, where)
             for alias in node.names:
@@ -251,7 +287,7 @@ def _data_key_import_problems(path: Path, where: str) -> list[str]:
             for alias in node.names:
                 if alias.name == FIELDS_MODULE and alias.asname:
                     fields_names.add(alias.asname)
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Attribute) and node.attr in DATA_KEYS:
             value = node.value
             dotted = ast.unparse(value)
@@ -266,7 +302,7 @@ def _data_key_import_problems(path: Path, where: str) -> list[str]:
 def _constant_names(tree: ast.AST) -> dict[str, str]:
     """The names that the module gives exactly one text constant (``W = "present"``)."""
     values: dict[str, list[str | None]] = {}
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
@@ -458,7 +494,7 @@ def test_the_data_key_module_has_only_constants() -> None:
     tree = ast.parse(DATA_KEY_MODULE.read_text(encoding="utf-8"))
     imports = [
         (node.module if isinstance(node, ast.ImportFrom) else a.name)
-        for node in ast.walk(tree)
+        for node in _walk(tree)
         if isinstance(node, ast.Import | ast.ImportFrom)
         for a in node.names
     ]
@@ -467,7 +503,7 @@ def test_the_data_key_module_has_only_constants() -> None:
         assert not any(str(m).startswith(forbidden) for m in imports)
     assert not any(
         isinstance(node, ast.Call | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
-        for node in ast.walk(tree)
+        for node in _walk(tree)
     )
     constants: dict[str, str] = {}
     for stmt in tree.body:
@@ -488,17 +524,16 @@ def test_the_data_key_module_has_only_constants() -> None:
 
 
 def _data_key_users() -> list[Path]:
-    return [
-        p for p in _scanned_files() if _data_key_names(ast.parse(p.read_text(encoding="utf-8")))
-    ]
+    return [p for p in _scanned_files() if _key_names_of(p.read_text(encoding="utf-8"))]
 
 
 def _data_key_sent(path: Path) -> list[str]:
     """The calls of SEND_CALLS with a data key constant in their arguments."""
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    keys = _data_key_names(tree)
+    text = path.read_text(encoding="utf-8")
+    tree = _parsed(text)
+    keys = _key_names_of(text)
     found = []
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         if isinstance(node, ast.Call) and _name(node.func) in SEND_CALLS:
             for arg in [*node.args, *(k.value for k in node.keywords)]:
                 for sub in ast.walk(arg):
@@ -539,23 +574,23 @@ def _send_methods() -> set[str]:
     with a transport class as a base. All classes and all branches of the source count, on
     each platform. Not a run-time list: ``__subclasses__`` also gives the test doubles that
     other tests loaded, so the result would depend on the test order."""
-    trees = {p: ast.parse(p.read_text(encoding="utf-8")) for p in sorted(SRC.rglob("*.py"))}
+    trees = {p: _tree(p) for p in sorted(SRC.rglob("*.py"))}
     link_modules = {p for p in trees if p.is_relative_to(SRC / "link")}
     link_modules.add(SRC / "core" / "safety.py")
     classes: dict[str, ast.ClassDef] = {}
+    found_ids: set[int] = set()  # id() of each class of ``classes``
     transports = {"Transport"}
     changed = True
     while changed:
         changed = False
         for p, tree in trees.items():
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.ClassDef) or id(node) in {
-                    id(c) for c in classes.values()
-                }:
+            for node in _walk(tree):
+                if not isinstance(node, ast.ClassDef) or id(node) in found_ids:
                     continue
                 bases = {_name(b) for b in node.bases}
                 if p in link_modules or bases & transports:
                     classes[f"{p.relative_to(SRC).as_posix()}:{node.name}"] = node
+                    found_ids.add(id(node))
                     if bases & transports or node.name == "Transport":
                         transports.add(node.name)
                     changed = True
@@ -676,9 +711,9 @@ def test_the_arm_manager_has_the_three_arm_commands() -> None:
     makers = []
     key_users: set[str] = set()
     for p in sorted(SRC.rglob("*.py")):
-        tree = ast.parse(p.read_text(encoding="utf-8"))
+        tree = _tree(p)
         where = p.relative_to(SRC).as_posix()
-        for node in ast.walk(tree):
+        for node in _walk(tree):
             if isinstance(node, ast.Call) and _name(node.func) == "ArmLink":
                 makers.append(where)
             if (
@@ -804,11 +839,11 @@ UI_LINK_IMPORTS = {"app.py": {"flopshot.link.transport"}}
 
 
 def _ui_violations(path: Path) -> list[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+    tree = _tree(path)
     found: list[str] = []
     allowed_link = UI_LINK_IMPORTS.get(path.name, set())
     exempt = UI_ATTRIBUTE_EXEMPT.get(path.name, frozenset())
-    for node in ast.walk(tree):
+    for node in _walk(tree):
         where = f"{path.name}:{getattr(node, 'lineno', 0)}"
         if isinstance(node, ast.ImportFrom | ast.Import):
             modules = (

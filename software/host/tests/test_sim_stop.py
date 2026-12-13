@@ -80,7 +80,7 @@ def source(tmp_path_factory: pytest.TempPathFactory) -> Path:
     out_dir = tmp_path_factory.mktemp("sets")
     args = ["sets", str(out_dir), "--size", "ci", "--set", "full-driver", "--distance", "0.6"]
     assert synth_main(args) == 0
-    (folder,) = (out_dir / "default" / "full-driver" / "0.60m").iterdir()
+    (folder,) = (out_dir / "study" / "full-driver" / "0.60m").iterdir()
     return folder
 
 

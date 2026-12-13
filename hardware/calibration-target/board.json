@@ -1,0 +1,81 @@
+{
+  "board": {
+    "kind": "charuco",
+    "cols": 9,
+    "rows": 7,
+    "square_m": 0.024,
+    "marker_m": 0.018,
+    "dictionary": "DICT_4X4_50",
+    "legacy": false,
+    "margin_m": 0.007
+  },
+  "squares_x": 9,
+  "squares_y": 7,
+  "square_mm": 24.0,
+  "marker_mm": 18.0,
+  "dictionary": "DICT_4X4_50",
+  "legacy_pattern": false,
+  "margin_mm": 7.0,
+  "plate_mm": [
+    230.0,
+    182.0,
+    5.0
+  ],
+  "thickness_mm": 5.0,
+  "inlay_depth_mm": 0.6,
+  "opencv_version": "5.1.0",
+  "marker_ids": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30
+  ],
+  "variants": [
+    {
+      "name": "bottom",
+      "pattern_face": "bottom",
+      "pattern_face_z_mm": 0.0,
+      "mapping": "x = margin + u, y = margin + v",
+      "white_stl": "calibration-target-white.stl",
+      "black_stl": "calibration-target-black.stl",
+      "face_png": "calibration-target-face.png",
+      "print_view_png": "calibration-target-print-view.png"
+    },
+    {
+      "name": "top",
+      "pattern_face": "top",
+      "pattern_face_z_mm": 5.0,
+      "mapping": "x = margin + u, y = plate_h - margin - v",
+      "white_stl": "calibration-target-top-white.stl",
+      "black_stl": "calibration-target-top-black.stl",
+      "face_png": "calibration-target-top-face.png"
+    }
+  ]
+}

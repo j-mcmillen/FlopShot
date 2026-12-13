@@ -20,7 +20,7 @@ from browser_rig import FakeProxy, FakeSession
 from dataset_rig import add_shot, make_session
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from ui_rig import UiRig, process_events, qapp, qt_objects_end_in_the_ui_thread  # noqa: F401
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core.outputs import LabelsChanged
 from flopshot.storage import labels as lab
@@ -30,6 +30,8 @@ from flopshot.storage.reader import read_labels
 from flopshot.ui import browser_window as bw
 from flopshot.ui.browser_api import load_api
 from flopshot.ui.browser_window import REFRESH_DELAY_MS, BrowserWindow
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 
 @dataclass

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import queue
 import time
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tiers
 
 from flopshot.link.client import LineReceived, LinkClient
 from flopshot.link.transport import TcpTransport
@@ -17,6 +19,16 @@ from flopshot.sim import SimServer
 
 # The Qt tests (test_ui_*) run without a screen, also on the Windows runner of CI.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Gives the marker ``light`` to each test of the light list (``tests/tiers.py``; README,
+    section "The tiers of the tests"). ``pytest -m light`` runs only these tests."""
+    light = tiers.light_ids()
+    for item in items:
+        if tiers.node_id(item.nodeid) in light:
+            item.add_marker(pytest.mark.light)
+
 
 EXAMPLE = (
     Path(__file__).resolve().parents[2]
@@ -116,6 +128,46 @@ def arm_sim_setup() -> Iterator[Any]:
     s.server.controller.settings["lockout_ms"] = 100  # shorter tests
     yield s
     s.close()
+
+
+def _delete_qt_garbage_in_this_thread() -> None:
+    """Collect the garbage and delete the Qt objects that wait for ``deleteLater``."""
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+
+    gc.collect()
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    gc.collect()
+
+
+@pytest.fixture(scope="module")
+def qt_garbage_of_the_module() -> Iterator[None]:
+    """For ``qt_garbage_ends_in_the_ui_thread``: at the end of the module, the objects that
+    were frozen during the module are collected in the UI thread."""
+    yield
+    gc.unfreeze()
+    _delete_qt_garbage_in_this_thread()
+
+
+@pytest.fixture
+def qt_garbage_ends_in_the_ui_thread(qt_garbage_of_the_module: None) -> Iterator[None]:
+    """Delete the Qt objects of a test in the UI thread, after the test (the Qt tests use it
+    with ``pytest.mark.usefixtures``).
+
+    ``processEvents`` does not run ``deleteLater``, and Python can collect garbage in any
+    thread: a widget, a QTimer or an AppProxy that only Python owns could then be deleted in a
+    core or camera thread, which can block the UI thread (a hang of the end-to-end tests).
+
+    A full ``gc.collect()`` examines all the objects of the process (about 0.17 s in a test
+    run). Thus the objects that exist before the test are frozen (``gc.freeze``): the
+    collection after the test examines only the objects that were made after the freeze, the
+    objects of the test. A frozen object is never collected by the garbage collector (in no
+    thread) until the end of the module (``qt_garbage_of_the_module``). This fixture replaces
+    the autouse fixture ``qt_objects_end_in_the_ui_thread`` of ui_rig.py, which made two full
+    collections after each test."""
+    gc.freeze()
+    yield
+    _delete_qt_garbage_in_this_thread()
 
 
 @pytest.fixture
