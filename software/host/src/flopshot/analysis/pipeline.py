@@ -453,6 +453,31 @@ def _scale_sigma(session_calibration: SessionCalibration | None, method: str) ->
     return float(value)  # type: ignore[arg-type]
 
 
+def _rest_usable(rest: object) -> bool:
+    """True if the fit can use this ball at rest for the launch point (``fit``: a status that
+    is not ``"none"``, a position and its covariance)."""
+    return (
+        rest is not None
+        and getattr(rest, "status", "none") != "none"
+        and getattr(rest, "p_unit_m", None) is not None
+        and getattr(rest, "p_unit_cov", None) is not None
+    )
+
+
+def rival_positions(rival: BallPositions, selected: BallPositions) -> BallPositions:
+    """The positions of a rival assignment for its fit (section 8.8, issue #231): its moving
+    positions with the ball at rest of the selected positions, if that one is usable.
+
+    The values of a rival are compared at the same point as the selected values: the point of
+    its path nearest to the selected ball at rest. Without this, a rival without a ball at rest
+    gives its values at its first position, and a rival with another image at rest at another
+    point of the path: the difference is then the turn by gravity between the two points, not a
+    dependence on the flash numbers (review of pull request #235, F2)."""
+    if _rest_usable(selected.at_rest):
+        return replace(rival, at_rest=selected.at_rest)
+    return rival
+
+
 def _rest_count_is_lower_limit(association: Association, settings: AnalysisSettings) -> bool:
     """True if the image of the ball at rest that gave ``flashes_at_rest`` (camera A, else
     camera B, as the associate step) is saturated: the count is then a lower limit only
@@ -650,6 +675,7 @@ def analyse_record(inp: AnalysisInput, detector: Detector | None = None) -> Anal
             alt_positions = position(
                 alt, camera_cal, session_cal, image_sizes=sizes, settings=settings
             )
+            alt_positions = rival_positions(alt_positions, positions)
             alt_fit = fit(
                 alt_positions,
                 level,
@@ -749,4 +775,5 @@ __all__ = [
     "measured_spin",
     "mic_possibly_late",
     "record_input",
+    "rival_positions",
 ]
