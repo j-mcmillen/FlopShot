@@ -28,10 +28,12 @@ from typing import Any
 import pytest
 
 from flopshot.analysis import cli as analysis_cli
+from flopshot.analysis.spinmodel import MODEL_SIGMA_RATIO, model_spin
 from flopshot.output import session_send
 from flopshot.output.integration import MPS_PER_MPH
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE, SessionLock
+from flopshot.storage.reader import read_labels
 from flopshot.storage.results import analysis_file_name, analysis_files, read_analysis_file
 from flopshot.synth.cli import full_swing_session
 from flopshot.synth.session import write_session
@@ -262,7 +264,16 @@ def test_a_synthetic_shot_goes_through_the_analysis_to_opengolfsim_with_the_righ
         assert sent["verticalLaunchAngle"] == pytest.approx(truth["vla_deg"], abs=1.0)
         if hla is not None:
             assert sent["horizontalLaunchAngle"] == pytest.approx(truth["hla_deg"], abs=2.0)
-        assert sent["spinSpeed"] == pytest.approx(truth["spin_rate_rpm"], rel=0.25)
+        # The spin is the spin model of the club label. The synthetic truth spin of this
+        # session is random in a tour-like range for each club (``flopshot.synth.cli``, the
+        # driver 2000 RPM to 3200 RPM); the model uses amateur data for the driver (3275 RPM,
+        # issue #194). Thus the limit against the truth is 2 times the stated uncertainty.
+        club = read_labels(record_dir).club
+        model = model_spin(club, shot["ball_speed_mps"]["value"], shot["vla_deg"]["value"])
+        assert sent["spinSpeed"] == pytest.approx(model.spin_rate_rpm, rel=1e-12)
+        assert sent["spinSpeed"] == pytest.approx(
+            truth["spin_rate_rpm"], rel=2.0 * MODEL_SIGMA_RATIO
+        )
         number = int(record_dir.name[:4])
         assert f"record {number:04d}: sent analysis.json (origin replay" in out
         mps = shot["ball_speed_mps"]["value"]
