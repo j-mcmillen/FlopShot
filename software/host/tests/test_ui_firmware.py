@@ -23,11 +23,7 @@ from firmware_fakes import ESPRESSIF_PORT, UART_BRIDGE_PORT, SimFlasher
 from firmware_images import ImageSpec, merged_image
 from PySide6.QtWidgets import QLabel, QMessageBox
 from test_core_safety import is_arm_command
-from ui_rig import (
-    UiRig,
-    process_events,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import ArmState, ControllerReleased, LinkStatus
@@ -47,6 +43,8 @@ from flopshot.ui import firmware_panel, settings_window
 from flopshot.ui import firmware_view as fv
 from flopshot.ui.firmware_panel import FirmwareTab, FirmwareUpdateControl
 from flopshot.ui.keys import Action
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 PORT = "COM_TEST_FW"  # a port name that does not exist: no test opens a serial port
 FAST = UpdateTiming(
@@ -735,7 +733,9 @@ def test_a_cancel_before_the_write_writes_nothing(
 
     class Waits(SimFlasher):
         def unavailable(self) -> str | None:
-            go_on.wait(10.0)
+            # The tab also asks in the UI thread (tool_missing): only the update waits.
+            if threading.current_thread() is not threading.main_thread():
+                go_on.wait(10.0)
             return None
 
     flasher = use_fakes(control, server, Waits(server))

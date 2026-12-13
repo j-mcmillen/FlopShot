@@ -15,11 +15,7 @@ from PySide6.QtCore import QPoint, QPointF, QSize, Qt
 from PySide6.QtGui import QFont, QFontMetrics, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
-from ui_rig import (
-    UiRig,
-    process_events,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events
 
 from flopshot.core import outputs as out
 from flopshot.storage.model import Labels
@@ -28,6 +24,8 @@ from flopshot.ui import fake, style
 from flopshot.ui.history import HISTORY_LENGTH
 from flopshot.ui.keys import Action
 from flopshot.ui.main_window import RECORDS_IN_MEMORY, MainWindow
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 S = 1_000_000_000
 EXAMPLE_RECORD = (
