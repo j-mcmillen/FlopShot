@@ -556,6 +556,7 @@ def test_a_presence_result_of_an_earlier_state_does_not_end_a_new_state(
     assert rig.core.tee_may_open() != ""
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
     """Review F5 (a) of #202: the button ends the state only after the user confirms that the
     fixture is off the mat."""
@@ -579,6 +580,7 @@ def test_the_leave_button_asks_for_a_confirmation(tmp_path: Path) -> None:
     rig.close()
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     """Review F6 of #202: the session tab tells what ends the state and how to leave it, and
     that the session calibration uses the watch frames and sends no command."""
@@ -607,6 +609,7 @@ def test_the_window_tells_what_the_state_waits_for(tmp_path: Path) -> None:
     rig.close()
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_the_window_shows_the_fixture_file_and_selects_one(tmp_path: Path) -> None:
     from ui_rig import UiRig
 
@@ -671,6 +674,7 @@ def test_the_store_follows_the_data_root(tmp_path: Path, monkeypatch: pytest.Mon
     assert calls == []
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_guard_a_core_test_never_reads_the_store_of_the_user_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
