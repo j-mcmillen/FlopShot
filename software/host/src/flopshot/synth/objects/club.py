@@ -603,12 +603,15 @@ class ClubHead:
     name: str = "club"
     static: bool = False
     parts: HeadParts = field(init=False, repr=False)
+    #: The bounding sphere (centre, radius) of each part of ``parts.head`` (the quick test).
+    spheres: tuple[tuple[np.ndarray, float], ...] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         parts = head_parts(
             self.path, self.shape, self.hand, shaft=self.shaft, head_albedo=self.head_albedo
         )
         object.__setattr__(self, "parts", parts)
+        object.__setattr__(self, "spheres", tuple(bounding_sphere(p) for p in parts.head))
 
     def moves(self, t0_us: float, t1_us: float) -> bool:
         return True
@@ -646,35 +649,89 @@ class ClubHead:
                 out.append(r)
         return out
 
-    def intersect(self, origin: np.ndarray, dirs: np.ndarray, t_us: np.ndarray) -> Hit:
-        """The first hit of each ray. Each part is tested only with the rays that pass a quick
-        test at the time of each ray (a bounding sphere, or the line of the shaft); only these
-        rays are turned into the frame of the impact, one time (one fixed axis: Rodrigues)."""
+    def quick_masks(
+        self, origin: np.ndarray, dirs: np.ndarray, t_us: np.ndarray
+    ) -> list[np.ndarray]:
+        """The quick test of each part (``parts.all()``): the rays that can hit the part."""
+        return self._quick(origin, dirs, t_us)[-1]
+
+    def _quick(
+        self, origin: np.ndarray, dirs: np.ndarray, t_us: np.ndarray
+    ) -> tuple[
+        np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, list[np.ndarray]
+    ]:
+        """The rays in the fixture frame, the times (``_ray_times``), the angle, cos and sin of
+        each time, and the quick test of each part: a bounding sphere at the time of each ray,
+        or the line of the shaft.
+
+        Speed (the same numbers as the first method, bit for bit): the centres of the spheres
+        and the shaft are turned in one call of ``_turn``; the spheres come from
+        ``__post_init__``; ``d . d`` is calculated one time; with one time, the sign of ``cc``
+        is one test. The masks must be the same: a different set of rays changes the input of a
+        matrix product in ``intersect``, and the matrix product (BLAS) can then give other last
+        bits for the other rays."""
         g = self.geometry
         o = g.unit_to_fixture(origin)
         d = g.dir_to_fixture(dirs)
-        n_rays = d.shape[0]
-        uniq, inv = np.unique(np.asarray(t_us, dtype=np.float64), return_inverse=True)
-        inv = inv.reshape(-1)
+        uniq, inv = _ray_times(t_us)
         ang = self.path.angle_rad(uniq)
         cos_u, sin_u = np.cos(ang), np.sin(ang)
         k = self.path.axis_fixture
         c = self.path.centre_fixture_m
-        one = uniq.size == 1
-        shapes = self.parts.all()
-        masks = []
-        for shape in shapes:
-            if shape is self.parts.shaft:
-                masks.append(self._near_line(shape, o, d, inv, cos_u, sin_u))
+        nu = uniq.size
+        one = nu == 1
+        shaft = self.parts.shaft
+        pts = [centre - c for centre, _ in self.spheres]
+        if shaft is not None:
+            pts += [shaft.base - c, shaft.axis]
+        n_pts = len(pts)
+        turned = _turn(
+            np.repeat(np.asarray(pts), nu, axis=0),
+            k,
+            np.tile(cos_u, n_pts),
+            np.tile(sin_u, n_pts),
+        ).reshape(n_pts, nu, 3)
+        a: np.ndarray | None = None
+        masks: list[np.ndarray] = []
+        j = 0
+        for shape in self.parts.all():
+            if shape is shaft:
+                masks.append(_near_line(shape, c + turned[-2], turned[-1], o, d, inv, nu))
                 continue
-            centre, radius = bounding_sphere(shape)
-            cen = c + _turn(np.broadcast_to(centre - c, (uniq.size, 3)), k, cos_u, sin_u)
+            radius = self.spheres[j][1]
+            cen = c + turned[j]
+            j += 1
             oc = o[None, :] - (cen if one else cen[inv])
             b = np.einsum("ij,ij->i", d, oc)
             cc = np.einsum("ij,ij->i", oc, oc) - radius * radius
-            a = np.einsum("ij,ij->i", d, d)
-            masks.append((b * b - a * cc >= 0.0) & ((cc < 0.0) | (b < 0.0)))
-        sel = np.nonzero(np.logical_or.reduce(masks))[0]
+            if a is None:
+                a = np.einsum("ij,ij->i", d, d)
+            if one:
+                # One time: ``cc`` has one value (the origin inside the sphere or not).
+                m = b * b - a * cc >= 0.0
+                if not cc[0] < 0.0:
+                    m &= b < 0.0
+            else:
+                m = (b * b - a * cc >= 0.0) & ((cc < 0.0) | (b < 0.0))
+            masks.append(m)
+        return o, d, uniq, inv, ang, cos_u, sin_u, masks  # type: ignore[return-value]
+
+    def intersect(self, origin: np.ndarray, dirs: np.ndarray, t_us: np.ndarray) -> Hit:
+        """The first hit of each ray. Each part is tested only with the rays that pass a quick
+        test at the time of each ray (``_quick``: a bounding sphere, or the line of the shaft);
+        only these rays are turned into the frame of the impact, one time (one fixed axis:
+        Rodrigues)."""
+        g = self.geometry
+        o, d, uniq, inv, ang, cos_u, sin_u, masks = self._quick(origin, dirs, t_us)  # type: ignore[misc]
+        n_rays = d.shape[0]
+        k = self.path.axis_fixture
+        c = self.path.centre_fixture_m
+        one = uniq.size == 1
+        shapes = self.parts.all()
+        any_part = masks[0].copy()
+        for m in masks[1:]:
+            any_part |= m
+        sel = np.nonzero(any_part)[0]
         dist = np.full(n_rays, np.inf)
         normal_u = np.zeros((n_rays, 3))
         albedo = np.zeros(n_rays)
@@ -712,53 +769,67 @@ class ClubHead:
             albedo[hit_rays] = alb[found]
         return Hit(dist, normal_u, albedo)
 
-    def _near_line(
-        self,
-        cyl: Cylinder,
-        o: np.ndarray,
-        d: np.ndarray,
-        inv: np.ndarray,
-        cos_u: np.ndarray,
-        sin_u: np.ndarray,
-    ) -> np.ndarray:
-        """Rays whose line passes within the radius of the axis of the cylinder at the time of
-        each ray, and not far beyond its ends."""
-        k = self.path.axis_fixture
-        c = self.path.centre_fixture_m
-        nk = cos_u.size
-        base = c + _turn(np.broadcast_to(cyl.base - c, (nk, 3)), k, cos_u, sin_u)
-        ax = _turn(np.broadcast_to(cyl.axis, (nk, 3)), k, cos_u, sin_u)
-        if nk > 1:
-            base, ax = base[inv], ax[inv]
-        else:
-            base, ax = base[0], ax[0]
-        w = o - base
-        dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
-        if nk > 1:
-            ax_x, ax_y, ax_z = ax[:, 0], ax[:, 1], ax[:, 2]
-            wx, wy, wz = w[:, 0], w[:, 1], w[:, 2]
-        else:
-            ax_x, ax_y, ax_z = ax
-            wx, wy, wz = w
-        # cr = d x ax
-        cx = dy * ax_z - dz * ax_y
-        cy = dz * ax_x - dx * ax_z
-        cz = dx * ax_y - dy * ax_x
-        nn = cx * cx + cy * cy + cz * cz
-        num = cx * wx + cy * wy + cz * wz
-        r2 = cyl.radius_m * cyl.radius_m
-        near = (num * num <= r2 * nn) | (nn < 1e-18)
-        # The point of the axis nearest to the ray line: in the length (with the radius).
-        dd = dx * dx + dy * dy + dz * dz
-        da = dx * ax_x + dy * ax_y + dz * ax_z
-        wa = wx * ax_x + wy * ax_y + wz * ax_z
-        wd = wx * dx + wy * dy + wz * dz
-        with np.errstate(divide="ignore", invalid="ignore"):
-            s_axis = (dd * wa - da * wd) / nn
-        inside = ~np.isfinite(s_axis) | (
-            (s_axis >= -cyl.radius_m) & (s_axis <= cyl.length_m + cyl.radius_m)
-        )
-        return near & inside
+
+def _ray_times(t_us: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The different times of the rays (sorted) and the index of the time of each ray
+    (``np.unique``). All rays at one time (the usual case): no sort."""
+    t = np.asarray(t_us, dtype=np.float64).reshape(-1)
+    if t.size and t.min() == t.max():
+        return t[:1].copy(), np.zeros(t.size, dtype=np.intp)
+    uniq, inv = np.unique(t, return_inverse=True)
+    return uniq, inv.reshape(-1)
+
+
+def _near_line(
+    cyl: Cylinder,
+    base: np.ndarray,
+    ax: np.ndarray,
+    o: np.ndarray,
+    d: np.ndarray,
+    inv: np.ndarray,
+    nk: int,
+) -> np.ndarray:
+    """Rays whose line passes within the radius of the axis of the cylinder at the time of
+    each ray, and not far beyond its ends. ``base``, ``ax``: the base and the axis at each of
+    the ``nk`` times. The test of the ends is calculated only for the rays near the line."""
+    if nk > 1:
+        base, ax = base[inv], ax[inv]
+    else:
+        base, ax = base[0], ax[0]
+    w = o - base
+    dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
+    if nk > 1:
+        ax_x, ax_y, ax_z = ax[:, 0], ax[:, 1], ax[:, 2]
+        wx, wy, wz = w[:, 0], w[:, 1], w[:, 2]
+    else:
+        ax_x, ax_y, ax_z = ax
+        wx, wy, wz = w
+    # cr = d x ax
+    cx = dy * ax_z - dz * ax_y
+    cy = dz * ax_x - dx * ax_z
+    cz = dx * ax_y - dy * ax_x
+    nn = cx * cx + cy * cy + cz * cz
+    num = cx * wx + cy * wy + cz * wz
+    r2 = cyl.radius_m * cyl.radius_m
+    near = (num * num <= r2 * nn) | (nn < 1e-18)
+    j = np.nonzero(near)[0]
+    if j.size == 0:
+        return near
+    # The point of the axis nearest to the ray line: in the length (with the radius).
+    dx, dy, dz, nn = dx[j], dy[j], dz[j], nn[j]
+    if nk > 1:
+        ax_x, ax_y, ax_z = ax_x[j], ax_y[j], ax_z[j]
+        wx, wy, wz = wx[j], wy[j], wz[j]
+    dd = dx * dx + dy * dy + dz * dz
+    da = dx * ax_x + dy * ax_y + dz * ax_z
+    wa = wx * ax_x + wy * ax_y + wz * ax_z
+    wd = wx * dx + wy * dy + wz * dz
+    with np.errstate(divide="ignore", invalid="ignore"):
+        s_axis = (dd * wa - da * wd) / nn
+    near[j] = ~np.isfinite(s_axis) | (
+        (s_axis >= -cyl.radius_m) & (s_axis <= cyl.length_m + cyl.radius_m)
+    )
+    return near
 
 
 def _turn(v: np.ndarray, k: np.ndarray, cos: np.ndarray, sin: np.ndarray) -> np.ndarray:
