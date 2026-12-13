@@ -204,9 +204,10 @@ class Shot:
         if not self.two_cameras:
             return self.source
         if self.all_a:
-            names = " ".join(
-                dict.fromkeys((self.causes + " " + self.flags + " " + self.sigma_names()).split())
-            )
+            # The causes limit the status; a flag can only lower the confidence (for example
+            # movement_not_known). The flags only when the result gives no causes.
+            given = self.causes or self.flags
+            names = " ".join(dict.fromkeys((given + " " + self.sigma_names()).split()))
             return f"estimated: {names}" if names else "estimated, no cause given"
         if any(self.value(k).value is None for k in KEYS):
             return "no value"
@@ -775,10 +776,6 @@ def _e(v: float | None, digits: int = 3) -> str:
     return "" if v is None else f"{v:.{digits}f}"
 
 
-def _err_unit(key: str) -> str:
-    return "%" if key == "ball_speed_mps" else "°"
-
-
 def _limit(key: str) -> str:
     t = TARGETS[key]
     return f"{t.limit:g} %" if key == "ball_speed_mps" else f"{t.limit:g}°"
@@ -1007,7 +1004,9 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         "",
         "The shots of the sets of full swings that are not inside by reading (b), by cause. "
         '"estimated: <names>": the three errors are inside the limits, but a value has the '
-        "status `estimated`; the names are the causes and the flags of the quality step. "
+        "status `estimated`; the names are the causes of the quality step (`quality.causes`; "
+        "the flags if the result gives no causes) and `sigma_<value>` (the uncertainty is more "
+        'than the "measured" limit of vision-design.md section 10.2). '
         '"estimated, no cause given": the result gives no cause.',
         "",
         _md_table(

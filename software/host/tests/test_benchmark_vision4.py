@@ -89,6 +89,10 @@ def test_the_two_readings_and_the_one_camera_rule() -> None:
     est = _shot(status="estimated", causes="few_ball_images")
     assert est.all_a and not est.all_b
     assert est.cause() == "estimated: few_ball_images"
+    # A flag that only lowers the confidence is not a cause when the result gives causes.
+    est = _shot(status="estimated", causes="few_ball_images", flags="few_ball_images saturated")
+    assert est.cause() == "estimated: few_ball_images"
+    assert _shot(status="estimated", flags="rival").cause() == "estimated: rival"
     # A result from one camera does not count in either reading, also with measured values.
     one = _shot(two=False)
     assert not one.all_a and not one.all_b and one.cause() == "one camera"
