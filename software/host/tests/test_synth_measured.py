@@ -349,7 +349,7 @@ def test_the_analysis_with_the_synthetic_calibration_gives_the_truth(
 def test_the_analysis_without_calibration_runs_on_the_measured_unit(
     measured_session: Path,
 ) -> None:
-    """Without a calibration the analysis uses the nominal lens and one camera: no HLA."""
+    """Without a calibration the analysis uses the default lens and one camera: no HLA."""
     session = read_session(measured_session)
     for ref in session.records:
         res = analyse_record(
