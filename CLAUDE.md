@@ -67,7 +67,11 @@ and confirmed it on 11 December 2026. A small correction or a documentation chan
 
 1. **Interview.** Ask your user the questions that you need. Usual subjects: the scope, open design
    decisions, and work of other contributors in the same area. If a decision changes the design,
-   it is a decision of the owner.
+   it is a decision of the owner. If the work has 3 or more parts that can be made apart, also
+   ask your user how to build it: with one build agent (the parts one after the other), or with
+   more than one build agent at the same time (see "Work with more than one build agent at the
+   same time"). Tell your user that the second method is faster but uses more tokens. Do not
+   select the second method without the answer of your user.
 2. **Build.** Agents build the features. Each feature has its own branch. An agent pushes its
    branch after each working part, not only at the end. A lost session must not lose more than one part.
 3. **Pull request.** Open one pull request for each feature on GitHub when the first working part
@@ -92,8 +96,14 @@ and confirmed it on 11 December 2026. A small correction or a documentation chan
 
 ## Work with more than one build agent at the same time
 
-The owner decided this on 13 December 2026, after a trial. Use it when the work has 3 or more parts
-that can be made apart. For smaller work, one build agent is sufficient.
+The owner decided this on 13 December 2026, after a trial. It is an option, not the default. It
+is possible when the work has 3 or more parts that can be made apart. It is faster, but it uses
+more tokens: each agent reads the code again, and the join and the review of the joined state are
+more work. The contributors have different subscriptions, thus your user decides in the interview
+(step 1 of the flow). Without that answer, or for smaller work, use one build agent, which makes
+the parts one after the other. The answer is for one task: ask again for the next task.
+
+When your user selects it:
 
 - Each agent has its own worktree and its own branch. The main session gives each agent a group of
   files. Two agents do not change the same file. If an agent must change a file of another group,
