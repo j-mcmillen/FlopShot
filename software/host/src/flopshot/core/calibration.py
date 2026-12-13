@@ -91,6 +91,17 @@ def _decode_payload_u8(payload: Any) -> np.ndarray | None:
     return None
 
 
+def _angle_deg(v: Any, axis: tuple[float, float, float]) -> float | None:
+    """The angle in degrees between the direction ``v`` and ``axis`` (None if not finite)."""
+    a = np.asarray(v, dtype=np.float64)
+    b = np.asarray(axis, dtype=np.float64)
+    na = float(np.linalg.norm(a))
+    if not np.isfinite(na) or na == 0.0:
+        return None
+    c = float(np.clip(np.dot(a, b) / (na * float(np.linalg.norm(b))), -1.0, 1.0))
+    return float(np.degrees(np.arccos(c)))
+
+
 def _iso_utc(dt: datetime) -> str:
     utc = dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
     return utc.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
@@ -215,6 +226,8 @@ class CalibrationManager:
                 text=text,
                 camera_optics=None if result is None else result.optics.state,
                 camera_problem=self.camera_error or self.camera_problem or "",
+                aim_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 0], (1, 0, 0)),
+                level_deg=None if sc is None else _angle_deg(sc.R_unit_fixture[:, 2], (0, -1, 0)),
             )
         )
 
@@ -564,6 +577,15 @@ class CalibrationManager:
             return res, cal_num, fdef
 
         self.core._disk_jobs.submit(TAG_CAL_SOLVE, job)
+
+    def mark_record(self, record: Any) -> None:
+        """Issue #76 (review F12 of #202): a shot or missed-shot record gets the field
+        ``calibration_id``, the camera calibration that the session is linked to
+        (``session.json``), when there is one (shot-record-format.md sections 5.1 and 8)."""
+        cid = self._linked_id
+        extra = getattr(record, "extra", None)
+        if cid and isinstance(extra, dict):
+            extra.setdefault("calibration_id", cid)
 
     def on_link_line(self, t_ns: int, line: str, rec: object) -> None:
         """A `watch` or `state` line of the controller (``Core._on_line``)."""

@@ -442,6 +442,7 @@ class CalibrationWindow(QDialog):
         self.sess_status_label = QLabel("-")
         self.sess_id_label = QLabel("-")
         self.sess_metrics_label = QLabel("-")
+        self.sess_metrics_label.setWordWrap(True)
         self.sess_reasons_label = QLabel("-")
         self.sess_reasons_label.setWordWrap(True)
         self.sess_gate_label = QLabel("-")
@@ -791,11 +792,7 @@ class CalibrationWindow(QDialog):
         self.sess_status_label.setText(str(event.status or "not run"))
         self.sess_id_label.setText(str(event.session_calibration_id or "-"))
         if event.distance_m is not None:
-            aim_txt = f"{event.aim_sigma_deg:.3f}" if event.aim_sigma_deg is not None else "-"
-            lvl_txt = f"{event.level_sigma_deg:.3f}" if event.level_sigma_deg is not None else "-"
-            self.sess_metrics_label.setText(
-                f"dist={event.distance_m:.3f} m | aim_sigma={aim_txt} deg | lvl_sigma={lvl_txt} deg"
-            )
+            self.sess_metrics_label.setText(metrics_text(event))
         else:
             self.sess_metrics_label.setText("-")
         self.sess_reasons_label.setText(
@@ -812,6 +809,24 @@ class CalibrationWindow(QDialog):
             self.sess_movement_label.setStyleSheet(f"color: {style.OK}; font-weight: bold;")
         else:
             self.sess_movement_label.setStyleSheet("")
+
+
+def metrics_text(event: Any) -> str:
+    """The aim, the level and the distance of a session calibration, with their sigmas
+    (review F12 of #202: the values, not only the sigmas)."""
+
+    def deg(value: Any) -> str:
+        return "-" if value is None else f"{float(value):.2f}"
+
+    def sig(value: Any) -> str:
+        return "-" if value is None else f"{float(value):.3f}"
+
+    aim, level = getattr(event, "aim_deg", None), getattr(event, "level_deg", None)
+    return (
+        f"aim {deg(aim)} deg from the X axis of camera A (sigma {sig(event.aim_sigma_deg)}) | "
+        f"level {deg(level)} deg from the up direction of camera A "
+        f"(sigma {sig(event.level_sigma_deg)}) | distance {event.distance_m:.3f} m"
+    )
 
 
 def open_calibration(

@@ -469,6 +469,45 @@ def test_the_calibration_record_has_the_frame_times_link_lines_and_the_result_fi
         assert all(b["n_frames"] == 3 for b in data["balls"])
 
 
+def test_a_shot_record_has_the_calibration_id_and_the_window_shows_the_aim(
+    tmp_path: Path,
+) -> None:
+    """Review F12 of #202: calibration_id in each record (issue #76) when the session is
+    linked; the window shows the aim and level values, not only the sigmas."""
+    from flopshot.cameras.service import CameraEvent
+    from flopshot.core import outputs as out
+    from flopshot.ui.calibration_window import metrics_text
+
+    rig, p, fix_fr = _calibrated_rig(tmp_path)
+    for c in ("a", "b"):
+        settings = {**(rig.frames.settings(c) or {}), "rotation": 0}
+        detail = {"device": {"name": c, "path": c, "serial": None}, "settings": settings}
+        rig.core.handle(CameraEvent(c, "connected", 5, f"Camera {c} is connected.", detail))
+    rig.run_jobs()
+    cid = rig.core.calibration.camera_result.calibration_id
+    rig.frame("a", 5.0 + 31e-6 + 0.03)
+    rig.frame("b", 5.0 + 31e-6 + 0.03)
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    rig.run_jobs()
+    rig.writer.flush()
+    shot = json.loads(
+        (rig.session.folder / "records" / "0001_shot" / "shot.json").read_text(encoding="utf-8")
+    )
+    assert shot["calibration_id"] == cid
+
+    rig.core.handle(
+        cmd.RunSessionCalibration(
+            level_reference="mat", frames_a=(fix_fr.images["a"],), frames_b=(fix_fr.images["b"],)
+        )
+    )
+    rig.run_jobs()
+    event = rig.of(out.CalibrationStatusEvent)[-1]
+    assert event.aim_deg is not None and event.level_deg is not None
+    assert 0.0 < event.aim_deg < 45.0 and 0.0 <= event.level_deg < 60.0
+    text = metrics_text(event)
+    assert f"aim {event.aim_deg:.2f} deg" in text and f"level {event.level_deg:.2f} deg" in text
+
+
 def test_the_state_survives_a_restart_of_the_app(tmp_path: Path) -> None:
     """Review F5 (b) of #202: the state is in session.json. A new CalibrationManager of the
     same session (the app opens the session again) starts with the ball gate locked."""

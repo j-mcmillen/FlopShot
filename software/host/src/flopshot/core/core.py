@@ -716,6 +716,7 @@ class Core:
         open (design 8.2).
         """
         record.labels = self.labels.add(record.number, record.kind, record.labels)
+        self.calibration.mark_record(record)  # calibration_id in the record (issue #76)
         try:
             self._writer.submit(record)
         except Exception as exc:

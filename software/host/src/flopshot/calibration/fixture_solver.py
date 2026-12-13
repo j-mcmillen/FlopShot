@@ -40,6 +40,9 @@ from flopshot.synth.objects.fixture import (
 SOLVER_VERSION = "0.2.0"
 FIXTURE_DISTANCE_MIN_M = 0.50
 FIXTURE_DISTANCE_MAX_M = 0.70
+#: Tolerance of the distance check at the two limits (calibration-fixture-spec.md section
+#: 14.3, first value; review F12 of #202): a fixture placed at 0.50 m or 0.70 m passes with
+#: the fit noise of the distance. Decision for the owner.
 FIXTURE_DISTANCE_TOL_M = 0.002
 PAIR_DEPTH_MIN_M = 0.40
 PAIR_DEPTH_MAX_M = 0.90
