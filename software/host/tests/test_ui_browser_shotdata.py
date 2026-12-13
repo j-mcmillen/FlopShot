@@ -46,6 +46,7 @@ from flopshot.storage.results import write_analysis_file
 from flopshot.synth.cli import main as synth_main
 from flopshot.synth.sets import DEFAULT_PROFILE
 from flopshot.ui import browser_shotdata as bs
+from flopshot.ui import browser_window
 from flopshot.ui.browser_api import load_api
 from flopshot.ui.browser_model import COLUMNS
 from flopshot.ui.browser_stats import (
@@ -98,8 +99,8 @@ class Browser:
 @pytest.fixture
 def browser(tmp_path: Path) -> Iterator[Browser]:
     """A browser while this app records the session "live": record 1 with a result from two
-    cameras, 2 from one camera, 3 failed, 4 without a result, 5 with a damaged result file,
-    6 a missed-shot record."""
+    cameras, 2 from one camera, 3 failed, 4 without a result (the only record with its images
+    and its radar data), 5 with a damaged result file, 6 a missed-shot record."""
     qapp()
     root = tmp_path / "data"
     root.mkdir()
@@ -107,7 +108,7 @@ def browser(tmp_path: Path) -> Iterator[Browser]:
     add_analysis(add_shot(session, 1))
     add_analysis(add_shot(session, 2), **ONE_CAMERA_RESULT)
     add_analysis(add_shot(session, 3), result="failed")
-    add_shot(session, 4)
+    add_shot(session, 4, payload=True)
     (add_shot(session, 5) / "analysis.json").write_text("{not json", encoding="utf-8")
     add_missed(session, 6)
     lock = SessionLock.acquire(session)
@@ -422,23 +423,50 @@ def event(number: int, ok: bool = True) -> AnalysisWritten:
     return AnalysisWritten(0, number, ok, "ok" if ok else None, "analysis.json", {}, None, 5, "")
 
 
-def test_on_analysis_written_shows_the_new_shot_data(browser: Browser) -> None:
+def test_on_analysis_written_shows_the_new_shot_data(
+    browser: Browser, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The live analysis writes analysis.json after the record. The handler reads the record
-    again: the record tab (the record stays selected) and the statistics show the result."""
+    again: the record tab (the record stays selected) and the statistics show the result.
+
+    Record 4 has its images, thus the detail is in its normal state ("shown"). The new shot
+    data comes through ``DetailPanel.update_summary``, and the images are not read again."""
     window, session = browser.window, browser.session
+    counts = {"read_detail": 0, "images": 0, "update_summary": 0, "loading": 0}
+
+    def counted(owner: Any, name: str, key: str) -> None:
+        real = getattr(owner, name)
+
+        def call(*args: Any, **kwargs: Any) -> Any:
+            counts[key] += 1
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, call)
+
+    counted(browser_window, "read_detail", "read_detail")  # the read of the images
+    counted(window.detail.image_pair, "show_record", "images")
+    counted(window.detail, "update_summary", "update_summary")
+    counted(window.detail, "show_loading", "loading")
     select(window, 4)
+    assert window._detail_state == "shown"  # the record was read with its images
+    assert (counts["read_detail"], counts["images"], counts["loading"]) == (1, 1, 1)
+    updates = counts["update_summary"]
     panel = window.detail.shot_data
     assert panel.headline.text() == "No shot data"
     assert stats_column(window)["Shot data: no result"] == "2"
-    image = window.detail.image_pair
     write_analysis_file(
         session / "records" / "0004_shot", lambda run: analysis_json(4, run, origin="live")
     )
     window.on_analysis_written(event(4))
     refresh_now(window)
-    assert window.detail.summary.number == 4 and window.detail.image_pair is image
+    assert window.detail.summary.number == 4 and window._detail_state == "shown"
     assert panel.headline.text() == "Shot data: ok"
     assert panel.texts()["vla_deg"] == "17.8° | measured"
+    assert panel.source.text() == "analysis.json   run 1   live   analysis 0.5.0"
+    # The shot data came through ``update_summary``. The images were not read again and the
+    # image widgets were not filled again.
+    assert counts["update_summary"] > updates
+    assert (counts["read_detail"], counts["images"], counts["loading"]) == (1, 1, 1)
     column = stats_column(window)
     assert (column["Shot data: ok"], column["Shot data: no result"]) == ("2", "1")
     assert column["Ball speed (m/s)"] == "mean 52.30, SD 0.00"
