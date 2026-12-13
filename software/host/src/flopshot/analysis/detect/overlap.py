@@ -669,7 +669,8 @@ def _shading_fit(
             ):
                 converged = True
                 break
-    balls = balls_of(p, shading.sub_grid(shading.SUPERSAMPLE))
+    # The uncertainty with the samples of the last phase (the grid of step 6a in the fine phase).
+    balls = balls_of(p, grid)
     jac, val = jacobian(p, balls)
     res = residuals(val)
     jtw = jac * shading._robust(res)
@@ -681,10 +682,10 @@ def _shading_fit(
         return None
     rms = float(np.sqrt(np.mean(res[used] ** 2)))
     robust_dn = float(1.4826 * np.median(np.abs(res[used])))
-    try:
-        cov = np.linalg.inv(jtj) * rms * rms
-    except np.linalg.LinAlgError:
-        return None
+    # The pseudo-inverse: a sphere that the image does not need (the same image twice, before
+    # the pruning) makes the normal equations singular; its own block is then not finite or
+    # large, and the pruning removes it.
+    cov = np.linalg.pinv(jtj, hermitian=True) * rms * rms
     c, rk = geometry(p)
     d_a, d_b, d_x, d_y = law.derivatives(p[i_ab], p[i_ab + 1], c[:, 0], c[:, 1])
     outlines = []

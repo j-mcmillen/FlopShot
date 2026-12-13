@@ -216,17 +216,19 @@ OVERLAP_MIN_AREA_FACTOR = 1.3
 OVERLAP_N_MAX = 8
 OVERLAP_MISMATCH_MAX = 0.6
 #: Step 12: the smallest step between two ball images (ball diameters) for which a centre is
-#: in the limit of the design; below it see ``balls_in_chain``. The brightness ratio above which
-#: the brighter image of such a pair is the ball at rest (it has the light of 2 flashes or more).
-OVERLAP_STEP_MIN_D = 0.25
+#: in the limit of the design (measured on rendered slow shots: RMS 0.08 px to 0.19 px from 0.4
+#: diameters up, 0.29 px at 0.35 to 0.4, 0.5 px to 4 px below); below it see ``balls_in_chain``.
+#: The brightness ratio above which the brighter image of such a pair is the ball at rest (it
+#: has the light of 2 flashes or more).
+OVERLAP_STEP_MIN_D = 0.4
 OVERLAP_REST_RATIO = 1.5
 #: Step 12: the overlap part of the uncertainty of a centre, relative to ``r``: a base and a
 #: gain with the part of the disc that other discs cover.
-OVERLAP_SIGMA_FRACTION = 0.003
+OVERLAP_SIGMA_FRACTION = 0.002
+OVERLAP_SIGMA_GAIN = 0.004
 #: Step 12: the largest fit ratio of the disc of one image (the residuals of the tee and of the
 #: saturated ball at rest are in the disc of the ball at rest).
 OVERLAP_BALL_RATIO_MAX = 6.0
-OVERLAP_SIGMA_GAIN = 0.006
 #: The boxes for the associate step (``occluder``): the rule of the club head of detector
 #: 1.2.0, 2 ball images or more, confidence 0.5.
 OCCLUDER_MIN_BALL_AREAS = 2.0
@@ -804,13 +806,15 @@ def _needs_overlap_fit(
     search: RegionSearch,
     found: tuple[BallObservation, ...],
 ) -> bool:
-    """Step 12 runs for a region of 2 ball images or more (area) that the observations of
-    steps 4 to 10 do not explain: more than ``MERGED_OUTSIDE_MAX`` x pi r^2 of its pixels are
-    more than ``MERGED_OUTSIDE_PX`` outside each circle (r: the smallest radius of the circles,
-    else ``ball_r_min_px``). Thus a region that steps 4 to 10 explain does not change."""
+    """Step 12 runs for a region of 2 ball images or more (area) if steps 4 to 10 give no
+    observation, give 2 observations or more (a chain of images: step 10 finds the circles
+    through the edges, step 12 fits the images), or do not explain the region: more than
+    ``MERGED_OUTSIDE_MAX`` x pi r^2 of its pixels are more than ``MERGED_OUTSIDE_PX`` outside
+    each circle (r: the smallest radius of the circles). Thus a region of one ball image that
+    steps 4 to 10 explain (a ball and a club head, a ball and its tee) does not change."""
     if region.area_px < OVERLAP_MIN_AREA_FACTOR * math.pi * context.ball_r_min_px**2:
         return False
-    if not found:
+    if len(found) != 1:
         return True
     circles = [(o.x, o.y, o.r) for o in found]
     rest = _outside_pixels(search, region, circles)
@@ -825,13 +829,14 @@ def overlap_sigma_px(
 ) -> tuple[float, float]:
     """Step 12, the uncertainty of the centre and of the radius of one ball image of the fit
     (px): the fit part (inflated by the fit ratio of its disc, as step 7), the model part of
-    step 7, the saturated part of step 7, and the overlap part
+    step 7 without its gain (the fit ratio of an image that others overlap is 2 to 3 also when
+    its centre is right: the sum of the light of two images is not exact in the overlap), the
+    saturated part of step 7, and the overlap part
     ``(OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN x overlap) x r`` (a centre of an image that
     other images cover depends more on the model)."""
     known = math.isfinite(ratio)
-    excess = max(0.0, ratio - 1.0) if known else 0.0
     inflate = max(1.0, ratio) if known else 1.0
-    model = MODEL_SIGMA_FRACTION * ball.r * (1.0 + FIT_RATIO_GAIN * excess)
+    model = MODEL_SIGMA_FRACTION * ball.r
     sat = SATURATION_SIGMA_FRACTION * saturated * ball.r
     part = (OVERLAP_SIGMA_FRACTION + OVERLAP_SIGMA_GAIN * ball.overlap) * ball.r
     centre = math.sqrt((ball.centre_sigma_px * inflate) ** 2 + model**2 + sat**2 + part**2)
