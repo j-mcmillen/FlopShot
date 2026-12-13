@@ -133,6 +133,9 @@ class UiEvents(QObject):
     opengolfsim_status = Signal(object)
     # The firmware update (issue #195): the answer of the core to ReleaseController.
     controller_released = Signal(object)
+    # The live analysis (issue #90): the result of a shot record, or the reason why it has none
+    # (issue #91: the shot data row of the main window; issue #92: the shot browser).
+    analysis_written = Signal(object)
 
 
 #: The class name of each item and its signal. The names of the contract (core/outputs.py);
@@ -162,6 +165,7 @@ SIGNAL_FOR_TYPE: dict[str, str] = {
     "TeeEvent": "tee_event",
     "OpenGolfSimStatus": "opengolfsim_status",
     "ControllerReleased": "controller_released",
+    "AnalysisWritten": "analysis_written",
 }
 
 
@@ -225,6 +229,13 @@ class AppProxy(QObject):
     def session(self) -> Any:
         """``CaptureApp.session`` (read only), or None without a session."""
         return None if self._app is None else self._app.session
+
+    @property
+    def live_analysis(self) -> bool:
+        """True if the app of this session analyses each shot record (``CaptureApp.
+        live_analysis``; the option ``--no-live-analysis`` gives False). False without a
+        session, and for an app that does not tell it."""
+        return bool(getattr(self._app, "live_analysis", False))
 
     @property
     def arm_state(self) -> Any:
