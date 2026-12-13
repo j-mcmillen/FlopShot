@@ -1,0 +1,55 @@
+condition,strobe,plan,distance_m,value,limit,result
+AC1 spread,centre,2+6@1750,0.5,0.0128951,0.35,pass
+AC2 centre bias,centre,2+6@1750,0.5,0.023891,0.1,pass
+AC2 speed bias,centre,2+6@1750,0.5,0.0102234,0.1,pass
+AC1 spread,centre,2+6@1750,0.6,0.00968015,0.35,pass
+AC2 centre bias,centre,2+6@1750,0.6,0.0125728,0.1,pass
+AC2 speed bias,centre,2+6@1750,0.6,0.00692484,0.1,pass
+AC1 spread,centre,2+6@1750,0.7,0.008888,0.35,pass
+AC2 centre bias,centre,2+6@1750,0.7,0.00627004,0.1,pass
+AC2 speed bias,centre,2+6@1750,0.7,0.00624281,0.1,pass
+AC1 spread,centre,2+5@2000,0.5,0.0131264,0.25,pass
+AC2 centre bias,centre,2+5@2000,0.5,0.0210687,0.1,pass
+AC2 speed bias,centre,2+5@2000,0.5,0.0100529,0.1,pass
+AC1 spread,centre,2+5@2000,0.6,0.009685,0.25,pass
+AC2 centre bias,centre,2+5@2000,0.6,0.010083,0.1,pass
+AC2 speed bias,centre,2+5@2000,0.6,0.0054907,0.1,pass
+AC1 spread,centre,2+5@2000,0.7,0.00910972,0.25,pass
+AC2 centre bias,centre,2+5@2000,0.7,0.00504694,0.1,pass
+AC2 speed bias,centre,2+5@2000,0.7,0.00511652,0.1,pass
+AC3 fixture (FX-1),centre,any,0.5,0.0716749,0.320904,pass
+AC3 fixture (FX-1),centre,any,0.6,0.0951872,0.273371,pass
+AC3 fixture (FX-1),centre,any,0.7,0.11724,0.239217,pass
+AC5 ball at rest,centre,2+6@1750,0.5,0.117697,0.239,pass
+AC5 ball at rest,centre,2+6@1750,0.6,0.0240774,0.239,pass
+AC5 ball at rest,centre,2+6@1750,0.7,0.0264021,0.239,pass
+AC5 ball at rest,centre,2+5@2000,0.5,0.101354,0.239,pass
+AC5 ball at rest,centre,2+5@2000,0.6,0.0217968,0.239,pass
+AC5 ball at rest,centre,2+5@2000,0.7,0.0247694,0.239,pass
+AC1 spread,enclosure,2+6@1750,0.5,0.00847297,0.35,pass
+AC2 centre bias,enclosure,2+6@1750,0.5,0.0144218,0.1,pass
+AC2 speed bias,enclosure,2+6@1750,0.5,0.00782934,0.1,pass
+AC1 spread,enclosure,2+6@1750,0.6,0.00727721,0.35,pass
+AC2 centre bias,enclosure,2+6@1750,0.6,0.00717173,0.1,pass
+AC2 speed bias,enclosure,2+6@1750,0.6,0.00703153,0.1,pass
+AC1 spread,enclosure,2+6@1750,0.7,0.00706546,0.35,pass
+AC2 centre bias,enclosure,2+6@1750,0.7,0.00370137,0.1,pass
+AC2 speed bias,enclosure,2+6@1750,0.7,0.00624733,0.1,pass
+AC1 spread,enclosure,2+5@2000,0.5,0.0086213,0.25,pass
+AC2 centre bias,enclosure,2+5@2000,0.5,0.0156791,0.1,pass
+AC2 speed bias,enclosure,2+5@2000,0.5,0.00902531,0.1,pass
+AC1 spread,enclosure,2+5@2000,0.6,0.00703901,0.25,pass
+AC2 centre bias,enclosure,2+5@2000,0.6,0.00785549,0.1,pass
+AC2 speed bias,enclosure,2+5@2000,0.6,0.00683984,0.1,pass
+AC1 spread,enclosure,2+5@2000,0.7,0.00711602,0.25,pass
+AC2 centre bias,enclosure,2+5@2000,0.7,0.00352673,0.1,pass
+AC2 speed bias,enclosure,2+5@2000,0.7,0.0055803,0.1,pass
+AC3 fixture (FX-1),enclosure,any,0.5,0.189447,0.320904,pass
+AC3 fixture (FX-1),enclosure,any,0.6,0.207801,0.273371,pass
+AC3 fixture (FX-1),enclosure,any,0.7,0.216097,0.239217,pass
+AC5 ball at rest,enclosure,2+6@1750,0.5,0.0480762,0.239,pass
+AC5 ball at rest,enclosure,2+6@1750,0.6,0.0250254,0.239,pass
+AC5 ball at rest,enclosure,2+6@1750,0.7,0.00302249,0.239,pass
+AC5 ball at rest,enclosure,2+5@2000,0.5,0.00553843,0.239,pass
+AC5 ball at rest,enclosure,2+5@2000,0.6,0.0372611,0.239,pass
+AC5 ball at rest,enclosure,2+5@2000,0.7,0.00486505,0.239,pass
