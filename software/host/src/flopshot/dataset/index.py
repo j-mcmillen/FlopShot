@@ -1,10 +1,19 @@
 """The index of the data root: the sessions and a summary of each finished record.
 
 The index reads only session.json, shot.json / missed.json, labels.json and the analysis
-result files of a shot record (never the images or the radar data), so that 50 sessions of 500
-records load in a few seconds. It caches each session; ``refresh`` reads one session again and
-parses only the records whose files changed (a new record, a labels.json that the app or the
-editor rewrote, or a new analysis result file). It never writes a file.
+result files of a shot record (never the images or the radar data), so that the first read
+of a large data root stays short. It caches each session; ``refresh`` reads one session again
+and parses only the records whose files changed (a new record, a labels.json that the app or
+the editor rewrote, or a new analysis result file). It never writes a file.
+
+The cost of the read (``tests/bench_dataset_index.py``, 50 sessions of 500 records = 25 000
+records, one read thread; measured on one Linux computer; not measured on Windows):
+
+- The first read: 3.3 s without analysis result files, 5.7 s when each shot record has one
+  result file. Thus the shot data makes the first read approximately 2 times longer. The cost
+  is one more small JSON file for each shot record (approximately 90 microseconds).
+- A ``refresh`` of a session of 500 records that did not change: 13 ms without result files,
+  16 ms with them. The shot data adds one ``scandir`` and one ``stat`` for each shot record.
 
 Shot data (shot record format, sections 12.2 and 12.10; ``flopshot.dataset.analysis_index``):
 

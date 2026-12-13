@@ -350,3 +350,47 @@ def test_report_has_the_shot_data(tmp_path: Path, with_results: list[RecordSumma
     spin = cells[cells.index("Spin rate (rpm)") :]
     assert spin[1:3] == ["0", "4"] and spin[3] == "Spin axis (deg)"  # no mean, no deviation
     assert "mph" not in joined
+
+
+def test_report_chart_of_the_analysis_results_has_the_right_values(tmp_path: Path) -> None:
+    """The chart "Analysis results (shots)" of the report: one bar for each result word, with
+    the count of the session. The four counts are different, so that a value in the wrong
+    row fails."""
+    import re
+
+    s = make_session(tmp_path, "chart")
+    number = 0
+    for changes, count in (({}, 4), (ESTIMATED, 3), ({"result": "failed"}, 2)):
+        for _ in range(count):
+            number += 1
+            add_analysis(add_shot(s, number), **changes)
+    add_shot(s, 10)  # no result
+    add_missed(s, 11)  # not a shot record: not in the chart
+    records = DataIndex(tmp_path).records([s])
+    data = session_stats(records).shot_data
+    assert (data.results_ok, data.results_partial, data.results_failed, data.results_none) == (
+        4,
+        3,
+        2,
+        1,
+    )
+    text = build_report(stats_by_session(records), records)
+    charts = re.findall(r'<svg[^>]*aria-label="Analysis results \(shots\)".*?</svg>', text, re.S)
+    assert len(charts) == 1
+    (chart,) = charts
+    groups = re.findall(r"<g><title>(.*?)</title>(.*?)</g>", chart, re.S)
+    assert [title for title, _ in groups] == ["ok: 4", "partial: 3", "failed: 2", "no result: 1"]
+    shown = []
+    for _title, body in groups:
+        label, value = re.findall(r"<text[^>]*>(.*?)</text>", body)
+        (css,) = re.findall(r'<path class="(\w+)"', body)
+        shown.append((label, int(value), css))
+    assert shown == [
+        ("ok", 4, "pass"),
+        ("partial", 3, "missed"),
+        ("failed", 2, "fail"),
+        ("no result", 1, "s1"),
+    ]
+    # The value text of a longer bar is more to the right: the bars have the same sequence.
+    x = [float(v) for v in re.findall(r'<text x="([\d.]+)" y="\d+">\d+</text>', chart)]
+    assert x == sorted(x, reverse=True) and len(set(x)) == 4
