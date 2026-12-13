@@ -616,7 +616,7 @@ The part also changes with temperature. PLA expands by approximately 68 × 10⁻
 - Positions are `[X, Y, Z]` in the fixture frame of section 4 (+X is the sight line). `aim_offset_deg` is already applied (section 12.2, step 6).
 - A new measurement gives a new `fixture_id`. The app does not change a fixture definition that a session calibration used. The session calibration record (task V3-T10) keeps the `fixture_id` and a copy of the definition.
 - Where the app keeps the file (task V3-T5, pull request #202): `fixture.json` in the calibration store of the app, `<data root>\calibrations\fixture.json` ([camera calibration](calibration.md), section 10.1). The user selects the file of the measured part in the calibration window ("Select fixture file..."). The app checks it (it must be a valid fixture definition) and copies it into the store. The window shows the fixture definition of the store: none, design positions only (`fixture_not_measured`) or measured.
-- Without that file the app does not start a session calibration: the reason is `no_fixture_definition` (section 14.3), and the window tells the user to select the file. The example definition of the program (`DEFAULT_FIXTURE_DEFINITION`, the design positions of section 5.1) is only for the tests and the synthetic data. The app never uses it in place of the file of the user, and the fixture solver never corrects the scale with it.
+- Without that file the session calibration fails with the reason `no_fixture_definition` (section 14.3: the app writes the record and the failed result), and the window tells the user to select the file. The example definition of the program (`DEFAULT_FIXTURE_DEFINITION`, the design positions of section 5.1) is only for the tests and the synthetic data. The app never uses it in place of the file of the user, and the fixture solver never corrects the scale with it.
 
 ### 13.2 Fields
 
@@ -732,7 +732,9 @@ All the limits are first values. The limits of the aim, the level and the distan
 
 Other fail reasons: `ball_missing` (fewer than four balls in one camera, or a ball image at the edge of the image), `saturated` (more than 50 % of the outline points of a ball are in saturated pixels, first value).
 
-The tolerance of the distance (`FIXTURE_DISTANCE_TOL_M`, 2 mm, first value): a fixture that the user places at 0.50 m or 0.70 m exactly gives a fitted distance a little below or above the limit, because of the noise of the fit. Without the tolerance such a placement can fail (the tests of the solver at 0.50 m and 0.70 m need it). The value is not derived from a measured distance uncertainty. Decision for the owner: keep the tolerance, or remove it and tell the user to place the unit inside the limits.
+The tolerance of the distance (`FIXTURE_DISTANCE_TOL_M`, 2 mm, first value): a fixture that the user places at 0.50 m or 0.70 m exactly gives a fitted distance a little below or above the limit, because of the noise of the fit. Without the tolerance such a placement can fail (the tests of the solver at 0.50 m and 0.70 m need it). The value is not derived from a measured distance uncertainty. Decided (owner, 13 December 2026): keep the tolerance.
+
+No fixture definition (owner decision of 13 December 2026): the session calibration is done as for each other fail. The app writes the calibration record (the frames, `link.txt`, `calibration.json` with `fixture_id` empty and no `fixture.json`) and the result with the status `"fail"` and the reason `no_fixture_definition`, and it gives a warning that names the path of the missing file. The ball gate does what it does for each other fail: the state "session calibration" starts when the session calibration starts (the fixture is on the mat), and ends with the presence check or with the button "Leave calibration state" (section 14.6). A fixture file that is not valid is an error of the file: the app does not start the session calibration, and the gate stays as it was.
 
 How the checks examine the position of camera B relative to camera A:
 
@@ -822,10 +824,11 @@ What the app does (pull request #202):
 - **The frames.** At this time the session calibration uses the lit watch frames of the tee watcher of the last 3 s (there are no calibration flashes yet, issue #132). The user must have the tee watch on and the strobe armed, with the fixture on the mat. The app sends no command to the controller for the session calibration. Issues #79 and #132 stay open.
 - **The start of the state.** The core locks the ball gate (the state "session calibration") only after all the checks that can refuse the session calibration: a camera calibration that applies to the cameras, a fixture definition (section 13.1), lit watch frames of the last 3 s, and the image size. A refused session calibration does not change the state.
 - **The end of the state.** The core runs `fixture_presence` on the lit watch frames, with the window of 2 s and 10 frames above. Only `"absent"` ends the state. With the tee watch off, the strobe not armed or dark frames the result is `"unknown"`, and the state stays. The calibration window tells the user what the state waits for and how to leave it.
-- **After a restart.** The state is in `session.json` (`session_calibration_state`, [shot record format](shot-record-format.md), section 6.1). When the app opens the same session again, the state is active again and the core gives a warning. A new session does not get the state of an earlier session: decision for the owner.
+- **After a restart.** The state is in `session.json` (`session_calibration_state`, [shot record format](shot-record-format.md), section 6.1). When the app opens the same session again, the state is active again and the core gives a warning. A new session does not get the state of an earlier session (decided by the owner, 13 December 2026).
 - **A result of an earlier state.** Each start and end of the state has a new number. A presence result for the frames of an earlier state does not end the state.
-- **The button "Leave calibration state".** The calibration window has a button that ends the state without the presence check, for example when the cameras cannot see the mat. The app asks the user first to confirm that the fixture is off the mat. Decision for the owner: keep this button (with the confirmation), or remove it.
-- **The presence rule is not changed** (the 10 frames, the 2 s, at most one ball image near a fixture ball). Decision for the owner: a ball on the tee near the image position of `B1` keeps the result `"present"`. The user must remove the fixture before the next ball is placed.
+- **The button "Leave calibration state".** The calibration window has a button that ends the state without the presence check, for example when the cameras cannot see the mat. The app asks the user first to confirm that the fixture is off the mat. Decided (owner, 13 December 2026): the button stays, with the confirmation.
+- **The presence rule is not changed** (the 10 frames, the 2 s, at most one ball image near a fixture ball). A ball on the tee near the image position of `B1` keeps the result `"present"`; the user must remove the fixture before the next ball is placed. Open follow-up (owner, 13 December 2026): a stricter rule for "fixture absent" comes later, in its own change.
+- **The movement check** after the session calibration uses the reference images and their record (`reference_geometry`: the rotation and the size of each camera) of the result ([vision design](vision-design.md), section 6.8; [shot record format](shot-record-format.md), section 6.5).
 
 ## 15. Limits of the fixture
 
@@ -898,7 +901,7 @@ This document is for right-handed players only. For a left-handed player the uni
 | A method to measure `aim_offset_deg` | Task V3-T3 (#77) |
 | A caliper can reach each pair of balls (section 12.1) | Task V3-T3 |
 | The flash pattern and the exposure of the calibration frames | Task V3-T9 (#132) |
-| The function `fixture_presence` and the statuses of the tee watcher in the state "session calibration" (section 14.6) | Tasks V3-T4 (#78) and V3-T10 (#133) |
+| The function `fixture_presence` and the statuses of the tee watcher in the state "session calibration" (section 14.6). A stricter rule for "fixture absent" (owner, 13 December 2026: a later change) | Tasks V3-T4 (#78) and V3-T10 (#133) |
 | The pointing error of real users (section 9.3) | Task V12-T1 |
 | A constant aim offset or level offset of a session, from the reference data | Issue #145 |
 

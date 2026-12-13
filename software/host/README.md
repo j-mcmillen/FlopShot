@@ -302,7 +302,7 @@ The command `flopshot-calibrate` calibrates the two cameras with a ChArUco board
 
 The result is `camera_calibration_<calibration_id>.json` in the folder (shot record format, section 6.6): a second calculation gives a second file. Its status is `ok`, `warning` or `refused`, with the reasons. Exit status: 0 ok or warning, 3 refused, 1 error of the input (a file, a camera), 2 bad argument, 130 Ctrl+C during the calculation.
 
-- The calibration is provisional unless `--optics final --filters-installed --focus-locked`. Do the calibration again when the infrared filters are installed and the focus is locked.
+- The calibration is provisional unless `--optics final --filters-installed --focus-locked`. The infrared filters are now fitted: with the focus locked, do the calibration with these options to get a final calibration.
 - The calibration is valid only for the rotation of each camera at the pictures. Without `--rotation-a` and `--rotation-b`, `capture` uses the rotation that the capture app stored.
 - Disconnect the USB-C power supply of the strobe board during the camera calibration. The command does not talk to the controller.
 - `--store` (with `solve` or `capture`) also keeps a result that is not refused in the calibration store of the app and makes it the active camera calibration. The calibration window of the app (Tools, Calibration, tab "Camera calibration") does the same from a folder of pictures. The store and the rules for its use: [camera calibration](../docs/calibration.md), section 10.1.
