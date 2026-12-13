@@ -118,7 +118,7 @@ def test_running_session_with_the_simulator(tmp_path: Path, sim_setup: SimSetup)
     csv_path = write_csv([stats], tmp_path / "out" / "stats.csv")
     assert csv_path.read_text("utf-8").count("\n") == 2
     report = write_report([stats], records)
-    assert report.parent == tmp_path / "reports" and report.read_text("utf-8").count("<svg") == 4
+    assert report.parent == tmp_path / "reports" and report.read_text("utf-8").count("<svg") == 5
 
     # Export, both modes.
     copied = export_manifest(records, tmp_path / "export", True)
