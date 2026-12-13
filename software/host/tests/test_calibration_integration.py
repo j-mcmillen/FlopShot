@@ -704,6 +704,7 @@ def test_guard_a_core_test_never_reads_the_store_of_the_user_home(
     assert calls == []
 
 
+@pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 def test_ui_calibration_window_and_status_badge(tmp_path: Path) -> None:
     from ui_rig import UiRig
 
