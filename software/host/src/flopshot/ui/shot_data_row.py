@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
-from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtCore import QEvent, QRect, QSize, Qt
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QFrame, QLayout, QLayoutItem, QVBoxLayout, QWidget
 
@@ -36,6 +36,7 @@ from flopshot.dataset.shotdata import (
     ShotValue,
     no_shot_data,
     shot_data_from_shot,
+    shot_value,
 )
 from flopshot.ui import style
 from flopshot.ui.fit import ElidedLabel, PriorityRow
@@ -419,6 +420,7 @@ class ShotDataRow(QFrame):
             self.tiles[key] = tile
             layout.add(tile, TILE_STRETCH[key])
         self.clear()
+        self._reserve_height()
 
     @property
     def headline(self) -> str:
@@ -434,6 +436,38 @@ class ShotDataRow(QFrame):
         """False when the row shows a record without values: the tiles are hidden, and the
         result text and the reason use all the width of the row."""
         return not any(tile.isHidden() for tile in self.tiles.values())
+
+    def _reserve_height(self) -> None:
+        """Give the row one height for each state: the largest height that the tiles need.
+
+        The height of a tile can change with its texts (without a value, with a measured
+        value, with an estimated value and a low confidence). On the test platform without
+        fonts the difference was 2 pixels, and the rows below moved. Thus the row measures
+        these states one time and keeps the largest height."""
+        samples: tuple[dict[str, Any] | None, ...] = (
+            None,
+            {"value": 1.0, "status": "measured", "confidence": 1.0, "method": "stereo"},
+            {"value": 1.0, "status": "estimated", "confidence": 0.0, "method": "radius"},
+        )
+        layout = self.layout()
+        height = 0
+        for sample in samples:
+            for key, tile in self.tiles.items():
+                value = shot_value(key, sample)
+                tile.show_value(value, value.info.short)
+                tile.ensurePolished()
+            layout.invalidate()
+            height = max(height, layout.sizeHint().height())
+        self.setFixedHeight(height)
+        if self.number is not None and self.entry is not None:
+            self.show_entry(self.number, self.entry)
+        else:
+            self.clear()
+
+    def changeEvent(self, event: QEvent) -> None:  # noqa: N802 (Qt name)
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange) and self.tiles:
+            self._reserve_height()
 
     def clear(self) -> None:
         """No record: each value is ``-``."""
