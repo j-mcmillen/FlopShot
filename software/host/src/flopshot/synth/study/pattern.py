@@ -43,6 +43,7 @@ from flopshot.synth.study.arrangement import BALL_HEIGHT_M, CONVERGE_M, Placemen
 from flopshot.synth.study.estimator import (
     THRESHOLD_ABOVE_BG,
     THRESHOLD_MIN,
+    CentreEstimator,
     background_level,
     estimate_circle,
 )
@@ -465,6 +466,7 @@ def rest_errors(
     psf_sigma_px: float,
     noise_seed: int,
     renderer: Renderer | None = None,
+    estimator: CentreEstimator | None = None,
 ) -> tuple[list[RestError], dict[bool, np.ndarray | None]]:
     """Render one shot with the ball, the tee and the mat (the flashes of ``plan``, the first
     image after the impact 0.75 dt after it), add the lens blur and the noise, and measure the
@@ -474,7 +476,10 @@ def rest_errors(
 
     Second result: for each case, the error of the triangulated position of the ball at rest
     (vision-design.md 8.3: the correction of the sphere image, then the triangulation) in the
-    fixture frame, in metres (None if a camera gave no circle)."""
+    fixture frame, in metres (None if a camera gave no circle).
+
+    ``estimator``: in place of the reference estimator (``None``), with the same arguments
+    (issue #188). An estimator without a sector rule gives the same circle for the two cases."""
     pattern = pattern_around_launch(
         shot.launch_us,
         before=plan.before,
@@ -509,13 +514,11 @@ def rest_errors(
         b = rig.project(cam, (truth.p0_unit_m + down)[None])[0]
         down_deg = math.degrees(math.atan2(b[1] - a[1], b[0] - a[0]))
         for exclude in (False, True):
-            est = estimate_circle(
-                img,
-                (e.x_px, e.y_px),
-                r,
-                exclude_dir_deg=down_deg if exclude else None,
-                exclude_half_deg=60.0,
-            )
+            kwargs = {"exclude_dir_deg": down_deg if exclude else None, "exclude_half_deg": 60.0}
+            if estimator is None:
+                est = estimate_circle(img, (e.x_px, e.y_px), r, **kwargs)
+            else:
+                est = estimator(img, (e.x_px, e.y_px), r, camera=cam, flashes=plan.total, **kwargs)
             out.append(
                 RestError(
                     cam,
