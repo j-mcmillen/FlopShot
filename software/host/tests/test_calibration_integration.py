@@ -298,6 +298,46 @@ def test_the_core_refuses_without_a_fixture_file_and_keeps_the_gate(tmp_path: Pa
     assert rec["fixture_id"] == "fixture-test-store"
 
 
+def test_two_session_calibrations_before_the_jobs_get_two_identifiers(tmp_path: Path) -> None:
+    """Review F3 of #202: two RunSessionCalibration commands before the solve jobs run give
+    two identifiers, two records, two entries in session.json, and nothing is overwritten."""
+    p, cam_cal, fix_fr = _fixture_scene()
+    store_root = tmp_path / "rig" / "calibrations"
+    save_camera_calibration(cam_cal, store_root, active=True)
+    _write_test_fixture(store_root)
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    run = cmd.RunSessionCalibration(
+        level_reference="mat", frames_a=(fix_fr.images["a"],), frames_b=(fix_fr.images["b"],)
+    )
+    rig.core.handle(run)
+    rig.core.handle(run)  # before the first job ran
+    rig.run_jobs()
+    rig.writer.flush()
+
+    cal_dir = rig.session.folder / "calibrations"
+    ids = []
+    for n in (1, 2):
+        rec = json.loads(
+            (cal_dir / f"{n:04d}_calibration" / "calibration.json").read_text(encoding="utf-8")
+        )
+        assert rec["calibration_number"] == n
+        ids.append(rec["session_calibration_id"])
+    assert len(set(ids)) == 2
+    assert all(i.endswith(f"-{n}") for i, n in zip(ids, (1, 2), strict=True))
+    for sc_id, n in zip(ids, (1, 2), strict=True):
+        sc_json = json.loads((cal_dir / f"{sc_id}.json").read_text(encoding="utf-8"))
+        assert sc_json["session_calibration_id"] == sc_id
+        assert sc_json["calibration_number"] == n
+        for cam in ("a", "b"):
+            assert (cal_dir / f"{sc_id}_ref_{cam}.png").is_file()
+    sess_json = json.loads((rig.session.folder / names.SESSION_JSON).read_text(encoding="utf-8"))
+    entries = sess_json["session_calibrations"]
+    assert [e["session_calibration_id"] for e in entries] == ids
+    assert [e["calibration_number"] for e in entries] == [1, 2]
+    assert sess_json["session_calibration_ids"] == ids
+
+
 def test_the_window_shows_the_fixture_file_and_selects_one(tmp_path: Path) -> None:
     from ui_rig import UiRig
 

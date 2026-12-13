@@ -25,7 +25,6 @@ from flopshot.calibration.fixture_solver import (
 from flopshot.calibration.movement import check_movement
 from flopshot.calibration.result import CalibrationMismatch, CalibrationResult
 from flopshot.calibration.store import (
-    allocate_session_calibration_id,
     calibration_root_for,
     default_fixture_file,
     get_active_calibration_result,
@@ -33,6 +32,7 @@ from flopshot.calibration.store import (
     load_fixture_definition,
     save_record_movement,
     save_session_calibration,
+    session_calibration_id_for,
     session_calibration_to_json,
     update_session_calibration_info,
 )
@@ -421,10 +421,13 @@ class CalibrationManager:
             self.publish(text)
             return
 
-        sc_id = allocate_session_calibration_id(self.core.session.folder)
         created_dt = datetime.now(UTC)
         start_iso = _iso_utc(created_dt)
+        # Review F3 of #202: the identifier comes from the calibration number, which the core
+        # allocates here on its thread (never used again in the session), not from a scan for
+        # the files that the solve job writes later.
         cal_num = self.core.session.allocate_calibration()
+        sc_id = session_calibration_id_for(cal_num, created_dt)
 
         cam_records: dict[str, CameraRecord] = {}
         for cam_name, imgs in (("a", fa), ("b", fb)):
@@ -477,7 +480,7 @@ class CalibrationManager:
 
         session_folder = self.core.session.folder
 
-        def job() -> tuple[FixtureSolveResult, int]:
+        def job() -> tuple[FixtureSolveResult, int, FixtureDefinition]:
             res = solve_fixture(
                 fa,
                 fb,
