@@ -43,6 +43,8 @@ of the study for this rig.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from flopshot.synth.camera import (
@@ -86,8 +88,10 @@ _R_UNIT_CAM_B_SOURCE = (
 )
 #: Camera B in the unit frame, metres.
 MEASURED_T_UNIT_CAM_B = (0.2403534747, -0.0024539236, 0.0496171819)
-#: The baseline of the measured unit, metres: the length of ``MEASURED_T_UNIT_CAM_B``.
-MEASURED_BASELINE_M = float(np.linalg.norm(np.array(MEASURED_T_UNIT_CAM_B)))
+#: The baseline of the measured unit, metres: the length of ``MEASURED_T_UNIT_CAM_B``. The
+#: value is in the manifest of the shot sets, thus it comes from exact operations (a correctly
+#: rounded sum and square root): it is the same on each platform.
+MEASURED_BASELINE_M = math.sqrt(math.fsum(v * v for v in MEASURED_T_UNIT_CAM_B))
 
 
 def nearest_rotation(m: np.ndarray) -> np.ndarray:
