@@ -7,6 +7,7 @@ images and few shots, and at most 2 workers.
 
 from __future__ import annotations
 
+import multiprocessing
 import pickle
 from dataclasses import replace
 from pathlib import Path
@@ -50,16 +51,16 @@ def _files(folder: Path) -> dict[str, bytes]:
 
 def test_a_session_with_workers_has_the_bytes_of_one_process(tmp_path: Path) -> None:
     serial = write_session(small_spec(), tmp_path / "serial")
+    # A pool of the caller (``write_session(workers=2)`` makes its own pool: the test of
+    # Ctrl+C below uses it).
     with RenderPool(2) as pool:
         two = write_session(small_spec(), tmp_path / "two", pool=pool)
-        again = write_session(small_spec(), tmp_path / "again", workers=2)
     first = _files(serial.folder)
     assert len([n for n in first if n.endswith(".png")]) == 4
-    for other in (two, again):
-        files = _files(other.folder)
-        assert list(files) == list(first)
-        for name in first:
-            assert files[name] == first[name], name
+    files = _files(two.folder)
+    assert list(files) == list(first)
+    for name in first:
+        assert files[name] == first[name], name
 
 
 def test_the_tasks_of_a_record_do_not_depend_on_the_order() -> None:
@@ -130,3 +131,14 @@ def test_the_command_option_workers() -> None:
     for bad in ("0", "x", "-2"):
         with pytest.raises(SystemExit):
             p.parse_args(["session", "x", "--workers", bad])
+
+
+def test_ctrl_c_in_the_main_process_stops_the_workers(tmp_path: Path) -> None:
+    """A KeyboardInterrupt (Ctrl+C) while the records are written: no worker stays."""
+
+    def stop(_rec: object) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        write_session(small_spec(), tmp_path / "data", on_record=stop, workers=2)
+    assert multiprocessing.active_children() == []
