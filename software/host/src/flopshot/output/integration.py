@@ -452,6 +452,8 @@ class OpenGolfSimBridge:
 
     def _start_output_locked(self, cfg: OpenGolfSimConfig) -> None:
         with self._lock:
+            if self._closed or self._closing:
+                return  # no output starts during the close or after it
             self._generation += 1
             gen = self._generation
         out = self._output_factory(
@@ -465,7 +467,7 @@ class OpenGolfSimBridge:
             on_shot_status=lambda token, text: self._handle_shot_status(token, text, gen),
         )
         with self._lock:
-            if gen != self._generation or self._closed:
+            if gen != self._generation or self._closed or self._closing:
                 retired = True
             else:
                 retired = False
@@ -494,7 +496,9 @@ class OpenGolfSimBridge:
         old_output: OpenGolfSimOutput | None = None
         restart = False
         with self._lock:
-            if self._closed:
+            if self._closed or self._closing:
+                # The bridge closes (``close`` waits for the worker without the lock) or it
+                # is closed: no new output starts.
                 return
             prev = self._config
             same_endpoint = (
@@ -676,13 +680,27 @@ class OpenGolfSimBridge:
         the bridge still takes the outcomes of its shots: a shot in the queue is not sent
         ("output closed"), the shot on its way gets its true outcome if the worker ends in
         ``timeout_s``. A shot that has no outcome after that gets the text that it has no
-        outcome. After ``close``, each status of the output is ignored."""
+        outcome: the bridge does not know if OpenGolfSim got it. After ``close``, each status
+        of the output is ignored.
+
+        During the wait for the worker (without the lock), ``configure`` and the start of an
+        output do nothing, as after ``close``. If the stop of the output raises, the bridge
+        ends closed all the same: the exception is not raised, it is a warning message, and
+        the result is False."""
         with self._lock:
             if self._closed or self._closing:
                 return True
             self._closing = True  # only the outcomes of the shots are taken from now on
             out = self._output
-        stopped = True if out is None else out.close(timeout_s)
+        failure: str | None = None
+        try:
+            stopped = True if out is None else out.close(timeout_s)
+        except Exception as exc:
+            # The bridge ends closed in each case (the state below): a ``close`` that stays
+            # in ``_closing`` ignores each later status and each later ``close``.
+            log.exception("opengolfsim: the stop of the output failed")
+            stopped = False
+            failure = f"OpenGolfSim output did not stop: {exc}."
         with self._lock:
             self._closed = True
             self._generation += 1  # each later status of the output is ignored
@@ -696,7 +714,11 @@ class OpenGolfSimBridge:
                 prefix = f"OpenGolfSim record {rec}" if rec is not None else "OpenGolfSim"
                 if rec is None:
                     self._last_test_shot = entry.outcome(False, text)
-                texts.append(f"{prefix}: {text}.")
+                texts.append(
+                    f"{prefix}: {text}. FlopShot does not know if OpenGolfSim got this shot."
+                )
+            if failure is not None:
+                texts.insert(0, failure)
             if texts:
                 self._last_error = texts[-1]
             self._connected = False

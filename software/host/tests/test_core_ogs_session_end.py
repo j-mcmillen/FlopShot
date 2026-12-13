@@ -262,7 +262,11 @@ def test_the_session_end_is_bounded_when_the_output_cannot_end_its_send(
         assert first.startswith("OpenGolfSim record 1: sent (no acknowledgement)")
     else:
         # The worker does not end in time: the record gets the text that it has no outcome.
-        assert first.startswith("OpenGolfSim record 1: no outcome: the send did not end")
+        # The line tells that the outcome is not known.
+        assert first == (
+            "OpenGolfSim record 1: no outcome: the send did not end before the output closed "
+            "(0.5 s). FlopShot does not know if OpenGolfSim got this shot."
+        )
     assert second == "OpenGolfSim record 2: send failed (not sent): output closed."
     last = rig.of(out.OpenGolfSimStatus)[-1]
     assert last.state == "closed"
