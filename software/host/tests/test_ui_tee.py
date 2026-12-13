@@ -11,12 +11,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QHBoxLayout, QWidget
-from ui_rig import (
-    UiRig,
-    process_events,
-    qapp,
-    qt_objects_end_in_the_ui_thread,  # noqa: F401 (autouse)
-)
+from ui_rig import UiRig, process_events, qapp
 
 from flopshot.core import commands as cmd
 from flopshot.core import outputs as out
@@ -29,6 +24,8 @@ from flopshot.ui.browser_detail import Detail, DetailPanel
 from flopshot.ui.fit import lines_width, wrap_words
 from flopshot.ui.history import RecordSummary
 from flopshot.ui.keys import Action
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 S = 1_000_000_000
 ZONES = {"a": TeeZone(640.0, 400.0, 80.0), "b": TeeZone(600.0, 420.0, 70.0)}

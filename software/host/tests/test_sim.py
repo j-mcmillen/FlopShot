@@ -453,7 +453,7 @@ def test_settings_table() -> None:
 
 def test_replay_sends_the_received_lines_with_timing(make_client: ClientFactory) -> None:
     log = EXAMPLE / "link.log"
-    replay = ReplayServer(log, port=0, speed=10.0)
+    replay = ReplayServer(log, port=0, speed=20.0)
     replay.start()
     assert replay.lines[-1][0] - replay.lines[0][0] == 30_523_311  # us between the lines
     try:
@@ -468,7 +468,9 @@ def test_replay_sends_the_received_lines_with_timing(make_client: ClientFactory)
             got += [i.line for i in drain(c.items) if isinstance(i, LineReceived)]
             time.sleep(0.01)
         assert got == expected
-        assert 2.9 < elapsed < 15.0  # 30.5 s of log at speed 10; a wide upper bound for CI
+        # 30.5 s of log at speed 20: 1.53 s. The lower limit is 95 % of it. The upper limit is
+        # 4.9 times it (the same ratio as with speed 10 and 15 s), for a busy computer.
+        assert 1.45 < elapsed < 7.5
     finally:
         replay.close()
 

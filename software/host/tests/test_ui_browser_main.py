@@ -17,12 +17,14 @@ from browser_fake import FakeData
 from browser_rig import OLD, FakeEditRecordLabels, make_data
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from ui_rig import UiRig, process_events, qt_objects_end_in_the_ui_thread  # noqa: F401 (autouse)
+from ui_rig import UiRig, process_events
 
 from flopshot.core import commands as cmd
 from flopshot.core.outputs import LabelsChanged
 from flopshot.storage.model import Labels
 from flopshot.ui import browser_window as bw
+
+pytestmark = pytest.mark.usefixtures("qt_garbage_ends_in_the_ui_thread")
 
 K = Qt.Key
 RUNNING = Path("fake") / "test"  # the session folder of the fake capture app
