@@ -23,8 +23,9 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any
 
+from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QFont
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QLayout, QLayoutItem, QVBoxLayout, QWidget
 
 from flopshot.dataset.shotdata import (
     ESTIMATED,
@@ -146,6 +147,7 @@ class ShotTile(QFrame):
         self.second_label.setStyleSheet(f"color: {style.MUTED};")
         self.marks_label = _label(MARKS_POINTS)
         side = QWidget()
+        self._side = side
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(0, 0, 0, 0)
         side_layout.setSpacing(0)
@@ -154,7 +156,8 @@ class ShotTile(QFrame):
         side_layout.addWidget(self.second_label)
         side_layout.addStretch(1)
         top = QWidget()
-        # The number gets the width first: in a narrow tile the name and the unit show less.
+        # The number gets the width first, then the name, then the unit and the m/s text: in
+        # a narrow tile the unit and the m/s text show less first.
         row = PriorityRow(top)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
@@ -164,6 +167,16 @@ class ShotTile(QFrame):
         layout.addWidget(top)
         layout.addWidget(self.marks_label)
         self.show_value(None)
+
+    def core_width(self) -> int:
+        """The width in which the tile shows its complete name and its complete number. The
+        unit, the m/s text and the marks can show less in this width: the tooltip of the tile
+        gives all of them. This is not the minimum width of the tile: with very wide fonts,
+        the tile can be narrower, and then the name and the number show less too."""
+        names = (self.name_label, self.number_label)
+        minimum = sum(label.minimumSizeHint().width() for label in names)
+        complete = sum(label.sizeHint().width() for label in names)
+        return self.minimumSizeHint().width() - minimum + complete
 
     @property
     def status(self) -> str:
@@ -187,6 +200,10 @@ class ShotTile(QFrame):
             if value.has_value and value.method:
                 tip += f" (method: {value.method})"
         status = self.status
+        # The height of the tile does not change with its texts: the unit and the m/s text
+        # always have the height of their two lines, also when the m/s text is hidden.
+        lines = (self.unit_label, self.second_label)
+        self._side.setMinimumHeight(sum(label.fontMetrics().height() for label in lines))
         self.number_label.setText(number)
         self.unit_label.setText(unit)
         self.second_label.setText(second)
@@ -199,9 +216,11 @@ class ShotTile(QFrame):
         self.number_label.setStyleSheet(f"color: {STATUS_COLOURS[status]};")
         self.unit_label.setStyleSheet(f"color: {STATUS_COLOURS[status]};")
         self.marks_label.setStyleSheet(f"color: {MARKS_COLOURS[status]};")
-        border = f"1px solid {style.NEUTRAL}"
+        # The border and the padding are 2 pixels together: the size of the tile does not
+        # change with the confidence.
+        border = f"1px solid {style.NEUTRAL}; padding: 1px"
         if self.low_confidence:
-            border = f"2px dashed {LOW_CONFIDENCE_COLOUR}"
+            border = f"2px dashed {LOW_CONFIDENCE_COLOUR}; padding: 0px"
         self.setStyleSheet(
             f"QFrame#shotTile {{ background-color: {style.PANEL}; border: {border}; "
             "border-radius: 4px; }"
@@ -217,6 +236,160 @@ class ShotTile(QFrame):
         )
 
 
+class ShotRowLayout(QLayout):
+    """The layout of the row: the result text at the left, then the tiles.
+
+    When the width is sufficient, each widget gets the part of the width of its stretch
+    (``HEAD_STRETCH``, ``TILE_STRETCH``). When it is not, the texts give way in this order
+    (review R5):
+
+    1. The unit, the m/s text and the marks of the tiles. Each tile becomes narrower, down to
+       the width of its complete name and its complete number (``ShotTile.core_width``). The
+       result text keeps its part of the width.
+    2. The result text. It becomes narrower, down to its minimum width.
+    3. The names and the numbers of the tiles. This occurs only when the fonts are very wide.
+
+    When the tiles are hidden (a record without values), the result text gets all the width.
+    The height of the layout is the same with and without the tiles: the hidden tiles are a
+    part of the height.
+    """
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        #: [item, stretch] in the order of the row. The first item is the result text.
+        self._items: list[list[Any]] = []
+        self._next = 0
+
+    def add(self, widget: QWidget, stretch: int) -> None:
+        """Add ``widget`` at the end of the row."""
+        self._next = stretch
+        self.addWidget(widget)
+
+    # QLayout interface ------------------------------------------------------------------
+
+    def addItem(self, item: QLayoutItem) -> None:  # noqa: N802 (Qt name)
+        self._items.append([item, self._next])
+        self.invalidate()
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:  # noqa: N802 (Qt name)
+        return self._items[index][0] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index: int) -> QLayoutItem | None:  # noqa: N802 (Qt name)
+        if not 0 <= index < len(self._items):
+            return None
+        item = self._items.pop(index)[0]
+        self.invalidate()
+        return item
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802 (Qt name)
+        return Qt.Orientation(0)
+
+    def _shown(self) -> list[list[Any]]:
+        return [entry for entry in self._items if not entry[0].isEmpty()]
+
+    def _size(self, minimum: bool) -> QSize:
+        # The width: the widgets that show. The height: all the widgets, also the hidden
+        # tiles (a hidden widget gives no size through its layout item).
+        def size(widget: QWidget) -> QSize:
+            small = widget.minimumSizeHint()
+            return small if minimum else widget.sizeHint().expandedTo(small)
+
+        m = self.contentsMargins()
+        shown = self._shown()
+        width = sum(size(entry[0].widget()).width() for entry in shown)
+        width += self.spacing() * max(0, len(shown) - 1) + m.left() + m.right()
+        heights = [size(entry[0].widget()).height() for entry in self._items]
+        return QSize(width, max(heights, default=0) + m.top() + m.bottom())
+
+    def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)
+        return self._size(minimum=False)
+
+    def minimumSize(self) -> QSize:  # noqa: N802 (Qt name)
+        return self._size(minimum=True)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 (Qt name)
+        super().setGeometry(rect)
+        m = self.contentsMargins()
+        inner = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        shown = self._shown()
+        if not shown:
+            return
+        free = inner.width() - self.spacing() * (len(shown) - 1)
+        widths = row_widths(
+            free,
+            [entry[1] for entry in shown],
+            [entry[0].minimumSize().width() for entry in shown],
+            [_core_width(entry[0].widget()) for entry in shown],
+        )
+        x = inner.x()
+        for entry, width in zip(shown, widths, strict=True):
+            entry[0].setGeometry(QRect(x, inner.y(), width, inner.height()))
+            x += width + self.spacing()
+
+
+def _core_width(widget: QWidget) -> int:
+    return widget.core_width() if isinstance(widget, ShotTile) else 0
+
+
+def row_widths(free: int, stretch: list[int], minimum: list[int], core: list[int]) -> list[int]:
+    """The widths of the widgets of the row for ``free`` pixels (see ``ShotRowLayout``).
+
+    The first widget is the result text, the others are the tiles. ``stretch``: the part of
+    the width of each widget. ``minimum``: the smallest width of each widget. ``core``: the
+    width that a tile needs for its complete name and number.
+    """
+    count = len(stretch)
+    core = [max(c, low) for c, low in zip(core, minimum, strict=True)]
+    tiles = list(range(1, count))
+    if count == 1:
+        return [max(free, minimum[0])]
+    if free < minimum[0] + sum(core[i] for i in tiles):
+        # Step 3: the result text has its minimum width, and the tiles are narrower than
+        # their core width. Each tile gets its minimum width, then equal parts of the rest.
+        widths = list(minimum)
+        rest = free - sum(widths)
+        todo = [i for i in tiles if widths[i] < core[i]]
+        while rest > 0 and todo:
+            part = max(1, rest // len(todo))
+            for i in list(todo):
+                give = min(part, core[i] - widths[i], rest)
+                widths[i] += give
+                rest -= give
+                if widths[i] >= core[i]:
+                    todo.remove(i)
+                if rest <= 0:
+                    break
+        return widths
+    # Steps 1 and 2: the result text keeps its part of the width while the tiles have their
+    # core width at least.
+    head = min(free * stretch[0] // sum(stretch), free - sum(core[i] for i in tiles))
+    widths = [max(head, minimum[0])] + [0] * len(tiles)
+    rest = free - widths[0]
+    # Each tile gets the part of its stretch. A tile whose part is less than its core width
+    # gets its core width, and the other tiles divide the rest.
+    todo = list(tiles)
+    while todo:
+        total = sum(stretch[i] for i in todo)
+        small = [i for i in todo if rest * stretch[i] < core[i] * total]
+        if not small or total <= 0:
+            break
+        for i in small:
+            widths[i] = core[i]
+            rest -= core[i]
+            todo.remove(i)
+    total = sum(stretch[i] for i in todo)
+    left = rest
+    for i in todo:
+        widths[i] = rest * stretch[i] // total if total > 0 else rest // len(todo)
+        left -= widths[i]
+    if todo:
+        widths[todo[-1]] += left  # the pixels of the rounding
+    return widths
+
+
 class ShotDataRow(QFrame):
     """The row of the five tiles and the result text."""
 
@@ -225,7 +398,7 @@ class ShotDataRow(QFrame):
         self.number: int | None = None
         self.entry: ShotDataEntry | None = None
         self._headline = ""
-        layout = QHBoxLayout(self)
+        layout = ShotRowLayout(self)
         layout.setContentsMargins(4, 0, 4, 0)
         layout.setSpacing(6)
         head = QWidget()
@@ -239,12 +412,12 @@ class ShotDataRow(QFrame):
         head_layout.addWidget(self.headline_label)
         head_layout.addWidget(self.detail_label)
         head_layout.addStretch(1)
-        layout.addWidget(head, HEAD_STRETCH)
+        layout.add(head, HEAD_STRETCH)
         self.tiles: dict[str, ShotTile] = {}
         for key in MAIN_WINDOW_KEYS:
             tile = ShotTile(key)
             self.tiles[key] = tile
-            layout.addWidget(tile, TILE_STRETCH[key])
+            layout.add(tile, TILE_STRETCH[key])
         self.clear()
 
     @property
@@ -256,6 +429,12 @@ class ShotDataRow(QFrame):
     def pending(self) -> bool:
         return self.entry is not None and self.entry.pending
 
+    @property
+    def tiles_shown(self) -> bool:
+        """False when the row shows a record without values: the tiles are hidden, and the
+        result text and the reason use all the width of the row."""
+        return not any(tile.isHidden() for tile in self.tiles.values())
+
     def clear(self) -> None:
         """No record: each value is ``-``."""
         self.number = None
@@ -263,7 +442,12 @@ class ShotDataRow(QFrame):
         self._show(no_shot_data(), NO_RECORD_TEXT, "", style.MUTED)
 
     def show_entry(self, number: int, entry: ShotDataEntry) -> None:
-        """Show the shot data of record ``number``."""
+        """Show the shot data of record ``number``.
+
+        While the analysis runs, the tiles show ``-``: the tiles stay in the row from shot to
+        shot. A record that has no result or a failed result, and thus no value, has no
+        tiles: the reason uses all the width of the row (review R6). The height of the row
+        does not change."""
         self.number = number
         self.entry = entry
         detail = f"#{number:04d}"
@@ -276,16 +460,29 @@ class ShotDataRow(QFrame):
             colour = style.MUTED
         elif data.result == "failed":
             colour = style.LEVEL_COLOURS["error"]
+        reason = data.result in (None, "failed")
         if data.error:
             # The reason is long: it goes in the second line. The tooltip gives all of it.
             headline = replace(data, error=None).headline
-            self._show(data, headline, f"{detail}: {data.error}", colour, data.headline)
+            detail = f"{detail}: {data.error}"
+            self._show(data, headline, detail, colour, data.headline, reason=reason)
             return
         if entry.detail:
             detail += f", {entry.detail}"
-        self._show(data, data.headline, detail, colour)
+        self._show(data, data.headline, detail, colour, reason=reason)
 
-    def _show(self, data: ShotData, headline: str, detail: str, colour: str, tip: str = "") -> None:
+    def _show(
+        self,
+        data: ShotData,
+        headline: str,
+        detail: str,
+        colour: str,
+        tip: str = "",
+        *,
+        reason: bool = False,
+    ) -> None:
+        """``reason``: the record has no result or a failed result (not: no record, and not:
+        the analysis runs)."""
         self._headline = tip or headline
         self.headline_label.setText(headline)
         self.headline_label.setStyleSheet(f"color: {colour};")
@@ -295,6 +492,11 @@ class ShotDataRow(QFrame):
         for key, tile in self.tiles.items():
             value = data.value(key)
             tile.show_value(value, value.info.short)
+        # A reason replaces the tiles only when no tile has a value. A value with the status
+        # "none" in a result that has other values shows "-" in its tile.
+        no_value = not any(data.value(key).has_value for key in self.tiles)
+        for tile in self.tiles.values():
+            tile.setVisible(not (reason and no_value))
 
     def texts(self) -> dict[str, tuple[str, str, str, str]]:
         """For tests: the texts of each tile (``ShotTile.texts``)."""
