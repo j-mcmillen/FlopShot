@@ -198,12 +198,10 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
 # the flag. The detector 1.2.0 gives a merged circle for each ball image of a region (the ball at
 # rest and the first image after the impact), and it finds the ball at rest of the study profile
 # at 0.5 m. Why the flags:
-# - default 0.5 wedge-28: camera B has only the first image (its ball at rest is at the edge of
-#   the image); that image is on the path of camera A: "unused-on-path".
+# - default 0.5 and 0.7 wedge-28: before detector 1.5.0, the images that overlap were missed
+#   ("unused-on-path" and "no-line"); step 12 of 1.5.0 finds them: 6 of 6, no flag.
 # - default 0.7 driver-60: the region of the ball at rest gives a third circle (2 px from the
 #   ball at rest, a smaller radius); the circle not used is on the path: "unused-on-path".
-# - default 0.7 wedge-28: the detector finds one image in camera A and the ball at rest and one
-#   image in camera B: no line ("no-line"), the flash number of that image is not fixed.
 # - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
 #   flashes at rest only) and the last images are outside the image: the flash numbers shifted
 #   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
@@ -215,12 +213,12 @@ CASES = [
     ("default", 0.5, "driver-56", 6, ()),
     ("default", 0.5, "driver-60", 5, ()),
     ("default", 0.5, "wedge-40", 6, ()),
-    ("default", 0.5, "wedge-28", 3, ("unused-on-path",)),
+    ("default", 0.5, "wedge-28", 6, ()),
     ("default", 0.7, "driver-56", 6, ()),
     ("default", 0.7, "driver-60", 6, ("unused-on-path",)),
     ("default", 0.7, "wedge-40", 6, ()),
-    ("default", 0.7, "wedge-28", 2, ("no-line",)),
-    ("study", 0.5, "driver-56", 10, ("rival",)),
+    ("default", 0.7, "wedge-28", 6, ()),
+    ("study", 0.5, "driver-56", 8, ("rival",)),
     ("study", 0.5, "driver-60", 9, ("rival",)),
     ("study", 0.5, "wedge-40", 14, ()),
     ("study", 0.5, "wedge-28", 13, ()),

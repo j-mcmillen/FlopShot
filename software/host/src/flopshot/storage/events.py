@@ -26,6 +26,7 @@ SETTINGS = "settings"
 STATE = "state"
 FAULT = "fault"
 RECORD = "record"
+CALIBRATION = "calibration"
 REPORT = "report"
 ORPHAN_FRAME = "orphan_frame"
 CONTROLLER = "controller"
@@ -37,6 +38,7 @@ EVENT_TYPES = (
     STATE,
     FAULT,
     RECORD,
+    CALIBRATION,
     REPORT,
     ORPHAN_FRAME,
     CONTROLLER,
@@ -113,6 +115,14 @@ class EventLog:
     ) -> dict[str, Any]:
         """``extra``: for example ``recovered=True`` for a record that Session.open completed."""
         return self.append(RECORD, utc, record=number, kind=kind, verdict=verdict, **extra)
+
+    def calibration(
+        self, calibration_number: int, status: str, utc: str | None = None, **extra: Any
+    ) -> dict[str, Any]:
+        """Record completion of a session calibration record (shot record format 6.5)."""
+        return self.append(
+            CALIBRATION, utc, calibration_number=calibration_number, status=status, **extra
+        )
 
     def report(
         self, number: int, report: str, utc: str | None = None, source: str | None = None

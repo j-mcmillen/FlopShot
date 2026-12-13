@@ -3,12 +3,16 @@
     flopshot-benchmark <session folder>... [--out <report folder>] [--records 3-10]
                        [--analysis auto|empty|<module>:<function>]
                        [--write-results | --no-write-results] [--copy-to <folder>]
-                       [--utc <time>]
+                       [--utc <time>] [--calibration-cases]
 
 It does the analysis on each shot record of the sessions, compares each value with
 ``truth.json`` and writes the report (``flopshot.benchmark.report``). Exit status: 0 when the
 report is written (also if a target is not met), 1 when a session cannot be used or a file
 cannot be written, 2 for a bad argument.
+
+``--calibration-cases`` also runs the synthetic cases of the session calibration and of the
+movement check (task V3-T8, ``flopshot.calibration.benchmark.run_calibration_benchmark``) and
+adds ``calibration.csv`` and a table to the report. They take some minutes.
 """
 
 from __future__ import annotations
@@ -98,6 +102,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="the time for the report and for created_utc of the result files, ISO 8601 "
         "(none in the report; the computer time in the result files)",
     )
+    p.add_argument(
+        "--calibration-cases",
+        action="store_true",
+        help="also run the synthetic cases of the session calibration and of the movement "
+        "check (task V3-T8) and add calibration.csv to the report (some minutes)",
+    )
     return p
 
 
@@ -109,6 +119,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"flopshot-benchmark: {exc}", file=sys.stderr)
         return 2
     print(f"Analysis: {analysis.name}. {analysis.note}", flush=True)
+    calibration_rows = None
     try:
         run = run_benchmark(
             args.sessions,
@@ -119,7 +130,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             created_utc=args.utc,
             progress=lambda line: print(line, flush=True),
         )
-        write_report(run, args.out, created_utc=args.utc)
+        if args.calibration_cases:
+            # Imported here: only this option needs the calibration and generator packages.
+            from flopshot.calibration.benchmark import run_calibration_benchmark
+
+            print("Calibration cases (task V3-T8): running.", flush=True)
+            calibration_rows = run_calibration_benchmark()
+        write_report(run, args.out, created_utc=args.utc, calibration_rows=calibration_rows)
     except BenchmarkError as exc:
         print(f"flopshot-benchmark: {exc}", file=sys.stderr)
         return 1
@@ -128,6 +145,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     for line in target_lines(run):
         print(line)
+    if calibration_rows is not None:
+        from flopshot.calibration.benchmark import calibration_lines
+
+        for line in calibration_lines(calibration_rows):
+            print(line)
     print(f"Report: {args.out / REPORT_HTML}")
     return 0
 

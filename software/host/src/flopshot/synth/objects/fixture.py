@@ -63,7 +63,9 @@ CALIBRATION_FLASH_WIDTH_MAX_US = 40
 #: First value of the calibration flash (task V3-T9 selects the pattern).
 CALIBRATION_FLASH_WIDTH_DEFAULT_US = 16
 
-#: The example of calibration-fixture-spec.md section 13.3.
+#: The example of calibration-fixture-spec.md section 13.3. Only for the tests and the
+#: synthetic data: the app never uses it in place of the fixture file of the user, and the
+#: fixture solver never corrects the scale against it (section 13.1; review F1 of #202).
 DEFAULT_FIXTURE_DEFINITION: dict[str, Any] = {
     "format": FORMAT_FIXTURE,
     "format_version": 1,

@@ -115,8 +115,9 @@ log = logging.getLogger(__name__)
 #: rate from the model (task V4-T8). 0.3.0: the club step and the impact time (task V6-T2).
 #: 0.3.1: the spin rate model with the amateur numbers (issue #194).
 #: 0.4.0: the quality flags and the confidence factors (task V4-T5). 0.5.0: the check of the
-#: rival assignments of the flash numbers (issue #231, section 8.8).
-ANALYSIS_VERSION = "0.5.0"
+#: rival assignments of the flash numbers (issue #231, section 8.8). 0.6.0: detector 1.5.0, the
+#: fit of ball images that overlap (issue #100).
+ANALYSIS_VERSION = "0.6.0"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
