@@ -12,6 +12,7 @@ and the outcomes of the output all come during the session end.
 
 from __future__ import annotations
 
+import errno
 import socket
 import threading
 import time
@@ -29,6 +30,7 @@ from flopshot.core import outputs as out
 from flopshot.core.analysis import LiveAnalysis
 from flopshot.core.config import CoreConfig
 from flopshot.output import OpenGolfSimConfig
+from flopshot.output import opengolfsim as ogs
 from flopshot.output.opengolfsim import DEFAULT_PORT
 from flopshot.storage.writer import StorageWriter
 
@@ -47,6 +49,19 @@ def no_receiver() -> Iterator[int]:
         port = int(sock.getsockname()[1])
         assert port != DEFAULT_PORT
         yield port
+
+
+@pytest.fixture
+def refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each connect of the output is refused at once, on each operating system. (A connect to
+    a real local port without a receiver is refused at once on Linux, but on Windows the
+    system tries again for some seconds.) The output opens no connection."""
+
+    def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raise ConnectionRefusedError(errno.ECONNREFUSED, "connection refused")
+
+    monkeypatch.setattr(ogs.OpenGolfSimOutput, "_connect", refuse)  # persistent mode
+    monkeypatch.setattr(ogs.socket, "create_connection", refuse)  # per-shot mode
 
 
 def _config(port: int, *, persistent: bool, timeout_s: float = 1.0) -> OpenGolfSimConfig:
@@ -101,6 +116,15 @@ def _end(rig: Rig) -> float:
         rig.real_writer.close(10.0)  # type: ignore[attr-defined]
 
 
+def _wait(predicate: Any, timeout_s: float) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.01)
+    return bool(predicate())
+
+
 def _ogs_texts(rig: Rig) -> list[str]:
     return [e.text for e in rig.of(out.Message) if e.source == "opengolfsim"]
 
@@ -141,24 +165,56 @@ def test_the_last_shots_of_a_session_give_their_sent_line_and_their_status(
 
 @pytest.mark.parametrize("persistent", [True, False])
 def test_the_last_shots_of_a_session_give_their_not_sent_line_and_their_status(
-    tmp_path: Path, no_receiver: int, persistent: bool
+    tmp_path: Path, no_receiver: int, refused: None, persistent: bool
 ) -> None:
+    """The outcome "not sent" comes at once (``refused``): each of the last records gets the
+    line of its true outcome, and the status agrees."""
     rig = _rig(tmp_path, _config(no_receiver, persistent=persistent))
+    bridge = rig.core.opengolfsim
+    assert bridge is not None
+    if persistent:
+        # The first connect of the worker failed before the shots: the sequence is fixed.
+        assert _wait(lambda: bridge.snapshot().state == "disconnected", 10.0)
     _shots(rig, 2)
     seconds = _end(rig)
     assert [(e.number, e.ok) for e in rig.of(out.AnalysisWritten)] == [(1, True), (2, True)]
     for number in (1, 2):
         (line,) = _lines_of(rig, number)
-        assert line.startswith(f"OpenGolfSim record {number}: send failed (not sent)")
+        assert line.startswith(f"OpenGolfSim record {number}: send failed (not sent): no answer")
     statuses = rig.of(out.OpenGolfSimStatus)
     failed = [s for s in statuses if s.text.startswith("OpenGolfSim record 2: send failed")]
     assert failed and failed[-1].state == "error"
     last = statuses[-1]
     assert last.state == "closed"
     assert last.last_sent_record is None and last.last_sent_shot is None
+    assert last.last_error == _lines_of(rig, 2)[0]
+    assert seconds < 8.0  # the limits of the end are about 1.5 s
+
+
+@pytest.mark.parametrize("persistent", [True, False])
+def test_each_last_record_gets_exactly_one_line_with_a_real_port_without_a_receiver(
+    tmp_path: Path, no_receiver: int, persistent: bool
+) -> None:
+    """A real connect to a local port without a receiver. The time of the refusal depends on
+    the operating system (at once, or after some seconds). In each case the session end is
+    bounded and each of the last records gets exactly one line: its outcome (not sent), or
+    the text that it has no outcome because the send did not end before the output closed.
+    The status agrees with each line."""
+    rig = _rig(tmp_path, _config(no_receiver, persistent=persistent, timeout_s=10.0))
+    _shots(rig, 2)
+    seconds = _end(rig)
+    assert seconds < 6.0  # not the 10 s of a connect
+    statuses = rig.of(out.OpenGolfSimStatus)
+    for number in (1, 2):
+        (line,) = _lines_of(rig, number)
+        prefix = f"OpenGolfSim record {number}: "
+        assert line.startswith((prefix + "send failed (not sent)", prefix + "no outcome: "))
+        # The status that the user sees had this line: as its text or as its last error.
+        assert any(line in (s.text, s.last_error) for s in statuses)
+    last = statuses[-1]
+    assert last.state == "closed"
+    assert last.last_sent_record is None and last.last_sent_shot is None
     assert last.last_error is not None
-    assert last.last_error.startswith("OpenGolfSim record 2: send failed (not sent)")
-    assert seconds < 8.0  # a refused connect is fast; the limits of the end are about 1.5 s
 
 
 def test_a_last_shot_without_a_live_result_gives_its_not_sent_line_and_its_status(
