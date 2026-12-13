@@ -516,7 +516,7 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
 ### Analysis of a recorded session (flopshot-analyse)
 
     uv run flopshot-analyse <session folder> [--records 3-10] [--detector classic]
-                            [--calibration auto|synthetic|none] [--force] [--utc <time>] [--debug]
+                            [--calibration auto|real|synthetic|none] [--force] [--utc <time>] [--debug]
 
 The replay tool (task V4-T6, issue #88). The command does the analysis on each shot record of a recorded session, without the app, and adds an analysis result file to each record: `analysis.json` if the record has no result, else `analysis_<n>.json` (shot record format, section 12). The result has the origin `replay`. The design is in `../docs/vision-design.md`, section 12.4. `python -m flopshot.analysis.cli` is the same command.
 
@@ -525,7 +525,7 @@ The replay tool (task V4-T6, issue #88). The command does the analysis on each s
 | `<session folder>` | One session folder. The command ignores the `.partial` folders. A missed-shot record gets no result. |
 | `--records` | Only these record numbers, for example `3-10` or `1,4,7-9`. Default: all. |
 | `--detector` | The detector of the ball images. Only `classic` (the first detector) at this time. |
-| `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark, else `none`. `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration (the calibration files of Vision 3 do not exist yet); the analysis uses the nominal lens and one camera, the result has `calibration_id` `null`, and the horizontal launch angle has no value. |
+| `--calibration` | `auto` (default): `synthetic` for a session with the synthetic mark (also when its `session.json` names a camera calibration), else `real` when the session names a camera calibration or has session calibrations, else `none`. `real`: the camera calibration of the calibration store and the session calibrations of the session ([camera calibration](../docs/calibration.md), section 10.1). `synthetic`: the values of a perfect calibration from the rig and the geometry of `truth.json` of the synthetic session (never the shot data); the result has `calibration_id` and `session_calibration_id` `"synthetic"`. Only for a synthetic session. `none`: no camera calibration and no session calibration; the analysis uses the nominal lens and one camera, the result has `calibration_id` `null`, and the horizontal launch angle has no value. |
 | `--force` | Add a result also to a record that has a result of the same versions, or a result with versions that cannot be compared. `--force` never adds a file when a result of a newer analysis, or a file of a later `format_version`, is there (section 12.2: an older analysis writes outside the record folder); the line of the record tells why. |
 | `--utc` | The time for `created_utc` of the result files (ISO 8601). Default: the time of the computer when each result is complete. |
 | `--debug` | Show the debug messages and the traceback of each error. Without it, each error is one line: the type and the text of the error. |
