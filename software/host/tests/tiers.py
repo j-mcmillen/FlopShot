@@ -14,26 +14,34 @@ Commands (run them in ``software/host``)::
 
     python tests/tiers.py select --base origin/main            the test files of a change
     python tests/tiers.py select --all --shards 4 --github     all test files, in 4 groups
-    python tests/tiers.py times --junit <file.xml>             makes the lists again
+    python tests/tiers.py times --junit <file.xml> [...]       makes the lists again
     python tests/tiers.py stale --junit <file.xml> [...]       compares the lists with a run
 
 How ``select`` finds the test files of a change:
 
 1. It reads the imports of each Python file of ``src/flopshot`` and of ``tests`` (also the imports
    inside a function). This gives, for each test file, all the modules that it can load.
-2. A changed module selects each test file that can load it. A changed test file selects itself.
-   A changed helper module of ``tests`` selects each test file that imports it. A changed module
-   that no test file can load selects ALL test files.
+2. A changed module selects each test file that can load it. A changed test file selects itself
+   and each test file that imports it. A changed helper module of ``tests`` selects each test
+   file that imports it. A module of ``tests`` that ``conftest.py`` imports counts for each test
+   file. A changed module
+   that no test file can load (also a helper that runs only as a subprocess) selects ALL test
+   files.
 3. A changed file of ``src/flopshot`` that is not a Python file (data of a package), or a
    module that is gone, counts as a change of each module of its folder.
 4. A change that this method cannot follow selects ALL test files: ``flopshot/__init__.py``,
    ``conftest.py``, this module
    and its lists, ``pyproject.toml``, ``uv.lock``, the workflows, the example records of
    ``software/docs/examples``, and each file of ``software/host`` that is not known.
-5. A file out of these folders (documents, firmware, hardware) selects no test.
+5. Each change of ``src/flopshot`` selects the test files of ``SCANS_OF_SRC``: they read all the
+   sources as text (the scans of the safety rules).
+6. A file out of ``software/host`` that a test reads (``READ_BY_TESTS``) selects its test files.
+7. Other files out of these folders (documents, firmware, hardware) select no test.
 
-The method does not see an import by name at run time (``importlib``) or a subprocess. The full
-run of each day finds a fault that the selection did not see.
+Limits of the method. It sees an import by name at run time only when the module name is a
+text constant. It does not see a subprocess, and not the packages above an imported module
+(``_imports`` gives the reason). The full run of each day finds a fault that the selection did
+not see.
 """
 
 from __future__ import annotations
@@ -70,6 +78,19 @@ ALL_PREFIXES = (
     "software/docs/examples/",
     ".github/workflows/host",
 )
+#: Files out of ``software/host`` that tests read (relative to the repository), with their test
+#: files. The path filter of the workflow host.yml has the same paths.
+READ_BY_TESTS = {
+    "software/firmware/main/main.c": ("test_firmware_image.py",),
+    "software/firmware/CMakeLists.txt": ("test_firmware_image.py",),
+    "software/docs/shot-record-format.md": ("test_analysis_result.py",),
+}
+#: Test files that read all the sources of the app as text (the scans of the safety rules). Each
+#: change of ``src/flopshot`` selects them.
+SCANS_OF_SRC = ("test_core_safety.py",)
+#: A test that uses one of these clocks has a time limit or measures a time. It is not a light
+#: test: a time limit fails on a busy computer.
+CLOCKS = ("perf_counter", "perf_counter_ns", "process_time", "thread_time")
 ALL_FILES = (
     "software/host/pyproject.toml",
     "software/host/uv.lock",
@@ -132,11 +153,12 @@ def _modules() -> dict[str, Path]:
 
 
 def _imports(path: Path, name: str, known: dict[str, Path]) -> set[str]:
-    """The known modules that the file imports directly (also inside a function)."""
-    try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-    except (SyntaxError, UnicodeDecodeError):
-        return set()
+    """The known modules that the file imports directly (also inside a function, and a module
+    name of the app as a text constant). The packages above an imported module are not added
+    (``import a.b.c`` also runs ``a/__init__.py``): with them, almost each change selects
+    almost all test files. An import error of such a package shows in the light tier, because
+    pytest imports each test file there."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))  # a file that does not parse: all tests
     is_package = path.name == "__init__.py"
     package = name if is_package else name.rpartition(".")[0]
     found: set[str] = set()
@@ -159,27 +181,45 @@ def _imports(path: Path, name: str, known: dict[str, Path]) -> set[str]:
                     found.add(full)
                 elif base in known:
                     found.add(base)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("flopshot.")
+            and node.value in known
+        ):
+            # A module name as text: an import by name at run time (importlib).
+            found.add(node.value)
     found.discard(name)
     return found
 
 
 @functools.cache
 def dependencies() -> dict[str, frozenset[str]]:
-    """For each test file (its module name): all the modules that it can load."""
+    """For each test file (its module name): the modules that it can load through its imports,
+    and the modules of ``tests`` that ``conftest.py`` imports."""
     known = _modules()
     direct = {name: _imports(path, name, known) for name, path in known.items()}
-    out: dict[str, frozenset[str]] = {}
-    for name in known:
-        if not name.startswith("test_"):
-            continue
+
+    def closure(start: str) -> set[str]:
         seen: set[str] = set()
-        todo = [name]
+        todo = [start]
         while todo:
             for dep in direct.get(todo.pop(), ()):
                 if dep not in seen:
                     seen.add(dep)
                     todo.append(dep)
-        out[name] = frozenset(seen)
+        return seen
+
+    # Each test file can use the fixtures of conftest.py. The modules of tests/ that conftest.py
+    # imports (also inside a fixture: the arm command check of test_core_safety) thus count for
+    # each test file. The modules of the app that conftest.py imports do not: a test file that
+    # uses such a fixture imports the simulated controller and the link itself (review of the
+    # tiers, 12 December 2026), and with them each change of those parts would select all files.
+    shared = {dep for dep in direct.get("conftest", ()) if not dep.startswith("flopshot")}
+    out: dict[str, frozenset[str]] = {}
+    for name in known:
+        if name.startswith("test_"):
+            out[name] = frozenset((closure(name) | shared) - {name})
     return out
 
 
@@ -198,10 +238,14 @@ def select(changed: list[str]) -> tuple[list[str], str]:
         s = p.as_posix()
         if s in ALL_FILES or s.startswith(ALL_PREFIXES):
             return tests, f"all: {s} changed"
+        if s in READ_BY_TESTS:
+            chosen |= set(READ_BY_TESTS[s]) & set(tests)
+            continue
         if not s.startswith("software/host/"):
             continue  # documents, firmware, hardware: no test of the capture app
         rel = PurePosixPath(*p.parts[2:])
         if rel.parts[:2] == ("src", "flopshot"):
+            chosen |= set(SCANS_OF_SRC) & set(tests)
             name = _module_name(REPO / s) if p.suffix == ".py" else None
             if name in known:
                 changed_modules.add(name)
@@ -213,20 +257,24 @@ def select(changed: list[str]) -> tuple[list[str], str]:
                     return tests, f"all: {s} is not in a known package"
                 changed_modules |= mods
         elif rel.parts[:1] == ("tests",) and len(rel.parts) == 2 and p.suffix == ".py":
-            if p.name.startswith("test_"):
-                if p.name in tests:
-                    chosen.add(p.name)
-            else:
-                changed_modules.add(p.stem)
+            # A test file runs itself. Other test files and conftest.py can import it, as they
+            # import a helper module.
+            if p.name in tests:
+                chosen.add(p.name)
+            changed_modules.add(p.stem)
         elif rel.as_posix() == "README.md":
             continue
         else:
             return tests, f"all: {s} is not a known file of the capture app"
     if changed_modules:
-        deps_of = dependencies()
+        try:
+            deps_of = dependencies()
+        except (SyntaxError, UnicodeDecodeError) as exc:
+            return tests, f"all: a file does not parse ({exc})"
         for module in sorted(changed_modules):
             users = {test + ".py" for test, deps in deps_of.items() if module in deps}
-            if not users and module.startswith("flopshot"):
+            if not users and not module.startswith("test_"):
+                # Also a helper of tests/ that runs only as a subprocess.
                 return tests, f"all: no test file imports {module}"
             chosen |= users
     return sorted(chosen), f"{len(changed_modules)} changed modules"
@@ -267,14 +315,35 @@ def _junit(path: Path) -> list[tuple[str, float, bool]]:
     return out
 
 
-def make_lists(junit: Path) -> tuple[list[str], dict[str, float]]:
-    """The light list and the time of each file from a full run."""
+def timed_tests(path: Path) -> frozenset[str]:
+    """The names of the test functions of a test file that use a clock of ``CLOCKS``."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return frozenset()
+    out: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test_"):
+            for sub in ast.walk(node):
+                name = getattr(sub, "attr", None) or getattr(sub, "id", None)
+                if name in CLOCKS:
+                    out.add(node.name)
+                    break
+    return frozenset(out)
+
+
+def make_lists(junit: list[Path]) -> tuple[list[str], dict[str, float]]:
+    """The light list and the time of each file from a full run (one JUnit file or more)."""
     by_file: dict[str, list[tuple[float, str]]] = defaultdict(list)
     totals: dict[str, float] = defaultdict(float)
-    for nodeid, seconds, skipped in _junit(junit):
+    timed: dict[str, frozenset[str]] = {}
+    for nodeid, seconds, skipped in (case for path in junit for case in _junit(path)):
         file = nodeid.partition("::")[0].removeprefix("tests/")
         totals[file] += seconds
-        if not skipped:
+        if file not in timed:
+            timed[file] = timed_tests(TESTS / file)
+        function = nodeid.rpartition("::")[2].partition("[")[0]
+        if not skipped and function not in timed[file]:
             by_file[file].append((seconds, nodeid))
     light: set[str] = set()
     for cases in by_file.values():
@@ -303,6 +372,8 @@ def _cmd_select(args: argparse.Namespace) -> int:
         files, reason = all_test_files(), "all: asked"
     else:
         try:
+            if not args.files and not args.base.strip():
+                raise OSError("no base commit")
             changed = args.files or _git_changed(args.base)
         except (subprocess.CalledProcessError, OSError) as exc:
             # No base to compare with (for example the first push of a branch): all tests.
@@ -330,7 +401,7 @@ def _cmd_select(args: argparse.Namespace) -> int:
 
 
 def _cmd_times(args: argparse.Namespace) -> int:
-    light, totals = make_lists(Path(args.junit))
+    light, totals = make_lists([Path(path) for path in args.junit])
     header = (
         "# The light tests (tests/tiers.py). Made by: python tests/tiers.py times --junit <file>\n"
         "# from a full run. Do not change this file by hand.\n"
@@ -370,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
     sel.add_argument("files", nargs="*", help="changed paths (in place of git)")
     sel.set_defaults(run=_cmd_select)
     tim = sub.add_parser("times", help="make light_tests.txt and test_times.json from a full run")
-    tim.add_argument("--junit", required=True)
+    tim.add_argument("--junit", required=True, nargs="+")
     tim.set_defaults(run=_cmd_times)
     sta = sub.add_parser("stale", help="compare the lists with a full run")
     sta.add_argument("--junit", required=True, nargs="+")

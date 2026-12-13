@@ -23,9 +23,12 @@ jobs:
       matrix: ${{ steps.select.outputs.matrix }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - name: Select all
         id: select
-        run: python3 software/host/tests/tiers.py select --all --shards 4 --github
+        run: python software/host/tests/tiers.py select --all --shards 4 --github
 
   full:
     name: Full (${{ matrix.name }})
@@ -45,7 +48,9 @@ jobs:
       - name: Install
         run: uv sync --locked
       - name: Tests
-        run: uv run pytest ${{ matrix.files }} --junitxml=junit.xml
+        env:
+          FILES: ${{ matrix.files }}
+        run: uv run pytest ($env:FILES -split ' ') --junitxml=junit.xml
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -66,6 +71,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        # Without an artifact (the groups did not start) the issue step must still run.
+        continue-on-error: true
         with:
           path: junit
       - name: The lists of tests/tiers.py against this run

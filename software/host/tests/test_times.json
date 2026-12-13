@@ -104,6 +104,7 @@
  "test_teewatch_review.py": 76.6,
  "test_teewatch_robust.py": 2.4,
  "test_teewatch_watcher.py": 14.8,
+ "test_tiers.py": 26.5,
  "test_ui_app.py": 6.0,
  "test_ui_arm_recheck.py": 4.6,
  "test_ui_bridge.py": 8.1,

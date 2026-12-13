@@ -18,9 +18,35 @@ def all_files() -> list[str]:
 
 def test_a_document_or_the_firmware_selects_no_test() -> None:
     files, _ = tiers.select(
-        ["software/docs/vision-design.md", "software/firmware/main/main.c", "README.md"]
+        ["software/docs/vision-design.md", "software/firmware/main/strobe.c", "README.md"]
     )
     assert files == []
+
+
+@pytest.mark.parametrize(("path", "tests"), sorted(tiers.READ_BY_TESTS.items()))
+def test_a_file_out_of_the_app_that_a_test_reads_selects_that_test(
+    path: str, tests: tuple[str, ...], all_files: list[str]
+) -> None:
+    """The file exists, its name is in the text of each of its test files, and it selects them."""
+    assert (tiers.REPO / path).is_file()
+    for name in tests:
+        assert name in all_files
+        assert Path(path).name in (tiers.TESTS / name).read_text(encoding="utf-8")
+    files, _ = tiers.select([path])
+    assert files == sorted(tests)
+
+
+def test_the_workflow_starts_for_each_file_that_a_test_reads() -> None:
+    workflow = (tiers.REPO / ".github" / "workflows" / "host.yml").read_text(encoding="utf-8")
+    for path in tiers.READ_BY_TESTS:
+        assert workflow.count(f'- "{path}"') == 2, path  # pull_request and push
+
+
+def test_each_change_of_the_app_selects_the_scans_of_the_sources() -> None:
+    """``test_core_safety`` reads each source file as text (the arm command, the data key)."""
+    for path in ("src/flopshot/analysis/fit.py", "src/flopshot/ui/a_new_module.py"):
+        files, _ = tiers.select([HOST + path])
+        assert "test_core_safety.py" in files, path
 
 
 @pytest.mark.parametrize(
@@ -47,6 +73,88 @@ def test_a_change_that_the_imports_do_not_show_selects_all_tests(
 def test_a_changed_test_file_selects_itself() -> None:
     files, _ = tiers.select([HOST + "tests/test_tiers.py"])
     assert files == ["test_tiers.py"]
+
+
+def test_a_changed_test_file_selects_the_test_files_that_import_it() -> None:
+    files, _ = tiers.select([HOST + "tests/test_storage_factory.py"])
+    users = [
+        name
+        for name in tiers.all_test_files()
+        if name != "test_tiers.py"
+        and "from test_storage_factory import" in (tiers.TESTS / name).read_text(encoding="utf-8")
+    ]
+    assert users, "no test file imports test_storage_factory: select another file for this test"
+    assert {"test_storage_factory.py", *users} <= set(files)
+
+
+def test_a_test_file_that_conftest_imports_selects_all_tests(all_files: list[str]) -> None:
+    """A fixture of ``conftest.py`` imports the arm command check of ``test_core_safety``.
+    Each test file can use that fixture."""
+    assert "from test_core_safety import" in (tiers.TESTS / "conftest.py").read_text(
+        encoding="utf-8"
+    )
+    files, _ = tiers.select([HOST + "tests/test_core_safety.py"])
+    assert files == all_files
+
+
+def test_a_helper_that_no_test_file_imports_selects_all_tests(all_files: list[str]) -> None:
+    """``fit_without_fonts.py`` runs only as a subprocess of a test."""
+    assert "fit_without_fonts" not in {
+        dep for deps in tiers.dependencies().values() for dep in deps
+    }
+    files, reason = tiers.select([HOST + "tests/fit_without_fonts.py"])
+    assert files == all_files, reason
+
+
+def test_the_imports_of_a_file(tmp_path: Path) -> None:
+    """Absolute and relative imports, an import in a function, and a module name as text."""
+    known = {
+        name: tmp_path / "x.py"
+        for name in (
+            "flopshot.a",
+            "flopshot.a.b",
+            "flopshot.a.c",
+            "flopshot.a.d",
+            "flopshot.e",
+            "flopshot.e.f",
+            "flopshot.g",
+            "flopshot.h",
+            "helper",
+        )
+    }
+    source = tmp_path / "b.py"
+    source.write_text(
+        "import os\n"
+        "import flopshot.g as g\n"
+        "import helper\n"
+        "from . import c\n"
+        "from .d import name\n"
+        "from ..e import f\n"
+        "from .. import not_a_module\n"
+        "def later():\n"
+        "    import importlib\n"
+        "    return importlib.import_module('flopshot.h')\n",
+        encoding="utf-8",
+    )
+    assert tiers._imports(source, "flopshot.a.b", known) == {
+        "flopshot.g",
+        "helper",
+        "flopshot.a.c",
+        "flopshot.a.d",
+        "flopshot.e.f",
+        "flopshot.h",
+    }
+    init = tmp_path / "__init__.py"
+    init.write_text("from .b import x\nfrom . import c\n", encoding="utf-8")
+    assert tiers._imports(init, "flopshot.a", known) == {"flopshot.a.b", "flopshot.a.c"}
+
+
+def test_a_file_that_does_not_parse_is_an_error(tmp_path: Path) -> None:
+    """``select`` then gives all test files: a file without its imports gives too few tests."""
+    bad = tmp_path / "bad.py"
+    bad.write_text("def (:\n", encoding="utf-8")
+    with pytest.raises(SyntaxError):
+        tiers._imports(bad, "flopshot.bad", {})
 
 
 def test_a_changed_helper_of_the_tests_selects_the_files_that_import_it(
@@ -145,7 +253,7 @@ def test_the_lists_from_a_run(tmp_path: Path) -> None:
     )
     junit = tmp_path / "run.xml"
     junit.write_text(f"<testsuites><testsuite>{body}</testsuite></testsuites>", encoding="utf-8")
-    light, totals = tiers.make_lists(junit)
+    light, totals = tiers.make_lists([junit])
     assert light == [
         "tests/test_a.py::test_fast",
         "tests/test_b.py::TestC::test_1[x]",
@@ -154,3 +262,67 @@ def test_the_lists_from_a_run(tmp_path: Path) -> None:
     ]
     assert totals == {"test_a.py": 3.0, "test_b.py": 1.8, "test_c.py": 2.0}
     assert json.loads(json.dumps(totals)) == totals
+
+
+def test_a_test_that_measures_a_time_is_not_a_light_test(tmp_path: Path) -> None:
+    source = tmp_path / "test_x.py"
+    source.write_text(
+        "import time\n"
+        "from time import perf_counter\n"
+        "def test_limit():\n"
+        "    t0 = time.perf_counter()\n"
+        "    assert time.perf_counter() - t0 < 1\n"
+        "def test_limit_2():\n"
+        "    assert perf_counter() > 0\n"
+        "def test_timeout():\n"
+        "    end = time.monotonic() + 5\n"
+        "class TestC:\n"
+        "    def test_cpu(self):\n"
+        "        time.process_time()\n",
+        encoding="utf-8",
+    )
+    assert tiers.timed_tests(source) == {"test_limit", "test_limit_2", "test_cpu"}
+    light = tiers.light_ids()
+    for name in tiers.all_test_files():
+        timed = tiers.timed_tests(tiers.TESTS / name)
+        used = {
+            nodeid
+            for nodeid in light
+            if nodeid.startswith(f"tests/{name}::")
+            and nodeid.rpartition("::")[2].partition("[")[0] in timed
+        }
+        assert not used, name
+
+
+@pytest.mark.parametrize(
+    ("arguments", "count", "groups"),
+    [
+        (["software/docs/vision-design.md"], 0, 0),
+        ([HOST + "tests/test_tiers.py"], 1, 1),
+        ([HOST + "uv.lock"], None, 4),
+        (["--base", ""], None, 4),
+        (["--all"], None, 4),
+    ],
+)
+def test_the_outputs_for_the_workflow(
+    arguments: list[str],
+    count: int | None,
+    groups: int,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    all_files: list[str],
+) -> None:
+    """No changed test gives the count 0 and an empty matrix (the workflow then has no job
+    "changed"). No base commit gives all test files."""
+    output, summary = tmp_path / "output", tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert tiers.main(["select", "--shards", "4", "--github", *arguments]) == 0
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    matrix = json.loads(values["matrix"])
+    assert int(values["count"]) == (len(all_files) if count is None else count)
+    assert len(matrix) == groups
+    named = sorted(name for entry in matrix for name in entry["files"].split())
+    assert len(named) == int(values["count"])
+    assert all(name.startswith("tests/test_") and " " not in name for name in named)
+    assert summary.read_text(encoding="utf-8").startswith("Selected: ")

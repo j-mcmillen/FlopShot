@@ -13,12 +13,20 @@ on:
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "software/docs/shot-record-format.md"
+      - "software/firmware/main/main.c"
+      - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
   push:
     branches: [main]
     paths:
       - "software/host/**"
       - "software/docs/examples/**"
+      # Files out of software/host that tests read (READ_BY_TESTS of tests/tiers.py).
+      - "software/docs/shot-record-format.md"
+      - "software/firmware/main/main.c"
+      - "software/firmware/CMakeLists.txt"
       - ".github/workflows/host.yml"
 
 permissions:
@@ -36,13 +44,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # The version of the app (pyproject.toml, requires-python): tiers.py parses its sources.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - name: Select
         id: select
         env:
           # A pull request: the changes against its base branch. A push to main: the changes of
           # the push. Without a commit to compare with, tiers.py selects all test files.
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
-        run: python3 software/host/tests/tiers.py select --base "$BASE" --shards 4 --github
+        run: python software/host/tests/tiers.py select --base "$BASE" --shards 4 --github
 
   light:
     name: Light (lint, format, light tests)
@@ -84,7 +96,10 @@ jobs:
       - name: Install
         run: uv sync --locked
       - name: Tests of the selected files
-        run: uv run pytest ${{ matrix.files }}
+        env:
+          FILES: ${{ matrix.files }}
+        # The file names have no spaces: the split gives one argument for each file.
+        run: uv run pytest ($env:FILES -split ' ')
 
   checks:
     name: checks

@@ -848,7 +848,7 @@ With small images (`--scale 0.25`) the analysis gives most values with the statu
 
 | Tier | Command | What it runs | When |
 | --- | --- | --- | --- |
-| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and at least the 3 fastest tests of each test file. Approximately 2000 tests. | During the work, and for each push of a pull request (GitHub, mandatory). |
+| Light | `uv run pytest -m light` | The fast tests: each test that took less than 0.2 s in the full run that made the list, and the 3 fastest tests of each test file if they took less than 1 s. A test that measures a time (a time limit fails on a busy computer) is not a light test. Approximately 2000 tests. Some test files have only slow tests and thus no light test. | During the work, and for each push of a pull request (GitHub, mandatory). |
 | Changed | `uv run pytest` with the files that the command below prints | All tests of each test file that can see a changed file. | Before a pull request is ready, and for each push of a pull request (GitHub, in up to 4 groups at the same time). |
 | Full | `uv run pytest` | All tests. | Each day on `main` (GitHub, workflow "Capture app full tests"), and by hand when a change is wide. |
 
@@ -856,14 +856,16 @@ The test files of the changes of your branch against `main`:
 
     uv run python tests/tiers.py select --base origin/main
 
-The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). A change of a document selects no test. The top of `tests/tiers.py` gives the complete rules.
+The command prints the test files on one line. Give that line to `uv run pytest`. It reads the imports of each file of `src/flopshot` and of `tests`: a changed module selects each test file that can load it, directly or through other modules. Each change of `src/flopshot` also selects `test_core_safety.py`, which reads all the sources (the scans of the safety rules). A change that it cannot follow selects all test files (`conftest.py`, `pyproject.toml`, `uv.lock`, the example records, the workflow). Three files out of this folder that tests read select their test files: `software/docs/shot-record-format.md`, and `main/main.c` and `CMakeLists.txt` of the firmware. Other documents select no test. The top of `tests/tiers.py` gives the complete rules.
 
-The selection does not see an import by name at run time or a subprocess. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
+The selection does not see a subprocess, and it sees an import by name at run time only when the module name is a text constant. The full run of each day finds such a fault. When it fails, the workflow opens the issue "Capture app: the full test run failed".
 
 The lists of the tiers are `tests/light_tests.txt` (the light tests) and `tests/test_times.json` (the time of each test file, for the groups). Do not change them by hand. Make them again after a change that adds or removes many tests, or that changes the time of tests:
 
     uv run pytest --junitxml=full.xml
     uv run python tests/tiers.py times --junit full.xml
+
+The command also takes more than one file: the 4 files `junit.xml` of a full run on GitHub (the artifacts `junit-0` to `junit-3` of the workflow "Capture app full tests").
 
 A new test is not a light test until the lists are made again. It runs in the tier "Changed" of its pull request, because its test file is a changed file. The report of the full run of each day lists the light tests that became slow and the test files without a light test.
 
