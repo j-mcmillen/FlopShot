@@ -26,7 +26,14 @@ from flopshot.analysis.types import StatusCause
 from flopshot.benchmark import vision4
 from flopshot.benchmark import vision4_cli as cli
 from flopshot.benchmark.compare import RecordOutcome, compare_record
-from flopshot.benchmark.interface import BallPositions, Quality, QualityFlag, Result, ShotValue
+from flopshot.benchmark.interface import (
+    BallPositions,
+    Quality,
+    QualityFlag,
+    Result,
+    ShotValue,
+    ambiguous_reasons,
+)
 from flopshot.benchmark.vision4 import (
     ALL_FULL,
     KEYS,
@@ -404,6 +411,24 @@ def test_the_check_of_the_flash_count_of_the_full_run() -> None:
         "0.70 m" in x.text for x in lines if x.rule == "3"
     )
     assert [x.rule for x in lines if not x.ok] == ["4"]
+    # One number of shots for "2 of 100" in the check and in the table (review of pull request
+    # #264, F2): a cell with 40 shots permits 0, and the text gives the real count.
+    cut = [
+        s
+        for s in _with_reasons(cell, ["rival", "rival"])
+        if (s.profile, s.distance_m, s.set_name) != cell or s.record <= 40
+    ]
+    lines = check(cut, "full")
+    line = next(x for x in lines if x.rule == "3" and name in x.text)
+    assert not line.ok
+    assert line.text == f"{name}: the flash count is a cause in 2 of 40 shots, 0 permitted"
+    assert not lines[0].ok  # rule 0: the cell is not complete
+    report = markdown(cut, {"part": "full"}, data_folder="data")
+    assert "| `study` | 0.5 m | `full-wedges` | 40 | 2 | 2 | 0 | 0 | 0 | 0 | fail |" in report
+    assert (
+        'The flash count as a cause (issue #231, section 6): 11 of 12 rows at 0.5 m obey "2 of '
+        '100 or fewer" (the largest count of a row: 2).'
+    ) in report
     # The ``ci`` part has no rule for the flash count (2 shots for each cell).
     assert "3" in [x.rule for x in check(_ci_shots(), "ci")]  # its rule 3 is reading (b)
     assert not any("flash count" in x.text for x in check(_ci_shots(), "ci"))
@@ -494,6 +519,25 @@ def test_a_file_without_the_reasons_can_be_read_and_does_not_pass_the_rule() -> 
     report = markdown(back, {"part": "full"}, data_folder="data")
     assert "The data table has no column `ambiguous_reasons`" in report
     assert "| `study` | 0.5 m | `full-irons` | 100 | 1 | 0 | 0 | 0 | 0 | 1 | not known |" in report
+    assert (
+        'The flash count as a cause (issue #231, section 6): 11 of 12 rows at 0.5 m obey "2 of '
+        '100 or fewer"; rows with reasons that are not known: 1.'
+    ) in report
+
+
+def test_a_file_with_the_column_and_a_short_row_is_refused() -> None:
+    # Review of pull request #264, F3: the header has the column, a row does not have the
+    # field. Read as "not known", it would be written again as "no reason".
+    shots = _with_reasons(("study", 0.5, "full-irons"), ["rival"])[:4]
+    rows = shots_csv(shots).splitlines()
+    assert read_shots_csv("\n".join(rows) + "\n") == shots
+    rows[2] = rows[2].rsplit(",", 1)[0]
+    with pytest.raises(ValueError, match="line 3: the row is shorter than the header"):
+        read_shots_csv("\n".join(rows) + "\n")
+    # A row with an empty field is "no reason", and a file without the column is read.
+    assert rows[3].endswith(",")
+    old = "\n".join(r.rsplit(",", 1)[0] for r in shots_csv(shots).splitlines()) + "\n"
+    assert [s.reasons for s in read_shots_csv(old)] == [None] * 4
 
 
 # ---------------------------------------------------------------- tables
@@ -644,6 +688,8 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
         "| `study` | 0.5 m | `full-driver` | 2 | 0 | 0 | 0 | 0 | 0 | 0 | pass |",
         '**Result:** reading (b) obeys "95 of 100" in 23 of 24 rows of the "Complete when" '
         "(reading (a): 23 of 24). Shots with a `measured` value outside its limit: 0.",
+        'The flash count as a cause (issue #231, section 6): 12 of 12 rows at 0.5 m obey "2 of '
+        '100 or fewer" (the largest count of a row: 0).',
     ):
         assert part in text, part
 
@@ -696,6 +742,49 @@ def test_shot_of_takes_the_rows_of_compare() -> None:
             seed=11,
         ).reasons
         == ""
+    )
+
+
+def test_shot_of_gives_no_reason_for_a_shot_with_an_analysis_error() -> None:
+    # Review of pull request #264, F5: a shot without a result has "" (no reason), not None
+    # (not known): the file has no form for "not known" in one row, and the shot is in no
+    # class of the count. With None, a file of such shots only would lose the column.
+    truth = {"shot": {"ball_speed_mps": 50.0, "vla_deg": 10.0, "hla_deg": -2.0}}
+    o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.5, truth, None, "boom")
+    s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
+    assert s.analysis_error == "boom" and s.reasons == "" and s.reason_class() == ""
+    text = shots_csv([s])
+    assert text.splitlines()[0].endswith(",inside_b,ambiguous_reasons")
+    assert read_shots_csv(text) == [s]
+
+
+def test_the_reasons_of_a_result_of_an_odd_form() -> None:
+    # Review of pull request #264, F4 and F5: only a tuple, a list, a set or a frozenset of
+    # texts gives names.
+    def of(value: object) -> tuple[str, ...]:
+        return ambiguous_reasons(SimpleNamespace(ambiguous_reasons=value))
+
+    assert of(("rival", "unused-on-path")) == ("rival", "unused-on-path")
+    assert of(["rival"]) == ("rival",)
+    assert of({"rival", "no-line"}) == ("no-line", "rival")
+    assert of(frozenset({"rival"})) == ("rival",)
+    assert of(()) == () and ambiguous_reasons(None) == () and ambiguous_reasons(object()) == ()
+    # One text is not a sequence of names: not ("r", "i", "v", "a", "l").
+    assert of("rival") == ()
+    for odd in (7, 1.5, b"rival", {"rival": 1}, (None, 1), ("rival", 1), lambda: ("rival",)):
+        assert of(odd) == (), odd
+    # A name with white space cannot become two names in the CSV field; an empty name is
+    # dropped.
+    assert of(("rival", "no line", " a\tb ", "", "  ")) == ("rival", "no_line", "a_b")
+    truth = {"shot": {"ball_speed_mps": 50.0, "vla_deg": 10.0, "hla_deg": -2.0}}
+    result = SimpleNamespace(ambiguous_reasons=("rival", "launch at flash"))
+    o = RecordOutcome("full-irons-study", "sess", "id", 3, "7i", 0.5, truth, result)
+    s = shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11)
+    assert s.reasons == "rival launch_at_flash" and read_shots_csv(shots_csv([s])) == [s]
+    # A value of an odd form does not stop the job of the session.
+    o = replace(o, result=SimpleNamespace(ambiguous_reasons=7))
+    assert (
+        shot_of(o, compare_record(o), profile="study", set_name="full-irons", seed=11).reasons == ""
     )
 
 

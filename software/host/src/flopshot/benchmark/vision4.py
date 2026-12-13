@@ -399,6 +399,9 @@ def shot_of(
         causes="" if result is None else cause_names(result),
         analysis_error=outcome.error or "",
         values=values,
+        # A shot with an analysis error has no result: "" (no reason), not None (not known).
+        # ``shots.csv`` has no form for "not known" in one row of a file that has the column,
+        # and such a shot has no causes, thus it is in no class of ``Shot.reason_class``.
         reasons="" if result is None else " ".join(ambiguous_reasons(result)),
     )
 
@@ -487,9 +490,20 @@ def shots_csv(shots: Iterable[Shot]) -> str:
 def read_shots_csv(text: str) -> list[Shot]:
     """The shots of a file of ``shots_csv`` (the report can be made again from the file). A
     file of before issue #231 has no column ``ambiguous_reasons``: its shots have ``reasons``
-    None (not known)."""
+    None (not known).
+
+    If the header has the column, each row must have the field: a row that is shorter than
+    the header raises ``ValueError``. Without this rule, the reasons of such a row would be
+    "not known" in a file that has the column, and ``shots_csv`` would write them again as
+    "no reason"."""
     out = []
-    for row in csv.DictReader(io.StringIO(text)):
+    reader = csv.DictReader(io.StringIO(text))
+    for row in reader:
+        if REASONS_COLUMN in row and row[REASONS_COLUMN] is None:
+            raise ValueError(
+                f"shots.csv line {reader.line_num}: the row is shorter than the header (no "
+                f"field {REASONS_COLUMN})"
+            )
         values = {
             k: Value(
                 _num(row[f"{k}_truth"] or None),
@@ -887,7 +901,9 @@ class CountCauseRow:
 
     @property
     def allowed(self) -> int:
-        """The largest ``rival`` of the rule "2 of 100 or fewer" for the shots of the cell."""
+        """The largest ``rival`` of the rule "2 of 100 or fewer" for the shots of the cell
+        (the shots that the cell has, not the count of the part). The table of the report and
+        rule 3 of ``check`` use this one number."""
         return self.shots * COUNT_CAUSE_MAX_PER_100 // 100
 
 
@@ -1035,17 +1051,21 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     rule "95 of 100" (the "Complete when" of Vision 4); rule 3 (the "Complete when" of issue
     #231), in each milestone set at each profile and at 0.5 m (``COUNT_CAUSE_DISTANCES_M``)
     the count of the flashes at rest is the cause of a failed shot (``Shot.count_cause``) in
-    2 of 100 shots or fewer. A cell with a shot whose reasons are not known (a file of before
+    2 of 100 shots or fewer (``CountCauseRow.allowed``, from the shots that the cell has: the
+    same number as in the table of the report; rule 0 checks that a cell has all its shots).
+    A cell with a shot whose reasons are not known (a file of before
     issue #231) does not pass rule 3: the rule cannot be checked.
 
     Rule 4 (the "Complete when" of issue #241), in each milestone set at each profile and at
     0.7 m (``IMAGE_CAUSE_DISTANCES_M``): ``radius_contradiction`` and ``few_ball_images``
     together are a cause of a failed shot of the two cameras (``Shot.image_cause``) in 2 of
-    100 shots or fewer.
+    100 shots or fewer (``ImageCauseRow.allowed``, from the shots that the cell has, as rule
+    3).
 
-    The ``ci`` part has no rule 3 and no rule 4 of this kind: a cell has 2 shots, and "2 of
-    100" of 2 shots is 0 shots, so one shot would decide. Its rule 3 (reading (b) of all the
-    shots) finds such a shot too.
+    The ``ci`` part has no rule for the flash count and no rule for these causes: a cell has 2
+    shots, and "2 of 100" of 2 shots is 0 shots, so one shot would decide. Rule 3 of the ``ci``
+    part is another rule (reading (b) of all the shots, above). It counts such a shot, because
+    the shot has an ``estimated`` value.
     """
     if part not in PARTS:
         raise ValueError(f"unknown part {part!r}")
@@ -1110,8 +1130,6 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
     for profile in PROFILES:
         for d in COUNT_CAUSE_DISTANCES_M:
             for name in MILESTONE_SETS:
-                n = want.get(name, 0)
-                allowed = n * COUNT_CAUSE_MAX_PER_100 // 100
                 c = count_rows.get((profile, _mm(d), name))
                 if c is None:
                     lines.append(CheckLine("3", False, f"{profile} {d:.2f} m {name}: no shots"))
@@ -1125,15 +1143,13 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
                 else:
                     text = (
                         f"{profile} {d:.2f} m {name}: the flash count is a cause in {c.rival} "
-                        f"of {n} shots, {allowed} permitted"
+                        f"of {c.shots} shots, {c.allowed} permitted"
                     )
-                lines.append(CheckLine("3", c.rival <= allowed and not c.not_known, text))
+                lines.append(CheckLine("3", c.rival <= c.allowed and not c.not_known, text))
     image_rows = {(r.profile, _mm(r.distance_m), r.set_name): r for r in image_cause_rows(full)}
     for profile in PROFILES:
         for d in IMAGE_CAUSE_DISTANCES_M:
             for name in MILESTONE_SETS:
-                n = want.get(name, 0)
-                allowed = n * IMAGE_CAUSE_MAX_PER_100 // 100
                 i = image_rows.get((profile, _mm(d), name))
                 if i is None:
                     lines.append(CheckLine("4", False, f"{profile} {d:.2f} m {name}: no shots"))
@@ -1141,9 +1157,9 @@ def check(shots: Sequence[Shot], part: str) -> list[CheckLine]:
                 lines.append(
                     CheckLine(
                         "4",
-                        i.total <= allowed,
+                        i.total <= i.allowed,
                         f"{profile} {d:.2f} m {name}: radius_contradiction or few_ball_images "
-                        f"is a cause in {i.total} of {n} shots, {allowed} permitted",
+                        f"is a cause in {i.total} of {i.shots} shots, {i.allowed} permitted",
                     )
                 )
     return lines
@@ -1175,6 +1191,48 @@ def _d(d: float) -> str:
 TITLE = "Vision 4 benchmark: ball speed and launch angles"
 
 
+def _count_cause_distance(r: CountCauseRow) -> bool:
+    """The row is in the rule of the flash count (``COUNT_CAUSE_DISTANCES_M``)."""
+    return _mm(r.distance_m) in [_mm(d) for d in COUNT_CAUSE_DISTANCES_M]
+
+
+def _count_cause_result(shots: Sequence[Shot]) -> str:
+    """The sentence of the "Result" line for the flash count as a cause (issue #231): the rows
+    of the table of section 6 that are in the rule, with the same verdicts as the table."""
+    rows = [r for r in count_cause_rows(shots) if _count_cause_distance(r)]
+    where = " and ".join(_d(d) for d in COUNT_CAUSE_DISTANCES_M)
+    ok = sum(1 for r in rows if not r.not_known and r.rival <= r.allowed)
+    text = (
+        f"The flash count as a cause (issue #231, section 6): {ok} of {len(rows)} rows at "
+        f'{where} obey "{COUNT_CAUSE_MAX_PER_100} of 100 or fewer"'
+    )
+    if rows and not any(r.not_known for r in rows):
+        text += f" (the largest count of a row: {max(r.rival for r in rows)})"
+    not_known = sum(1 for r in rows if r.not_known)
+    if not_known:
+        text += f"; rows with reasons that are not known: {not_known}"
+    return text + "."
+
+
+def _image_cause_result(shots: Sequence[Shot]) -> str:
+    """The sentence of the "Result" line for the causes of issue #241: the rows of the table of
+    section 6 that are in the rule."""
+    rows = [
+        r
+        for r in image_cause_rows(shots)
+        if _mm(r.distance_m) in [_mm(d) for d in IMAGE_CAUSE_DISTANCES_M]
+    ]
+    where = " and ".join(_d(d) for d in IMAGE_CAUSE_DISTANCES_M)
+    ok = sum(1 for r in rows if r.total <= r.allowed)
+    text = (
+        "The causes `radius_contradiction` and `few_ball_images` (issue #241, section 6): "
+        f'{ok} of {len(rows)} rows at {where} obey "{IMAGE_CAUSE_MAX_PER_100} of 100 or fewer"'
+    )
+    if rows:
+        text += f" (the largest count of a row: {max(r.total for r in rows)})"
+    return text + "."
+
+
 def _count_cause_table(shots: Sequence[Shot]) -> str:
     rows = count_cause_rows(shots)
     if any(r.not_known for r in rows):
@@ -1186,7 +1244,7 @@ def _count_cause_table(shots: Sequence[Shot]) -> str:
         note = ""
 
     def verdict_of(r: CountCauseRow) -> str:
-        if _mm(r.distance_m) not in [_mm(d) for d in COUNT_CAUSE_DISTANCES_M]:
+        if not _count_cause_distance(r):
             return "-"
         if r.not_known:
             return "not known"
@@ -1331,7 +1389,10 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
         f'of {len(goal)} rows of the "Complete when" (reading (a): '
         f"{sum(r.verdict_a == 'pass' for r in goal)} of {len(goal)}). Shots with a `measured` "
         f"value outside its limit: {outside}. `measured` ball speeds with |error / uncertainty| "
-        f"above {SPEED_Z_LIMIT:g}: {z_above} of {z_n}.",
+        f"above {SPEED_Z_LIMIT:g}: {z_above} of {z_n}. "
+        + _count_cause_result(shots)
+        + " "
+        + _image_cause_result(shots),
         "",
     ]
     lines.append(
