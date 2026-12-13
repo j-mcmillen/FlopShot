@@ -129,3 +129,42 @@ def tee_sim_setup() -> Iterator[Any]:
     s.server.controller.settings["lockout_ms"] = 100  # shorter tests
     yield s
     s.close()
+
+
+@pytest.fixture(scope="module")
+def cached_tee_scenes(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Makes ``tee_scenes.scene`` keep its images, for the tests of one module.
+
+    ``scene`` is a pure function of its arguments, and a 1280 x 800 image costs some 10 ms.
+    The tee watcher tests ask for the same images many times (``feed_pairs`` makes each pair
+    again). For the module that uses this fixture, ``tee_scenes.scene`` and the name ``scene``
+    of the module (if it is the same function) give the kept image of the same arguments.
+    The kept images are read-only: a test or a detector that writes into one fails.
+    The noise of a scene comes from ``seed % 4``; the key uses ``seed % 4`` only after a check
+    that this is true, else the full seed.
+    """
+    import functools
+
+    import numpy as np
+    import tee_scenes
+
+    original = tee_scenes.scene
+    by_four = np.array_equal(original(lit=True, seed=1), original(lit=True, seed=5))
+
+    @functools.lru_cache(maxsize=64)
+    def kept(balls: tuple[tuple[float, float], ...], lit: bool, items: tuple) -> Any:
+        image = original(balls, lit=lit, **dict(items))
+        image.flags.writeable = False
+        return image
+
+    def scene(balls: Any = (), *, lit: bool, seed: int = 0, **changes: Any) -> Any:
+        key = tuple((float(x), float(y)) for x, y in balls)
+        items = tuple(sorted({**changes, "seed": seed % 4 if by_four else seed}.items()))
+        return kept(key, lit, items)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(tee_scenes, "scene", scene)
+        if getattr(request.module, "scene", None) is original:
+            mp.setattr(request.module, "scene", scene)
+        yield
+    kept.cache_clear()

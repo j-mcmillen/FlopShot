@@ -119,7 +119,9 @@ def test_takeaway_does_not_close_the_gate_with_the_real_detector(tmp_path: Path)
             cv2.rectangle(img, (x0, ball[1] - 10), (x0 + 60, ball[1] + 28), 110.0, -1)
         cv2.circle(img, (ball[0] * 16, ball[1] * 16), radius * 16, 160.0, -1, cv2.LINE_AA, 4)
         img += np.random.default_rng(seed).normal(0, 2.0, img.shape)
-        return np.clip(np.rint(img), 0, 255).astype(np.uint8)
+        np.rint(img, out=img)  # in place: fewer large temporary arrays
+        np.clip(img, 0, 255, out=img)
+        return img.astype(np.uint8)
 
     rig = Rig(tmp_path, modes={"a": "stream", "b": "stream"}, tee_factory=TeeWatcher)
     core = rig.core
