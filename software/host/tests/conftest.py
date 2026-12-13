@@ -30,6 +30,29 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
             item.add_marker(pytest.mark.light)
 
 
+@pytest.fixture(scope="module", autouse=True)
+def render_cache_of_the_module(request: pytest.FixtureRequest) -> Iterator[None]:
+    """The renders of the tests of a module use the cache on the disk (``tests/render_cache.py``;
+    README, section "The cache of the rendered frames"). The tests of the renderer itself
+    (``test_synth_*.py``) always render."""
+    import render_cache
+
+    if not render_cache.applies_to(request.module.__name__):
+        yield
+        return
+    with render_cache.active():
+        yield
+
+
+def pytest_terminal_summary(terminalreporter: Any) -> None:
+    """One line about the cache of the rendered frames, if a test used it."""
+    import render_cache
+
+    text = render_cache.summary()
+    if text:
+        terminalreporter.write_line(text)
+
+
 EXAMPLE = (
     Path(__file__).resolve().parents[2]
     / "docs"

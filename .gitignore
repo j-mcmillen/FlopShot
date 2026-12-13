@@ -17,5 +17,8 @@ Thumbs.db
 .venv/
 .pytest_cache/
 .ruff_cache/
+# The cache of the rendered frames of the tests, when its folder is in the checkout
+# (software/host/README.md, section "The cache of the rendered frames")
+.render-cache/
 # Camera probe output folders (software/host)
 camera-probe_*/

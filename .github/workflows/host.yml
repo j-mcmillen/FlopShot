@@ -111,11 +111,37 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Install
         run: uv sync --locked
+      # The cache of the rendered frames of the tests (tests/render_cache.py; README, section "The
+      # cache of the rendered frames"). The key has the state of the renderer sources: a change
+      # of the renderer starts with an empty cache. A new cache is saved only when this run
+      # rendered a frame that was not in the restored cache.
+      - name: Key of the render cache
+        id: render-key
+        run: |
+          $key = uv run python tests/render_cache.py key
+          "key=render-${{ runner.os }}-$key" >> $env:GITHUB_OUTPUT
+      - name: Render cache (restore)
+        uses: actions/cache/restore@v4
+        with:
+          path: software/host/.render-cache
+          key: ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-
+            ${{ steps.render-key.outputs.key }}-
+      - name: Render cache (remove the mark of the earlier run)
+        run: Remove-Item -Force -ErrorAction Ignore .render-cache/written.txt
       - name: Tests of the selected files
         env:
           FILES: ${{ matrix.files }}
+          FLOPSHOT_TEST_RENDER_CACHE: ${{ github.workspace }}/software/host/.render-cache
         # The file names have no spaces: the split gives one argument for each file.
         run: uv run pytest ($env:FILES -split ' ')
+      - name: Render cache (save)
+        if: always() && hashFiles('software/host/.render-cache/written.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: software/host/.render-cache
+          key: ${{ steps.render-key.outputs.key }}-changed-${{ strategy.job-index }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   checks:
     name: checks
