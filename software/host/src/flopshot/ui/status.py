@@ -343,17 +343,22 @@ def calibration_text(cal: Any | None) -> tuple[str, str, str]:
 def _calibration_badge(cal: Any | None) -> tuple[str, str, str]:
     if cal is None:
         return "Calibration", style.NEUTRAL, "Open camera and session calibration."
-    if getattr(cal, "movement", "") == "moved":
+    moved = getattr(cal, "movement", "") == "moved"
+    # Review R1-N6 of #202: the gate lock is the more important fact for the user, thus the
+    # state "session calibration" comes first, also when the unit moved.
+    if getattr(cal, "session_cal_active", False):
+        tip = (
+            "Session calibration state active: the ball gate is locked until the fixture is "
+            "removed (or until you leave the state in the calibration window)."
+        )
+        if moved:
+            tip += "\nThe unit moved after the last session calibration: calibrate again."
+        return ("Calibrating (gate locked)", style.WARNING, tip)
+    if moved:
         return (
             "UNIT MOVED",
             style.FAIL,
             "Unit moved after session calibration. Click to run session calibration again.",
-        )
-    if getattr(cal, "session_cal_active", False):
-        return (
-            "Calibrating...",
-            style.WARNING,
-            "Session calibration active: ball gate locked until fixture removed.",
         )
     problem = getattr(cal, "camera_problem", "")
     if problem:

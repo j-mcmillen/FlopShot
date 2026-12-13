@@ -595,11 +595,34 @@ def update_session_calibration_info(
 SESSION_CAL_STATE_KEY = "session_calibration_state"
 
 
+def session_calibration_state_from(
+    session_info_extra: Mapping[str, Any],
+) -> tuple[bool, str | None]:
+    """The state "session calibration" of ``session.json``: ``(active, problem)``.
+
+    - No key: ``(False, None)``, the state is not active.
+    - ``{"active": true|false, ...}``: that value, ``(active, None)``.
+    - A key with a value that is not valid (not an object, or ``active`` not true or false):
+      ``(True, <text>)``. The ball gate stays locked (when in doubt, the gate stays closed;
+      review R1-N3 of #202) and the app gives the text as a warning."""
+    if SESSION_CAL_STATE_KEY not in session_info_extra:
+        return False, None
+    state = session_info_extra.get(SESSION_CAL_STATE_KEY)
+    if isinstance(state, Mapping) and isinstance(state.get("active"), bool):
+        return bool(state["active"]), None
+    return True, (
+        f"session.json has a value of {SESSION_CAL_STATE_KEY} that is not valid "
+        f"({state!r:.80}). The ball gate stays locked (session calibration state) until "
+        "the fixture is not in the image, or until you leave the state in the calibration "
+        "window."
+    )
+
+
 def session_calibration_state_active(session_info_extra: Mapping[str, Any]) -> bool:
     """True if ``session.json`` says that the state "session calibration" is active (the
-    ball gate stays locked). A value that is not an object with ``active`` true gives False."""
-    state = session_info_extra.get(SESSION_CAL_STATE_KEY)
-    return isinstance(state, Mapping) and state.get("active") is True
+    ball gate stays locked), also for a value that is not valid (``session_calibration_state_
+    from``). No key gives False."""
+    return session_calibration_state_from(session_info_extra)[0]
 
 
 def update_session_calibration_state(session: Session, active: bool, utc: str) -> None:

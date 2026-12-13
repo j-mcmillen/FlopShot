@@ -216,6 +216,72 @@ def test_a_reference_of_another_rotation_gives_not_known_and_no_latch(
     assert rig.core.calibration.movement_status.movement != "moved"
 
 
+def _real_calibrated_rig(tmp_path: Path, scenes: dict[str, Any]) -> core_rig.Rig:
+    """A rig with cameras at rotation 0 and a real session calibration of the core (fixture
+    frames, the solver); the state is left (the fixture is removed)."""
+    p = scenes["p"]
+    cam_cal = exact_result(synthetic_camera_calibration(p.rig, calibration_id="cam-exact"))
+    store = tmp_path / "rig" / "calibrations"
+    save_camera_calibration(cam_cal, store, active=True)
+    (store / "fixture.json").write_text(json.dumps(DEFAULT_FIXTURE_DEFINITION), encoding="utf-8")
+    rig = core_rig.Rig(tmp_path / "rig")
+    rig.ready()
+    _connect(rig, 0)
+    ref = scenes["ref"]
+    rig.core.handle(
+        cmd.RunSessionCalibration(level_reference="mat", frames_a=(ref["a"],), frames_b=(ref["b"],))
+    )
+    rig.run_jobs()
+    rig.writer.flush()
+    assert rig.core.calibration.session_calibration.status != "fail"
+    rig.core.handle(cmd.SetSessionCalibrationState(False))
+    rig.run_jobs()
+    return rig
+
+
+def test_a_shot_record_of_another_rotation_gives_not_known(
+    tmp_path: Path, scenes: dict[str, Any]
+) -> None:
+    """Review R2-N3 (m8) of #202: the shot movement check takes the rotation of each camera
+    from the record. A record with rotation 180 against a reference of rotation 0 gives
+    "not_known" (the reasons), never a comparison of the images."""
+    rig = _real_calibrated_rig(tmp_path, scenes)
+    # The camera layer now reports rotation 180 in the settings of the record (the core
+    # had no camera event: its present rotations stay 0).
+    for c in ("a", "b"):
+        rig.frames.controls[c]["rotation"] = 180
+    mv = _movement(_shot(rig, 1, 5.0, scenes["still"]))
+    assert mv["movement"] == "not_known", mv
+    assert mv["reasons"] == ["rotation_mismatch_a", "rotation_mismatch_b"]
+
+
+def test_a_shot_check_of_the_earlier_reference_is_dropped(
+    tmp_path: Path, scenes: dict[str, Any]
+) -> None:
+    """Review R2-N7 of #202: a shot check that was queued against the reference of the
+    earlier session calibration ends after the new one: it does not latch "moved" on the new
+    calibration, gives no warning and writes no movement.json."""
+    rig = _real_calibrated_rig(tmp_path, scenes)
+    first = rig.core.calibration.session_calibration.session_calibration_id
+    ref = scenes["ref"]
+    rig.core.handle(
+        cmd.RunSessionCalibration(level_reference="mat", frames_a=(ref["a"],), frames_b=(ref["b"],))
+    )
+    # A shot of a moved unit while the solve job waits: its check uses the first reference.
+    moved = scenes["moved"]
+    rig.frame("a", 5.0 + _CAM_S, image=moved["a"])
+    rig.frame("b", 5.0 + _CAM_S, image=moved["b"])
+    rig.feed(rig.lines(1, 5.0), at_s=5.2)
+    rig.run_jobs()  # the solve job, then the shot check of the first reference
+    rig.writer.flush()
+    mgr = rig.core.calibration
+    assert mgr.session_calibration.session_calibration_id != first
+    assert mgr.movement_status.movement == "not_moved"
+    assert _moved_warnings(rig) == []
+    folder = names.record_path(rig.session.folder, 1, names.SHOT)
+    assert not (folder / "movement.json").exists()
+
+
 def test_a_shot_record_gets_movement_json_with_the_flag(
     tmp_path: Path, scenes: dict[str, Any]
 ) -> None:
