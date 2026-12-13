@@ -20,10 +20,11 @@ import math
 import sys
 import time
 from collections.abc import Sequence
+from concurrent.futures import BrokenExecutor
 from pathlib import Path
 from typing import Any
 
-from flopshot.synth.cli import WORKERS_HELP, workers_arg
+from flopshot.synth.cli import BROKEN_WORKER, WORKERS_HELP, workers_arg
 from flopshot.synth.constants import DISTANCE_MAX_M, DISTANCE_MIN_M
 from flopshot.synth.parallel import RenderPool
 from flopshot.synth.sets import plan as plans
@@ -164,6 +165,14 @@ def _write_jobs(
             add_to_index(out, job.key, index_entry(job, out, session.folder, dt))
         except (OSError, ValueError) as exc:
             print(f"flopshot-synth sets: {job.key} was not written: {exc}", file=sys.stderr)
+            return 1, written
+        except BrokenExecutor as exc:
+            print(
+                f"flopshot-synth sets: {job.key} was not written: {BROKEN_WORKER} "
+                f"({exc or 'broken pool'}). The session stays open: remove it, then start "
+                "again.",
+                file=sys.stderr,
+            )
             return 1, written
         written += 1
         times[job.set_name] = times.get(job.set_name, 0.0) + dt

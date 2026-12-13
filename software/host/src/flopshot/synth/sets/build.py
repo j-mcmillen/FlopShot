@@ -37,7 +37,7 @@ from flopshot.synth.objects import (
     club_shot,
     record_spec,
 )
-from flopshot.synth.parallel import RenderPool
+from flopshot.synth.parallel import RenderPool, check_workers
 from flopshot.synth.projection import BallProjection
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
@@ -396,8 +396,7 @@ def write_sets(
     """Write the sessions of ``todo``. ``on_session`` is called after each session with the
     time in seconds. ``workers``: the number of render processes (1: all in this process; more:
     one ``RenderPool`` for all the sessions). The files are the same for each number."""
-    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-        raise ValueError("the number of workers must be a whole number, 1 or more")
+    check_workers(workers)
     if workers == 1:
         return _write_all(out, todo, progress, on_session, None)
     with RenderPool(workers) as pool:

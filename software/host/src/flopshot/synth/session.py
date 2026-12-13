@@ -89,7 +89,7 @@ from flopshot.synth.camera import CAMERAS, StereoRig
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
-from flopshot.synth.parallel import CameraTask, RenderPool, camera_tasks, rig_key
+from flopshot.synth.parallel import CameraTask, RenderPool, camera_tasks, check_workers, rig_key
 from flopshot.synth.render import Renderer, RenderSettings
 from flopshot.synth.scene import SceneObject, Strobe
 from flopshot.synth.shot import ShotTruth, SynthFrames, build_scene, render_shot, shot_truth
@@ -756,14 +756,20 @@ def write_session(
     written. If an error stops the write, the session stays open (``end_utc`` null), as after
     a stop of the app, and the lock is released.
 
-    ``workers``: the number of processes that render the records (``flopshot.synth.parallel``).
-    1 (the default): all in this process. More: a ``RenderPool`` for this session. ``pool``: a
-    pool of the caller (for many sessions; ``workers`` is then not used). The files are the
-    same, bit for bit, for each number of workers. The records are written in their order, in
-    this process.
+    ``workers``: the number of processes that render the records (``flopshot.synth.parallel``),
+    1 to ``WORKERS_LIMIT``. 1 (the default): all in this process. More: a ``RenderPool`` for
+    this session. ``pool``: a pool of the caller (for many sessions; ``workers`` is then not
+    used). The records are written in their order, in this process. The files of a complete
+    session are the same, bit for bit, for each number of workers.
+
+    After an error (an error of a render, or Ctrl+C) the files on the disk are not the same in
+    the two paths. In both paths the records before the error are complete, the session stays
+    open (``end_utc`` null) and the lock is released. In one process, the record of the error
+    was started: its controller lines are in ``link.log`` and its ``.partial`` folder is there.
+    With workers the frames of a record come before the record is started: the record of the
+    error has no lines in ``link.log`` and no folder.
     """
-    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-        raise ValueError("the number of workers must be a whole number, 1 or more")
+    check_workers(workers)
     if pool is not None or workers == 1:
         return _Writer(spec, data_root, on_record, pool).write()
     with RenderPool(workers) as own:

@@ -9,7 +9,9 @@ The unit of work is one camera of one record (``CameraTask``): ``Renderer.render
 then ``expose`` with the noise generator of the camera. This is the work of ``render_frames``
 for one camera. The seed of each unit comes from its identity (the seed of the record, and the
 camera), not from a shared generator. Thus the images are the same, bit for bit, as the images
-of one process, for each number of workers and in each order in which the workers finish.
+of one process, for each number of workers and in each order in which the workers finish. The
+files of a complete session are the same; after an error the files on the disk can be different
+(``flopshot.synth.session.write_session``).
 
 Rules:
 
@@ -45,9 +47,13 @@ from flopshot.synth.render import Renderer, RenderSettings, camera_rng, expose
 from flopshot.synth.scene import Scene
 
 #: The default number of workers of the commands is the number of processor cores less one
-#: (one core stays for the main process and the computer), at most this number. Each worker
-#: of a full-size render uses approximately 0.2 GB to 0.5 GB of memory.
+#: (one core stays for the main process and the computer), at most this number. One worker
+#: that renders a full-size record with all the objects uses approximately 0.55 GiB of memory
+#: (peak working set; peak commit approximately 0.77 GiB).
 DEFAULT_WORKERS_MAX = 4
+#: The largest number of workers. On Windows a process pool can have 61 workers at most; more
+#: workers than processor cores do not make the renders faster.
+WORKERS_LIMIT = 32
 #: The number of rigs for which a worker keeps a ``Renderer``.
 RENDERER_CACHE = 4
 
@@ -60,6 +66,16 @@ def default_workers() -> int:
     can use, less one, 1 to ``DEFAULT_WORKERS_MAX``."""
     count = os.process_cpu_count() or 1
     return max(1, min(DEFAULT_WORKERS_MAX, count - 1))
+
+
+def check_workers(workers: object) -> int:
+    """``workers`` if it is a whole number from 1 to ``WORKERS_LIMIT``, else ``ValueError``.
+    The functions examine the value before they make a session."""
+    if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
+        raise ValueError("the number of workers must be a whole number, 1 or more")
+    if workers > WORKERS_LIMIT:
+        raise ValueError(f"the number of workers must be {WORKERS_LIMIT} or less")
+    return workers
 
 
 def in_worker() -> bool:
@@ -144,8 +160,7 @@ class RenderPool:
     """
 
     def __init__(self, workers: int) -> None:
-        if isinstance(workers, bool) or not isinstance(workers, int) or workers < 1:
-            raise ValueError("the number of workers must be a whole number, 1 or more")
+        check_workers(workers)
         if _IN_WORKER:
             raise RuntimeError("a render worker must not start a pool of workers")
         self.workers = workers
@@ -216,9 +231,11 @@ class RenderPool:
 
 __all__ = [
     "DEFAULT_WORKERS_MAX",
+    "WORKERS_LIMIT",
     "CameraTask",
     "RenderPool",
     "camera_tasks",
+    "check_workers",
     "default_workers",
     "in_worker",
     "render_camera",

@@ -22,6 +22,7 @@ import argparse
 import math
 import sys
 from collections.abc import Sequence
+from concurrent.futures import BrokenExecutor
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -51,7 +52,7 @@ from flopshot.synth.objects import (
     SceneOptions,
     record_spec,
 )
-from flopshot.synth.parallel import default_workers
+from flopshot.synth.parallel import check_workers, default_workers
 from flopshot.synth.session import (
     DEFAULT_CONTROLLER_START_US,
     DEFAULT_START_UTC,
@@ -282,14 +283,18 @@ def workers_arg(text: str) -> int:
         value = int(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"not a number of workers: {text}") from exc
-    if value < 1:
-        raise argparse.ArgumentTypeError("the number of workers must be 1 or more")
-    return value
+    try:
+        return check_workers(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
 
+
+#: The message when a render worker ends without a result (``BrokenExecutor``).
+BROKEN_WORKER = "a render worker stopped without a result (for example: no memory)"
 
 WORKERS_HELP = (
     "the number of processes that render the images: a number, or auto (the processor cores "
-    "less one, at most 4). The images are the same for each number (1: one process)"
+    "less one, at most 4); at most 32. The images are the same for each number (1: one process)"
 )
 
 
@@ -449,6 +454,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         session = write_session(spec, args.data_root, on_record=progress, workers=args.workers)
     except (OSError, ValueError) as exc:
         print(f"flopshot-synth: the session was not written: {exc}", file=sys.stderr)
+        return 1
+    except BrokenExecutor as exc:
+        # A worker process ended without a result (for example no memory). The session stays
+        # open (end_utc null), as after another error.
+        print(
+            f"flopshot-synth: the session was not written: {BROKEN_WORKER} "
+            f"({exc or 'broken pool'})",
+            file=sys.stderr,
+        )
         return 1
     print(f"Synthetic session: {session.folder}")
     return 0

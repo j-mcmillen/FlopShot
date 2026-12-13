@@ -249,6 +249,33 @@ def test_the_masks_of_the_rays_at_the_limits() -> None:
     assert union.any() and not union.all()
 
 
+def test_a_club_behind_the_ray_origin_is_not_a_candidate() -> None:
+    """The rays in the opposite direction: their lines pass through the bounding spheres
+    (``b * b - a * cc >= 0``), but the spheres are behind the origin. With one time only the
+    condition ``b < 0`` removes them (``_quick``). A different selection changes the rows of
+    the matrix products in ``intersect``, thus the masks must be the same as before."""
+    club = _club("DR")
+    t = club.path.impact_us + 50.0
+    dirs = _limit_rays(club, t)
+    back = -dirs
+    one = np.full(back.shape[0], t)
+    ref = _reference_masks(club, np.zeros(3), back, one)
+    new = club.quick_masks(np.zeros(3), back, one)
+    for a, b in zip(new, ref, strict=True):
+        assert np.array_equal(a, b)
+    # The forward rays are candidates of the head parts, the backward rays are not.
+    forward = club.quick_masks(np.zeros(3), dirs, one)
+    n_head = len(club.parts.head)
+    assert np.logical_or.reduce(forward[:n_head]).any()
+    assert not np.logical_or.reduce(new[:n_head]).any()
+    both = np.concatenate([dirs, back])
+    times = np.full(both.shape[0], t)
+    assert _same(
+        club.intersect(np.zeros(3), both, times),
+        _reference_intersect(club, np.zeros(3), both, times),
+    )
+
+
 def test_random_rays_give_the_hits_of_the_first_method() -> None:
     rng = np.random.default_rng(7)
     for label in ("DR", "7i", "PW"):
