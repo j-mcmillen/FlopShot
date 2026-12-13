@@ -929,6 +929,8 @@ def play_session(
     except KeyboardInterrupt:
         # The shots that were measured go into the report: end the session, then return.
         stopped = "Ctrl+C"
+    except LiveTimeError as exc:
+        stopped = f"error: {_one_line(str(exc))}"
     except Exception as exc:
         stopped = f"error: {_one_line(f'{type(exc).__name__}: {exc}')}"
     finally:
@@ -1126,7 +1128,11 @@ def folder_names(pairs: Mapping[str, Path | str | None]) -> list[tuple[re.Patter
         if folder is None:
             continue
         path = Path(folder)
-        forms = {str(path), str(path.absolute())}
+        forms = {str(path.absolute())}
+        # The text as given only if it is a full path (also a Windows path): a relative
+        # name such as "out" is a usual word.
+        if re.match(r"^(?:[A-Za-z]:)?[/\\]", str(folder)):
+            forms.add(str(folder))
         with contextlib.suppress(OSError):
             forms.add(str(path.resolve()))
         for text in forms:

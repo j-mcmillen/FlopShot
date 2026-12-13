@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import csv
 import json
+import shutil
 import socket
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -202,6 +204,90 @@ def test_the_opengolfsim_output_needs_a_host_and_a_port(
     with pytest.raises(SystemExit):
         parser.parse_args(["--opengolfsim-send"])  # no default value
     capsys.readouterr()
+
+
+def test_the_port_of_opengolfsim_is_refused_for_the_simulated_controller(
+    run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """By behaviour: if the system gives port 3111 to the simulated controller, the tool makes
+    no connection and stops. No connection of this test goes to port 3111: the recorder
+    refuses it before the system sees it."""
+    from flopshot.runner import simulate
+
+    assert lt.check_sim_port(40000) == 40000
+    with pytest.raises(lt.LiveTimeError, match="port of OpenGolfSim"):
+        lt.check_sim_port(lt.OPENGOLFSIM_PORT)
+
+    class Server:
+        port = lt.OPENGOLFSIM_PORT
+
+    class Sim:
+        server = Server()
+        cameras: dict[str, Any] = {}
+        closed = 0
+
+        def close(self) -> None:
+            Sim.closed += 1
+
+    connects: list[tuple[str, int]] = []
+
+    def no_connect(self: socket.socket, address: Any) -> Any:
+        connects.append((str(address[0]), int(address[1])))
+        raise ConnectionRefusedError("the test makes no connection")
+
+    monkeypatch.setattr(simulate, "make_sim_setup", lambda **_kwargs: Sim())
+    monkeypatch.setattr(socket.socket, "connect", no_connect)
+    monkeypatch.setattr(socket.socket, "connect_ex", no_connect)
+    (source,) = [s for s in lt.find_sessions([run.cache]) if "full-driver" in s.folder.name]
+    said: list[str] = []
+    probe, info = lt.play_session(
+        source, tmp_path / "played", every_s=1.0, speed=1.0, opengolfsim=None, say=said.append
+    )
+    assert connects == [] and Sim.closed == 1
+    assert probe.shots == {} and info["played"] == 0
+    assert info["stopped"] == (
+        "error: the simulated controller got the port of OpenGolfSim: start again"
+    )
+    assert not (tmp_path / "played").exists()  # the app did not start
+    # The command: no report, and the exit code 1.
+    output = tmp_path / "out"
+    assert lt.main(["--sessions", str(source.folder), "--output", str(output)]) == 1
+    assert connects == [] and Sim.closed == 2
+    text = capsys.readouterr().out
+    assert "ERROR   The run stopped: the simulated controller got the port of OpenGolfSim" in text
+    assert "ERROR   No shot was measured: no report." in text
+    assert not (output / lt.REPORT_MD).exists()
+
+
+def test_the_speed_of_the_analysis_result_has_the_priority_over_the_truth() -> None:
+    """The rule of the slow group uses the ball speed of the analysis result; the speed of
+    the truth is used only if the result has no speed."""
+    from flopshot.core import outputs as out
+
+    def event(number: int, speed: dict[str, Any]) -> out.AnalysisWritten:
+        shot = {"ball_speed_mps": speed}
+        return out.AnalysisWritten(0, number, True, "ok", "analysis.json", shot, None, 500, "x")
+
+    probe = lt.Probe("full-wedges-0.50m-study", "full-wedges", 0.5)
+    for number, truth in ((1, 20.0), (2, 30.0), (3, 20.0), (4, None)):
+        shot = _shot(number, club="LW", speed=truth, total_ms=None)
+        shot.ball_speed_mps = shot.speed_from = None
+        probe.shots[number] = shot
+    # The truth says slow (20 m/s), the analysis says 30 m/s: not a slow wedge shot.
+    probe(event(1, {"value": 30.0, "status": "ok", "method": "fit"}))
+    # The truth says 30 m/s, the analysis says 20 m/s: a slow wedge shot.
+    probe(event(2, {"value": 20.0, "status": "ok", "method": "fit"}))
+    # The result has no speed: the truth.
+    probe(event(3, {"value": None, "status": "none", "method": None}))
+    probe(event(4, {"value": None, "status": "none", "method": None}))
+    got = [(s.ball_speed_mps, s.speed_from, lt.group_of(s)) for s in probe.shots.values()]
+    assert got == [
+        (30.0, "analysis", "full-wedges"),
+        (20.0, "analysis", lt.SLOW_GROUP),
+        (20.0, "truth", lt.SLOW_GROUP),
+        (None, None, "full-wedges"),
+    ]
+    assert all(s.event_ns is not None and s.result == "ok" for s in probe.shots.values())
 
 
 def test_the_module_has_the_port_of_opengolfsim_only_as_the_refused_port() -> None:
@@ -625,12 +711,25 @@ def test_the_run_measures_each_stage_of_each_played_shot_in_sequence(run: Run) -
         assert isinstance(r["duration_ms"], int) and r["duration_ms"] > 0
         assert r["analysis_ms"] == pytest.approx(r["duration_ms"], abs=1.0)
         assert r["total_ms"] >= r["duration_ms"] - 1.0
-        # The file has the impact that the analysis found and the UTC clock: the same time
-        # within a wide limit (not a time limit of the computer).
-        assert r["file_created_minus_impact_utc_ms"] == pytest.approx(
-            r["calculation_end_at_ms"], abs=100.0
-        )
     assert [r["first_of_session"] for r in rows] == [True, False, True, False]
+
+
+def test_the_impact_of_the_tool_is_the_impact_of_the_file(run: Run) -> None:
+    """``created_utc`` minus ``times.impact_utc`` of ``analysis.json`` against the time from
+    the impact to the end of the calculation of the tool. An impact of the tool that is 100 ms
+    early or late fails this test.
+
+    The limit of 25 ms is not a time limit of the computer. The two sides are the same two
+    moments: the impact (the file: found in the images, in the clock of the controller; the
+    tool: the truth, in the same clock) and the end of the calculation (the file: the UTC
+    clock; the tool: the counter, read a few lines later in the same thread). A load on the
+    computer moves the two sides together. Only a pause of the analysis thread between the
+    two reads of the end makes a difference (the full-size runs of the review: 2.4 ms at
+    most), and the median of the shots ignores one such pause."""
+    rows = [r for r in run.report["shots"] if r["file_created_minus_impact_utc_ms"] is not None]
+    assert len(rows) == 4
+    signed = [r["file_created_minus_impact_utc_ms"] - r["calculation_end_at_ms"] for r in rows]
+    assert abs(lt.percentile(signed, 50)) < 25.0, signed
 
 
 def test_the_run_puts_the_slow_wedge_shot_in_its_group(run: Run) -> None:
@@ -726,6 +825,228 @@ def test_the_sets_are_not_rendered_again(run: Run) -> None:
             workers=1,
             say=said.append,
         )
+
+
+# ---------------------------------------------------------------- a run that is stopped
+
+
+def _wait_for_threads(before: set[threading.Thread]) -> list[threading.Thread]:
+    """The threads that are not in ``before`` and still run (after a wait: not a time limit of
+    the computer, the threads end after ``app.end()``)."""
+    limit = time.monotonic() + 30.0
+    while True:
+        more = [t for t in threading.enumerate() if t not in before and t.is_alive()]
+        if not more or time.monotonic() > limit:
+            return more
+        time.sleep(0.05)
+
+
+@pytest.mark.parametrize("cause", ["error", "ctrl_c"])
+def test_a_stopped_run_keeps_the_shots_that_were_measured(
+    cause: str,
+    run: Run,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Review R2 and S1: an error or Ctrl+C in a session after the first shot. The report has
+    the measured shot and the line of the stop, the session of the app is ended, the tool
+    exits with 1, and the report has no folder of the computer (the error text has two)."""
+    output = tmp_path / "out"
+    shot_line = lt._shot_line
+    raised: list[int] = []
+
+    def stop_at_the_first_line(shot: lt.ShotTimes) -> str:
+        if not raised:
+            raised.append(shot.number)
+            if cause == "ctrl_c":
+                raise KeyboardInterrupt  # as Ctrl+C in the main thread, without a signal
+            raise OSError(f"cannot write {output / 'played' / 'x' / 'link.log'} ({Path.home()})")
+        return shot_line(shot)
+
+    monkeypatch.setattr(lt, "_shot_line", stop_at_the_first_line)
+    args = ["--size", "ci", "--set", "full-driver", "--set", "full-wedges", "--count", "2"]
+    args += ["--distance", "0.6", "--every", "1", "--workers", "1"]
+    args += ["--sets", str(run.cache), "--output", str(output)]
+    threads = set(threading.enumerate())
+    with pytest.MonkeyPatch.context() as patch:
+        connects = _record_connects(patch)
+        assert lt.main(args) == 1
+    assert raised == [1]
+    assert _wait_for_threads(threads) == []  # the app and the simulated controller ended
+    assert len({port for _, port in connects}) == 1  # the second session was not played
+    said = capsys.readouterr().out
+    assert "Traceback" not in said
+    assert "The run was stopped: 1 of 4 shots were measured." in said
+    report, text = _read(output)
+    reason = "Ctrl+C" if cause == "ctrl_c" else "error: OSError: cannot write <output>/played"
+    assert report["stopped"]["reason"].startswith(reason)
+    assert (report["stopped"]["measured"], report["stopped"]["planned"]) == (1, 4)
+    assert f"- **The run was stopped before its end ({reason}" in text
+    assert "1 of 4 shots of the run were measured" in text
+    assert ("Ctrl+C: the run stops." in said) is (cause == "ctrl_c")
+    assert ("ERROR   The run stopped: OSError: cannot write" in said) is (cause == "error")
+    # The measured shot is in the report with each stage.
+    measured = [r for r in report["shots"] if r["total_ms"] is not None]
+    assert [(r["set"], r["record"]) for r in measured] == [("full-driver", 1)]
+    assert all(measured[0][f"{name}_ms"] is not None for name in lt.STAGES)
+    assert [s["session"] for s in report["sessions"]] == ["full-driver-0.60m-study"]
+    assert report["sessions"][0]["stopped"] == report["stopped"]["reason"]
+    # The session of the app was ended in the usual way.
+    (played,) = (output / "played").iterdir()
+    assert json.loads((played / "session.json").read_text("utf-8"))["end_utc"] is not None
+    # No folder of the computer in the three files.
+    for content in (text, json.dumps(report), (output / lt.REPORT_CSV).read_text("utf-8")):
+        assert str(output) not in content and str(Path.home()) not in content
+        assert str(tmp_path) not in content
+
+
+def test_a_stopped_run_lists_the_shots_that_have_no_measurement() -> None:
+    shots = [_shot(1, total_ms=1200), _shot(2, total_ms=1300), _shot(3, total_ms=None)]
+    report = _report(shots, stopped="Ctrl+C", planned=12)
+    assert report["stopped"] == {"reason": "Ctrl+C", "measured": 2, "started": 3, "planned": 12}
+    assert lt.exit_code(report) == 1
+    text = lt.markdown(report)
+    assert (
+        "- **The run was stopped before its end (Ctrl+C).** 2 of 12 shots of the run were "
+        "measured (3 shots were started). The result is for these shots only." in text
+    )
+    assert "## Shots without shot data: 1 of 3" in text
+    assert "| 3 | PW | - | no result event |" in text
+    # A complete run with the same shots without a problem: the exit code 0.
+    assert lt.exit_code(_report(shots[:2])) == 0
+
+
+@pytest.mark.parametrize("cause", ["error", "ctrl_c"])
+def test_a_stopped_render_gives_one_line_and_no_traceback(
+    cause: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review R2 and S3: Ctrl+C or an error of the render that is not a ``LiveTimeError``."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    from flopshot.synth.sets import build
+
+    def write_job(*_args: Any, **_kwargs: Any) -> Any:
+        if cause == "ctrl_c":
+            raise KeyboardInterrupt
+        raise BrokenProcessPool("A process in the process pool was terminated\nabruptly")
+
+    monkeypatch.setattr(build, "write_job", write_job)
+    output = tmp_path / "out"
+    args = ["--size", "ci", "--set", "full-driver:1", "--distance", "0.6", "--workers", "1"]
+    assert lt.main([*args, "--sets", str(tmp_path / "sets"), "--output", str(output)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    # In a test process OpenCV can be loaded before the tool: that warning is not of the test.
+    lines = [line for line in lines if not line.startswith("WARNING OpenCV")]
+    assert lines[0] == "Render full-driver-0.60m-study: 1 shots ..."
+    assert len(lines) == 2 and "Traceback" not in lines[1]
+    if cause == "ctrl_c":
+        assert lines[1].startswith("Ctrl+C: the render stopped. No shot was played: no report.")
+    else:
+        assert lines[1] == (
+            "ERROR   The render stopped: BrokenProcessPool: A process in the process pool was "
+            "terminated abruptly"
+        )
+    assert not output.exists()
+
+
+def test_a_session_of_a_stopped_render_is_found_by_its_folder_name(
+    run: Run, tmp_path: Path
+) -> None:
+    """Review R4: a session folder without its entry in the index (the render was stopped
+    before the index was written). The folder name of a session has ``0-60m``, not
+    ``0.60m``: the tool tells which folder to remove and makes no second folder."""
+    from flopshot.synth.sets.build import INDEX_FILE
+
+    cache = tmp_path / "sets"
+    shutil.copytree(run.cache, cache)
+    (cache / "ci-2" / INDEX_FILE).unlink()
+    before = sorted(p.relative_to(cache).as_posix() for p in cache.rglob("session.json"))
+    assert len(before) == 2
+    said: list[str] = []
+    with pytest.raises(lt.LiveTimeError) as error:
+        lt.make_sets(
+            cache,
+            [("full-driver", 2)],
+            distances=[0.6],
+            profile="study",
+            size="ci",
+            workers=1,
+            say=said.append,
+        )
+    text = str(error.value)
+    assert "a session full-driver-0.60m-study that is not in its index" in text
+    assert "Remove that session folder (in the folder of the sets: " in text
+    (folder,) = [name for name in before if "full-driver" in name]
+    assert Path(folder).parent.name.endswith("_full-driver-0-60m-study")
+    assert f"sets: {Path(folder).parent.as_posix()}), then start again." in text
+    assert str(tmp_path) not in text
+    assert said == []  # nothing was rendered
+    after = sorted(p.relative_to(cache).as_posix() for p in cache.rglob("session.json"))
+    assert after == before  # no second session folder
+
+
+# ---------------------------------------------------------------- no folder of the computer
+
+
+def test_the_texts_of_the_app_in_the_report_have_no_folder_of_the_computer(
+    tmp_path: Path,
+) -> None:
+    """Review S1: an error text of the app can have a full path. The output folder, the
+    folder of the sets, the home folder and the temporary folder get short names."""
+    output, cache, home = (
+        tmp_path / "home" / "FlopShot" / "out",
+        tmp_path / "sets",
+        tmp_path / "home",
+    )
+    session = dict(SESSION)
+    session["messages"] = [
+        f"error storage: link.log: cannot write {output / 'played' / 'x' / 'link.log'}",
+        f"warning analysis: read {cache / 'ci-2' / 'study'} and {home / 'Documents'}",
+    ]
+    session["end_errors"] = [f"the writer did not end: {output}"]
+    failed = _failed(2)
+    failed.error = f"OSError: cannot read {output / 'played' / 'x' / 'a.png'}"
+    report = lt.build_report(
+        [_shot(1, total_ms=1200), failed],
+        [session],
+        note="a note",
+        stopped=f"error: OSError: {output / 'played'}",
+        planned=2,
+        folders={"<output>": output, "<sets>": cache, "<home>": home, "<none>": None},
+    )
+    paths = lt.write_report(report, tmp_path / "report")
+    for path in paths.values():
+        content = path.read_text(encoding="utf-8")
+        assert str(tmp_path) not in content and "FlopShot" not in content, path.name
+    text = paths["md"].read_text(encoding="utf-8")
+    assert "- error storage: link.log: cannot write <output>/played/x/link.log" in text
+    assert "- warning analysis: read <sets>/ci-2/study and <home>/Documents" in text
+    assert "- the writer did not end: <output>" in text
+    assert "| OSError: cannot read <output>/played/x/a.png |" in text
+    assert "(error: OSError: <output>/played)" in text
+    rows = list(csv.DictReader(paths["csv"].open(encoding="utf-8", newline="")))
+    assert rows[1]["error"] == "OSError: cannot read <output>/played/x/a.png"
+
+
+def test_a_folder_is_found_with_each_path_separator() -> None:
+    """Review S1: a Windows folder in a text, with ``\\``, with ``/`` and as in a ``repr``."""
+    home = "C:\\Users\\Some Name"
+    patterns = lt.folder_names({"<output>": home + "\\FlopShot\\live-time\\run", "<home>": home})
+    hide = lambda text: lt.hide_folders(text, patterns)  # noqa: E731
+    assert hide("write C:\\Users\\Some Name\\FlopShot\\live-time\\run\\played\\link.log") == (
+        "write <output>\\played\\link.log"
+    )
+    assert hide("C:/Users/Some Name/FlopShot/live-time/run/played") == "<output>/played"
+    assert hide("'C:\\\\Users\\\\Some Name\\\\Documents'") == "'<home>\\\\Documents'"
+    assert hide("C:\\Users\\Some Name") == "<home>" and hide("no folder") == "no folder"
+    assert lt.hide_folders({"a": ["C:/Users/Some Name/x", 3, None]}, patterns) == {
+        "a": ["<home>/x", 3, None]
+    }
+    # A root folder and a name without a folder are not replaced.
+    assert lt.folder_names({"<root>": "/", "<none>": None}) == []
+    relative = lt.folder_names({"<output>": "out"})
+    assert lt.hide_folders(f"output in {Path('out').absolute()}", relative) == "output in <output>"
 
 
 class Receiver:
