@@ -181,9 +181,23 @@ def _run(
     return out, result
 
 
-def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -> None:
-    """The three rules of the module docstring. ``reasons``: codes that must be in
-    ``result.reasons`` (the measured cause of the flag)."""
+#: ``reasons`` of ``_check``: no flag is expected (no reason, not ``ambiguous``).
+NO_FLAG = "no flag"
+#: ``reasons`` of ``_check``: a flag is possible, with any reasons (rule 3 only: a flag says why).
+ANY_FLAG = "any flag"
+
+
+def _check(
+    out: Outcome,
+    result,
+    at_least: int,
+    reasons: tuple[str, ...] | str = ANY_FLAG,
+    exactly: int | None = None,
+) -> None:
+    """The three rules of the module docstring. ``reasons``: ``NO_FLAG``; ``ANY_FLAG``; or the
+    codes that must be in ``result.reasons`` (the measured cause of the flag). ``exactly``: the
+    known number of ball images that the step must label, each one correct (review of pull
+    request #266, finding F2: ``at_least`` alone accepts a false observation more)."""
     wrong = [line for line in out.lines if "got None" not in line]
     # Rule 1: no wrong flash number (and no image that is not a ball) without the flag.
     assert out.ambiguous or not wrong, wrong
@@ -191,72 +205,91 @@ def _check(out: Outcome, result, at_least: int, reasons: tuple[str, ...] = ()) -
     assert out.good >= at_least, out.lines
     # Rule 3: a flag says why.
     assert out.ambiguous == bool(result.reasons)
-    assert set(reasons) <= set(result.reasons), result.reasons
+    if reasons == NO_FLAG:
+        assert not out.ambiguous and not result.reasons, result.reasons
+    elif reasons != ANY_FLAG:
+        assert isinstance(reasons, tuple) and reasons
+        assert set(reasons) <= set(result.reasons), result.reasons
+    if exactly is not None:
+        assert out.good == out.total == exactly, (out.good, out.total, out.lines)
 
 
-# The cases, the correct labels measured with the detector 1.2.0 (scale 0.25), and the reasons of
-# the flag. The detector 1.2.0 gives a merged circle for each ball image of a region (the ball at
-# rest and the first image after the impact), and it finds the ball at rest of the study profile
-# at 0.5 m. Why the flags:
+# The cases, the correct labels measured with the detector 1.2.0 (scale 0.25), the reasons of
+# the flag, and the exact count. The detector 1.2.0 gives a merged circle for each ball image of a
+# region (the ball at rest and the first image after the impact), and it finds the ball at rest of
+# the study profile at 0.5 m. Why the flags:
 # - default 0.5 and 0.7 wedge-28: before detector 1.5.0, the images that overlap were missed
 #   ("unused-on-path" and "no-line"); step 12 of 1.5.0 finds them: 6 of 6, no flag.
-# - default 0.7 driver-60: the region of the ball at rest gives a third circle (2 px from the
-#   ball at rest, a smaller radius); the circle not used is on the path: "unused-on-path".
+# - default 0.7 driver-60: before detector 1.6.0, the region of the ball at rest gave a third
+#   circle (2 px from the ball at rest, a smaller radius); the circle not used was on the path:
+#   6 of 6 with "unused-on-path". Step 10 of 1.6.0 gives one observation for one ball image
+#   (issue #241): 5 of 5, no flag (``NO_FLAG`` and ``exactly``: the 6 of 6 of before fails).
 # - study 0.5 driver-56 and driver-60: the ball at rest is saturated (a lower limit of the
 #   flashes at rest only) and the last images are outside the image: the flash numbers shifted
 #   by one are as good ("rival"). The impact time of the microphone fixes them (test below).
+# ``NO_FLAG``: measured with no flag (detector 1.6.0, 14 December 2026; before the review of pull
+# request #266 the empty tuple of these rows tested nothing). ``exactly``: the count where the
+# number of the ball images that the score counts is known: the count of ``at_least`` is all of
+# them (measured: each one correct); ``None`` where the present count is more than ``at_least``
+# (study 0.5 m driver-56, and wedge-28 of the two study profiles at 0.5 m and of ``study`` at
+# 0.7 m: one more image than the measurement of ``at_least``).
 # The counts of the two study profiles are the present counts, measured on 12 December 2026
 # (settings 0.5.2); they are not calculated from the pattern. With 8 flashes each case has the
 # same count as with 7 flashes, or 1 or 2 more (one more image in each camera, if it is in the
 # image), and the same flags.
 CASES = [
-    ("default", 0.5, "driver-56", 6, ()),
-    ("default", 0.5, "driver-60", 5, ()),
-    ("default", 0.5, "wedge-40", 6, ()),
-    ("default", 0.5, "wedge-28", 6, ()),
-    ("default", 0.7, "driver-56", 6, ()),
-    ("default", 0.7, "driver-60", 6, ("unused-on-path",)),
-    ("default", 0.7, "wedge-40", 6, ()),
-    ("default", 0.7, "wedge-28", 6, ()),
-    ("study", 0.5, "driver-56", 8, ("rival",)),
-    ("study", 0.5, "driver-60", 9, ("rival",)),
-    ("study", 0.5, "wedge-40", 14, ()),
-    ("study", 0.5, "wedge-28", 13, ()),
-    ("study", 0.7, "driver-56", 13, ()),
-    ("study", 0.7, "driver-60", 12, ()),
-    ("study", 0.7, "wedge-40", 14, ()),
-    ("study", 0.7, "wedge-28", 13, ()),
-    ("study-7", 0.5, "driver-56", 8, ("rival",)),
-    ("study-7", 0.5, "driver-60", 9, ("rival",)),
-    ("study-7", 0.5, "wedge-40", 12, ()),
-    ("study-7", 0.5, "wedge-28", 11, ()),
-    ("study-7", 0.7, "driver-56", 11, ()),
-    ("study-7", 0.7, "driver-60", 11, ()),
-    ("study-7", 0.7, "wedge-40", 12, ()),
-    ("study-7", 0.7, "wedge-28", 12, ()),
+    ("default", 0.5, "driver-56", 6, NO_FLAG, 6),
+    ("default", 0.5, "driver-60", 5, NO_FLAG, 5),
+    ("default", 0.5, "wedge-40", 6, NO_FLAG, 6),
+    ("default", 0.5, "wedge-28", 6, NO_FLAG, 6),
+    ("default", 0.7, "driver-56", 6, NO_FLAG, 6),
+    ("default", 0.7, "driver-60", 5, NO_FLAG, 5),
+    ("default", 0.7, "wedge-40", 6, NO_FLAG, 6),
+    ("default", 0.7, "wedge-28", 6, NO_FLAG, 6),
+    ("study", 0.5, "driver-56", 8, ("rival",), None),
+    ("study", 0.5, "driver-60", 9, ("rival",), 9),
+    ("study", 0.5, "wedge-40", 14, NO_FLAG, 14),
+    ("study", 0.5, "wedge-28", 13, NO_FLAG, None),
+    ("study", 0.7, "driver-56", 13, NO_FLAG, 13),
+    ("study", 0.7, "driver-60", 12, NO_FLAG, 12),
+    ("study", 0.7, "wedge-40", 14, NO_FLAG, 14),
+    ("study", 0.7, "wedge-28", 13, NO_FLAG, None),
+    ("study-7", 0.5, "driver-56", 8, ("rival",), 8),
+    ("study-7", 0.5, "driver-60", 9, ("rival",), 9),
+    ("study-7", 0.5, "wedge-40", 12, NO_FLAG, 12),
+    ("study-7", 0.5, "wedge-28", 11, NO_FLAG, None),
+    ("study-7", 0.7, "driver-56", 11, NO_FLAG, 11),
+    ("study-7", 0.7, "driver-60", 11, NO_FLAG, 11),
+    ("study-7", 0.7, "wedge-40", 12, NO_FLAG, 12),
+    ("study-7", 0.7, "wedge-28", 12, NO_FLAG, 12),
 ]
 
 
-@pytest.mark.parametrize(("profile", "distance_m", "shot_name", "at_least", "reasons"), CASES)
+@pytest.mark.parametrize(
+    ("profile", "distance_m", "shot_name", "at_least", "reasons", "exactly"), CASES
+)
 def test_the_ball_images_get_the_flash_numbers_of_the_truth(
-    profile, distance_m, shot_name, at_least, reasons
+    profile, distance_m, shot_name, at_least, reasons, exactly
 ):
-    _check(*_run(profile, distance_m, shot_name), at_least, reasons)
+    _check(*_run(profile, distance_m, shot_name), at_least, reasons, exactly)
 
 
 @pytest.mark.parametrize(
-    ("profile", "distance_m", "shot_name", "at_least", "reasons"),
+    ("profile", "distance_m", "shot_name", "at_least", "reasons", "exactly"),
     [
-        # Full size (2 s to 4.5 s each for the render and the detector).
-        ("default", 0.5, "driver-56", 6, ()),
-        ("study", 0.5, "driver-56", 10, ("rival",)),
-        ("study", 0.7, "driver-56", 13, ()),
-        ("study-7", 0.5, "driver-56", 8, ("rival",)),
-        ("study-7", 0.7, "driver-56", 11, ()),
+        # Full size (2 s to 4.5 s each for the render and the detector). The flags and the
+        # counts as measured on 14 December 2026 (detector 1.6.0).
+        ("default", 0.5, "driver-56", 6, NO_FLAG, 6),
+        ("study", 0.5, "driver-56", 10, ("rival",), 10),
+        ("study", 0.7, "driver-56", 13, NO_FLAG, 13),
+        ("study-7", 0.5, "driver-56", 8, ("rival",), 8),
+        ("study-7", 0.7, "driver-56", 11, NO_FLAG, 11),
     ],
 )
-def test_the_rules_hold_at_the_full_size(profile, distance_m, shot_name, at_least, reasons):
-    _check(*_run(profile, distance_m, shot_name, scale=1.0), at_least, reasons)
+def test_the_rules_hold_at_the_full_size(
+    profile, distance_m, shot_name, at_least, reasons, exactly
+):
+    _check(*_run(profile, distance_m, shot_name, scale=1.0), at_least, reasons, exactly)
 
 
 @pytest.mark.parametrize(
@@ -284,8 +317,8 @@ def test_the_study_profile_at_0_5_m_works_on_rendered_frames(profile, shot_name,
     assert out.at_rest == {"a": True, "b": True}
     assert set(result.reasons) <= {"rival"}
     out, result = _run(profile, 0.5, shot_name, impact=True)
-    _check(out, result, at_least)
-    assert out.good == out.total and not out.ambiguous, out.lines
+    _check(out, result, at_least, NO_FLAG)
+    assert out.good == out.total, out.lines
 
 
 @pytest.mark.parametrize("shot_name", ["driver-56", "driver-60"])
@@ -315,22 +348,28 @@ def test_the_rivals_of_a_saturated_ball_at_rest_are_shifts_of_the_flash_numbers(
 @pytest.mark.parametrize(("profile", "at_least"), [("study", 12), ("study-7", 10)])
 def test_a_missed_ball_image_in_one_camera_does_not_change_the_other_images(profile, at_least):
     out, result = _run(profile, 0.7, "driver-56", drop=4)
-    _check(out, result, at_least)
-    assert not out.ambiguous
+    _check(out, result, at_least, NO_FLAG)
 
 
 @pytest.mark.parametrize(
     # Measured with the detector 1.2.0: default 6 of 6 (flagged "unused-on-path": a merged
     # circle of a sphere is near the path), study-7 10 of 10 (one ball image is covered by a
     # sphere), study (8 flashes) 12 of 12. The ball images merged with a sphere are merged
-    # circles: moving images now.
-    ("profile", "distance_m", "at_least"),
-    [("default", 0.5, 6), ("study", 0.7, 12), ("study-7", 0.7, 10)],
+    # circles: moving images now. The flags as measured on 14 December 2026 (detector 1.6.0):
+    # the same.
+    ("profile", "distance_m", "at_least", "reasons"),
+    [
+        ("default", 0.5, 6, ("unused-on-path",)),
+        ("study", 0.7, 12, NO_FLAG),
+        ("study-7", 0.7, 10, NO_FLAG),
+    ],
 )
-def test_round_bright_static_objects_are_not_ball_images_of_the_shot(profile, distance_m, at_least):
+def test_round_bright_static_objects_are_not_ball_images_of_the_shot(
+    profile, distance_m, at_least, reasons
+):
     # The background of the set ``difficult-round``: a wall, edges and five spheres, three of
     # them near the ball (``plan.NEAR_ROUND_OBJECTS``). The spheres get the light of all the
     # flashes: they are as bright as a ball at rest or brighter.
     out, result = _run(profile, distance_m, "driver-56", objects="round")
     assert not any("not a ball image" in line for line in out.lines), out.lines
-    _check(out, result, at_least)
+    _check(out, result, at_least, reasons)

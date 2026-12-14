@@ -1,17 +1,18 @@
 {
- "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3 (the sessions of the earlier run, without a new render)",
- "commit": "ac31bb4b08ecab7e777fd655a0db39480fe3bfc7",
+ "command": "flopshot-benchmark-v4 run --part full --profile study,study-7 --distance 0.5,0.7 --jobs 3",
+ "commit": "ae0fe1434b81aa47965eec5bdc3f4dd58806daca",
  "complete": true,
  "count": null,
- "created_utc": "2026-12-13T20:06:33Z",
+ "created_utc": "2026-12-14T00:50:06Z",
  "distances_m": [
   0.5,
   0.7
  ],
  "image_size": "1280 x 800",
  "jobs": 3,
+ "note": "The sessions were rendered on Linux (a cloud computer) from the seeds of the benchmark. The committed tables of before (analysis 0.6.0 and earlier) came from sessions rendered on the development PC (Windows). The render differs between the platforms in some pixels: with analysis 0.6.0, 18 of the 2400 shots of the sets of full swings had another result or another cause on Linux than on Windows (reading (b) 2228 on Linux, 2226 on Windows). Compare these tables with the Linux run of analysis 0.6.0 (vision-design.md section 12.5.2), not with the tables of before.",
  "part": "full",
- "platform": "Windows AMD64, Python 3.13.18",
+ "platform": "Linux x86_64, Python 3.13.18",
  "profiles": [
   "study",
   "study-7"
@@ -102,16 +103,16 @@
   }
  },
  "time_s": {
-  "analysis": 9248.4,
-  "render": 23891.1,
+  "analysis": 3255.4,
+  "render": 7054.0,
   "render_in_run": 0.0,
-  "wall": 3150.0
+  "wall": 1104.9
  },
  "versions": [
   {
-   "analysis_version": "0.6.0",
+   "analysis_version": "0.7.0",
    "detector": "classic",
-   "detector_version": "1.5.0",
+   "detector_version": "1.6.0",
    "settings_version": "0.8.0",
    "shots": 3000
   }

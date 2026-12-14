@@ -24,6 +24,14 @@ Steps (all thresholds are first values):
    level residuals / pixel noise of the image) is 3 or less, or not known (a saturated ball).
    Else the circle of step 5 is used only if the RMS of its residuals is 1.0 px or less (the
    strict gate), and ``refined`` is false.
+6b. A ball image that the edge of the frame cuts (version 1.6.0, issue #241; ``_refine``,
+   ``cut_part``). The circle of step 5 of a cut image is too small and inside the frame, thus
+   the gate of the shift of step 6a refused a refinement that was correct. Only if the frame
+   cuts the refined circle: a refinement that moves more than 0.15 x ``r`` and
+   ``CUT_SHIFT_FRACTION_MAX`` (0.30) x ``r`` or less runs a second time from its result and is
+   used if the two runs agree (``CUT_AGREE_PX``). A circle with a cut part of more than
+   ``CUT_PART_MAX`` (0.70), and a cut circle without a refinement, give no observation. The
+   uncertainty of a cut circle gets the part ``CUT_SIGMA_FRACTION x cut part x r``.
 7. Uncertainty (``BallObservation.refined`` tells which case applies):
 
    - A refined circle: ``sqrt((s x max(1, q))^2 + (m r)^2 + (k f r)^2)``, with ``s`` the
@@ -69,6 +77,13 @@ Steps (all thresholds are first values):
      circle of steps 4 to 8 is also kept (``merged`` true) if it is not near a kept circle.
    - Else the circle of steps 4 to 8, with ``merged`` true and the merged part if more than
      0.08 of its area is outside it.
+   - Version 1.6.0 (issue #241): two circles of the region are the same ball image if less
+     than ``MERGED_OWN_PART_MIN`` (0.10) of the area of one of them is outside the other one
+     (``own_part``). If the frame cuts one of the two: the circle whose refinement of step 6a
+     with the pixels of the two circles moves less stays, if it moves
+     ``shading.MAX_SHIFT_FRACTION`` (0.15) x ``r`` or less, else none of the two (review of
+     pull request #266, finding F1). Else the circle with the larger arc of edge points stays
+     (``_without_same_image``, ``_hold_shift``).
 
 11. The saturated core of a lost region (version 1.4.0, integration of Vision 6; review of
    pull request #213, finding A9). With a club in the frame, the saturated ball at rest and the
@@ -115,6 +130,7 @@ No I/O, no state between calls (section 7.1). NumPy and OpenCV only.
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import cv2
@@ -140,8 +156,14 @@ DETECTOR_NAME = "classic"
 #: more); the observations of 1.3.0 do not change; ``occluders`` by the rule of 1.2.0. 1.5.0:
 #: step 12, the fit of ball images that overlap (issue #100), for a region of 2 ball images or
 #: more (area) with no observation or with pixels that the observations of steps 4 to 10 do not
-#: explain; the observations of a region that steps 4 to 10 explain do not change.
-DETECTOR_VERSION = "1.5.0"
+#: explain; the observations of a region that steps 4 to 10 explain do not change. 1.6.0 (issue
+#: #241): a ball image that the edge of the frame cuts (step 6a: the refinement is used after a
+#: second run that agrees; no observation above ``CUT_PART_MAX`` and for a cut circle without a
+#: refinement; a part of the uncertainty for the cut), and in step 10 two circles that are the
+#: same ball image give one observation (``MERGED_OWN_PART_MIN``; for a pair that the frame cuts
+#: the circle whose refinement with the pixels of the two circles holds: review of pull request
+#: #266, finding F1).
+DETECTOR_VERSION = "1.6.0"
 
 # --- First values (vision-design.md section 7.3) ------------------------------------------------
 
@@ -178,6 +200,24 @@ MODEL_SIGMA_FRACTION = 1.0e-3
 FIT_RATIO_GAIN = 12.0
 SATURATION_SIGMA_FRACTION = 3.0e-3
 EDGE_BIAS_FRACTION = 0.02
+#: A ball image that the edge of the frame cuts (version 1.6.0, issue #241). The cut part is the
+#: part of the area of the circle outside the frame (``cut_part``). The values come from own
+#: renders (1680 shots, other seeds than the benchmark: vision-design.md section 7.3, step 6a).
+#: The refinement of a cut circle that moves more than ``shading.MAX_SHIFT_FRACTION`` from the
+#: circle of step 5 is used if it moves ``CUT_SHIFT_FRACTION_MAX`` x ``r`` of step 5 or less
+#: (measured: 0.15 to 0.23 for a cut of 75 % or less) and a second refinement from its result
+#: agrees with it: the centre and the radius within ``CUT_AGREE_PX`` (measured: 0.40 px or less).
+CUT_SHIFT_FRACTION_MAX = 0.30
+CUT_AGREE_PX = 0.5
+#: No observation for a circle with a cut part of more than this value (owner decision of 13
+#: December 2026: about 70 %). Measured: up to 70 % the centre error is 0.46 px or less (0.58 px
+#: in the benchmark sessions), above it up to 0.81 px (1.9 px), more than 3 x the uncertainty.
+CUT_PART_MAX = 0.70
+#: The part of the uncertainty of the centre and of the radius of a cut circle:
+#: ``CUT_SIGMA_FRACTION x cut part x r``. With it, the RMS of error / stated uncertainty of the
+#: cut images (1.2, 0.9 and 0.8 for a cut of 0 to 30 %, 30 to 50 % and 50 to 70 %) is that of
+#: the images that are not cut (1.1); without it: 1.4, 1.5 and 1.8.
+CUT_SIGMA_FRACTION = 0.004
 #: Step 8: the scales of the confidence.
 CONFIDENCE_RMS_PX = 0.5
 CONFIDENCE_CONTRAST = 80.0
@@ -211,6 +251,14 @@ MERGED_SEPARATION_FRACTION = 0.2
 MERGED_MASK_MARGIN_PX = 2.0
 #: Step 10: the part of the uncertainty of a ball image in a merged region, relative to ``r``.
 MERGED_SIGMA_FRACTION = 0.02
+#: Step 10 (version 1.6.0, issue #241): two circles of one region are the same ball image if
+#: less than this part of the area of one of them is outside the other one (``own_part``). Two
+#: equal circles with their centres 0.157 r apart have this part: the rule is the rule
+#: ``MERGED_SEPARATION_FRACTION`` (the same image if the centres are near) for two circles of
+#: different radii. Of the two, the circle with the larger arc of edge points stays; if the frame
+#: cuts one of them, the circle whose refinement with the pixels of the two circles moves less,
+#: and only if it moves ``shading.MAX_SHIFT_FRACTION`` x ``r`` or less (``_without_same_image``).
+MERGED_OWN_PART_MIN = 0.10
 #: Step 11 (version 1.4.0): the grey level of the saturated core of a lost region, and the
 #: area limits of a core part relative to pi x ``ball_r_max_px``^2.
 SATURATED_CORE_LEVEL = 250
@@ -416,6 +464,40 @@ def _model_sigma(shaded: shading.ShadedCircle, saturated: float) -> tuple[float,
     return max(SIGMA_MIN_PX, centre), max(SIGMA_MIN_PX, radius)
 
 
+def cut_part(x: float, y: float, r: float, shape: tuple[int, ...]) -> float:
+    """The part of the area of the circle ``(x, y, r)`` that is outside the frame (0 to 1).
+    ``shape``: height, width. The frame contains the pixel centres 0 to width - 1 and 0 to
+    height - 1: its edges are at -0.5 and width - 0.5 (height - 0.5). 0.0 exactly for a circle
+    that the frame does not cut, and more than 0 for each circle that it cuts."""
+    h, w = shape[0], shape[1]
+    if not (r > 0.0 and math.isfinite(x + y + r)):
+        return 0.0
+    if x - r >= -0.5 and x + r <= w - 0.5 and y - r >= -0.5 and y + r <= h - 0.5:
+        return 0.0
+    u = (np.arange(_CUT_GRID) + 0.5) / _CUT_GRID * 2.0 - 1.0
+    gx, gy = np.meshgrid(u, u)
+    disc = gx * gx + gy * gy <= 1.0
+    px, py = x + r * gx, y + r * gy
+    inside = (px >= -0.5) & (px <= w - 0.5) & (py >= -0.5) & (py <= h - 0.5)
+    part = 1.0 - np.count_nonzero(inside & disc) / np.count_nonzero(disc)
+    # More than 0 for each circle that the frame cuts, also by less than one sample.
+    return float(max(part, 1e-6))
+
+
+#: The samples across the circle of ``cut_part`` (the part is exact to about 0.002).
+_CUT_GRID = 200
+
+
+def cut_sigma_px(part: float, r: float) -> float:
+    """Step 7, the part of the uncertainty of a circle that the frame cuts (px)."""
+    return CUT_SIGMA_FRACTION * max(0.0, part) * r
+
+
+#: ``_refine``: the circle gives no observation (a circle that the frame cuts by more than
+#: ``CUT_PART_MAX``, or a cut circle without a refinement that can be used).
+_NO_OBSERVATION = "no observation"
+
+
 def _refine(
     image: np.ndarray,
     region: Region,
@@ -424,33 +506,77 @@ def _refine(
     edges: EdgePoints,
     fit: CircleFit,
     exclude: np.ndarray | None = None,
-) -> _Refined | None:
-    """Step 6a and its gates: the refined circle, or ``None`` if it is not used."""
+) -> _Refined | str | None:
+    """Step 6a and its gates: the refined circle; ``None`` if it is not used (then the circle
+    of step 5 with its strict gate); ``_NO_OBSERVATION`` if the circle gives no observation.
+
+    A circle that the frame cuts (version 1.6.0, issue #241). The circle of step 5 of a cut
+    ball image is too small and its centre is inside the frame (6 px to 21 px wrong for a cut of
+    50 % to 90 %), thus the gate of the shift refused a refinement that was correct, and the
+    detector gave the circle of step 5. Now, only if the frame cuts the refined circle: a
+    refinement that the gate of the shift refuses, and that moves ``CUT_SHIFT_FRACTION_MAX`` x
+    ``r`` or less, runs a second time from its own result (the window of the pixels is then
+    around the right place), and it is used if the second result agrees with the first
+    (``CUT_AGREE_PX``). The other gates do not change, and a circle that the frame does not
+    cut keeps the gate of the shift. A
+    circle with a cut part of more than ``CUT_PART_MAX`` gives no observation, and a cut circle
+    without a refinement gives no observation (the circle of step 5 is not given: its error is
+    far more than its uncertainty)."""
     use = _fit_mask(search, region, edges, fit)
     if exclude is not None:
         use &= ~exclude
-    shaded = shading.refine_circle(
-        image,
-        fit.x,
-        fit.y,
-        fit.r,
-        use=use,
-        background=search.background_level,
-        camera_model=context.camera_model,
-    )
+
+    def run(x: float, y: float, r: float) -> shading.ShadedCircle | None:
+        return shading.refine_circle(
+            image,
+            x,
+            y,
+            r,
+            use=use,
+            background=search.background_level,
+            camera_model=context.camera_model,
+        )
+
+    def passes(c: shading.ShadedCircle) -> bool:
+        """The gates of step 6a without the gate of the shift."""
+        return (
+            math.isfinite(c.centre_sigma_px)
+            and context.ball_r_min_px <= c.r <= context.ball_r_max_px
+            and not c.fit_ratio > FIT_RATIO_MAX
+        )
+
+    cut5 = cut_part(fit.x, fit.y, fit.r, image.shape)
+    shaded = run(fit.x, fit.y, fit.r)
     if shaded is None:
-        return None
+        return _NO_OBSERVATION if cut5 > 0.0 else None
     limit = shading.MAX_SHIFT_FRACTION * fit.r
-    if not (
-        math.isfinite(shaded.centre_sigma_px)
-        and context.ball_r_min_px <= shaded.r <= context.ball_r_max_px
-        and math.hypot(shaded.x - fit.x, shaded.y - fit.y) <= limit
-        and abs(shaded.r - fit.r) <= limit
-        and not shaded.fit_ratio > FIT_RATIO_MAX
-    ):
-        return None
+    near = (
+        math.hypot(shaded.x - fit.x, shaded.y - fit.y) <= limit and abs(shaded.r - fit.r) <= limit
+    )
+    part = cut_part(shaded.x, shaded.y, shaded.r, image.shape)
+    shift = max(math.hypot(shaded.x - fit.x, shaded.y - fit.y), abs(shaded.r - fit.r))
+    if not near and part > 0.0 and shift <= CUT_SHIFT_FRACTION_MAX * fit.r and passes(shaded):
+        # The second run, from the result of the first.
+        again = run(shaded.x, shaded.y, shaded.r)
+        if (
+            again is not None
+            and passes(again)
+            and math.hypot(again.x - shaded.x, again.y - shaded.y) <= CUT_AGREE_PX
+            and abs(again.r - shaded.r) <= CUT_AGREE_PX
+        ):
+            shaded, near = again, True
+            part = cut_part(shaded.x, shaded.y, shaded.r, image.shape)
+    if not (near and passes(shaded)):
+        # The frame cuts the circle (of step 5, or of a refinement that the other gates accept):
+        # the circle of step 5 is not given.
+        return _NO_OBSERVATION if cut5 > 0.0 or (part > 0.0 and passes(shaded)) else None
+    if part > CUT_PART_MAX:
+        return _NO_OBSERVATION
     _, saturated = _disc_stats(image, shaded.x, shaded.y, shaded.r)
     c_sig, r_sig = _model_sigma(shaded, saturated)
+    if part > 0.0:
+        extra = cut_sigma_px(part, shaded.r)
+        c_sig, r_sig = math.hypot(c_sig, extra), math.hypot(r_sig, extra)
     ratio = shaded.fit_ratio
     rms = CONFIDENCE_RMS_PX * max(0.0, ratio - 1.0) if math.isfinite(ratio) else 0.0
     return _Refined(shaded.x, shaded.y, shaded.r, c_sig, r_sig, rms)
@@ -499,6 +625,8 @@ def _observe(
     background = search.background_level
     # Step 6a: the shading refinement (module ``shading``) and its gates.
     refined = _refine(image, region, context, search, edges, fit, exclude)
+    if isinstance(refined, str):
+        return None  # a circle that the frame cuts: no observation (step 6a)
     if refined is not None:
         cx, cy, cr = refined.x, refined.y, refined.r
         centre_sigma, r_sigma = refined.centre_sigma_px, refined.r_sigma_px
@@ -812,6 +940,8 @@ def _balls_to_step_10(
     )
     if many:
         out: list[BallObservation] = []
+        # The edge points and the circle of step 5 of each observation (for ``_hold_shift``).
+        sources: list[tuple[EdgePoints, CircleFit]] = []
         separation = MERGED_SEPARATION_FRACTION * context.ball_r_min_px
         for k, (fit, edges) in enumerate(found):
             others = [c for j, c in enumerate(circles) if j != k]
@@ -824,6 +954,7 @@ def _balls_to_step_10(
             if any(math.hypot(obs.x - o.x, obs.y - o.y) < separation for o in out):
                 continue
             out.append(_merged(obs, MERGED_SIGMA_FRACTION * obs.r))
+            sources.append((edges, fit))
         if out:
             # The circle of steps 4 to 8 is also kept if it is not near a circle of step 10
             # (a ball image whose refinement failed here, beside a round object).
@@ -836,13 +967,135 @@ def _balls_to_step_10(
                     math.hypot(single.x - o.x, single.y - o.y) >= separation for o in out
                 ):
                     out.append(_merged(single, MERGED_SIGMA_FRACTION * single.r))
-            return tuple(out)
+                    assert step5 is not None
+                    sources.append(step5)
+
+            def shift(i: int, j: int) -> float:
+                # Observation i with the pixels of i and j: the other observations of the
+                # region are not used (each 2 px larger, as in the refinement above).
+                rest = [sources[k][1] for k in range(len(out)) if k not in (i, j)]
+                exclude = _disc_mask(image.shape, rest, MERGED_MASK_MARGIN_PX) if rest else None
+                edges, fit = sources[i]
+                return _hold_shift(image, region, context, search, edges, fit, out[i], exclude)
+
+            return tuple(_without_same_image(out, shift, image.shape))
     single = single_observation()
     if single is None:
         return ()
     if outside_fraction(search, region, [(single.x, single.y, single.r)]) > MERGED_OUTSIDE_MAX:
         return (_merged(single, MERGED_SIGMA_FRACTION * single.r),)
     return (single,)
+
+
+def own_part(x: float, y: float, r: float, ox: float, oy: float, o_r: float) -> float:
+    """The part of the area of the circle ``(x, y, r)`` that is outside the circle
+    ``(ox, oy, o_r)`` (0 to 1): what the first circle has of its own."""
+    d = math.hypot(ox - x, oy - y)
+    if d >= r + o_r:
+        return 1.0
+    if d <= abs(o_r - r):
+        return 0.0 if o_r >= r else 1.0 - (o_r / r) ** 2
+    a1 = math.acos(max(-1.0, min(1.0, (d * d + r * r - o_r * o_r) / (2.0 * d * r))))
+    a2 = math.acos(max(-1.0, min(1.0, (d * d + o_r * o_r - r * r) / (2.0 * d * o_r))))
+    lens = r * r * (a1 - 0.5 * math.sin(2.0 * a1)) + o_r * o_r * (a2 - 0.5 * math.sin(2.0 * a2))
+    return float(min(1.0, max(0.0, 1.0 - lens / (math.pi * r * r))))
+
+
+def _hold_shift(
+    image: np.ndarray,
+    region: Region,
+    context: DetectContext,
+    search: RegionSearch,
+    edges: EdgePoints,
+    fit: CircleFit,
+    obs: BallObservation,
+    exclude: np.ndarray | None,
+) -> float:
+    """Step 10, ``_without_same_image``: the shift (px) of the centre of the refinement of step
+    6a from the circle of ``obs``, with the pixels of the mask of step 6a of ``edges`` and
+    ``fit`` without ``exclude``; ``math.inf`` if the refinement gives no result."""
+    use = _fit_mask(search, region, edges, fit)
+    if exclude is not None:
+        use &= ~exclude
+    c = shading.refine_circle(
+        image,
+        obs.x,
+        obs.y,
+        obs.r,
+        use=use,
+        background=search.background_level,
+        camera_model=context.camera_model,
+    )
+    if c is None:
+        return math.inf
+    d = math.hypot(c.x - obs.x, c.y - obs.y)
+    return d if math.isfinite(d) else math.inf
+
+
+def _without_same_image(
+    balls: list[BallObservation],
+    shift: Callable[[int, int], float],
+    shape: tuple[int, ...],
+) -> list[BallObservation]:
+    """Step 10 (version 1.6.0): one observation for one ball image. Two circles of the region
+    are the same ball image if less than ``MERGED_OWN_PART_MIN`` of the area of one of them is
+    outside the other one (``own_part``). Which one stays:
+
+    - If the frame (``shape``: height, width) cuts one of the two circles (``cut_part``): the
+      circle whose refinement moves less stays, if it moves ``shading.MAX_SHIFT_FRACTION`` x
+      ``r`` or less; else none of the two stays. ``shift(i, j)``: the shift (px) of the
+      refinement of step 6a from the circle of ``balls[i]`` with the pixels of the circles i
+      and j (``_hold_shift``). These pairs come first, in the order of the observations.
+    - Else the circle with the larger arc of edge points stays (then the higher confidence).
+
+    The circle search can give a second circle for one ball image: a smaller circle inside the
+    ball at rest through a part of its outline, or a larger circle around the ball at rest and
+    a moving image that it hides in part. The refinement of step 6a does not refuse such a
+    circle, because it runs without the pixels inside the other circles: a circle inside
+    another one keeps almost no pixel of its own. The false circle has the smaller arc of edge
+    points, but the frame removes a part of the outline of a cut circle: then the arc of the
+    true circle can be the smaller one (review of pull request #266, finding F1). With the
+    pixels of the two circles, the refinement from the false circle runs to the ball image (a
+    shift of 0.076 r to 0.50 r on synthetic frames), and the refinement from the true circle
+    stays (0.067 r or less). A round object of the scene that is not a ball can hold better
+    than the ball image (a sphere almost inside it): thus the arc stays the rule for the
+    circles that the frame does not cut (vision-design.md section 7.3, step 10). The order of
+    the other observations does not change."""
+    n = len(balls)
+    cut = [cut_part(b.x, b.y, b.r, shape) > 0.0 for b in balls]
+
+    def same(i: int, j: int) -> bool:
+        a, b = balls[i], balls[j]
+        part = min(own_part(a.x, a.y, a.r, b.x, b.y, b.r), own_part(b.x, b.y, b.r, a.x, a.y, a.r))
+        return part < MERGED_OWN_PART_MIN
+
+    removed: set[int] = set()
+    for i in range(n):
+        for j in range(i + 1, n):
+            if i in removed or j in removed or not (cut[i] or cut[j]) or not same(i, j):
+                continue
+            si, sj = shift(i, j), shift(j, i)
+            keep, moved = (i, si) if si <= sj else (j, sj)
+            removed.add(j if keep == i else i)
+            if not moved <= shading.MAX_SHIFT_FRACTION * balls[keep].r:
+                removed.add(keep)
+    keep = [k for k in range(n) if k not in removed]
+
+    def key(k: int) -> tuple[float, float]:
+        return (balls[k].arc_deg, balls[k].confidence)
+
+    while True:
+        worst: int | None = None
+        for m, i in enumerate(keep):
+            for j in keep[m + 1 :]:
+                if not same(i, j):
+                    continue
+                loser = i if key(i) < key(j) else j
+                if worst is None or key(loser) < key(worst):
+                    worst = loser
+        if worst is None:
+            return [balls[k] for k in keep]
+        keep.remove(worst)
 
 
 # --- Step 12: the fit of ball images that overlap ------------------------------------------
