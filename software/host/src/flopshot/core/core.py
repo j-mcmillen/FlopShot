@@ -1276,6 +1276,12 @@ class Core:
             self.warn("analysis", text)
         if not accepted:
             self._live_open.discard(number)
+            # The user interface must know that no result comes for this record (issue #91).
+            self.emit(
+                out.AnalysisWritten(
+                    self.clock.now_ns(), number, False, None, None, {}, None, None, text or ""
+                )
+            )
         return accepted
 
     def _on_analysis_written(self, result: WriteResult) -> None:
@@ -1298,6 +1304,7 @@ class Core:
                     summary.calibration_id,
                     summary.duration_ms,
                     text,
+                    summary.cameras_used,
                 )
             )
             self.message("info", "analysis", text)

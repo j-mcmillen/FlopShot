@@ -213,7 +213,9 @@ class AnalysisWritten:
     ``"ok"``, ``"partial"`` or ``"failed"`` (None when no file was written). ``file``: the name
     of the file. ``shot``: the ``shot`` object of the file (each key: ``value``, ``status``,
     ``method``). ``calibration_id``: None for the nominal calibration. ``duration_ms``: the
-    time of the calculation. ``text``: one line for the user.
+    time of the calculation. ``text``: one line for the user. ``cameras_used``: the
+    ``cameras_used`` of the file (one name: a result from one camera), None when no file was
+    written or when the file does not give it.
     """
 
     t_ns: int
@@ -225,6 +227,7 @@ class AnalysisWritten:
     calibration_id: str | None
     duration_ms: int | None
     text: str
+    cameras_used: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
