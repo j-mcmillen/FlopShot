@@ -12,6 +12,7 @@ An STE checker tool did not examine the text.
 [The glossary](../../docs/glossary.md) gives the technical names.
 
 **ALL NUMBERS IN THIS DOCUMENT ARE CALCULATIONS ON A MODEL AND ON SYNTHETIC IMAGES. THEY ARE NOT MEASUREMENTS.** No person measured a real ball, a real camera or a real lens for this study.
+One exception: the lens values and the camera arrangement of "the measured unit" (section 20) come from a first calibration of the cameras of the owner. The numbers that the study calculates from them are calculations on the same model.
 
 Related documents:
 
@@ -30,21 +31,29 @@ The command `python -m flopshot.synth.study` calculates each number of this docu
 
 ## 2. Status
 
-**Status: draft, 10 December 2026.** Revision 2. Two reviewers must examine this document.
+**Status: draft, 14 December 2026.** Revision 2, with the additions of 12 December 2026 and 14 December 2026. Two reviewers must examine this document.
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 9 December 2026 | The study: arrangement, flash pattern, accuracy, enclosure, fixture |
 | 2 | 10 December 2026 | The owner decided the arrangement (0.25 m, cameras turned toward each other) and a maximum of 8 flashes. New: the comparison of 7 and 8 flashes for this arrangement and the selected pattern (section 7.4), the turn angle (section 6.3), the mount bar (section 13.1), the rendered check of the selected pattern (section 9.4), the ball at rest with the tee and the mat (section 9.5). The tables of revision 1 do not change. |
 | 2 (addition) | 12 December 2026 | Section 19: the first detector on the images of the study (issue #188). New tables in `camera-geometry-study/detector/`. The tables of revisions 1 and 2 do not change. |
+| 2 (addition) | 14 December 2026 | The measured unit of the owner (issue #218): section 20, and the values of the measured unit next to the design values in sections 6.2, 8.4, 9.6, 13, 13.1, 14.1 and 14.2. New tables in `camera-geometry-study/measured/` and `camera-geometry-study/design-unit/`. The tables of revisions 1 and 2 do not change: they are the record of the design decision. |
 
 This study uses the synthetic model of Vision 2 (tasks V2-T1 and V2-T3). At the time of revisions 1 and 2 the first detector (task V4-T1) did not exist. Thus the study uses a reference estimator for the centres of the rendered ball images (section 4.3). Section 19 (12 December 2026, issue #188) gives the result of the first detector on the same images. Task V4-T7 measures it on the sets of the benchmark.
 
 This document does not change the Vision 1 documents. Section 15 lists the numbers and statements of the Vision 1 documents that this study does not agree with.
 
-**Measured state (12 December 2026).** A first camera calibration of the cameras of the owner, in the printed camera bar of revision 2, with the 850 nm filters and the focus set, gave: a focal length of 1372.5 and 1371.6 pixels, an image centre that is 50 to 64 pixels from the centre of the sensor in x, a lens distortion of 73 to 138 pixels at the corners of the image, a baseline of 245.4 mm, and a turn of 11.7 and 10.7 degrees (issue #75; issue #219 has the values with all digits; [enclosure README](../../hardware/enclosure/README.md), section "Measured arrangement"). The values are from a rough tool (`software/tools/bench`), not from the camera calibration of the app. This study uses a lens without distortion, a focal length of 1333.3 pixels and a baseline of 0.25 m. Its calculations were not done again with the measured values. Issue #218 is the task to do them again.
+**Measured state (14 December 2026).** A first camera calibration of the cameras of the owner, in the printed camera bar of revision 2, with the 850 nm filters and the focus set, gave: a focal length of 1372.5 and 1371.6 pixels, an image centre that is 50 to 64 pixels from the centre of the sensor in x, a lens distortion of 73 to 138 pixels at the corners of the image, a baseline of 245.4 mm, and a turn of 11.7 and 10.7 degrees (issue #75; issue #219 has the values with all digits; [enclosure README](../../hardware/enclosure/README.md), section "Measured arrangement"). The study calculated the tables that depend on one unit again with these values (issue #218). Section 20 gives what was calculated, what was not, and the items for the owner.
+
+- **Tables with values of the measured unit, next to the design values:** the common view and the view of each lens (section 6.2), the accuracy of the two flash patterns (section 8.4), the centre errors on rendered images, the rendered fixture and the ball at rest (section 9.6), the field of view for the enclosure (section 13), requirement FX-1 (section 14.1) and the fixture in the view (section 14.2). Section 13.1 gives a calculation of the depth of the optical centre.
+- **Tables that did not change:** all the tables of revisions 1 and 2 (the folder `camera-geometry-study/`, 34 CSV files and `results.md`) and the tables of section 19. The sweep of the baselines, the selection of the arrangement and of the flash pattern, the tradeoff, the pattern candidates, the turn angle and the mount bar use the nominal lens. They are the record of the design decision. Section 20.2 gives the list.
+- **Limit of the values.** The measured values are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. They are not the camera calibration of the app. When the camera calibration of the app gives new values, make the tables of the measured unit again (section 18). The Monte Carlo and the rendered images use the true lens of each camera: an error of the camera calibration is not in the numbers.
+- **The tables:** [camera-geometry-study/measured/results.md](camera-geometry-study/measured/results.md) (the measured unit) and [camera-geometry-study/design-unit/results.md](camera-geometry-study/design-unit/results.md) (the same steps for the decided arrangement with the nominal lens). Section 18 gives the command.
 
 ## 3. Summary
+
+This summary gives the design values (the nominal lens). Section 20 gives the results for the measured unit of the owner: no first target that the design passes fails with the measured lens and arrangement (section 8.4), and section 20.4 lists the items for the owner.
 
 ### 3.1 Arrangement and flash pattern
 
@@ -225,6 +234,54 @@ Recommended arrangement (table `views`). The interval is along the target line, 
 
 At 0.5 m, a driver at 60 m/s does not keep all 5 images after the launch in the common view: the Monte Carlo uses 3.13 images for each shot on average (2.13 with a covered first image, table `recommended`). The result passes with these images.
 
+**Measured unit (issue #218, section 20).** The design values are those of the table above (table `views`, the same values in `design-unit/views.csv`). The measured values are from `measured/views.csv`. The placement is the same rule for the two units: the tee 0.08 m from the left edge of the common view of the placement rule (the image of the ball centre with a margin of the pinhole radius f R / Z). With a lens with distortion the ball image is smaller near the edges of the image. Thus the table also gives the interval in which the true outline of the ball is in the two images (columns `common_*` of `measured/views.csv`). Section 20.3 gives the two rules.
+
+| Distance | Design: common view, width | Measured unit, rule of the placement: common view, width | Measured unit, true outline: common view, width | Vertical common view, design / measured | Camera A along the target line, design / measured |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | −0.080 m to 0.370 m, 0.450 m | −0.080 m to 0.377 m, 0.457 m | −0.085 m to 0.380 m, 0.465 m | −0.030 m to 0.230 m / −0.039 m to 0.209 m | 0.020 m / 0.052 m |
+| 0.55 m | −0.080 m to 0.397 m, 0.477 m | −0.080 m to 0.4275 m, 0.508 m | −0.084 m to 0.430 m, 0.514 m | −0.045 m to 0.2445 m / −0.054 m to 0.2215 m | 0.034 m / 0.071 m |
+| 0.6 m | −0.080 m to 0.421 m, 0.501 m | −0.080 m to 0.456 m, 0.536 m | −0.0835 m to 0.458 m, 0.5415 m | −0.060 m to 0.2595 m / −0.070 m to 0.2345 m | 0.0455 m / 0.087 m |
+| 0.65 m | −0.080 m to 0.446 m, 0.526 m | −0.080 m to 0.484 m, 0.564 m | −0.084 m to 0.486 m, 0.570 m | −0.074 m to 0.274 m / −0.085 m to 0.247 m | 0.058 m / 0.102 m |
+| 0.7 m | −0.080 m to 0.470 m, 0.550 m | −0.080 m to 0.5115 m, 0.5915 m | −0.0835 m to 0.514 m, 0.598 m | −0.089 m to 0.2885 m / −0.101 m to 0.2595 m | 0.070 m / 0.118 m |
+
+The grid of these intervals has steps of 0.0005 m. A value that is exactly between two steps of 0.001 m, and that `results.md` of its folder and this document rounded in different directions, has 4 digits here (the value of the CSV file). The first table of this section is not changed: it gives 0.260 m, 0.289 m and 0.046 m for the design values 0.2595 m, 0.2885 m and 0.0455 m.
+
+- The common view of the measured unit is wider: 0.465 m against 0.450 m at 0.5 m (3 %), 0.5415 m against 0.501 m at 0.6 m (8 %) and 0.598 m against 0.550 m at 0.7 m (9 %), with the true outline. The focal length that is 3 % longer makes the view of a pinhole smaller. The distortion makes the view larger at the edges, and the result is a wider view.
+- The vertical common view is smaller, and its top is lower: 0.209 m against 0.230 m at 0.5 m, 0.2595 m against 0.2885 m at 0.7 m. The image centres of the two cameras are 48 pixels and 27 pixels above the centre of the sensor (`measured/unit.csv`). Thus each camera sees more below its optical axis and less above it (table `lens_view` below).
+- With the same rule for the tee, the unit is 0.032 m (at 0.5 m) to 0.048 m (at 0.7 m) farther toward the target than the design.
+- With the true outline, the left edge of the common view is 0.0835 m to 0.0845 m behind the tee (0.080 m with the placement rule).
+
+The view of each camera alone (the interval of the target line of which each point is in the image; `views.csv`, columns `camera_a_*` and `camera_b_*`):
+
+| Distance | View of camera A alone, design / measured | View of camera B alone, design / measured |
+| --- | --- | --- |
+| 0.5 m | −0.101 m to 0.394 m / −0.109 m to 0.407 m | −0.104 m to 0.391 m / −0.113 m to 0.4215 m |
+| 0.6 m | −0.100 m to 0.4965 m / −0.106 m to 0.512 m | −0.1555 m to 0.441 m / −0.160 m to 0.480 m |
+| 0.7 m | −0.100 m to 0.597 m / −0.106 m to 0.614 m | −0.207 m to 0.490 m / −0.210 m to 0.536 m |
+
+The field of view of each lens, in degrees from the optical axis to each edge of the image and to the corners (table `lens_view`; the point of the left edge and of the right edge is on the row of the image centre `cy`, the point of the top edge and of the bottom edge is on the column of the image centre `cx`; for the design this is the middle of each edge, and the note of the table in `results.md` uses the words "the middle of each edge" for the two units; the design values are those of table `lens_view` of revision 1):
+
+| Camera | Left | Right | Horizontal | Up | Down | Vertical | Corners |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Design (each camera) | 25.6 | 25.6 | 51.3 | 16.7 | 16.7 | 33.4 | 29.5 |
+| Measured, camera A | 29.7 | 24.3 | 54.0 | 14.7 | 18.8 | 33.5 | 28.6 to 35.3 |
+| Measured, camera B | 29.2 | 24.9 | 54.1 | 15.6 | 17.9 | 33.5 | 29.5 to 34.4 |
+
+The lenses of the measured unit see 54.0 and 54.1 degrees horizontally (design 51.3 degrees). The view is not symmetric, because the image centre is not the centre of the sensor: 29.7 degrees to the left and 24.3 degrees to the right for camera A. Section 13 gives the effect on requirement E5.
+
+The size of the ball image (table `ball_size`; the radius is that of the true circle of the ball image, a ball on the target line, 30 mm above the mat):
+
+| Distance | Camera | Radius on the axis, design / measured | Radius at the tee | Radius at the far end of the common view | Size of 1 px on the axis | Movement in 12 µs at 60 m/s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 m | A | 56.9 / 58.6 px | 61.2 / 59.2 px | 54.2 / 49.3 px | 0.375 / 0.364 mm | 1.92 / 1.98 px |
+| 0.5 m | B | 56.9 / 58.5 px | 54.7 / 50.8 px | 65.1 / 58.6 px | 0.375 / 0.365 mm | 1.92 / 1.98 px |
+| 0.6 m | A | 47.4 / 48.8 px | 51.3 / 49.1 px | 45.1 / 41.9 px | 0.450 / 0.437 mm | 1.60 / 1.65 px |
+| 0.6 m | B | 47.4 / 48.8 px | 45.5 / 43.2 px | 54.1 / 48.5 px | 0.450 / 0.437 mm | 1.60 / 1.65 px |
+| 0.7 m | A | 40.6 / 41.8 px | 44.2 / 42.0 px | 38.7 / 36.9 px | 0.525 / 0.510 mm | 1.37 / 1.41 px |
+| 0.7 m | B | 40.6 / 41.8 px | 39.0 / 37.6 px | 46.3 / 41.6 px | 0.525 / 0.510 mm | 1.37 / 1.41 px |
+
+On the optical axis the ball image of the measured unit is 3 % larger (the focal length). At the far end of the common view it is smaller than the design, because the distortion makes the image smaller near the edges: 49.3 px against 54.2 px (camera A, 0.5 m).
+
 ### 6.3 Turn angle for the baseline of 0.25 m
 
 The owner decided that the cameras turn toward each other. The study examined the turn angle again for the baseline of 0.25 m and the selected and alternative patterns (table `pattern_toe`, 10 000 trials, `σc` = 0.25 px). The turn angle is atan(b / 2 / c). `c` is the distance from the centre of the baseline at which the two optical axes cross.
@@ -343,6 +400,8 @@ The speed and the VLA pass with a large margin for all candidates at all distanc
 | 2 + 6, 2000 µs | 8 | Yes | 0.40 / 0.45 / 0.38 degree | 9 % | 0.25 px | No |
 
 Each value is the worst of the two shot classes, with and without a covered first image, with the calibration terms. The tables `pattern_worst` (all five distances) and `pattern_accuracy` (each class and case) give all the values.
+
+Section 8.4 gives the values of the selected pattern and of the alternative for the measured unit (issue #218). The candidates and the selection of this section were not calculated again: they are the record of the design decision.
 
 What the table shows:
 
@@ -492,6 +551,68 @@ The largest session distance at which the target passes at that distance and at 
 - **The common view (level 2 only).** The first-order model does not include it. It is the reason that parallel cameras fail with a large baseline, and the reason for the limit of the interval (section 7.1).
 - **Real detector (not available).** Section 9 gives what the reference estimator shows. The real detector can be better or worse.
 
+### 8.4 The measured unit (issue #218)
+
+The Monte Carlo of section 4.2 for the measured unit (section 20), for the two flash patterns of the owner: 8 flashes 1750 µs apart (the selected pattern, `2+6@1750`) and 7 flashes 2000 µs apart (the alternative, `2+5@2000`). The projection of each camera has its lens with the distortion. The centre error `σc` is in the raw image. The triangulation uses the true lens of each camera: an error of the camera calibration is not in the numbers. 10 000 trials, the worst of the two shot classes, with and without a covered first image, with the calibration terms, the 95th percentile (tables `accuracy_worst` and `accuracy` of the folders `measured` and `design-unit`). The design values for 7 flashes are those of section 8.1 (table `recommended`), and for 8 flashes with `σc` = 0.25 px those of section 7.4.2 (table `pattern_worst`). The other design values are only in `design-unit`.
+
+8 flashes, 1750 µs (`2+6@1750`):
+
+| `σc` | Distance | Design: speed / VLA / HLA | Measured unit: speed / VLA / HLA | Largest part of a target, design / measured |
+| --- | --- | --- | --- | --- |
+| 0.1 px | 0.5 m | 0.07 % / 0.20 / 0.24 degree | 0.06 % / 0.20 / 0.23 degree | 0.48 / 0.46 |
+| 0.1 px | 0.6 m | 0.05 % / 0.20 / 0.23 degree | 0.05 % / 0.20 / 0.23 degree | 0.46 / 0.45 |
+| 0.1 px | 0.7 m | 0.05 % / 0.20 / 0.23 degree | 0.05 % / 0.20 / 0.23 degree | 0.47 / 0.47 |
+| 0.25 px | 0.5 m | 0.17 % / 0.21 / 0.38 degree | 0.15 % / 0.21 / 0.36 degree | 0.76 / 0.71 |
+| 0.25 px | 0.6 m | 0.14 % / 0.21 / 0.34 degree | 0.12 % / 0.20 / 0.31 degree | 0.67 / 0.62 |
+| 0.25 px | 0.7 m | 0.14 % / 0.21 / 0.36 degree | 0.11 % / 0.20 / 0.35 degree | 0.72 / 0.70 |
+| 0.5 px | 0.5 m | 0.35 % / 0.26 / **0.70 (fail)** degree | 0.31 % / 0.25 / **0.63 (fail)** degree | 1.40 / 1.26 |
+| 0.5 px | 0.6 m | 0.28 % / 0.23 / **0.58 (fail)** degree | 0.24 % / 0.22 / **0.52 (fail)** degree | 1.17 / 1.05 |
+| 0.5 px | 0.7 m | 0.26 % / 0.22 / **0.62 (fail)** degree | 0.23 % / 0.22 / **0.60 (fail)** degree | 1.24 / 1.21 |
+
+7 flashes, 2000 µs (`2+5@2000`):
+
+| `σc` | Distance | Design: speed / VLA / HLA | Measured unit: speed / VLA / HLA | Largest part of a target, design / measured |
+| --- | --- | --- | --- | --- |
+| 0.1 px | 0.5 m | 0.08 % / 0.20 / 0.24 degree | 0.07 % / 0.20 / 0.24 degree | 0.49 / 0.48 |
+| 0.1 px | 0.6 m | 0.08 % / 0.20 / 0.25 degree | 0.06 % / 0.20 / 0.24 degree | 0.50 / 0.47 |
+| 0.1 px | 0.7 m | 0.06 % / 0.20 / 0.25 degree | 0.06 % / 0.20 / 0.26 degree | 0.51 / 0.51 |
+| 0.25 px | 0.5 m | 0.19 % / 0.21 / 0.41 degree | 0.18 % / 0.21 / 0.40 degree | 0.81 / 0.80 |
+| 0.25 px | 0.6 m | 0.19 % / 0.21 / 0.44 degree | 0.14 % / 0.21 / 0.34 degree | 0.89 / 0.68 |
+| 0.25 px | 0.7 m | 0.15 % / 0.21 / 0.42 degree | 0.14 % / 0.21 / 0.42 degree | 0.85 / 0.84 |
+| 0.5 px | 0.5 m | 0.38 % / 0.26 / **0.73 (fail)** degree | 0.36 % / 0.26 / **0.73 (fail)** degree | 1.46 / 1.45 |
+| 0.5 px | 0.6 m | 0.38 % / 0.26 / **0.86 (fail)** degree | 0.28 % / 0.23 / **0.59 (fail)** degree | 1.73 / 1.18 |
+| 0.5 px | 0.7 m | 0.30 % / 0.24 / **0.74 (fail)** degree | 0.29 % / 0.24 / **0.75 (fail)** degree | 1.49 / 1.50 |
+
+With the design centre error of 0.25 px, at all five distances (0.50 m to 0.70 m):
+
+| Pattern | HLA at 0.50 / 0.55 / 0.60 / 0.65 / 0.70 m, design | HLA, measured unit | Smallest margin, design / measured | Images in the fit (smallest mean), 0.5 m and 0.7 m, design / measured | All images in the view up to, 0.5 m and 0.7 m, design / measured |
+| --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.38 / 0.35 / 0.34 / 0.35 / 0.36 degree | 0.36 / 0.31 / 0.31 / 0.32 / 0.35 degree | 24 % / 29 % | 2.59 and 3.58 / 2.70 and 4.02 | 33.9 and 44.7 m/s / 34.9 and 48.8 m/s |
+| 7 flashes, 2000 µs | 0.41 / 0.43 / 0.44 / 0.43 / 0.42 degree | 0.40 / 0.38 / 0.34 / 0.38 / 0.42 degree | 11 % / 16 % | 2.14 and 3.01 / 2.25 and 3.39 | 35.7 and 46.9 m/s / 36.6 and 51.2 m/s |
+
+The largest centre error at which all targets pass (table `sigma_c_max`, a grid of 0.05 px, 1000 trials), and the largest distance for the HLA (table `dmax`, a grid of 0.05 m, 1000 trials; the speed and the VLA pass to 1.00 m or more in each row):
+
+| Pattern | Largest `σc`, all five distances, design / measured | Largest `σc`, 0.5 m and 0.7 m only, design / measured | Largest distance for the HLA with `σc` = 0.1 / 0.25 / 0.5 px, design | The same, measured unit |
+| --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.35 / 0.35 px | 0.35 / 0.35 px | 1.00 / 0.85 / <0.50 m | 1.00 / 0.90 / <0.50 m |
+| 7 flashes, 2000 µs | 0.25 / 0.30 px | 0.30 / 0.30 px | 1.00 / 0.75 / <0.50 m | 1.00 / 0.75 / <0.50 m |
+
+- **No first target that the design passes fails with the measured unit.** With `σc` = 0.25 px and less, the two patterns pass the three targets at all five distances, with the margin of 10 %. The largest part of a target is 0.71 for 8 flashes (design 0.76) and 0.84 for 7 flashes (design 0.89).
+- With `σc` = 0.5 px the HLA fails for the two units and the two patterns, at 0.5 m, 0.6 m and 0.7 m. (For 8 flashes at 0.55 m the measured unit gives 0.496 degree, a pass without a margin: table `accuracy_worst`.)
+- The values of the measured unit are equal to or a little better than the design values. In the first-order model the HLA error is in proportion to 1 / (f × b) (vision-design 9.4): the shorter baseline (245.4 mm) and the longer focal length (1372 px) together change this by 1 %. The wider common view keeps more images of a fast ball: the smallest mean number of images in the fit is 2.70 against 2.59 (8 flashes, 0.5 m) and 4.02 against 3.58 (0.7 m). This is the probable cause of the better values.
+- The largest `σc` of the pattern of 7 flashes at all five distances is 0.30 px for the measured unit and 0.25 px for the design. The cause is the result at 0.6 m (0.34 degree against 0.44 degree). The grid has steps of 0.05 px and 1000 trials for each case: the difference is one step of the grid.
+
+The Monte Carlo with the spread of the centre that the rendered images of section 9.6 gave (table `accuracy_spread`; the bias of the centre is not in the Monte Carlo):
+
+| Pattern | Strobe | Spread, design / measured | HLA at 0.5 / 0.6 / 0.7 m, design | HLA, measured unit | Largest part of a target, design / measured |
+| --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | centre | 0.264 / 0.142 px | 0.40 / 0.34 / 0.37 degree | 0.26 / 0.24 / 0.26 degree | 0.79 / 0.52 |
+| 8 flashes, 1750 µs | enclosure | 0.330 / 0.167 px | 0.48 / 0.41 / 0.44 degree | 0.28 / 0.25 / 0.29 degree | 0.95 / 0.57 |
+| 7 flashes, 2000 µs | centre | 0.227 / 0.141 px | 0.37 / 0.42 / 0.39 degree | 0.28 / 0.26 / 0.29 degree | 0.84 / 0.59 |
+| 7 flashes, 2000 µs | enclosure | 0.278 / 0.166 px | 0.44 / 0.49 / 0.46 degree | 0.30 / 0.28 / 0.32 degree | 0.98 / 0.64 |
+
+All the cases pass. The spread of the measured unit in this table is approximately half the spread of the design. **This is not a property of the unit.** The two spreads are numbers of the reference estimator: its edge points and its fit weights give a smaller bias and a smaller spread on the outline shape of the measured lens. A circle fit with no weights on an independent edge measure gives almost the same bias for the two lenses, and a spread that is approximately 10 % smaller with the measured lens, not half (section 9.6.1, "The cause of the smaller bias and spread"). Thus the row of the measured unit (for example a spread of 0.142 px and a largest part of a target of 0.52) does not show that the measured unit is more accurate than the design. The spread of the first detector on images of the measured lens is not measured (item O22). For the design with the strobe of the enclosure, the largest part of a target is 0.95 (8 flashes) and 0.98 (7 flashes): a pass without the margin of 10 %. This is a result for the design that revision 2 did not have (the strobe of the enclosure was not in revision 2).
+
 ## 9. Centre errors on rendered images
 
 ### 9.1 Moving ball image
@@ -524,6 +645,8 @@ These values do not contain the calibration terms. The speed bias uses 0.3 to 0.
 - **Motion blur.** The rendered images include the movement during the flash (1.92 px at 0.5 m and 60 m/s, table `ball_size`). The spread of the driver in camera B is larger than the spread of the short iron.
 
 Benchmark requirement of vision-design 7.3: the error divided by its uncertainty must have a mean of −0.2 to +0.2. With a bias of approximately 1 px and a spread of 0.25 px, the reference estimator does not obey this requirement in `x`.
+
+Section 9.6 gives the centre errors for the measured unit (issue #218).
 
 ### 9.2 Moving ball images: a wider flash at 0.7 m
 
@@ -603,6 +726,163 @@ The tee watcher (shot record format 5.8) and the movement check (vision-design 6
 
 Section 17 (O17) lists the options.
 
+### 9.6 The measured unit (issue #218)
+
+The steps of sections 9.2 to 9.5 for the measured unit (section 20) and, with the same code and the same seeds, for the decided arrangement with the nominal lens (`design-unit`). The same shots, the same noise seeds and the same reference estimator for the two units. The rendered images of the measured unit have the distortion of each lens. The truth of a ball image of the measured unit is the circle of the distorted outline in the raw image. The correction of the sphere image and the triangulation use the true lens of each camera.
+
+Two strobe positions: `centre` (between the cameras, 0.05 m above the centre of the baseline: the strobe of revisions 1 and 2, assumption S9) and `enclosure` (0.10 m below the centre of the baseline: the strobe board of the enclosure, as section 19). For each unit and each strobe position, the brightest pixel of a moving ball image is 220 grey levels at 0.5 m without noise (the rule of assumption S9). The strobe energy that this rule gives is 1 % less for the measured unit: 663.6 against 670.0 (`centre`) and 626.3 against 632.8 (`enclosure`) (tables `summary`, the value `e_per_us_at_ref`).
+
+The design values with the strobe `centre` are those of sections 9.3, 9.4 and 9.5: the tables of `design-unit` agree with the committed tables `pattern_rendered_centres`, `pattern_rendered_e2e`, `fixture_rendered`, `rest_centre` and `rest_position` in each value. The table of section 9.1 (revision 1) has other seeds; `rendered_summary.csv` of the two folders gives the same columns for each camera and shot class.
+
+#### 9.6.1 Moving ball images
+
+Centre error of the reference estimator, both shot classes, 16 shots for each distance and class (table `rendered_centres`). Strobe `centre`:
+
+| Pattern | Distance | Images, design / measured | Spread, design / measured | Bias x of camera A / B, design | Bias x of camera A / B, measured | Bias y of camera A / B, design | Bias y of camera A / B, measured | Radius bias, design / measured |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.5 m | 309 / 314 | 0.321 / 0.185 px | +1.38 / −1.37 px | +0.86 / −0.96 px | −0.47 / −0.22 px | −0.43 / −0.61 px | −1.16 / −1.01 px |
+| 8 flashes, 1750 µs | 0.6 m | 328 / 333 | 0.211 / 0.112 px | +0.96 / −0.99 px | +0.69 / −0.74 px | −0.35 / −0.23 px | −0.33 / −0.42 px | −0.92 / −0.84 px |
+| 8 flashes, 1750 µs | 0.7 m | 356 / 365 | 0.252 / 0.123 px | +0.81 / −0.81 px | +0.46 / −0.54 px | −0.29 / −0.20 px | −0.24 / −0.31 px | −0.82 / −0.70 px |
+| 7 flashes, 2000 µs | 0.5 m | 258 / 265 | 0.256 / 0.177 px | +1.33 / −1.29 px | +0.89 / −0.96 px | −0.48 / −0.26 px | −0.43 / −0.62 px | −1.14 / −1.02 px |
+| 7 flashes, 2000 µs | 0.6 m | 279 / 289 | 0.212 / 0.121 px | +0.97 / −0.98 px | +0.69 / −0.73 px | −0.35 / −0.25 px | −0.33 / −0.42 px | −0.92 / −0.84 px |
+| 7 flashes, 2000 µs | 0.7 m | 302 / 312 | 0.214 / 0.123 px | +0.81 / −0.76 px | +0.46 / −0.53 px | −0.29 / −0.20 px | −0.23 / −0.31 px | −0.81 / −0.69 px |
+
+Strobe `enclosure`:
+
+| Pattern | Distance | Images, design / measured | Spread, design / measured | Bias x of camera A / B, design | Bias x of camera A / B, measured | Bias y of camera A / B, design | Bias y of camera A / B, measured | Radius bias, design / measured |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.5 m | 309 / 314 | 0.403 / 0.222 px | +1.17 / −1.49 px | +1.03 / −0.69 px | +0.47 / +0.84 px | +1.06 / +0.83 px | −1.23 / −1.14 px |
+| 8 flashes, 1750 µs | 0.6 m | 328 / 333 | 0.269 / 0.143 px | +0.78 / −1.01 px | +0.72 / −0.55 px | +0.38 / +0.59 px | +0.74 / +0.60 px | −0.93 / −0.88 px |
+| 8 flashes, 1750 µs | 0.7 m | 356 / 365 | 0.310 / 0.128 px | +0.49 / −0.77 px | +0.45 / −0.32 px | +0.15 / +0.43 px | +0.53 / +0.39 px | −0.72 / −0.68 px |
+| 7 flashes, 2000 µs | 0.5 m | 258 / 265 | 0.323 / 0.218 px | +1.14 / −1.41 px | +1.06 / −0.70 px | +0.54 / +0.84 px | +1.06 / +0.85 px | −1.22 / −1.15 px |
+| 7 flashes, 2000 µs | 0.6 m | 279 / 289 | 0.260 / 0.140 px | +0.79 / −0.98 px | +0.71 / −0.54 px | +0.39 / +0.59 px | +0.74 / +0.61 px | −0.93 / −0.88 px |
+| 7 flashes, 2000 µs | 0.7 m | 302 / 312 | 0.251 / 0.133 px | +0.50 / −0.71 px | +0.46 / −0.32 px | +0.17 / +0.41 px | +0.53 / +0.39 px | −0.71 / −0.68 px |
+
+End-to-end shot values without the calibration terms (table `rendered_e2e`; the 95th percentile is the worst of the two shot classes). Strobe `centre`:
+
+| Pattern | Distance | Speed mean (driver, short iron), design | Speed mean, measured | Speed / VLA / HLA, 95th percentile, design | Speed / VLA / HLA, 95th percentile, measured |
+| --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.5 m | −0.466, −0.413 % | −0.285, −0.295 % | 0.544 % / 0.029 / 0.200 degree | 0.333 % / 0.009 / 0.090 degree |
+| 8 flashes, 1750 µs | 0.6 m | −0.436, −0.341 % | −0.251, −0.258 % | 0.515 % / 0.013 / 0.197 degree | 0.275 % / 0.008 / 0.064 degree |
+| 8 flashes, 1750 µs | 0.7 m | −0.447, −0.327 % | −0.173, −0.187 % | 0.506 % / 0.007 / 0.091 degree | 0.205 % / 0.014 / 0.087 degree |
+| 7 flashes, 2000 µs | 0.5 m | −0.446, −0.385 % | −0.285, −0.290 % | 0.545 % / 0.018 / 0.272 degree | 0.312 % / 0.010 / 0.109 degree |
+| 7 flashes, 2000 µs | 0.6 m | −0.422, −0.339 % | −0.238, −0.251 % | 0.507 % / 0.011 / 0.119 degree | 0.272 % / 0.010 / 0.086 degree |
+| 7 flashes, 2000 µs | 0.7 m | −0.424, −0.325 % | −0.165, −0.191 % | 0.491 % / 0.007 / 0.131 degree | 0.212 % / 0.012 / 0.085 degree |
+
+Strobe `enclosure`:
+
+| Pattern | Distance | Speed mean (driver, short iron), design | Speed mean, measured | Speed / VLA / HLA, 95th percentile, design | Speed / VLA / HLA, 95th percentile, measured |
+| --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.5 m | −0.349, −0.362 % | −0.303, −0.273 % | 0.455 % / 0.070 / 0.170 degree | 0.338 % / 0.018 / 0.069 degree |
+| 8 flashes, 1750 µs | 0.6 m | −0.350, −0.291 % | −0.195, −0.222 % | 0.452 % / 0.059 / 0.141 degree | 0.235 % / 0.018 / 0.060 degree |
+| 8 flashes, 1750 µs | 0.7 m | −0.330, −0.223 % | −0.119, −0.155 % | 0.421 % / 0.041 / 0.060 degree | 0.179 % / 0.023 / 0.080 degree |
+| 7 flashes, 2000 µs | 0.5 m | −0.326, −0.316 % | −0.315, −0.292 % | 0.450 % / 0.098 / 0.236 degree | 0.359 % / 0.022 / 0.097 degree |
+| 7 flashes, 2000 µs | 0.6 m | −0.310, −0.273 % | −0.194, −0.225 % | 0.393 % / 0.041 / 0.133 degree | 0.243 % / 0.024 / 0.088 degree |
+| 7 flashes, 2000 µs | 0.7 m | −0.280, −0.222 % | −0.124, −0.158 % | 0.379 % / 0.050 / 0.112 degree | 0.181 % / 0.025 / 0.096 degree |
+
+- **The spread of the reference estimator is smaller with the measured lens:** 0.112 px to 0.185 px against 0.211 px to 0.321 px (strobe `centre`), and 0.128 px to 0.222 px against 0.251 px to 0.403 px (strobe `enclosure`). The pooled spread of all distances is 0.142 px and 0.141 px (8 and 7 flashes, `centre`) and 0.167 px and 0.166 px (`enclosure`); the design gives 0.264 px, 0.227 px, 0.330 px and 0.278 px (tables `summary`).
+- **The bias of the reference estimator toward the strobe is smaller with the measured lens, but it stays.** Strobe `centre`: 0.46 px to 0.96 px in `x` against 0.76 px to 1.38 px. The bias in `y` and the radius bias change little.
+- **The speed bias that the reference estimator gives is smaller:** −0.165 % to −0.295 % against −0.325 % to −0.466 % (`centre`), and −0.119 % to −0.315 % against −0.222 % to −0.362 % (`enclosure`). The 95th percentile of the HLA is 0.109 degree or less (design 0.272 degree or less, `centre`).
+- **The smaller bias and spread are a property of the reference estimator on the outline of the measured lens. They are not a property of the unit.** The cause is the reference estimator (`flopshot/synth/study/estimator.py`) on a ball outline that is not a circle: mainly the weights of its circle fit (the gradient weight and the Huber weight of 1 px), and on images with noise also its edge points. A circle fit with no weights on an independent edge measure gives almost the same bias toward the strobe for the two lenses. The paragraph "The cause of the smaller bias and spread" after this list gives the experiments. The first detector was not measured on these images (section 20.5): it can give other values.
+- The limits of the acceptance condition AC2 of vision-design 9.13 (a bias of 0.1 px or less, a mean speed error of 0.1 % or less) are not met by the reference estimator with the measured lens, as with the nominal lens.
+
+**The cause of the smaller bias and spread.** The shots, the noise seeds, the strobe rule and the estimator are the same for the two units. Three experiments on rendered images were made for the review of pull request #265. Their scripts are not in the repository, and their numbers are not in a table of the study. "No weights" is a circle fit in which each edge point has the same weight.
+
+Experiment 1, which difference between the units is the cause. Moving ball images at 0.5 m, 8 flashes 1750 µs apart, strobe `centre`, the seeds of the study, 1 shot to 3 shots for each class (three runs by different sessions):
+
+| Rig | Bias `x` of camera A / B |
+| --- | --- |
+| Design | +1.37 px to +1.41 px / −1.30 px to −1.64 px |
+| Measured unit | +0.85 px to +0.88 px / −0.91 px to −0.98 px |
+| Measured unit with the distortion set to 0 | +1.25 px to +1.43 px / −1.28 px to −1.57 px |
+| Design with the distortion of the measured lenses added | +0.83 px to +0.87 px / −0.89 px to −1.03 px |
+
+The distortion alone makes the difference. The baseline, the focal length, the image centre and the strobe energy do not.
+
+Experiment 2, the same clean images with four fits. One ball at 0.5 m, Lambert shading, strobe `centre`, no noise, no lens blur, no motion, no mat and no tee, at 6 positions along the target line from 0.03 m inside one end of the common view to 0.03 m inside the other end, in the two cameras: 12 ball images. Once for the measured unit and once for the same unit with the distortion set to 0. The table gives the size of the bias in `x` (in each image it is toward the strobe): the smallest and the largest value of the 12 images, and the mean.
+
+| Fit | Measured lens | Same unit, distortion set to 0 |
+| --- | --- | --- |
+| Reference estimator | 0.32 px to 1.13 px (mean 0.78 px) | 0.79 px to 1.65 px (mean 1.14 px) |
+| The edge points of the reference estimator, without the Huber weight | 0.61 px to 1.16 px (mean 0.88 px) | 0.87 px to 1.60 px (mean 1.15 px) |
+| The edge points of the reference estimator, no weights | 0.89 px to 1.33 px (mean 1.17 px) | 1.05 px to 1.35 px (mean 1.22 px) |
+| An independent edge measure (the grey level 8 on 180 radial lines from the true centre), no weights | 1.04 px to 1.45 px (mean 1.28 px) | 1.14 px to 1.49 px (mean 1.36 px) |
+
+- With no weights, the two lenses give almost the same bias toward the strobe (a mean of 1.17 px against 1.22 px, and 1.28 px against 1.36 px). This agrees with the geometry of the light: the angle between the camera, the ball and the strobe is the same for the two lenses. With the weights of the reference estimator the means are 0.78 px and 1.14 px.
+- The weights make the difference near the ends of the common view. For the 4 images at the ends, the reference estimator gives 0.32 px to 0.62 px with the measured lens and 1.25 px to 1.65 px without the distortion. For the 4 images in the middle it gives 1.04 px to 1.13 px and 0.79 px to 1.02 px.
+- The shape of the outline: at these end positions, without the distortion, the outline is 5 % to 9 % longer along the radius of the image than across it (the ellipse of a pinhole image). With the measured lens it is 3 % to 5 % shorter along the radius. Thus the distortion does not make the outline a circle: it changes the direction of the difference from a circle. Section 9.6.3 gives the same shape for the fixture ball.
+- The truth is not the cause. With flat shading (no bias from the light), the independent edge measure at the 50 % level agrees with the true circle of the study to 0.02 px in the centre and to 0.03 px in the radius, with and without the distortion.
+
+Experiment 3, the images of the study with four fits. The moving ball images of experiment 1 (with the noise, the lens blur, the motion and the mat), 3 shots for each class, 57 to 60 ball images for each rig. Each cell gives the bias `x` of camera A / B and the pooled spread:
+
+| Fit | Measured unit | Measured unit, distortion set to 0 | Design | Design with the measured distortion |
+| --- | --- | --- | --- | --- |
+| Reference estimator | +0.87 / −0.95 px, 0.188 px | +1.36 / −1.34 px, 0.287 px | +1.38 / −1.37 px, 0.330 px | +0.84 / −0.95 px, 0.208 px |
+| The edge points of the reference estimator, without the Huber weight | +1.28 / −1.20 px, 0.306 px | +1.72 / −1.49 px, 0.444 px | +1.62 / −1.65 px, 0.434 px | +1.07 / −1.16 px, 0.247 px |
+| The edge points of the reference estimator, no weights | +1.73 / −1.54 px, 0.396 px | +1.87 / −1.67 px, 0.524 px | +1.72 / −1.87 px, 0.501 px | +1.43 / −1.50 px, 0.280 px |
+| An independent edge measure (the threshold of the reference estimator on 180 radial lines from the true centre), no weights | +2.51 / −2.54 px, 0.324 px | +2.54 / −2.67 px, 0.355 px | +2.46 / −2.65 px, 0.330 px | +2.41 / −2.53 px, 0.288 px |
+
+- The independent edge measure gives almost the same bias with and without the distortion: a difference of 0.1 px or less (4 % or less), where the reference estimator has a difference of 0.4 px to 0.5 px (approximately 35 %). Its spread is 0.29 px to 0.36 px for the four rigs: approximately 10 % smaller with the distortion, not half.
+- On these images the weights are not the full cause. Without the weights, the fit to the edge points of the reference estimator keeps a part of the difference: 0.13 px of 0.44 px for the measured unit, and 0.33 px of 0.48 px for the design rig. The spread also stays smaller with the distortion (0.396 px against 0.524 px, 0.280 px against 0.501 px). Thus the edge points of the reference estimator (the largest gradient on 64 radial lines from the centroid of the region) also depend on the shape of the outline when the image has noise, blur and motion.
+- With the reference estimator, the bias of the measured unit is smaller away from the middle of the image (a mean of 0.73 px for the ball images with the centre outside the columns 400 to 880, 1.08 px for the others). Without the distortion it is larger there (1.53 px and 1.17 px).
+
+**Conclusion.** The smaller spread, the smaller bias toward the strobe and the smaller speed bias of the tables of this section are numbers of the reference estimator (its edge points and its fit weights) on a ball outline that is not a circle. The outline of the measured lens has another shape than the outline of a pinhole image, and this estimator has a smaller error on it. The numbers are not a property of the unit: a fit with no weights on an independent edge measure gives almost the same bias for the two lenses. The first detector, or an estimator that fits the sphere model with the lens of the camera, can give other values. The independent edge measure is not a better estimator (its bias toward the strobe is larger): it only shows the cause.
+
+A wider flash at 0.7 m (as section 9.2, strobe `centre-wide`: 24 µs):
+
+| Pattern | Spread, design / measured | Bias x of camera A / B, design | Bias x, measured | Speed mean (driver, short iron), design | Speed mean, measured |
+| --- | --- | --- | --- | --- | --- |
+| 8 flashes, 1750 µs | 0.119 / 0.089 px | +0.77 / −0.75 px | +0.58 / −0.62 px | −0.360, −0.312 % | −0.248, −0.241 % |
+| 7 flashes, 2000 µs | 0.107 / 0.087 px | +0.76 / −0.75 px | +0.57 / −0.61 px | −0.353, −0.314 % | −0.246, −0.237 % |
+
+#### 9.6.2 Fixture ball
+
+The rendered calibration fixture as section 9.3 (three placements for each distance, the sector of 120 degrees around the down direction without edge points, after the correction of the sphere image; table `fixture_rendered`). FX-1 is the value of section 14.1 for each unit and each distance (the committed table `fixture_rendered` of revision 1 gives the value at 0.7 m in each row).
+
+| Strobe | Distance | Frames | Total error (RMS), design / measured | FX-1, design / measured | Largest error, design / measured | Bias y, design / measured | Radius bias, design / measured | Aim error, design / measured | Level error, design / measured | Scale error, design / measured |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| centre | 0.5 m | 1 | 0.961 / 1.031 px | 0.321 / 0.321 px | 2.369 / 2.260 px | −0.27 / −1.09 px | −0.86 / −1.31 px | 0.307 / 0.162 degree | 0.305 / 0.167 degree | −0.412 / −0.243 % |
+| centre | 0.5 m | 8 | 0.939 / 1.013 px | 0.321 / 0.321 px | 2.394 / 2.184 px | −0.23 / −1.07 px | −0.83 / −1.29 px | 0.307 / 0.149 degree | 0.308 / 0.152 degree | −0.402 / −0.235 % |
+| centre | 0.6 m | 8 | 0.652 / 0.810 px | 0.273 / 0.275 px | 1.616 / 1.591 px | −0.13 / −0.91 px | −0.68 / −1.10 px | 0.246 / 0.194 degree | 0.232 / 0.175 degree | −0.340 / −0.236 % |
+| centre | 0.7 m | 8 | 0.546 / 0.646 px | 0.239 / 0.241 px | 1.515 / 1.236 px | +0.02 / −0.75 px | −0.54 / −0.95 px | 0.184 / 0.160 degree | 0.189 / 0.144 degree | −0.360 / −0.181 % |
+| enclosure | 0.5 m | 1 | 1.306 / 0.967 px | 0.321 / 0.321 px | 3.445 / 1.765 px | +0.67 / +0.14 px | −1.26 / −1.54 px | 0.139 / 0.128 degree | 0.070 / 0.124 degree | −0.584 / −0.400 % |
+| enclosure | 0.5 m | 8 | 1.173 / 0.914 px | 0.321 / 0.321 px | 2.597 / 1.668 px | +0.67 / +0.11 px | −1.14 / −1.47 px | 0.116 / 0.139 degree | 0.125 / 0.126 degree | −0.450 / −0.371 % |
+| enclosure | 0.6 m | 8 | 0.770 / 0.570 px | 0.273 / 0.275 px | 1.614 / 1.039 px | +0.57 / +0.05 px | −0.72 / −1.09 px | 0.147 / 0.152 degree | 0.143 / 0.120 degree | −0.271 / −0.281 % |
+| enclosure | 0.7 m | 8 | 0.590 / 0.346 px | 0.239 / 0.241 px | 1.206 / 0.681 px | +0.50 / −0.01 px | −0.55 / −0.85 px | 0.171 / 0.149 degree | 0.127 / 0.105 degree | −0.213 / −0.219 % |
+
+- **The reference estimator does not obey FX-1 for the measured unit**, as for the design: 0.646 px against 0.241 px at 0.7 m with the strobe `centre`, and 0.346 px with the strobe `enclosure`. The mean of 8 frames does not help (a systematic error).
+- With the strobe `centre` the total error of the measured unit is larger than that of the design (0.646 px against 0.546 px at 0.7 m, 0.810 px against 0.652 px at 0.6 m, 1.013 px against 0.939 px at 0.5 m). With the strobe `enclosure` it is smaller (0.346 px against 0.590 px at 0.7 m).
+- The errors of the aim and of the level that these centre errors give are more than the limit of 0.1 degree in each row of the measured unit (0.101 to 0.194 degree). They are smaller than those of the design with the strobe `centre` (0.184 to 0.308 degree).
+- The scale error of the measured unit is −0.181 % to −0.245 % with the strobe `centre` (design −0.325 % to −0.412 %) and −0.219 % to −0.400 % with the strobe `enclosure`. The limit of the fixture specification is 0.3 %.
+
+#### 9.6.3 A circle fit without a sector, and the shape of the outline
+
+A part of the error of section 9.6.2 and of the rows "without the sector of the tee" of section 9.6.4 is geometry, not light. The outline of a ball image is not a circle. A circle fit that does not use the sector of 120 degrees around the down direction then has a centre error against the true circle of the full outline, also on a perfect outline without an image. For the fixture ball `B1` at 0.5 m in camera B, the fit to the true outline without the sector is 1.5 px too low with the nominal lens (the ellipse of the pinhole is longer along the radius of the image) and 1.1 px too high with the measured lens (the distortion makes the outline shorter along the radius). The fit to the full outline has no such error (test `test_a_circle_fit_without_a_sector_has_a_bias_from_the_shape_of_the_outline`). This is the cause of the bias in `y` of the fixture balls of the measured unit (−0.75 px to −1.09 px with the strobe `centre`, table of section 9.6.2). The fixture solver and a detector that ignores a sector must use the shape of the outline (for example a fit of the sphere model with the lens of the camera), not a circle in the raw image.
+
+#### 9.6.4 Ball at rest with the tee and the mat
+
+As section 9.5 (one driver shot, 4 frames with different noise; tables `rest_centre` and `rest_position`), for the two patterns with 2 flashes before the impact. The comparison with 1 flash before the impact was not made again. The table gives the pattern of 8 flashes. The values of the pattern of 7 flashes are almost the same (the same tables).
+
+| Strobe | Distance | Radial lines | Circle found, design / measured | Region / ball area (A, B), design / measured | Centre error of camera A (x, y), design / measured | Centre error of camera B (x, y), design / measured | Position error X / Y / Z, design | Position error X / Y / Z, measured | Launch time error at 60 m/s, design / measured |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| centre | 0.5 m | All | 0 of 4 / 0 of 4 | 18.6, 23.1 / 25.2, 31.0 | - / - | - / - | - | - | - / - |
+| centre | 0.5 m | Without the sector of the tee | 0 of 4 / 0 of 4 | 18.6, 23.1 / 25.2, 31.0 | - / - | - / - | - | - | - / - |
+| centre | 0.6 m | All | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +1.08, −0.13 px / −0.21, +0.47 px | −0.36, +0.76 px / −0.35, −0.23 px | 0.54 / −1.46 / 0.03 mm | −0.06 / −0.27 / −0.04 mm | 9 µs / −1 µs |
+| centre | 0.6 m | Without the sector of the tee | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +1.28, −0.05 px / +0.38, −1.23 px | −0.33, +0.74 px / −0.77, −1.47 px | 0.64 / −1.62 / 0.03 mm | 0.41 / −1.47 / 0.78 mm | 11 µs / 9 µs |
+| centre | 0.7 m | All | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +0.87, +0.23 px / −0.25, +0.55 px | −0.35, +0.63 px / −0.31, +0.02 px | 0.57 / −1.69 / −0.06 mm | −0.10 / −0.20 / −0.14 mm | 9 µs / −2 µs |
+| centre | 0.7 m | Without the sector of the tee | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +1.02, +0.28 px / +0.29, −1.27 px | −0.39, +0.39 px / −0.57, −0.96 px | 0.67 / −1.96 / 0.01 mm | 0.43 / −1.46 / 0.74 mm | 11 µs / 10 µs |
+| enclosure | 0.5 m | All | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +0.26, −0.32 px / +1.00, +1.65 px | −1.61, +1.16 px / +0.08, +0.94 px | 0.15 / −1.57 / 0.07 mm | 0.42 / −0.67 / −0.41 mm | 3 µs / 5 µs |
+| enclosure | 0.5 m | Without the sector of the tee | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +2.45, −0.57 px / +1.33, +0.36 px | −1.15, +2.14 px / −1.34, −0.79 px | 0.94 / −2.60 / 0.08 mm | 0.74 / −2.31 / 0.38 mm | 16 µs / 13 µs |
+| enclosure | 0.6 m | All | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +0.45, +0.00 px / +0.61, +1.39 px | −0.92, +1.02 px / −0.14, +0.87 px | 0.29 / −1.55 / −0.04 mm | 0.37 / −0.84 / −0.42 mm | 5 µs / 5 µs |
+| enclosure | 0.6 m | Without the sector of the tee | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +1.48, +0.26 px / +0.80, +0.03 px | −0.77, +1.49 px / −0.94, −0.50 px | 0.77 / −2.34 / −0.12 mm | 0.68 / −2.14 / 0.35 mm | 12 µs / 12 µs |
+| enclosure | 0.7 m | All | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +0.58, +0.54 px / +0.37, +1.24 px | −0.63, +0.94 px / −0.21, +0.84 px | 0.44 / −1.76 / −0.21 mm | 0.33 / −0.91 / −0.46 mm | 6 µs / 4 µs |
+| enclosure | 0.7 m | Without the sector of the tee | 4 of 4 / 4 of 4 | 1.0, 1.0 / 1.0, 1.0 | +1.02, +0.90 px / +0.53, −0.22 px | −0.61, +1.04 px / −0.61, −0.06 px | 0.71 / −2.32 / −0.28 mm | 0.60 / −1.86 / 0.26 mm | 11 µs / 11 µs |
+
+- **At 0.5 m with the strobe `centre` the estimator finds no circle, for the measured unit as for the design.** The region above the threshold joins the tee and the mat (25 and 31 times the area of the ball; design 19 and 23).
+- With the strobe `enclosure` the estimator finds the ball at rest at 0.5 m in 4 of 4 frames, for the two units.
+- At 0.6 m and 0.7 m with all the radial lines and the strobe `centre`, the position error of the measured unit is 0.3 mm or less in each direction (design 1.5 mm to 1.7 mm in depth), and the launch time error is 2 µs or less in size (design 9 µs).
+- Without the sector of the tee, the centre of the measured unit is approximately 1 px to 1.5 px too high (section 9.6.3). The position error is then 1.5 mm to 2.3 mm and the launch time error 9 µs to 13 µs, as for the design.
+
 ## 10. Ball image size and measured spin
 
 Table `ball_size`:
@@ -675,6 +955,8 @@ These are requirements of the study (first values). The enclosure design must ob
 | E9 | The inner width of the enclosure is the baseline plus the width of one camera board (each camera board extends half its width on each side of its optical centre), plus the walls. The size of the camera board is not in the documents. | Sections 13.1, 17 |
 | E10 | The mount bar that holds the two cameras prints in one piece on the Bambu Lab P1S (decision of the owner, 10 December 2026). | Section 13.1 |
 
+**Measured unit (issue #218).** The measured lenses see more than the nominal lens, and their view is not symmetric (section 6.2, table `lens_view` of the folder `measured`): 29.7 degrees to the left and 24.3 degrees to the right (camera A), 29.2 and 24.9 degrees (camera B), 14.7 to 15.6 degrees up, 17.9 to 18.8 degrees down, and 35.3 degrees at one corner. Requirement E5 gives 25.6 degrees on each side and 16.7 degrees vertically. The study did not examine the windows of the enclosure against the measured angles. This is an item for the owner (section 20.4). The measured baseline (245.4 mm) and the measured turns (11.7 and 10.7 degrees) are not the values of E1 and E3; the accuracy with the measured values passes the first targets (section 8.4).
+
 ### 13.1 Mount bar on the bed of the printer
 
 The bed of the Bambu Lab P1S is 256 × 256 mm. Its diagonal is 362 mm. A bar of length `L` and width `W` on the diagonal fits if (`L` + `W`) / √2 is less than the side of the bed less the margin at the two edges. The study uses a margin of 5 mm at each edge: `L` = √2 × (256 − 10) − `W` (function `bed_diagonal_max_mm`).
@@ -695,6 +977,24 @@ The largest baseline keeps the axes crossing at 0.60 m (the toe increases with t
 - The baseline of 0.25 m leaves little room for a larger baseline. The largest baseline that prints in one piece is 0.250 m to 0.274 m for these values.
 - **The size of the camera board is an open item (O8).** Measure the camera board, the depth of its optical centre and the bar width before the design of the bar.
 
+**The depth of the optical centre: a calculation with the measured baseline (issue #218).** The enclosure uses 10 mm for the distance of the optical centre in front of the rear face of the camera board (`OPTICAL_CENTRE_DEPTH` of `hardware/enclosure/make_enclosure.py`, first value). The measured baseline is 245.43 mm, 4.57 mm less than 250 mm. With cameras that are turned toward each other, an optical centre that is farther to the front gives a shorter baseline. **This is a calculation, not a measurement. No person measured the position of the optical centre. This study does not change the value of the enclosure.**
+
+The model (function `bar_model`, table `optical_centre` of the folder `measured`): the camera bar holds the centre of the rear face of each camera board at its design position. The optical centre is at the depth in front of that point, along the optical axis. The model is in the plane of the bar and has one free value (the depth). t_x and t_z are the position of camera B in camera frame A, along x and along the optical axis.
+
+| Model | Turn of camera A / B | Depth | More than 10 mm | Baseline | t_x | t_z |
+| --- | --- | --- | --- | --- | --- | --- |
+| Design | 11.77 / 11.77 degrees | 10.0 mm | 0 | 250.00 mm | 244.7 mm | 51.0 mm |
+| The depth that gives the measured baseline, design turns | 11.77 / 11.77 degrees | 21.2 mm | 11.2 mm | 245.43 mm | 240.3 mm | 50.1 mm |
+| The depth that gives the measured baseline, measured turns | 11.66 / 10.73 degrees | 22.3 mm | 12.3 mm | 245.43 mm | 240.4 mm | 49.7 mm |
+| The design depth, measured turns | 11.66 / 10.73 degrees | 10.0 mm | 0 | 250.20 mm | 245.0 mm | 50.6 mm |
+| Measured (the calibration with the 850 nm filters) | 11.66 / 10.73 degrees | - | - | 245.43 mm | 240.4 mm | 49.6 mm |
+
+- The measured baseline agrees with an optical centre 11.2 mm to 12.3 mm farther to the front (a depth of 21.2 mm to 22.3 mm). With the design turn, each millimetre of depth makes the baseline 2 × sin(11.77 degrees) = 0.408 mm shorter.
+- With the measured turns, this depth also gives the measured position of camera B along the optical axis to 0.1 mm (49.7 mm against 49.6 mm). The model has one free value, thus this is a weak check.
+- The measured turns alone do not give the short baseline: with the design depth they give 250.20 mm.
+- Other causes give the same baseline: the print of the bar, the seat of the boards, the lens in its holder. The measured values are first values of a rough tool (one set of 20 pairs).
+- Issue #218 gave 10.8 mm for 4.4 mm (the calibration in room light, 245.6 mm), and the enclosure README gives 11.3 mm for 4.6 mm. With the baseline of the calibration with the 850 nm filters (245.43 mm, 4.57 mm short) the same calculation gives 11.2 mm.
+
 ## 14. Calibration fixture
 
 ### 14.1 Requirement FX-1 for the recommended arrangement
@@ -710,6 +1010,16 @@ Calculated with the method of calibration-fixture-spec appendix A.2 (module `flo
 
 With the recommended baseline, FX-1 is **0.239 px at 0.7 m** (it was 0.19 px for the assumption b = 100 mm). The scale check is no longer the limit: the aim is the limit.
 
+**Measured unit (issue #218).** The same method with the lens of each camera (with its distortion) and the measured arrangement, at the placement of the study (table `fixture_fx1` of the folders `measured` and `design-unit`; the design values at 0.5 m and 0.7 m are those of the table above), for `σc` = 0.1 px:
+
+| Distance | Aim, design / measured | Level, design / measured | Scale, design / measured | Distance error, design / measured | FX-1, design / measured | The check that limits FX-1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 m | 0.031 / 0.031 degree | 0.029 / 0.029 degree | 0.026 / 0.028 % | 0.14 / 0.15 mm | 0.321 / 0.321 px | Aim (the two units) |
+| 0.6 m | 0.037 / 0.036 degree | 0.034 / 0.034 degree | 0.032 / 0.033 % | 0.20 / 0.20 mm | 0.273 / 0.275 px | Aim (the two units) |
+| 0.7 m | 0.042 / 0.042 degree | 0.039 / 0.039 degree | 0.037 / 0.039 % | 0.27 / 0.27 mm | 0.239 / 0.241 px | Aim (the two units) |
+
+FX-1 of the measured unit is 0.241 px at 0.7 m (design 0.239 px), 0.275 px at 0.6 m (0.273 px) and 0.321 px at 0.5 m (0.321 px). The aim is the limit. The change is less than 1 %. The requirement of the fixture specification (0.239 px at 0.7 m) is a little more strict than the value of the measured unit.
+
 ### 14.2 The fixture in the view
 
 With the recommended arrangement, camera height 0.10 m, the four balls are fully in the two images at 0.5 m, 0.6 m and 0.7 m. The smallest gap between two ball outlines is 0.77 to 1.01 times the radius (requirement: 0.20, calibration-fixture-spec 6.3) (table `fixture_view`).
@@ -718,6 +1028,37 @@ The view fails in these cases (table `fixture_view`):
 
 - The camera height is 0.20 m or more (at 0.5 m and 0.6 m), or 0.30 m (at 0.7 m), with level cameras: `B1` and `B2` are below the bottom of the image.
 - The unit is 0.10 m toward the target from its nominal place: the fixture is at the left edge of the common view.
+
+**Measured unit (issue #218).** The same grid for the measured unit, with the true outline of each ball in the raw image (table `fixture_view` of the folders `measured` and `design-unit`; the design values are those of the committed table `fixture_view`). The number is the smallest distance of a ball outline from the edge of an image (negative: a ball is not fully in an image):
+
+| Camera height | Unit along the target line | 0.5 m, design / measured | 0.6 m, design / measured | 0.7 m, design / measured |
+| --- | --- | --- | --- | --- |
+| 0.05 m | 0.10 m away from the target | In view (199 px) / In view (151 px) | In view (231 px) / In view (179 px) | In view (253 px) / In view (201 px) |
+| 0.05 m | Nominal place | In view (183 px) / In view (147 px) | In view (202 px) / In view (177 px) | In view (174 px) / In view (153 px) |
+| 0.05 m | 0.10 m toward the target | **Not in view** (−74 px) / **Not in view** (−51 px) | **Not in view** (−66 px) / **Not in view** (−50 px) | **Not in view** (−57 px) / **Not in view** (−44 px) |
+| 0.10 m | 0.10 m away from the target | In view (151 px) / In view (179 px) | In view (197 px) / In view (222 px) | In view (225 px) / In view (252 px) |
+| 0.10 m | Nominal place | In view (146 px) / In view (152 px) | In view (188 px) / In view (180 px) | In view (172 px) / In view (154 px) |
+| 0.10 m | 0.10 m toward the target | **Not in view** (−83 px) / **Not in view** (−55 px) | **Not in view** (−71 px) / **Not in view** (−51 px) | **Not in view** (−61 px) / **Not in view** (−44 px) |
+| 0.20 m | 0.10 m away from the target | **Not in view** (−167 px) / **Not in view** (−110 px) | **Not in view** (−52 px) / **Not in view** (−12 px) | In view (16 px) / In view (54 px) |
+| 0.20 m | Nominal place | **Not in view** (−176 px) / **Not in view** (−100 px) | **Not in view** (−70 px) / **Not in view** (−6 px) | In view (1 px) / In view (60 px) |
+| 0.20 m | 0.10 m toward the target | **Not in view** (−233 px) / **Not in view** (−125 px) | **Not in view** (−110 px) / **Not in view** (−53 px) | **Not in view** (−79 px) / **Not in view** (−44 px) |
+| 0.30 m | 0.10 m away from the target | **Not in view** (−603 px) / **Not in view** (−430 px) | **Not in view** (−355 px) / **Not in view** (−259 px) | **Not in view** (−223 px) / **Not in view** (−151 px) |
+| 0.30 m | Nominal place | **Not in view** (−618 px) / **Not in view** (−434 px) | **Not in view** (−387 px) / **Not in view** (−264 px) | **Not in view** (−249 px) / **Not in view** (−155 px) |
+| 0.30 m | 0.10 m toward the target | **Not in view** (−740 px) / **Not in view** (−556 px) | **Not in view** (−460 px) / **Not in view** (−303 px) | **Not in view** (−299 px) / **Not in view** (−180 px) |
+
+Each case of the grid has the same result (in view or not in view) for the two units. At the nominal place and a camera height of 0.10 m, the smallest gap between two ball outlines is 0.86 to 0.87 times the radius for the measured unit (design 0.91 to 0.93; requirement 0.20). At 0.7 m with a camera height of 0.20 m the design has 1 px to the edge of the image; the measured unit has 60 px.
+
+The limits on a grid of 0.01 m (table `fixture_limits`; revisions 1 and 2 do not have this table, the design values are from `design-unit`). The camera height is at the nominal place of the unit. The place of the unit along the target line is at the camera height of 0.10 m; toward the target is positive. A value of 0.00 m or −0.30 m is the end of the grid.
+
+| Distance | Camera height, design | Camera height, measured unit | Unit along the target line, design | Unit along the target line, measured unit | Smallest gap ratio in these intervals, design / measured |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | 0.00 m to 0.14 m | 0.00 m to 0.16 m | −0.20 m to +0.07 m | −0.22 m to +0.07 m | 0.82 / 0.73 |
+| 0.6 m | 0.00 m to 0.17 m | 0.00 m to 0.19 m | −0.27 m to +0.07 m | −0.30 m to +0.07 m | 0.84 / 0.75 |
+| 0.7 m | 0.00 m to 0.20 m | 0.00 m to 0.22 m | −0.30 m to +0.07 m | −0.30 m to +0.07 m | 0.86 / 0.78 |
+
+- The largest camera height is 0.02 m more for the measured unit: 0.16 m at 0.5 m, 0.19 m at 0.6 m and 0.22 m at 0.7 m.
+- The unit can be 0.07 m toward the target from its nominal place, for the two units and the three distances. Away from the target the limit is 0.22 m at 0.5 m (design 0.20 m) and 0.30 m or more at 0.6 m and 0.7 m.
+- The smallest gap between two ball outlines in these intervals is 0.73 times the radius (design 0.82).
 
 ### 14.3 Comparison with the fixture specification
 
@@ -795,6 +1136,11 @@ The message tells that the model is first order and that a best fit is approxima
 | O18 | The brightness check of section 7.4.5 uses one shot of each class and no noise. Examine more shots, the noise and the real detector | Task V4-T1 |
 | O19 | The profile `study` of the shot sets (`flopshot/synth/sets/profiles.py`) and its line in the vision plan (profiles table) use 7 flashes, 2000 µs ("the recommendation of the study", "the safety calculation is open"). They must use the selected pattern after the owner accepts it, with a link to safety section 2.4 | Design revision after this study |
 | O20 | Done in revision 2: the rendered moving images and the end-to-end values for 6 images after the impact (the selected pattern) and for the alternative (section 9.4) | - |
+| O21 | The tables of the measured unit (section 20) use first values of a rough tool. Make them again with the camera calibration of the app. An error of the camera calibration is not in the numbers | Tasks V3-T1, V12 |
+| O22 | The first detector on rendered images of the measured lens (as section 19), and the acceptance conditions AC1 to AC5 of vision-design 9.13 on these images. Not done (section 20.5) | A new issue, owner |
+| O23 | The windows of the enclosure against the field of view of the measured lenses (section 13, requirement E5) | Enclosure design, owner |
+| O24 | The value `OPTICAL_CENTRE_DEPTH` of the enclosure: the calculation of section 13.1 gives 21.2 mm to 22.3 mm, not 10 mm. A measurement of the camera, and a decision | Owner |
+| O25 | Done (review of pull request #265): the cause of the smaller bias and spread of the centre with the measured lens is the reference estimator on an outline that is not a circle: mainly its fit weights (the gradient weight and the Huber weight), and on images with noise also its edge points. It is not a property of the unit: a circle fit with no weights on an independent edge measure gives almost the same bias for the two lenses (section 9.6.1). The first detector on images of the measured lens stays open (item O22) | - |
 
 ## 18. How to make the numbers again
 
@@ -803,6 +1149,13 @@ From `software/host`:
     uv run python -m flopshot.synth.study --out ../docs/camera-geometry-study
 
 The command uses fixed seeds. The same command gives the same files. It takes approximately 20 minutes (2 processor cores). With the option `--cache <folder>`, the command keeps each stage in the folder. A new run with the same folder continues from the last stage that is complete. Thus the command can run in parts of a few minutes. The files are the same with and without the cache. Delete the folder after a change of the code. It writes `results.md` and one CSV file for each table in `software/docs/camera-geometry-study/`.
+
+**The tables of the measured unit (issue #218).** From `software/host`:
+
+    uv run python -m flopshot.synth.study --unit measured --out ../docs/camera-geometry-study/measured --cache <folder> --jobs <processes>
+    uv run python -m flopshot.synth.study --unit design --out ../docs/camera-geometry-study/design-unit --cache <other folder> --jobs <processes>
+
+These commands do not make the design tables again and do not change them. They run the steps that apply to one fixed unit (the views, the fixture in the view, requirement FX-1, the Monte Carlo of the two flash patterns, the rendered images, the rendered fixture, the ball at rest and, for the measured unit, the calculation of the depth of the optical centre). `--unit measured` uses the lens and the camera arrangement of `flopshot.synth.measured`. `--unit design` uses the decided arrangement with the nominal lens: with the same seeds it gives the numbers of the design tables where a design table has the value (1125 values of 14 design tables are equal in the committed folder `design-unit`: test `test_the_committed_design_unit_tables_agree_with_the_design_tables`), and it gives the design values for the tables that revisions 1 and 2 do not have. Each command writes `results.md` and one CSV file for each table. The seeds are fixed. Each stage is independent: with `--cache <folder>` a stage that is complete is kept and the tables are written after each stage, and `--jobs` runs the stages in more than one process (the files are the same for each number of processes). `--stage <name>` runs one stage; `--list-stages` gives the names. The option `--strobe` is an option of `--detector` only (section 19): with `--unit` it is an error, because `--unit` measures the two strobe positions. The two runs took 36 minutes (measured unit) and 27 minutes (design unit) on a computer with other work. Use a different cache folder for each unit, and delete the folder after a change of the code or of the measured values.
 
 | Module | Contents |
 | --- | --- |
@@ -817,9 +1170,10 @@ The command uses fixed seeds. The same command gives the same files. It takes ap
 | `flopshot/synth/study/printed.py` | The printed numbers of the Vision 1 documents |
 | `flopshot/synth/study/pattern.py` | The pattern comparison of revision 2: candidates, timing, images in the common view, brightness of the objects that do not move, the ball at rest, mount bar |
 | `flopshot/synth/study/run.py` | All the steps and the tables; `step_select` is the rule of revision 1, `step_pattern` and `select_pattern` are the comparison and the rule of revision 2 (section 7.4), `step_pattern_rendered` and `step_rest` give sections 9.4 and 9.5 |
+| `flopshot/synth/study/unit.py` | The steps for one fixed unit (option `--unit`, issue #218): the measured unit of `flopshot/synth/measured.py`, or the decided arrangement with the nominal lens |
 | `flopshot/synth/study/detector.py` | The first detector on the images of three steps (option `--detector`, section 19) |
 
-The tests are in `software/host/tests/test_synth_study.py`. They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
+The tests are in `software/host/tests/test_synth_study.py` and `software/host/tests/test_synth_study_unit.py` (the steps for one fixed unit). They compare the formulas with a Monte Carlo with fixed seeds (vision-design 12.6), examine the printed numbers, and run a quick subset of the study.
 
 ## 19. The first detector on the images of the study (issue #188)
 
@@ -858,3 +1212,87 @@ From `software/host`:
     uv run python -m flopshot.synth.study --detector --out ../docs/camera-geometry-study/detector
 
 The option `--strobe centre` or `--strobe enclosure` measures one strobe position; with the same `--cache` folder, two processes can measure the two positions, and a last run without `--strobe` writes the tables from the cache. `--quick` runs a small case (the test `tests/test_synth_study_detector.py`).
+
+## 20. The measured unit (issue #218)
+
+### 20.1 What was done
+
+Issue #218: run the study again with the measured lens and the measured camera arrangement of the unit of the owner. The owner decided (13 December 2026):
+
+- The design tables of the study (the sweep of the baselines, the selection of the arrangement and of the flash pattern, all with the nominal lens) stay as the record of the design decision.
+- The tables that depend on one unit get the values of the measured unit next to the design values.
+- The two flash patterns stay (8 flashes 1750 µs apart, 7 flashes 2000 µs apart). Where a table depends on the pattern, it gives the two.
+- The analysis, the floor of the centre uncertainty (0.25 px), the HLA limit and the targets do not change. A target that the measured unit fails is reported, not corrected.
+
+The measured unit is that of `flopshot.synth.measured` (the calibration of 12 December 2026 with the 850 nm filters; table `unit` of the folder `measured`):
+
+| Value | Camera A | Camera B | Design |
+| --- | --- | --- | --- |
+| Focal length (fx) | 1372.5 px | 1371.6 px | 1333.3 px |
+| Image centre | (703.0, 351.2) px | (689.4, 372.9) px | (639.5, 399.5) px |
+| k1, k2 | −0.3750, 0.1764 | −0.3764, 0.1841 | 0, 0 |
+| Distortion at the corners of the image | 73 px to 138 px | 79 px to 127 px | 0 |
+| Turn toward the other camera | 11.66 degrees | 10.73 degrees | 11.77 degrees |
+| Baseline | 245.43 mm | | 250 mm |
+| The optical axes cross in front of the baseline | 0.620 m | | 0.60 m |
+
+**Limit of these values.** They are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. They are not the camera calibration of the app. The Monte Carlo and the rendered images use the true lens of each camera. Thus the numbers do not contain an error of the camera calibration.
+
+### 20.2 Tables that changed and tables that did not change
+
+| Section | Tables | State |
+| --- | --- | --- |
+| 6.2 Common view, lens view, ball image size | `views`, `lens_view`, `ball_size` | Measured values next to the design values |
+| 8.4 Accuracy of the two patterns | `accuracy`, `accuracy_worst`, `sigma_c_max`, `dmax`, `accuracy_spread` | Measured values next to the design values |
+| 9.6 Centre errors on rendered images, fixture ball, ball at rest | `rendered_centres`, `rendered_summary`, `rendered_e2e`, `rendered_images`, `fixture_rendered`, `rest_centre`, `rest_position` | Measured values next to the design values, for the strobe of the study and the strobe of the enclosure |
+| 13 Field of view for the enclosure (E5) | `lens_view` | Measured values given; the requirement is not changed |
+| 13.1 Mount bar on the bed of the printer: the paragraph "The depth of the optical centre" | `optical_centre` | A calculation; the value of the enclosure is not changed |
+| 14.1 Requirement FX-1 | `fixture_fx1` | Measured values next to the design values, at 0.5 m, 0.6 m and 0.7 m |
+| 14.2 Fixture in the view | `fixture_view`, `fixture_limits` | Measured values next to the design values; `fixture_limits` is new |
+
+Not changed and not calculated again:
+
+| Tables or text | Why |
+| --- | --- |
+| `sweep`, `smallest_baseline`, `tradeoff`, `recommended`, `dmax`, `required_sigma_c` of revision 1 (sections 6.1, 7.1, 7.2, 8.1 to 8.3) | The record of the design decision (nominal lens). Section 8.4 gives the measured unit for the two patterns. |
+| `pattern_candidates`, `pattern_worst`, `pattern_accuracy`, `pattern_toe`, `mount_bar` (sections 6.3, 7.4, 13.1) | The record of the selection of the pattern, of the turn angle and of the bar. |
+| `printed_check`, `printed_disagree`, `flash_plans` (sections 4.1, 7, 15) | They do not depend on the unit (the formulas of the Vision 1 documents, the timing). |
+| `pattern_light`, `pattern_light_summary` (section 7.4.5) | The brightness of the objects that do not move. Not in the list of issue #218. Not calculated again. |
+| `focus`, `spin_club`, `sphere_correction`, `light` (sections 10, 11, 12) | Not in the list of issue #218. The focus table uses f = 4 mm; the measured lens has 4.12 mm (fx × 3 µm). Not calculated again. |
+| `rendered_summary`, `rendered_e2e`, `rendered_images` of revision 1 (sections 9.1, 9.2), the strobe at the side | Section 9.6 gives the measured unit with the steps of revision 2 (the two patterns). The strobe at the side is not a strobe position of the unit. |
+| The ball at rest with 1 flash before the impact (section 9.5) | The two patterns of the owner have 2 flashes before the impact. |
+| Section 19, the folder `detector` | The first detector on images of the measured lens is not done (section 20.5). |
+| The first-order formulas of `flopshot.analysis.errors` (sections 4.1, 8.3) | They use the nominal lens. The Monte Carlo of the measured unit does not use them. |
+
+### 20.3 What is different in the calculation for the measured unit
+
+- **The lens.** Each camera has its own lens with the distortion (the model of OpenCV: k1, k2, p1, p2). The projection, its derivative (for the triangulation and the covariance of a position), the correction of the sphere image and the truth of a ball image use this lens. For the nominal lens the code gives the same numbers as before: the command of revision 2 gives the 34 CSV files and `results.md` of the folder `camera-geometry-study/` with each byte the same.
+- **The placement.** The unit is level, the baseline is along the target line, the centre of the baseline is 0.10 m above the mat, and the tee is 0.08 m from the left edge of the common view (`place_rig`; the placement of the shot set profiles `measured` and `measured-7`). The two cameras are not symmetric: the level frame is the mean of the two optical axes.
+- **Two rules for the common view.** The placement uses the rule of revisions 1 and 2: the image of the ball centre with a margin of the pinhole radius f R / Z. For a lens with distortion this margin is too large near the edges. The Monte Carlo, the images in the view and the columns `common_*` of table `views` use the true outline of the ball. The placement keeps the old rule, because the shot set profiles of the measured unit use it and a change moves their images. For the nominal lens the two rules are the same. This is an item for the owner (section 20.4).
+- **The strobe energy.** The rule "220 grey levels at 0.5 m" applies to each unit and each strobe position (section 9.6).
+- **The lens blur.** The same F-number and focus distance as the design (assumption S10), with the focal length of the measured unit.
+
+### 20.4 Items for the owner
+
+The most important first. The study did not change a requirement, a target or a design value.
+
+1. **The first targets of Vision 4.** No target that the design passes fails with the measured unit (section 8.4). With `σc` = 0.25 px the largest part of a target is 0.71 for 8 flashes (design 0.76) and 0.84 for 7 flashes (design 0.89), at 0.50 m to 0.70 m. With `σc` = 0.5 px the HLA fails at 0.5 m, 0.6 m and 0.7 m, as for the design (0.52 to 0.75 degree against 0.5 degree; at 0.55 m with 8 flashes the measured unit gives 0.496 degree, a pass without a margin). No decision is necessary for the arrangement or for the patterns.
+2. **The largest centre error of the pattern of 7 flashes** is 0.30 px for the measured unit and 0.25 px for the design (all five distances; 8 flashes: 0.35 px for the two units). The limit of the acceptance condition AC1 of vision-design 9.13 for 7 flashes is 0.25 px. Decision: keep the limits of the design until the camera calibration of the app gives the lens values (recommended), or use the values of the measured unit.
+3. **Requirement FX-1.** 0.241 px at 0.7 m for the measured unit against 0.239 px (section 14.1). Decision: keep 0.239 px (recommended: the difference is less than 1 % and the measured values are first values), or change the requirement.
+4. **Requirement E5 (the windows of the enclosure).** The measured lenses see up to 29.7 degrees to one side (E5: 25.6 degrees), 18.8 degrees down (16.7 degrees) and 35.3 degrees at a corner (section 13). The study did not examine the windows of the enclosure. Decision: examine the enclosure, and change E5 to the measured angles with a margin.
+5. **The depth of the optical centre and requirement E1.** The measured baseline is 245.4 mm, not 0.25 m. The calculation of section 13.1 gives an optical centre 21.2 mm to 22.3 mm in front of the rear face of the board, not 10 mm. Decision: measure the camera, and then keep or change `OPTICAL_CENTRE_DEPTH` and the camera bar. The accuracy does not need a change (item 1).
+6. **The rule of the common view for a lens with distortion** (section 20.3). Decision: keep the two rules (the placement with the pinhole margin, the accuracy with the true outline), or use the true outline for the placement also. The second option moves the unit by approximately 4 mm and changes the images and the hashes of the shot set profiles `measured` and `measured-7`.
+7. **The view and the setup.** With the same rule for the tee, the measured unit is 0.032 m to 0.048 m farther toward the target than the design, the common view is 3 % to 9 % wider, and its top is 0.021 m to 0.029 m lower (section 6.2). The preview of the app that shows the place of the tee must use the calibrated lens. Shots with a VLA above 24 degrees are not examined (item O11); the lower top of the view makes this item more important.
+8. **The fixture in the view** (section 14.2). The limits of the measured unit are a little wider than those of the design: a camera height to 0.16 m (0.5 m), 0.19 m (0.6 m) and 0.22 m (0.7 m); the unit to 0.07 m toward the target. Requirement E4 (0.10 m) does not change. The limit of 0.07 m toward the target applies to the design and to the measured unit; the fixture specification still has the first value of 0.20 m (its section 6.1).
+9. **The bias of the centre toward the strobe and the speed bias** (section 9.6.1) are smaller with the measured lens (0.46 px to 0.96 px against 0.76 px to 1.38 px; −0.17 % to −0.30 % against −0.33 % to −0.47 %), but more than the limits of AC2. These are numbers of the reference estimator, not a property of the unit: the cause of the difference is the reference estimator (mainly its fit weights, and also its edge points) on a ball outline that is not a circle (with the measured lens the outline near the ends of the common view is shorter along the radius of the image, with a pinhole it is longer). A circle fit with no weights on an independent edge measure gives almost the same bias toward the strobe for the two lenses (section 9.6.1). The same applies to the smaller spread (section 8.4, table `accuracy_spread`). Decision: measure the first detector on images of the measured lens (item O22).
+10. **The fixture ball** (sections 9.6.2 and 9.6.3). The reference estimator does not obey FX-1 with the measured lens (0.346 px to 1.031 px). A part of the error is the shape of the outline with a sector that is not used. This is information for the fixture solver (task V3-T4): fit the outline with the lens of the camera, not a circle in the raw image.
+11. **The strobe energy.** The rule of 220 grey levels gives 1 % less energy for the measured unit (section 9.6). No decision is necessary.
+12. **The design with the strobe of the enclosure.** For the nominal lens, the spread of the reference estimator with the strobe of the enclosure (0.330 px and 0.278 px) gives a pass without the margin of 10 % (section 8.4). This is not a result of the measured unit; revision 2 did not have this strobe position.
+
+### 20.5 Not done
+
+- The first detector (section 19) on rendered images of the measured lens, and the acceptance conditions AC1 to AC5 of vision-design 9.13 on these images. A possible new issue (item O22).
+- An error of the camera calibration in the Monte Carlo (the true lens is used).
+- The steps of section 20.2 that were not calculated again.
+- The fixture specification, sections 6.2 (the placement window in pixels), 6.3 and 6.4 (the gaps of the sights and of the posts): the script of revision 2 of the specification is not in the repository. Only the gap between the balls is calculated (section 14.2).
+- A second set of calibration pairs, to examine how the measured values repeat.

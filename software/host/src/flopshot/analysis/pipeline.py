@@ -117,9 +117,11 @@ log = logging.getLogger(__name__)
 #: 0.3.1: the spin rate model with the amateur numbers (issue #194).
 #: 0.4.0: the quality flags and the confidence factors (task V4-T5). 0.5.0: the check of the
 #: rival assignments of the flash numbers (issue #231, section 8.8). 0.6.0: detector 1.5.0, the
-#: fit of ball images that overlap (issue #100). 0.6.1: without a camera calibration the default
-#: lens is the measured lens of one unit (issue #230).
-ANALYSIS_VERSION = "0.6.1"
+#: fit of ball images that overlap (issue #100). 0.7.0: detector 1.6.0, a ball image that the
+#: edge of the frame cuts and the circles of one ball image in step 10 (issue #241).
+#: 0.7.1: without a camera calibration the default lens is the measured lens of one unit
+#: (issue #230).
+ANALYSIS_VERSION = "0.7.1"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.

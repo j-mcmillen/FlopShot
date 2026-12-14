@@ -25,13 +25,14 @@ In this document, "level" has one meaning only: the direction of the fixture +Z 
 
 ## 2. Status
 
-**Status: draft, revision 3, 11 December 2026.** No person made a model or a print of the fixture. No code of the fixture solver exists (task V3-T4, issue #78, is open).
+**Status: draft, revision 3 (11 December 2026) with the addition of 14 December 2026.** No person made a model or a print of the fixture. No code of the fixture solver exists (task V3-T4, issue #78, is open).
 
 | Revision | Date | Change |
 | --- | --- | --- |
 | 1 | 8 December 2026 | First version (task V1-T5, issue #67) |
 | 2 | 8 December 2026 | The results of an independent review and the decisions of the owner of 8 December 2026 |
 | 3 | 11 December 2026 | Design revision (issue #168) for the camera arrangement that the owner decided on 10 December 2026: σlat at 0.7 m rounds to 0.053 mm (section 5.3, camera geometry study item D5), requirement FX-1 (section 5.4), the camera assumptions and the placement (section 6.1), the measured state (section 5.4) and the acceptance conditions ([vision design](vision-design.md), section 9.13). The ball positions, the parts and the fixture solver do not change. |
+| 3 (addition) | 14 December 2026 | The measured unit of the owner (issue #218): the values of the measured lens and camera arrangement next to the design values for requirement FX-1 (section 5.4) and for the fixture in the view (section 6.1). The requirement, the ball positions, the parts and the fixture solver do not change. Sections 5.3, 6.2, 6.3 and 6.4 were not calculated again. |
 
 A short script (not in the repository) calculated the geometry numbers of revision 2. Appendix A gives the method and the results. The numbers of revision 3 come from the camera geometry study (`python -m flopshot.synth.study`, module `flopshot.synth.study.fixture`, the method of Appendix A.2; [camera geometry study](camera-geometry-study.md), section 14).
 
@@ -39,7 +40,12 @@ The owner made the range of the distance smaller: 0.5 m to 0.7 m (was 0.5 m to 1
 
 The owner decided the camera arrangement on 10 December 2026 ([critical path](../../docs/critical-path.md), section 12): camera B is 0.25 m from camera A, and each camera is turned toward the other camera (11.8 degrees in the camera geometry study, the axes cross 0.60 m in front of the centre of the baseline). The camera bar of the merged enclosure version 1 (pull request #181) has a baseline of 200 mm; the camera bar for 0.25 m is in pull request #183 (open). Section 6.1 gives the assumptions of revision 2 (b = 100 mm, parallel cameras) and the decided arrangement. The tables of sections 5.3, 5.4 and 6 that show b = 100 mm are the calculations of revision 2. They stay for comparison.
 
-**Measured state (12 December 2026).** A first camera calibration of the cameras of the owner, in the printed camera bar of revision 2, with the 850 nm filters and the focus set, gave: a focal length of 1372.5 and 1371.6 pixels, an image centre that is 50 to 64 pixels from the centre of the sensor in x, a lens distortion of 73 to 138 pixels at the corners of the image, a baseline of 245.4 mm, and a turn of 11.7 and 10.7 degrees (issue #75; issue #219 has the values with all digits; [enclosure README](../../hardware/enclosure/README.md), section "Measured arrangement"). The values are from a rough tool (`software/tools/bench`), not from the camera calibration of the app. This document uses a lens without distortion, a focal length of 1333.3 pixels and a baseline of 0.25 m. Its calculations were not done again with the measured values. Issue #218 is the task to do them again.
+**Measured state (14 December 2026).** A first camera calibration of the cameras of the owner, in the printed camera bar of revision 2, with the 850 nm filters and the focus set, gave: a focal length of 1372.5 and 1371.6 pixels, an image centre that is 50 to 64 pixels from the centre of the sensor in x, a lens distortion of 73 to 138 pixels at the corners of the image, a baseline of 245.4 mm, and a turn of 11.7 and 10.7 degrees (issue #75; issue #219 has the values with all digits; [enclosure README](../../hardware/enclosure/README.md), section "Measured arrangement"). The camera geometry study calculated the numbers of this document that depend on the decided arrangement again with these values (issue #218; [camera geometry study](camera-geometry-study.md), sections 14 and 20; the tables are in `camera-geometry-study/measured/`).
+
+- **Calculated again, the measured unit next to the design values:** the accuracy of the full fit and requirement FX-1 at 0.5 m, 0.6 m and 0.7 m (section 5.4), the fixture in the view of the two cameras, and the limits of the camera height and of the place of the unit (section 6.1). The centre error of the reference estimator on the rendered fixture is in section 5.4 ("How the tasks examine FX-1").
+- **Not calculated again:** section 5.3 and the tables of section 5.4 for b = 100 mm, 60 mm and 150 mm (the assumptions of revision 2; a focal length of 1333.3 pixels), the placement window in pixels and the image sizes of section 6.2, section 6.3 (the camera positions of revision 2) and section 6.4 (the sights and the posts). The script of revision 2 is not in the repository (Appendix A), and these sections use parallel cameras with b = 100 mm. For the measured unit only the gap between two ball outlines is calculated (section 6.1).
+- **Requirement FX-1 does not change** (0.239 pixel at 0.7 m). The measured unit gives 0.241 pixel. The decision is for the owner (study section 20.4).
+- **Limit of the values.** The measured values are first values of a rough tool (`software/tools/bench`): one set of 20 pairs of frames, no uncertainty for the lens values. They are not the camera calibration of the app. The calculation uses the true lens of each camera: an error of the camera calibration is not in the numbers.
 
 ## 3. Summary
 
@@ -203,6 +209,17 @@ The aim and the level almost do not change with the baseline, because the far ro
 
 The fit is linear: the values are in proportion to σc. With the larger baseline the scale check is no longer the limit; the aim is the limit (study section 14.1). The same method gives the printed values of revision 2 for its own placement (0.192, 0.136 and 0.227 pixel: study, table `printed_check`).
 
+**Measured unit (addition of 14 December 2026, issue #218).** The same method with the measured lens of each camera (with its distortion) and the measured camera arrangement (baseline 245.4 mm, camera A turned 11.7 degrees and camera B 10.7 degrees), at the placement of the study, σc = 0.1 pixel. The table gives the design value and the value of the measured unit (study section 14.1, table `fixture_fx1` of the folders `camera-geometry-study/design-unit` and `camera-geometry-study/measured`; the design values at 0.5 m and 0.7 m are those of the table above):
+
+| Distance | Aim, design / measured | Level, design / measured | Scale, design / measured | Distance error, design / measured | FX-1, design / measured | The check that limits FX-1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 m | 0.031 / 0.031 degrees | 0.029 / 0.029 degrees | 0.026 / 0.028 % | 0.14 / 0.15 mm | 0.321 / 0.321 pixel | Aim (the two units) |
+| 0.6 m | 0.037 / 0.036 degrees | 0.034 / 0.034 degrees | 0.032 / 0.033 % | 0.20 / 0.20 mm | 0.273 / 0.275 pixel | Aim (the two units) |
+| 0.7 m | 0.042 / 0.042 degrees | 0.039 / 0.039 degrees | 0.037 / 0.039 % | 0.27 / 0.27 mm | 0.239 / 0.241 pixel | Aim (the two units) |
+
+- For the measured unit the same method gives FX-1 = 0.241 pixel at 0.7 m, 0.275 pixel at 0.6 m and 0.321 pixel at 0.5 m. The difference from the design is less than 1 %. The aim is the limit at each distance.
+- The measured values are first values of a rough tool (one set of 20 pairs). The requirement below does not change.
+
 **Requirement FX-1 (first target).** The total error of the centre of a fixture ball in one image is **0.239 pixel or less (1 sigma) at 0.7 m**, with the decided arrangement. Revision 2 had 0.19 pixel for b = 100 mm.
 
 - "Total" includes the sensor noise and the systematic part: the seat edge, the light from one side, the dimples and the model of the sphere image (section 14.2, step 3).
@@ -210,6 +227,7 @@ The fit is linear: the values are in proportion to σc. With the larger baseline
 - FX-1 depends on the baseline because of the scale check: 0.136 pixel at 0.7 m for b = 60 mm, 0.227 pixel for b = 150 mm (revision 2). From approximately b = 150 mm the aim is the limit, and FX-1 changes little with the baseline (study, table `fixture_fx1`: 0.233 to 0.240 pixel for 0.15 m to 0.30 m). The study calculated FX-1 again for the decided arrangement (the table above). If the real arrangement or placement is different, calculate it again with the same module.
 - FX-1 is a requirement for the fixture solver and its fit of the sphere outline (section 14.2). It is not an assumption. The other vision documents refer to "requirement FX-1" and do not repeat the number.
 - A moving ball image (one flash) is a different case. The vision design uses a design value of 0.25 pixel for it.
+- The measured unit of the owner gives 0.241 pixel at 0.7 m (the table above). The requirement stays 0.239 pixel: it is the more strict value, and the measured values are first values. A change is a decision of the owner (study section 20.4).
 
 **The mean of many frames.** The fixture does not move. Thus the mean of N calibration frames decreases only the sensor noise (by √N). The errors from the seat edge, the light from one side and the dimples are the same in each frame. They do not decrease. The fixture solver uses this rule (section 14.2, step 10).
 
@@ -227,6 +245,7 @@ The fit is linear: the values are in proportion to σc. With the larger baseline
 **How the tasks examine FX-1:**
 
 - Task V2-T6 (#74), done: the study rendered the fixture with the decided arrangement, the seat, the light from one side and the lens blur. Its reference estimator gives a total error of 0.546 pixel at 0.7 m (0.94 to 0.96 pixel at 0.5 m), systematic: the mean of 8 frames does not decrease it. **It does not meet FX-1** (study section 9.3, table `fixture_rendered`). The aim and level errors that it gives are 0.18 to 0.31 degrees.
+- Issue #218, done: the same rendered fixture with the measured lens and camera arrangement (study section 9.6.2, table `fixture_rendered` of the folder `camera-geometry-study/measured`). The reference estimator gives a total error of 0.646 pixel at 0.7 m with the strobe of the study (design 0.546 pixel) and 0.346 pixel with the strobe of the enclosure (design 0.590 pixel); at 0.5 m, 1.013 pixel and 0.914 pixel (8 frames). **It does not meet FX-1 with the measured lens.** The aim and level errors that it gives are 0.10 to 0.19 degrees. A part of the error is the shape of the outline: with the lens distortion the outline of a ball image is not a circle, and a circle fit without the sector of the seat has a centre error of up to approximately 1 pixel (study section 9.6.3). The fixture solver must fit the outline with the lens of the camera. The first detector was not measured on these images.
 - Task V4-T1 (#83), done: the first detector gives 0.102 pixel at 0.7 m and 0.075 pixel at 0.5 m on synthetic calibration frames ([vision design](vision-design.md), section 7.3), but with the default rig of `flopshot.synth` (b = 0.10 m, parallel cameras), not with the decided arrangement and not on the study images.
 - Task V3-T4 (#78), open: the outline fit of the fixture solver (section 14.2).
 - Issue #188: the measurement of the first detector on the rendered fixture frames of the study.
@@ -273,6 +292,45 @@ What the study found for the fixture in the view of the decided arrangement (stu
 - **The place of the unit toward the target is limited.** With the unit 0.10 m toward the target from its nominal place, the fixture is at the left edge of the common view and is not fully in the two images, at all three distances.
 - The study did not calculate a placement window in pixels (section 6.2) or the gaps of section 6.4 (the sights and the posts) for the decided arrangement. These stay open (section 20).
 
+**Measured unit (addition of 14 December 2026, issue #218).** The study calculated the fixture in the view again with the measured lenses and the measured camera arrangement (study section 14.2; tables `fixture_view` and `fixture_limits` of the folders `camera-geometry-study/measured` and `camera-geometry-study/design-unit`). The design values of the first table are those of the committed table `fixture_view`; the design values of the second table are only in `design-unit`.
+
+- The measured unit: camera B is at (0.2404, −0.0025, 0.0496) m in camera frame A (design (0.2447, 0, 0.0510) m). The two optical axes cross 0.62 m in front of the baseline.
+- With the same rule for the tee (0.08 m from the left edge of the common view), camera A of the measured unit is 0.052 m (at 0.5 m), 0.087 m (at 0.6 m) and 0.118 m (at 0.7 m) in front of the reference point along the target line (design 0.020 m, 0.0455 m and 0.070 m).
+- Each ball image has the true outline in the raw image (with the lens distortion).
+
+The four balls in the two images. The number is the smallest distance of a ball outline from the edge of an image, in pixels (negative: a ball is not fully in an image). Design / measured unit:
+
+| Camera height | Unit along the target line | 0.5 m, design / measured | 0.6 m, design / measured | 0.7 m, design / measured |
+| --- | --- | --- | --- | --- |
+| 0.05 m | 0.10 m away from the target | In view (199 px) / In view (151 px) | In view (231 px) / In view (179 px) | In view (253 px) / In view (201 px) |
+| 0.05 m | Nominal place | In view (183 px) / In view (147 px) | In view (202 px) / In view (177 px) | In view (174 px) / In view (153 px) |
+| 0.05 m | 0.10 m toward the target | **Not in view** (−74 px) / **Not in view** (−51 px) | **Not in view** (−66 px) / **Not in view** (−50 px) | **Not in view** (−57 px) / **Not in view** (−44 px) |
+| 0.10 m | 0.10 m away from the target | In view (151 px) / In view (179 px) | In view (197 px) / In view (222 px) | In view (225 px) / In view (252 px) |
+| 0.10 m | Nominal place | In view (146 px) / In view (152 px) | In view (188 px) / In view (180 px) | In view (172 px) / In view (154 px) |
+| 0.10 m | 0.10 m toward the target | **Not in view** (−83 px) / **Not in view** (−55 px) | **Not in view** (−71 px) / **Not in view** (−51 px) | **Not in view** (−61 px) / **Not in view** (−44 px) |
+| 0.20 m | 0.10 m away from the target | **Not in view** (−167 px) / **Not in view** (−110 px) | **Not in view** (−52 px) / **Not in view** (−12 px) | In view (16 px) / In view (54 px) |
+| 0.20 m | Nominal place | **Not in view** (−176 px) / **Not in view** (−100 px) | **Not in view** (−70 px) / **Not in view** (−6 px) | In view (1 px) / In view (60 px) |
+| 0.20 m | 0.10 m toward the target | **Not in view** (−233 px) / **Not in view** (−125 px) | **Not in view** (−110 px) / **Not in view** (−53 px) | **Not in view** (−79 px) / **Not in view** (−44 px) |
+| 0.30 m | 0.10 m away from the target | **Not in view** (−603 px) / **Not in view** (−430 px) | **Not in view** (−355 px) / **Not in view** (−259 px) | **Not in view** (−223 px) / **Not in view** (−151 px) |
+| 0.30 m | Nominal place | **Not in view** (−618 px) / **Not in view** (−434 px) | **Not in view** (−387 px) / **Not in view** (−264 px) | **Not in view** (−249 px) / **Not in view** (−155 px) |
+| 0.30 m | 0.10 m toward the target | **Not in view** (−740 px) / **Not in view** (−556 px) | **Not in view** (−460 px) / **Not in view** (−303 px) | **Not in view** (−299 px) / **Not in view** (−180 px) |
+
+- Each case has the same result for the design and for the measured unit. The two statements above stay true: the camera height is limited, and the place of the unit toward the target is limited.
+- At the nominal place and a camera height of 0.10 m, the smallest gap between two ball outlines is 0.86 to 0.87 times the radius for the measured unit (design 0.91 to 0.93). For the placements of the table that have all balls in the view it is 0.80 to 1.00 (design 0.87 to 1.02). The requirement of section 6.3 is 0.20.
+
+The limits on a grid of 0.01 m (table `fixture_limits`): the interval in which the four balls are fully in the two images. The camera height is at the nominal place of the unit. The place of the unit along the target line is at the camera height of 0.10 m; toward the target is positive. A value of 0.00 m or −0.30 m is the end of the grid.
+
+| Distance | Camera height, design | Camera height, measured unit | Unit along the target line, design | Unit along the target line, measured unit | Smallest gap ratio in these intervals, design / measured |
+| --- | --- | --- | --- | --- | --- |
+| 0.5 m | 0.00 m to 0.14 m | 0.00 m to 0.16 m | −0.20 m to +0.07 m | −0.22 m to +0.07 m | 0.82 / 0.73 |
+| 0.6 m | 0.00 m to 0.17 m | 0.00 m to 0.19 m | −0.27 m to +0.07 m | −0.30 m to +0.07 m | 0.84 / 0.75 |
+| 0.7 m | 0.00 m to 0.20 m | 0.00 m to 0.22 m | −0.30 m to +0.07 m | −0.30 m to +0.07 m | 0.86 / 0.78 |
+
+- **Camera height (level cameras):** 0.16 m or less at 0.5 m, 0.19 m or less at 0.6 m and 0.22 m or less at 0.7 m for the measured unit. The design gives 0.02 m less at each distance.
+- **Place of the unit toward the target:** 0.07 m or less from the nominal place, for the design and for the measured unit, at the three distances. Away from the target: 0.22 m at 0.5 m (design 0.20 m), and 0.30 m or more at 0.6 m and 0.7 m.
+- These limits are for the fixture only. They are first values for one camera height or one place at a time (the study did not examine the two together on the grid of 0.01 m).
+- Not calculated for the measured unit: the placement window in pixels (section 6.2), the camera positions of section 6.3, and the gaps of the sights and the posts (section 6.4). They stay open (section 20).
+
 **The placement limit of revision 2 stays as the first value:** camera A 0.20 m behind to 0.20 m in front of the reference point. The shot sets use it (the set `club-cover` puts camera A 0.20 m behind the reference point, [vision plan](vision-plan.md), section 4.8.1). For the decided arrangement the study shows a narrower limit toward the target (above). A calculation of the full limit for the decided arrangement replaces this value later.
 
 **What does not change:** the positions of the four balls (section 5.1), the size of the fixture, the parts and the seats (sections 7 to 11), the measurement (section 12), the fixture definition data (section 13) and the steps of the fixture solver (section 14). All four balls are in the common view with a large gap (study section 14.3).
@@ -288,6 +346,8 @@ What the study found for the fixture in the view of the decided arrangement (stu
 - The distance from camera A to the reference point is 0.5 m to 0.7 m.
 
 ### 6.2 The fixture in the common view
+
+The numbers of this section are those of revision 2 (parallel cameras, b = 100 mm, f = 1333.3 pixels, no lens distortion). They were not calculated again for the decided arrangement or for the measured unit (section 6.1).
 
 One camera sees approximately 0.48 m x 0.30 m at 0.5 m and 0.67 m x 0.42 m at 0.7 m. With parallel axes, the common view of the two cameras is smaller by the baseline:
 
@@ -901,6 +961,7 @@ This document is for right-handed players only. For a left-handed player the uni
 | Item | Who |
 | --- | --- |
 | Done for the decided arrangement (revision 3): FX-1 for the baseline of 0.25 m (section 5.4). Open: the placement window in pixels (section 6.2), the gaps of the sights and the posts (section 6.4) and the full placement limit (section 6.1) for the cameras turned toward each other (camera geometry study, O6). Calculate FX-1 again if the real camera height or placement is different. | Task V3-T3 (#77), V3-T4 (#78) |
+| The measured unit (issue #218): FX-1 and the fixture in the view are calculated with first values of a rough tool (sections 5.4 and 6.1). Calculate them again with the camera calibration of the app. Not calculated for the measured lens: sections 5.3, 6.2, 6.3 and 6.4. The decision on the value of FX-1 (0.239 or 0.241 pixel) | Owner; camera geometry study, items O21 and O22 |
 | Reflection of the body, the balls and the spirit level at 850 nm (sections 7 and 10) | Task V3-T11 (#134) |
 | The real error of a fixture-ball centre (requirement FX-1) and the floor σfloor of section 14.2, step 10. First the acceptance conditions AC3 and AC4 of [the vision design](vision-design.md), section 9.13, on the rendered fixture frames of the camera geometry study: the detector (V4-T1) meets FX-1 on them (0.117 px at 0.7 m with the strobe of the study, 0.216 px with the strobe of the enclosure; issue #188, camera geometry study section 19), and the reference estimator of the study does not meet FX-1. The outline fit of the fixture solver is not measured | Tasks V4-T1 (#83), V3-T4 (#78) and V12-T2 (#120) |
 | A method to measure `aim_offset_deg` | Task V3-T3 (#77) |

@@ -11,7 +11,8 @@ Modules
 ``clubs``
     The shot data ranges of each club (shot record format section 7) and the club groups.
 ``profiles``
-    The camera arrangement and the flash pattern: ``default`` and ``study``.
+    The camera arrangement and the flash pattern: ``default``, ``study``, ``study-7``, and
+    ``measured`` and ``measured-7`` (the measured unit of the owner).
 ``plan``
     The sets (``SETS``): seeds, counts of the sizes ``full`` and ``ci``, and the shot data of
     each session (data only, the same on each platform).

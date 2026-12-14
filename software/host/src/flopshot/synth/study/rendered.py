@@ -6,7 +6,10 @@ study adds a Gaussian blur of the lens (``optics.psf_sigma_px``) to the signal b
 The REFERENCE estimator of ``estimator`` (not the first detector) measures each ball image.
 
 Truth of a centre: the centre of the ellipse of the outline at the image time of the flash
-(``BallProjection.ellipse``). The estimator gives the circle of the outline; vision-design.md
+(``BallProjection.ellipse``). For a rig with lens distortion (the measured unit) the truth is
+the circle of the distorted outline in the raw image (``BallProjection.outline_x_px``,
+``outline_y_px``, ``outline_r_px``; function ``true_circle``). The estimator gives the circle
+of the outline; vision-design.md
 section 8.3 step 1 then corrects the difference between the ellipse centre and the image of
 the centre of the sphere. Thus "the centre error" is the estimated circle centre minus the
 ellipse centre. The end-to-end values (``E2E``) use the corrected centres, the triangulation
@@ -21,12 +24,12 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from flopshot.synth.camera import CAMERAS, Cam
+from flopshot.synth.camera import CAMERAS, Cam, CameraModel
 from flopshot.synth.constants import GRAVITY_MPS2, IMAGE_HEIGHT_PX, IMAGE_WIDTH_PX
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.objects import make_fixture, render_calibration_frames
-from flopshot.synth.projection import project_ball
+from flopshot.synth.projection import BallProjection, project_ball
 from flopshot.synth.render import Renderer, RenderSettings, camera_rng, expose
 from flopshot.synth.scene import Strobe
 from flopshot.synth.shot import build_scene, render_frames, shot_truth
@@ -52,7 +55,9 @@ def strobe_position(placement: Placement, mode: str) -> np.ndarray:
     0.10 m from camera A away from camera B and 0.08 m above it (the default of
     ``flopshot.synth.scene.Strobe``). ``"enclosure"``: at the centre of the baseline,
     ``STROBE_BELOW_M`` below it (in the plane of the optical centres)."""
-    up = np.array([0.0, -1.0, 0.0])  # the cameras are level: up is -y of camera A
+    # The cameras of an arrangement are level: up is -y of camera A.
+    level = placement.up_unit_m is None
+    up = np.array([0.0, -1.0, 0.0]) if level else placement.up_unit_m
     if mode == "centre":
         return 0.5 * placement.rig.t_unit_cam_b + STROBE_ABOVE_M * up
     if mode == "enclosure":
@@ -86,6 +91,24 @@ def blur_and_expose(
     if sigma_px > 0.0:
         e = cv2.GaussianBlur(e, (0, 0), sigmaX=sigma_px, sigmaY=sigma_px)
     return expose(e, placement.rig.sensor(cam), camera_rng(seed, cam))
+
+
+@dataclass(frozen=True, slots=True)
+class TrueCircle:
+    """The true circle of a ball image in the raw image (pixels)."""
+
+    x_px: float
+    y_px: float
+    r_px: float
+
+
+def true_circle(pr: BallProjection, model: CameraModel) -> TrueCircle:
+    """The truth of the circle of a ball image. Without lens distortion: the centre of the
+    ellipse of the outline and ``nominal_r_px``. With lens distortion: the circle of the
+    distorted outline (the definition of the synthetic truth, ``flopshot.synth.projection``)."""
+    if model.has_distortion:
+        return TrueCircle(pr.outline_x_px, pr.outline_y_px, pr.outline_r_px)
+    return TrueCircle(pr.ellipse.x_px, pr.ellipse.y_px, pr.nominal_r_px)
 
 
 def _in_view(x: float, y: float, r: float) -> bool:
@@ -163,8 +186,8 @@ def moving_ball(
             got = {}
             for c in CAMERAS:
                 pr = ft.images[c]
-                e_true = pr.ellipse
-                r_true = pr.nominal_r_px
+                e_true = true_circle(pr, rig.model(c))
+                r_true = e_true.r_px
                 if not _in_view(e_true.x_px, e_true.y_px, r_true + 2.0):
                     continue
                 if estimator is None:
@@ -291,8 +314,8 @@ def fixture_balls(
         for name in fixture.definition.ball_names:
             p_u = fixture.ball_unit_m(name)
             pr = project_ball(placement.rig, cam, p_u, fixture.radii_m[name])
-            e = pr.ellipse
-            if not _in_view(e.x_px, e.y_px, pr.nominal_r_px + 2.0):
+            e = true_circle(pr, placement.rig.model(cam))
+            if not _in_view(e.x_px, e.y_px, e.r_px + 2.0):
                 continue
             kwargs = {
                 "n_rays": 128,
@@ -300,11 +323,9 @@ def fixture_balls(
                 "exclude_half_deg": 60.0,
             }
             if estimator is None:
-                est = estimate_circle(mean, (e.x_px, e.y_px), pr.nominal_r_px, **kwargs)
+                est = estimate_circle(mean, (e.x_px, e.y_px), e.r_px, **kwargs)
             else:
-                est = estimator(
-                    mean, (e.x_px, e.y_px), pr.nominal_r_px, camera=cam, flashes=1, **kwargs
-                )
+                est = estimator(mean, (e.x_px, e.y_px), e.r_px, camera=cam, flashes=1, **kwargs)
             if not est.ok:
                 continue
             cx, cy = stereo.sphere_corrected_centre(
@@ -319,7 +340,7 @@ def fixture_balls(
                     frames,
                     est.x_px - e.x_px,
                     est.y_px - e.y_px,
-                    est.r_px - pr.nominal_r_px,
+                    est.r_px - e.r_px,
                     float(cx) - pr.x_px,
                     float(cy) - pr.y_px,
                     int(mean[y0:y1, x0:x1].max()),

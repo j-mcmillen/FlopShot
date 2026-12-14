@@ -26,7 +26,7 @@ from typing import Any
 import numpy as np
 
 from flopshot.synth.camera import CAMERAS, StereoRig
-from flopshot.synth.cli import FIRST_SHOT_AFTER_S
+from flopshot.synth.cli import FIRST_SHOT_AFTER_S, unit_notes
 from flopshot.synth.flash import FlashPattern
 from flopshot.synth.flight import ShotSpec
 from flopshot.synth.geometry import SessionGeometry
@@ -285,6 +285,10 @@ def session_spec(
         seed=seed,
         name=session_name(set_name, session, profile, distance_m),
         set_name=set_label(set_name, profile),
+        # A measured profile: the notes of session.json tell the camera unit and the source of
+        # its values (as ``flopshot-synth session --unit measured``). Other profiles: the
+        # default notes, as before.
+        notes=unit_notes("measured", base.distance_m, seed) if prof.measured else None,
     )
 
 

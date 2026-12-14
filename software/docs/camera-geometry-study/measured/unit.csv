@@ -1,0 +1,12 @@
+item,camera_a,camera_b
+focal length fx px,1372.5,1371.6
+focal length fy px,1372.7,1372.6
+image centre x px,703.0,689.4
+image centre y px,351.2,372.9
+k1,-0.3750,-0.3764
+k2,0.1764,0.1841
+distortion at the corners px,73 to 138,79 to 127
+turn toward the other camera deg,11.66,10.73
+baseline mm,245.43,
+angle between the optical axes deg,22.40,
+the optical axes cross in front of the baseline m,0.620,

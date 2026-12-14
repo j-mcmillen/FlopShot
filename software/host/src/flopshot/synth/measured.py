@@ -12,8 +12,14 @@ the text of ``--unit measured`` in ``software/host/README.md`` (baseline, the tu
 camera, the distortion at the corners) and the expected values in
 ``tests/test_synth_measured.py`` (the values of the source, the baseline, the turn of each
 camera 11.66 and 10.73 degrees, the angle between the axes 22.40 degrees, the limits from
-``t`` and from the angle of the profile ``study``, the undistorted radius at the corners). The
-shot sets do not use this module.
+``t`` and from the angle of the profile ``study``, the undistorted radius at the corners).
+
+The profiles ``measured`` and ``measured-7`` of the fixed shot sets
+(``flopshot.synth.sets.profiles``) use this module. Thus a new measurement also changes the
+images of these two profiles: make their ``pixels`` and ``files`` hashes of
+``flopshot/synth/sets/manifest.json`` again on Linux (``flopshot-synth sets --write-manifest``),
+and the entry ``profiles`` of the manifest if ``MEASURED_SOURCE`` or the baseline changes. The
+profiles ``default``, ``study`` and ``study-7`` do not use this module.
 
 - Camera A is the camera with the USB serial SN0001. The frames are turned 180 degrees (the
   upright image). Image size 1280 x 800, image coordinates of OpenCV (the centre of pixel (0, 0)
@@ -36,6 +42,8 @@ of the study for this rig.
 """
 
 from __future__ import annotations
+
+import math
 
 import numpy as np
 
@@ -80,6 +88,10 @@ _R_UNIT_CAM_B_SOURCE = (
 )
 #: Camera B in the unit frame, metres.
 MEASURED_T_UNIT_CAM_B = (0.2403534747, -0.0024539236, 0.0496171819)
+#: The baseline of the measured unit, metres: the length of ``MEASURED_T_UNIT_CAM_B``. The
+#: value is in the manifest of the shot sets, thus it comes from exact operations (a correctly
+#: rounded sum and square root): it is the same on each platform.
+MEASURED_BASELINE_M = math.sqrt(math.fsum(v * v for v in MEASURED_T_UNIT_CAM_B))
 
 
 def nearest_rotation(m: np.ndarray) -> np.ndarray:
@@ -112,7 +124,11 @@ def measured_rig(scale: float = 1.0) -> StereoRig:
 
 
 def measured_unit(
-    distance_m: float, *, scale: float = 1.0, height_m: float = 0.10
+    distance_m: float,
+    *,
+    scale: float = 1.0,
+    height_m: float = 0.10,
+    along_m: float | None = None,
 ) -> tuple[StereoRig, SessionGeometry]:
     """The measured rig (image ``scale``) and its session geometry at ``distance_m``.
 
@@ -120,6 +136,12 @@ def measured_unit(
     target line, the centre of the baseline ``height_m`` above the mat, and the left edge of
     the common view 0.08 m behind the tee. The placement uses the full-size rig: a smaller
     image has the same view, thus the same geometry.
+
+    ``along_m`` (None: the placement above) puts camera A at this position along the target
+    line (fixture X) instead, for example behind the ball for the club-cover shot set. The
+    other parts of the placement do not change.
     """
-    geometry = place_rig(measured_rig(), distance_m, height_m=height_m)
+    # ``place_rig`` takes the centre of the baseline: camera A is half a baseline before it.
+    centre = None if along_m is None else along_m + MEASURED_BASELINE_M / 2.0
+    geometry = place_rig(measured_rig(), distance_m, height_m=height_m, view_centre_x_m=centre)
     return measured_rig(scale), geometry

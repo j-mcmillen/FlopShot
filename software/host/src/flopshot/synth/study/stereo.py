@@ -2,8 +2,10 @@
 
 This is a reference implementation of vision-design.md sections 8.3 (steps 1, 2 and 4), 8.4
 (steps 1 and 2) and 8.5 (steps 2 and 3) for the camera geometry study. It is not the analysis
-(Vision 4 writes ``flopshot.analysis.position`` and ``fit``). The cameras of the study have no
-lens distortion (the nominal lens of vision-design.md section 6.5).
+(Vision 4 writes ``flopshot.analysis.position`` and ``fit``). The cameras of the arrangements
+of the study have no lens distortion (the nominal lens of vision-design.md section 6.5). For a
+rig with lens distortion (the measured unit, ``flopshot.synth.study.unit``) the projection, its
+Jacobian and the correction of the sphere image include the distortion of each camera.
 
 Shapes: ``M`` points, or ``T`` trials of ``K`` flashes.
 """
@@ -12,6 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from flopshot.analysis import geometry as analysis_geometry
 from flopshot.synth.camera import Cam, StereoRig
 
 _GN_ITERATIONS = 2
@@ -25,12 +28,30 @@ def project(rig: StereoRig, cam: Cam, p_unit: np.ndarray) -> np.ndarray:
 
 
 def projection_jacobian(rig: StereoRig, cam: Cam, p_unit: np.ndarray) -> np.ndarray:
-    """d(x, y) / d(p_unit) for points (M, 3): (M, 2, 3). Pinhole (no distortion)."""
+    """d(x, y) / d(p_unit) for points (M, 3): (M, 2, 3). The pinhole, and for a lens with
+    distortion also the derivative of the distortion (OpenCV model, analytic)."""
     r, _t = rig.pose(cam)
     m = rig.model(cam)
     pc = rig.to_cam(cam, p_unit)
     x, y, z = pc[:, 0], pc[:, 1], pc[:, 2]
     j = np.zeros((pc.shape[0], 2, 3))
+    if m.has_distortion:
+        k1, k2, p1, p2, k3 = m.dist
+        xn, yn = x / z, y / z
+        r2 = xn * xn + yn * yn
+        radial = 1.0 + r2 * (k1 + r2 * (k2 + r2 * k3))
+        g = 2.0 * k1 + r2 * (4.0 * k2 + 6.0 * k3 * r2)
+        # d(xd, yd) / d(xn, yn): [[a, b], [b, d]].
+        a = radial + g * xn * xn + 2.0 * p1 * yn + 6.0 * p2 * xn
+        b = g * xn * yn + 2.0 * p1 * xn + 2.0 * p2 * yn
+        d = radial + g * yn * yn + 6.0 * p1 * yn + 2.0 * p2 * xn
+        j[:, 0, 0] = m.fx_px * a / z
+        j[:, 0, 1] = m.fx_px * b / z
+        j[:, 0, 2] = -m.fx_px * (a * xn + b * yn) / z
+        j[:, 1, 0] = m.fy_px * b / z
+        j[:, 1, 1] = m.fy_px * d / z
+        j[:, 1, 2] = -m.fy_px * (b * xn + d * yn) / z
+        return j @ r.T
     j[:, 0, 0] = m.fx_px / z
     j[:, 0, 2] = -m.fx_px * x / (z * z)
     j[:, 1, 1] = m.fy_px / z
@@ -43,8 +64,18 @@ def sphere_corrected_centre(
     rig: StereoRig, cam: Cam, x_px: np.ndarray, y_px: np.ndarray, r_px: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray]:
     """vision-design.md section 8.3 step 1: from the circle of the ball image to the image of
-    the line of sight to the centre of the sphere (no distortion in the study)."""
+    the line of sight to the centre of the sphere.
+
+    Without lens distortion: the closed form of the study. With lens distortion: the circle is
+    in the raw image, and the result is the raw image point of the centre of the sphere. The
+    function then uses the inversion of the analysis
+    (``flopshot.analysis.geometry.sphere_from_circles``, exact also with distortion)."""
     m = rig.model(cam)
+    if m.has_distortion:
+        shape = np.shape(x_px)
+        d, _alpha = analysis_geometry.sphere_from_circles(m, x_px, y_px, r_px)
+        uv = m.project_cam(d)
+        return uv[:, 0].reshape(shape), uv[:, 1].reshape(shape)
     dx = (np.asarray(x_px, dtype=np.float64) - m.cx_px) / m.fx_px
     dy = (np.asarray(y_px, dtype=np.float64) - m.cy_px) / m.fy_px
     rn = np.asarray(r_px, dtype=np.float64) / m.fx_px
