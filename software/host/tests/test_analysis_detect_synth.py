@@ -33,6 +33,7 @@ shots of the ``ci`` size); the renders use the cache on the disk (``render_cache
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
 
 import core_set
@@ -90,6 +91,8 @@ SHOTS = {
         (60.0, 12.0, -3.0, 0.65),
     ),
 }
+#: The spin of a marked ball (rad/s, unit frame).
+MARKED_SPIN_RADPS = (0.0, 0.0, -300.0)
 DETECTOR = ClassicDetector()
 #: The light law of the renderer. A test that replaces it must render its frames.
 _SHADE = Renderer._shade
@@ -101,7 +104,8 @@ class Frame:
 
     camera: str
     image: np.ndarray
-    blurred: np.ndarray
+    #: The frame through the lens blur (None: the scene of the core set has no such frame).
+    blurred: np.ndarray | None
     moving: tuple[BallProjection, ...]
     at_rest: BallProjection | None
     context: DetectContext
@@ -128,7 +132,8 @@ _FRAMES: dict[tuple[object, ...], list[Frame]] = {}
 
 #: The shots of ``shot_frames`` that are in the core set of frames: the profile, the brightness
 #: of the strobe, ``marked`` and ``seed_base`` give the start of the scene names
-#: (``<start>-d05-<shot>``). The parameters of these scenes are the values of ``shot_frames``.
+#: (``<start>-d05-<shot>``). The parameters of these scenes are the values of ``shot_frames``
+#: (``core_params``; ``test_the_core_scenes_have_the_parameters_of_the_render``).
 CORE_SHOTS: dict[tuple[object, ...], str] = {
     ("default", None, False, 1000): "flight",
     ("default", 1750.0, False, 3000): "bright",
@@ -139,10 +144,47 @@ CORE_SHOTS: dict[tuple[object, ...], str] = {
 }
 
 
+def _seed(seed_base: int, k: int, distance_m: float) -> int:
+    """The noise seed of shot ``k`` of ``shot_frames``."""
+    return seed_base + k + int(100 * distance_m)
+
+
+def core_name(start: str, distance_m: float, k: int) -> str:
+    return f"{start}-d{round(10 * distance_m):02d}-{k}"
+
+
+def core_params(
+    distance_m: float,
+    k: int,
+    profile: str,
+    strobe_e_per_us: float | None,
+    marked: bool,
+    seed_base: int,
+) -> dict[str, object]:
+    """The parameters of the core scene of shot ``k`` of ``shot_frames``, in the form of the
+    manifest (without ``lens_blur_px``)."""
+    speed, vla, hla, phase = SHOTS[distance_m][k]
+    params: dict[str, object] = {
+        "profile": profile,
+        "distance_m": distance_m,
+        "speed_mps": speed,
+        "vla_deg": vla,
+        "hla_deg": hla,
+        "phase": phase,
+        "seed": _seed(seed_base, k, distance_m),
+    }
+    if strobe_e_per_us is not None:
+        params["strobe_e_per_us"] = strobe_e_per_us
+    if marked:
+        params["marked"] = True
+    return params
+
+
 def core_frames(names: list[str]) -> list[Frame]:
     """The frames of scenes of the core set: the stored images, and the truth of the manifest.
     The calibration of the detect context comes from the parameters of the scene (the rig and
-    the geometry), as for a rendered shot. No render."""
+    the geometry), as for a rendered shot. No render. A scene without the files of the lens
+    blur gives frames with no blurred image (``blurred`` is None)."""
     out: list[Frame] = []
     for k, name in enumerate(names):
         scene = core_set.scene(name)
@@ -152,7 +194,7 @@ def core_frames(names: list[str]) -> list[Frame]:
                 Frame(
                     camera=cam,
                     image=scene.images[cam],
-                    blurred=scene.images.get(f"{cam}_blur", scene.images[cam]),
+                    blurred=scene.images.get(f"{cam}_blur"),
                     moving=scene.moving(cam),  # type: ignore[arg-type]
                     at_rest=scene.at_rest(cam),  # type: ignore[arg-type]
                     context=_context(setup.rig, setup.geometry, cam, scene.truth["flashes"]),
@@ -181,9 +223,11 @@ def shot_frames(
         return _FRAMES[key]
     core = CORE_SHOTS.get((profile, strobe_e_per_us, marked, seed_base))
     if core is not None and Renderer._shade is _SHADE:
-        prefix = f"{core}-d{round(10 * distance_m):02d}-"
-        _FRAMES[key] = core_frames([f"{prefix}{k}" for k in range(shots)])
-        return _FRAMES[key]
+        # Only if the core set has each scene of the call; else the frames are rendered.
+        names = [core_name(core, distance_m, k) for k in range(len(SHOTS[distance_m][:shots]))]
+        if all(n in core_set.manifest()["scenes"] for n in names):
+            _FRAMES[key] = core_frames(names)
+            return _FRAMES[key]
     strobe = None if strobe_e_per_us is None else Strobe(e_per_us_at_ref=strobe_e_per_us)
     prof = profiles.PROFILES[profile]
     rig, geometry = profiles.unit(prof, distance_m)
@@ -192,10 +236,10 @@ def shot_frames(
     for k, (speed, vla, hla, phase) in enumerate(SHOTS[distance_m][:shots]):
         shot = ShotSpec(ball_speed_mps=speed, vla_deg=vla, hla_deg=hla, launch_us=LAUNCH_US)
         pattern = profiles.pattern(prof, LAUNCH_US, phase * prof.period_us)
-        seed = seed_base + k + int(100 * distance_m)
+        seed = _seed(seed_base, k, distance_m)
         options: dict[str, object] = {}
         if marked:
-            spin = np.array([0.0, 0.0, -300.0])
+            spin = np.array(MARKED_SPIN_RADPS)
             options["ball"] = MarkedBall(shot.flight(geometry), BallPattern("dots"), spin)
         frames = render_shot(
             shot, geometry, rig, pattern, seed=seed, renderer=renderer, strobe=strobe, **options
@@ -299,6 +343,8 @@ def _moving_errors(
     pairs: list[tuple[BallObservation, BallProjection]] = []
     for frame in frames:
         image = frame.blurred if blurred else frame.image
+        if image is None:
+            raise ValueError(f"{label}, {frame.label}: no frame with the lens blur")
         out = DETECTOR.detect(image, frame.context) if blurred else _detect(frame)
         assert out.status == "ok"
         everything = [*frame.moving, *([frame.at_rest] if frame.at_rest else [])]
@@ -311,6 +357,75 @@ def _moving_errors(
         f"RMS r {_rms(err[:, 2]):.3f} px, largest {np.abs(err).max():.3f} px"
     )
     return err, [b for b, _ in pairs]
+
+
+def test_the_core_scenes_have_the_parameters_of_the_render() -> None:
+    # The frames of ``shot_frames`` come from the core set: its scenes must have the values
+    # of ``SHOTS`` and the seed, the strobe, the profile and the ball of the render path. A
+    # change of ``SHOTS`` fails here (then make the scenes again: core_set.py make).
+    scenes = core_set.manifest()["scenes"]
+    assert core_set.LAUNCH_US == LAUNCH_US
+    assert core_set.MARKED_SPIN_RADPS == MARKED_SPIN_RADPS
+    checked = set()
+    for (profile, strobe, marked, seed_base), start in CORE_SHOTS.items():
+        assert any(n.startswith(f"{start}-d") for n in scenes), start
+        for distance_m, shots in SHOTS.items():
+            for k in range(len(shots)):
+                name = core_name(start, distance_m, k)
+                if name not in scenes:
+                    continue
+                params = dict(scenes[name]["params"])
+                assert params.pop("lens_blur_px", LENS_BLUR_PX) == LENS_BLUR_PX, name
+                strobe_e = None if strobe is None else float(strobe)
+                expected = core_params(
+                    distance_m,
+                    k,
+                    str(profile),
+                    strobe_e,
+                    bool(marked),
+                    int(seed_base),
+                )
+                assert params == expected, name
+                checked.add(name)
+        # No scene of this start that the loop did not examine (a shot that SHOTS lost).
+        assert {n for n in scenes if n.startswith(f"{start}-d")} <= checked, start
+    assert len(checked) == 26
+
+
+def test_a_call_with_no_stored_scene_is_rendered(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A combination with no core scene (a dim strobe at 0.5 m) is rendered as before; a call
+    # with a stored scene takes the files. Only the choice is tested here (no render).
+    calls: list[tuple[object, ...]] = []
+
+    def no_render(*args: object, **kwargs: object) -> None:
+        calls.append(args)
+        raise _NoRender
+
+    monkeypatch.setattr(sys.modules[__name__], "_FRAMES", {})
+    monkeypatch.setattr(sys.modules[__name__], "render_shot", no_render)
+    with pytest.raises(_NoRender):
+        shot_frames(0.5, shots=2, strobe_e_per_us=300.0, seed_base=5000)
+    assert len(calls) == 1
+    # Stored scenes: no render.
+    frames = shot_frames(0.7, shots=2, strobe_e_per_us=300.0, seed_base=5000)
+    assert len(frames) == 4 and len(calls) == 1
+    # More shots than the stored scenes (2 dim scenes at 0.7 m): rendered.
+    with pytest.raises(_NoRender):
+        shot_frames(0.7, shots=3, strobe_e_per_us=300.0, seed_base=5000)
+    assert len(calls) == 2
+
+
+class _NoRender(Exception):
+    """The test of the choice stops at the first render."""
+
+
+def test_a_core_scene_without_the_lens_blur_gives_no_blurred_frame() -> None:
+    frames = core_frames(["dim-d07-0"])
+    assert [f.blurred for f in frames] == [None, None]
+    with pytest.raises(ValueError, match="no frame with the lens blur"):
+        _moving_errors(frames, True, "dim")
+    blurred = core_frames(["flight-d05-0"])
+    assert all(f.blurred is not None and f.blurred is not f.image for f in blurred)
 
 
 @pytest.mark.parametrize("distance_m", [0.5, 0.7])
