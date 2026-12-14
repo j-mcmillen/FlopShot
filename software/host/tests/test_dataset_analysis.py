@@ -200,9 +200,11 @@ def test_refresh_finds_a_result_that_arrives_after_the_record(
     assert [r.shot_data.result for r in index.records([s])] == [None, "ok", None]
     assert index.record(s, 2, "shot").shot_data.file == "analysis.json"
 
-    # The replay tool adds a newer result later.
+    # The replay tool adds a newer result later: the same analysis_version as the live result
+    # (the version of the example file), thus the higher run counts (section 12.2).
+    version = analysis_json(2)["analysis_version"]
     write_analysis_file(
-        two, lambda run: analysis_json(2, run, origin="replay", analysis_version="0.6.0")
+        two, lambda run: analysis_json(2, run, origin="replay", analysis_version=version)
     )
     add_analysis(one, 1, result="failed")
     index.refresh(s)
@@ -212,7 +214,7 @@ def test_refresh_finds_a_result_that_arrives_after_the_record(
     assert (r2.shot_data.file, r2.shot_data.origin, r2.shot_data.analysis_version) == (
         "analysis_2.json",
         "replay",
-        "0.6.0",
+        version,
     )
     index.refresh(s)
     assert sorted(calls) == [1, 2, 2]  # stable again
