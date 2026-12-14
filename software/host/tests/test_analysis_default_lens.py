@@ -21,10 +21,18 @@ from flopshot.analysis import default_lens
 from flopshot.analysis import geometry as ageo
 from flopshot.analysis import pipeline as pipeline_module
 from flopshot.analysis.associate import _models
-from flopshot.analysis.calibration import CameraCalibration, CameraModel, RecordCalibration
+from flopshot.analysis.calibration import (
+    CameraCalibration,
+    CameraModel,
+    RecordCalibration,
+    ball_radius_range_px,
+)
 from flopshot.analysis.default_lens import DEFAULT_LENS, default_camera_model
+from flopshot.analysis.detect.classic import ClassicDetector
+from flopshot.analysis.detect.interface import DetectContext
 from flopshot.analysis.pipeline import analyse_record, record_input
 from flopshot.analysis.position import camera_lenses
+from flopshot.analysis.types import FrameDetections
 from flopshot.storage import names
 from flopshot.storage.lock import LOCK_FILE
 from flopshot.storage.reader import read_session, read_shot
@@ -42,8 +50,9 @@ _MEASURED = {"a": MEASURED_CAMERA_A, "b": MEASURED_CAMERA_B}
 #: The limit of the ball speed error without a camera calibration on images of the measured
 #: lens. Measured: -0.07 % to -0.05 % (1280 x 800) and -0.06 % to -0.04 % (640 x 400). With
 #: the nominal lens (before issue #230) the error was +11.8 % and +18.1 %, and 2 of the 4
-#: full-size shots had no value.
-_SPEED_LIMIT = 0.005
+#: full-size shots had no value. The review of pull request #267 measured 28 shots of the
+#: measured unit: -0.08 % to -0.03 %, one shot with a club head +0.195 %.
+_SPEED_LIMIT = 0.002
 
 
 def _same(model: CameraModel, other: object) -> bool:
@@ -277,7 +286,7 @@ def test_a_given_calibration_wins_over_the_default_lens_in_the_analysis(
         if speed is not None:
             errors.append(speed / truth["ball_speed_mps"] - 1.0)
     print("\nball speed error, wrong lens:", ", ".join(f"{e * 100:+.3f} %" for e in errors))
-    assert not errors or max(abs(e) for e in errors) > 2.0 * _SPEED_LIMIT
+    assert errors and max(abs(e) for e in errors) > 2.0 * _SPEED_LIMIT
 
 
 def test_a_result_of_analysis_0_6_0_is_analysed_again_without_force(
@@ -302,3 +311,90 @@ def test_a_result_of_analysis_0_6_0_is_analysed_again_without_force(
         newer = read_analysis_file(record / "analysis_2.json")
         assert newer["analysis_version"] == pipeline_module.ANALYSIS_VERSION
         assert newer["calibration_id"] is None
+
+
+# ---------------------------------------------------------------- what the steps get
+
+
+class _Recording:
+    """The first detector, which also keeps the image size and the ``DetectContext`` of each
+    call."""
+
+    def __init__(self) -> None:
+        self._inner = ClassicDetector()
+        self.name = self._inner.name
+        self.version = self._inner.version
+        self.calls: list[tuple[tuple[int, int], DetectContext]] = []
+
+    def detect(self, image: np.ndarray, ctx: DetectContext) -> FrameDetections:
+        self.calls.append(((image.shape[1], image.shape[0]), ctx))
+        return self._inner.detect(image, ctx)
+
+
+def test_the_detector_gets_the_default_lens_of_its_camera_and_the_scaled_radius_range(
+    half_size_session: Path,
+) -> None:
+    """Without a camera calibration the pipeline gives the detector the default lens of THAT
+    camera for the frame size, and the radius range of section 11.3 multiplied by ``fx_px`` of
+    that lens over the nominal focal length (section 11.4)."""
+    session = read_session(half_size_session)
+    ref = session.records[0]
+    detector = _Recording()
+    analyse_record(record_input(session, ref.path, read_shot(ref.path, load_images=True)), detector)
+    assert {ctx.camera for _size, ctx in detector.calls} == {"a", "b"}
+    for (w, h), ctx in detector.calls:
+        assert (w, h) == (640, 400)
+        model = ctx.camera_model
+        assert model is not None and _same(model, default_camera_model(ctx.camera, w, h))
+        assert _same(model, scaled_lens(_MEASURED[ctx.camera], w, h))
+        other = "b" if ctx.camera == "a" else "a"
+        assert not _same(model, default_camera_model(other, w, h))
+        lo, hi = ball_radius_range_px(None, None, ctx.camera)  # with 1333.3 px
+        factor = model.fx_px / ageo.FOCAL_NOMINAL_PX
+        assert ageo.FOCAL_NOMINAL_PX == 1333.3 and abs(factor - w / 1280) > 0.01
+        assert ctx.ball_r_min_px == pytest.approx(lo * factor, rel=1e-12)
+        assert ctx.ball_r_max_px == pytest.approx(hi * factor, rel=1e-12)
+
+
+class _SessionOnly:
+    """A provider that gives the session calibration of the synthetic session and, instead of
+    its camera calibration, ``camera_calibration`` (``None``: no camera calibration)."""
+
+    def __init__(self, camera_calibration: CameraCalibration | None = None) -> None:
+        self._synthetic = SyntheticCalibrationProvider()
+        self._camera = camera_calibration
+
+    def calibration(self, session: object, record_dir: Path, record: object) -> RecordCalibration:
+        given = self._synthetic.calibration(session, record_dir, record)
+        camera = self._camera
+        if camera is not None:  # the id of the synthetic one, thus the session calibration applies
+            camera = dataclasses.replace(
+                camera, calibration_id=given.camera_calibration.calibration_id
+            )
+        return dataclasses.replace(given, camera_calibration=camera)
+
+
+@pytest.mark.parametrize("other_size", [False, True], ids=["no-camera-cal", "other-size"])
+def test_a_session_calibration_without_a_camera_calibration_gives_an_estimated_hla(
+    half_size_session: Path, other_size: bool
+) -> None:
+    """Section 11.4: with a session calibration and no camera calibration that applies (none,
+    or one of another image size), the horizontal launch angle has a value with the status
+    ``estimated``; no value is ``measured``; one camera, no stereo pair."""
+    provider = _SessionOnly(_calibration(1280, 800) if other_size else None)
+    results = _analyse(half_size_session, provider)
+    assert len(results) == 3
+    for truth, res in results:
+        values = res.quality.values
+        assert res.calibration_id is None and res.session_calibration_id is not None
+        assert {"no_camera_calibration", "one_camera"} <= {f.name for f in res.quality.flags}
+        assert all(v.status != "measured" for v in values.values())
+        assert res.cameras_used == ("a",) and res.positions.method == "radius"
+        assert res.association.pairs == ()
+        assert all(p.method == "radius" for p in res.positions.moving)
+        hla = values["hla_deg"]
+        assert hla.status == "estimated" and hla.value is not None
+        assert abs(hla.value - truth["hla_deg"]) < 1.0
+        speed = values["ball_speed_mps"]
+        assert speed.status == "estimated"
+        assert abs(speed.value / truth["ball_speed_mps"] - 1.0) < _SPEED_LIMIT
