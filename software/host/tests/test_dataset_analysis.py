@@ -200,9 +200,13 @@ def test_refresh_finds_a_result_that_arrives_after_the_record(
     assert [r.shot_data.result for r in index.records([s])] == [None, "ok", None]
     assert index.record(s, 2, "shot").shot_data.file == "analysis.json"
 
-    # The replay tool adds a newer result later.
+    # The replay tool adds a newer result later: a version above the version of the live
+    # result (``ANALYSIS_VERSION`` of today, whatever its value).
+    from flopshot.analysis.pipeline import ANALYSIS_VERSION
+
+    newer = f"{int(ANALYSIS_VERSION.split('.')[0]) + 1}.0.0"
     write_analysis_file(
-        two, lambda run: analysis_json(2, run, origin="replay", analysis_version="0.6.0")
+        two, lambda run: analysis_json(2, run, origin="replay", analysis_version=newer)
     )
     add_analysis(one, 1, result="failed")
     index.refresh(s)
@@ -212,7 +216,7 @@ def test_refresh_finds_a_result_that_arrives_after_the_record(
     assert (r2.shot_data.file, r2.shot_data.origin, r2.shot_data.analysis_version) == (
         "analysis_2.json",
         "replay",
-        "0.6.0",
+        newer,
     )
     index.refresh(s)
     assert sorted(calls) == [1, 2, 2]  # stable again
