@@ -129,6 +129,12 @@ class CaptureApp:
         self._pump_stop = threading.Event()
         self.end_errors: list[str] = []  # the problems of the end (the runner exits with 1)
 
+    @property
+    def live_analysis(self) -> bool:
+        """True if each shot record of this session gets a live analysis. The user interface
+        reads it: without the live analysis, no ``AnalysisWritten`` event comes."""
+        return bool(self._live_analysis)
+
     # ------------------------------------------------------------------ start
 
     def start(self) -> Core:

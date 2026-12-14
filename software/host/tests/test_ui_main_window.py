@@ -737,7 +737,7 @@ def wide_font() -> Iterator[float]:
 def fill_with_long_texts(rig: UiRig) -> None:
     """The widest texts of each row: a long session name, the longest arm text, connections
     that are not ready, 10 records with labels and a note, an older record on show, a
-    missed-shot transfer and a long message."""
+    missed-shot transfer, a long message and the widest shot data."""
     rig.start("driver-tests-of-the-twentieth-of-december-with-the-new-mat-and-the-long-name")
     now = rig.clock.value
     rig.emit(
@@ -774,6 +774,26 @@ def fill_with_long_texts(rig: UiRig) -> None:
     )
     rig.window.history.click(3)
     process_events()
+    # The shot data row with its widest texts (issue #91): each value of the shown record has
+    # the most characters and the two marks; the result is from one camera.
+    wide = {"uncertainty": 0.5, "status": "estimated", "confidence": 0.5, "method": "radius"}
+    values = {
+        "ball_speed_mps": 89.4,
+        "vla_deg": 45.5,
+        "hla_deg": -12.5,
+        "club_speed_mps": 58.1,
+        "spin_rate_rpm": 12345,
+    }
+    shot = {key: {"value": value, **wide} for key, value in values.items()}
+    text = "record 9 analysis (analysis.json): partial: values"
+    rig.emit(
+        out.AnalysisWritten(
+            6, 9, True, "partial", "analysis.json", shot, "synthetic", 1234, text, ("b",)
+        )
+    )
+    row = rig.window.shot_data_row
+    assert row.number == 9 and row.headline == "Shot data: partial, one camera (b)"
+    assert row.texts()["spin_rate_rpm"] == ("12345", "rpm", "", "estimated, low confidence")
     assert "(link lost)" in rig.window.status_row.arm_label.text()
     assert "#0012" in rig.window.verdict_bar.info_label.text()  # an older record
 
@@ -805,6 +825,11 @@ def assert_fits_the_screen(window: MainWindow) -> QSize:
         assert " ".join(lines).startswith(tee.state_text)
         corner = tee.mapTo(window, QPoint(tee.width(), tee.height()))
         assert tee.isVisible() and window.rect().contains(corner - QPoint(1, 1))
+        # The shot data row (issue #91): all of it is in the window, with its minimum height.
+        row = window.shot_data_row
+        assert row.isVisible() and row.height() >= row.minimumSizeHint().height()
+        corner = row.mapTo(window, QPoint(row.width(), row.height()))
+        assert window.rect().contains(corner - QPoint(1, 1))
     return hint
 
 

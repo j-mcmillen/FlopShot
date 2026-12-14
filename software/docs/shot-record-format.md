@@ -1238,14 +1238,28 @@ The record of a send (which file, the values that the output sent, the answer of
 
 ### 12.10 Data set index
 
-Decision: the index of the data set tools (`flopshot.dataset.index`, capture app design, section 16) does not read the analysis result files in this version. From task V5-T3 (shot data in the shot browser, the statistics and the export), it reads one file for each shot record: the best result of section 12.2.
+Decision: the index of the data set tools (`flopshot.dataset.index`, capture app design, section 16) reads one analysis result for each shot record: the best result of section 12.2 (`flopshot.storage.results.best_result`). Task V5-T3 (issue #92: shot data in the shot browser, the statistics and the export) added this. Before that task, the index did not read the analysis result files.
 
-Reasons:
+What the index keeps from the best result:
 
-- The index reads only the small files that it needs, so that it stays fast for many records (capture app design, section 16). The shot browser has no column for shot data at this time.
-- One file for each record is sufficient: section 12.2 gives the best result.
-- No change of the data set export is necessary now. The mode "Manifest and copy" copies all files of a record folder without change ([data set export](dataset-export.md), section 3). Thus the analysis result files are in the copy.
-- Task V5-T3 adds the fields of the shot data to the index and to the manifest. It uses the value and the status of each key, `result`, `run`, `analysis_version` and the names of the flags.
+- The value, the status and the confidence of each shot data key (section 12.5).
+- `result`, `run`, `origin`, `analysis_version`, `cameras_used` and `error`.
+- The names of the quality flags that apply (`quality.flags`), and their texts for the shot browser.
+- The name of the result file, and the names of all analysis result files of the record folder.
+
+Rules:
+
+- The index reads only the small files that it needs, so that it stays fast for many records (capture app design, section 16). It does not read `truth.json`.
+- The cost of the shot data in the index (measured on one Linux computer with `tests/bench_dataset_index.py`, 25 000 records, one read thread; not measured on Windows): the first read takes approximately 2 times longer when each shot record has one result file (3.3 s without the result files, 5.7 s with them). The cost is one more small JSON file for each shot record (approximately 90 µs). When the index reads a session of 500 records again and no file changed, the time is approximately the same (13 ms without, 16 ms with): the index does one more `scandir` and one more `stat` for each shot record.
+- One result for each record is sufficient: section 12.2 gives the best result. To find it, the index reads each analysis result file of the record one time and applies the rule of section 12.2 (the same rule as `best_result`). Most records have one file.
+- A record without an analysis result file is normal: it has no shot data. A missed-shot record has no result (section 12.1).
+- An analysis result file that the index cannot read does not remove the record from the index, and it does not stop the read of the session. If no other file counts, the record has no shot data, and the shot browser shows the reason: the name of the file and the type of the error. The same applies to a file with a later `format_version`, to a file whose `analysis_version` is not a version number (section 12.2), and to a file whose content gives an error in the program (for example, a number that is too large).
+- If the read of an analysis result file fails because the file is in use (for example, a different program has the file open), the index shows the record without shot data and reads the record again at the next read of the session. The error of the read decides this, not a second attempt to open the file.
+- The index does not do the full check of the fields (`check_analysis_object`). A value object that it cannot read has the status `"none"` (section 12.4). The comparison report (`flopshot-compare`) does the full check and uses no result that fails it.
+- A result can arrive after the record: the live analysis writes `analysis.json` after the record folder is complete (section 12.1), and the replay tool adds `analysis_<n>.json` later (section 12.2). Thus the index keeps, for each shot record, the names of the analysis result files with the time, the size and the file number of each file. When the index reads a session again, it lists each shot record folder. If the list is different, it reads that record again.
+- The shot browser has no column for shot data in the records table. The record tab shows the shot data of the selected record (capture app design, section 10.2).
+- The statistics use the status and the value of each key, `result` and `cameras_used` (capture app design, section 16).
+- The data set export puts the same fields into the manifest: the object `analysis`, and `files.analysis_json` and `files.analysis_files` ([data set export](dataset-export.md), sections 6.2 and 6.6). The mode "Manifest and copy" copies all files of a record folder without change. Thus the analysis result files are in the copy.
 
 ### 12.11 Examples
 

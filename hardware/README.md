@@ -3,7 +3,7 @@
 This folder is for the hardware portion of FlopShot.
 The hardware portion is the timing and strobe board.
 The board controls the cameras and the strobe and holds the trigger sensors and the side radar.
-The folder also contains the print files for the filter cap of the camera lens.
+The folder also contains the print files for the filter cap of the camera lens and for the ball marking jig.
 
 ![Front of the timing and strobe board, revision N](timing-strobe-board/docs/preview-front.png)
 
@@ -42,6 +42,7 @@ Read [section 11 of the hardware design](docs/hardware-design.md#11-items-that-a
 | [calibration-target-holder/](calibration-target-holder/) | Print file for a foot that holds the camera calibration target at 10 degrees from the vertical. No person printed the foot at this time. |
 | [enclosure/](enclosure/) | Print files for the enclosure, version 1: an open frame that holds the board and the two cameras. No person printed the parts at this time. |
 | [filter-cap/](filter-cap/) | Print files for the cap that holds the 850 nm filter in front of the camera lens. No person printed the cap at this time. |
+| [ball-marking-jig/](ball-marking-jig/) | Print files for a jig that goes around a golf ball. You use it to put the dots of pattern A1 on the ball with a paint marker. No person printed the jig at this time. |
 
 The KiCad files are in the KiCad 7 format. KiCad 7 and later versions can open them.
 
