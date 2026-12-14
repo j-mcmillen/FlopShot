@@ -70,6 +70,7 @@ from flopshot.analysis.calibration import (
     ball_radius_range_px,
 )
 from flopshot.analysis.club import club, club_differences
+from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.detect import ClassicDetector, DetectContext, Detector
 from flopshot.analysis.fit import fit, nominal_r_unit_fixture
 from flopshot.analysis.position import camera_lenses, position
@@ -89,7 +90,7 @@ from flopshot.analysis.settings import AnalysisSettings
 from flopshot.analysis.spinmodel import model_spin, select_spin
 from flopshot.analysis.types import (
     CAMERAS,
-    IMAGE_WIDTH_PX,
+    FOCAL_NOMINAL_PX,
     AnalysisInput,
     AnalysisResult,
     Association,
@@ -118,7 +119,9 @@ log = logging.getLogger(__name__)
 #: rival assignments of the flash numbers (issue #231, section 8.8). 0.6.0: detector 1.5.0, the
 #: fit of ball images that overlap (issue #100). 0.7.0: detector 1.6.0, a ball image that the
 #: edge of the frame cuts and the circles of one ball image in step 10 (issue #241).
-ANALYSIS_VERSION = "0.7.0"
+#: 0.7.1: without a camera calibration the default lens is the measured lens of one unit
+#: (issue #230).
+ANALYSIS_VERSION = "0.7.1"
 
 #: The smallest image that the analysis gives to a detector (px). A smaller image cannot show a
 #: ball image of the permitted distance (section 6.2) and is treated as a missing frame.
@@ -175,7 +178,7 @@ def record_input(
 
     ``calibration``: the provider of the calibration values. ``None``: no camera calibration,
     no session calibration and the movement status ``"not_run"`` (the analysis then uses the
-    nominal lens and one camera, section 11.4).
+    default lens and one camera, section 11.4).
 
     The radar values come from the radar samples of the record (``radar_input``, section 8.10,
     task V6-T3): ``None`` if the record has no usable radar data (status not ``"ok"``, missing
@@ -291,10 +294,11 @@ def detect_frames(
         if model is not None:
             lo, hi = ball_radius_range_px(session_calibration, camera_calibration, cam)
         else:
-            # The nominal lens of the frame size (section 11.4): the focal length in proportion
-            # to the width (``geometry.nominal_camera_model``).
+            # The default lens of the frame size (section 11.4, ``default_lens``): the detector
+            # gets it, and the radius range uses its focal length.
+            model = default_camera_model(cam, w, h)
             lo, hi = ball_radius_range_px(session_calibration, None, cam)
-            lo, hi = lo * w / IMAGE_WIDTH_PX, hi * w / IMAGE_WIDTH_PX
+            lo, hi = lo * model.fx_px / FOCAL_NOMINAL_PX, hi * model.fx_px / FOCAL_NOMINAL_PX
         ctx = DetectContext(
             camera=cam,
             frame=fr.frame,

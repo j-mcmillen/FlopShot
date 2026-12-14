@@ -46,8 +46,9 @@ Calibration (``--calibration``).
   values of a perfect calibration from the rig and the geometry of ``truth.json`` only, never
   the shot data (vision-design.md section 12.5). Only for a session with the synthetic mark.
   The result has ``calibration_id`` and ``session_calibration_id`` ``"synthetic"``.
-- ``none``: no camera calibration and no session calibration. The analysis uses the nominal
-  lens and one camera (vision-design.md section 11.4); ``calibration_id`` is ``null``.
+- ``none``: no camera calibration and no session calibration. The analysis uses the default
+  lens (the measured lens of one unit, ``flopshot.analysis.default_lens``) and one camera
+  (vision-design.md section 11.4); ``calibration_id`` is ``null``.
 
 Exit status: 0 when each selected shot record has a result (new or already there), 1 when a
 record had an error (an exception, a record that cannot be read, a write that failed), 2 for a
@@ -234,7 +235,7 @@ def select_calibration(choice: str, session: SessionData) -> CalibrationChoice:
             CALIBRATION_NONE,
             None,
             "Calibration: none. No camera calibration and no session calibration: the "
-            "analysis uses the nominal lens and one camera (vision design, section 11.4).",
+            "analysis uses the default lens and one camera (vision design, section 11.4).",
         )
     if not synthetic:
         raise ReplayError(
@@ -599,7 +600,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="auto: synthetic for a synthetic session, else real when calibrated, else none; "
         "real: host camera and session calibrations; synthetic: the perfect "
         "calibration of a synthetic session from truth.json (rig and geometry only); none: "
-        "no calibration, the nominal lens (auto)",
+        "no calibration, the default lens (the measured lens of one unit) and one camera (auto)",
     )
     p.add_argument(
         "--force",

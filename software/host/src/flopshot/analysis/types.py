@@ -472,7 +472,8 @@ class BallPositions:
     #: True if the camera calibration does not apply to the two cameras (no camera
     #: calibration, or a calibration of another image size for one camera, section 11.4).
     #: Then only camera A gives positions: with its calibrated lens if the calibration has the
-    #: image size of camera A (as the associate step), else with the nominal lens.
+    #: image size of camera A (as the associate step), else with the default lens
+    #: (``default_lens``; the name of the field is from the time of the nominal lens).
     nominal_lens: bool = False
     #: True if ``moving`` has fewer than 2 positions: the fit cannot give a velocity from it.
     #: The step keeps a single radius position in ``moving`` (method ``"radius"``); it is

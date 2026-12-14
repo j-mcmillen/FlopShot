@@ -37,11 +37,11 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
+from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.geometry import (
     camera_pose,
     down_cam,
     epipolar_distance_px,
-    nominal_camera_model,
     rays_cam,
     sphere_circles,
     sphere_from_circles,
@@ -1455,7 +1455,7 @@ def _models(
         if m is not None and (m.width_px, m.height_px) == (w, h):
             models[cam] = m
         else:
-            models[cam] = nominal_camera_model(w, h)
+            models[cam] = default_camera_model(cam, w, h)
             calibrated = False
     return models, calibrated
 
@@ -1574,7 +1574,7 @@ def associate(
     - ``detections``: all the ``FrameDetections`` of the record (step 1).
     - ``flashes``: the flashes of the record (section 6.3, ``record_flashes``).
     - ``camera_calibration``: for the lines of sight and the pairs (step 7). ``None``, or a
-      calibration of an other image size: the nominal lens (section 11.4) and no pairs.
+      calibration of an other image size: the default lens (section 11.4) and no pairs.
     - ``tee_zones``: the tee zones of the tee watcher (a hint for the ball at rest and, without
       a ball at rest, for the launch time).
     - ``radar_ball_speed_mps`` and ``radar_ball_speed_sigma_mps``: the radar ball speed and its
@@ -1587,7 +1587,7 @@ def associate(
       checks the launch time. Launch = impact + ``contact_half_us``, window
       +-2 ``impact_sigma_us``.
     - ``image_sizes``: the size ``(width, height)`` of the frames of each camera (for the
-      nominal lens and the edge of the image). Default: 1280 x 800.
+      default lens and the edge of the image). Default: 1280 x 800.
     - ``session_calibration``: without a ball at rest, the height of the path above the mat
       gives a window of the launch time (with a camera calibration of the frame size only).
 

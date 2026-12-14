@@ -37,8 +37,8 @@ of more than ``reprojection_chi2_max`` or an RMS reprojection error of more than
 from camera A is removed (``out_of_range``).
 
 The lens of each camera is the lens of the associate step (``associate._models``): the
-calibrated lens if the calibration has the image size of the camera, else the nominal lens of
-the image size without distortion (section 11.4). A camera without a size in ``image_sizes``
+calibrated lens if the calibration has the image size of the camera, else the default lens of
+the image size (``default_lens``, section 11.4). A camera without a size in ``image_sizes``
 takes the size of the calibration. Stereo positions and the positions of camera B need the
 calibration of the two cameras and a valid pose of camera B; else only camera A gives
 positions (radius method), camera B gives ``no_pose``, and ``nominal_lens`` is true.
@@ -52,9 +52,9 @@ from collections.abc import Mapping, Sequence
 import numpy as np
 
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
+from flopshot.analysis.default_lens import default_camera_model
 from flopshot.analysis.geometry import (
     Pose,
-    nominal_camera_model,
     pose_of,
     radius_points,
     triangulate_circles,
@@ -164,7 +164,7 @@ class _Lenses:
             if calibrated[cam] and model is not None:
                 self.models[cam] = model
             elif size is not None:
-                self.models[cam] = nominal_camera_model(*size)
+                self.models[cam] = default_camera_model(cam, *size)
         self.nominal = not all(calibrated.values())
         stereo = False
         if not self.nominal and calibration is not None:
@@ -419,7 +419,7 @@ def position(
 ) -> BallPositions:
     """Step 3 (vision-design.md section 8.3): the positions of the ball in the unit frame.
 
-    ``calibration``: the camera calibration (``None``: the nominal lens and the radius method
+    ``calibration``: the camera calibration (``None``: the default lens and the radius method
     of camera A). ``session_calibration``: if it applies, its ``t_unit_cam_b`` replaces the
     value of the camera calibration (section 8.3 step 2), and it gives ``p_fixture_m`` of the
     ball at rest. A session calibration with the status ``"fail"`` is not used (section 6.6).
@@ -518,7 +518,7 @@ def camera_lenses(
     image_sizes: Mapping[Camera, tuple[int, int]] | None = None,
 ) -> dict[Camera, tuple[CameraModel, Pose]]:
     """The lens and the pose of each camera that the position step uses, with the same rules
-    as ``position`` (the nominal lens for a camera without a calibration of its image size).
+    as ``position`` (the default lens for a camera without a calibration of its image size).
     A camera without a pose (camera B without stereo) is not in the result. The quality step
     uses it for the flag ``club_overlap`` (section 10.1, task V4-T5)."""
     lenses = _Lenses(calibration, session_calibration, image_sizes)

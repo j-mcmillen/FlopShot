@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from dataclasses import dataclass, replace
 from datetime import UTC as TIME_ZONE_UTC
 from datetime import datetime
@@ -38,6 +39,7 @@ from flopshot.analysis import ANALYSIS_VERSION, SETTINGS_VERSION, analyse_record
 from flopshot.analysis.associate import record_flashes
 from flopshot.analysis.calibration import CameraCalibration, CameraModel, SessionCalibration
 from flopshot.analysis.club import club, club_differences, epipolar_limit_px
+from flopshot.analysis.default_lens import DEFAULT_LENS
 from flopshot.analysis.detect import ClassicDetector, DetectContext
 from flopshot.analysis.fit import NOMINAL_R_UNIT_FIXTURE
 from flopshot.analysis.geometry import to_pixels
@@ -361,11 +363,18 @@ def test_spacings_that_disagree_give_the_last_two_points_only() -> None:
 
 def test_ball_depth_with_a_known_depth_error_gives_the_predicted_bias() -> None:
     # The club moves at a constant depth, 20 mm farther than the ball at rest. Without a
-    # camera calibration the step uses camera A and the depth of the ball at rest: the
-    # displacement scales with z_rest / z_club.
+    # camera calibration that applies to the two cameras, the step uses camera A and the depth
+    # of the ball at rest: the displacement scales with z_rest / z_club.
+    # The calibration has the lens of camera A, and another image size for camera B: it does
+    # not apply (section 11.4), and camera A keeps its lens. With no calibration at all,
+    # camera A gets the default lens (the measured lens of one unit, issue #230), which is
+    # not the lens of these constructed images.
     flat = np.array([1.0, -0.05, 0.0]) / np.linalg.norm([1.0, -0.05, 0.0])
     assoc = _association(depth_offset_m=0.020, direction=flat)
-    res = _run(assoc, calibration=None)
+    lens_a_only = replace(
+        CAL, cameras={"a": MODEL, "b": replace(MODEL, width_px=640, height_px=400)}
+    )
+    res = _run(assoc, calibration=lens_a_only)
     assert res.method == "ball_depth" and res.camera == "a"
     z_club = REST[2] + 0.020
     assert res.club_speed_mps == pytest.approx(SPEED * REST[2] / z_club, rel=1e-9)
@@ -377,6 +386,23 @@ def test_ball_depth_with_a_known_depth_error_gives_the_predicted_bias() -> None:
     names = {c.name for c in q.causes}
     assert {"one_camera", "no_camera_calibration", "calibration_scale_not_known"} <= names
     assert check_analysis_object(_json(res, q, assoc)) == []
+
+
+def test_ball_depth_without_a_calibration_uses_the_default_lens_of_camera_a(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Issue #230 (vision design, section 11.4): without a calibration, camera A gets the default
+    # lens. The constructed images here have that lens (with its distortion), thus the club
+    # speed is the predicted value of the depth error, as with a calibration.
+    flat = np.array([1.0, -0.05, 0.0]) / np.linalg.norm([1.0, -0.05, 0.0])
+    nominal = _run(_association(depth_offset_m=0.020, direction=flat), calibration=None)
+    monkeypatch.setattr(sys.modules[__name__], "MODEL", DEFAULT_LENS["a"])
+    res = _run(_association(depth_offset_m=0.020, direction=flat), calibration=None)
+    assert res.method == "ball_depth" and res.camera == "a"
+    predicted = SPEED * REST[2] / (REST[2] + 0.020)
+    assert res.club_speed_mps == pytest.approx(predicted, rel=1e-9)
+    # The images of the nominal lens give another value: the test sees the lens.
+    assert abs(nominal.club_speed_mps / predicted - 1.0) > 1e-3
 
 
 def test_one_camera_with_club_images_gives_ball_depth_estimated() -> None:

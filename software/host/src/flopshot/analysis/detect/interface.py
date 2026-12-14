@@ -42,8 +42,10 @@ class DetectContext:
     #: The tee zone of this camera, if known. A hint only.
     tee_zone: Circle | None = None
     #: The lens of this camera from the camera calibration (section 6.5), if known. The first
-    #: detector uses it for the image of the ball (section 7.3 step 6a). ``None``: the nominal
-    #: lens (section 11.4). An addition of task V4-T1 to the table of section 7.1.
+    #: detector uses it for the image of the ball (section 7.3 step 6a). Without a camera
+    #: calibration the pipeline gives the default lens (``default_lens``, section 11.4).
+    #: ``None`` (a caller that is not the pipeline): the nominal lens. An addition of task
+    #: V4-T1 to the table of section 7.1.
     camera_model: CameraModel | None = None
 
     def __post_init__(self) -> None:

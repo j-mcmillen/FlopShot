@@ -324,6 +324,9 @@ def test_a_round_bright_static_object_is_rejected():
 
 
 def test_without_a_calibration_the_step_uses_the_nominal_lens_and_makes_no_pairs():
+    # The name is from the time of the nominal lens: the step now uses the default lens
+    # (section 11.4, issue #230). The name stays because it is in ``light_tests.txt``. The
+    # flash numbers of these images of the nominal lens do not depend on the lens.
     cal = calibration(0.0)
     sc = scene(3, 1500, 0, 55.0, rest=(-0.07, 0.05, 0.5))
     dets = [detections(c, observe(cal, sc, c)) for c in ("a", "b")]
