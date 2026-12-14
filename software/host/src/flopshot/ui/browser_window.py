@@ -16,7 +16,10 @@ The data work runs in worker threads (``browser_jobs``): the index, the edits, t
 the record files, the export. The capture never waits for the browser. Qt objects stay in the
 UI thread. The records of the session that this app records go to the core as
 ``EditRecordLabels`` (contract RULE, ``browser_api.ProxyRunningSession``). The window reads
-that session again after ``record_written`` and ``labels_changed``.
+that session again after ``record_written``, ``labels_changed`` and ``analysis_written`` (the
+live analysis wrote the result of a record: the record tab and the statistics show the new
+shot data, issue #92). "Read again" reads the selected sessions again: it finds the records
+and the analysis results that another program wrote (for example the replay tool).
 
 Keys (design 11): the keys of the main window do not operate in this window. Esc is Stop, as
 in the other windows of the app: the window sends ``Stop()`` and stays open.
@@ -349,6 +352,9 @@ class BrowserWindow(QWidget):
         for name, slot in (
             ("record_written", self.on_record_written),
             ("labels_changed", self.on_labels_changed),
+            # The signal of the event ``AnalysisWritten`` (issue #91 adds it to ``UiEvents``).
+            # An events object without the signal gives no connection and no error.
+            ("analysis_written", self.on_analysis_written),
             ("label_edit_result", self.on_label_edit_result),
             ("labels_not_written", self.on_labels_not_written),
             ("app_started", self.on_app_started),
@@ -402,7 +408,7 @@ class BrowserWindow(QWidget):
         right.addWidget(self.tabs)
         right.setStretchFactor(0, 2)
         right.setStretchFactor(1, 3)
-        right.setSizes([290, 470])
+        right.setSizes([250, 510])
         main.addWidget(right)
         main.setStretchFactor(0, 0)
         main.setStretchFactor(1, 1)
@@ -425,8 +431,11 @@ class BrowserWindow(QWidget):
         header = QHBoxLayout()
         header.addWidget(QLabel("Sessions"))
         self.reload_button = QPushButton("Read again")
-        self.reload_button.setToolTip("Read the sessions in the data root again")
-        self.reload_button.clicked.connect(self.load_sessions)
+        self.reload_button.setToolTip(
+            "Read the sessions in the data root again, and the records and the shot data of "
+            "the selected sessions"
+        )
+        self.reload_button.clicked.connect(lambda *_: self.read_again())
         header.addStretch(1)
         header.addWidget(self.reload_button)
         layout.addLayout(header)
@@ -593,6 +602,14 @@ class BrowserWindow(QWidget):
             return list(index.sessions()), getattr(index, "problems", None)
 
         self.runner.submit("index", job, self.on_sessions, self.on_index_error)
+
+    def read_again(self) -> None:
+        """The button "Read again": the list of the sessions, and the records of the selected
+        sessions (new records, label changes and analysis results of another program)."""
+        folders = list(self.selected_sessions)
+        self.load_sessions(folders)
+        if folders:
+            self.load_records()
 
     def on_index_error(self, exc: BaseException) -> None:
         self.show_message(f"The data root cannot be read: {error_text(exc)}", error=True)
@@ -818,8 +835,9 @@ class BrowserWindow(QWidget):
 
     def load_detail(self) -> None:
         """Read the shown record from the disk (detail lane). Only the newest request counts.
-        The files of a record do not change (format section 3), except labels.json: for the
-        record that the panel shows already, only the labels change."""
+        The files of a record do not change (format section 3), except labels.json, and an
+        analysis result can arrive after the record: for the record that the panel shows
+        already, only the labels and the shot data (from the index) change."""
         summary = self.current_record()
         if summary is None:
             self._detail_generation += 1
@@ -831,8 +849,7 @@ class BrowserWindow(QWidget):
         key = record_key(summary)
         self.detail.live_labels = self._live_labels(summary)
         if key == self._detail_key and self._detail_state in ("loading", "shown"):
-            self.detail.summary = summary
-            self.detail.show_labels(summary)
+            self.detail.update_summary(summary)
             return
         self._detail_generation += 1
         generation = self._detail_generation
@@ -1247,6 +1264,17 @@ class BrowserWindow(QWidget):
         self._next_edit()  # the edits that waited: the browser writes them itself now
 
     def on_record_written(self, event: Any) -> None:
+        if getattr(event, "number", None) is not None and self.own_folder is not None:
+            self._schedule_refresh()
+
+    def on_analysis_written(self, event: Any) -> None:
+        """The live analysis wrote the result file of a record of the session that this app
+        records (event ``AnalysisWritten``, with ``number``). The index reads the session
+        again: it reads only the records whose result files changed. Then the record tab and
+        the statistics show the new shot data. The read is the same one as after a new
+        record, thus a record and its result that come close together give one read."""
+        if getattr(event, "ok", True) is False:
+            return  # no file was written: the record has no new result
         if getattr(event, "number", None) is not None and self.own_folder is not None:
             self._schedule_refresh()
 

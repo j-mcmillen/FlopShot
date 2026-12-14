@@ -1036,6 +1036,216 @@ def test_close_at_the_app_end_waits_at_most_a_short_time() -> None:
         server.close()
 
 
+class _FakeOutput(OpenGolfSimOutput):
+    """An output without a worker thread and without a socket. The test controls its
+    ``close`` (``_FakeOutputs``); a submitted shot gets no outcome from it."""
+
+    def __init__(self, control: _FakeOutputs, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._control = control
+        self._report = kwargs["on_status"]
+        self.tokens: list[object] = []
+
+    def report(self, text: str) -> None:
+        """A connection status of the output, as its worker gives it."""
+        self._report(text)
+
+    def start(self) -> None:
+        pass
+
+    def submit(self, shot: OpenGolfSimShot, *, token: object = None) -> object:
+        self.tokens.append(token)
+        return token
+
+    def flush(self, timeout_s: float = 2.0) -> bool:
+        return True
+
+    def close(self, timeout_s: float | None = None) -> bool:
+        control = self._control
+        if timeout_s == 0.0:  # the retire by configure
+            return True
+        control.in_close.set()
+        if control.hold:
+            control.release.wait(30.0)
+        if control.close_error is not None:
+            raise control.close_error
+        return control.close_result
+
+
+class _FakeOutputs:
+    """An output factory for a bridge. The first output is a ``_FakeOutput``. Each later
+    output is a real one: a fault that starts an output shows as a second output and as a
+    connection to its port.
+
+    ``hold``: ``close`` of the fake output waits for ``release`` (the bridge stays in its
+    close). ``close_error``: ``close`` raises it. ``close_result``: the result of ``close``."""
+
+    def __init__(
+        self,
+        *,
+        hold: bool = False,
+        close_error: Exception | None = None,
+        close_result: bool = True,
+    ) -> None:
+        self.hold = hold
+        self.close_error = close_error
+        self.close_result = close_result
+        self.in_close = threading.Event()
+        self.release = threading.Event()
+        self.made: list[OpenGolfSimOutput] = []
+
+    def __call__(self, *args: Any, **kwargs: Any) -> OpenGolfSimOutput:
+        output = (
+            OpenGolfSimOutput(*args, **kwargs) if self.made else _FakeOutput(self, *args, **kwargs)
+        )
+        self.made.append(output)
+        return output
+
+    @property
+    def fake(self) -> _FakeOutput:
+        first = self.made[0]
+        assert isinstance(first, _FakeOutput)
+        return first
+
+    def stop_real_outputs(self) -> None:
+        """Stop each real output that a fault started (the end of a test)."""
+        self.release.set()
+        for output in self.made[1:]:
+            output.close(2.0)
+
+
+def _fake_bridge(
+    outputs: _FakeOutputs,
+) -> tuple[OpenGolfSimBridge, list[OpenGolfSimSnapshot], list[tuple[str, str]]]:
+    """A bridge on a fake output: no thread and no connection."""
+    snaps: list[OpenGolfSimSnapshot] = []
+    msgs: list[tuple[str, str]] = []
+    bridge = OpenGolfSimBridge(
+        OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=free_port()),
+        output_factory=outputs,
+        on_status=snaps.append,
+        on_message=lambda lvl, txt: msgs.append((lvl, txt)),
+    )
+    return bridge, snaps, msgs
+
+
+def _no_outcome_line(record: int, wait_s: str = "0.5") -> str:
+    return (
+        f"OpenGolfSim record {record}: no outcome: the send did not end before the output "
+        f"closed ({wait_s} s). FlopShot does not know if OpenGolfSim got this shot."
+    )
+
+
+def test_configure_during_the_close_starts_no_output() -> None:
+    """Review of #257 (R2): ``close`` waits for the worker without the lock. A ``configure``
+    from another thread during this wait started a new output, and ``close`` did not stop
+    it. The close is held here in its wait: the test does not depend on the speed."""
+    new = _SilentServer()  # a new output would connect to it
+    outputs = _FakeOutputs(hold=True)
+    bridge, snaps, _msgs = _fake_bridge(outputs)
+    old_config = bridge.config
+    new_config = OpenGolfSimConfig(enabled=True, host="127.0.0.1", port=new.port)
+    closer = threading.Thread(target=bridge.close)
+    closer.start()
+    try:
+        assert outputs.in_close.wait(30.0)  # the bridge is in its close now
+        configurer = threading.Thread(target=bridge.configure, args=(new_config,))
+        configurer.start()
+        configurer.join(30.0)
+        assert not configurer.is_alive()
+        assert bridge.config == old_config  # the call did nothing
+        bridge._start_output(new_config)  # the start of an output does nothing too
+        assert len(outputs.made) == 1
+        outputs.release.set()
+        closer.join(30.0)
+        assert not closer.is_alive()
+        # After the close: the same.
+        bridge.configure(new_config)
+        bridge._start_output(new_config)
+        assert len(outputs.made) == 1
+        assert bridge.config == old_config
+        assert bridge._output is None
+        assert bridge.snapshot().state == "closed"
+        assert snaps[-1].state == "closed"
+        assert new.accepts == 0
+    finally:
+        outputs.stop_real_outputs()
+        closer.join(30.0)
+        new.close()
+
+
+def test_a_connection_status_of_the_output_during_the_close_is_ignored() -> None:
+    """Review of #257 (R6.1): a worker that stops gives connection statuses. The bridge
+    ignores them during the close: the one status of the close is the last status."""
+    outputs = _FakeOutputs(hold=True)
+    bridge, snaps, msgs = _fake_bridge(outputs)
+    closer = threading.Thread(target=bridge.close)
+    closer.start()
+    try:
+        assert outputs.in_close.wait(30.0)
+        before = len(snaps)
+        outputs.fake.report("disconnected: the connection closed")
+        outputs.fake.report("connected")
+        outputs.fake.report("closed")
+        assert len(snaps) == before
+        assert msgs == []
+    finally:
+        outputs.release.set()
+        closer.join(30.0)
+    assert not closer.is_alive()
+    assert [s.state for s in snaps[before:]] == ["closed"]
+    assert not snaps[-1].connected
+    assert msgs == []
+    outputs.fake.report("connected")  # after the close: ignored too
+    assert len(snaps) == before + 1
+
+
+def test_the_last_status_has_the_no_outcome_line_as_its_last_error() -> None:
+    """Review of #257 (R5, R6.2): a shot without an outcome at the close gives one warning.
+    The line tells that the outcome is not known, and the last status has it as its last
+    error."""
+    outputs = _FakeOutputs(close_result=False)  # the worker did not end in time
+    bridge, snaps, msgs = _fake_bridge(outputs)
+    assert bridge._submit_result(ShotResult(61.0, 12.0), 7) is True
+    assert len(outputs.fake.tokens) == 1
+    assert bridge.close() is False
+    assert msgs == [("warning", _no_outcome_line(7))]
+    assert snaps[-1].state == "closed"
+    assert snaps[-1].last_error == _no_outcome_line(7)
+
+
+def test_the_bridge_is_closed_also_when_the_stop_of_the_output_raises() -> None:
+    """Review of #257 (S1): an exception of the stop left the bridge in its close for ever.
+    The bridge ends closed, the fault is a warning, and each shot gets its one line."""
+    outputs = _FakeOutputs(close_error=RuntimeError("the stop failed"))
+    bridge, snaps, msgs = _fake_bridge(outputs)
+    assert bridge._submit_result(ShotResult(61.0, 12.0), 3) is True
+    assert bridge.close() is False  # the exception does not go to the caller
+    assert msgs == [
+        ("warning", "OpenGolfSim output did not stop: the stop failed."),
+        ("warning", _no_outcome_line(3)),
+    ]
+    assert snaps[-1].state == "closed"
+    assert snaps[-1].last_error == _no_outcome_line(3)
+    assert bridge.snapshot().state == "closed"
+    assert bridge._output is None
+    # The bridge is closed: a second close and a late status do nothing.
+    count = len(snaps)
+    assert bridge.close() is True
+    outputs.fake.report("connected")
+    assert len(snaps) == count
+    assert len(msgs) == 2
+    assert len(outputs.made) == 1
+
+    # Without a shot: the fault of the stop is the last error.
+    outputs = _FakeOutputs(close_error=RuntimeError("the stop failed"))
+    bridge, snaps, msgs = _fake_bridge(outputs)
+    assert bridge.close() is False
+    assert msgs == [("warning", "OpenGolfSim output did not stop: the stop failed.")]
+    assert snaps[-1].state == "closed"
+    assert snaps[-1].last_error == "OpenGolfSim output did not stop: the stop failed."
+
+
 def test_the_time_out_of_the_configuration_has_an_upper_limit() -> None:
     assert OpenGolfSimConfig(timeout_s=10.0).timeout_s == 10.0
     with pytest.raises(ValueError, match="timeout_s must not be more than 10 s"):

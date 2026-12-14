@@ -354,6 +354,7 @@ def test_the_output_gets_the_record_only_when_its_analysis_json_is_on_the_disk(
         assert event.number == 1 and event.ok and event.file == "analysis.json"
         assert event.result == _example()["result"]
         assert event.shot == _example()["shot"]
+        assert event.cameras_used == tuple(_example()["cameras_used"])  # issue #91
         assert event.text.startswith("record 1 analysis (analysis.json): ")
         messages = [e for e in rig.events if isinstance(e, out.Message) and e.source == "analysis"]
         assert [m.text for m in messages] == [event.text]
@@ -478,6 +479,38 @@ def test_an_error_outside_the_analysis_is_told_and_the_output_gets_the_record(
         assert rig.core._live_open == set()
     finally:
         rig.core.end_session()
+
+
+def test_a_record_that_the_live_analysis_refuses_gives_the_event_without_a_result(
+    tmp_path: Path,
+) -> None:
+    """Issue #91: the user interface shows "analysis..." until the event of the record comes.
+    A refused record (a full queue, or the session ends) gets no analysis: the core tells it."""
+    rig = _live_rig(tmp_path, lambda _s, d, _r: _build_from_example(int(d.name[:4])))
+    bridge = rig.core.opengolfsim
+    assert isinstance(bridge, FakeBridge) and rig.core.analysis is not None
+    try:
+        rig.core.analysis.close(0.0)  # each new job is refused
+        _one_shot(rig)
+        rig.core.handle(_shot_written(rig))
+        (event,) = [e for e in rig.events if isinstance(e, out.AnalysisWritten)]
+        assert event.number == 1 and not event.ok and event.result is None
+        assert event.file is None and event.shot == {} and event.cameras_used is None
+        assert event.text == "record 1: no live analysis (the session ends)"
+        assert bridge.written == [(1, False)]  # the output gets the record one time
+        assert rig.core._live_open == set()
+    finally:
+        rig.core.end_session()
+
+
+def test_the_summary_keeps_the_cameras_of_the_result() -> None:
+    obj = _example()
+    assert summary_of(obj).cameras_used == tuple(obj["cameras_used"])
+    obj["cameras_used"] = ["b"]
+    assert summary_of(obj).cameras_used == ("b",)
+    del obj["cameras_used"]
+    assert summary_of(obj).cameras_used is None
+    assert LiveSummary("failed", {}, "no ball", None, None).cameras_used is None
 
 
 def _real_writer_rig(tmp_path: Path, analyse: Any, limit_s: float = 10.0) -> Rig:
