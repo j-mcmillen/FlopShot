@@ -497,9 +497,24 @@ def test_the_export_of_a_session_contains_the_shot_data_of_each_record(tmp_path:
 
 @pytest.mark.parametrize("copy", [False, True])
 def test_a_result_file_with_a_content_that_gives_an_error_keeps_the_record(
-    tmp_path: Path, results: tuple[Path, list[RecordSummary]], copy: bool
+    tmp_path: Path,
+    results: tuple[Path, list[RecordSummary]],
+    copy: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """R1: such a file is as a damaged file. The record stays, and ``analysis`` is null."""
+    import flopshot.dataset.analysis_index as ai
+
+    real_key = ai.version_key
+
+    def key(text: object) -> object:
+        # ``int`` refuses such a text only while the digit limit of the interpreter is on (a
+        # library can change it for the process): the test gives the error itself.
+        if isinstance(text, str) and len(text) > 4300:
+            raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
+        return real_key(text)
+
+    monkeypatch.setattr(ai, "version_key", key)
     root, records = results
     (session,) = (p for p in root.iterdir() if p.is_dir())
     write_json(

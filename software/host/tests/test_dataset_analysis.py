@@ -307,7 +307,7 @@ MANY_DIGITS = "9" * 400
 def _odd_result(folder: Path, case: str) -> None:
     """A result file whose content gave an error that stopped the read of the session."""
     path = folder / "analysis.json"
-    if case == "version":  # ``int`` refuses a text of more than 4300 digits (ValueError)
+    if case == "version":  # a version text that ``int`` refuses (the test gives the error)
         write_json(path, analysis_json(2, analysis_version="1" * 5000))
     elif case == "deep":  # the JSON reader gives RecursionError
         path.write_text("[" * 200_000, encoding="utf-8")
@@ -327,6 +327,21 @@ def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
     import flopshot.dataset.index as ix
 
     monkeypatch.setattr(ix, "PARALLEL_MIN", 1)  # the read threads also for a small session
+    if case == "version":
+        # ``int`` refuses a text of more than 4300 digits (ValueError) only while the limit of
+        # the interpreter is on, and a library can change that limit for the process (seen on
+        # the Windows runner of CI: there the text was read as a number). Thus the test gives
+        # the error itself: the version of the odd file always gives ValueError.
+        import flopshot.dataset.analysis_index as ai
+
+        real_key = ai.version_key
+
+        def key(text: object) -> object:
+            if isinstance(text, str) and len(text) > 4300:
+                raise ValueError("Exceeds the limit (4300 digits) for integer string conversion")
+            return real_key(text)
+
+        monkeypatch.setattr(ai, "version_key", key)
     s = make_session(tmp_path)
     add_analysis(add_shot(s, 1))
     bad = add_shot(s, 2)
@@ -338,11 +353,16 @@ def test_the_content_of_a_result_file_never_stops_the_read_of_a_session(
     assert (r1.shot_data.result, r3.shot_data.result) == ("ok", "partial")
     assert r1.shot_data.value("ball_speed_mps").value == 52.3
     assert r2.analysis.files == ("analysis.json",) and not r2.analysis.transient
-    error = {"version": "ValueError", "deep": "RecursionError"}.get(case)
-    if error is not None:
+    if case == "version":
         assert r2.shot_data.result is None
-        assert r2.analysis.notes == (f"analysis.json cannot be read ({error})",)
-        assert r2.shot_data.headline == f"No shot data: analysis.json cannot be read ({error})"
+        assert r2.analysis.notes == ("analysis.json cannot be read (ValueError)",)
+        assert r2.shot_data.headline == "No shot data: analysis.json cannot be read (ValueError)"
+    elif case == "deep":
+        assert r2.shot_data.result is None
+        assert r2.analysis.notes == ("analysis.json cannot be read (RecursionError)",)
+        assert r2.shot_data.headline == (
+            "No shot data: analysis.json cannot be read (RecursionError)"
+        )
     elif r2.shot_data.result is None:  # ``shotdata`` gives OverflowError for the number
         assert r2.analysis.notes == ("analysis.json cannot be read (OverflowError)",)
     else:  # ``shotdata`` reads the number as "no number": the other values are there
