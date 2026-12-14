@@ -992,7 +992,7 @@ Many tests render synthetic frames (`flopshot.synth`, a ray tracer) only to get 
 - **Which tests use it.** All test files, with no change of the test: a fixture of `tests/conftest.py` starts the cache for each test module. A render in a different process (a command that a test starts) does not use it. A render in the worker processes of `RenderPool` does.
 - **The tests of the renderer always render.** The test files `test_synth_*.py` and `test_render_cache.py` do not get the cache. Put a test of the renderer itself in a file with such a name.
 - **When the cache is not used.** If a test replaces code of the renderer at run time (for example `monkeypatch.setattr(Renderer, ...)`), uses a subclass of `Renderer`, or has an object in the scene that cannot be put in the key, that render runs without the cache. An object of a class from a test file is permitted: the key then also has the source of that test file.
-- **Where it is.** The folder of the environment variable `FLOPSHOT_TEST_RENDER_CACHE`, or `<temp folder>/pytest-of-<user>/flopshot-render-cache`. It is not in the repository and not in the user data of the app. The value `off` stops the cache. Each state of the renderer sources has its own folder; the folders of the 2 newest old states are kept, older ones are removed at the start of a run. A full-size frame is approximately 1 MB. All frames of a full run: see the number in the last line of this section.
+- **Where it is.** The folder of the environment variable `FLOPSHOT_TEST_RENDER_CACHE`, or `<temp folder>/pytest-of-<user>/flopshot-render-cache`. It is not in the repository and not in the user data of the app. The value `off` stops the cache. Each state of the renderer sources has its own folder; the folders of the 2 newest old states are kept, older ones are removed at the start of a run. A full-size frame is approximately 1 MB. All frames of a full run were 490 files and 183 MB (Linux, December 2026).
 - **The files.** A write goes to a temporary file, then a rename: test runs at the same time can use one folder. Each file has a checksum. A damaged file is removed and the frame is rendered again. Each test gets a new array.
 - **Commands** (in `software/host`):
 
@@ -1002,6 +1002,7 @@ Many tests render synthetic frames (`flopshot.synth`, a ray tracer) only to get 
 
 - **A check of the cache.** With `FLOPSHOT_TEST_RENDER_CACHE_VERIFY=1`, each frame from the cache is also rendered again and compared bit for bit. This is slow; use it after a change of `tests/render_cache.py`.
 - **GitHub.** The jobs of the tiers "Changed" and "Full" keep the folder with the cache of GitHub Actions. The key has the state of the renderer sources (`render_cache.py key`), so a change of the renderer starts with an empty cache. A job saves a new cache only when it rendered a frame that was not in the restored cache.
+- **The effect (measured in December 2026, Linux, 4 processor cores, all tests).** Without the cache 27 min 20 s; first run with an empty cache 24 min 15 s; second run 18 min 45 s. The first run is also faster, because many test files render the same scenes. The tests of the renderer (approximately 2.5 min of render time) always render.
 
 The last line of a test run tells what the cache did, for example `render cache <folder>: 812 from the cache, 0 rendered, 0 written, 0 damaged files, 2 renders without the cache`.
 
