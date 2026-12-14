@@ -1354,6 +1354,8 @@ def markdown(shots: Sequence[Shot], meta: Mapping[str, Any], *, data_folder: str
                 ),
                 ("Platform", meta.get("platform", "")),
                 ("Command", f"`{meta.get('command', '')}`"),
+                # The row is there only for a run with a note (``run --note``).
+                *([("Note", str(meta["note"]).replace("|", "/"))] if meta.get("note") else []),
             ],
         )
     )

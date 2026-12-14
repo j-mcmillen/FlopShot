@@ -82,6 +82,12 @@ def build_parser() -> argparse.ArgumentParser:
         "the targets are for the full size (full)",
     )
     r.add_argument("--jobs", type=int, default=1, help="processes (1)")
+    r.add_argument(
+        "--note",
+        default="",
+        help='a text for the row "Note" of the report (kept in run.json), for example where '
+        "the sessions were rendered",
+    )
     r.add_argument("--check", action="store_true", help="do the check of the targets")
     rep = sub.add_parser(
         "report", help="make cells.csv and the Markdown report from shots.csv and run.json"
@@ -330,6 +336,8 @@ def do_run(args: argparse.Namespace) -> int:
             + f" --profile {','.join(args.profile)} --distance "
             + ",".join(f"{d:g}" for d in args.distance)
             + f" --jobs {args.jobs}",
+            # A text of the person who starts the run (``--note``); "" if none.
+            "note": " ".join(str(args.note).split()),
         }
 
     def write_tables(complete: bool) -> tuple[list[vision4.Shot], dict[str, Any]]:

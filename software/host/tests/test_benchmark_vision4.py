@@ -670,6 +670,10 @@ def test_the_markdown_report_has_the_run_and_the_tables() -> None:
     }
     text = markdown(shots, meta, data_folder="vision-benchmark-vision-4")
     assert text == markdown(shots, meta, data_folder="vision-benchmark-vision-4")
+    # The row "Note" is in the report only for a run with a note (``run --note``).
+    assert "| Note |" not in text
+    noted = markdown(shots, {**meta, "note": "sessions of Linux"}, data_folder="x")
+    assert "| Note | sessions of Linux |" in noted
     for part in (
         "# Vision 4 benchmark",
         "analysis 9.9.9, settings 8.8.8, detector classic 1.0",
@@ -813,8 +817,12 @@ def test_the_command_runs_writes_the_tables_and_makes_the_report_again(tmp_path:
         "0.5,0.7",
         "--jobs",
         "2",
+        "--note",
+        "a test  run",
     ]
     assert cli.main(argv) == 0
+    assert json.loads((data / "run.json").read_text(encoding="utf-8"))["note"] == "a test run"
+    assert "| Note | a test run |" in doc.read_text(encoding="utf-8")
     shots = read_shots_csv((data / "shots.csv").read_text(encoding="utf-8"))
     assert [(s.distance_m, s.set_name, s.record) for s in shots] == [
         (0.5, "full-driver", 1),

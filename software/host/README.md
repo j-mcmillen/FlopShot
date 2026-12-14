@@ -521,7 +521,7 @@ All CSV files are UTF-8, with a header line and the separator `,`. A number has 
     uv run flopshot-benchmark-v4 run --work <folder> --data <folder> [--doc <file>]
                                      [--part ci|full] [--profile study,study-7]
                                      [--distance 0.5,0.7] [--set <names>] [--count N]
-                                     [--jobs N] [--check]
+                                     [--jobs N] [--check] [--note <text>]
     uv run flopshot-benchmark-v4 report --data <folder> --doc <file>
     uv run flopshot-benchmark-v4 check --data <folder> [--part ci|full]
 
@@ -538,6 +538,7 @@ The benchmark of the ball speed and the two launch angles of task V4-T7 (issue #
 | `--jobs` | The number of processes (1). |
 | `--doc` | Also write the Markdown report. |
 | `--check` | Do the check of the targets after the run. |
+| `--note <text>` | A text for the row "Note" of the report, kept in `run.json` (for example the computer that rendered the sessions). |
 
 Exit status: 0; 1 when the check fails or a file cannot be written or read; 2 for a bad argument.
 
